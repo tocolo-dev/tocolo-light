@@ -904,7 +904,9 @@ fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engi
         }
         if let Some(tok) = extra_special {
             // NeMo SALM registers this locator on the inherited Qwen tokenizer.
-            tokenizer.add_special_tokens(&[tokenizers::AddedToken::from(tok, true)]);
+            tokenizer
+                .add_special_tokens([tokenizers::AddedToken::from(tok, true)])
+                .map_err(|e| Error::Artifact(e.to_string()))?;
         }
         tokenizer.with_padding(None);
         tokenizer

@@ -30,20 +30,11 @@ impl Key {
     }
 }
 
+#[derive(Default)]
 struct Slot {
     loaded: AtomicBool,
     ready: OnceLock<Arc<Engine>>,
-    engine: Mutex<Option<Arc<Engine>>>,
-}
-
-impl Default for Slot {
-    fn default() -> Self {
-        Self {
-            loaded: AtomicBool::new(false),
-            ready: OnceLock::new(),
-            engine: Mutex::new(None),
-        }
-    }
+    loading: Mutex<()>,
 }
 
 /// Reuses a verified in-memory snapshot for the lifetime of this pool.
@@ -254,40 +245,30 @@ impl CounterPool {
         if let Some(cached) = slot.ready.get() {
             return Ok(Some(Arc::clone(cached)));
         }
-        let mut engine = slot.engine.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = engine.as_ref() {
+        let _loading = slot.loading.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = slot.ready.get() {
             return Ok(Some(Arc::clone(cached)));
         }
-        match load_tokenizer(repo, pin, &self.directory) {
-            Ok(Some(tok)) => {
-                let arc = Arc::new(tok);
-                *engine = Some(Arc::clone(&arc));
-                let _ = slot.ready.set(Arc::clone(&arc));
-                // Only count this slot as resident if it is still registered in `self.engines`
-                // (guards against concurrent `evict()` / `clear()` while disk I/O was in flight).
-                let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
-                if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot))
-                    && !slot.loaded.swap(true, Ordering::AcqRel)
-                {
-                    self.loaded_count.fetch_add(1, Ordering::AcqRel);
-                }
-                Ok(Some(arc))
+        let result = load_tokenizer(repo, pin, &self.directory).map(|v| v.map(Arc::new));
+        if let Ok(Some(engine)) = &result {
+            let _ = slot.ready.set(Arc::clone(engine));
+            // Only count this slot as resident if it is still registered in `self.engines`
+            // (guards against concurrent `evict()` / `clear()` while disk I/O was in flight).
+            let map = self.engines.read().unwrap_or_else(|e| e.into_inner());
+            if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot))
+                && !slot.loaded.swap(true, Ordering::AcqRel)
+            {
+                self.loaded_count.fetch_add(1, Ordering::AcqRel);
             }
-            Ok(None) => {
-                let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-                if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
-                    map.remove(&key);
-                }
-                Ok(None)
-            }
-            Err(e) => {
-                let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
-                if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
-                    map.remove(&key);
-                }
-                Err(e)
+        } else {
+            // A failed load and a cache miss can both be retried. Leave any
+            // replacement slot installed by a concurrent caller untouched.
+            let mut map = self.engines.write().unwrap_or_else(|e| e.into_inner());
+            if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &slot)) {
+                map.remove(&key);
             }
         }
+        result
     }
 }
 

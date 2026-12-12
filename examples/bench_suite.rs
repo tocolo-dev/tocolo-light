@@ -473,7 +473,7 @@ fn main() -> Result<(), lexcount::Error> {
         #[cfg(feature = "hf-tokenizers")]
         {
             println!(
-                "\n### Lexcount Pure-Rust Exact vs. Hugging Face `tokenizers` 0.22 (`encode_fast`, parallel={})\n",
+                "\n### Lexcount Pure-Rust Exact vs. Hugging Face `tokenizers` 0.23 (`encode_fast`, parallel={})\n",
                 cfg!(feature = "parallel")
             );
             println!(

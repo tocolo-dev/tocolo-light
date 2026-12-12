@@ -1107,7 +1107,10 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.stages_nl_safe && self.added_nl_safe && text.len() >= 131_072 {
+        if self.stages_nl_safe
+            && self.added_nl_safe
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
             use rayon::prelude::*;
             // Prefer newline splits, falling back to inline ASCII/JSON seams when added tokens allow.
             let splits =
@@ -1164,7 +1167,10 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if allow_parallel && self.stages_nl_safe && text.len() >= 131_072 {
+        if allow_parallel
+            && self.stages_nl_safe
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
             use rayon::prelude::*;
             // Fires for single-line/minified-JSON inputs or when added_nl_safe was false.
             let splits = crate::backends::bpe::find_safe_bpe_splits(text, 32_768, true);
@@ -2302,7 +2308,8 @@ mod tests {
             };
             let mut hf = tokenizers::Tokenizer::from_bytes(&bytes).unwrap();
             if let Some(tok) = extra {
-                hf.add_special_tokens(&[tokenizers::AddedToken::from(tok, true)]);
+                hf.add_special_tokens([tokenizers::AddedToken::from(tok, true)])
+                    .unwrap();
             }
             hf.with_padding(None);
             hf.with_truncation(None).unwrap();

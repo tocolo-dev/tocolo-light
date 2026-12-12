@@ -237,6 +237,8 @@ fn one_provisioned_tokenizer() {
         },
     )
     .unwrap();
+    // Newly assigned combining marks must not silently change Qwen's NFC behavior.
+    assert_eq!(c.text("e\u{05c8}\u{0301}").unwrap().tokens, 4);
     vectors(&c, &artifact(repo).unwrap().sha256);
 }
 

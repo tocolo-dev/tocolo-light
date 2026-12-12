@@ -468,7 +468,10 @@ impl CoreBPE {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.fast_ascii.is_nl_safe() && text.len() >= 131_072 {
+        // Permit two 32 KiB chunks even inside DashScope's 100k scalar windows.
+        if self.fast_ascii.is_nl_safe()
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
             use rayon::prelude::*;
             let splits = find_safe_bpe_splits(text, 32_768, true);
             if splits.len() >= 3 {
@@ -624,11 +627,13 @@ impl CoreBPE {
                     },
                 }
             };
-            let piece = &bytes[pos..end];
-            if !piece.is_empty() {
-                total += self.count_piece(piece);
+            if end > pos {
+                total += self.count_piece(&bytes[pos..end]);
+                pos = end;
+            } else {
+                // Empty regex matches must still advance by one scalar.
+                pos = text.ceil_char_boundary(pos + 1);
             }
-            pos = end.max(text.ceil_char_boundary(pos + 1));
         }
         total
     }

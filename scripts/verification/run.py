@@ -377,18 +377,22 @@ def run(args):
                 ],
                 "crate": ["cargo", "package", "--locked", "--allow-dirty"],
             }
+
+            def test_result(log):
+                return {
+                    "status": "passed",
+                    "test_summaries": [
+                        line
+                        for line in log.read_text().splitlines()
+                        if line.startswith("test result:")
+                    ],
+                }
+
             results = {}
             for name, cmd in commands.items():
                 try:
                     log = command("rust-" + name, cmd)
-                    results[name] = {
-                        "status": "passed",
-                        "test_summaries": [
-                            line
-                            for line in log.read_text().splitlines()
-                            if line.startswith("test result:")
-                        ],
-                    }
+                    results[name] = test_result(log)
                 except RuntimeError as exc:
                     results[name] = {"status": "failed", "error": str(exc)}
             if results["crate"]["status"] == "passed":
@@ -408,13 +412,21 @@ def run(args):
                         "cli,ffi,parallel",
                     ],
                 )
-                results["crate_consumer"] = {
-                    "status": "passed",
-                    "sha256": sha(crate),
-                    "test_summaries": [
+                results["crate_consumer"] = {**test_result(log), "sha256": sha(crate)}
+                log = command(
+                    "fresh-consumer",
+                    [
+                        sys.executable,
+                        ROOT / "scripts/verification/fresh_consumer.py",
+                        crate.with_suffix(""),
+                    ],
+                )
+                results["fresh_consumer"] = {
+                    **test_result(log),
+                    "resolution": [
                         line
                         for line in log.read_text().splitlines()
-                        if line.startswith("test result:")
+                        if line.startswith(("Consumer lock SHA-256 ", "unicode-"))
                     ],
                 }
             return results

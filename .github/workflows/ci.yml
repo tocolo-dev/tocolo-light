@@ -3,6 +3,27 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - run: cargo check --locked --lib --no-default-features
+      - run: cargo check --locked --lib
+      - run: cargo check --locked --all-targets --features cli,ffi,parallel,hf-tokenizers
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0
+      - run: cargo audit --file Cargo.lock
+      - run: cargo audit --no-fetch --file verification/kani/Cargo.lock
   native:
     strategy:
       fail-fast: false
@@ -199,8 +220,7 @@ jobs:
       - run: RUSTFLAGS="-D warnings" cargo build --profile wasm-release --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim
       - name: Install matching wasm-bindgen-cli from Cargo.lock
         run: |
-          WBG_VER=$(python3 -c 'import tomllib; pkgs = tomllib.loads(open("Cargo.lock", encoding="utf-8").read())["package"]; print(next(p["version"] for p in pkgs if p["name"] == "wasm-bindgen"))')
-          cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
+          python3 scripts/install_wasm_bindgen.py
       - name: Verify full WASM (post-wasm-opt) and slim WASM
         run: |
           wasm-bindgen target/wasm32-unknown-unknown/wasm-release/lexcount.wasm --target nodejs --out-dir target/wasm-js-slim
@@ -250,6 +270,10 @@ jobs:
       - run: cargo test --locked --release --test counts one_provisioned_tokenizer -- --ignored
         env:
           LEXCOUNT_TEST_CACHE: .assets
+      - name: Verify a fresh downstream resolution
+        run: python3 scripts/verification/fresh_consumer.py
+        env:
+          LEXCOUNT_TEST_CACHE: .assets
       - run: python3 scripts/fetch_tokenizer.py gemini-2.5-pro --cache .assets
       - run: cargo test --locked --release --test counts gemini_reference_counts -- --ignored
         env:
@@ -266,6 +290,28 @@ jobs:
           cargo test --locked --release --test counts kimi_long_runs_and_unicode_windows -- --ignored
           cargo test --locked --release --test counts dashscope_unicode_markers_and_windows -- --ignored
           cargo test --locked --release --test counts grok_words_keep_unicode_and_nonword_boundaries -- --ignored
+      - name: Check out the PR base for paired timing
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: target/paired-base
+          persist-credentials: false
+      - name: Compare counts and report paired timings
+        if: github.event_name == 'pull_request'
+        env:
+          RAYON_NUM_THREADS: '2'
+          PYTHONPATH: bindings/python
+        run: |
+          cargo build --locked --release --lib --features ffi,parallel --manifest-path target/paired-base/Cargo.toml --target-dir target/paired-base/target
+          cargo build --locked --release --lib --features ffi,parallel
+          python3 scripts/verification/compare_performance.py target/paired-base/target/release/liblexcount.so target/release/liblexcount.so --cache .assets
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: paired-performance
+          path: target/paired.json
+          if-no-files-found: error
       - name: Verify the Amazon Ergo checkpoint and Bedrock aliases
         env:
           LEXCOUNT_TEST_CACHE: .assets

@@ -21,7 +21,7 @@ fn trim_frame_tail(text: &str, tail: FrameTail) -> &str {
 
 pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -> u64 {
     #[cfg(feature = "parallel")]
-    if text.len() >= 131_072 {
+    if let Some(_permit) = crate::backends::split_permit(text.len()) {
         let stripped = trim_frame_tail(text, config.frame_tail);
         let splits = find_safe_claude_splits(stripped, 32_768);
         if splits.len() >= 3 {

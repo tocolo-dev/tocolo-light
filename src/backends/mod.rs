@@ -20,6 +20,48 @@ pub(crate) mod wordpiece;
 /// UTF-8 bytes of SentencePiece's U+2581 LOWER ONE EIGHTH BLOCK (`▁`) space marker.
 pub(crate) const SP_BYTES: &[u8; 3] = b"\xe2\x96\x81";
 
+// A medium input uses at least two Rayon workers. Under concurrent load,
+// keep excess callers on their own threads instead of queueing behind a
+// smaller pool. The counter protects no data and never blocks a caller.
+#[cfg(feature = "parallel")]
+static MEDIUM_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "parallel")]
+struct SplitPermit {
+    medium: bool,
+}
+
+#[cfg(feature = "parallel")]
+impl Drop for SplitPermit {
+    fn drop(&mut self) {
+        if self.medium {
+            MEDIUM_JOBS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(feature = "parallel")]
+#[inline]
+fn split_permit(len: usize) -> Option<SplitPermit> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if len < 65_536 {
+        return None;
+    }
+    let medium = len < 131_072;
+    if medium {
+        let capacity = rayon::current_num_threads() / 2;
+        let active = MEDIUM_JOBS.load(Relaxed);
+        if active >= capacity {
+            return None;
+        }
+        // On contention, start serial work immediately instead of retrying.
+        MEDIUM_JOBS
+            .compare_exchange(active, active + 1, Relaxed, Relaxed)
+            .ok()?;
+    }
+    Some(SplitPermit { medium })
+}
+
 /// Partition `text` into core-adaptive zero-crossing chunks for intra-document parallelism.
 /// Returns an empty vector in O(1) when running single-threaded (`threads <= 1`) or when
 /// `text` is shorter than `2 * min_chunk_bytes`.

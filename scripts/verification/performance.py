@@ -21,14 +21,15 @@ def median_ns(fn, loops=1):
 def run(cache):
     rows = {}
     long = "English Ελληνικά 日本語 👨🏽‍💻 print(123)\n" * 3000
-    for model in ("gpt-4o", "BAAI/bge-large-en-v1.5"):
+    for model in ("gpt-4o", "BAAI/bge-large-en-v1.5", "Qwen/Qwen3-8B", "qwen-max"):
+        strict = model != "qwen-max"
 
         def open_and_count():
-            with Counter(model, cache=str(cache), exact_text=True) as c:
+            with Counter(model, cache=str(cache), exact_text=strict) as c:
                 require(c.text("hi")["tokens"] > 0, "invalid benchmark output")
 
         cold = median_ns(open_and_count)
-        with Counter(model, cache=str(cache), exact_text=True) as c:
+        with Counter(model, cache=str(cache), exact_text=strict) as c:
             short = "hello κόσμε"
             fits = c.text(long)["tokens"]
             rows[model] = {

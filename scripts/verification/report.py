@@ -92,8 +92,15 @@ def check_release(run, evidence):
             f"{name} missing budget comparisons",
         )
 
-    for name in ("default", "debug", "release", "hf-release", "crate_consumer"):
-        summaries = evidence["rust"][name]["test_summaries"]
+    for name in (
+        "default",
+        "debug",
+        "release",
+        "hf-release",
+        "crate_consumer",
+        "fresh_consumer",
+    ):
+        summaries = evidence["rust"].get(name, {}).get("test_summaries", [])
         require(
             any(re.search(r"ok\. [1-9]\d* passed", line) for line in summaries),
             f"no Rust tests ran for {name}",
@@ -284,7 +291,7 @@ def release(path):
             lines.extend(
                 [
                     "",
-                    f"The independent Messages holdout matched {sum(r['error'] == 0 for r in holdout)}/{len(holdout)} complete requests.",
+                    f"The public Messages regression set matched {sum(r['error'] == 0 for r in holdout)}/{len(holdout)} complete requests.",
                 ]
             )
             for r in holdout:

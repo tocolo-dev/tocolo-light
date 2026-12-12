@@ -57,7 +57,14 @@ class ReleaseCheck(unittest.TestCase):
         }
         self.data["rust"] = {
             name: {"test_summaries": ["test result: ok. 1 passed"]}
-            for name in ("default", "debug", "release", "hf-release", "crate_consumer")
+            for name in (
+                "default",
+                "debug",
+                "release",
+                "hf-release",
+                "crate_consumer",
+                "fresh_consumer",
+            )
         }
         self.data["proof"].update(
             harness=PROOF, summary="1 successfully verified harnesses"
@@ -172,6 +179,11 @@ class ReleaseCheck(unittest.TestCase):
     def test_empty_rust_suite(self):
         self.data["rust"]["release"]["test_summaries"] = ["test result: ok. 0 passed"]
         with self.assertRaisesRegex(AssertionError, "no Rust tests"):
+            self.check()
+
+    def test_fresh_consumer_cannot_be_replaced_by_locked_crate(self):
+        del self.data["rust"]["fresh_consumer"]
+        with self.assertRaisesRegex(AssertionError, "fresh_consumer"):
             self.check()
 
     def test_missing_reference(self):

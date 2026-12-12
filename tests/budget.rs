@@ -325,6 +325,12 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
     let indented_json = "{\n  \"model\": \"claude-opus-5-5\",\n  \"status\": \"active\",\n  \"items\": [\n    \"alpha\",\n    \"beta\",\n    \"日本語テスト\"\n  ],\n  \"count\": 12345\n},\n".repeat(2_800);
     let mixed_unicode =
         "The quick brown fox. Café 南山 🧪 don't\r\n\n\nline two日本語\n".repeat(4_500);
+    // Exercise the first eligible pair of 32 KiB chunks, including a
+    // decomposed mark, controls and a safe seam near the cut.
+    let one_line = "English Ελληνικά e\u{301} 日本語 👨🏽‍💻 <|endoftext|> X\n";
+    let mut threshold = one_line.repeat(65_536 / one_line.len());
+    threshold.push_str(&"x".repeat(65_536 - threshold.len()));
+    let medium = one_line.repeat(1_100);
     let double_newline = "hello world\n\n".repeat(12_000);
 
     let serial_pool = rayon::ThreadPoolBuilder::new()
@@ -333,6 +339,8 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
         .unwrap();
 
     for id in [
+        "qwen-max",
+        "Qwen/Qwen3-8B",
         "gpt-4o",
         "text-embedding-3-small",
         "claude-opus-5-5",
@@ -353,6 +361,8 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
     ] {
         let c = Counter::new(id, opts).unwrap();
         for (kind, doc) in [
+            ("threshold", &threshold),
+            ("medium", &medium),
             ("multiline_ascii", &multiline_ascii),
             ("singleline_ascii", &singleline_ascii),
             ("minified_json", &minified_json),

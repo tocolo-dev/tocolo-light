@@ -189,6 +189,29 @@ pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) ->
     crate::PrefixHint::Fits(tokens)
 }
 
+const DASHSCOPE_WINDOW: usize = 100_000;
+
+// A newline belongs to the next piece. In ASCII, byte and scalar offsets
+// coincide, so the last newline at or before the limit is exactly where the
+// greedy packer breaks. A line longer than the limit splits at the limit.
+fn ascii_windows(bytes: &[u8], limit: usize) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start == bytes.len() {
+            return None;
+        }
+        let end = if bytes.len() - start <= limit {
+            bytes.len()
+        } else {
+            memchr::memrchr(b'\n', &bytes[start + 1..=start + limit])
+                .map_or(start + limit, |offset| start + 1 + offset)
+        };
+        let range = start..end;
+        start = end;
+        Some(range)
+    })
+}
+
 /// Single-pass prefix hint for DashScope on ASCII inputs (avoids full-tail tokenization).
 pub(crate) fn dashscope_budget_prefix_hint(
     bpe: &CoreBPE,
@@ -207,13 +230,7 @@ pub(crate) fn dashscope_budget_prefix_hint(
             tokens_at_cut: Some(0),
         });
     }
-    const LIMIT: usize = 100_000;
-    let bytes = text.as_bytes();
     let mut tokens = 0u64;
-    let mut window_start = 0usize;
-    let mut window_len = 0usize;
-    let mut piece_start = 0usize;
-    let mut piece_len = 0usize;
     let ordinary = |s: usize, e: usize, tokens: &mut u64| -> Option<crate::PrefixHint> {
         let rem = budget - *tokens;
         match bpe.budget_prefix_hint(&text[s..e], rem) {
@@ -265,32 +282,10 @@ pub(crate) fn dashscope_budget_prefix_hint(
         }
         ordinary(pos, end, tokens)
     };
-    if text.len() <= LIMIT {
-        return Some(step(0, text.len(), &mut tokens).unwrap_or(crate::PrefixHint::Fits(tokens)));
-    }
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'\n' || piece_len == LIMIT {
-            if window_len + piece_len > LIMIT {
-                if let Some(hint) = step(window_start, piece_start, &mut tokens) {
-                    return Some(hint);
-                }
-                window_start = piece_start;
-                window_len = 0;
-            }
-            window_len += piece_len;
-            piece_start = i;
-            piece_len = 0;
-        }
-        piece_len += 1;
-    }
-    if window_len + piece_len > LIMIT {
-        if let Some(hint) = step(window_start, piece_start, &mut tokens) {
+    for range in ascii_windows(text.as_bytes(), DASHSCOPE_WINDOW) {
+        if let Some(hint) = step(range.start, range.end, &mut tokens) {
             return Some(hint);
         }
-        window_start = piece_start;
-    }
-    if let Some(hint) = step(window_start, text.len(), &mut tokens) {
-        return Some(hint);
     }
     Some(crate::PrefixHint::Fits(tokens))
 }
@@ -445,9 +440,9 @@ pub(crate) fn dashscope_count_ordinary(bpe: &CoreBPE, text: &str) -> usize {
 fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
     use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
-    const LIMIT: usize = 100_000;
+    let ascii = text.is_ascii();
     let normalized: String;
-    let text = if !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+    let text = if !ascii && is_nfc_quick(text.chars()) != IsNormalized::Yes {
         normalized = text.nfc().collect();
         normalized.as_str()
     } else {
@@ -460,14 +455,28 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
             bpe.count_ordinary(s)
         }
     };
-    if text.len() <= LIMIT {
+    if text.len() <= DASHSCOPE_WINDOW {
         return count(text);
     }
+    let windows = if ascii {
+        ascii_windows(text.as_bytes(), DASHSCOPE_WINDOW).collect::<Vec<_>>()
+    } else {
+        scalar_windows(text, DASHSCOPE_WINDOW)
+    };
+    #[cfg(feature = "parallel")]
+    if windows.len() >= 2 {
+        use rayon::prelude::*;
+        return windows.par_iter().map(|r| count(&text[r.clone()])).sum();
+    }
+    windows.iter().map(|r| count(&text[r.clone()])).sum()
+}
+
+fn scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
     let mut windows: Vec<std::ops::Range<usize>> = Vec::new();
     let mut window_start = 0;
     let mut window_len = 0;
     let mut add_piece = |start, len| {
-        if window_len + len > LIMIT {
+        if window_len + len > limit {
             windows.push(window_start..start);
             window_start = start;
             window_len = 0;
@@ -477,7 +486,7 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
     let mut piece_start = 0;
     let mut piece_len = 0;
     for (i, ch) in text.char_indices() {
-        if ch == '\n' || piece_len == LIMIT {
+        if ch == '\n' || piece_len == limit {
             add_piece(piece_start, piece_len);
             piece_start = i;
             piece_len = 0;
@@ -486,10 +495,27 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
     }
     add_piece(piece_start, piece_len);
     windows.push(window_start..text.len());
-    #[cfg(feature = "parallel")]
-    if windows.len() >= 2 {
-        use rayon::prelude::*;
-        return windows.par_iter().map(|r| count(&text[r.clone()])).sum();
+    windows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_windows_match_scalar_packing() {
+        // Every placement of leading, trailing, adjacent and internal newlines.
+        for mask in 0..4096 {
+            let text: String = (0..12)
+                .map(|i| if mask & (1 << i) == 0 { 'x' } else { '\n' })
+                .collect();
+            for limit in 1..=12 {
+                assert_eq!(
+                    ascii_windows(text.as_bytes(), limit).collect::<Vec<_>>(),
+                    scalar_windows(&text, limit),
+                    "{text:?} at {limit}"
+                );
+            }
+        }
     }
-    windows.iter().map(|r| count(&text[r.clone()])).sum()
 }

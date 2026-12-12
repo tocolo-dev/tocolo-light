@@ -1,0 +1,46 @@
+"""Build an independent consumer, resolving dependencies without Lexcount's lockfile."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import tomllib
+
+from common import ROOT, sha
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("crate", nargs="?", type=Path, default=ROOT)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="lexcount-downstream-") as temp:
+        app = Path(temp)
+        (app / "src").mkdir()
+        shutil.copy(ROOT / "verification/bindings/consumer.rs", app / "src/lib.rs")
+        (app / "Cargo.toml").write_text(
+            '[workspace]\n[package]\nname = "lexcount-consumer"\nversion = "0.0.0"\n'
+            'edition = "2024"\nrust-version = "1.91"\n[dependencies]\n'
+            f"lexcount = {{ path = {json.dumps(args.crate.resolve().as_posix(), ensure_ascii=False)} }}\n",
+            encoding="utf-8",
+        )
+        env = dict(
+            os.environ,
+            LEXCOUNT_TEST_CACHE=str(Path(os.environ["LEXCOUNT_TEST_CACHE"]).resolve()),
+        )
+        env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
+        subprocess.run(["cargo", "generate-lockfile"], cwd=app, env=env, check=True)
+        lock = app / "Cargo.lock"
+        print("Consumer lock SHA-256", sha(lock), flush=True)
+        for row in tomllib.loads(lock.read_text())["package"]:
+            if row["name"].startswith("unicode-"):
+                print(row["name"], row["version"], flush=True)
+        subprocess.run(
+            ["cargo", "test", "--locked", "--lib"], cwd=app, env=env, check=True
+        )
+
+
+if __name__ == "__main__":
+    main()
