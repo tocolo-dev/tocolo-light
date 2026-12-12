@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -30,7 +30,7 @@ For raw text, inspect the `quality` and `method` returned by `text()`. The catal
 - **Full input.** Use `text()` for a string or `count_request()` for a structured prompt. For example, the bundled `gpt-4o` encoding counts `hello world` as two tokens before chat framing. Lexcount returns counts and, where supported, byte spans. Use an encoder such as `tiktoken` or Hugging Face `tokenizers` if you need vocabulary IDs.
 - **Large files.** `estimate_sampled()` and `estimate_file_sampled()` sample portions of the input. The default 1% target guides sampling. Actual error can be larger, especially when a short region contains unusually dense text. Use `check_context_sampled()` for budget decisions and check `provisional`. Only opt into `check_context_sampled_provisional()` or `count-dir --provisional-budget` if statistical decisions are acceptable.
 
-The December 2026 catalog combines `models.dev` metadata with SHA-256 pins for tokenizer files. It covers **455 model identifiers** and **185 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **155 image, 98 audio, 73 PDF, 120 single-user chat, and 247 priced (42 long-context tiered) profiles**.
+The December 2026 catalog combines `models.dev` metadata with SHA-256 pins for tokenizer files. It covers **456 model identifiers** and **185 pinned tokenizer artifacts** across OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI, and speech/embedding checkpoints—including **156 image, 99 audio, 74 PDF, 120 single-user chat, and 248 priced (43 long-context tiered) profiles**.
 
 ## Key Capabilities
 

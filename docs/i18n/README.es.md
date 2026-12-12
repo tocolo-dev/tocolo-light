@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -30,7 +30,7 @@ Para texto sin formato, consulta los campos `quality` y `method` de `text()`. El
 - **Entrada completa.** Usa `text()` para una cadena o `count_request()` para una solicitud estructurada. Con la codificación incluida para `gpt-4o`, `hello world` ocupa dos tokens antes de añadir el formato del chat. Lexcount devuelve conteos y, si el método lo permite, rangos de bytes. Para obtener los identificadores del vocabulario, usa un codificador como `tiktoken` o `tokenizers` de Hugging Face.
 - **Archivos grandes.** `estimate_sampled()` y `estimate_file_sampled()` examinan fragmentos de la entrada. El objetivo predeterminado del 1 % orienta el muestreo. El error real puede ser mayor, sobre todo si un fragmento corto concentra muchos tokens. Para comprobar un límite, usa `check_context_sampled()` y consulta `provisional`. Usa `check_context_sampled_provisional()` o `count-dir --provisional-budget` solo si puedes aceptar decisiones estadísticas.
 
-El catálogo integrado (**instantánea de diciembre de 2026**: `models.dev` + revisiones de origen fijadas con SHA-256) cubre **455 identificadores de modelos** y **185 artefactos de tokenizador fijados** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y checkpoints de voz/embeddings—incluyendo **155 perfiles de imagen, 98 de audio, 73 de PDF, 120 plantillas de chat verificadas y 247 modelos con tarifas (42 con tramos de contexto largo)**.
+El catálogo integrado (**instantánea de diciembre de 2026**: `models.dev` + revisiones de origen fijadas con SHA-256) cubre **456 identificadores de modelos** y **185 artefactos de tokenizador fijados** de OpenAI, Anthropic, Google, Qwen/Alibaba, Mistral, DeepSeek, Kimi/Moonshot, GLM/Z.ai, MiniMax, Cohere, Amazon Bedrock/Ergo, xAI, Meta, NVIDIA, LiquidAI, IBM Granite, AllenAI, Baidu, Tencent, StepFun, Reflection, InclusionAI y checkpoints de voz/embeddings—incluyendo **156 perfiles de imagen, 99 de audio, 74 de PDF, 120 plantillas de chat verificadas y 248 modelos con tarifas (43 con tramos de contexto largo)**.
 
 ## Capacidades principales
 

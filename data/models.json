@@ -2892,6 +2892,23 @@
     }
   },
   {
+    "id": "gpt-6.3-astra",
+    "provider": "openai",
+    "task": "reasoning",
+    "released": "2026-12-11",
+    "backend": "proxy",
+    "vision": "patch6",
+    "pdf": "openai",
+    "audio": {
+      "input": "rate10"
+    },
+    "limits": {
+      "context_window": 1050000,
+      "max_input_tokens": 922000,
+      "max_output_tokens": 128000
+    }
+  },
+  {
     "id": "gpt-audio-1.5",
     "provider": "openai",
     "task": "speech_to_speech",

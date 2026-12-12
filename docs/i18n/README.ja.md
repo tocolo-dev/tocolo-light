@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Pure Rust · Zero CMake](https://img.shields.io/badge/build-pure%20Rust%20%C2%B7%200%20CMake-orange.svg)
 ![MSRV: 1.91+](https://img.shields.io/badge/MSRV-1.91%2B-informational.svg)
-![Catalog: 455 IDs · 185 Pins](https://img.shields.io/badge/catalog-455%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
+![Catalog: 456 IDs · 185 Pins](https://img.shields.io/badge/catalog-456%20IDs%20%C2%B7%20185%20pins-2ea44f.svg)
 ![Targets: 10 Targets · Native + WASM + CLI](https://img.shields.io/badge/targets-10%20targets%20%C2%B7%20native%20%2B%20WASM%20%2B%20CLI-8250df.svg)
 ![Network: Zero on Counting Path](https://img.shields.io/badge/runtime%20network-0%20calls-0e8a6d.svg)
 
@@ -30,7 +30,7 @@
 - **入力全体を計測する場合**は、文字列には `text()`、構造化リクエストには `count_request()` を使います。たとえば、組み込みの `gpt-4o` エンコーディングでは、会話の書式を加える前の `hello world` は 2 トークンです。Lexcount はトークン数を返し、対応するバックエンドではバイト範囲も取得できます。語彙 ID が必要な場合は `tiktoken` や Hugging Face の `tokenizers` を使ってください。
 - **大きなファイル**では `estimate_sampled()` や `estimate_file_sampled()` で入力の一部を抽出して推定できます。既定の 1% はサンプリングの目標値です。短い区間にトークンが集中する場合など、実際の誤差はこれより大きくなることがあります。上限の判定には `check_context_sampled()` を使い、`provisional` を確認してください。統計的な誤判定を許容できる場合のみ `check_context_sampled_provisional()` または `count-dir --provisional-budget` を使います。
 
-同梱カタログ（**2026 年 12 月スナップショット**: `models.dev` + SHA-256 固定の上流リビジョン）は **455 種類のモデル識別子**と **185 個の検証済みトークナイザーアーティファクト**をカバーし、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI および音声・埋め込みモデルに対応しています（**画像 155、音声 98、PDF 73、検証済みチャットテンプレート 120、料金設定 247 モデル（うち 42 モデルはロングコンテキスト段階料金対応）**）。
+同梱カタログ（**2026 年 12 月スナップショット**: `models.dev` + SHA-256 固定の上流リビジョン）は **456 種類のモデル識別子**と **185 個の検証済みトークナイザーアーティファクト**をカバーし、OpenAI、Anthropic、Google、Qwen/Alibaba、Mistral、DeepSeek、Kimi/Moonshot、GLM/Z.ai、MiniMax、Cohere、Amazon Bedrock/Ergo、xAI、Meta、NVIDIA、LiquidAI、IBM Granite、AllenAI、Baidu、Tencent、StepFun、Reflection、InclusionAI および音声・埋め込みモデルに対応しています（**画像 156、音声 99、PDF 74、検証済みチャットテンプレート 120、料金設定 248 モデル（うち 43 モデルはロングコンテキスト段階料金対応）**）。
 
 ## 主な機能
 

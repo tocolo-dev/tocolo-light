@@ -286,7 +286,13 @@ impl Counter {
         };
         Ok(Count {
             tokens,
-            quality: Quality::Formula,
+            // Astra 6.3's published video example matches the 6-series grid.
+            // Its standalone image resizing policy is not separately specified.
+            quality: if self.model.id == "gpt-6.3-astra" {
+                Quality::Estimate
+            } else {
+                Quality::Formula
+            },
             unit: CountUnit::Tokens,
             method: format!("{rule:?}/{detail:?}"),
         })
@@ -657,6 +663,8 @@ impl Counter {
     }
 
     /// Estimate video input tokens from clip duration, sampling FPS (default 1.0), and optional frame dimensions.
+    /// For GPT-6.3 Astra, supply a single read's duration, requested FPS and
+    /// resized dimensions. Count audio separately. Repeat for each additional read.
     pub fn video(
         &self,
         duration_ms: u64,
@@ -716,7 +724,12 @@ impl Counter {
         let (per_frame, method) = match (width, height) {
             (Some(w), Some(h)) if self.model.vision.is_some() => {
                 let img = self.image(w, h, detail)?;
-                (img.tokens, format!("video:{}@{fps}fps", img.method))
+                let prefix = if self.model.id == "gpt-6.3-astra" {
+                    "video:astra_precompression"
+                } else {
+                    "video"
+                };
+                (img.tokens, format!("{prefix}:{}@{fps}fps", img.method))
             }
             (None, None) if self.model.vision == Some(Vision::GeminiTiled) => {
                 let tok = if detail == Detail::Low { 66 } else { 258 };

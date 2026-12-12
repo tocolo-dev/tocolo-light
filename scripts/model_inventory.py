@@ -104,7 +104,9 @@ def main() -> None:
         ]
     )
     for m in models:
-        if audio := m.get("audio"):
+        if m["id"] == "gpt-6.3-astra":
+            lines.append("| `gpt-6.3-astra` | Estimated 10 context tokens/s, billed at twice the count | — |")
+        elif audio := m.get("audio"):
             lines.append(
                 f"| `{m['id']}` | {audio_labels.get(audio.get('input'), '—')} | {audio_labels.get(audio.get('output'), '—')} |"
             )

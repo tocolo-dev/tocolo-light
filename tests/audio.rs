@@ -846,6 +846,17 @@ fn headerless_vbr_uses_the_same_bounded_frame_samples_from_disk_and_bytes() {
         assert_eq!(bytes.unit, expected.unit);
         assert_eq!(bytes.quality, Quality::Estimate);
     }
+    // A quiet passage hidden between louder sections in a short VBR
+    // recording. Sampling can miss it or overrepresent it.
+    let mut uneven = body.repeat(153);
+    uneven.extend_from_slice(&intro.repeat(3));
+    uneven.extend_from_slice(&body.repeat(321));
+    std::fs::write(&path, &uneven).unwrap();
+    let expected = c.audio((153 + 192 + 321) * 1152, 48_000, Input).unwrap();
+    let probe = c.audio_bytes(&uneven, Input, false).unwrap();
+    assert_eq!(probe.tokens, expected.tokens);
+    assert_eq!(probe, c.audio_file(&path, Input, false).unwrap());
+
     // Both orders matter. A low-bitrate intro or outro can occupy only a
     // small fraction of the bytes while carrying half the audio duration.
     for (first, second) in [(&intro[..96], &body[..]), (&body[..], &intro[..96])] {

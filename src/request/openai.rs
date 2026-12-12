@@ -247,6 +247,8 @@ impl<'de> Deserialize<'de> for ResponsesToolOutput {
                                         | "output_text"
                                         | "refusal"
                                         | "input_image"
+                                        | "input_audio"
+                                        | "input_video_reference"
                                         | "input_file"
                                 )
                             })
@@ -340,6 +342,25 @@ pub enum ResponsesPart {
         /// Image detail tier.
         #[serde(default)]
         detail: Detail,
+    },
+    /// Inline recording. Remote audio references require provider access.
+    InputAudio {
+        /// Base64 audio data URL.
+        audio_url: Option<String>,
+        /// Remote audio cannot be counted offline.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file_id: Option<String>,
+    },
+    /// A video reference leaves the actual reads up to the model.
+    InputVideoReference {
+        /// Provider or client side execution.
+        execution: Option<String>,
+        /// Provider file for server execution.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file_id: Option<String>,
+        /// Client-side video identifier.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        video_id: Option<String>,
     },
     /// Inline base64 file part (PDF, text, image, or audio).
     InputFile {
@@ -885,6 +906,68 @@ pub(crate) fn count_canonical(
     })
 }
 
+fn inline_media(url: Option<&str>, family: &str) -> Result<Vec<u8>, Error> {
+    let (mime, bytes) = decode_data_uri(url.unwrap_or_default())?.ok_or_else(|| {
+        Error::Unsupported(format!(
+            "supply an inline {family} data URL for offline counting"
+        ))
+    })?;
+    if !mime.starts_with(family) || bytes.is_empty() {
+        return Err(Error::Invalid(format!("invalid inline {family} data")));
+    }
+    Ok(bytes)
+}
+
+// The Responses protocol wraps a completed client read in an object with
+// image frames and an optional recording. Charge only returned media.
+// https://developers.openai.com/api/docs/guides/tools-video-understanding
+fn video_read_parts(output: &ResponsesToolOutput) -> Result<Vec<ContentPart>, Error> {
+    // The client can return an explanation if the media is unavailable.
+    if let ResponsesToolOutput::Text(text) = output
+        && !text.is_empty()
+    {
+        return Ok(vec![ContentPart::Text { text: text.clone() }]);
+    }
+    let ResponsesToolOutput::Json(Value::Object(data)) = output else {
+        return Err(Error::Invalid("expected a video read output object".into()));
+    };
+    let mut parts = Vec::new();
+    if let Some(frames) = data.get("frames") {
+        let frames = frames
+            .as_array()
+            .ok_or_else(|| Error::Invalid("expected a video frame list".into()))?;
+        let mut previous = -1.0;
+        for frame in frames {
+            let timestamp = frame["timestamp_seconds"]
+                .as_f64()
+                .filter(|t| *t >= 0.0 && *t > previous)
+                .ok_or_else(|| Error::Invalid("expected increasing video timestamps".into()))?;
+            previous = timestamp;
+            parts.push(ContentPart::ImageBytes {
+                data: inline_media(frame["image_url"].as_str(), "image/")?,
+                detail: Detail::Original,
+            });
+        }
+    }
+    if let Some(audio) = data.get("audio").filter(|a| !a.is_null()) {
+        if !audio["start_seconds"]
+            .as_f64()
+            .is_some_and(|start| start >= 0.0)
+        {
+            return Err(Error::Invalid(
+                "expected a nonnegative video audio start time".into(),
+            ));
+        }
+        parts.push(ContentPart::AudioBytes {
+            data: inline_media(audio["audio_url"].as_str(), "audio/")?,
+        });
+    }
+    if parts.is_empty() {
+        return Err(Error::Invalid("video read contains no media".into()));
+    }
+    Ok(parts)
+}
+
 fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Error> {
     let mut parts = Vec::with_capacity(ps.len());
     for p in ps {
@@ -910,6 +993,21 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
                     data: bytes,
                     detail: *detail,
                 });
+            }
+            ResponsesPart::InputAudio { audio_url, file_id } => {
+                if file_id.is_some() {
+                    return Err(Error::Unsupported(
+                        "remote audio cannot be counted offline".into(),
+                    ));
+                }
+                parts.push(ContentPart::AudioBytes {
+                    data: inline_media(audio_url.as_deref(), "audio/")?,
+                });
+            }
+            ResponsesPart::InputVideoReference { .. } => {
+                return Err(Error::Unsupported(
+                    "video references have unknown future reads offline; supply a video_read_call_output or estimate each segment with video()".into(),
+                ));
             }
             ResponsesPart::InputFile {
                 file_data,
@@ -970,16 +1068,20 @@ impl ResponsesRequest {
 
     /// Convert this OpenAI Responses API payload into a canonical [`Request`].
     pub fn to_canonical(&self) -> Result<Request, Error> {
-        Ok(self.to_canonical_with_warnings_inner(true)?.0)
+        Ok(self
+            .to_canonical_with_warnings_inner(true, self.model.as_deref())?
+            .0)
     }
 
-    pub(crate) fn to_canonical_with_warnings_inner(
+    fn to_canonical_with_warnings_inner(
         &self,
         reject_remote: bool,
+        model: Option<&str>,
     ) -> Result<(Request, Vec<String>), Error> {
         if reject_remote {
             self.reject_remote_context()?;
         }
+        let mut extra_warnings = Vec::new();
         let mut canonical = Request::default();
         if let Some(instructions) = &self.instructions {
             canonical.system = Some(vec![ContentPart::Text {
@@ -1037,20 +1139,34 @@ impl ResponsesRequest {
                             output,
                             call_id,
                         } => {
-                            if kind != "function_call_output" {
-                                return Err(Error::Invalid(format!(
-                                    "unexpected Responses item type {kind}"
-                                )));
-                            }
-                            let parts = match output {
-                                ResponsesToolOutput::Text(s) => {
-                                    vec![ContentPart::Text { text: s.clone() }]
+                            let parts = match kind.as_str() {
+                                "video_read_call_output" => {
+                                    if model.is_some_and(|id| id != "gpt-6.3-astra") {
+                                        return Err(Error::Unsupported(
+                                            "video reads require gpt-6.3-astra".into(),
+                                        ));
+                                    }
+                                    let parts = video_read_parts(output)?;
+                                    if !matches!(output, ResponsesToolOutput::Text(_)) {
+                                        extra_warnings.push("Video frames counted as images before compression. Audio counts are context tokens. Future reads are unknown.".into());
+                                    }
+                                    parts
                                 }
-                                ResponsesToolOutput::Parts(ps) => convert_responses_parts(ps)?,
-                                ResponsesToolOutput::Json(v) => {
-                                    vec![ContentPart::Text {
-                                        text: v.to_string(),
-                                    }]
+                                "function_call_output" => match output {
+                                    ResponsesToolOutput::Text(s) => {
+                                        vec![ContentPart::Text { text: s.clone() }]
+                                    }
+                                    ResponsesToolOutput::Parts(ps) => convert_responses_parts(ps)?,
+                                    ResponsesToolOutput::Json(v) => {
+                                        vec![ContentPart::Text {
+                                            text: v.to_string(),
+                                        }]
+                                    }
+                                },
+                                _ => {
+                                    return Err(Error::Invalid(format!(
+                                        "unexpected Responses item type {kind}"
+                                    )));
                                 }
                             };
                             canonical.messages.push(Message {
@@ -1071,7 +1187,6 @@ impl ResponsesRequest {
                 "Responses API request requires non-empty input or instructions".into(),
             ));
         }
-        let mut extra_warnings = Vec::new();
         for tool in &self.tools {
             if let Some(obj) = tool.as_object() {
                 if obj.get("type").and_then(Value::as_str) == Some("function") {
@@ -1207,7 +1322,7 @@ impl Counter {
             return Ok(single);
         } else {
             let (canonical, extra_warnings) =
-                request.to_canonical_with_warnings_inner(reject_remote)?;
+                request.to_canonical_with_warnings_inner(reject_remote, Some(&self.model.id))?;
             let mut r = if is_openai_family {
                 let mut r = count_canonical(self, &canonical, None)?;
                 r.method = format!("openai_responses/{}", self.text_method());

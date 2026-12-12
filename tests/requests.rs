@@ -1493,3 +1493,127 @@ fn trim_never_separates_parallel_responses_calls_from_their_results() {
         .unwrap();
     assert_eq!(unpaired.dropped_messages, 1);
 }
+
+#[test]
+fn astra_distinguishes_returned_media_from_unknown_reads() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use lexcount::{Detail, Error, Quality, ResponsesRequest};
+    use serde_json::json;
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let video = c
+        .video(2000, Some(2.0), Some(768), Some(432), Detail::Original)
+        .unwrap();
+    assert_eq!(video.tokens, 4 * 404);
+    assert_eq!(video.quality, Quality::Estimate);
+    assert!(video.method.contains("precompression"));
+    assert_eq!(
+        c.image(768, 432, Detail::Original).unwrap().quality,
+        Quality::Estimate
+    );
+    let image = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(include_bytes!("fixtures/square.png"))
+    );
+    let audio = format!(
+        "data:audio/wav;base64,{}",
+        STANDARD.encode(include_bytes!("fixtures/silence.wav"))
+    );
+    let frame = json!({"timestamp_seconds":0.0,"image_url":image});
+    let read = |frames| {
+        serde_json::from_value::<ResponsesRequest>(json!({"input":[
+        {"type":"video_read_call_output","status":"completed","call_id":"call_1","execution":"client",
+         "output":{"frames":frames, "audio":{"start_seconds":0,"audio_url":audio}}}
+    ]})).unwrap()
+    };
+    let unavailable = serde_json::from_value::<ResponsesRequest>(json!({"input":[
+        {"type":"video_read_call_output","call_id":"call_1","output":"Unavailable media"}
+    ]}))
+    .unwrap();
+    assert!(c.openai_responses(&unavailable).unwrap().breakdown.text > 0);
+    let req = read(json!([frame]));
+    let count = c.openai_responses(&req).unwrap();
+    assert!(count.breakdown.images > 0 && count.breakdown.audio > 0);
+    assert_eq!(
+        count.breakdown,
+        c.count_request(&req.to_canonical().unwrap())
+            .unwrap()
+            .breakdown
+    );
+    assert!(count.warnings.iter().any(|w| w.contains("compression")));
+    assert!(
+        Counter::new("gpt-4o", Options::default())
+            .unwrap()
+            .openai_responses(&req)
+            .is_err()
+    );
+    assert!(c.openai_responses(&read(json!([frame, frame]))).is_err());
+    assert!(matches!(
+        c.openai_responses(&read(
+            json!([{"timestamp_seconds":0,"image_url":"https://example.invalid/a.jpg"}])
+        )),
+        Err(Error::Unsupported(_))
+    ));
+    let part = |p| {
+        serde_json::from_value::<ResponsesRequest>(json!({"input":[{"role":"user","content":[p]}]}))
+            .unwrap()
+    };
+    let reference =
+        part(json!({"type":"input_video_reference","execution":"server","file_id":"file-abc"}));
+    assert!(matches!(
+        c.openai_responses(&reference),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(c.openai_responses_with_prior(&reference, 10).is_err());
+    assert!(
+        c.openai_responses(&part(json!({"type":"input_audio","file_id":"file-abc"})))
+            .is_err()
+    );
+    let plain = c
+        .openai_responses(&part(json!({"type":"input_audio","audio_url":audio})))
+        .unwrap();
+    assert_eq!(plain.breakdown.audio, count.breakdown.audio);
+}
+
+#[test]
+fn astra_audio_context_and_pricing_are_distinct() {
+    use lexcount::{ContentPart, Message, Request, Role, Usage};
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let req = Request {
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![ContentPart::AudioFrames {
+                frames: 60 * 24_000,
+                sample_rate: 24_000,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let profile = c.profile_request(&req, None).unwrap();
+    assert_eq!(profile.breakdown.audio, 600);
+    let cost = profile.estimated_cost.unwrap();
+    assert_eq!(cost.trillionths_usd["input_audio"], "9600000000");
+    assert!(c.billable_audio_input(u64::MAX).is_err());
+    let media = c
+        .estimate_cost(
+            &Usage {
+                input: 1616,
+                input_audio: c.billable_audio_input(20).unwrap(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(media.total_trillionths(), 13_248_000_000);
+    let long = c
+        .estimate_cost(
+            &Usage {
+                input: 272_001,
+                input_audio: 1_200,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(long.trillionths_usd["input_audio"], "19200000000");
+}

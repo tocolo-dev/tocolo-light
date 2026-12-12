@@ -273,6 +273,13 @@ impl Counter {
                 };
                 (frames.div_ceil(2048), quality, "fish_dac_semantic_frames")
             }
+            AudioMethod::Rate10 if self.model.id == "gpt-6.3-astra" => duration_count(
+                frames,
+                sample_rate,
+                10,
+                1,
+                "astra_audio_context_10tps_billable_x2",
+            )?,
             AudioMethod::Rate10 => {
                 duration_count(frames, sample_rate, 10, 1, "audio_10_tokens_per_second")?
             }
@@ -1396,8 +1403,8 @@ fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader
     Mp3VbrHeader::None
 }
 
-/// Probe at most 128 KiB of MPEG frame data after removing ID3 tags. Read
-/// short clips in full. For longer clips count a 32 KiB prefix and sample
+/// Walk unindexed clips up to 1 MiB after removing ID3 tags. For longer
+/// clips use at most 128 KiB. Count a 32 KiB prefix and sample
 /// equal byte strata across the rest, using the same offsets on disk and in memory.
 fn probe_mp3_window<'a>(
     total_audio_bytes: u64,
@@ -1465,6 +1472,23 @@ fn probe_mp3_window<'a>(
         Mp3VbrHeader::None => {}
     }
 
+    // A minute of VBR speech or music can vary far more than the bounded
+    // sample suggests. Extend only unindexed clips, after the Xing fast path.
+    const WALK_LIMIT: u64 = 1024 * 1024;
+    let complete;
+    let window = if !window_is_full_audio && total_audio_bytes <= WALK_LIMIT {
+        complete = match prefix {
+            Cow::Borrowed(_) => read(0, total_audio_bytes as usize)?,
+            Cow::Owned(mut bytes) => {
+                let tail = read(prefix_len, (total_audio_bytes - prefix_len) as usize)?;
+                bytes.extend_from_slice(&tail);
+                Cow::Owned(bytes)
+            }
+        };
+        complete.as_ref()
+    } else {
+        window
+    };
     // Walk complete, consecutive headers. A silence-heavy intro can have
     // a radically different bitrate, so count its frames once and extrapolate
     // only over bytes not accounted for by the prefix.
@@ -1490,7 +1514,7 @@ fn probe_mp3_window<'a>(
     const SCALE: u128 = 1 << 32;
     let mut density = 0u128;
     let mut valid = 0u128;
-    if !window_is_full_audio {
+    if total_audio_bytes > WALK_LIMIT {
         let span = total_audio_bytes - prefix_len;
         for index in 0..STRATA {
             let center = u128::from(span) * u128::from(2 * index + 1) / u128::from(2 * STRATA);

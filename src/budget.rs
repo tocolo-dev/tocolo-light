@@ -1319,6 +1319,7 @@ fn build_comparison(
 ) -> Result<(ModelComparison, Option<u128>), Error> {
     let ctx = counter.check_context(tokens, options.output_tokens)?;
     let non_audio = tokens.saturating_sub(audio_tokens);
+    let audio_tokens = counter.billable_audio_input(audio_tokens)?;
     let billed_cache = non_audio.min(options.cache_read_tokens);
     let billed_input = non_audio.saturating_sub(billed_cache);
     // Try exact modality + cache_read split first; gracefully fall back ONLY on `Unsupported`

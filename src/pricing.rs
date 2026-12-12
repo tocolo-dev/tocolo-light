@@ -95,7 +95,7 @@ pub struct Usage {
     pub cache_read: u64,
     /// Prompt tokens written to cache.
     pub cache_write: u64,
-    /// Audio input tokens.
+    /// Billable audio input tokens. See [`Counter::billable_audio_input`].
     pub input_audio: u64,
     /// Audio output tokens.
     pub output_audio: u64,
@@ -375,7 +375,14 @@ impl PriceSheet {
             active_tier.as_ref().and_then(|t| t.cache_write),
             None,
         );
-        let effective_input_audio = resolve_rate(r.input_audio, None, None);
+        // Standard Astra audio usage already includes the billing multiplier.
+        // Its billable tokens share the ordinary input tier.
+        let effective_input_audio =
+            if id == "gpt-6.3-astra" && r.input_audio.is_some() && r.input_audio == r.input {
+                effective_input
+            } else {
+                resolve_rate(r.input_audio, None, None)
+            };
         let effective_output_audio = resolve_rate(r.output_audio, None, None);
         let effective_reasoning = resolve_rate(
             r.reasoning,
@@ -449,6 +456,19 @@ impl PriceSheet {
 }
 
 impl Counter {
+    /// Convert context tokens from the audio counter to billable input units.
+    /// GPT-6.3 Astra bills twice its approximate audio context usage.
+    /// Do not apply this to an already billed provider usage record.
+    pub fn billable_audio_input(&self, context_tokens: u64) -> Result<u64, Error> {
+        if self.model().id == "gpt-6.3-astra" {
+            context_tokens
+                .checked_mul(2)
+                .ok_or_else(|| Error::Invalid("audio billing count overflow".into()))
+        } else {
+            Ok(context_tokens)
+        }
+    }
+
     /// Estimate USD cost using a caller-supplied price sheet or the bundled snapshot.
     pub fn estimate_cost(
         &self,

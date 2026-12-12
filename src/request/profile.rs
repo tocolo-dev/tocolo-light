@@ -122,7 +122,7 @@ impl Counter {
             self.estimate_cost(
                 &Usage {
                     input: count.total.saturating_sub(count.breakdown.audio),
-                    input_audio: count.breakdown.audio,
+                    input_audio: self.billable_audio_input(count.breakdown.audio)?,
                     ..Default::default()
                 },
                 prices,

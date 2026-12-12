@@ -1,5 +1,5 @@
 {
-  "source": "models.dev api.json SHA-256 2153a0df4ae27801735d999e8246e68d2cafb18b8705c23d83c2ade35f636197",
+  "source": "models.dev api.json SHA-256 2153a0df4ae27801735d999e8246e68d2cafb18b8705c23d83c2ade35f636197 + GPT-6.3 Astra standard rates from https://developers.openai.com/api/docs/models/gpt-6.3-astra",
   "models": {
     "Amazon-FMR/Ergo": {
       "input": 800000,
@@ -870,6 +870,18 @@
       "long_output": 15000000,
       "long_cache_read": 200000,
       "long_cache_write": 5000000
+    },
+    "gpt-6.3-astra": {
+      "input": 8000000,
+      "output": 40000000,
+      "cache_read": 400000,
+      "cache_write": 10000000,
+      "long_context_threshold": 272000,
+      "long_input": 16000000,
+      "long_output": 60000000,
+      "long_cache_read": 800000,
+      "long_cache_write": 20000000,
+      "input_audio": 8000000
     },
     "gpt-daybreak-blue-latest": {
       "input": 5000000,

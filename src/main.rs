@@ -1628,7 +1628,9 @@ fn run_batch_jsonl(
                             &Usage {
                                 input: uncached_input,
                                 cache_read: cached,
-                                input_audio: audio,
+                                input_audio: counter
+                                    .billable_audio_input(audio)
+                                    .map_err(|e| e.to_string())?,
                                 output: output_tokens_per_item,
                                 batch: batch_pricing,
                                 ..Default::default()

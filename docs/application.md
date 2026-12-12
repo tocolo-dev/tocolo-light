@@ -104,9 +104,31 @@ Limits and pricing come from direct provider/ID matches in the same models.dev s
 
 Read the `unit` alongside the numeric count. `tokens`, `audio_tokens`, `encoder_positions`, `codec_frames` and `placeholders` describe different quantities. Check `model_info` or `Model::capabilities()` for the model's operations, units and pinned processor metadata before budgeting or pricing them.
 
-MP3 files without a usable frame count use a bounded duration estimate. After skipping ID3 tags, the reader checks up to 128 KiB of frame data. For longer clips it reads a 32 KiB prefix and samples 32 equally spaced regions. Abrupt bitrate changes can still cause errors. When available, pass the measured frame count and sample rate directly.
+MP3 files without a usable frame count use a bounded duration estimate. After skipping ID3 tags, the reader walks consecutive frames for clips up to 1 MiB. For larger clips it reads at most 128 KiB across a 32 KiB prefix and 32 equally spaced regions. Abrupt bitrate changes can still cause errors. When available, pass the measured frame count and sample rate directly.
 
 Image headers (`image_bytes` / `image_file`), PDFs (`pdf_bytes` / `pdf_file`, with `scanned_warning` when selectable text is empty), WAV files (`wav_bytes` / `wav_file`), compressed audio containers (`audio_bytes` / `audio_file` probing WAV, FLAC, OGG/Opus, and MP3 headers with opt-in `allow_resample`), and video duration/FPS estimation (`video`) all run locally without decoding pixels or PCM samples. Vision formulas also include `GeminiTiled`, `QwenVl28`, `QwenVl32`, `Llama4Vision`, and `Gemma4`; PDF rules include `Claude`, `Gemini25`, `GeminiEmbedding`, and `OpenAi`.
+
+### GPT-6.3 Astra video reads
+
+The [Responses video tool](https://developers.openai.com/api/docs/guides/tools-video-understanding) lets the model select segments and return to them. Budget each read using the requested frame rate, the duration up to the exclusive end time and the frame dimensions **after** cropping and resizing. For a silent read, omit audio.
+
+```python
+from lexcount import Counter
+
+with Counter("gpt-6.3-astra") as c:
+    images = c.video(2000, fps=2, width=768, height=432, detail="original")
+    audio = c.audio(96000, 48000, "input")
+    media_context = images["tokens"] + audio["tokens"]
+    quote = c.cost({"input": images["tokens"], "input_audio": 2 * audio["tokens"]})
+    assert media_context == 1636
+    assert quote["total_usd"] == "0.013248000000"
+```
+
+This reproduces the published example at uncached Standard rates before interframe compression. Four frames use about 1,616 image tokens and the clip uses about 20 audio context tokens. The [audio rule](https://developers.openai.com/api/docs/guides/audio-understanding) bills about twice the audio context count. Raw `Usage.input_audio` accepts billable units. Use `Counter::billable_audio_input` in Rust. Request profiling and comparisons apply the multiplier automatically. Include the rest of the prompt when determining the pricing tier.
+
+For a completed client read, pass a Responses `video_read_call_output` with increasing `timestamp_seconds`, inline frame data URLs and optional inline WAV audio. A failed read can supply a text explanation. For a continuation with `previous_response_id`, supply the known prior count. Returned frames appear in `breakdown.images`, and `breakdown.audio` measures context. A bare `input_video_reference` or remote file cannot tell an offline counter which segments will be read. Lexcount neither opens video containers nor reproduces interframe compression. M4A decoding and full stateless video transcript replay are outside this adapter.
+
+Astra text uses a labeled `o200k_base` proxy. Image and PDF estimates transfer the 6-series patch grid. The video example checks one image size, and strict text mode rejects this model.
 
 ## WebAssembly
 

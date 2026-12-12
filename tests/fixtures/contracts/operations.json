@@ -1,5 +1,24 @@
 [
   {
+    "id": "astra.video-read",
+    "model": "gpt-6.3-astra",
+    "source": "https://developers.openai.com/api/docs/guides/tools-video-understanding",
+    "payload": {
+      "op": "video",
+      "duration_ms": 2000,
+      "fps": 2,
+      "width": 768,
+      "height": 432,
+      "detail": "original"
+    },
+    "expected": {
+      "tokens": 1616,
+      "unit": "tokens",
+      "quality": "estimate",
+      "method": "video:astra_precompression:Patch6/Original@2fps"
+    }
+  },
+  {
     "id": "bge.fit",
     "model": "BAAI/bge-large-en-v1.5",
     "source": "tokenizers@0.22.2 plus fitting-input contract",

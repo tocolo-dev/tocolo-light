@@ -153,6 +153,7 @@ def _rebuild(
                 "o1": "tile75",
                 "o3": "tile75",
                 "gpt-6-astra": "patch6",
+                "gpt-6.3-astra": "patch6",
                 "gpt-5.6-sol": "patch56",
                 "gpt-5.6-terra": "patch56",
                 "gpt-5.6-luna": "patch56",
@@ -320,6 +321,11 @@ def _rebuild(
             vision="gemini_embedding",
             pdf="gemini_embedding",
         )
+
+    # https://developers.openai.com/api/docs/guides/audio-understanding
+    # Duration counts represent context. The input billing multiplier is separate.
+    if "gpt-6.3-astra" in models:
+        models["gpt-6.3-astra"]["audio"] = {"input": "rate10"}
 
     # Reviewed standard audio-understanding routes. Live, TTS, embedding and
     # Decisions use separate modalities and metering.
@@ -593,6 +599,12 @@ def _rebuild(
                     )
                 else:
                     prices[name] = scaled
+    # The model card states the 30-minute long-context cache write rate,
+    # which can be absent from the upstream tier (Standard pricing).
+    astra = prices.get("gpt-6.3-astra")
+    if astra and astra.get("long_context_threshold") == 272_000:
+        astra.setdefault("long_cache_write", 20_000_000)
+        astra.setdefault("input_audio", astra["input"])
     overrides_path = ROOT / "data/pricing_overrides.json"
     if overrides_path.exists():
         overrides = json.loads(overrides_path.read_text(encoding="utf-8"))

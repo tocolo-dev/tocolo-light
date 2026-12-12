@@ -1,6 +1,6 @@
 # Model inventory
 
-The catalog contains 455 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 456 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
 
 ## Audio
 
@@ -59,6 +59,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `google/gemma-4-E2B-it` | Audio placeholder positions, truncated at 30 s | — |
 | `google/gemma-4-E4B-it` | Audio placeholder positions, truncated at 30 s | — |
 | `gpt-4o-mini-tts` | — | 25 tokens/s |
+| `gpt-6.3-astra` | Estimated 10 context tokens/s, billed at twice the count | — |
 | `gpt-audio-1.5` | — | 20 tokens/s |
 | `gpt-audio-mini` | — | 20 tokens/s |
 | `gpt-realtime` | 10 tokens/s | 20 tokens/s |
@@ -267,7 +268,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [mistralai](#mistralai) | 16 | 0 |
 | [moonshotai](#moonshotai) | 10 | 0 |
 | [nvidia](#nvidia) | 14 | 0 |
-| [openai](#openai) | 61 | 8 |
+| [openai](#openai) | 62 | 9 |
 | [openrouter](#openrouter) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
 | [Qwen](#qwen) | 36 | 0 |
@@ -777,6 +778,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `gpt-6.2-astra-healthcare` | reasoning | [Configured from gpt-6.2-astra](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
 | `gpt-6.2-sol` | reasoning | [Measured o200k_base estimate](https://github.com/jeonghoon-ad/learning-to-read-events/tree/88c799958057a4af1fbc401929c1c07bd6a2b980/s5_room_swap/results/openai_gpt-6.2-sol) | — | Yes | — | — |
 | `gpt-6.2-sol-healthcare` | reasoning | [Configured from gpt-6.2-sol](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) | — | Yes | — | — |
+| `gpt-6.3-astra` | reasoning | Generic estimate | — | — | — | — |
 | `gpt-audio-1.5` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gpt-audio-mini` | speech_to_speech | Generic estimate | — | — | — | — |
 | `gpt-daybreak-blue-latest` | reasoning | [Configured from gpt-5.6-sol](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest) | — | Yes | — | — |

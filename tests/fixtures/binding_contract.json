@@ -10,6 +10,7 @@
     {"model": "gpt-4o", "width": 1024, "height": 1024, "detail": "high", "tokens": 765, "unit": "tokens", "id": "gpt.image"}
   ],
   "audio_cases": [
+    {"model": "gpt-6.3-astra", "frames": 1440000, "sample_rate": 24000, "direction": "input", "tokens": 600, "quality": "estimate", "unit": "audio_tokens", "id": "astra.audio-context", "source": "https://developers.openai.com/api/docs/guides/audio-understanding"},
     {"model": "gpt-realtime", "frames": 24000, "sample_rate": 24000, "direction": "input", "tokens": 10, "unit": "audio_tokens", "id": "audio.input", "source": "OpenAI realtime input rule, one second at 10 tokens/s"},
     {"model": "openai/whisper-large-v2", "frames": 16000, "sample_rate": 16000, "direction": "input", "tokens": 1500, "unit": "encoder_positions", "id": "audio.whisper"},
     {"model": "BreezeBlue/Breeze-TTS-2", "frames": 24000, "sample_rate": 24000, "direction": "input", "tokens": 13, "unit": "codec_frames", "id": "audio.breeze"},
