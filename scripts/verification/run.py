@@ -217,6 +217,8 @@ def run(args):
                     "BAAI/bge-large-en-v1.5",
                     "gemini-2.5-pro",
                     "Qwen/Qwen3-8B",
+                    "Qwen/Qwen3.5-27B",
+                    "mistralai/Voxtral-4B-TTS-2603",
                     "qwen-max",
                 ):
                     command(
@@ -277,6 +279,18 @@ def run(args):
 
             return check_upstream(out / "references")
         if lane == "packages":
+            command(
+                "kotlin-compiler",
+                [
+                    sys.executable,
+                    ROOT / "bindings/jvm/fetch_kotlin.py",
+                    out / "references",
+                ],
+            )
+            command(
+                "release-identity",
+                [sys.executable, ROOT / "scripts/verification/release_identity.py"],
+            )
             command(
                 "package-native", [sys.executable, ROOT / "scripts/package_native.py"]
             )
@@ -403,6 +417,14 @@ def run(args):
                     (ROOT / "Cargo.toml").read_text()
                 )["package"]["version"]
                 crate = native_target / "package" / f"lexcount-{version}.crate"
+                command(
+                    "crate-docs",
+                    [
+                        sys.executable,
+                        ROOT / "scripts/verification/check_crate_docs.py",
+                        crate,
+                    ],
+                )
                 log = command(
                     "crate-consumer",
                     [

@@ -48,6 +48,19 @@ export interface Usage {
 }
 export interface PriceSheet { source: string; models: Record<string, Rates> }
 export type PricingTier = 'standard' | 'batch' | 'long_context' | 'batch_long_context';
+export interface ExchangeRate { numerator: number; denominator: number; source: string }
+export type CurrencyPricing =
+  | { kind: "local"; currency: string; prices: PriceSheet }
+  | { kind: "convert_usd"; currency: string; rate: ExchangeRate; prices?: PriceSheet };
+export interface CurrencyCost {
+  currency: string;
+  source: string;
+  tier: PricingTier;
+  exchange_rate?: ExchangeRate;
+  trillionths: Record<string, string>;
+  total_trillionths: string;
+  total: string;
+}
 export interface CostEstimate { source: string; tier: PricingTier; total_usd: string; total_trillionths_usd: string; trillionths_usd: Record<string,string> }
 export interface CountBreakdown { text: number; framing: number; tools: number; response_format: number; images: number; audio: number; pdf: number; video: number }
 export type TrimStrategy = 'drop_oldest' | 'keep_first_and_last';
@@ -271,6 +284,7 @@ export class Counter {
   trimRequestsBatch(requests: Iterable<Record<string,unknown>>, options: TrimOptions): TrimResult[];
   count(request: {op:'trim_requests_batch';requests:Record<string,unknown>[];options:Record<string,unknown>}): TrimResult[];
   checkContext(inputTokens: number, reservedOutput?: number, limits?: Limits | null): ContextCheck;
+  currencyCost(usage: Usage, pricing: CurrencyPricing): CurrencyCost;
   cost(usage: Usage, prices?: PriceSheet | null): CostEstimate;
   planBatch(tokens: Iterable<number>, planner: Planner, order?: Order): Batch[];
   planBatchWithCosts(tokens: Iterable<number>, costsTrillionths: Iterable<number | string | bigint>, maxCostTrillionths: number | string | bigint, planner: Planner, order?: Order): Batch[];

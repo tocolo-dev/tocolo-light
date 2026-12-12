@@ -7,7 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
-from lexcount import Counter, CounterPool, model_info, models
+from lexcount import Count, Counter, CounterPool, model_info, models
+from lexcount.types import Count as ResultCount
+
+assert Count is ResultCount
 
 fixtures = Path(__file__).parent / "fixtures"
 with Counter("gpt-4o", exact_text=True) as c:
@@ -199,6 +202,14 @@ with Counter("gpt-4o") as c:
     texts = ["a\0b", "", "hello world", "東京", ""]
     assert c.text_batch(iter(texts)) == [c.text(t)["tokens"] for t in texts]
     assert c.text_batch([]) == []
+    assert c.text_batch("" for _ in range(256)) == [0] * 256
+    # Validate as we iterate. The caller can recover the unread suffix on failure.
+    rows = iter(["東京", None, "remaining"])
+    try:
+        c.text_batch(rows)
+        raise AssertionError("expected invalid batch row rejection")
+    except TypeError:
+        assert next(rows) == "remaining"
     assert c.check_context(128000, 1)["context_overflow"] == 1
     assert c.check_context(2, 1, limits={"context_window": 3})["fits"]
     assert c.cost({"input": 1})["total_usd"] == "0.000002500000"

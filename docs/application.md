@@ -100,6 +100,43 @@ with Counter("gpt-4o") as model:
 
 Limits and pricing come from direct provider/ID matches in the same models.dev snapshot used to build this catalog. The price sheet records the source file's SHA-256. A missing rate or limit means the catalog has no reviewed value. [Prices](../data/pricing.json) · [Limits](../data/models.json)
 
+### Local tariffs and currency conversion
+
+The existing `cost` operation and bundled prices use USD. Choose `currency_cost` when you have a local tariff or a dated exchange rate. Both modes apply the same context thresholds, batch rules, and usage categories. Rates never come from a network call. Currency codes must contain three uppercase ASCII letters. Callers are responsible for checking the actual currency and effective date.
+
+A direct tariff uses **millionths of a currency unit per million tokens**. For example, an illustrative rate of 1,250 KRW per million input tokens becomes the integer 1,250,000,000. This is a synthetic example. It makes no claim about the price of A.X-K2. For a per-thousand tariff, multiply by 1,000 to get the price per million before scaling. Missing local rates fail.
+
+```python
+from lexcount import Counter, CurrencyCost
+
+pricing = {
+    "kind": "local",
+    "currency": "KRW",
+    "prices": {
+        "source": "illustrative tariff",
+        "models": {"skt/A.X-K2": {"input": 1_250_000_000}},
+    },
+}
+with Counter("skt/A.X-K2") as model:
+    fee: CurrencyCost = model.currency_cost({"input": 1000}, pricing)
+    assert fee["total"] == "1.250000000000"
+    assert fee["currency"] == "KRW"
+```
+
+For conversion, provide a positive rational number of target units per USD. Omit `prices` for the bundled USD snapshot or pass a USD contract. The illustrative quote below values one dollar at 0.91 EUR.
+
+```json
+{
+  "kind": "convert_usd",
+  "currency": "EUR",
+  "rate": {"numerator": 91, "denominator": 100, "source": "example only"}
+}
+```
+
+A `currency_cost` request takes a `usage` object and either of these objects as `pricing`. For the CLI, save the pricing object as `pricing.json` and run `lexcount cost gpt-4o --input 1000 --currency-pricing pricing.json` with the matching model ID. The Rust equivalents are `CurrencyPricing::estimate(id, &usage)` and `counter.currency_cost(&usage, &pricing)`. Node uses `currencyCost(usage, pricing)`, Ruby uses `currency_cost(usage, pricing)`, and WASM uses `currencyCostJson(usageJson, pricingJson)`. Other bindings accept the operation through their JSON interface.
+
+The result retains the table source, tier and any exchange ratio. Each converted line rounds to the nearest trillionth, ties to even. The total sums the rounded lines. Keep the decimal strings or use a decimal library until presentation. Choose locale, minor units and invoice rounding in the application. Existing streaming, profiling and comparison fields named `*_usd` remain USD. No conversion, default provider, tax or settlement policy is inferred from a model name or system locale.
+
 ## Media
 
 Read the `unit` alongside the numeric count. `tokens`, `audio_tokens`, `encoder_positions`, `codec_frames` and `placeholders` describe different quantities. In Rust, `model_info(id)` returns the canonical model and capabilities for the requested ID. Use those capabilities or `Counter::capabilities()` to inspect operations, units and processor metadata. Calling `Model::capabilities()` on the canonical model loses any downgrade for an unrecognized dated snapshot.

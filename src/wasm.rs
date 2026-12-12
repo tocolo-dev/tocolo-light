@@ -574,6 +574,19 @@ impl WasmCounter {
         serde_json::to_string(&est).map_err(error)
     }
 
+    /// Price usage against a local tariff or an explicit USD exchange rate.
+    #[wasm_bindgen(js_name = currencyCostJson)]
+    pub fn currency_cost_json(
+        &self,
+        usage_json: &str,
+        pricing_json: &str,
+    ) -> Result<String, JsError> {
+        let usage = serde_json::from_str(usage_json).map_err(error)?;
+        let pricing = serde_json::from_str(pricing_json).map_err(error)?;
+        let value = self.0.currency_cost(&usage, &pricing).map_err(error)?;
+        serde_json::to_string(&value).map_err(error)
+    }
+
     #[wasm_bindgen(js_name = planBatchJson)]
     pub fn plan_batch_json(
         &self,

@@ -26,7 +26,10 @@ pub use budget::{
 };
 pub use estimate::{SampleOptions, SampledContextCheck, SampledCount};
 mod pricing;
-pub use pricing::{ContextTier, CostEstimate, PriceSheet, Rates, Usage};
+pub use pricing::{
+    ContextTier, CostEstimate, CurrencyCost, CurrencyPricing, ExchangeRate, PriceSheet, Rates,
+    Usage,
+};
 mod stream;
 pub use stream::{OwnedStreamCounter, StreamCounter};
 mod audio;

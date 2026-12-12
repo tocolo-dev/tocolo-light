@@ -792,6 +792,10 @@ module Lexcount
       count({ op: "check_context", input_tokens: input_tokens, reserved_output: reserved_output, limits: limits })
     end
 
+    def currency_cost(usage, pricing)
+      count({ op: "currency_cost", usage: usage, pricing: pricing })
+    end
+
     def cost(usage, prices: nil)
       count({ op: "cost", usage: usage, prices: prices })
     end

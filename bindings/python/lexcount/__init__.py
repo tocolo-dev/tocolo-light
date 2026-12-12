@@ -6,10 +6,44 @@ import os
 import struct
 import sys
 import weakref
+from array import array as _array
 from contextlib import contextmanager
 from functools import cache as _cache
-from pathlib import Path
+from pathlib import Path as _Path
 from threading import Condition
+
+from .types import (
+    Batch,
+    Buffer,
+    Chunk,
+    ChunkBoundary,
+    ContextCheck,
+    ContextSampleCheck,
+    CostEstimate,
+    CurrencyCost,
+    ExchangeRate,
+    Count,
+    CountBreakdown,
+    CountUnit,
+    Detail,
+    Direction,
+    ModelComparison,
+    Path,
+    PdfCount,
+    PricingTier,
+    Quality,
+    RequestCount,
+    RequestProfile,
+    SampleEstimate,
+    SampledContextCheck,
+    SectionProfile,
+    StreamCounters,
+    StreamStats,
+    TokenizerFormat,
+    TrimResult,
+    TrimStrategy,
+    Usage,
+)
 
 __all__ = [
     "Counter",
@@ -20,6 +54,36 @@ __all__ = [
     "compare_text",
     "model_info",
     "models",
+    "Batch",
+    "Buffer",
+    "Chunk",
+    "ChunkBoundary",
+    "ContextCheck",
+    "ContextSampleCheck",
+    "CostEstimate",
+    "CurrencyCost",
+    "ExchangeRate",
+    "Count",
+    "CountBreakdown",
+    "CountUnit",
+    "Detail",
+    "Direction",
+    "ModelComparison",
+    "Path",
+    "PdfCount",
+    "PricingTier",
+    "Quality",
+    "RequestCount",
+    "RequestProfile",
+    "SampleEstimate",
+    "SampledContextCheck",
+    "SectionProfile",
+    "StreamCounters",
+    "StreamStats",
+    "TokenizerFormat",
+    "TrimResult",
+    "TrimStrategy",
+    "Usage",
 ]
 
 
@@ -251,7 +315,7 @@ def _library(library=None):
         filename = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
             sys.platform, "liblexcount.so"
         )
-        path = Path(__file__).parent / filename
+        path = _Path(__file__).parent / filename
         if not path.is_file():
             raise ValueError("Set LEXCOUNT_LIBRARY or install a native Lexcount wheel")
     return _load(os.fspath(path))
@@ -598,7 +662,7 @@ class StreamCounter(_Handle):
 
     _closed_error = "closed stream"
 
-    def __init__(self):
+    def __init__(self, *args, **kwargs):
         raise TypeError("use Counter.stream() to create a StreamCounter")
 
     def push(self, delta):
@@ -826,17 +890,18 @@ class Counter(_Handle):
         if isinstance(texts, (str, bytes, bytearray)):
             raise TypeError("expected an iterable of strings")
         buf = bytearray()
-        ends_list = []
+        # Accumulate native-size offsets in one pass, even for unsized iterators.
+        offsets = None
         for text in texts:
+            if offsets is None:
+                offsets = _array("Q" if c.sizeof(c.c_size_t) == 8 else "I")
             buf.extend(_utf8_bytes(text))
-            ends_list.append(len(buf))
-        n = len(ends_list)
-        if n == 0:
+            offsets.append(len(buf))
+        if offsets is None:
             with self._use():
                 return []
-        ends = (c.c_size_t * n)()
-        for i, end in enumerate(ends_list):
-            ends[i] = end
+        n = len(offsets)
+        ends = (c.c_size_t * n).from_buffer(offsets)
         counts = (c.c_uint64 * n)()
         buf_ptr = (c.c_char * len(buf)).from_buffer(buf) if buf else None
         with self._use() as handle:
@@ -845,7 +910,7 @@ class Counter(_Handle):
             )
             if error:
                 _read(self._lib, error)
-        return list(counts)
+        return counts[:]  # ctypes can unpack the whole slice in C.
 
     def text_with_special(self, text, special="default"):
         if not isinstance(special, str) or special not in _SPECIAL_MODES:
@@ -1184,6 +1249,10 @@ class Counter(_Handle):
                 "limits": limits,
             }
         )
+
+    def currency_cost(self, usage, pricing):
+        """Price usage with a local tariff or an explicit USD exchange ratio."""
+        return self.count({"op": "currency_cost", "usage": usage, "pricing": pricing})
 
     def cost(self, usage, *, prices=None):
         return self.count({"op": "cost", "usage": usage, "prices": prices})

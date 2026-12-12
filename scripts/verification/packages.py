@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 from common import (
@@ -37,6 +38,11 @@ def offline_prefix(env=None):
                 "PYTHONPATH",
                 "LEXCOUNT_LIBRARY",
                 "LEXCOUNT_CACHE",
+                "JAVA_HOME",
+                "DOTNET_ROOT",
+                "DOTNET_CLI_HOME",
+                "LANG",
+                "LC_ALL",
                 "LEXCOUNT_TEST_CACHE",
                 "TIKTOKEN_CACHE_DIR",
                 "GEM_HOME",
@@ -87,7 +93,7 @@ def execute(cmd, directory, env, *, offline=False):
 
 def case_result(bridge, case, cache, directory, env, *, wasm=None):
     p = dict(case["payload"])
-    if p["op"] == "pdf_file":
+    if "path" in p:
         p["path"] = str(FIXTURES / p["path"])
     args = [*bridge, case["model"], str(cache), json.dumps(p, ensure_ascii=False)]
     error = case.get("error")
@@ -103,6 +109,8 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
             in ("cl100k_base", "o200k_base", "proxy", "measured_o200k")
         ):
             error = "bundled"
+        elif p["op"] == "estimate_file_sampled":
+            case = {"expected": {"estimate_file_sampled_available": False}}
         elif p["op"] == "pdf_file":
             # Verify the deliberate feature exclusion, not an incidental JS
             # TypeError mentioning a missing method.
@@ -244,6 +252,9 @@ def run(cache):
             execute(
                 [py, "-I", "-c", quickstart("python")], directory, env, offline=True
             )
+            execute(
+                [py, "-I", BRIDGES / "python-types.py"], directory, env, offline=True
+            )
             return {
                 "digest": sha(wheel),
                 "cases": suite("python", [py, "-I", BRIDGES / "python.py"]),
@@ -295,13 +306,81 @@ def run(cache):
             )
         )
         if len(libs) != 1:
-            for name in ("c", "cpp", "go", "swift", "ruby"):
+            for name in ("c", "cpp", "go", "swift", "ruby", "jvm", "dotnet"):
                 results[name] = {
                     "status": "unavailable",
                     "error": "wheel library unavailable",
                 }
             return results
         native = libs[0]
+        managed_env = dict(
+            env,
+            LEXCOUNT_LIBRARY=str(native),
+            DOTNET_CLI_HOME=str(directory / "cli-home"),
+        )
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+
+        def jvm():
+            build = directory / "jvm"
+            execute(
+                [
+                    sys.executable,
+                    ROOT / "bindings/jvm/build.py",
+                    "--test",
+                    "--out",
+                    build,
+                    "--library",
+                    native,
+                    "--cache",
+                    cache,
+                    "--kotlin",
+                    cache.parent / "references",
+                ],
+                directory,
+                managed_env,
+                offline=True,
+            )
+            jar = build / f"lexcount-{version}.jar"
+            classpath = os.pathsep.join(map(str, [jar, build / "test-classes"]))
+            bridge = [
+                "java",
+                "--enable-native-access=ALL-UNNAMED",
+                "-cp",
+                classpath,
+                "JvmBridge",
+            ]
+            return {
+                "digest": sha(jar),
+                "library_sha256": sha(native),
+                "cases": suite("jvm", bridge, managed_env),
+            }
+
+        def dotnet():
+            build = directory / "dotnet"
+            execute(
+                [
+                    sys.executable,
+                    ROOT / "bindings/dotnet/verify.py",
+                    "--work-dir",
+                    build,
+                    "--library",
+                    native,
+                    "--cache",
+                    cache,
+                ],
+                directory,
+                managed_env,
+                offline=True,
+            )
+            bridge = ["dotnet", build / "app/Lexcount.Consumer.dll"]
+            return {
+                "digest": sha(build / f"feed/Lexcount.{version}.nupkg"),
+                "library_sha256": sha(native),
+                "cases": suite("dotnet", bridge, managed_env),
+            }
+
+        results["jvm"] = outcome(jvm)
+        results["dotnet"] = outcome(dotnet)
         lib = native.parent
         link = [f"-L{lib}", "-llexcount", f"-Wl,-rpath,{lib}"]
         includes = directory / "include"
@@ -339,7 +418,7 @@ def run(cache):
             app = directory / "goconsumer"
             app.mkdir()
             (app / "go.mod").write_text(
-                "module example.com/consumer\n\ngo 1.22\nrequire github.com/lexcount/lexcount/bindings/go/v2 v2.0.0\nreplace github.com/lexcount/lexcount/bindings/go/v2 => ../gomodule\n"
+                f"module example.com/consumer\n\ngo 1.22\nrequire github.com/lexcount/lexcount/bindings/go/v2 v{version}\nreplace github.com/lexcount/lexcount/bindings/go/v2 => ../gomodule\n"
             )
             shutil.copy(BRIDGES / "go.go", app / "main.go")
             execute(

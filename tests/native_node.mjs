@@ -234,6 +234,10 @@ const options = { prices: { source: 'test', models: { 'gpt-4o': { input: 5, tier
 assert.equal(compareText(['gpt-4o'], 'hello world', options)[0].cost_trillionths_usd, '18014398509481982');
 tier.input++;
 assert.throws(() => compareText(['gpt-4o'], 'hello world', options), /safe integer/);
+const unsafeUsage = { input: Number.MAX_SAFE_INTEGER + 1 };
+assert.throws(() => chat.cost(unsafeUsage), /safe integer/);
+assert.throws(() => chat.currencyCost({input: 1}, {kind: 'local', currency: 'KRW', prices: imprecisePrices}), /safe integer/);
+assert.throws(() => chat.currencyCost(unsafeUsage, {kind: 'local', currency: 'KRW', prices: options.prices}), /safe integer/);
 assert.throws(() => stream.cost(imprecisePrices), /safe integer/);
 assert.throws(() => stream.costWithInput(1, imprecisePrices), /safe integer/);
 assert.throws(() => chat.profileRequest(simpleRequest, imprecisePrices), /safe integer/);

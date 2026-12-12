@@ -4,7 +4,7 @@
 
 Lexcount 在本地计算词元（token）数量。发送请求前，你可以检查上下文长度、为嵌入模型切分文档或估算费用。Rust 库、命令行工具和各语言绑定共用同一套引擎。计数无需 API 密钥或模型权重。
 
-[目录](../../docs/models.md)包含别名在内共 **463 个模型标识符**。对于纯文本，39 个可用内置编码精确计数，另有 197 个在安装对应分词器后可精确计数，其余 227 个提供估算值。[覆盖范围与测量方法](../../docs/coverage.md)
+[目录](../../docs/models.md)包含别名在内共 **475 个模型标识符**。对于纯文本，39 个可用内置编码精确计数，另有 209 个在安装对应分词器后可精确计数，其余 227 个提供估算值。[覆盖范围与测量方法](../../docs/coverage.md)
 
 ## 在仓库根目录运行 · 输出 `2`
 
@@ -59,7 +59,7 @@ with Counter("gpt-4o") as counter:
 
 ## 更多资源
 
-- [Rust、Python、Node.js/TypeScript、C、C++、Swift、Ruby、Go、WebAssembly 和 CLI 示例](../../docs/examples.md)
+- [Rust、Python、Node.js/TypeScript、C、C++、Swift、Ruby、Go、Java/Kotlin、C#/.NET、WebAssembly 和 CLI 示例](../../docs/examples.md)
 - [请求、批处理、文本切分与计费](../../docs/application.md)
 - [嵌入模型的输入限制、图像、PDF、音频与视频](../../docs/multimodal.md)
 - [韩语模型分词器验证结果](../../docs/studies/korean-tokenizers.md)

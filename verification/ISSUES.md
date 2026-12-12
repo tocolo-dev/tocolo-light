@@ -86,6 +86,14 @@ On `32c6ad1`, `lexcount info gpt-4o-2099-01-01` reported an exact tokenizer even
 
 GLM first upscales the shorter edge to 28 pixels. Voyage 3.5 uses whole frame pairs. A 1,999 ms clip at two FPS and 1,000 × 501 pixels now uses 894 tokens, previously 1,341. [Processor comparisons](README.md) check dimensions, frame boundaries and error paths. These observations describe the public processors.
 
+### V-025 · Local release tag and ABI disagreed
+
+The local `v2.0.0` tag points to `2bc8391` with `lexcount_v1_open`. The manifests at `c4973d3` still used that version with a new ABI. The candidate now uses 2.1.0 across packages. A [release check](../scripts/verification/release_identity.py) rejects inconsistencies and collisions with a known root or Go tag. No existing tag moved. Public registry ownership, remote tag history, and the Go module host still need confirmation at publication time.
+
+### V-026 · Python type imports worked only in the checker
+
+For the former wheel, mypy accepted `from lexcount import Count` but the import failed in Python. Public types now share runtime definitions with the stub. The cache CLI no longer infers a single result shape for all commands. CI executes and type-checks an [installed consumer](bindings/python-types.py) and compares the stub with runtime definitions.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -123,15 +131,15 @@ The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-mu
 
 **Next check** is to carry versioned digests for the two WASM archives and crate into the publishing job, compare them before registry access and pin publishing dependencies. Test that replacing one archive makes a dry run fail.
 
-### V-025 · Local release tag and ABI disagree
+### V-027 · Regenerating against the latest metadata can remove supported operations
 
-The local `v2.0.0` tag resolves to `2bc8391` and exposes `lexcount_v1_open`. At `32c6ad1`, the manifests still say 2.0.0 while the header declares `lexcount_v2_open`. Compare `git show v2.0.0:bindings/include/lexcount.h` with the working header. Check registry and remote tag history before publishing. Choose a fresh compatible version and Go module tag for the intended source, then run the full verification and native install matrix on that commit. Preserve published tags.
+A control run from the December 11 snapshot changed 25 unrelated existing IDs and three pricing entries. The Korean additions were compared with a control using the same upstream file, then applied without rewriting the older entries. See [model gaps and regeneration evidence](../docs/studies/model-gaps.md). Keep the metadata review gate. Before the next full refresh, move verified provider overrides into stable generator inputs and reconcile each price change with its original source.
 
 ## Improvements to consider
 
-- **Test more public wrapper paths.** Add strict Python type checks against the installed wheel and direct compiled calls for optional arguments, large costs and closed handles. Exercise new languages against the same fixtures before expanding the public surface.
-- **Review Korean model routes.** The [offline study](../docs/studies/korean-tokenizers.md) verifies custom raw tokenizers. Prioritize A.X, K-EXAONE, Solar and KURE. Verify model-specific framing, embedding budgets, special tokens and distribution terms separately.
-- **Keep packaged docs useful.** The evidence archive is intentionally excluded. Include a source location for a specific release once the version and public repository are confirmed.
+- **Expand typed calls beyond operation parity.** The current matrix exercises every JSON operation. More direct wrapper tests should target optional arguments, large integer costs and concurrent disposal.
+- **Review Korean framing separately.** The [Korean study](../docs/studies/korean-tokenizers.md) supports twelve raw tokenizers. Review query prefixes, chat templates and model-specific media before adding automatic overhead.
+
 
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.
 - **Measure tail latency.** Compare parallel and serial throughput under sustained contention and separate application-owned thread pools. Short prompts and statistical sampling need separate baselines. Keep changes to the shared scanner conditional on exact parity across thread counts.

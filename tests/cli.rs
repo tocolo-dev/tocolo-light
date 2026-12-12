@@ -1617,3 +1617,28 @@ fn embedding_profiles_and_batches_validate_models_before_counting() {
             .success()
     );
 }
+
+#[test]
+fn cost_accepts_explicit_local_currency_without_a_catalog_price() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("local.json");
+    std::fs::write(&file, r#"{"kind":"local","currency":"KRW","prices":{"source":"fixture","models":{"private":{"input":1250000000}}}}"#).unwrap();
+    let run = |extra: &[&str]| {
+        cmd()
+            .args(["cost", "private", "--input", "1000", "--currency-pricing"])
+            .arg(&file)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let result = run(&[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let amount: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(amount["total"], "1.250000000000");
+    assert_eq!(amount["currency"], "KRW");
+    assert!(!run(&["--price-sheet", "unused.json"]).status.success());
+}

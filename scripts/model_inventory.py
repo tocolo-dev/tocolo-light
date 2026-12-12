@@ -58,6 +58,11 @@ def main() -> None:
             "[Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)"
         ),
         "",
+        (
+            "The [Korean checkpoint study](studies/korean-tokenizers.md) uses a separate 128-input corpus. "
+            "See [coverage gaps](studies/model-gaps.md) for candidate models and evidence still needed."
+        ),
+        "",
     ]
     audio_labels = {
         "rate10": "10 tokens/s",
@@ -114,7 +119,7 @@ def main() -> None:
     lines.extend([
         "", "## Embeddings", "",
         "One row per model ID. The maximum input column shows a separate local budget when one is recorded. "
-        "[Counting conventions and sources](multimodal.md)", "",
+        "[Counting conventions and sources](multimodal.md) · [Korean embedding limits](studies/korean-tokenizers.md#embedding-limits)", "",
         "| Identifier | Context | Maximum input | Image | Video | Audio input | PDF |",
         "| --- | ---: | ---: | --- | --- | --- | --- |",
     ])

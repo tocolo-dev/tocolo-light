@@ -109,6 +109,26 @@
     "artifact": "HuggingFaceTB/SmolLM3-3B"
   },
   {
+    "id": "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B",
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
+    "id": "LGAI-EXAONE/K-EXAONE-236B-A23B",
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/K-EXAONE-236B-A23B",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "LiquidAI/LFM2.5-24B-A2B",
     "provider": "LiquidAI",
     "task": "reasoning",
@@ -1369,6 +1389,17 @@
     "artifact": "distil-whisper/distil-large-v3.5",
     "audio": {
       "input": "whisper_window"
+    }
+  },
+  {
+    "id": "dragonkue/BGE-m3-ko",
+    "provider": "dragonkue",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "dragonkue/BGE-m3-ko",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
     }
   },
   {
@@ -3343,6 +3374,28 @@
     }
   },
   {
+    "id": "kakaocorp/kanana-2-30b-a3b-instruct-2601",
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-30b-a3b-instruct-2601",
+    "released": "2026-01-15",
+    "limits": {
+      "context_window": 32768
+    }
+  },
+  {
+    "id": "kakaocorp/kanana-2-3b-instruct",
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-3b-instruct",
+    "released": "2026-07-27",
+    "limits": {
+      "context_window": 32768
+    }
+  },
+  {
     "id": "kimi-k2.6",
     "provider": "moonshotai",
     "task": "reasoning",
@@ -4098,6 +4151,35 @@
     "released": "2026-09-01",
     "audio": {
       "input": "muse_voice_transcribe"
+    }
+  },
+  {
+    "id": "nlpai-lab/KURE-v1",
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-v1",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    }
+  },
+  {
+    "id": "nlpai-lab/KURE-v2",
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-v2"
+  },
+  {
+    "id": "nlpai-lab/KURE-v3",
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-v3",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8192
     }
   },
   {
@@ -5026,6 +5108,26 @@
     }
   },
   {
+    "id": "skt/A.X-K1",
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-K1",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
+    "id": "skt/A.X-K2",
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-K2",
+    "limits": {
+      "context_window": 262144
+    }
+  },
+  {
     "id": "sonar",
     "provider": "perplexity",
     "task": "generation",
@@ -5305,6 +5407,26 @@
     "limits": {
       "context_window": 8000,
       "max_output_tokens": 8000
+    }
+  },
+  {
+    "id": "upstage/Solar-Open-100B",
+    "provider": "upstage",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "upstage/Solar-Open-100B",
+    "limits": {
+      "context_window": 131072
+    }
+  },
+  {
+    "id": "upstage/Solar-Open2-250B",
+    "provider": "upstage",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "upstage/Solar-Open2-250B",
+    "limits": {
+      "context_window": 1048576
     }
   },
   {

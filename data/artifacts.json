@@ -94,6 +94,18 @@
     "revision": "c3ef7bbf0b9d866866136c1d08b6314d27f7e151",
     "sha256": "a7d41145c408f3062e824f965be1c29854cd809e111cdf8170aa8b0bcd5d1fab"
   },
+  "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B": {
+    "bytes": 12160261,
+    "license": "apache-2.0",
+    "revision": "fec0c8dd25fdd20ffd09869d5af5277966d5523d",
+    "sha256": "b657dadb90bf2855dcd931c78bf04f32874c2ece3a14ed1bd398eef7f8f23d98"
+  },
+  "LGAI-EXAONE/K-EXAONE-236B-A23B": {
+    "bytes": 17383583,
+    "license": "k-exaone",
+    "revision": "61e6d578eb102b578e5704e2916ac841df9eca0a",
+    "sha256": "610ef134648bb7fb21a2b8ab2f83ffb209baf4b8b31aeedb9725723e656b05de"
+  },
   "LiquidAI/LFM2.5-24B-A2B": {
     "revision": "3dc4cd09c9a2a99e1e819693e79d3aba5e9bb4f2",
     "sha256": "695be7802a0e4b8a81048f0ff5ebb7fc811a0ba5a6be63dbb24deb5a81096f41",
@@ -838,6 +850,12 @@
     "bytes": 2480645,
     "license": "mit"
   },
+  "dragonkue/BGE-m3-ko": {
+    "bytes": 17083053,
+    "license": "apache-2.0",
+    "revision": "7074d66aa46562342193ca4feb3d89bf9dad71b4",
+    "sha256": "6e3b8957de04e3a4ed42b1a11381556f9adad8d0d502b9dd071c75f626b28f40"
+  },
   "fishaudio/drama-3": {
     "revision": "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216",
     "sha256": "0e9b9db76b2f0389b04b6ef057a2ac3b89100b7e96f2dd7034d19580a09654d6",
@@ -1003,6 +1021,18 @@
     "license": "mit",
     "revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3",
     "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+  },
+  "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
+    "bytes": 10057650,
+    "license": "kanana-license",
+    "revision": "4a781fe5027da4af8d8208cb21bc5108b913bb62",
+    "sha256": "f677910f98ff8282b4963d64444285af7c7f78dcdb688dcb4adc67c39e702d8d"
+  },
+  "kakaocorp/kanana-2-3b-instruct": {
+    "bytes": 10057457,
+    "license": "kanana-open-license",
+    "revision": "6a5d7889964c4c590299d16e309eabab1f73f8a9",
+    "sha256": "1c4be9ecf77c926456fb82d4cf07ff1218a91907f3408f44895d2b01e0f2b5ab"
   },
   "meta-llama/Llama-3.1-70B-Instruct": {
     "asset_only": true,
@@ -1445,6 +1475,24 @@
       "moonshotai/kimi-k3.1-pro"
     ]
   },
+  "nlpai-lab/KURE-v1": {
+    "bytes": 17083053,
+    "license": "mit",
+    "revision": "713cb98d202144a8b153da9fe023a4304a7fd097",
+    "sha256": "fb3c3b93c46fd5a8634e262e1b7de7da11a18b527aa2282b312952b692781dfd"
+  },
+  "nlpai-lab/KURE-v2": {
+    "bytes": 1087863,
+    "license": "apache-2.0",
+    "revision": "ff13f397c01e74eb5eb849b41ebd52c275fcb7c5",
+    "sha256": "46005ff7d723e929ecfb6752dd06129d5eedefa23b54051c73e9263fee0dca19"
+  },
+  "nlpai-lab/KURE-v3": {
+    "bytes": 17077777,
+    "license": "apache-2.0",
+    "revision": "5b0494e801cd5cc21234012df1b83cfdb42b2065",
+    "sha256": "bed0c218bf2a85500014ecadb69d0f83c94b30526235f4bf2cac6d5c40bb5ced"
+  },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "bytes": 17077484,
     "license": "other",
@@ -1561,6 +1609,18 @@
     "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "sha256": "b8be2c30ba5dd723a6d5ee26d013da103d5408d92ddcb23747622f9e48f1d842"
   },
+  "skt/A.X-K1": {
+    "bytes": 13209640,
+    "license": "apache-2.0",
+    "revision": "de35cff14d27295fd58f81d6876547e540177ad3",
+    "sha256": "4d565a2103b2e69fabc9f1c2dda96c6ba26555c6dc05464e00fafc6467b08b2f"
+  },
+  "skt/A.X-K2": {
+    "bytes": 13209640,
+    "license": "apache-2.0",
+    "revision": "52db6630c21d47cee9abdf126d121d4d3abefb33",
+    "sha256": "4d565a2103b2e69fabc9f1c2dda96c6ba26555c6dc05464e00fafc6467b08b2f"
+  },
   "stepfun-ai/Step-5-Preview": {
     "revision": "364b3b03fed2477aa0953fe855a2c4c8c48ee3cc",
     "sha256": "b564c620eb77fa11d0926011c2202347d6cfc358d79724ee04ae7007e13636f0",
@@ -1613,6 +1673,18 @@
     "bytes": 3386494,
     "license": "apache-2.0",
     "ordinary_vocab_size": 199998
+  },
+  "upstage/Solar-Open-100B": {
+    "bytes": 16473485,
+    "license": "upstage-solar-license",
+    "revision": "1f591439b14055004d1a5d1a975608953a022fea",
+    "sha256": "b7a8c81670e4651cc290fbe0ab397e0357abfa933964b9b6f56f508557c04c19"
+  },
+  "upstage/Solar-Open2-250B": {
+    "bytes": 16473585,
+    "license": "upstage-solar-license",
+    "revision": "9190fbe63a2ad8e17fc766ccceb36de7c66f004b",
+    "sha256": "c7b7cb72447bbe1f8d856adaf34933acfdedfa89c7fe1d95d0fdabedf9d19a94"
   },
   "voyageai/voyage-multimodal-3": {
     "bytes": 7028015,

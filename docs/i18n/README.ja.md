@@ -4,7 +4,7 @@
 
 Lexcount はローカルでトークン数を計算します。送信前にコンテキストの上限を確認したり、埋め込み用に文書を分割したり、料金を見積もったりできます。Rust ライブラリ、CLI、各言語のバインディングは同じエンジンを使います。計算に API キーやモデルの重みは不要です。
 
-[カタログ](../../docs/models.md)には別名を含む **463 件のモデル ID** があります。プレーンテキストでは、39 件は内蔵のエンコーディングで、さらに 197 件は対応するトークナイザーを導入すると正確に計算できます。残りの 227 件は推定値を返します。[対応範囲と測定方法](../../docs/coverage.md)
+[カタログ](../../docs/models.md)には別名を含む **475 件のモデル ID** があります。プレーンテキストでは、39 件は内蔵のエンコーディングで、さらに 209 件は対応するトークナイザーを導入すると正確に計算できます。残りの 227 件は推定値を返します。[対応範囲と測定方法](../../docs/coverage.md)
 
 ## リポジトリのルートで実行 · 出力は `2`
 
@@ -59,7 +59,7 @@ with Counter("gpt-4o") as counter:
 
 ## 関連資料
 
-- [Rust、Python、Node.js/TypeScript、C、C++、Swift、Ruby、Go、WebAssembly、CLI の使用例](../../docs/examples.md)
+- [Rust、Python、Node.js/TypeScript、C、C++、Swift、Ruby、Go、Java/Kotlin、C#/.NET、WebAssembly、CLI の使用例](../../docs/examples.md)
 - [リクエスト、バッチ処理、文書分割、料金計算](../../docs/application.md)
 - [埋め込みモデルの上限、画像、PDF、音声、動画](../../docs/multimodal.md)
 - [韓国語モデルのトークナイザー検証結果](../../docs/studies/korean-tokenizers.md)

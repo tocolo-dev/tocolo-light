@@ -8,7 +8,7 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 2. **Epistemic honesty (`Quality`)**: Every count reports `Quality::Exact`, `Quality::Formula`, or `Quality::Estimate` plus a descriptive `method` string. `Options { exact_text: true, .. }` MUST fail rather than silently falling back to a proxy or dated-snapshot alias.
 3. **Strict artifact integrity**: Corrupt or length/SHA-256-mismatched cached artifacts MUST return `Error::Artifact` and never silently degrade to a proxy.
 4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
-5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/lexcount.h` (and its self-contained copies at `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`), `src/ffi.rs`, `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, and `src/wasm.rs` in sync.
+5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/lexcount.h` (and its self-contained copies at `bindings/go/lexcount.h` and `bindings/swift/Sources/CLexcount/lexcount.h`), `src/ffi.rs`, `bindings/python/lexcount/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/lexcount.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, `bindings/jvm/`, `bindings/dotnet/`, and `src/wasm.rs` in sync. New operation tags need a fixture and a bridge in each supported runtime.
 
 ## 2. Repository Map
 
@@ -37,7 +37,8 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 
 1. Start from a known commit. Check `git status --short --branch` and use an isolated worktree for independent changes. Give concurrent agents disjoint files, build directories and verification output paths. Use an explicit project root for scratch installs, e.g. `npm install --prefix "$scratch" ...` inside a dedicated temporary directory.
 2. Capture the smallest failing input, the expected result and its source. Prefer a pinned independent implementation, a manually counted fixture or a property that must hold. Distinguish local consistency from agreement with a provider. Keep public holdouts out of estimator fitting.
-3. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps. For model refreshes, review [media gaps and embedding budgets](docs/multimodal.md#maintaining-coverage).
+3. When changing Python types, update the runtime definitions in `bindings/python/lexcount/types.py`, their exports and stub. Exercise the installed wheel.
+4. Add the regression beside its owning operation. Run the relevant column below, then the standard commands. Record any untested platform, optional feature or model route. Use [verification/ISSUES.md](verification/ISSUES.md) for unresolved findings with reproduction steps. For model refreshes, review [media gaps and embedding budgets](docs/multimodal.md#maintaining-coverage).
 
 | Change | Focused check |
 | --- | --- |
@@ -49,6 +50,8 @@ This file provides a compact, authoritative map of **Lexcount** so AI agents and
 | Verification tooling | `python3 -m unittest discover -s scripts/verification` and exercise the changed lane |
 
 The [verification guide](verification/README.md) lists prerequisites. For a release candidate, run `python3 scripts/verification/run.py release browser` on a clean commit. Run `python3 scripts/verification/report.py check` with that run's exact `evidence.json.gz` path before handing it off. A passing subset does not certify a release. When comparing performance, use the same machine, features, cache and corpus. Keep generated reports under `target/`.
+
+After all Cargo jobs stop, `cargo clean --profile dev` in a worktree clears its debug builds. Check `cargo metadata --no-deps --format-version 1` for a shared target directory first. Keep `target/verification` for pinned assets and receipts.
 
 ### Standard verification commands
 

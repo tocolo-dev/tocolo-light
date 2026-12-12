@@ -2,7 +2,7 @@
 
 Gem::Specification.new do |spec|
   spec.name = "lexcount"
-  spec.version = "2.0.0"
+  spec.version = "2.1.0"
   spec.authors = ["Lexcount Contributors"]
   spec.license = "MIT"
   spec.summary = "Offline, model-aware token counting, budgeting, and cost estimation"

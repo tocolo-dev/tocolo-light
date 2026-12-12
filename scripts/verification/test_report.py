@@ -116,6 +116,8 @@ class ReleaseCheck(unittest.TestCase):
                 "cpp",
                 "go",
                 "swift",
+                "jvm",
+                "dotnet",
             )
         }
         self.enterContext(patch("report.source_identity", return_value=source.copy()))
@@ -183,6 +185,16 @@ class ReleaseCheck(unittest.TestCase):
         self.data["packages"]["ruby"]["cases"]["example"]["status"] = "failed"
         with self.assertRaisesRegex(AssertionError, "packages"):
             self.check()
+
+    def test_managed_packages_cannot_be_skipped(self):
+        for name in ("jvm", "dotnet"):
+            with self.subTest(name=name):
+                record = self.data["packages"].pop(name)
+                with self.assertRaisesRegex(
+                    AssertionError, "missing package consumers"
+                ):
+                    self.check()
+                self.data["packages"][name] = record
 
     def test_missing_case(self):
         self.data["packages"]["swift"]["cases"].clear()

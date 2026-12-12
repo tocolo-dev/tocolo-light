@@ -1,168 +1,85 @@
 import sys
 from collections.abc import Iterable, Mapping
-from os import PathLike
-from typing import Any, Literal, TypeAlias, TypedDict
+from typing import Any, Literal
 
 if sys.version_info >= (3, 11):
-    from typing import Never, NotRequired, Self
+    from typing import Never, Self
 else:
-    from typing_extensions import Never, NotRequired, Self
+    from typing_extensions import Never, Self
 
-Path: TypeAlias = str | PathLike[str]
-Detail: TypeAlias = Literal["auto", "high", "low", "original"]
-Direction: TypeAlias = Literal["input", "output"]
-Quality: TypeAlias = Literal["exact", "estimate", "formula"]
-CountUnit: TypeAlias = Literal["tokens", "audio_tokens", "encoder_positions", "codec_frames", "placeholders"]
-Buffer: TypeAlias = bytes | bytearray | memoryview
+from .types import (
+    Batch,
+    Buffer,
+    Chunk,
+    ChunkBoundary,
+    ContextCheck,
+    ContextSampleCheck,
+    CostEstimate,
+    CurrencyCost,
+    ExchangeRate,
+    Count,
+    CountBreakdown,
+    CountUnit,
+    Detail,
+    Direction,
+    ModelComparison,
+    Path,
+    PdfCount,
+    PricingTier,
+    Quality,
+    RequestCount,
+    RequestProfile,
+    SampleEstimate,
+    SampledContextCheck,
+    SectionProfile,
+    StreamCounters,
+    StreamStats,
+    TokenizerFormat,
+    TrimResult,
+    TrimStrategy,
+    Usage,
+)
 
-class Count(TypedDict):
-    tokens: int
-    quality: Quality
-    unit: CountUnit
-    method: str
-
-class PdfCount(TypedDict):
-    tokens: int
-    quality: Literal["estimate", "formula"]
-    pages: int
-    extracted_text: Count | None
-    visual_allowance: int
-    scanned_warning: NotRequired[bool]
-
-class ContextCheck(TypedDict):
-    fits: bool | None
-    remaining_context: int | None
-    input_overflow: int
-    output_overflow: int
-    context_overflow: int | None
-
-class Chunk(TypedDict):
-    text: str
-    start_byte: int
-    end_byte: int
-    tokens: int
-
-ChunkBoundary: TypeAlias = Literal["token", "line", "paragraph", "sentence"]
-
-TokenizerFormat: TypeAlias = Literal["hf_json", "tokenizer.json", "tiktoken", "tekken", "sentencepiece"]
-
-class Batch(TypedDict):
-    items: list[int]
-    tokens: int
-    cost_trillionths_usd: NotRequired[str]
-
-class StreamCounters(TypedDict):
-    total_bytes: int
-    chunk_count: int
-
-class StreamStats(TypedDict):
-    tokens: int
-    quality: Literal["exact", "estimate", "formula"]
-    unit: CountUnit
-    method: str
-    total_bytes: int
-    chunk_count: int
-
-class CountBreakdown(TypedDict):
-    text: int
-    framing: int
-    tools: int
-    response_format: int
-    images: int
-    audio: int
-    pdf: int
-    video: int
-
-TrimStrategy: TypeAlias = Literal["drop_oldest", "keep_first_and_last"]
-
-class TrimResult(TypedDict):
-    request: dict[str, Any]
-    count: RequestCount
-    dropped_messages: int
-    truncated_last: bool
-
-class RequestCount(TypedDict):
-    total: int
-    quality: Quality
-    method: str
-    breakdown: CountBreakdown
-    cached_input_tokens: NotRequired[int]
-    warnings: NotRequired[list[str]]
-
-class Usage(TypedDict, total=False):
-    input: int
-    output: int
-    cache_read: int
-    cache_write: int
-    input_audio: int
-    output_audio: int
-    reasoning: int
-    batch: bool
-
-PricingTier: TypeAlias = Literal[
-    "standard", "batch", "long_context", "batch_long_context"
+__all__ = [
+    "Counter",
+    "CounterPool",
+    "StreamCounter",
+    "artifacts",
+    "compare_request",
+    "compare_text",
+    "model_info",
+    "models",
+    "Batch",
+    "Buffer",
+    "Chunk",
+    "ChunkBoundary",
+    "ContextCheck",
+    "ContextSampleCheck",
+    "CostEstimate",
+    "CurrencyCost",
+    "ExchangeRate",
+    "Count",
+    "CountBreakdown",
+    "CountUnit",
+    "Detail",
+    "Direction",
+    "ModelComparison",
+    "Path",
+    "PdfCount",
+    "PricingTier",
+    "Quality",
+    "RequestCount",
+    "RequestProfile",
+    "SampleEstimate",
+    "SampledContextCheck",
+    "SectionProfile",
+    "StreamCounters",
+    "StreamStats",
+    "TokenizerFormat",
+    "TrimResult",
+    "TrimStrategy",
+    "Usage",
 ]
-
-class CostEstimate(TypedDict):
-    source: str
-    tier: PricingTier
-    total_usd: str
-    total_trillionths_usd: str
-    trillionths_usd: dict[str, str]
-
-class ModelComparison(TypedDict):
-    model: str
-    provider: str
-    tokens: int
-    output_tokens: int
-    quality: Quality
-    method: str
-    fits_context: bool | None
-    remaining_context: int | None
-    context_window: int | None
-    estimated_cost_usd: str | None
-    cost_trillionths_usd: str | None
-
-class SampleEstimate(TypedDict):
-    tokens: int
-    lower_bound_95: int
-    upper_bound_95: int
-    quality: Quality
-    method: str
-    relative_error_95: float
-    sampled_bytes: int
-    total_bytes: int
-    strata: int
-    exact_fallback: bool
-
-class ContextSampleCheck(TypedDict):
-    estimate: SampleEstimate
-    context: ContextCheck
-    provisional: bool
-
-SampledContextCheck: TypeAlias = ContextSampleCheck
-
-class SectionProfile(TypedDict):
-    label: str
-    kind: Literal["system", "message", "tool", "response_format", "framing"]
-    index: NotRequired[int]
-    role: NotRequired[Literal["system", "developer", "user", "assistant", "tool"]]
-    tokens: int
-    share_pct: float
-    breakdown: CountBreakdown
-    estimated_usd: NotRequired[str]
-
-class RequestProfile(TypedDict):
-    model: str
-    total: int
-    quality: Quality
-    method: str
-    breakdown: CountBreakdown
-    context: ContextCheck
-    estimated_cost: NotRequired[CostEstimate]
-    sections: list[SectionProfile]
-    top_contributors: list[SectionProfile]
-    warnings: NotRequired[list[str]]
 
 def models(*, library: Path | None = ...) -> list[dict[str, Any]]: ...
 def model_info(model: str, *, library: Path | None = ...) -> dict[str, Any]: ...
@@ -398,6 +315,9 @@ class Counter:
     def cost(
         self, usage: Usage | Mapping[str, Any], *, prices: Mapping[str, Any] | None = ...
     ) -> CostEstimate: ...
+    def currency_cost(
+        self, usage: Usage | Mapping[str, Any], pricing: Mapping[str, Any]
+    ) -> CurrencyCost: ...
     def plan_batch(
         self,
         tokens: Iterable[int],

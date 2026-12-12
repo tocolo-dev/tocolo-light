@@ -4,6 +4,12 @@ Run these commands from the repository root. Counting is exercised through the r
 
 The [original December 11 report](RESULTS.md) records the pre-integration candidate. For subsequent changes see the [issue register](ISSUES.md). Use the receipt matching the commit being shipped.
 
+## Release prerequisites
+
+Run `python3 scripts/verification/release_identity.py --candidate` with a complete local tag history before cutting a release. The tool checks package versions, Go module and C ABI majors, and local version-tag collisions. Confirm registry ownership and the canonical Go import path independently. Use matching root and nested Go tags on the same commit. Never repoint an existing public tag.
+
+The release suite tests 65 shared cases across eleven consumers, including the two WASM variants, JVM and .NET. The JVM suite also compiles and runs a Kotlin application. The native CI matrix installs the actual wheel and Node archives and builds both managed packages against each platform’s wheel library. Its Python job runs mypy against annotations and executable imports. The [narrow exception list](bindings/python-stubtest.txt) covers the checker’s handling of literal and dictionary type aliases. The [runtime example](bindings/python-types.py) also checks alias identity. A local run does not establish Windows or manylinux compatibility. Match the six OS-specific receipts in the release workflow before publication.
+
 ## Local commands
 
 ```sh
@@ -18,7 +24,7 @@ The weekly profile runs provider comparisons, mutation tests and benchmarks. It 
 
 After building the WASM archives, the optional `browser` lane runs the installed full and slim distributions in a fresh Chromium profile. Set `LEXCOUNT_CHROME` for a custom browser path. The distribution test page disallows network connections. The full archive also drives a private copy of the playground with local assets. That check covers model quality labels, special-token mode, mobile layout, overflow and stale comparisons after changing an output budget.
 
-The local driver requires Python 3.13 or later, uv, Cargo/rustup, curl and a native toolchain. Provision `wasm32-unknown-unknown` and the wasm-bindgen CLI matching Cargo.lock for packaging. Install Binaryen for optimized WASM release artifacts. The package lane uses Node/npm, Go, Ruby/gem, Swift, C and C++. Put the intended Ruby version on PATH. The consumer installs only the candidate gem, with the pinned Fiddle gem available for offline dependency resolution. On macOS with Homebrew, Ruby may be keg-only. The proof lane installs Kani 0.68.0 under the output directory. Anneal additionally requires elan and x86-64 Linux. The driver records individual lane failures and continues. Any failed required contract or changing source tree yields exit status 1.
+The local driver requires Python 3.13 or later, uv, Cargo/rustup, curl and a native toolchain. Provision `wasm32-unknown-unknown` and the wasm-bindgen CLI matching Cargo.lock for packaging. Install Binaryen for optimized WASM release artifacts. The package lane uses Node/npm, Go, Ruby/gem, Swift, C, C++, a 64-bit JDK 22+ and the .NET 10 SDK. Make `java`, `javac` and `dotnet` available on PATH. The JVM build checks a pinned Kotlin compiler archive in `target/verification/references`. Put the intended Ruby version on PATH. The consumer installs only the candidate gem, with the pinned Fiddle gem available for offline dependency resolution. On macOS with Homebrew, Ruby may be keg-only. The proof lane installs Kani 0.68.0 under the output directory. Anneal additionally requires elan and x86-64 Linux. The driver records individual lane failures and continues. Any failed required contract or changing source tree yields exit status 1.
 
 On macOS the counting sandbox uses `sandbox-exec`. Linux uses a network namespace. On a disposable Ubuntu runner with restricted unprivileged namespaces and passwordless sudo, set `LEXCOUNT_VERIFY_SUDO_NETNS=1`. The launcher creates the network namespace, clears supplementary groups and drops privileges to the invoking user before starting the consumer. A failed sandbox setup is a failed check. The existing cross-platform CI workflows retain the native Windows, Linux and macOS build jobs. A local Mac clean-package run establishes behavior of its own binaries.
 

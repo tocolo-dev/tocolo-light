@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import run
 import worker
-from common import quickstart
+from common import expect, quickstart
 
 # These tests exercise input handling without requiring the optional oracle SDKs.
 with patch.dict(
@@ -22,6 +22,13 @@ with patch.dict(
 
 
 class VerificationInputs(unittest.TestCase):
+    def test_array_contract_checks_length_order_and_type(self):
+        values = [{"a": 1, "extra": None}, {"a": 0}]
+        expect(values, [{"a": 1}, {"a": 0}])
+        for actual in (values[:1], values[::-1], [{"a": True}, {"a": 0}], {}):
+            with self.assertRaises(AssertionError):
+                expect(actual, [{"a": 1}, {"a": 0}])
+
     def test_require_one_runnable_example(self):
         doc = self.root / "README.md"
         code = "```rust\nfn main() {}\n```\n"

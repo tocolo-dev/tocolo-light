@@ -115,7 +115,7 @@ def build_architecture(theme_name: str) -> str:
         w,
         h,
         "Lexcount Dual-Path Architecture",
-        f"Diagram showing Lexcount's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for {MODEL_COUNT} model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 10 language targets.",
+        f"Diagram showing Lexcount's pure-Rust core routing raw text, structured API requests, multimodal assets, and multi-GB files through Path 1 (full counts for {MODEL_COUNT} model identifiers, including estimates) or Path 2 (stratified sampling for large inputs) into counts, spans, chunking, profiling, and cost outputs across 12 integration targets.",
         f"desc-arch-{theme_name}",
         t,
         include_markers=True,
@@ -247,18 +247,18 @@ def build_architecture(theme_name: str) -> str:
             f'  <text x="666" y="{y + 29}" font-family="{FONT_MONO}" font-size="8.6" fill="{t["muted"]}">{sub}</text>'
         )
 
-    # Bottom Bar: 10 Targets (x=20..840, w=820)
+    # Bottom Bar: 12 Targets (x=20..840, w=820)
     out.append(
         f'  <rect x="20" y="310" width="820" height="56" rx="10" fill="{t["purple_soft"]}" stroke="{t["purple_border"]}"/>'
     )
     out.append(
         f'  <text x="34" y="330" font-family="{FONT_SANS}" font-size="10" font-weight="700" letter-spacing="0.5" fill="{t["purple"]}">'
-        "ONE RUST CORE · 10 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>"
+        "ONE RUST CORE · 12 TARGETS (VERSIONED C ABI lexcount_v2_* + WEBASSEMBLY)</text>"
     )
-    targets = ["Rust", "Python", "Node / TS", "C", "C++17", "Swift", "Ruby", "Go", "WASM", "CLI"]
+    targets = ["Rust", "Python", "Node / TS", "C", "C++17", "Swift", "Ruby", "Go", "JVM", ".NET", "WASM", "CLI"]
     tx = 34.0
     for label in targets:
-        pw = max(56.0, len(label) * 7.2 + 22.0)
+        pw = max(45.0, len(label) * 6.8 + 19.0)
         out.append(
             f'  <rect x="{tx:.0f}" y="338" width="{pw:.0f}" height="20" rx="10" fill="{t["pill_bg"]}" stroke="{t["purple_border"]}"/>'
         )

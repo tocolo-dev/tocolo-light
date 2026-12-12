@@ -331,6 +331,9 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         price_sheet: Option<PathBuf>,
+        /// JSON local tariff or explicit USD exchange quote.
+        #[arg(long, conflicts_with = "price_sheet")]
+        currency_pricing: Option<PathBuf>,
         #[arg(long)]
         input: Option<u64>,
         #[arg(long)]
@@ -965,6 +968,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             model,
             file,
             price_sheet,
+            currency_pricing,
             input,
             output,
             cache_read,
@@ -1005,12 +1009,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if batch {
                 usage.batch = true;
             }
-            serde_json::to_value(
-                sheet
-                    .as_ref()
-                    .unwrap_or_else(|| lexcount::PriceSheet::bundled())
-                    .estimate(&model, &usage)?,
-            )?
+            if let Some(path) = currency_pricing {
+                let pricing: lexcount::CurrencyPricing = read_json_input(Some(path))?;
+                serde_json::to_value(pricing.estimate(&model, &usage)?)?
+            } else {
+                serde_json::to_value(
+                    sheet
+                        .as_ref()
+                        .unwrap_or_else(|| lexcount::PriceSheet::bundled())
+                        .estimate(&model, &usage)?,
+                )?
+            }
         }
         Command::Cache { action } => {
             let cache_dir = explicit_cache

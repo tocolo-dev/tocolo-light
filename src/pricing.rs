@@ -158,6 +158,135 @@ impl CostEstimate {
     }
 }
 
+/// A caller-provided number of target currency units per USD.
+/// For example, 91/100 means 0.91 units per dollar. No live rate is fetched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExchangeRate {
+    /// Positive numerator of the exchange ratio.
+    pub numerator: u64,
+    /// Positive denominator of the exchange ratio.
+    pub denominator: u64,
+    /// Rate provenance, ideally including an effective date.
+    pub source: String,
+}
+
+impl ExchangeRate {
+    // Split before multiplying to avoid a false overflow for large amounts.
+    // The product of the remainder and numerator fits in u128.
+    fn convert(&self, amount: u128) -> Result<u128, Error> {
+        let n = u128::from(self.numerator);
+        let d = u128::from(self.denominator);
+        let fraction = (amount % d) * n;
+        let floor = (amount / d)
+            .checked_mul(n)
+            .and_then(|v| v.checked_add(fraction / d))
+            .ok_or_else(|| Error::Invalid("currency conversion overflow".into()))?;
+        let twice = 2 * (fraction % d);
+        let up = twice > d || (twice == d && floor % 2 != 0);
+        floor
+            .checked_add(u128::from(up))
+            .ok_or_else(|| Error::Invalid("currency rounding overflow".into()))
+    }
+}
+
+/// Offline pricing, either a direct provider tariff or a conversion from USD.
+/// The currency is an uppercase three-letter code. Codes are syntax-checked only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CurrencyPricing {
+    /// Tariff in millionths of the specified currency per million tokens.
+    Local {
+        /// Billing currency, for example KRW.
+        currency: String,
+        /// A custom price table. No fallback to the bundled USD rates.
+        prices: PriceSheet,
+    },
+    /// Convert an explicit or bundled USD tariff at the supplied rate.
+    ConvertUsd {
+        /// Target currency.
+        currency: String,
+        /// Target units per USD.
+        rate: ExchangeRate,
+        /// Optional USD price table. Defaults to the bundled USD snapshot.
+        prices: Option<PriceSheet>,
+    },
+}
+
+/// A currency-labeled quote. Monetary values are decimal strings so callers
+/// can round to their own settlement or display precision.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CurrencyCost {
+    /// Three-letter currency of every amount.
+    pub currency: String,
+    /// Price table source.
+    pub source: String,
+    /// Applied tier.
+    pub tier: Cow<'static, str>,
+    /// Conversion provenance, absent for a local tariff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exchange_rate: Option<ExchangeRate>,
+    /// Per-category amount in trillionths of a currency unit.
+    pub trillionths: BTreeMap<Cow<'static, str>, String>,
+    /// Sum of the category amounts, in trillionths.
+    pub total_trillionths: String,
+    /// Decimal total with 12 fractional digits.
+    pub total: String,
+}
+
+impl CurrencyPricing {
+    /// Price disjoint usage. Conversion rounds each category to the nearest
+    /// trillionth, ties to even, before summing. No minor-unit rounding is applied.
+    pub fn estimate(&self, id: &str, usage: &Usage) -> Result<CurrencyCost, Error> {
+        let (currency, sheet, exchange) = match self {
+            Self::Local { currency, prices } => (currency, prices, None),
+            Self::ConvertUsd {
+                currency,
+                rate,
+                prices,
+            } => {
+                if rate.numerator == 0 || rate.denominator == 0 || rate.source.trim().is_empty() {
+                    return Err(Error::Invalid(
+                        "a positive exchange ratio and rate source are required".into(),
+                    ));
+                }
+                (
+                    currency,
+                    prices.as_ref().unwrap_or_else(|| PriceSheet::bundled()),
+                    Some(rate),
+                )
+            }
+        };
+        if currency.len() != 3 || !currency.bytes().all(|c| c.is_ascii_uppercase()) {
+            return Err(Error::Invalid(
+                "currency must be three uppercase ASCII letters".into(),
+            ));
+        }
+        let Amounts { tier, items, total } = sheet.calculate(id, usage, exchange)?;
+        Ok(CurrencyCost {
+            currency: currency.clone(),
+            source: sheet.source.clone(),
+            tier,
+            exchange_rate: exchange.cloned(),
+            trillionths: items,
+            total_trillionths: total.to_string(),
+            total: format_amount(total),
+        })
+    }
+}
+
+struct Amounts {
+    tier: Cow<'static, str>,
+    items: BTreeMap<Cow<'static, str>, String>,
+    total: u128,
+}
+
+fn format_amount(total: u128) -> String {
+    const SCALE: u128 = 1_000_000_000_000;
+    format!("{}.{:012}", total / SCALE, total % SCALE)
+}
+
 impl PriceSheet {
     /// Return the bundled offline pricing snapshot (`data/pricing.json`).
     #[must_use]
@@ -244,6 +373,22 @@ impl PriceSheet {
 
     /// Compute an exact [`CostEstimate`] for `id` and `usage`.
     pub fn estimate(&self, id: &str, usage: &Usage) -> Result<CostEstimate, Error> {
+        let Amounts { tier, items, total } = self.calculate(id, usage, None)?;
+        Ok(CostEstimate {
+            source: self.source.clone(),
+            tier,
+            trillionths_usd: items,
+            total_trillionths_usd: total.to_string(),
+            total_usd: format_amount(total),
+        })
+    }
+
+    fn calculate(
+        &self,
+        id: &str,
+        usage: &Usage,
+        exchange: Option<&ExchangeRate>,
+    ) -> Result<Amounts, Error> {
         let r = if let Some(rates) = self.models.get(id) {
             rates
         } else {
@@ -428,6 +573,10 @@ impl PriceSheet {
             } else {
                 raw
             };
+            let amount = match exchange {
+                Some(rate) => rate.convert(amount)?,
+                None => amount,
+            };
             total = total
                 .checked_add(amount)
                 .ok_or_else(|| Error::Invalid("total cost overflow".into()))?;
@@ -444,14 +593,7 @@ impl PriceSheet {
             (true, false) => "batch",
             (true, true) => "batch_long_context",
         });
-        const SCALE: u128 = 1_000_000_000_000;
-        Ok(CostEstimate {
-            source: self.source.clone(),
-            tier,
-            trillionths_usd: items,
-            total_trillionths_usd: total.to_string(),
-            total_usd: format!("{}.{:012}", total / SCALE, total % SCALE),
-        })
+        Ok(Amounts { tier, items, total })
     }
 }
 
@@ -467,6 +609,15 @@ impl Counter {
         } else {
             Ok(context_tokens)
         }
+    }
+
+    /// Estimate a cost in the caller's billing or display currency.
+    pub fn currency_cost(
+        &self,
+        usage: &Usage,
+        pricing: &CurrencyPricing,
+    ) -> Result<CurrencyCost, Error> {
+        pricing.estimate(&self.model.id, usage)
     }
 
     /// Estimate USD cost using a caller-supplied price sheet or the bundled snapshot.

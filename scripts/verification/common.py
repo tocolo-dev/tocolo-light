@@ -57,6 +57,17 @@ def expect(actual, expected):
                 expect(actual[key], value)
             except AssertionError as exc:
                 raise AssertionError(f"{key}: {exc}") from exc
+    elif isinstance(expected, list):
+        require(isinstance(actual, list), f"expected an array, got {actual!r}")
+        require(
+            len(actual) == len(expected),
+            f"array length {len(actual)} != {len(expected)}",
+        )
+        for index, value in enumerate(expected):
+            try:
+                expect(actual[index], value)
+            except AssertionError as exc:
+                raise AssertionError(f"[{index}]: {exc}") from exc
     else:
         require(
             type(actual) is type(expected) and actual == expected,
@@ -87,6 +98,7 @@ def operation_cases():
     """Use the native binding fixtures as the canonical text, image and audio cases."""
     bindings = read(FIXTURES / "binding_contract.json")
     cases = read(FIXTURES / "contracts/operations.json")
+    cases.extend(read(FIXTURES / "contracts/currency.json"))
     for group, op, fields in [
         ("text_cases", "text", ("text",)),
         ("vision_cases", "image", ("width", "height", "detail")),

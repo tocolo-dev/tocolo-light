@@ -1,4 +1,4 @@
-//! Unified versioned C ABI (`lexcount_v2_*`) used by Python, Node/TS, C, C++17, Swift, Ruby, and Go bindings.
+//! Unified versioned C ABI (`lexcount_v2_*`) used by Python, Node/TS, C, C++17, Swift, Ruby, Go, JVM and .NET bindings.
 use crate::{AudioDirection, Counter, CustomFormat, Detail, Error, Options, OwnedStreamCounter};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -56,6 +56,10 @@ enum Request {
     Cost {
         usage: crate::Usage,
         prices: Option<crate::PriceSheet>,
+    },
+    CurrencyCost {
+        usage: crate::Usage,
+        pricing: crate::CurrencyPricing,
     },
     PlanBatch {
         tokens: Vec<u64>,
@@ -242,6 +246,9 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
                 .unwrap_or_else(|| crate::PriceSheet::bundled())
                 .estimate(&counter.model().id, &usage)?,
         ),
+        Request::CurrencyCost { usage, pricing } => {
+            serialize_json(&counter.currency_cost(&usage, &pricing)?)
+        }
         Request::PlanBatch {
             tokens,
             planner,

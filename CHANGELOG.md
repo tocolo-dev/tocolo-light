@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### 2.1.0 candidate
+
+- Added Java/Kotlin and .NET 10 bindings over the versioned native ABI, plus a shared installed-package matrix covering every JSON operation.
+- Added twelve Korean generation and embedding checkpoints. Exact raw text requires the pinned file. Query prefixes and provider framing remain separate.
+- Added explicit local tariffs and caller-provided currency conversion. Existing USD price sheets and result fields are unchanged.
+- Exported Python result types at runtime and reduced batch conversion overhead. Corrected snapshot metadata, Voyage video pairing and GLM small-image accounting.
+- Included public studies and measurement summaries in the Rust archive and added an unpacked documentation check.
+
 - Pinned Unicode data for consistent downstream counts. A fresh Rust consumer now tests Qwen normalization and budget boundaries independently of the repository lockfile.
 - Reduced parallel counting overhead for medium documents and sped up DashScope window selection on ASCII text. The tokenizer pool now keeps a single shared engine per loaded slot.
 - Corrected Haiku 4.5 assistant prefill framing. Sparse inputs up to 1 MiB get a full local count when sampling finds zero tokens. Long MP3 clips without a frame index use more evenly spaced samples within the existing read budget.

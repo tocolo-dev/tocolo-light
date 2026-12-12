@@ -1,6 +1,6 @@
 {
   "name": "lexcount-native",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "In-process native Rust token counting, budgeting, profiling, and cost estimation for Node.js",
   "keywords": ["tokenizer", "llm", "tokens", "bpe", "ai", "cost-estimation"],
   "type": "module",

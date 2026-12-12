@@ -7,9 +7,9 @@
   <meta name="color-scheme" content="dark light" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <title>Lexcount — Local Token Counting and Estimation</title>
-  <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets." />
+  <meta name="description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 12 targets." />
   <meta property="og:title" content="Lexcount — Local Token Counting and Estimation" />
-  <meta property="og:description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 10 targets." />
+  <meta property="og:description" content="MIT-licensed pure-Rust library for offline token counting, exact UTF-8 byte spans, request profiling, budgeting, and cost estimation across 12 targets." />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230b0e14'/%3E%3Cpath d='M8 8h4v12h8' fill='none' stroke='%2338bdf8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='19' cy='10' r='2.4' fill='%2334d399'/%3E%3C/svg%3E" />
@@ -57,23 +57,23 @@
         </div>
         <h1>Count tokens locally before you send a request.</h1>
         <p class="hero-lead">
-          Use the same Rust core from <strong>Rust, Python, Node.js / TypeScript, C, C++17, Swift, Ruby, Go, WebAssembly, and CLI</strong>.
+          Use the same Rust core from <strong>Rust, Python, Node.js / TypeScript, C, C++17, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly, and CLI</strong>.
           Check context limits, compare prices and estimate large inputs without an API key. Some models require a separate tokenizer download during setup.
         </p>
         <div class="hero-cta">
           <a href="#playground" class="btn btn-primary">Try Live WASM Playground</a>
           <a href="#quickstart" class="btn btn-secondary">10-Target Quickstart</a>
-          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 463 Model IDs</a>
+          <a href="#models" class="btn btn-ghost" id="hero-models-cta">Explore 475 Model IDs</a>
         </div>
 
         <div class="stat-grid" aria-label="Catalog summary">
           <div class="stat-card">
-            <div class="stat-val" id="stat-models">463</div>
+            <div class="stat-val" id="stat-models">475</div>
             <div class="stat-label">Catalog Model IDs</div>
             <div class="stat-sub" id="stat-multimodal">205 vision &middot; 103 audio &middot; 89 PDF &middot; 28 video</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val" id="stat-artifacts">192</div>
+            <div class="stat-val" id="stat-artifacts">204</div>
             <div class="stat-label">SHA-256 Pinned Artifacts</div>
             <div class="stat-sub">Pure-Rust BPE, Metaspace, SPM, Unigram, WordPiece</div>
           </div>
@@ -296,7 +296,7 @@ fn main() -&gt; Result&lt;(), lexcount::Error&gt; {
 
         <div class="panel">
           <div class="explorer-controls">
-            <input id="cat-search" type="search" placeholder="Search 463 models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)..." aria-label="Search models" />
+            <input id="cat-search" type="search" placeholder="Search 475 models by ID, provider, backend, or artifact (e.g. qwen3.8, claude, gemma-4, tekken)..." aria-label="Search models" />
             <select id="cat-provider" aria-label="Filter by provider">
               <option value="">All providers</option>
             </select>

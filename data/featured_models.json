@@ -58,6 +58,26 @@
     },
     "released": "2026-03-26"
   },
+  "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/K-EXAONE-2.0-750B-A37B/tree/fec0c8dd25fdd20ffd09869d5af5277966d5523d"
+  },
+  "LGAI-EXAONE/K-EXAONE-236B-A23B": {
+    "provider": "LGAI-EXAONE",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "LGAI-EXAONE/K-EXAONE-236B-A23B",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/LGAI-EXAONE/K-EXAONE-236B-A23B/tree/61e6d578eb102b578e5704e2916ac841df9eca0a"
+  },
   "LiquidAI/LFM2.5-24B-A2B": {
     "provider": "LiquidAI",
     "task": "reasoning",
@@ -332,6 +352,17 @@
     "audio": {
       "input": "whisper_window"
     }
+  },
+  "dragonkue/BGE-m3-ko": {
+    "provider": "dragonkue",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "dragonkue/BGE-m3-ko",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/dragonkue/BGE-m3-ko/tree/7074d66aa46562342193ca4feb3d89bf9dad71b4"
   },
   "embed-v4.0": {
     "provider": "cohere",
@@ -819,6 +850,28 @@
     "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny/tree/4eda056fd56d6e368514b6f0aac6271f6e486f6c",
     "released": "2026-10-19"
   },
+  "kakaocorp/kanana-2-30b-a3b-instruct-2601": {
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-30b-a3b-instruct-2601",
+    "released": "2026-01-15",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-30b-a3b-instruct-2601/tree/4a781fe5027da4af8d8208cb21bc5108b913bb62"
+  },
+  "kakaocorp/kanana-2-3b-instruct": {
+    "provider": "kakaocorp",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "kakaocorp/kanana-2-3b-instruct",
+    "released": "2026-07-27",
+    "limits": {
+      "context_window": 32768
+    },
+    "source": "https://huggingface.co/kakaocorp/kanana-2-3b-instruct/tree/6a5d7889964c4c590299d16e309eabab1f73f8a9"
+  },
   "meta-models/Muse-Glimmer-30B": {
     "provider": "meta",
     "task": "reasoning",
@@ -1018,6 +1071,35 @@
       "input": "muse_voice_transcribe"
     },
     "source": "https://research.meta.ai/blog/introducing-muse-voice-transcribe"
+  },
+  "nlpai-lab/KURE-v1": {
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-v1",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/nlpai-lab/KURE-v1/tree/713cb98d202144a8b153da9fe023a4304a7fd097"
+  },
+  "nlpai-lab/KURE-v2": {
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-v2",
+    "source": "https://huggingface.co/nlpai-lab/KURE-v2/tree/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5"
+  },
+  "nlpai-lab/KURE-v3": {
+    "provider": "nlpai-lab",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "nlpai-lab/KURE-v3",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8192
+    },
+    "source": "https://huggingface.co/nlpai-lab/KURE-v3/tree/5b0494e801cd5cc21234012df1b83cfdb42b2065"
   },
   "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": {
     "provider": "nvidia",
@@ -1271,6 +1353,26 @@
     },
     "released": "2026-11-12"
   },
+  "skt/A.X-K1": {
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-K1",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/skt/A.X-K1/tree/de35cff14d27295fd58f81d6876547e540177ad3"
+  },
+  "skt/A.X-K2": {
+    "provider": "skt",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "skt/A.X-K2",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/skt/A.X-K2/tree/52db6630c21d47cee9abdf126d121d4d3abefb33"
+  },
   "stepaudio-3-gen-preview": {
     "provider": "stepfun",
     "task": "audio_generation",
@@ -1379,6 +1481,26 @@
       "context_window": 65536,
       "max_output_tokens": 65536
     }
+  },
+  "upstage/Solar-Open-100B": {
+    "provider": "upstage",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "upstage/Solar-Open-100B",
+    "limits": {
+      "context_window": 131072
+    },
+    "source": "https://huggingface.co/upstage/Solar-Open-100B/tree/1f591439b14055004d1a5d1a975608953a022fea"
+  },
+  "upstage/Solar-Open2-250B": {
+    "provider": "upstage",
+    "task": "generation",
+    "backend": "artifact",
+    "artifact": "upstage/Solar-Open2-250B",
+    "limits": {
+      "context_window": 1048576
+    },
+    "source": "https://huggingface.co/upstage/Solar-Open2-250B/tree/9190fbe63a2ad8e17fc766ccceb36de7c66f004b"
   },
   "us.amazon.ergo-1.0": {
     "provider": "amazon-bedrock",

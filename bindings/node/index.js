@@ -163,7 +163,7 @@ function stringifyChecked(value, integersOnly = false) {
   let options;
   return JSON.stringify(value, function (key, v) {
     if (this === value && key === 'options') options = v;
-    const integerField = integersOnly || (this === value && (key === 'prices' || key === 'limits'))
+    const integerField = integersOnly || (this === value && (key === 'prices' || key === 'limits' || key === 'pricing' || key === 'usage'))
       || integerObjects?.has(this);
     if (integerField && !integersOnly && v !== null && typeof v === 'object') {
       (integerObjects ??= new WeakSet()).add(v);
@@ -801,6 +801,7 @@ export class Counter {
   checkContext(inputTokens, reservedOutput = 0, limits) {
     return this.count({op: 'check_context', input_tokens: inputTokens, reserved_output: reservedOutput, limits});
   }
+  currencyCost(usage, pricing) { return this.count({op: 'currency_cost', usage, pricing}); }
   cost(usage, prices) { return this.count({op: 'cost', usage, prices}); }
   planBatch(tokens, planner, order = 'input') {
     assertIterableNotString(tokens, 'tokens');

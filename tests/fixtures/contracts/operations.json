@@ -535,5 +535,599 @@
       "quality": "estimate",
       "method": "breeze_tts_2_codec_frames+resampled"
     }
+  },
+  {
+    "id": "price.tier",
+    "model": "gpt-4o",
+    "source": "5 input at 30 plus 2 output at 50 trillionths, above the 4-token tier",
+    "payload": {
+      "op": "cost",
+      "usage": {
+        "input": 5,
+        "output": 2
+      },
+      "prices": {
+        "source": "fixture",
+        "models": {
+          "gpt-4o": {
+            "input": 10,
+            "output": 15,
+            "tiers": [
+              {
+                "threshold": 4,
+                "input": 30,
+                "output": 50
+              }
+            ]
+          }
+        }
+      }
+    },
+    "expected": {
+      "tier": "long_context",
+      "trillionths_usd": {
+        "input": "150",
+        "output": "100"
+      },
+      "total_trillionths_usd": "250",
+      "total_usd": "0.000000000250"
+    }
+  },
+  {
+    "id": "planner.first-fit",
+    "model": "gpt-4o",
+    "source": "One overhead token per batch leaves room for 4+1 and 3+2 in descending order",
+    "payload": {
+      "op": "plan_batch",
+      "tokens": [
+        3,
+        4,
+        2,
+        1
+      ],
+      "planner": {
+        "max_tokens": 6,
+        "max_items": 2,
+        "overhead_tokens": 1
+      },
+      "order": "first_fit_decreasing"
+    },
+    "expected": [
+      {
+        "items": [
+          1,
+          3
+        ],
+        "tokens": 6
+      },
+      {
+        "items": [
+          0,
+          2
+        ],
+        "tokens": 6
+      }
+    ]
+  },
+  {
+    "id": "gpt.overlap",
+    "model": "gpt-4o",
+    "source": "o200k_base ordinary tokens 東京, space-hello and space-world each occupy six UTF-8 bytes",
+    "payload": {
+      "op": "chunk_with",
+      "text": "東京 hello world",
+      "options": {
+        "max_tokens": 2,
+        "overlap_tokens": 1,
+        "boundary": "token"
+      }
+    },
+    "expected": [
+      {
+        "text": "東京 hello",
+        "start_byte": 0,
+        "end_byte": 12,
+        "tokens": 2
+      },
+      {
+        "text": " hello world",
+        "start_byte": 6,
+        "end_byte": 18,
+        "tokens": 2
+      }
+    ]
+  },
+  {
+    "id": "history.gemini.explicit",
+    "model": "gemini-2.5-pro",
+    "source": "12 supplied cached tokens plus one visible SentencePiece token",
+    "payload": {
+      "op": "gemini_request_detailed",
+      "request": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "cachedContent": "cachedContents/123"
+      },
+      "cached_tokens": 12
+    },
+    "expected": {
+      "total": 13,
+      "quality": "estimate",
+      "cached_input_tokens": 12,
+      "breakdown": {
+        "text": 13,
+        "framing": 0
+      }
+    }
+  },
+  {
+    "id": "anthropic.simple",
+    "model": "claude-opus-5-5",
+    "source": "Local Claude 5.5 single-user estimate with two text tokens and eight framing tokens",
+    "payload": {
+      "op": "anthropic_messages",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "tokens": 10,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "anthropic.breakdown",
+    "model": "claude-opus-5-5",
+    "source": "Same local estimate as anthropic.simple with separated framing",
+    "payload": {
+      "op": "anthropic_messages_detailed",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "total": 10,
+      "quality": "estimate",
+      "breakdown": {
+        "text": 2,
+        "framing": 8
+      }
+    }
+  },
+  {
+    "id": "chat.simple",
+    "model": "gpt-4o",
+    "source": "OpenAI cookbook GPT-4o model rule, 3 message + 1 role + 1 visible + 3 priming",
+    "payload": {
+      "op": "chat",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "tokens": 8,
+      "quality": "estimate",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "chat.breakdown",
+    "model": "gpt-4o",
+    "source": "Same GPT-4o framing rule as chat.simple with separated text",
+    "payload": {
+      "op": "chat_detailed",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "total": 8,
+      "quality": "estimate",
+      "breakdown": {
+        "text": 1,
+        "framing": 7
+      }
+    }
+  },
+  {
+    "id": "canonical.chat",
+    "model": "gpt-4o",
+    "source": "Canonical text block equivalent of chat.breakdown",
+    "payload": {
+      "op": "count_request",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {
+      "total": 8,
+      "quality": "estimate",
+      "breakdown": {
+        "text": 1,
+        "framing": 7
+      }
+    }
+  },
+  {
+    "id": "trim.keep-newest",
+    "model": "gpt-4o",
+    "source": "Eight available tokens fit exactly one user message, keeping the latest",
+    "payload": {
+      "op": "trim_request",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "older"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "max_tokens": 9,
+        "reserved_output": 1,
+        "strategy": "drop_oldest"
+      }
+    },
+    "expected": {
+      "count": {
+        "total": 8
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "dropped_messages": 1,
+      "truncated_last": false
+    }
+  },
+  {
+    "id": "batch.request-order",
+    "model": "gpt-4o",
+    "source": "One and two visible tokens with seven framing tokens each",
+    "payload": {
+      "op": "count_requests_batch",
+      "requests": [
+        {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hello"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hello world"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      {
+        "total": 8,
+        "quality": "estimate",
+        "breakdown": {
+          "text": 1,
+          "framing": 7
+        }
+      },
+      {
+        "total": 9,
+        "quality": "estimate",
+        "breakdown": {
+          "text": 2,
+          "framing": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "batch.trim-order",
+    "model": "gpt-4o",
+    "source": "One reserved token forces truncation in row 0 and history removal in row 1",
+    "payload": {
+      "op": "trim_requests_batch",
+      "requests": [
+        {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hello world"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "older"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hello"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "options": {
+        "max_tokens": 9,
+        "reserved_output": 1,
+        "strategy": "drop_oldest",
+        "truncate_last": true
+      }
+    },
+    "expected": [
+      {
+        "count": {
+          "total": 8
+        },
+        "request": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hello"
+                }
+              ]
+            }
+          ]
+        },
+        "dropped_messages": 0,
+        "truncated_last": true
+      },
+      {
+        "count": {
+          "total": 8
+        },
+        "request": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hello"
+                }
+              ]
+            }
+          ]
+        },
+        "dropped_messages": 1,
+        "truncated_last": false
+      }
+    ]
+  },
+  {
+    "id": "sample.short",
+    "model": "gpt-4o",
+    "source": "Two ordinary o200k_base tokens in eleven bytes, smaller than a single window",
+    "payload": {
+      "op": "estimate_sampled",
+      "text": "hello world",
+      "options": {
+        "window_bytes": 512
+      }
+    },
+    "expected": {
+      "tokens": 2,
+      "quality": "exact",
+      "exact_fallback": true,
+      "total_bytes": 11,
+      "sampled_bytes": 11
+    }
+  },
+  {
+    "id": "sample.file",
+    "model": "gpt-4o",
+    "source": "Four small strata over the shared binding contract, with a loose relative target",
+    "payload": {
+      "op": "estimate_file_sampled",
+      "path": "binding_contract.json",
+      "options": {
+        "window_bytes": 64,
+        "min_strata": 4,
+        "max_strata": 4,
+        "max_relative_error": 0.95
+      }
+    },
+    "expected": {
+      "exact_fallback": false,
+      "quality": "estimate",
+      "strata": 4,
+      "method": "sampled:o200k_base"
+    }
+  },
+  {
+    "id": "sample.overflow",
+    "model": "gpt-4o",
+    "source": "Two exact input tokens plus three reserved exceed a four-token window by one",
+    "payload": {
+      "op": "check_context_sampled",
+      "text": "hello world",
+      "reserved_output": 3,
+      "limits": {
+        "context_window": 4
+      },
+      "provisional": true
+    },
+    "expected": {
+      "provisional": false,
+      "context": {
+        "fits": false,
+        "context_overflow": 1
+      },
+      "estimate": {
+        "tokens": 2,
+        "quality": "exact",
+        "exact_fallback": true,
+        "total_bytes": 11,
+        "sampled_bytes": 11
+      }
+    }
+  },
+  {
+    "id": "speech.voxtral",
+    "model": "mistralai/Voxtral-4B-TTS-2603",
+    "source": "Voxtral 4B TTS neutral_female reference template in tests/native_node.mjs",
+    "payload": {
+      "op": "speech_request",
+      "text": "Hello",
+      "voice": "neutral_female"
+    },
+    "expected": {
+      "tokens": 224,
+      "quality": "exact",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "template.qwen35",
+    "model": "Qwen/Qwen3.5-27B",
+    "source": "Pinned Qwen3.5 single-user template with one tokenizer.json content token",
+    "payload": {
+      "op": "user_message",
+      "text": "hello"
+    },
+    "expected": {
+      "tokens": 11,
+      "quality": "exact",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "file.low",
+    "model": "gpt-4o",
+    "source": "OpenAI low-detail fixed 85-token tile budget",
+    "payload": {
+      "op": "image_file",
+      "path": "square.png",
+      "detail": "low"
+    },
+    "expected": {
+      "tokens": 85,
+      "quality": "formula",
+      "unit": "tokens"
+    }
+  },
+  {
+    "id": "file.audio",
+    "model": "gpt-realtime",
+    "source": "Short PCM input rounded up to the first 100 ms audio token",
+    "payload": {
+      "op": "audio_file",
+      "path": "silence.wav",
+      "direction": "input"
+    },
+    "expected": {
+      "tokens": 1,
+      "quality": "estimate",
+      "unit": "audio_tokens"
+    }
+  },
+  {
+    "id": "file.wav",
+    "model": "gpt-realtime",
+    "source": "Short PCM output rounded up to the first 50 ms audio token",
+    "payload": {
+      "op": "wav_file",
+      "path": "silence.wav",
+      "direction": "output"
+    },
+    "expected": {
+      "tokens": 1,
+      "quality": "estimate",
+      "unit": "audio_tokens"
+    }
   }
 ]

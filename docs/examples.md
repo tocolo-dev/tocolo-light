@@ -64,8 +64,8 @@ Build host-native packages from the checkout (requires Rust, Python 3.11+, Node 
 
 ```sh
 python3 scripts/package_native.py
-python3 -m pip install dist/lexcount_native-2.0.0-*.whl
-npm install ./dist/lexcount-native-2.0.0-*.tgz
+python3 -m pip install dist/lexcount_native-2.1.0-*.whl
+npm install ./dist/lexcount-native-2.1.0-*.tgz
 ```
 
 ```python
@@ -179,12 +179,43 @@ func main() {
 }
 ```
 
+### Java, Kotlin and C#
+
+Build the same native library once with `cargo build --release --locked --features ffi,parallel --lib`. Keep it next to the application or point to its absolute path. The managed packages require the matching native ABI v2 for the destination OS and CPU.
+
+For Java and Kotlin, use a 64-bit JDK 22 or later. Run `python3 bindings/jvm/build.py` from the checkout, add the resulting JAR from `target/jvm` to the classpath, and run the JVM with `--enable-native-access=ALL-UNNAMED` for a classpath application. Named modules can grant access to `io.lexcount` alone. [JVM build and examples](../bindings/jvm/README.md)
+
+```java
+var library = io.lexcount.Lexcount.load(java.nio.file.Path.of(System.getenv("LEXCOUNT_LIBRARY")));
+try (var counter = library.open("gpt-4o", true)) {
+    System.out.println(counter.tokens("hello world"));
+}
+```
+
+```kotlin
+val library = io.lexcount.Lexcount.load(java.nio.file.Path.of(System.getenv("LEXCOUNT_LIBRARY")))
+library.open("gpt-4o", true).use { counter ->
+    check(counter.tokens("hello world") == 2L)
+}
+```
+
+For .NET 10, pack the [C# binding](../bindings/dotnet/README.md) using `dotnet pack bindings/dotnet/Lexcount/Lexcount.csproj -c Release -o dist`. Add the package to your project from the local feed and set `LEXCOUNT_LIBRARY` to the native library.
+
+```csharp
+using Lexcount;
+
+using var counter = new Counter("gpt-4o", exactText: true);
+Console.WriteLine(counter.TextTokens("hello world"));
+```
+
+For local provider pricing and cost conversion, see [tariffs and exchange rates](application.md#local-tariffs-and-currency-conversion).
+
 ### WebAssembly
 
 ```sh
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
-python3 scripts/package_wasm.py         # emits dist/lexcount-wasm-2.0.0.tgz
-python3 scripts/package_wasm.py --slim  # emits dist/lexcount-wasm-slim-2.0.0.tgz (no bundled OpenAI tables)
+python3 scripts/package_wasm.py         # emits dist/lexcount-wasm-2.1.0.tgz
+python3 scripts/package_wasm.py --slim  # emits dist/lexcount-wasm-slim-2.1.0.tgz (no bundled OpenAI tables)
 ```
 
 WASM exposes bundled tokenizers, `Counter.fromArtifact`, `Counter.fromTokenizer`, `textWithSpecialJson`, `estimateSampledJson`, `checkContextSampledJson`, batching, chunking, `tokenSpansJson`, `profileRequestJson`, `compareTextJson`, `compareRequestJson`, `StreamCounter`, context/cost checks, `imageBytesJson` and `audioBytesJson` for encoded media, `videoJson` for video metadata, and all structured request adapters. See [docs/application.md#webassembly](application.md#webassembly). The packaged `wasm` and `wasm-slim` builds omit PDF parsing.

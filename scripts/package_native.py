@@ -152,6 +152,7 @@ def wheel(native, notices):
         "lexcount/cache.py": (
             ROOT / "bindings/python/lexcount/cache.py"
         ).read_bytes(),
+        "lexcount/types.py": (ROOT / "bindings/python/lexcount/types.py").read_bytes(),
         "lexcount/py.typed": b"",
         "lexcount/__init__.pyi": (
             ROOT / "bindings/python/lexcount/__init__.pyi"

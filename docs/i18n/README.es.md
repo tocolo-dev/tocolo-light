@@ -4,7 +4,7 @@
 
 Lexcount cuenta tokens en tu equipo. Antes de enviar una solicitud puedes comprobar si cabe en la ventana de contexto, dividir documentos para generar embeddings o estimar el coste. La biblioteca de Rust, la CLI y las interfaces para otros lenguajes comparten el mismo motor. El recuento no requiere claves de API ni pesos del modelo.
 
-El [catálogo](../../docs/models.md) incluye **463 identificadores de modelo**, con sus alias. Para texto sin formato, 39 permiten un recuento exacto con las codificaciones incluidas y otros 197 al instalar el tokenizador correspondiente. Los 227 restantes ofrecen estimaciones. [Cómo medimos la cobertura](../../docs/coverage.md)
+El [catálogo](../../docs/models.md) incluye **475 identificadores de modelo**, con sus alias. Para texto sin formato, 39 permiten un recuento exacto con las codificaciones incluidas y otros 209 al instalar el tokenizador correspondiente. Los 227 restantes ofrecen estimaciones. [Cómo medimos la cobertura](../../docs/coverage.md)
 
 ## Prueba desde la raíz del repositorio · resultado esperado `2`
 
@@ -59,7 +59,7 @@ Consulta `quality` y `method` en el resultado. Activa `exact_text: true` para re
 
 ## Más información
 
-- [Ejemplos para Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, WebAssembly y la CLI](../../docs/examples.md)
+- [Ejemplos para Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly y la CLI](../../docs/examples.md)
 - [Solicitudes, lotes, división de documentos y precios](../../docs/application.md)
 - [Límites de los modelos de embeddings, imágenes, PDF, audio y vídeo](../../docs/multimodal.md)
 - [Estudio de tokenizadores de modelos coreanos](../../docs/studies/korean-tokenizers.md)

@@ -14,8 +14,10 @@ def observe(call):
 def public_method(counter, payload):
     args = dict(payload)
     op = args.pop("op")
-    if op == "plan_batch_with_costs":
+    if op in ("plan_batch", "plan_batch_with_costs"):
         args.update(args.pop("planner"))
+    if "options" in args:
+        args.update(args.pop("options"))
     value = getattr(counter, op)(**args)
     if op == "token_spans":
         return [list(pair) for pair in value]

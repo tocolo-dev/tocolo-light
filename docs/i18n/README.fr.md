@@ -4,7 +4,7 @@
 
 Lexcount compte les tokens en local. Avant l’envoi, vous pouvez vérifier qu’une requête tient dans la fenêtre de contexte, découper des documents pour créer des plongements vectoriels ou estimer le coût. La bibliothèque Rust, la CLI et les interfaces des autres langages partagent le même moteur. Le calcul ne nécessite ni clé d’API ni poids du modèle.
 
-Le [catalogue](../../docs/models.md) recense **463 identifiants de modèles**, alias compris. Pour le texte brut, 39 permettent un calcul exact avec les encodages intégrés et 197 autres après installation du tokenizer correspondant. Les 227 restants fournissent des estimations. [Méthode de mesure de la couverture](../../docs/coverage.md)
+Le [catalogue](../../docs/models.md) recense **475 identifiants de modèles**, alias compris. Pour le texte brut, 39 permettent un calcul exact avec les encodages intégrés et 209 autres après installation du tokenizer correspondant. Les 227 restants fournissent des estimations. [Méthode de mesure de la couverture](../../docs/coverage.md)
 
 ## Essai à la racine du dépôt · résultat attendu `2`
 
@@ -59,7 +59,7 @@ Consultez les champs `quality` et `method` du résultat. Activez `exact_text: tr
 
 ## Pour aller plus loin
 
-- [Exemples pour Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, WebAssembly et la CLI](../../docs/examples.md)
+- [Exemples pour Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly et la CLI](../../docs/examples.md)
 - [Requêtes, traitement par lots, découpage et tarification](../../docs/application.md)
 - [Limites des modèles de plongement, images, PDF, audio et vidéo](../../docs/multimodal.md)
 - [Étude des tokenizers de modèles coréens](../../docs/studies/korean-tokenizers.md)

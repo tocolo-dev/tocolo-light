@@ -32,7 +32,7 @@ PINS = read(ROOT / "data/artifacts.json")
 
 def replay(case, cache):
     payload = dict(case["payload"])
-    if payload["op"] == "pdf_file":
+    if "path" in payload:
         payload["path"] = str(FIXTURES / payload["path"])
     with Counter(case["model"], cache=str(cache)) as c:
         if "error" in case:

@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -40,6 +41,15 @@ jobs:
         with:
           node-version: '22'
       - run: python scripts/package_native.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test Java, Kotlin and C# against the wheel library
+        run: python scripts/verification/managed_install.py dist/*.whl
       - name: Verify native installs and record checksums
         run: python scripts/verification/native_install.py --out dist dist/*.whl dist/*.tgz
       - uses: actions/upload-artifact@v4
@@ -97,6 +107,18 @@ jobs:
         run: |
           python3 scripts/package_native.py --only node --prebuilt-lib linux-so/liblexcount.so
           python3 scripts/verification/native_install.py --out target/installs dist/lexcount-native-*.tgz
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build verified JVM and .NET archives against the portable Linux library
+        run: |
+          python3 bindings/jvm/fetch_kotlin.py target/kotlin
+          python3 bindings/jvm/build.py --out target/jvm --test --library linux-so/liblexcount.so --kotlin target/kotlin
+          python3 bindings/dotnet/verify.py --work-dir target/dotnet --library linux-so/liblexcount.so
       - name: Install matching wasm-bindgen-cli from Cargo.lock
         run: |
           python3 scripts/install_wasm_bindgen.py
@@ -119,10 +141,11 @@ jobs:
         run: |
           rm -rf linux-so consumer target/wasm-js
           cargo package --locked
+          python3 scripts/verification/check_crate_docs.py target/package/lexcount-*.crate
       - name: Stage flat release artifacts for upload
         run: |
           mkdir -p release-stage
-          cp dist/*.tgz target/installs/*.install.json target/package/*.crate release-stage/
+          cp dist/*.tgz target/installs/*.install.json target/package/*.crate target/jvm/*.jar target/dotnet/feed/*.nupkg release-stage/
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-npm-wasm
@@ -154,14 +177,12 @@ jobs:
         run: |
           echo "Registry publication is only permitted from refs/tags/v* (got ${GITHUB_REF})" >&2
           exit 1
-      - name: Verify git tag matches Cargo.toml version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Verify package versions and release identity
         run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
-          CARGO_VER=$(python3 -c 'import tomllib; print(tomllib.loads(open("Cargo.toml", encoding="utf-8").read())["package"]["version"])')
-          if [ "$TAG_VER" != "$CARGO_VER" ]; then
-            echo "Tag version ($TAG_VER) does not match Cargo.toml version ($CARGO_VER)" >&2
-            exit 1
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python3 scripts/verification/release_identity.py --tag "$GITHUB_REF_NAME"
+          else
+            python3 scripts/verification/release_identity.py --candidate
           fi
       - uses: actions/download-artifact@v4
         with:

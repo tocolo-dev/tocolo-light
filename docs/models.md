@@ -1,6 +1,8 @@
 # Model inventory
 
-The catalog contains 463 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+The catalog contains 475 canonical model IDs (resolved case-insensitively and with gateway/provider prefixes). The cohort column identifies the 152 IDs that used the generic estimator in 1.1.0. An external tokenizer must be installed to use its counts. The two diagnostic columns show exact matches divided by comparisons on the same 50 strings. One compares with a provider SDK or checkpoint, the other with archived hosted usage. A dash means the corresponding evidence is unavailable in this suite. [Diagnostic measurements](studies/diagnostic-validation.md) · [Validation by model](studies/proxy-coverage.md) · [Artifact hashes, revisions and terms](../data/artifacts.json)
+
+The [Korean checkpoint study](studies/korean-tokenizers.md) uses a separate 128-input corpus. See [coverage gaps](studies/model-gaps.md) for candidate models and evidence still needed.
 
 ## Audio
 
@@ -114,7 +116,7 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 
 ## Embeddings
 
-One row per model ID. The maximum input column shows a separate local budget when one is recorded. [Counting conventions and sources](multimodal.md)
+One row per model ID. The maximum input column shows a separate local budget when one is recorded. [Counting conventions and sources](multimodal.md) · [Korean embedding limits](studies/korean-tokenizers.md#embedding-limits)
 
 | Identifier | Context | Maximum input | Image | Video | Audio input | PDF |
 | --- | ---: | ---: | --- | --- | --- | --- |
@@ -126,6 +128,7 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `Qwen/Qwen3-Embedding-8B` | 32768 | 32768 | — | — | — | — |
 | `Qwen/Qwen3-VL-Embedding-2B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
 | `Qwen/Qwen3-VL-Embedding-8B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
+| `dragonkue/BGE-m3-ko` | 8192 | 8190 | — | — | — | — |
 | `embed-v4.0` | 128000 | 128000 | `cohere_embed` | — | — | — |
 | `embed-v5.0-fast` | 128000 | 128000 | `cohere_embed` | — | — | — |
 | `embed-v5.0-pro` | 128000 | 128000 | `cohere_embed` | — | — | — |
@@ -135,6 +138,9 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `intfloat/multilingual-e5-large` | 512 | 510 | — | — | — | — |
 | `mistral-embed` | 8000 | — | — | — | — | — |
 | `mistralai/Mistral-Multimodal-Embed-1B` | — | — | `mistral_embedding` | — | — | — |
+| `nlpai-lab/KURE-v1` | 8192 | 8190 | — | — | — | — |
+| `nlpai-lab/KURE-v2` | — | — | — | — | — | — |
+| `nlpai-lab/KURE-v3` | 8192 | 8192 | — | — | — | — |
 | `sentence-transformers/all-MiniLM-L6-v2` | 256 | 254 | — | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | 384 | 382 | — | — | — | — |
 | `text-embedding-3-large` | 8191 | — | — | — | — | — |
@@ -286,6 +292,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [deepseek](#deepseek) | 4 | 0 |
 | [deepseek-ai](#deepseek-ai) | 9 | 0 |
 | [distil-whisper](#distil-whisper) | 2 | 0 |
+| [dragonkue](#dragonkue) | 1 | 0 |
 | [fishaudio](#fishaudio) | 2 | 0 |
 | [google](#google) | 59 | 10 |
 | [gradium](#gradium) | 1 | 0 |
@@ -293,6 +300,8 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [ibm-granite](#ibm-granite) | 2 | 0 |
 | [inclusionAI](#inclusionai) | 5 | 0 |
 | [intfloat](#intfloat) | 2 | 0 |
+| [kakaocorp](#kakaocorp) | 2 | 0 |
+| [LGAI-EXAONE](#lgai-exaone) | 2 | 0 |
 | [LiquidAI](#liquidai) | 2 | 0 |
 | [meta](#meta) | 5 | 1 |
 | [meta-llama](#meta-llama) | 4 | 0 |
@@ -302,6 +311,7 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [mistral](#mistral) | 27 | 0 |
 | [mistralai](#mistralai) | 16 | 0 |
 | [moonshotai](#moonshotai) | 10 | 0 |
+| [nlpai-lab](#nlpai-lab) | 3 | 0 |
 | [nvidia](#nvidia) | 14 | 0 |
 | [openai](#openai) | 62 | 9 |
 | [openrouter](#openrouter) | 2 | 0 |
@@ -311,11 +321,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | [reflection](#reflection) | 1 | 0 |
 | [salesforce-sovereign-intelligence](#salesforce-sovereign-intelligence) | 1 | 0 |
 | [sentence-transformers](#sentence-transformers) | 2 | 0 |
+| [skt](#skt) | 2 | 0 |
 | [stepfun](#stepfun) | 2 | 1 |
 | [stepfun-ai](#stepfun-ai) | 1 | 0 |
 | [tencent](#tencent) | 2 | 0 |
 | [thinkingmachines](#thinkingmachines) | 4 | 0 |
 | [tinker](#tinker) | 4 | 0 |
+| [upstage](#upstage) | 2 | 0 |
 | [voyageai](#voyageai) | 2 | 0 |
 | [xai](#xai) | 7 | 0 |
 | [xiaomi](#xiaomi) | 5 | 0 |
@@ -520,6 +532,12 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `distil-whisper/distil-large-v3` | speech_recognition | Published tokenizer | `distil-whisper/distil-large-v3` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `distil-whisper/distil-large-v3.5` | speech_recognition | Published tokenizer | `distil-whisper/distil-large-v3.5` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 
+## dragonkue
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `dragonkue/BGE-m3-ko` | embedding | Published tokenizer | `dragonkue/BGE-m3-ko` | — | — | — |
+
 ## fishaudio
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -626,6 +644,20 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `intfloat/e5-large-v2` | embedding | Published tokenizer | `intfloat/e5-large-v2` | — | — | — |
 | `intfloat/multilingual-e5-large` | embedding | Published tokenizer | `intfloat/multilingual-e5-large` | — | — | — |
+
+## kakaocorp
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `kakaocorp/kanana-2-30b-a3b-instruct-2601` | generation | Published tokenizer | `kakaocorp/kanana-2-30b-a3b-instruct-2601` | — | — | — |
+| `kakaocorp/kanana-2-3b-instruct` | generation | Published tokenizer | `kakaocorp/kanana-2-3b-instruct` | — | — | — |
+
+## LGAI-EXAONE
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `LGAI-EXAONE/K-EXAONE-2.0-750B-A37B` | generation | Published tokenizer | `LGAI-EXAONE/K-EXAONE-2.0-750B-A37B` | — | — | — |
+| `LGAI-EXAONE/K-EXAONE-236B-A23B` | generation | Published tokenizer | `LGAI-EXAONE/K-EXAONE-236B-A23B` | — | — | — |
 
 ## LiquidAI
 
@@ -752,6 +784,14 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `moonshotai/Kimi-K2.7-Code` | generation | Published tokenizer | `moonshotai/Kimi-K2.7-Code` | — | — | — |
 | `moonshotai/Kimi-K3` | generation | Published tokenizer | `moonshotai/Kimi-K3` | — | — | — |
 | `moonshotai/Kimi-K3.1-Pro` | generation | Published tokenizer | `moonshotai/Kimi-K3.1-Pro` | — | — | — |
+
+## nlpai-lab
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `nlpai-lab/KURE-v1` | embedding | Published tokenizer | `nlpai-lab/KURE-v1` | — | — | — |
+| `nlpai-lab/KURE-v2` | embedding | Published tokenizer | `nlpai-lab/KURE-v2` | — | — | — |
+| `nlpai-lab/KURE-v3` | embedding | Published tokenizer | `nlpai-lab/KURE-v3` | — | — | — |
 
 ## nvidia
 
@@ -923,6 +963,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `sentence-transformers/all-MiniLM-L6-v2` | embedding | Published tokenizer | `sentence-transformers/all-MiniLM-L6-v2` | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | embedding | Published tokenizer | `sentence-transformers/all-mpnet-base-v2` | — | — | — |
 
+## skt
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `skt/A.X-K1` | generation | Published tokenizer | `skt/A.X-K1` | — | — | — |
+| `skt/A.X-K2` | generation | Published tokenizer | `skt/A.X-K2` | — | — | — |
+
 ## stepfun
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -960,6 +1007,13 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 | `tinker/thinkingmachines/Inkling-2-Mini` | reasoning | Published tokenizer | `thinkingmachines/h200k_base_chat` | — | [50/50](studies/inkling.md) | — |
 | `tinker/thinkingmachines/Inkling-2-Small` | reasoning | Published tokenizer | `thinkingmachines/h200k_base_chat` | — | [50/50](studies/inkling.md) | — |
 | `tinker/thinkingmachines/Inkling-Small` | reasoning | Bundled o200k_base | — | — | [50/50](studies/inkling.md) | — |
+
+## upstage
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `upstage/Solar-Open-100B` | generation | Published tokenizer | `upstage/Solar-Open-100B` | — | — | — |
+| `upstage/Solar-Open2-250B` | generation | Published tokenizer | `upstage/Solar-Open2-250B` | — | — | — |
 
 ## voyageai
 

@@ -586,6 +586,7 @@ def _main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not args.cache:
         ap.error("--cache is required (or set LEXCOUNT_CACHE)")
+    out: object  # Each subcommand has its own JSON report shape.
     if args.cmd == "status":
         out = status(args.model, args.cache)
     elif args.cmd == "install":

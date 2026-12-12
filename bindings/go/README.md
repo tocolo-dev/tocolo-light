@@ -4,7 +4,7 @@ Idiomatic cgo bindings to the compiled Lexcount Rust core (`liblexcount`) using 
 
 - **Module path**: `github.com/lexcount/lexcount/bindings/go/v2`
 - **Repository directory**: `bindings/go`
-- **Release tag convention**: Nested Go v2 module tags use `bindings/go/v2.x.y` (for example, `bindings/go/v2.0.0`).
+- **Release tag convention**: Nested Go v2 module tags use `bindings/go/v2.x.y` (for example, `bindings/go/v2.1.0`).
 
 ## Build & Link
 

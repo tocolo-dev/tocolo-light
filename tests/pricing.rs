@@ -1010,3 +1010,145 @@ fn with_model_overrides_aliases_without_overwriting_dated_snapshots() {
         );
     }
 }
+
+#[test]
+fn local_currency_tariff_keeps_tiers_and_does_not_fall_back_to_usd() {
+    use lexcount::CurrencyPricing;
+    let local: CurrencyPricing = serde_json::from_str(
+        r#"{
+        "kind":"local", "currency":"KRW",
+        "prices":{"source":"local example","models":{"gpt-4o":{
+            "input":1250000000,"output":2000000000,
+            "long_context_threshold":2000,"long_input":1500000000,
+            "batch_discount_bps":5000
+        }}}
+    }"#,
+    )
+    .unwrap();
+    let counter = lexcount::Counter::new("gpt-4o", Default::default()).unwrap();
+    let fee = counter
+        .currency_cost(
+            &Usage {
+                input: 1000,
+                output: 100,
+                batch: true,
+                ..Default::default()
+            },
+            &local,
+        )
+        .unwrap();
+    assert_eq!(fee.currency, "KRW");
+    assert_eq!(fee.source, "local example");
+    assert_eq!(fee.total, "0.725000000000");
+    assert_eq!(fee.trillionths["input"], "625000000000");
+    assert!(fee.exchange_rate.is_none());
+    assert_eq!(
+        local
+            .estimate(
+                "openai/gpt-4o",
+                &Usage {
+                    input: 3000,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .total,
+        "4.500000000000"
+    );
+    assert!(local.estimate("gpt-4o-mini", &Usage::default()).is_err());
+    let json = serde_json::to_value(&fee).unwrap();
+    assert!(json.get("total_usd").is_none());
+    assert_eq!(fee, serde_json::from_value(json).unwrap());
+}
+
+#[test]
+fn currency_conversion_rounds_per_line_to_even_without_intermediate_overflow() {
+    use lexcount::{CurrencyPricing, ExchangeRate};
+    let quote = |n, d, price| CurrencyPricing::ConvertUsd {
+        currency: "EUR".into(),
+        prices: Some(PriceSheet::empty("contract").with_model(
+            "private",
+            lexcount::Rates {
+                input: Some(price),
+                output: Some(price),
+                ..Default::default()
+            },
+        )),
+        rate: ExchangeRate {
+            numerator: n,
+            denominator: d,
+            source: "example".into(),
+        },
+    };
+    let usage = Usage {
+        input: 1,
+        output: 3,
+        ..Default::default()
+    };
+    let fee = quote(1, 2, 1).estimate("private", &usage).unwrap();
+    assert_eq!(fee.trillionths["input"], "0");
+    assert_eq!(fee.trillionths["output"], "2");
+    assert_eq!(fee.total_trillionths, "2");
+    assert_eq!(fee.exchange_rate.unwrap().denominator, 2);
+    let large = Usage {
+        input: u64::MAX,
+        ..Default::default()
+    };
+    let n = u64::MAX;
+    assert_eq!(
+        quote(n, n, n)
+            .estimate("private", &large)
+            .unwrap()
+            .total_trillionths,
+        (u128::from(n) * u128::from(n)).to_string()
+    );
+    assert!(quote(2, 1, n).estimate("private", &large).is_err());
+    assert!(
+        quote(1, 0, n)
+            .estimate("private", &Usage::default())
+            .is_err()
+    );
+    assert!(quote(0, 1, n).estimate("private", &usage).is_err());
+    for n in 1..=17u64 {
+        for d in 1..=23u64 {
+            let fee = quote(n, d, 71).estimate("private", &usage).unwrap();
+            let expected =
+                |tokens: u64| ((tokens * n * 71) as f64 / d as f64).round_ties_even() as u64;
+            assert_eq!(
+                fee.total_trillionths,
+                (expected(1) + expected(3)).to_string()
+            );
+        }
+    }
+}
+
+#[test]
+fn currency_requests_require_a_source_and_explicit_units() {
+    use lexcount::{CurrencyPricing, ExchangeRate};
+    for currency in ["", "usd", "KR", "EURO", "￥", "US1"] {
+        let bad = CurrencyPricing::Local {
+            currency: currency.into(),
+            prices: PriceSheet::empty("fixture"),
+        };
+        assert!(matches!(
+            bad.estimate("gpt-4o", &Usage::default()),
+            Err(lexcount::Error::Invalid(_))
+        ));
+    }
+    let bad = CurrencyPricing::ConvertUsd {
+        currency: "EUR".into(),
+        prices: None,
+        rate: ExchangeRate {
+            numerator: 1,
+            denominator: 1,
+            source: " ".into(),
+        },
+    };
+    assert!(bad.estimate("gpt-4o", &Usage::default()).is_err());
+    for json in [
+        r#"{"kind":"local","currency":"KRW"}"#,
+        r#"{"kind":"convert_usd","currency":"KRW","rate":{"numerator":1.5,"denominator":1,"source":"x"}}"#,
+    ] {
+        assert!(serde_json::from_str::<CurrencyPricing>(json).is_err());
+    }
+}
