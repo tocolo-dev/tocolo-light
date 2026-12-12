@@ -88,7 +88,7 @@ GLM first upscales the shorter edge to 28 pixels. Voyage 3.5 uses whole frame pa
 
 ### V-025 · Local release tag and ABI disagreed
 
-The local `v2.0.0` tag points to `2bc8391` with `tocolo_v1_open`. The manifests at `c4973d3` still used that version with a new ABI. The candidate now uses 2.1.0 across packages. A [release check](../scripts/verification/release_identity.py) rejects inconsistencies and collisions with a known root or Go tag. No existing tag moved. Public registry ownership, remote tag history, and the Go module host still need confirmation at publication time.
+The local `v2.0.0` tag points to `2bc8391` with `lexcount_v1_open`. The manifests at `c4973d3` still used that version with a new ABI. The candidate now uses 2.1.0 across packages. A [release check](../scripts/verification/release_identity.py) rejects inconsistencies and collisions with a known root or Go tag. No existing tag moved. Public registry ownership, remote tag history, and the Go module host still need confirmation at publication time.
 
 ### V-026 · Python type imports worked only in the checker
 

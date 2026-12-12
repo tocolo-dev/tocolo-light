@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Tocolo** are documented in this file.
+Tocolo was developed under the name Lexcount. Versions through 2.0.0 and the earlier commit IDs in the studies and verification records refer to local development history. Those version labels do not imply publication on any registry.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Earlier `1.x` coverage milestones are recorded in [docs/coverage.md](docs/coverage.md).
 

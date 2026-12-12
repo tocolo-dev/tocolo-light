@@ -64,9 +64,11 @@ The legacy engine now uses 48,353 vocabulary pieces from ctok 1.4.0, including 1
 
 Mixed numerals, ideographic tone marks, exceptional capital letters and literal forms of Claude’s reserved XML namespace have targeted regression coverage. Of 84 public boundary cases, 79 now match, up from 36. Five cases involving a legacy conversation delimiter still overcount by one to six tokens. The result type remains an estimate. The method identifiers changed so an older calibration profile cannot silently apply to the revised engine. [Per-suite results and remaining errors](../evidence/claude-vocabulary-results.json)
 
-To replay the comparison, point `TOCOLO_LIBRARY` at the current build and supply the compiled v1.28.0 library as the baseline. To regenerate the bundled data, run the packing script with the pinned ctok checkout on `PYTHONPATH` and the zstd CLI installed.
+The original comparison used Lexcount v1.28.0 and v1.29.0. Both exported the Lexcount v1 ABI. To reproduce it from those historical sources, build each with `cargo build --release --locked --lib` and save both libraries. In the v1.29.0 tree, set `LEXCOUNT_LIBRARY` to the absolute path of its library and run `python scripts/score_claude_vocabulary.py --sources ./sources --fetch --baseline-library /path/to/v1.28.0-library --output ./claude-comparison.json`. The original build requires a C++ toolchain and CMake.
+
+For comparisons in this checkout, use two libraries that both export the Tocolo v2 ABI. Set `TOCOLO_LIBRARY` to the absolute path of the candidate or pass `--candidate-library`. Pass the other build as the baseline. The report records the SHA-256 digest of each native library. To regenerate the bundled data, run the packing script with the pinned ctok checkout on `PYTHONPATH` and the zstd CLI installed.
 
 ```sh
-python scripts/eval/score_claude_vocabulary.py --sources ./sources --fetch --baseline-library /path/to/v1.28.0-library --output ./claude-comparison.json
+python scripts/eval/score_claude_vocabulary.py --sources ./sources --fetch --baseline-library /path/to/tocolo-baseline-library --output ./claude-comparison.json
 PYTHONPATH=./ctok python scripts/eval/pack_claude_legacy.py ./ctok/ctok/data/pieces_v3.json ./ctok_v3.bin.zst
 ```

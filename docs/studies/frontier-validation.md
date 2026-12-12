@@ -1,6 +1,6 @@
 # Recent hosted text models
 
-Tocolo 1.3.0 adds public evidence for six IDs from the original generic cohort. Four GPT IDs keep the same numeric o200k_base count with a measured method label. MiniMax-M4 and Gemini 3.5 Flash-Lite select a different tokenizer when the corresponding artifact is installed. All six return estimate quality. [Full model inventory](../models.md) · [Mapping sources](../../data/text_mappings.json)
+Lexcount 1.3.0 adds public evidence for six IDs from the original generic cohort. Four GPT IDs keep the same numeric o200k_base count with a measured method label. MiniMax-M4 and Gemini 3.5 Flash-Lite select a different tokenizer when the corresponding artifact is installed. All six return estimate quality. [Full model inventory](../models.md) · [Mapping sources](../../data/text_mappings.json)
 
 ## Direct OpenAI Responses measurements
 

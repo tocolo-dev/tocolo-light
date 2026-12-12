@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import sys
 from collections import defaultdict
 from contextlib import ExitStack
@@ -71,10 +72,25 @@ def main():
         "--baseline-library",
         type=Path,
         required=True,
-        help="Tocolo v1.28.0 native library",
+        help="Baseline native library with the Tocolo v2 ABI",
+    )
+    p.add_argument(
+        "--candidate-library",
+        type=Path,
+        default=os.environ.get("TOCOLO_LIBRARY"),
+        help="Candidate Tocolo v2 library (defaults to TOCOLO_LIBRARY)",
     )
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
+    if args.candidate_library is None:
+        p.error("pass --candidate-library or set TOCOLO_LIBRARY")
+    libraries = (args.baseline_library.resolve(), args.candidate_library.resolve())
+    digests = []
+    for library in libraries:
+        if not library.is_file():
+            p.error(f"expected a library file at {library}")
+        with library.open("rb") as stream:
+            digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
     groups = defaultdict(dict)
     remaining = []
     with ExitStack() as stack:
@@ -83,7 +99,7 @@ def main():
             if model not in counters:
                 counters[model] = [
                     stack.enter_context(Counter(model, library=lib))
-                    for lib in (args.baseline_library, None)
+                    for lib in libraries
                 ]
             before, after = [c.user_message(prompt)["tokens"] for c in counters[model]]
             stats = groups[suite].setdefault(
@@ -116,7 +132,8 @@ def main():
     report = {
         "ctok_revision": CTOK,
         "coder_revision": CODER,
-        "baseline": "1.28.0",
+        "baseline_sha256": digests[0],
+        "candidate_sha256": digests[1],
         "suites": groups,
         "remaining": remaining,
     }

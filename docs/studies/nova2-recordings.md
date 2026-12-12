@@ -1,6 +1,6 @@
 # Estimating Nova 2 Lite text
 
-Tocolo 1.12.1 uses the published Cohere Command A+ tokenizer as an estimate for raw text on `amazon.nova-2-lite-v1:0`. It improved predictions for differences between recorded Bedrock requests and for unseen replies. Amazon's published Ergo tokenizer performed worse on both sets. The evidence identifies a useful approximation. Nova 2 Lite's vocabulary and special-token rules remain unverified. [Bedrock model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html) · [Cohere tokenizer documentation](https://docs.cohere.com/v2/docs/tokens-and-tokenizers) · [Counts and sources](../evidence/nova2-recording-results.json)
+Lexcount 1.12.1 uses the published Cohere Command A+ tokenizer as an estimate for raw text on `amazon.nova-2-lite-v1:0`. It improved predictions for differences between recorded Bedrock requests and for unseen replies. Amazon's published Ergo tokenizer performed worse on both sets. The evidence identifies a useful approximation. Nova 2 Lite's vocabulary and special-token rules remain unverified. [Bedrock model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html) · [Cohere tokenizer documentation](https://docs.cohere.com/v2/docs/tokens-and-tokenizers) · [Counts and sources](../evidence/nova2-recording-results.json)
 
 | Public comparison | Previous o200k_base | Command A+ estimate |
 | --- | ---: | ---: |
