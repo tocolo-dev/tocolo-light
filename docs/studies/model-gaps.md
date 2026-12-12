@@ -41,7 +41,7 @@ The six generation and sixteen embedding additions below count the literal strin
 
 ### Embedding input budgets
 
-The raw limit applies to **one sequence including any caller-supplied task instructions**. It reserves the automatic single-sequence special tokens reported by the pinned tokenizer. Include instructions such as `query: ` and `passage: ` when you count the text. Reserve any extra application template separately. These profiles have no image, video or PDF rules.
+The raw limit applies to **one sequence including any caller-supplied task instructions**. It reserves the automatic single-sequence special tokens reported by the pinned tokenizer. Include instructions such as `query: ` and `passage: ` when you count the text. Reserve any extra application template separately. Only OpenEmbed among the profiles below has a verified image rule.
 
 | Pinned checkpoints | Window | Maximum raw tokens | Basis |
 | --- | ---: | ---: | --- |
@@ -60,7 +60,17 @@ Each of the 29 new catalog entries matched Hugging Face Tokenizers 0.22.2 on 249
 
 The OpenEmbed normalizer uses the regex `\n$` before NFC. Python Tokenizers 0.22.2 treats `$` as a line end. The optional Rust reference with fancy-regex treats it as the end of the input. On the [mixed CRLF and blank-line fixture](../../tests/counts.rs), the same unmodified tokenizer file produces 30 and 31 tokens respectively. Lexcount follows the Python result. The [Rust comparison](../../src/backends/hf_bpe.rs) checks both counts explicitly.
 
-Next compare query and document prefixes for KURE-v3, render both A.X templates, and test OpenEmbed image grids and text wrappers against an independent processor. Keep KURE-v2's [unknown input limit](korean-tokenizers.md#embedding-limits) until query expansion and document truncation have separate fixtures. For [speech candidates](https://artificialanalysis.ai/speech-to-text/non-streaming/) such as MAI-Transcribe, require documented billing units or reproducible processor evidence. Latency, hourly rates and word error rates cannot determine token counts.
+### OpenEmbed processor
+
+The [default template](https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/blob/e55035dd7ef8364386ed7a1a256cd1db06e720ed/chat_template.jinja) adds a user turn and pooling marker. Transformers 5.23.0 also selects NFC alone in place of the raw tokenizer’s regex and NFC. For example, `a\n\nb\n` has three raw tokens and nine processed positions. Adding a fixed five tokens would undercount it. `profile_request` and `compare_request` check the processed total against the full window so the pooling marker counts once. The request remains an estimate for other processor versions or serving configurations.
+
+We checked 21 [raw and processed pairs](../../tests/fixtures/open_embed.json) per checkpoint using Python Tokenizers 0.23.2 and Transformers 5.23.0. The processor used blank RGB images and the sum of the attention mask before padding or truncation. The regular verification suite checks the stored pairs, 108 grid counts and eight expected rejections across the four pinned processors. See [embedding input conventions](../multimodal.md#embedding-processors) for the supported shapes.
+
+To regenerate the reference counts independently, run `python3 scripts/eval/verify_checkpoint_inputs.py` after the [verification setup](../../verification/README.md) populates `target/verification/assets` and `target/verification/references`. Use a separate environment with `transformers==5.23.0`, `tokenizers==0.23.2`, `torch==2.8.0`, `torchvision==0.23.0`, `pillow==13.0.0` and `jinja2==3.1.6`. The offline script validates the shared fixture against the 0.8B processor. It needs neither the Rust library nor model weights.
+
+### Remaining gaps
+
+See [Korean checkpoint prompts](korean-tokenizers.md#checkpoint-prompts) for KURE-v3 and A.X. Keep KURE-v2's [unknown input limit](korean-tokenizers.md#embedding-limits) until query expansion and document truncation have separate fixtures. For [speech candidates](https://artificialanalysis.ai/speech-to-text/non-streaming/) such as MAI-Transcribe, require documented billing units or reproducible processor evidence. Latency, hourly rates and word error rates cannot determine token counts.
 
 ## Protect existing routes during refresh
 
@@ -72,6 +82,6 @@ python3 scripts/model_inventory.py
 python3 scripts/build_site_data.py
 ```
 
-The scoped command reads no provider snapshot and leaves existing IDs and prices alone. It rejects new case collisions, nonmatching origins, inferred backends and unreviewed media fields. Replaying these additions from baseline `3f2f422` reproduced the catalog and price file byte for byte.
+The scoped command reads no provider snapshot and leaves existing IDs and prices alone. It rejects new case collisions, nonmatching origins, inferred backends and unreviewed media fields. Replaying the original raw additions from baseline `3f2f422` reproduced the then-current catalog and price file byte for byte. The A.X templates and OpenEmbed image profiles were reviewed separately.
 
 For broader changes use the [metadata review workflow](../../verification/README.md#reviewing-model-changes). A full [catalog rebuild](../../scripts/build_catalog.py) from the [models.dev API](https://models.dev/api.json) snapshot with SHA-256 `7378fa121c3a6cf2c91870f2404d0119ca5e3581aa6d57fab97c2a5f2f3fbe30` changed 25 existing model records and three prices on the baseline. These differences include lost image and PDF capabilities on dated GPT-4o models, missing audio rules on Gemini aliases and an added vision rule on Qwen3.8-2.4T-A95B. Rebuilding both versions against that same snapshot isolated the 29 new IDs and one new price proposal for Solar Mini 4.5. All prior routes and prices matched between those builds. The scoped addition does not adopt the proposed price.

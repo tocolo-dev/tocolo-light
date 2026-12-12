@@ -55,11 +55,11 @@ A separate [PyO3](https://pyo3.rs/latest/building-and-distribution) 0.30.1 exper
 
 Compare within this table. These numbers came from a different build and run than the UniFFI measurements. With four Python workers making 80 long calls in total, retaining the interpreter lock took 40.69 ms, [detaching](https://pyo3.rs/latest/parallelism) took 10.49 ms and ctypes took 10.65 ms.
 
-One ABI3 extension loaded on macOS ARM64 CPython 3.10 through 3.14. The [parity checks](../../scripts/experiments/pyo3/check.py) compared scalar, metadata and batch results for 1,025 strings on each of two models. Other checks exercised invalid text, iterators and racing closes. The prototype allows an active operation to finish after close returns. Today's Python client waits for active calls. Keep the extension experimental until close behavior, explicit library paths, pooled and custom counters, errors and wheel installation work across the supported platforms. It adds the most value for many small independent calls.
+The original prototype at commit `3906ca6` allowed a call to finish after close returned. The [optional wheel](../examples.md#python--nodejs--typescript) waits for active readers, shares the engine with ctypes, and covers pooled and custom counters. The table above describes the prototype. For a current comparison use the installed wheel in a fresh environment.
 
 ## Reproduction
 
-Run `bash scripts/experiments/pyo3/run.sh` with CPython on macOS or Linux for the extension comparison. Its own lock and raw measurements go to `target/pyo3/`. Both experiments use a release build with a single Rayon worker and three processes per language.
+From a checkout run `python3 -I tests/accelerated_python.py` and `python3 -I scripts/verification/python_speed.py`. The benchmark compares both bindings from the same installed image. Recover the original experiment with `git show 3906ca6:scripts/experiments/pyo3/run.sh`.
 
 From a source checkout with Rust, CPython and Swift installed, run `bash scripts/experiments/uniffi/run.sh`. The first build needs package downloads. The script seeds a separate Cargo project from the root lock, pins UniFFI and writes its own resolved lock, clients, environment and raw trials under `target/uniffi/`. Preserve that directory's `probe/Cargo.lock` to repeat the exact transitive dependency selection.
 

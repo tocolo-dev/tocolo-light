@@ -231,6 +231,24 @@ fn prefix_hints_respect_normalization_and_registered_markers() {
         assert!(!dash.fits(&text, 1).unwrap());
         assert_eq!(dash.truncate(&text, u64::MAX).unwrap(), text);
     }
+    // Mixed Unicode can appear on either side of the ordinary-byte bound,
+    // including beyond the first 100,000-scalar window.
+    for text in [
+        format!("{}é", "hello world ".repeat(12_000)),
+        format!("é{}<|endoftext|>", "hello world ".repeat(12_000)),
+        format!("{}e\u{301} end", "한글 English ".repeat(10_000)),
+    ] {
+        let full = dash.text_tokens(&text).unwrap();
+        for limit in [3, 64, 1024] {
+            assert!(full > limit);
+            assert!(!dash.fits(&text, limit).unwrap());
+            let cut = dash.truncate(&text, limit).unwrap();
+            assert!(text.starts_with(cut));
+            assert!(dash.text_tokens(cut).unwrap() <= limit);
+            let next = &text[..text.ceil_char_boundary(cut.len() + 1)];
+            assert!(dash.text_tokens(next).unwrap() > limit);
+        }
+    }
     // Special matching resets at DashScope's 100,000-scalar window boundary.
     for offset in [99_997, 100_000] {
         let text = format!(

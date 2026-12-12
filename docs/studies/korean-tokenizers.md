@@ -84,6 +84,14 @@ Count a single input with the exact query or document prefix used by the applica
 
 With truncation disabled, each repetition of ` 서울` encodes to one raw token on these four checkpoints. At the raw limit and one token above it, the tests check both counts and context decisions. The KURE-v2 profile keeps the fit decision unknown.
 
+### Checkpoint prompts
+
+The [prompt fixtures](../evidence/korean-prompts.json) use the same 128 inputs with Transformers 5.23.0 and Tokenizers 0.23.2. For [A.X-4.0](https://huggingface.co/skt/A.X-4.0/blob/a3393fd67bf09a34a85e66dfd2c2da61c4497b67/tokenizer_config.json), [A.X-K1](https://huggingface.co/skt/A.X-K1/blob/de35cff14d27295fd58f81d6876547e540177ad3/chat_template.jinja) and [A.X-K2](https://huggingface.co/skt/A.X-K2/blob/52db6630c21d47cee9abdf126d121d4d3abefb33/chat_template.jinja), render one user string with `add_generation_prompt=True` and encode without adding special tokens. `user_message` and the equivalent canonical request replay all 384 lengths. K1 and K2 preserve whitespace and end with `</think>` by default. Tool prompts, thinking mode and conversation histories are outside this comparison.
+
+For KURE-v3 the caller chooses the retrieval task. Pass the literal prefix and text together, e.g. `counter.text("query: 한글 형태소 분석")` or `counter.text("passage: 한글 형태소 분석")`. Counting the two prefix choices on every study input gives 256 further checks. Lexcount leaves the prefix out unless supplied by the caller.
+
+To verify these counts independently, use the [checkpoint replay environment](model-gaps.md#openembed-processor) and the full tokenizer cache. For each relative path in `source_sha256` in the prompt fixtures, place the file at `<sources>/<org>/<model>/<filename>` using the revision in the [pins](../../data/artifacts.json). Run `python3 scripts/eval/verify_checkpoint_inputs.py --korean-sources <sources>`. The script verifies the files before loading templates locally.
+
 ### Catalog regression tests
 
 With all nineteen pins in a digest-named cache, run the [catalog suite](../../tests/korean.rs) against both builds. These tests reuse the archived reference count hashes, so the remaining study snapshot and the Python reference engine are optional for this step.

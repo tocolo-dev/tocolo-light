@@ -16,6 +16,10 @@ pub enum TemplateStyle {
     MistralTekken,
     /// Qwen ChatML (`<|im_start|>...<|im_end|>`) template.
     Qwen,
+    /// SK Telecom A.X-4.0 default user turn.
+    Ax4,
+    /// SK Telecom A.X-K1 and A.X-K2 default user turn with thinking disabled.
+    AxK,
     /// NVIDIA Nemotron Content Safety template.
     NemotronContentSafety,
     /// Amazon Ergo (`<ctrl0>...<ctrl100>`) chat template.
@@ -153,6 +157,9 @@ pub(crate) fn count_open_weight_canonical(
     let pin = artifact(repo)?;
     let template = pin.user_template.as_ref()?;
     match template.style {
+        TemplateStyle::Ax4 | TemplateStyle::AxK if counter.has_hf_engine() => {
+            try_single_user_plain(counter, request, need_text_split)
+        }
         TemplateStyle::Ergo => Some(count_ergo(counter, request, need_text_split)),
         TemplateStyle::Qwen => Some(count_chatml_family(
             counter,
@@ -1133,6 +1140,17 @@ impl Counter {
             (_, TemplateStyle::Ergo) if self.has_hf_engine() => {
                 let segment = format!("<ctrl0>{text}<ctrl100>");
                 (self.text_tokens(&segment)?, "single_user")
+            }
+            (_, TemplateStyle::Ax4) if self.has_hf_engine() => {
+                let prompt =
+                    format!("<|im_start|><|user|>{text}<|im_end|><|im_start|><|assistant|>");
+                (self.text_tokens(&prompt)?, "single_user")
+            }
+            (_, TemplateStyle::AxK) if self.has_hf_engine() => {
+                // Both default templates preserve whitespace and end in </think>.
+                let prompt =
+                    format!("<|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n</think>");
+                (self.text_tokens(&prompt)?, "single_user")
             }
             (_, TemplateStyle::Qwen) if self.has_hf_engine() => {
                 let text = text.trim_matches(trim);

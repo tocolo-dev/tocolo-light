@@ -98,7 +98,7 @@ def licenses(metadata):
     return "\n\n".join(parts).encode("utf-8")
 
 
-def wheel(native, notices):
+def wheel(native, notices, *, accelerated=False):
     pyproject = tomllib.loads(
         (ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8")
     )
@@ -117,7 +117,8 @@ def wheel(native, notices):
         archs = subprocess.check_output(["lipo", "-archs", str(native)], text=True).split()
         arch = "universal2" if len(archs) > 1 else (archs[0] if archs else platform.machine())
         tag = f"macosx_{minimum[1]}_{minimum[2]}_{arch}"
-    suffix = f"py3-none-{tag}"
+    suffix = f"cp310-abi3-{tag}" if accelerated else f"py3-none-{tag}"
+    library = "_accelerated.abi3.so" if accelerated else LIB
     stem = f"lexcount_native-{VERSION}"
     dist_info = f"{stem}.dist-info"
     project = pyproject["project"]
@@ -158,7 +159,7 @@ def wheel(native, notices):
         "lexcount/__init__.pyi": (
             ROOT / "bindings/python/lexcount/__init__.pyi"
         ).read_bytes(),
-        f"lexcount/{LIB}": native.read_bytes(),
+        f"lexcount/{library}": native.read_bytes(),
         f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
         f"{dist_info}/METADATA": (metadata_headers + readme).encode("utf-8"),
@@ -173,13 +174,15 @@ def wheel(native, notices):
         writer.writerow((name, "sha256=" + digest, len(data)))
     writer.writerow((f"{dist_info}/RECORD", "", ""))
     files[f"{dist_info}/RECORD"] = record.getvalue().encode()
-    path = DIST / f"{stem}-{suffix}.whl"
+    directory = DIST / "accelerated" if accelerated else DIST
+    directory.mkdir(exist_ok=True)
+    path = directory / f"{stem}-{suffix}.whl"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
-            mode = 0o755 if name == f"lexcount/{LIB}" else 0o644
+            mode = 0o755 if name == f"lexcount/{library}" else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             archive.writestr(info, data)
     print(path)
@@ -229,7 +232,7 @@ def node(native, notices):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["wheel", "node", "both", "library"], default="both")
+    parser.add_argument("--only", choices=["wheel", "node", "both", "library", "accelerator"], default="both")
     parser.add_argument(
         "--prebuilt-lib",
         type=Path,
@@ -237,7 +240,27 @@ if __name__ == "__main__":
         help="Optional prebuilt native shared library (skips cargo build; useful for manylinux Node packaging)",
     )
     options = parser.parse_args()
+    accelerated = options.only == "accelerator"
     build_env = os.environ.copy()
+    build_args = ["--features", "ffi,parallel"]
+    library = LIB
+    link_args = []
+    if accelerated:
+        if options.prebuilt_lib is not None:
+            parser.error("--only accelerator requires building the Python extension")
+        if sys.platform not in ("darwin", "linux") or sys.implementation.name != "cpython":
+            parser.error("the optional accelerator currently targets CPython on macOS or Linux")
+        if sysconfig.get_config_var("Py_GIL_DISABLED"):
+            parser.error("use the regular wheel on free-threaded Python")
+        build_env.update(
+            PYO3_PYTHON=sys.executable,
+            PYO3_BUILD_EXTENSION_MODULE="1",
+            CARGO_TARGET_DIR=str(ROOT / "target/py-accel"),
+        )
+        build_args = ["--manifest-path", str(ROOT / "bindings/python/accelerator/Cargo.toml")]
+        library = "lib_accelerated.dylib" if sys.platform == "darwin" else "lib_accelerated.so"
+        if sys.platform == "darwin":
+            link_args = ["--", "-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]
     if sys.platform == "darwin" and "MACOSX_DEPLOYMENT_TARGET" not in build_env:
         build_env["MACOSX_DEPLOYMENT_TARGET"] = (
             "11.0" if platform.machine() == "arm64" else "10.15"
@@ -246,12 +269,12 @@ if __name__ == "__main__":
         subprocess.run(
             [
                 "cargo",
-                "build",
+                "rustc" if accelerated else "build",
                 "--locked",
                 "--release",
-                "--features",
-                "ffi,parallel",
+                *build_args,
                 "--lib",
+                *link_args,
             ],
             cwd=ROOT,
             env=build_env,
@@ -268,31 +291,31 @@ if __name__ == "__main__":
                 "cargo",
                 "metadata",
                 "--locked",
-                "--features",
-                "ffi,parallel",
+                *build_args,
                 "--format-version",
                 "1",
                 "--filter-platform",
                 host,
             ],
+            env=build_env,
             cwd=ROOT,
         )
     )
     native = (
         options.prebuilt_lib.resolve()
         if options.prebuilt_lib is not None
-        else Path(metadata["target_directory"]) / "release" / LIB
+        else Path(metadata["target_directory"]) / "release" / library
     )
     DIST.mkdir(exist_ok=True)
     notices = licenses(metadata)
     with tempfile.TemporaryDirectory() as tmp:
-        packaged = Path(tmp) / LIB
+        packaged = Path(tmp) / ("_accelerated.abi3.so" if accelerated else LIB)
         shutil.copy2(native, packaged)
         if sys.platform != "win32":
             os.chmod(packaged, 0o755)
         if sys.platform == "darwin":
             subprocess.run(
-                ["install_name_tool", "-id", "@rpath/" + LIB, packaged], check=True
+                ["install_name_tool", "-id", "@rpath/" + packaged.name, packaged], check=True
             )
             subprocess.run(["codesign", "--force", "--sign", "-", packaged], check=True)
         if options.only == "library":
@@ -305,7 +328,7 @@ if __name__ == "__main__":
             if sys.platform == "win32" and native.with_suffix(".dll.lib").is_file():
                 shutil.copy2(native.with_suffix(".dll.lib"), directory / "lexcount.dll.lib")
             print(directory / LIB)
-        if options.only in ("wheel", "both"):
-            wheel(packaged, notices)
+        if options.only in ("wheel", "both", "accelerator"):
+            wheel(packaged, notices, accelerated=accelerated)
         if options.only in ("node", "both"):
             node(packaged, notices)

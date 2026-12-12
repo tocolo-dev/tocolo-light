@@ -1866,3 +1866,109 @@ fn embedding_images_respect_processor_units_and_voyage_text_boundaries() {
     );
     assert!(mistral.profile_request(&input, None).is_err());
 }
+
+#[test]
+fn open_embed_rejects_ambiguous_ordering_and_reserved_media_placeholders() {
+    use lexcount::{ContentPart, Detail, Error, Message, Request};
+    let counter = Counter::new("UCSC-VLAA/OpenEmbed-0.8B", Options::default()).unwrap();
+    let image = ContentPart::ImageDimensions {
+        width: 224,
+        height: 224,
+        detail: Detail::Auto,
+    };
+    let text = |s: &str| ContentPart::Text { text: s.into() };
+    for content in [
+        vec![text("query"), image.clone()],
+        vec![image.clone(), image],
+        vec![text("hello"), text("world")],
+        vec![text("before<|image_pad|>")],
+        vec![text("<|video_pad|>")],
+    ] {
+        let req = Request {
+            messages: vec![Message {
+                content,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(matches!(
+            counter.count_request(&req),
+            Err(Error::Invalid(_))
+        ));
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+fn open_embed_raw_tokenizer_and_processor_have_distinct_normalizers() {
+    use lexcount::{ContentPart, CounterPool, Detail, Message, Quality, Request};
+    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let c = pool.open("UCSC-VLAA/OpenEmbed-0.8B", true).unwrap();
+    let cases: Vec<(u32, u32, String, u64, u64)> =
+        serde_json::from_str(include_str!("fixtures/open_embed.json")).unwrap();
+    for (width, height, text, raw, total) in cases {
+        let text = text.as_str();
+        let mut content = vec![];
+        if width > 0 {
+            content.push(ContentPart::ImageDimensions {
+                width,
+                height,
+                detail: Detail::Auto,
+            });
+        }
+        if !text.is_empty() {
+            content.push(ContentPart::Text { text: text.into() });
+        }
+        let req = Request {
+            messages: vec![Message {
+                content,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let count = c.count_request(&req).unwrap();
+        assert_eq!(c.text_tokens(text).unwrap(), raw);
+        assert_eq!(count.total, total, "{width}x{height} {text:?}");
+        assert_eq!(count.quality, Quality::Estimate);
+        assert!(count.method.contains("open_embed_transformers_5_23"));
+        assert_eq!(
+            c.profile_request(&req, None).unwrap().breakdown,
+            count.breakdown
+        );
+        if width > 0 {
+            assert_eq!(count.breakdown.framing, 4);
+            assert_eq!(
+                count.breakdown.images,
+                c.image(width, height, Detail::Auto).unwrap().tokens
+            );
+        }
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+fn open_embed_processor_reserves_the_pooling_position_once() {
+    use lexcount::{CounterPool, Message, Request, Role, compare_request};
+    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let c = pool.open("UCSC-VLAA/OpenEmbed-0.8B", true).unwrap();
+    assert_eq!(c.check_context(262_143, 0).unwrap().fits, Some(true));
+    assert_eq!(c.check_context(262_144, 0).unwrap().fits, Some(false));
+    // The template adds the role, newline, two delimiters and pooling marker.
+    for total in [262_144, 262_145] {
+        let req = Request {
+            messages: vec![Message::text(
+                Role::User,
+                " hello".repeat(total as usize - 5),
+            )],
+            ..Default::default()
+        };
+        let profile = c.profile_request(&req, None).unwrap();
+        assert_eq!(profile.total, total);
+        assert_eq!(profile.context.fits, Some(total == 262_144));
+        assert_eq!(profile.context.input_overflow, total - 262_144);
+        let rows = compare_request(std::slice::from_ref(&c), &req, Default::default()).unwrap();
+        assert_eq!(rows[0].fits_context, profile.context.fits);
+    }
+}

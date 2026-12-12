@@ -14,6 +14,7 @@ from run import LANES, PROOF, findings, source_identity
 
 PROCESSOR_CHECKS = {
     "qwen.processor": ("images", "rejections"),
+    "openembed.processor": ("images", "requests", "rejections"),
     "voyage.processor": ("images", "videos", "rejections"),
     "mistral.processor": ("images",),
     "glm.processor": ("images", "rejections"),
@@ -268,14 +269,14 @@ def release(path):
             "",
             "## Processor comparisons",
             "",
-            "| Processor | Result | Images | Videos | Audio | Expected errors |",
-            "| --- | --- | ---: | ---: | ---: | ---: |",
+            "| Processor | Result | Images | Videos | Audio | Requests | Expected errors |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
         ]
         for name in PROCESSOR_CHECKS:
             row = contracts.get(name, {})
             counts = " | ".join(
                 str(row.get(k, "–"))
-                for k in ("images", "videos", "audio", "rejections")
+                for k in ("images", "videos", "audio", "requests", "rejections")
             )
             lines.append(f"| {name} | {row.get('status', 'unrecorded')} | {counts} |")
     if "packages" in evidence:

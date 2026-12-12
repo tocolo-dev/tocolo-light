@@ -170,3 +170,52 @@ fn korean_embedding_profiles_preserve_raw_limits_and_unknowns() {
         pool.clear();
     }
 }
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set LEXCOUNT_TEST_CACHE to the full artifact cache"]
+fn korean_checkpoint_prompts_match_transformers() {
+    use lexcount::{CounterPool, Message, Request, Role};
+
+    let corpus = study();
+    let texts = corpus["cases"].as_array().unwrap();
+    let prompts: Value =
+        serde_json::from_str(include_str!("../docs/evidence/korean-prompts.json")).unwrap();
+    assert_eq!(prompts["cases_sha256"], corpus["cases_sha256"]);
+    let pool = CounterPool::new(std::env::var_os("LEXCOUNT_TEST_CACHE").unwrap());
+    let chat = prompts["single_user"].as_object().unwrap();
+    assert_eq!(chat.len(), 3);
+    for (id, rows) in chat {
+        let c = pool.open(id, true).unwrap();
+        let expected = rows.as_array().unwrap();
+        assert_eq!(expected.len(), texts.len());
+        for (s, n) in texts.iter().zip(expected) {
+            let text = s.as_str().unwrap();
+            let n = n.as_u64().unwrap();
+            let count = c.user_message(text).unwrap();
+            assert_eq!(count.quality, Quality::Exact);
+            assert_eq!(count.tokens, n, "{id} {text:?}");
+            let req = Request {
+                messages: vec![Message::text(Role::User, text)],
+                ..Default::default()
+            };
+            let request = c.count_request(&req).unwrap();
+            assert_eq!(request.total, n, "{id} {text:?}");
+            assert_eq!(request.quality, Quality::Exact);
+        }
+        pool.clear();
+    }
+    let c = pool.open("nlpai-lab/KURE-v3", true).unwrap();
+    for prefix in ["query: ", "passage: "] {
+        let rows = prompts["nlpai-lab/KURE-v3"][prefix].as_array().unwrap();
+        assert_eq!(rows.len(), texts.len());
+        for (s, n) in texts.iter().zip(rows) {
+            let text = format!("{prefix}{}", s.as_str().unwrap());
+            assert_eq!(
+                c.text_tokens(&text).unwrap(),
+                n.as_u64().unwrap(),
+                "{text:?}"
+            );
+        }
+    }
+}

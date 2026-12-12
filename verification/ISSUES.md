@@ -106,6 +106,14 @@ With 2.0.0 and 2.1.0 in the same distribution directory, unpacking a single glob
 
 The default install name pointed inside Cargo's build directory. A C executable stopped loading the retained library after cleaning build files. Use `python3 scripts/package_native.py --only library` to stage a separate copy in `dist/native`. On macOS it uses `@rpath/liblexcount.dylib`. CI checks the install name and runs a relocated client. Keeping this step outside Cargo avoids changing downstream extension names. A client linked with `-Wl,-rpath,@loader_path` ran beside a relocated copy without a library path override.
 
+### V-031 · Counter closed while Python was installing a text reader
+
+Closing a counter between profile validation and accelerator initialization could leave a live reader on a closed handle. Install both under one lifetime lease. A [regression test](../tests/native_python.py) pauses initialization and checks concurrent close. The [installed wheel tests](../tests/accelerated_python.py) also exercise reentrant iterators, simultaneous readers and the ordinary ctypes path.
+
+### V-022 · Publication evidence for source and WebAssembly archives
+
+The [release workflow](../.github/workflows/release.yml) passes the tested crate and both WASM digests to publication. The [archive check](../scripts/verification/release_archives.py) rejects missing or replaced files, a mismatched rebuild and a different Cargo publish checksum. These checks protect against an artifact swap under a trusted build job. They do not sign the build or certify registry ownership.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -137,12 +145,6 @@ The [AWS guide](https://docs.aws.amazon.com/nova/latest/nova2-userguide/using-mu
 
 **Next check** is an independent set of public, versioned processor fixtures covering both presets, including image downscaling and sampled clip boundaries. Keep the request quality at estimate until the wrapper is known. [Coverage conventions](../docs/multimodal.md)
 
-### V-022 · Publication evidence for source and WebAssembly archives
-
-**Reproduce** by tracing the native receipt checks and registry steps in [release.yml](../.github/workflows/release.yml). The local package tests exercise clean installations. They do not establish that a separately rebuilt crate or WASM archive has the same bytes as that test.
-
-**Next check** is to carry versioned digests for the two WASM archives and crate into the publishing job, compare them before registry access and pin publishing dependencies. Test that replacing one archive makes a dry run fail.
-
 ### V-027 · Regenerating against the latest metadata can remove supported operations
 
 A control run from the December 11 snapshot changed 25 unrelated existing IDs and three pricing entries. The Korean additions were compared with a control using the same upstream file, then applied without rewriting the older entries. See [model gaps and regeneration evidence](../docs/studies/model-gaps.md). Keep the metadata review gate. Before the next full refresh, move verified provider overrides into stable generator inputs and reconcile each price change with its original source.
@@ -150,9 +152,7 @@ A control run from the December 11 snapshot changed 25 unrelated existing IDs an
 ## Improvements to consider
 
 - **Expand typed calls beyond operation parity.** The current matrix exercises every JSON operation. More direct wrapper tests should target optional arguments, large integer costs and concurrent disposal.
-- **Review Korean framing separately.** The [Korean study](../docs/studies/korean-tokenizers.md) supports twelve raw tokenizers. Review query prefixes, chat templates and model-specific media before adding automatic overhead.
-
-
+- **Review Korean framing separately.** The [Korean study](../docs/studies/korean-tokenizers.md) covers 20 checkpoints with 19 catalog IDs. A.X default user turns and explicit KURE-v3 query and passage prefixes have replay fixtures. Verify KURE-v2 query expansion, further chat templates and model-specific media separately.
 - **Stage further dependency upgrades.** The compatible Cargo update on December 11 left `base64`, `imagesize` and `fancy-regex` outside the current ranges. Test these separately against malformed encodings, media dimensions and scanner parity. Keep the independently pinned Python Tokenizers oracle until a separate reference refresh is reviewed.
 - **Measure tail latency.** Compare parallel and serial throughput under sustained contention and separate application-owned thread pools. Short prompts and statistical sampling need separate baselines. Keep changes to the shared scanner conditional on exact parity across thread counts.
 

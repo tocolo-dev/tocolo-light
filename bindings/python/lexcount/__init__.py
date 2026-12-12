@@ -88,22 +88,50 @@ __all__ = [
 
 
 @_cache
-def _load(path):
+def _load(path, accelerated=False):
     lib = c.CDLL(os.fspath(path))
     _configure(lib)
+    lib._clone_text = None
+    if accelerated:
+        # Clone once under the GIL, using the exact image that opened the
+        # handle. Never call private symbols on a caller-supplied library.
+        clone = c.PyDLL(path, handle=lib._handle).lexcount_python_clone
+        clone.argtypes = (c.c_void_p,)
+        clone.restype = c.py_object
+        lib._clone_text = clone
     return lib
+
+
+@_cache
+def _bundled(accelerate):
+    directory = _Path(__file__).parent
+    extension = directory / "_accelerated.abi3.so"
+    if extension.is_file():
+        if accelerate:
+            try:
+                from . import _accelerated
+            except ImportError:
+                # PyO3 can decline initialization in a subinterpreter. The
+                # extension also exports the standalone C ABI on this path.
+                return _load(str(extension))
+            if not extension.samefile(_accelerated.__file__):
+                raise ImportError("unexpected Lexcount extension path")
+            return _load(str(extension), accelerated=True)
+        return _load(str(extension))
+    filename = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
+        sys.platform, "liblexcount.so"
+    )
+    path = directory / filename
+    if not path.is_file():
+        raise ValueError("Set LEXCOUNT_LIBRARY or install a native Lexcount wheel")
+    return _load(str(path))
 
 
 def _library(library=None):
     path = library or os.environ.get("LEXCOUNT_LIBRARY")
-    if not path:
-        filename = {"win32": "lexcount.dll", "darwin": "liblexcount.dylib"}.get(
-            sys.platform, "liblexcount.so"
-        )
-        path = _Path(__file__).parent / filename
-        if not path.is_file():
-            raise ValueError("Set LEXCOUNT_LIBRARY or install a native Lexcount wheel")
-    return _load(os.fspath(path))
+    if path:
+        return _load(os.fspath(path))
+    return _bundled(os.environ.get("LEXCOUNT_ACCELERATOR") != "0")
 
 
 def _read(lib, pointer):
@@ -280,6 +308,7 @@ class _Lease:
         self._closing = False
         self._closed_error = closed_error
         self.cleanup = None
+        self.fast = None
 
     def __enter__(self):
         # Convert user arguments before entering. A conversion hook can call
@@ -301,6 +330,9 @@ class _Lease:
             self._closing = True
             while self._active:
                 self._condition.wait()
+            # An in-flight open can still be installing the fast reader.
+            if self.fast is not None:
+                self.fast.close()
             if self.cleanup is not None:
                 self.cleanup()
                 self.pointer.value = None
@@ -648,9 +680,19 @@ class Counter(_Handle):
     def _finish_open(self, error):
         lib = self._lib
         self._adopt(error, lib.lexcount_v2_close, "counter")
-        profile = _read(lib, lib.lexcount_v2_counter_info(self._lease.pointer))
-        self._method, self._quality = profile["method"], profile["quality"]
-        self._unit = profile.get("unit", "tokens")
+        # Subclasses can expose self during construction. Keep the pointer
+        # alive through both the metadata read and accelerator adoption.
+        with self._lease as handle:
+            profile = _read(lib, lib.lexcount_v2_counter_info(handle))
+            self._method, self._quality = profile["method"], profile["quality"]
+            self._unit = profile.get("unit", "tokens")
+            if lib._clone_text is not None:
+                self._lease.fast = lib._clone_text(handle)
+
+    @property
+    def accelerated(self):
+        """Whether this counter uses the optional CPython fast path."""
+        return self._lease.fast is not None
 
     def count(self, request):
         data = _json_bytes(request)
@@ -659,6 +701,8 @@ class Counter(_Handle):
 
     def text_tokens(self, text):
         """Return only the raw count. Use text() for quality, method and unit."""
+        if (fast := self._lease.fast) is not None:
+            return fast.text_tokens(text)
         data = _utf8_bytes(text)
         tokens = c.c_uint64()
         with self._lease as handle:
@@ -681,6 +725,8 @@ class Counter(_Handle):
 
     def text_batch(self, texts):
         """Return raw token counts in input order using one native call."""
+        if (fast := self._lease.fast) is not None:
+            return fast.text_batch(texts)
         if isinstance(texts, (str, bytes, bytearray)):
             raise TypeError("expected an iterable of strings")
         buf = bytearray()
@@ -818,6 +864,8 @@ class Counter(_Handle):
 
     def fits(self, text, budget):
         budget = _u64_arg(budget, "budget")
+        if (fast := self._lease.fast) is not None:
+            return fast.fits(text, budget)
         data = _utf8_bytes(text)
         out = c.c_uint8()
         with self._lease as handle:
@@ -830,6 +878,9 @@ class Counter(_Handle):
 
     def truncate(self, text, budget):
         budget = _u64_arg(budget, "budget")
+        if (fast := self._lease.fast) is not None:
+            prefix = fast.truncate(text, budget)
+            return text if prefix is None else prefix
         data = _utf8_bytes(text)
         out_len = c.c_size_t()
         with self._lease as handle:

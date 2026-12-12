@@ -143,17 +143,62 @@ pub(crate) fn hot_short_index(packed: u64) -> usize {
     (h >> (64 - HOT_SHORT_SIZE.ilog2())) as usize
 }
 
+const MERGE_CACHE_LEN: usize = 128;
+const PAIR_KEYS: usize = 1 << 16;
+
+/// Reuse expensive BPE merges only within the current scan. Each entry
+/// borrows a complete piece, so collisions never change a token count.
+pub(super) struct MergeCache<'a> {
+    entries: [Option<(&'a [u8], usize)>; MERGE_CACHE_LEN],
+}
+
+impl<'a> MergeCache<'a> {
+    #[inline]
+    pub(super) fn for_len(input_len: usize) -> Option<Self> {
+        // Avoid initializing the table on short messages.
+        if input_len < 1024 {
+            return None;
+        }
+        Some(Self {
+            entries: [None; MERGE_CACHE_LEN],
+        })
+    }
+
+    #[inline]
+    pub(super) fn count(&mut self, piece: &'a [u8], merge: impl FnOnce() -> usize) -> usize {
+        debug_assert!(piece.len() >= 3);
+        let len = piece.len();
+        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
+        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
+        let hash = ((prefix << 16) | suffix)
+            .wrapping_add(len as u32)
+            .wrapping_mul(0x9e37_79b9);
+        let slot = &mut self.entries[(hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize];
+        if let Some((prev, count)) = *slot
+            && prev == piece
+        {
+            return count;
+        }
+        let count = merge();
+        *slot = Some((piece, count));
+        count
+    }
+}
+
 /// Compact open-addressed table mapping byte slices in a single flat arena to BPE ranks.
 struct RankTable {
     arena: Vec<u8>,
     slots: Vec<Slot>,
     mask: usize,
     seed: u64,
-    /// L1-resident 32 KB direct-mapped cache of frequent `2..=7` byte single-token pieces.
+    /// Direct-mapped cache of frequent three- to seven-byte single-token pieces.
     hot_short: Box<[u64; HOT_SHORT_SIZE]>,
     /// True when all 256 single bytes are present as valid 1-token entries.
     all_single_bytes: bool,
     max_token_bytes: u16,
+    /// Every initial merge probes an adjacent byte pair. A direct index costs
+    /// 256 KiB on large tables, so keep small custom vocabularies sparse.
+    pairs: Box<[Rank]>,
 }
 
 impl RankTable {
@@ -169,6 +214,8 @@ impl RankTable {
         let seed = random_hash_seed();
         let mut slots = vec![Slot::EMPTY; cap];
         let mut arena = Vec::with_capacity(count.saturating_mul(7).min(64 * 1024 * 1024));
+        let pair_count = if count >= PAIR_KEYS { PAIR_KEYS } else { 0 };
+        let mut pairs = vec![Rank::MAX; pair_count].into_boxed_slice();
         let mut seen_single = [false; 256];
         let mut max_token_bytes = 1;
         let mut hot_candidates: Vec<(Rank, u64)> = Vec::with_capacity(HOT_SHORT_SIZE);
@@ -184,9 +231,19 @@ impl RankTable {
                     "BPE token exceeds 65535-byte length limit".into(),
                 ));
             }
+            if !pairs.is_empty()
+                && let [a, b] = bytes
+            {
+                let rank_slot = &mut pairs[u16::from_le_bytes([*a, *b]) as usize];
+                if *rank_slot == Rank::MAX {
+                    *rank_slot = rank;
+                }
+                max_token_bytes = max_token_bytes.max(2);
+                continue;
+            }
             if bytes.len() == 1 {
                 seen_single[bytes[0] as usize] = true;
-            } else if (2..=7).contains(&bytes.len()) && rank < 8192 {
+            } else if (3..=7).contains(&bytes.len()) && rank < 8192 {
                 hot_candidates.push((rank, pack_short_7(bytes)));
             }
             let offset = u32::try_from(arena.len())
@@ -228,6 +285,7 @@ impl RankTable {
             hot_short,
             all_single_bytes,
             max_token_bytes,
+            pairs,
         })
     }
 
@@ -237,7 +295,10 @@ impl RankTable {
         if len == 1 && self.all_single_bytes {
             return true;
         }
-        if (2..=7).contains(&len) {
+        if len == 2 {
+            return self.get(bytes).is_some();
+        }
+        if (3..=7).contains(&len) {
             let packed = pack_short_7(bytes);
             if self.hot_short[hot_short_index(packed)] == packed {
                 return true;
@@ -248,12 +309,17 @@ impl RankTable {
 
     #[inline]
     fn get(&self, bytes: &[u8]) -> Option<Rank> {
-        let h = hash_bytes(bytes, self.seed);
-        let tag = (h >> 48) as u16;
+        if let [a, b] = bytes
+            && let Some(&rank) = self.pairs.get(u16::from_le_bytes([*a, *b]) as usize)
+        {
+            return (rank != Rank::MAX).then_some(rank);
+        }
         let len = bytes.len();
-        if len > u16::MAX as usize {
+        if len > self.max_token_bytes as usize {
             return None;
         }
+        let h = hash_bytes(bytes, self.seed);
+        let tag = (h >> 48) as u16;
         let len16 = len as u16;
         let mut idx = (h as usize) & self.mask;
         loop {
@@ -595,10 +661,20 @@ impl CoreBPE {
     /// Count tokens in a single pre-tokenized byte piece without re-running pre-tokenization.
     #[inline(always)]
     pub(crate) fn count_piece(&self, piece: &[u8]) -> usize {
+        self.count_piece_cached(piece, None)
+    }
+
+    #[inline(always)]
+    fn count_piece_cached<'a>(&self, piece: &'a [u8], cache: Option<&mut MergeCache<'a>>) -> usize {
         if piece.is_empty() {
             0
         } else if self.table.is_single_token_fast(piece) {
             1
+        } else if piece.len() <= 2 {
+            // The only possible merge for two bytes just missed the rank lookup.
+            piece.len()
+        } else if let Some(cache) = cache {
+            cache.count(piece, || self.merge_count(piece))
         } else {
             self.merge_count(piece)
         }
@@ -619,6 +695,7 @@ impl CoreBPE {
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0usize;
+        let mut cache = MergeCache::for_len(text.len());
         let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
             let end = if right_group3
@@ -647,7 +724,7 @@ impl CoreBPE {
                 }
             };
             if end > pos {
-                total += self.count_piece(&bytes[pos..end]);
+                total += self.count_piece_cached(&bytes[pos..end], cache.as_mut());
                 pos = end;
             } else {
                 // Empty regex matches must still advance by one scalar.
@@ -1003,137 +1080,64 @@ impl CoreBPE {
         if piece.is_empty() {
             return;
         }
-        if piece.len() == 1 {
-            out.push(base..base + 1);
-            return;
-        }
-        if piece.len() < 63 {
-            let mut parts = [(0usize, Rank::MAX); 64];
-            let mut len = piece.len() + 1;
-            let mut min_rank = (Rank::MAX, usize::MAX);
-            for i in 0..piece.len() - 1 {
-                let rank = self.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
-                if rank < min_rank.0 {
-                    min_rank = (rank, i);
-                }
-                parts[i] = (i, rank);
-            }
-            parts[piece.len() - 1] = (piece.len() - 1, Rank::MAX);
-            parts[piece.len()] = (piece.len(), Rank::MAX);
-
-            while min_rank.0 != Rank::MAX {
-                let i = min_rank.1;
-                if i > 0 {
-                    parts[i - 1].1 = if i + 2 < len {
-                        self.table
-                            .get(&piece[parts[i - 1].0..parts[i + 2].0])
-                            .unwrap_or(Rank::MAX)
-                    } else {
-                        Rank::MAX
-                    };
-                }
-                parts[i].1 = if i + 3 < len {
-                    self.table
-                        .get(&piece[parts[i].0..parts[i + 3].0])
-                        .unwrap_or(Rank::MAX)
-                } else {
-                    Rank::MAX
-                };
-                parts.copy_within(i + 2..len, i + 1);
-                len -= 1;
-
-                min_rank = (Rank::MAX, usize::MAX);
-                for (j, &(_, rank)) in parts[..len - 1].iter().enumerate() {
-                    if rank < min_rank.0 {
-                        min_rank = (rank, j);
-                    }
-                }
-            }
-            for w in parts[..len].windows(2) {
-                out.push(base + w[0].0..base + w[1].0);
-            }
-            return;
-        }
-        let parts = self.merge_parts_vec(piece);
+        let mut small = [(0usize, Rank::MAX); 64];
+        let large;
+        let parts = if piece.len() < small.len() {
+            let len = self.merge_parts_into(piece, &mut small);
+            &small[..len]
+        } else {
+            large = self.merge_parts_vec(piece);
+            large.as_slice()
+        };
         for w in parts.windows(2) {
             out.push(base + w[0].0..base + w[1].0);
         }
     }
 
+    /// Called only after a whole-piece lookup misses.
     #[inline]
     fn merge_count(&self, piece: &[u8]) -> usize {
-        if piece.len() <= 1 {
-            return piece.len();
-        }
-        // Stack-allocated fast path handles >99.9% of BPE pieces without heap allocation.
-        if piece.len() < 63 {
-            let mut parts = [(0usize, Rank::MAX); 64];
-            let mut len = piece.len() + 1;
-            let mut min_rank = (Rank::MAX, usize::MAX);
-            for i in 0..piece.len() - 1 {
-                let rank = self.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
-                if rank < min_rank.0 {
-                    min_rank = (rank, i);
-                }
-                parts[i] = (i, rank);
-            }
-            parts[piece.len() - 1] = (piece.len() - 1, Rank::MAX);
-            parts[piece.len()] = (piece.len(), Rank::MAX);
-
-            while min_rank.0 != Rank::MAX {
-                let i = min_rank.1;
-                if i > 0 {
-                    parts[i - 1].1 = if i + 2 < len {
-                        self.table
-                            .get(&piece[parts[i - 1].0..parts[i + 2].0])
-                            .unwrap_or(Rank::MAX)
-                    } else {
-                        Rank::MAX
-                    };
-                }
-                parts[i].1 = if i + 3 < len {
-                    self.table
-                        .get(&piece[parts[i].0..parts[i + 3].0])
-                        .unwrap_or(Rank::MAX)
+        match piece.len() {
+            0..=2 => piece.len(),
+            // After either pair merges, no further merge is possible.
+            3 => {
+                if self.table.get(&piece[..2]).is_some() || self.table.get(&piece[1..]).is_some() {
+                    2
                 } else {
-                    Rank::MAX
-                };
-                // Remove parts[i + 1] in-place.
-                parts.copy_within(i + 2..len, i + 1);
-                len -= 1;
-
-                min_rank = (Rank::MAX, usize::MAX);
-                for (j, &(_, r)) in parts[..len - 1].iter().enumerate() {
-                    if r < min_rank.0 {
-                        min_rank = (r, j);
-                    }
+                    3
                 }
             }
-            return len - 1;
+            4..=63 => self.merge_parts_into(piece, &mut [(0, Rank::MAX); 64]) - 1,
+            _ => self.merge_parts_vec(piece).len() - 1,
         }
-        self.merge_parts_vec(piece).len() - 1
     }
 
-    fn merge_parts_vec(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
-        if piece.len() > 128 {
-            return self.merge_parts_large(piece);
-        }
-        let mut parts: Vec<(usize, Rank)> = Vec::with_capacity(piece.len() + 1);
+    /// Inline and heap-backed buffers follow exactly the same leftmost merge order.
+    /// Returns the number of entries including the sentinel at the end of the piece.
+    #[inline(always)]
+    fn merge_parts_into(&self, piece: &[u8], parts: &mut [(usize, Rank)]) -> usize {
+        debug_assert!(!piece.is_empty() && piece.len() < parts.len());
+        let mut len = piece.len() + 1;
         let mut min_rank = (Rank::MAX, usize::MAX);
-        for i in 0..piece.len() - 1 {
-            let rank = self.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
+        let pairs = self.table.pairs.first_chunk::<PAIR_KEYS>();
+        for (i, bytes) in piece.windows(2).enumerate() {
+            let rank = if let Some(pairs) = pairs {
+                pairs[u16::from_le_bytes([bytes[0], bytes[1]]) as usize]
+            } else {
+                self.table.get(bytes).unwrap_or(Rank::MAX)
+            };
             if rank < min_rank.0 {
                 min_rank = (rank, i);
             }
-            parts.push((i, rank));
+            parts[i] = (i, rank);
         }
-        parts.push((piece.len() - 1, Rank::MAX));
-        parts.push((piece.len(), Rank::MAX));
+        parts[piece.len() - 1] = (piece.len() - 1, Rank::MAX);
+        parts[piece.len()] = (piece.len(), Rank::MAX);
 
         while min_rank.0 != Rank::MAX {
             let i = min_rank.1;
             if i > 0 {
-                parts[i - 1].1 = if i + 2 < parts.len() {
+                parts[i - 1].1 = if i + 2 < len {
                     self.table
                         .get(&piece[parts[i - 1].0..parts[i + 2].0])
                         .unwrap_or(Rank::MAX)
@@ -1141,22 +1145,33 @@ impl CoreBPE {
                     Rank::MAX
                 };
             }
-            parts[i].1 = if i + 3 < parts.len() {
+            parts[i].1 = if i + 3 < len {
                 self.table
                     .get(&piece[parts[i].0..parts[i + 3].0])
                     .unwrap_or(Rank::MAX)
             } else {
                 Rank::MAX
             };
-            parts.remove(i + 1);
+            parts.copy_within(i + 2..len, i + 1);
+            len -= 1;
 
             min_rank = (Rank::MAX, usize::MAX);
-            for (j, &(_, r)) in parts[..parts.len() - 1].iter().enumerate() {
-                if r < min_rank.0 {
-                    min_rank = (r, j);
+            for (j, &(_, rank)) in parts[..len - 1].iter().enumerate() {
+                if rank < min_rank.0 {
+                    min_rank = (rank, j);
                 }
             }
         }
+        len
+    }
+
+    fn merge_parts_vec(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
+        if piece.len() > 128 {
+            return self.merge_parts_large(piece);
+        }
+        let mut parts = vec![(0, Rank::MAX); piece.len() + 1];
+        let len = self.merge_parts_into(piece, &mut parts);
+        parts.truncate(len);
         parts
     }
 
@@ -2264,6 +2279,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn merge_cache_compares_complete_pieces_on_collision() {
+        assert!(MergeCache::for_len(1023).is_none());
+        let mut cache = MergeCache::for_len(1024).unwrap();
+        // Same length and two bytes on each end. A partial match is not enough.
+        assert_eq!(cache.count(b"abcde", || 2), 2);
+        assert_eq!(cache.count(b"abcde", || unreachable!()), 2);
+        assert_eq!(cache.count(b"abXde", || 4), 4);
+        assert_eq!(cache.count(b"abcde", || 2), 2);
+    }
+
+    #[test]
+    fn dense_and_sparse_byte_pair_ranks_agree() {
+        let all: Vec<_> = (0..=u16::MAX).map(u16::to_le_bytes).collect();
+        let entries = all
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| i % 2 == 0)
+            .map(|(i, pair)| (pair.as_slice(), i as Rank));
+        let sparse = RankTable::from_entries(PAIR_KEYS / 2, entries.clone()).unwrap();
+        let dense = RankTable::from_entries(PAIR_KEYS, entries).unwrap();
+        assert!(sparse.pairs.is_empty());
+        assert_eq!(dense.pairs.len(), PAIR_KEYS);
+        assert_eq!(dense.max_token_bytes, 2);
+        for (i, pair) in all.iter().enumerate() {
+            let expected = (i % 2 == 0).then_some(i as Rank);
+            for table in [&sparse, &dense] {
+                assert_eq!(table.get(pair), expected);
+                assert_eq!(table.is_single_token_fast(pair), expected.is_some());
+            }
+        }
+    }
+
+    #[test]
     fn short_piece_keys_preserve_every_byte_and_the_length() {
         // Every position, including the overlap, must round-trip. Adjacent
         // guard bytes ensure the key depends only on the given slice.
@@ -2513,8 +2561,7 @@ mod tests {
             z ^ (z >> 31)
         };
         let alphabet = b" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789=_/\n\t";
-        for _ in 0..80 {
-            let len = 2 + (next() as usize % 300);
+        for len in 2..=320 {
             let piece: Vec<u8> = (0..len)
                 .map(|_| alphabet[(next() as usize) % alphabet.len()])
                 .collect();
@@ -2523,7 +2570,17 @@ mod tests {
                 .into_iter()
                 .map(|(p, _)| p)
                 .collect();
-            assert_eq!(fast, naive(&piece));
+            let expected = naive(&piece);
+            assert_eq!(fast, expected);
+            let mut spans = Vec::new();
+            bpe.merge_spans(0, &piece, &mut spans);
+            let offsets: Vec<_> = std::iter::once(0)
+                .chain(spans.iter().map(|span| span.end))
+                .collect();
+            assert_eq!(offsets, expected);
+            if bpe.table.get(&piece).is_none() {
+                assert_eq!(bpe.merge_count(&piece), spans.len());
+            }
         }
 
         // Pathological 200 KB single-token runs must complete in milliseconds, not seconds/minutes.

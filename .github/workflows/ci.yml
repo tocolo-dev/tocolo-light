@@ -24,6 +24,7 @@ jobs:
           tool: cargo-audit@0.23.0
       - run: cargo audit --file Cargo.lock
       - run: cargo audit --no-fetch --file verification/kani/Cargo.lock
+      - run: cargo audit --no-fetch --file bindings/python/accelerator/Cargo.lock
   native:
     strategy:
       fail-fast: false
@@ -46,9 +47,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify Python ABI from the C header
+      - name: Verify Python and Ruby ABI declarations from the C header
         if: runner.os == 'Linux'
-        run: python3 scripts/generate_python_abi.py --check
+        run: python3 scripts/generate_abi.py --check
       - run: |
           cargo fmt --check
           cargo clippy --locked --features cli,ffi,parallel --all-targets -- -D warnings
@@ -134,6 +135,18 @@ jobs:
           python -I -m mypy --strict verification/bindings/python-types.py
           python -I -m mypy.stubtest --allowlist verification/bindings/python-stubtest.txt lexcount
           python -I verification/bindings/python-types.py
+      - name: Test the optional CPython accelerator and same-image fallback
+        if: runner.os != 'Windows'
+        run: |
+          cargo fmt --manifest-path bindings/python/accelerator/Cargo.toml --check
+          cargo clippy --manifest-path bindings/python/accelerator/Cargo.toml --locked --all-targets -- -D warnings
+          python scripts/package_native.py --only accelerator
+          python -m pip install --no-index --force-reinstall dist/accelerated/*.whl
+          python -I -X faulthandler tests/accelerated_python.py
+          python -I tests/native_python.py
+          LEXCOUNT_ACCELERATOR=0 python -I tests/native_python.py
+          python -I verification/bindings/python-types.py
+          python -I -m mypy.stubtest --allowlist verification/bindings/python-stubtest.txt lexcount
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

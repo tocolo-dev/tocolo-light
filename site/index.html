@@ -48,15 +48,11 @@
     <section class="hero">
       <div class="container hero-inner">
         <div>
-          <p class="eyebrow">Open source &nbsp; / &nbsp; Rust &nbsp; / &nbsp; MIT</p>
-          <h1>Count tokens <span>locally.</span></h1>
-          <p class="hero-lead">
-            Check context limits and estimate cost before sending a prompt.
-            Run the same Rust engine in your app or right here in your browser.
-          </p>
+          <h1>Count tokens locally</h1>
+          <p class="hero-lead">A Rust library for checking prompt size, context limits and cost.</p>
         </div>
         <div class="hero-cta">
-          <a href="#quickstart" class="btn btn-primary">Get started <span aria-hidden="true">↓</span></a>
+          <a href="#quickstart" class="btn btn-primary">Quickstart</a>
           <a href="#models" class="btn btn-secondary" id="hero-models-cta">Browse models</a>
         </div>
       </div>
@@ -67,7 +63,7 @@
         <div class="section-head">
           <div>
             <h2>Token playground</h2>
-            <p class="section-sub">Your text stays in this tab. Counts exclude chat formatting, tools and media.</p>
+            <p class="section-sub">Text stays in this tab. Counts exclude chat formatting, tools and media.</p>
           </div>
           <div id="wasm-status" class="status-pill status-loading" role="status">Loading WebAssembly…</div>
         </div>
@@ -142,7 +138,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
                 <span class="pane-meta" id="spans-meta">Select a token to inspect its byte range</span>
               </div>
               <div id="pg-spans" class="spans-box" role="group" aria-label="Token spans"></div>
-              <p class="byte-note muted" id="byte-note" hidden>One character can span multiple tokens. Hexadecimal values in ‹ › show the underlying bytes.</p>
+              <p class="byte-note muted" id="byte-note" hidden>Some tokens split a character. ‹ › shows its bytes in hex.</p>
             </div>
           </div>
 
@@ -164,8 +160,8 @@ Bring tea, a notebook and a camera. 📷</textarea>
                 </label>
               </div>
             </div>
-            <p class="muted small">Estimated total includes the output allowance at bundled USD rates. Provider formatting can change the final bill.</p>
-            <p class="muted small" id="cmp-note" hidden>The comparison uses each model’s default special-token handling. Your selected mode applies only to the counter above.</p>
+            <p class="muted small">Totals include the output allowance. Provider formatting can change the bill.</p>
+            <p class="muted small" id="cmp-note" hidden>Comparisons use each model’s default special-token handling.</p>
             <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cmp-heading">
               <table class="data-table" id="cmp-table" aria-labelledby="cmp-heading">
                 <thead>
@@ -195,7 +191,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
         <div class="section-head">
           <div>
             <h2>Quickstart</h2>
-            <p class="section-sub">Start with a <a data-repo="">Lexcount checkout</a> and Rust 1.91 or newer. Each example counts <code>hello world</code> as two tokens. The GPT-4o encoding is bundled.</p>
+            <p class="section-sub">Use a <a data-repo="">source checkout</a> and Rust 1.91+. Each example returns <code>2</code>.</p>
           </div>
         </div>
 
@@ -227,7 +223,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
           <div>
             <h2 id="models-heading">Model catalog</h2>
             <p class="section-sub">
-              Search model IDs, including aliases and snapshots. Choose a linked ID to try it in the playground.
+              Includes aliases and snapshots. Linked models run in the browser.
             </p>
           </div>
           <div id="catalog-count" class="muted small" aria-live="polite">Loading catalog&hellip;</div>
@@ -259,7 +255,7 @@ Bring tea, a notebook and a camera. 📷</textarea>
             <button type="button" class="chip-btn" data-filter="tiered" aria-pressed="false">Tiered</button>
           </div>
 
-          <p class="small muted">“Exact · install” requires the pinned tokenizer. Set <code>exact_text</code> to reject raw text estimates. Prices are USD per million tokens from a bundled snapshot. A dash means unknown.</p>
+          <p class="small muted">“Exact · install” needs a pinned tokenizer. Use <code>exact_text</code> to reject estimates. Prices are snapshot rates in USD per million tokens. A dash means unknown.</p>
           <div class="table-wrap catalog-wrap" tabindex="0" role="region" aria-labelledby="models-heading">
             <table class="data-table" id="catalog-table" aria-labelledby="models-heading">
               <thead>
@@ -290,37 +286,21 @@ Bring tea, a notebook and a camera. 📷</textarea>
         <div class="section-head">
           <div>
             <h2>Benchmarks</h2>
-            <p class="section-sub">Pick a model in the <a href="#playground">playground</a> to compare a full count with a sampled estimate.</p>
+            <p class="section-sub">Full count vs. sampled estimate for the <a href="#playground">selected model</a>.</p>
           </div>
         </div>
         <div class="panel bench-live">
           <div class="subpanel-head">
             <div>
-              <h3>Measure <code id="bench-model">gpt-4o</code> in this browser</h3>
+              <h3><code id="bench-model">gpt-4o</code> in this browser</h3>
               <p class="muted small">
-                Compare <code>textTokens()</code> with <code>estimateSampledJson()</code> on repeated multilingual text with default special tokens. Error is relative to the full local count. The reported median uses five warm runs. The nominal 95% interval reflects sampling uncertainty only.
+                Median of five warm runs on repeated multilingual text. The 95% interval covers sampling uncertainty only.
               </p>
             </div>
             <button id="run-1mb-btn" type="button" class="btn btn-primary" disabled>Run 1 MB test</button>
           </div>
           <div id="bench-1mb-out" class="bench-result-grid hidden" aria-live="polite"></div>
         </div>
-        <details class="archive">
-          <summary>Archived native results on 18-core Apple M5 Max</summary>
-          <p class="section-sub">These timings come from an earlier Rust build. Its source revision and raw samples are unavailable. Reproduce the workloads on your hardware with <code>LEXCOUNT_BENCH_EXTENDED=1 cargo run --release --locked --features parallel --example bench_suite</code>. Open-weight models require a populated tokenizer cache.</p>
-          <div class="two-col">
-            <div class="panel">
-              <h3>Full count · 16 MB of repeated ASCII</h3>
-              <p class="muted small">Whole input divided by runtime. Claude and Gemini use estimates even on the full input.</p>
-              <div class="bar-list" id="chart-exact"></div>
-            </div>
-            <div class="panel">
-              <h3>Sampled estimate · 512 MB file</h3>
-              <p class="muted small">Effective throughput divides the entire file size by runtime. Only sample windows are read.</p>
-              <div class="bar-list" id="chart-sampled"></div>
-            </div>
-          </div>
-        </details>
         <div class="resource-links">
           <a data-repo="docs/benchmarks.md">Benchmark methodology</a>
           <a data-repo="docs/coverage.md">Counting accuracy</a>

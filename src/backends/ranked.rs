@@ -212,15 +212,34 @@ fn ascii_windows(bytes: &[u8], limit: usize) -> impl Iterator<Item = std::ops::R
     })
 }
 
-/// Single-pass prefix hint for DashScope on ASCII inputs (avoids full-tail tokenization).
+/// A prefix longer than every possible sequence of `budget` ordinary tokens.
+/// ASCII whitespace starts a new normalization segment. Nothing after it can
+/// rewrite earlier bytes or complete a registered marker across that boundary.
+fn dashscope_overflow_prefix<'a>(bpe: &CoreBPE, text: &'a str, budget: u64) -> Option<&'a str> {
+    use unicode_normalization::IsNormalized;
+
+    let reach = usize::try_from(budget.checked_mul(bpe.max_ordinary_token_bytes())?).ok()?;
+    let end = reach.checked_add(1)?;
+    let trailing = text.as_bytes().get(end..)?;
+    let skip = trailing
+        .iter()
+        .take(128)
+        .position(u8::is_ascii_whitespace)?;
+    let prefix = &text[..end + skip];
+    if prefix.contains("<|")
+        || (!prefix.is_ascii() && super::quick_nfc(prefix) != IsNormalized::Yes)
+    {
+        return None;
+    }
+    Some(prefix)
+}
+
+/// Single-pass DashScope hint, including short budgets on mixed UTF-8 documents.
 pub(crate) fn dashscope_budget_prefix_hint(
     bpe: &CoreBPE,
     text: &str,
     budget: u64,
 ) -> Option<crate::PrefixHint> {
-    if !text.is_ascii() {
-        return None;
-    }
     if text.is_empty() {
         return Some(crate::PrefixHint::Fits(0));
     }
@@ -229,6 +248,23 @@ pub(crate) fn dashscope_budget_prefix_hint(
             cut: 0,
             tokens_at_cut: Some(0),
         });
+    }
+    if let Some(prefix) = dashscope_overflow_prefix(bpe, text, budget) {
+        // The byte bound proves overflow even when splitting into encoder
+        // windows changes a piece. Use the scan only to suggest a cut. The
+        // caller independently counts it with the full DashScope rules.
+        match bpe.budget_prefix_hint(prefix, budget) {
+            crate::PrefixHint::Exceeded { cut, .. } | crate::PrefixHint::Aborted { cut, .. } => {
+                return Some(crate::PrefixHint::Exceeded {
+                    cut,
+                    tokens_at_cut: None,
+                });
+            }
+            crate::PrefixHint::Fits(_) => {}
+        }
+    }
+    if !text.is_ascii() {
+        return None;
     }
     let mut tokens = 0u64;
     let ordinary = |s: usize, e: usize, tokens: &mut u64| -> Option<crate::PrefixHint> {
@@ -438,11 +474,11 @@ pub(crate) fn dashscope_count_ordinary(bpe: &CoreBPE, text: &str) -> usize {
 }
 
 fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
-    use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+    use unicode_normalization::{IsNormalized, UnicodeNormalization};
 
     let ascii = text.is_ascii();
     let normalized: String;
-    let text = if !ascii && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+    let text = if !ascii && super::quick_nfc(text) != IsNormalized::Yes {
         normalized = text.nfc().collect();
         normalized.as_str()
     } else {
@@ -501,6 +537,23 @@ fn scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflow_proof_needs_a_stable_ordinary_prefix() {
+        let bpe = CoreBPE::new(
+            [(b"ab".to_vec(), 0)].into(),
+            [("<|marker|>".into(), 1)].into(),
+            crate::backends::bpe::GPT2_BYTELEVEL_PAT_STR,
+        )
+        .unwrap();
+        // The byte bound can land in the middle of a scalar.
+        assert_eq!(dashscope_overflow_prefix(&bpe, "abé tail", 1), Some("abé"));
+        assert_eq!(dashscope_overflow_prefix(&bpe, "abc tailé", 1), Some("abc"));
+        for text in ["ab ", "abe\u{301} end", "<|marker|> end", "abc"] {
+            assert_eq!(dashscope_overflow_prefix(&bpe, text, 1), None);
+        }
+        assert_eq!(dashscope_overflow_prefix(&bpe, "abc tail", u64::MAX), None);
+    }
 
     #[test]
     fn ascii_windows_match_scalar_packing() {

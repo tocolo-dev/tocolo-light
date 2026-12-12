@@ -583,25 +583,41 @@
     "bytes": 19990378,
     "license": "apache-2.0",
     "revision": "e55035dd7ef8364386ed7a1a256cd1db06e720ed",
-    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0",
+    "vision": "open_embed",
+    "vision_models": [
+      "UCSC-VLAA/OpenEmbed-0.8B"
+    ]
   },
   "UCSC-VLAA/OpenEmbed-2B": {
     "bytes": 19990378,
     "license": "apache-2.0",
     "revision": "1bf57506842c25c825e055b9cfea628cdf4db490",
-    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0",
+    "vision": "open_embed",
+    "vision_models": [
+      "UCSC-VLAA/OpenEmbed-2B"
+    ]
   },
   "UCSC-VLAA/OpenEmbed-4B": {
     "bytes": 19990378,
     "license": "apache-2.0",
     "revision": "6a63c585670cfe198e4aa69ff0288c1468863189",
-    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0",
+    "vision": "open_embed",
+    "vision_models": [
+      "UCSC-VLAA/OpenEmbed-4B"
+    ]
   },
   "UCSC-VLAA/OpenEmbed-9B": {
     "bytes": 19990378,
     "license": "apache-2.0",
     "revision": "ff30290a535c846b939f8c1a63c643b1c5d2e7e2",
-    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+    "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0",
+    "vision": "open_embed",
+    "vision_models": [
+      "UCSC-VLAA/OpenEmbed-9B"
+    ]
   },
   "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "revision": "9ab15d2b55a7c40b0886b26ca22ef3b52f1d9f92",
@@ -1763,19 +1779,43 @@
     "bytes": 8495153,
     "license": "qwen",
     "revision": "a3393fd67bf09a34a85e66dfd2c2da61c4497b67",
-    "sha256": "122c8f51d1c0987c5e986b38cdb94739490f9b5e1652b27078f70e9691b213ea"
+    "sha256": "122c8f51d1c0987c5e986b38cdb94739490f9b5e1652b27078f70e9691b213ea",
+    "user_template": {
+      "style": "ax4",
+      "fixed_tokens": 0,
+      "sha256": "15f2d4a602c42c90a1f03e13fe353510d745422a5c61b9abdefe47d5b77b5113",
+      "models": [
+        "skt/A.X-4.0"
+      ]
+    }
   },
   "skt/A.X-K1": {
     "bytes": 13209640,
     "license": "apache-2.0",
     "revision": "de35cff14d27295fd58f81d6876547e540177ad3",
-    "sha256": "4d565a2103b2e69fabc9f1c2dda96c6ba26555c6dc05464e00fafc6467b08b2f"
+    "sha256": "4d565a2103b2e69fabc9f1c2dda96c6ba26555c6dc05464e00fafc6467b08b2f",
+    "user_template": {
+      "style": "ax_k",
+      "fixed_tokens": 0,
+      "sha256": "fce37d0efda9d10928c84f64cb37f3c6e693638c3561967333af06560cb9e78f",
+      "models": [
+        "skt/A.X-K1"
+      ]
+    }
   },
   "skt/A.X-K2": {
     "bytes": 13209640,
     "license": "apache-2.0",
     "revision": "52db6630c21d47cee9abdf126d121d4d3abefb33",
-    "sha256": "4d565a2103b2e69fabc9f1c2dda96c6ba26555c6dc05464e00fafc6467b08b2f"
+    "sha256": "4d565a2103b2e69fabc9f1c2dda96c6ba26555c6dc05464e00fafc6467b08b2f",
+    "user_template": {
+      "style": "ax_k",
+      "fixed_tokens": 0,
+      "sha256": "5dbfc6aec7156c983547b97ca858a6f41b9a1078469dfeae9a2847eb406608f5",
+      "models": [
+        "skt/A.X-K2"
+      ]
+    }
   },
   "stepfun-ai/Step-5-Preview": {
     "revision": "364b3b03fed2477aa0953fe855a2c4c8c48ee3cc",

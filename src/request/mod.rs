@@ -697,6 +697,7 @@ impl Counter {
     /// For embedding models, pass one user message per input, with no chat
     /// instructions or tools. Text-only models require one text part. Voyage
     /// counts all text parts in one input as a single string, without separators.
+    /// OpenEmbed includes the checkpoint's single-user wrapper and pooling marker.
     /// Gemini Embedding 2 follows Google Cloud defaults (PDF OCR and video audio off).
     pub fn count_request(&self, request: &Request) -> Result<RequestCount, Error> {
         self.count_request_inner(request, true)

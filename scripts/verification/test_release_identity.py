@@ -2,12 +2,19 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from release_identity import archive_for, check_tags, version
+from release_identity import archive_for, check_shared_dependencies, check_tags, version
 
 
 class ReleaseIdentity(unittest.TestCase):
     def test_versions(self):
         self.assertTrue(version())
+
+    def test_optional_extension_uses_the_same_pinned_engine_dependencies(self):
+        dep = dict(name="unicode-normalization", version="0.1.24", checksum="a")
+        check_shared_dependencies([dep], [dep, dict(name="pyo3", version="0.30.1")])
+        for changed in (dict(version="0.1.25"), dict(checksum="b")):
+            with self.assertRaisesRegex(AssertionError, "dependency drift"):
+                check_shared_dependencies([dep], [dep | changed])
 
     def test_existing_tag_cannot_be_repurposed(self):
         for tag in ("v2.1.0", "bindings/go/v2.1.0"):

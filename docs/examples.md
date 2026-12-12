@@ -113,6 +113,16 @@ try {
 
 For Python, reuse a counter for the lifetime of a worker. Use `text()` when you need quality, method or unit, `text_tokens()` for a single raw integer, and `text_batch()` for many strings. A numeric result can still be an estimate. Use `exact_text=True` to require exact raw tokenization. Counters can be shared by threads. Close waits for calls in flight. Create a new counter for each process because native handles cannot be copied or pickled.
 
+For short, frequent Python calls, the optional PyO3 wheel accelerates `text_tokens`, `text`, `text_batch`, `fits` and `truncate`. Build it in a checkout on macOS or Linux with a standard GIL-enabled CPython. Use a separate virtual environment since both wheels install the same package.
+
+```sh
+python3 scripts/package_native.py --only accelerator
+python3 -m pip install --force-reinstall dist/accelerated/*.whl
+python3 -c 'from lexcount import Counter; print(Counter("gpt-4o").accelerated)'
+```
+
+The extension targets the CPython 3.10 stable ABI. An explicit library path or `LEXCOUNT_ACCELERATOR=0` selects ctypes. Other methods use the same native interface as the regular wheel. CPython can keep a UTF-8 copy of non-ASCII text for the lifetime of each string. Pass large iterators in bounded batches.
+
 Python and Node can download tokenizer files during setup. The packages include type definitions. [Python `.pyi`](../bindings/python/lexcount/__init__.pyi) · [TypeScript `.d.ts`](../bindings/node/index.d.ts)
 
 ```python

@@ -211,6 +211,16 @@ def processor_config(refs, name):
 
 
 def qwen(refs):
+    configs = {
+        "qwen3-vl-30b-a3b": "qwen3vl.json",
+        "Qwen/Qwen3.5-27B": "qwen35.json",
+        "Qwen/Qwen3-VL-Embedding-2B": "qwen_embed_2B.json",
+        "Qwen/Qwen3-VL-Embedding-8B": "qwen_embed_8B.json",
+    }
+    return qwen_grids(refs, configs)
+
+
+def qwen_grids(refs, configs, *, nested=False):
     resize = load_resize(
         refs / "qwen_resize.py",
         "7820a0fcca107e75605e08d9b774285ca2b0316f857bc0225c779794705ecf4f",
@@ -241,15 +251,14 @@ def qwen(refs):
         )
     ]
     sizes += [(2000, 10), (2001, 10), (10, 2001), (1311, 478), (3800, 9100)]
-    configs = {
-        "qwen3-vl-30b-a3b": "qwen3vl.json",
-        "Qwen/Qwen3.5-27B": "qwen35.json",
-        "Qwen/Qwen3-VL-Embedding-2B": "qwen_embed_2B.json",
-        "Qwen/Qwen3-VL-Embedding-8B": "qwen_embed_8B.json",
-    }
+    if nested:
+        sizes.extend([(2896, 2896), (2897, 2897), (4096, 2048), (4097, 2065)])
     images = rejections = 0
     for model, name in configs.items():
         cfg = processor_config(refs, name)
+        if nested:
+            expect(cfg, {"processor_class": "Qwen3VLProcessor"})
+            cfg = cfg["image_processor"]
         factor = cfg["patch_size"] * cfg["merge_size"]
         with Counter(model) as c:
             for width, height in sizes:
@@ -274,7 +283,53 @@ def qwen(refs):
         "rejections": rejections,
         "dimension_pairs": len(sizes),
         "routes": len(configs),
-        "reference": "Transformers v4.57.1 + checkpoint config",
+        "reference": "Transformers v4.57.1 smart_resize + checkpoint config",
+    }
+
+
+def open_embed(cache, refs):
+    configs = {
+        f"UCSC-VLAA/OpenEmbed-{size}": f"processor_openembed_{size}.json"
+        for size in ("0.8B", "2B", "4B", "9B")
+    }
+    result = qwen_grids(refs, configs, nested=True)
+    rows = read(FIXTURES / "open_embed.json")
+    # The standalone tokenizer drops some newlines. Transformers 5.23 instead
+    # applies NFC before tokenization, then appends the pooling marker.
+    for model in configs:
+        with Counter(model, cache=str(cache), exact_text=True) as c:
+            for width, height, text, raw, total in rows:
+                expect(c.text_tokens(text), raw)
+                parts = []
+                if width:
+                    parts.append(
+                        {"type": "image_dimensions", "width": width, "height": height}
+                    )
+                if text:
+                    parts.append({"type": "text", "text": text})
+                request = {"messages": [{"role": "user", "content": parts}]}
+                expect(
+                    c.count_request(request), {"total": total, "quality": "estimate"}
+                )
+    # Exercise the C ABI's separate raw, profile and pooled comparison paths.
+    # Only the raw cap reserves the pooling marker in advance.
+    model = "UCSC-VLAA/OpenEmbed-0.8B"
+    with CounterPool(str(cache)) as pool, pool.open(model, exact_text=True) as c:
+        expect(c.check_context(262_143), {"fits": True})
+        expect(c.check_context(262_144), {"fits": False, "input_overflow": 1})
+        for total in (262_144, 262_145):
+            part = {"type": "text", "text": " hello" * (total - 5)}
+            request = {"messages": [{"role": "user", "content": [part]}]}
+            fits = total == 262_144
+            expect(
+                c.profile_request(request), {"total": total, "context": {"fits": fits}}
+            )
+            (row,) = pool.compare_request([model], request, exact_text=True)
+            expect(row, {"tokens": total, "fits_context": fits})
+    return {
+        **result,
+        "requests": len(rows) * len(configs),
+        "request_reference": "Transformers 5.23.0 AutoProcessor + Tokenizers 0.23.2",
     }
 
 
@@ -472,6 +527,7 @@ def run(cache, refs):
         ("sampling.hard-admission", admission),
         ("gemini.sdk", lambda: gemini(cache)),
         ("qwen.processor", lambda: qwen(refs)),
+        ("openembed.processor", lambda: open_embed(cache, refs)),
         ("voyage.processor", lambda: voyage(refs)),
         ("mistral.processor", lambda: mistral(refs)),
         ("glm.processor", lambda: glm(refs)),

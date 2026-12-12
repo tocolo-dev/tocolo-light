@@ -223,18 +223,20 @@ class ReleaseCheck(unittest.TestCase):
         )
         with patch("report.read_run", return_value=(self.run_info, evidence)):
             self.assertIn(
-                "| voyage.processor | passed | 14 | 42 | – | 8 |", release(None)
+                "| voyage.processor | passed | 14 | 42 | – | – | 8 |", release(None)
             )
 
     def test_processor_requires_each_modality(self):
         rows = self.data["contracts"]["results"]
-        for value in (None, 0, True):
-            rows["nano-omni.processor"]["audio"] = value
-            with (
-                self.subTest(value=value),
-                self.assertRaisesRegex(AssertionError, "missing audio"),
-            ):
-                self.check()
+        for name, metrics in PROCESSOR_CHECKS.items():
+            for metric in metrics:
+                for value in (None, 0, True):
+                    with (
+                        self.subTest(processor=name, metric=metric, value=value),
+                        patch.dict(rows[name], {metric: value}),
+                        self.assertRaisesRegex(AssertionError, f"missing {metric}"),
+                    ):
+                        self.check()
 
     def test_missing_processor(self):
         del self.data["contracts"]["results"]["voyage.processor"]

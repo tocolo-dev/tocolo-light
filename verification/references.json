@@ -25,6 +25,41 @@
     "sha256": "d6ccdc0fe0f6b49aaeb3c10d2687289a057233ed685b30155202898a0e5e470f"
   },
   {
+    "file": "processor_openembed_0.8B.json",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/raw/e55035dd7ef8364386ed7a1a256cd1db06e720ed/processor_config.json",
+    "sha256": "6de5e4713ce3b591cde70a7ee7c4a6b0f3113c57638032d6f711cb55c9865cd2"
+  },
+  {
+    "file": "processor_openembed_chat_template.jinja",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/raw/e55035dd7ef8364386ed7a1a256cd1db06e720ed/chat_template.jinja",
+    "sha256": "75a71893e5bfbd365eb811ebb4b28af2bf96cc6de0bac0ff95d88fdb253a00a2"
+  },
+  {
+    "file": "processor_openembed_tokenizer_config.json",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/raw/e55035dd7ef8364386ed7a1a256cd1db06e720ed/tokenizer_config.json",
+    "sha256": "bef247a6b4d35e878d074738ae63532fb230d31d2fe362c326b6a729a5c7a7bb"
+  },
+  {
+    "file": "processor_openembed_config.json",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/raw/e55035dd7ef8364386ed7a1a256cd1db06e720ed/config.json",
+    "sha256": "cc44c41236b5bc98c1425ca9d94bd6a034ea4f73d10990963b863d574c9f6bde"
+  },
+  {
+    "file": "processor_openembed_2B.json",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-2B/raw/1bf57506842c25c825e055b9cfea628cdf4db490/processor_config.json",
+    "sha256": "6de5e4713ce3b591cde70a7ee7c4a6b0f3113c57638032d6f711cb55c9865cd2"
+  },
+  {
+    "file": "processor_openembed_4B.json",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-4B/raw/6a63c585670cfe198e4aa69ff0288c1468863189/processor_config.json",
+    "sha256": "6de5e4713ce3b591cde70a7ee7c4a6b0f3113c57638032d6f711cb55c9865cd2"
+  },
+  {
+    "file": "processor_openembed_9B.json",
+    "url": "https://huggingface.co/UCSC-VLAA/OpenEmbed-9B/raw/ff30290a535c846b939f8c1a63c643b1c5d2e7e2/processor_config.json",
+    "sha256": "6de5e4713ce3b591cde70a7ee7c4a6b0f3113c57638032d6f711cb55c9865cd2"
+  },
+  {
     "file": "processor_voyage3.json",
     "url": "https://huggingface.co/voyageai/voyage-multimodal-3/raw/1dea4a36f6c0b857c25147725895846e19cde93b/client_config.json",
     "sha256": "95ef42ddb8ba11aeb30ced74a2f71d9c0fa00886fa8ba2036e608b98b9e68117"

@@ -9,6 +9,7 @@ module Lexcount
   class Error < StandardError; end
 
   module Native
+    require_relative "lexcount/abi"
     VOIDP_PACK = Fiddle::SIZEOF_VOIDP == 8 ? "Q" : "L"
     SIZE_T_PACK = Fiddle::SIZEOF_SIZE_T == 8 ? "Q*" : "L*"
     U64_PACK = "Q"
@@ -25,61 +26,16 @@ module Lexcount
 
         lib = Fiddle.dlopen(path)
         begin
-          abi_fn = Fiddle::Function.new(lib["lexcount_v2_abi_version"], [], -Fiddle::TYPE_INT)
-          ver = abi_fn.call
-          raise Error, "incompatible lexcount ABI version: expected 2, got #{ver}" unless ver == 2
-
-          @cache[path] = {
-            _lib: lib,
-            abi_version: abi_fn,
-            open: Fiddle::Function.new(lib["lexcount_v2_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            open_artifact: Fiddle::Function.new(lib["lexcount_v2_open_artifact"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            open_tokenizer_bytes: Fiddle::Function.new(lib["lexcount_v2_open_tokenizer_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            open_tokenizer_file: Fiddle::Function.new(lib["lexcount_v2_open_tokenizer_file"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            close: Fiddle::Function.new(lib["lexcount_v2_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-            counter_info: Fiddle::Function.new(lib["lexcount_v2_counter_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            count: Fiddle::Function.new(lib["lexcount_v2_count"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            media: Fiddle::Function.new(lib["lexcount_v2_media"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            text_tokens: Fiddle::Function.new(lib["lexcount_v2_text_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            text_batch: Fiddle::Function.new(lib["lexcount_v2_text_batch"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            estimate_sampled: Fiddle::Function.new(lib["lexcount_v2_estimate_sampled"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            check_context_sampled: Fiddle::Function.new(lib["lexcount_v2_check_context_sampled"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            fits: Fiddle::Function.new(lib["lexcount_v2_fits"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            truncate_byte_len: Fiddle::Function.new(lib["lexcount_v2_truncate_byte_len"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            text_tokens_with_special: Fiddle::Function.new(lib["lexcount_v2_text_tokens_with_special"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            token_spans: Fiddle::Function.new(lib["lexcount_v2_token_spans"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            chunks_ends: Fiddle::Function.new(lib["lexcount_v2_chunks_ends"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            chunk_with_meta: Fiddle::Function.new(lib["lexcount_v2_chunk_with_meta"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_LONG_LONG, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            free_u64_array: Fiddle::Function.new(lib["lexcount_v2_free_u64_array"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-            compare: Fiddle::Function.new(lib["lexcount_v2_compare"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            compare_text: Fiddle::Function.new(lib["lexcount_v2_compare_text"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_new: Fiddle::Function.new(lib["lexcount_v2_pool_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_open: Fiddle::Function.new(lib["lexcount_v2_pool_open"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_len: Fiddle::Function.new(lib["lexcount_v2_pool_len"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_preload: Fiddle::Function.new(lib["lexcount_v2_pool_preload"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, -Fiddle::TYPE_CHAR], Fiddle::TYPE_VOIDP),
-            pool_evict: Fiddle::Function.new(lib["lexcount_v2_pool_evict"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_clear: Fiddle::Function.new(lib["lexcount_v2_pool_clear"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_compare: Fiddle::Function.new(lib["lexcount_v2_pool_compare"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_compare_text: Fiddle::Function.new(lib["lexcount_v2_pool_compare_text"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            pool_close: Fiddle::Function.new(lib["lexcount_v2_pool_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-            stream_new: Fiddle::Function.new(lib["lexcount_v2_stream_new"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_push: Fiddle::Function.new(lib["lexcount_v2_stream_push"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_push_bytes: Fiddle::Function.new(lib["lexcount_v2_stream_push_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_feed: Fiddle::Function.new(lib["lexcount_v2_stream_feed"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T], Fiddle::TYPE_VOIDP),
-            stream_feed_bytes: Fiddle::Function.new(lib["lexcount_v2_stream_feed_bytes"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_SIZE_T], Fiddle::TYPE_VOIDP),
-            stream_reset: Fiddle::Function.new(lib["lexcount_v2_stream_reset"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_tokens: Fiddle::Function.new(lib["lexcount_v2_stream_tokens"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_counters: Fiddle::Function.new(lib["lexcount_v2_stream_counters"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_stats: Fiddle::Function.new(lib["lexcount_v2_stream_stats"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_cost: Fiddle::Function.new(lib["lexcount_v2_stream_cost"], [Fiddle::TYPE_VOIDP, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_cost_with_input: Fiddle::Function.new(lib["lexcount_v2_stream_cost_with_input"], [Fiddle::TYPE_VOIDP, -Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_finish: Fiddle::Function.new(lib["lexcount_v2_stream_finish"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            stream_close: Fiddle::Function.new(lib["lexcount_v2_stream_close"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID),
-            models: Fiddle::Function.new(lib["lexcount_v2_models"], [], Fiddle::TYPE_VOIDP),
-            model_info: Fiddle::Function.new(lib["lexcount_v2_model_info"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP),
-            artifacts: Fiddle::Function.new(lib["lexcount_v2_artifacts"], [], Fiddle::TYPE_VOIDP),
-            free: Fiddle::Function.new(lib["lexcount_v2_free"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOID)
-          }
+          functions = { _lib: lib }
+          SIGNATURES.each do |name, (arguments, result)|
+            fn = Fiddle::Function.new(lib["lexcount_v2_#{name}"], arguments, result)
+            if name == :abi_version
+              ver = fn.call
+              raise Error, "incompatible lexcount ABI version: expected 2, got #{ver}" unless ver == 2
+            end
+            functions[name] = fn
+          end
+          @cache[path] = functions
         rescue StandardError
           lib.close
           raise

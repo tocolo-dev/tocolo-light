@@ -129,10 +129,10 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `Qwen/Qwen3-Embedding-8B` | 32768 | 32768 | — | — | — | — |
 | `Qwen/Qwen3-VL-Embedding-2B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
 | `Qwen/Qwen3-VL-Embedding-8B` | 32768 | 8192 | `qwen_vl_embedding` | `qwen_vl_embedding` | — | — |
-| `UCSC-VLAA/OpenEmbed-0.8B` | 262144 | 262143 | — | — | — | — |
-| `UCSC-VLAA/OpenEmbed-2B` | 262144 | 262143 | — | — | — | — |
-| `UCSC-VLAA/OpenEmbed-4B` | 262144 | 262143 | — | — | — | — |
-| `UCSC-VLAA/OpenEmbed-9B` | 262144 | 262143 | — | — | — | — |
+| `UCSC-VLAA/OpenEmbed-0.8B` | 262144 | 262143 | `open_embed` | — | — | — |
+| `UCSC-VLAA/OpenEmbed-2B` | 262144 | 262143 | `open_embed` | — | — | — |
+| `UCSC-VLAA/OpenEmbed-4B` | 262144 | 262143 | `open_embed` | — | — | — |
+| `UCSC-VLAA/OpenEmbed-9B` | 262144 | 262143 | `open_embed` | — | — | — |
 | `dragonkue/BGE-m3-ko` | 8192 | 8190 | — | — | — | — |
 | `embed-v4.0` | 128000 | 128000 | `cohere_embed` | — | — | — |
 | `embed-v5.0-fast` | 128000 | 128000 | `cohere_embed` | — | — | — |
@@ -284,6 +284,9 @@ These IDs support one text-only user message. Kimi identifiers cover both checkp
 - `qwen3.8-max`
 - `qwen3.8-omni-flash`
 - `qwen4-max`
+- `skt/A.X-4.0`
+- `skt/A.X-K1`
+- `skt/A.X-K2`
 - `stepfun/step-5`
 - `us.amazon.ergo-1.0`
 - `voxtral-small-2507`

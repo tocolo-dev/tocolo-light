@@ -123,6 +123,16 @@ impl Counter {
             .check(input_tokens, reserved_output)
     }
 
+    pub(crate) fn request_limits(&self) -> ModelLimits {
+        let mut limits = self.model().limits.unwrap_or_default();
+        if self.model().vision == Some(crate::Vision::OpenEmbed) {
+            // The raw cap reserves one pooling marker. The processor count
+            // already includes it, so compare that total to the full window.
+            limits.max_input_tokens = limits.context_window;
+        }
+        limits
+    }
+
     /// Fast budget check. Byte-level/byte-bounded backends short-circuit in O(1) when
     /// `text.len() <= budget`, and hint-capable backends short-circuit in O(budget) once
     /// independent prefix pieces prove `tokens > budget` without scanning the remaining tail.
@@ -1311,13 +1321,14 @@ pub struct ModelComparison {
 
 fn build_comparison(
     counter: &Counter,
+    limits: ModelLimits,
     tokens: u64,
     audio_tokens: u64,
     quality: crate::Quality,
     method: String,
     options: CompareOptions<'_>,
 ) -> Result<(ModelComparison, Option<u128>), Error> {
-    let ctx = counter.check_context(tokens, options.output_tokens)?;
+    let ctx = limits.check(tokens, options.output_tokens)?;
     let non_audio = tokens.saturating_sub(audio_tokens);
     let audio_tokens = counter.billable_audio_input(audio_tokens)?;
     let billed_cache = non_audio.min(options.cache_read_tokens);
@@ -1411,7 +1422,7 @@ fn build_comparison(
             method,
             fits_context: ctx.fits,
             remaining_context: ctx.remaining_context,
-            context_window: counter.model().limits.and_then(|l| l.context_window),
+            context_window: limits.context_window,
             estimated_cost_usd,
             cost_trillionths_usd,
         },
@@ -1480,7 +1491,15 @@ pub fn compare_text(
     if counters.len() == 1 {
         let c = &counters[0];
         let count = c.text(text)?;
-        let row = build_comparison(c, count.tokens, 0, count.quality, count.method, options)?;
+        let row = build_comparison(
+            c,
+            c.model().limits.unwrap_or_default(),
+            count.tokens,
+            0,
+            count.quality,
+            count.method,
+            options,
+        )?;
         return Ok(finalize_comparisons(vec![row], options));
     }
     // Deduplicate identical engines (e.g., 15 OpenAI o200k models or pooled shared-artifact
@@ -1521,6 +1540,7 @@ pub fn compare_text(
     for (c, &slot) in counters.iter().zip(&counter_slot) {
         rows.push(build_comparison(
             c,
+            c.model().limits.unwrap_or_default(),
             unique_tokens[slot],
             0,
             c.text_quality(),
@@ -1543,6 +1563,7 @@ pub fn compare_request(
         let count = c.count_request_inner(request, false)?;
         build_comparison(
             c,
+            c.request_limits(),
             count.total,
             count.breakdown.audio,
             count.quality,

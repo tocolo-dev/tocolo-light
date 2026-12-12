@@ -35,7 +35,7 @@ fn single_user_counts_match_complete_checkpoint_templates() {
         .sum();
     assert_eq!(
         models().iter().filter(|m| m.single_user).count(),
-        routes.len() + mistral_routes + 71 // 37 hosted + 11 Kimi + 10 Gemma 4 + 2 LiquidAI LFM + 11 Qwen3.5/3.8 profiles.
+        routes.len() + mistral_routes + 74 // 3 A.X + 37 hosted + 11 Kimi + 10 Gemma 4 + 2 LiquidAI LFM + 11 Qwen3.5/3.8 profiles.
     );
     for (id, row) in routes {
         let c = Counter::new(

@@ -12,7 +12,9 @@ Verified external files can contain a Hugging Face `tokenizer.json`, a Google Se
 
 ### Maintaining native clients
 
-The [C header](../bindings/include/lexcount.h) defines the shared native interface. The checked-in Python ctypes declarations come from Clang's view of this header. Run `python3 scripts/generate_python_abi.py --check` from a checkout to verify them. Python uses the generated argument and result types for native calls. Its public methods handle lifetimes, exceptions, calibration and batching. The [UniFFI experiment](studies/binding-comparison.md) compares two ways of passing strings from Python and Swift to the same Rust library.
+The [C header](../bindings/include/lexcount.h) defines the shared native interface. The checked-in Python ctypes and Ruby Fiddle declarations come from Clang's view of this header. Run `python3 scripts/generate_abi.py --check` from a checkout to verify them. Python uses the generated argument and result types for native calls. Its public methods handle lifetimes, exceptions, calibration and batching. The [UniFFI experiment](studies/binding-comparison.md) compares two ways of passing strings from Python and Swift to the same Rust library.
+
+The [optional Python wheel](examples.md#python--nodejs--typescript) bundles one shared library. A private PyO3 bridge clones the Rust counter under a live C handle lease, sharing the tokenizer. Calls keep the input strings alive and release the interpreter lock while counting. Close waits for active readers. External libraries always use ctypes. The extension has a separate Cargo workspace so it adds no dependencies to Rust or WASM consumers.
 
 ## Count quality and units
 

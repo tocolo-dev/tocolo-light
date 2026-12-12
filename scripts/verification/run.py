@@ -218,6 +218,7 @@ def run(args):
                     "gemini-2.5-pro",
                     "Qwen/Qwen3-8B",
                     "Qwen/Qwen3.5-27B",
+                    "UCSC-VLAA/OpenEmbed-0.8B",
                     "mistralai/Voxtral-4B-TTS-2603",
                     "qwen-max",
                 ):

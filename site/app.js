@@ -36,28 +36,6 @@ const COMPARE_MODELS = [
   "claude-opus-5-5",
 ];
 
-const BENCH_FULL = [
-  { label: "Qwen/Qwen3.8-27B (HF ByteLevel BPE)", val: 6.91, unit: "GB/s" },
-  { label: "Llama-3.3-70B (HF ByteLevel BPE)", val: 6.68, unit: "GB/s" },
-  { label: "text-embedding-3-small (cl100k_base)", val: 6.55, unit: "GB/s" },
-  { label: "gpt-4o (o200k_base)", val: 5.99, unit: "GB/s" },
-  { label: "DeepSeek-V4.1-Flash (3-stage BPE)", val: 5.21, unit: "GB/s" },
-  { label: "claude-opus-5-5 (reconstructed DFA)", val: 4.96, unit: "GB/s" },
-  { label: "bge-large-en-v1.5 (WordPiece)", val: 3.80, unit: "GB/s" },
-  { label: "gemma-4-12B-it (Metaspace BPE)", val: 2.58, unit: "GB/s" },
-  { label: "gemini-2.5-pro (pure-Rust SPM)", val: 1.55, unit: "GB/s" },
-  { label: "bge-m3 (Unigram Viterbi)", val: 0.82, unit: "GB/s" },
-];
-
-const BENCH_SAMPLED = [
-  { label: "claude-opus-5-5", val: 311.1, unit: "GB/s" },
-  { label: "gpt-4o", val: 289.2, unit: "GB/s" },
-  { label: "Qwen/Qwen3.8-27B", val: 240.1, unit: "GB/s" },
-  { label: "BAAI/bge-m3", val: 160.2, unit: "GB/s" },
-  { label: "google/gemma-4-12B-it", val: 150.8, unit: "GB/s" },
-  { label: "gemini-2.5-pro", val: 141.9, unit: "GB/s" },
-];
-
 const NATIVE_BUILD = "cargo build --locked --release --lib --features ffi,parallel";
 const JVM_SETUP = `JDK 22+ · Build the JAR, add it to your classpath and run with --enable-native-access=ALL-UNNAMED.
 Pass the shared library path as the first argument.
@@ -68,7 +46,7 @@ const QUICKSTARTS = [
   {
     id: "cli",
     label: "CLI",
-    caption: "Run in the repository root. The tokenizer is included.",
+    caption: "Run in the repository root.",
     code: 'cargo run --release --locked --features cli -- -q text gpt-4o "hello world"',
   },
   {
@@ -93,7 +71,7 @@ python3 -m pip install dist/lexcount_native-*.whl`,
     code: `from lexcount import Counter
 
 with Counter("gpt-4o", exact_text=True) as counter:
-    print(counter.text("hello world")["tokens"])
+    print(counter.text_tokens("hello world"))
     assert counter.text_batch(["hello world", ""]) == [2, 0]`,
   },
   {
@@ -275,32 +253,6 @@ setTheme(rootEl.getAttribute("data-theme"));
 themeBtn.addEventListener("click", () => {
   setTheme(rootEl.getAttribute("data-theme") === "dark" ? "light" : "dark", true);
 });
-
-// Benchmark bar charts (semantic <progress>, zero inline styles for strict style-src 'self' CSP)
-function renderBars(containerId, items, maxVal, fillClass) {
-  const el = document.getElementById(containerId);
-  el.textContent = "";
-  for (const item of items) {
-    const row = document.createElement("div");
-    row.className = "bar-row";
-    const meta = document.createElement("div");
-    meta.className = "bar-meta";
-    const lbl = document.createElement("span");
-    lbl.textContent = item.label;
-    const val = document.createElement("strong");
-    val.textContent = `${item.val} ${item.unit}`;
-    meta.append(lbl, val);
-    const bar = document.createElement("progress");
-    bar.className = fillClass ? `bar-progress ${fillClass}` : "bar-progress";
-    bar.max = maxVal;
-    bar.value = Math.max(maxVal * 0.04, item.val);
-    bar.setAttribute("aria-label", `${item.label}: ${item.val} ${item.unit}`);
-    row.append(meta, bar);
-    el.append(row);
-  }
-}
-renderBars("chart-exact", BENCH_FULL, 7.2, "");
-renderBars("chart-sampled", BENCH_SAMPLED, 340, "bar-progress-sampled");
 
 // Quickstart tabs
 const langTabs = document.getElementById("lang-tabs");

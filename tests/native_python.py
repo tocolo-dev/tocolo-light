@@ -372,6 +372,47 @@ with scalar:
     assert "".join(parts) == "hello 東京 hello 🧪"
     assert all(n <= 4 for n in scalar.text_batch(parts))
 
+# Stage a close while the reader is being constructed. The metadata read
+# and installing the reader must be one lease even when ctypes releases the GIL.
+def _close_during_open():
+    from time import monotonic, sleep
+    from threading import Thread
+    from unittest.mock import patch
+
+    with Counter("gpt-4o") as seed:
+        lib = seed._lib
+        info = lib.lexcount_v2_counter_info
+        clone = lib._clone_text
+        target = Counter.__new__(Counter)
+        closer = Thread(target=target.close)
+
+        def checked_info(handle):
+            assert target._lease._active == 1
+            return info(handle)
+
+        def delayed_clone(handle):
+            reader = clone(handle) if clone else None
+            closer.start()
+            deadline = monotonic() + 5
+            while not target._lease._closing:
+                assert monotonic() < deadline
+                sleep(0.001)
+            return reader
+
+        with patch.object(lib, "lexcount_v2_counter_info", checked_info), patch.object(lib, "_clone_text", delayed_clone):
+            target.__init__("gpt-4o")
+        closer.join(5)
+        assert not closer.is_alive()
+        try:
+            target.text_tokens("after close")
+        except ValueError as exc:
+            assert "closed" in str(exc)
+        else:
+            raise AssertionError("a reader installed during close survived")
+
+
+_close_during_open()
+
 # Hold a read lease across close to deterministically exercise close-versus-call ordering.
 
 leased = Counter("gpt-4o")

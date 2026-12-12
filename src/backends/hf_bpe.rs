@@ -9,10 +9,10 @@
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, MAX_REGEX_BACKTRACK_ERRORS,
-    compile_bounded_fancy_regex, deepseek_stage2_ascii_next_safe, gpt2_bytelevel_ascii_next_safe,
-    hot_short_index, is_uni_number, leading_contraction_ascii_next_safe, o200k_ascii_next_safe,
-    pack_short_7, random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path,
-    split_case_ascii_next_safe,
+    MergeCache, compile_bounded_fancy_regex, deepseek_stage2_ascii_next_safe,
+    gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
+    leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_7, random_hash_seed,
+    scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
@@ -433,7 +433,7 @@ impl AddedMatcher {
 
 #[inline]
 fn is_already_nfc(text: &str) -> bool {
-    match is_nfc_quick(text.chars()) {
+    match super::quick_nfc(text) {
         IsNormalized::Yes => true,
         IsNormalized::No => false,
         IsNormalized::Maybe => text.nfc().eq(text.chars()),
@@ -1191,8 +1191,27 @@ impl ByteLevelBpe {
     }
 
     fn count_serial(&self, text: &str, allow_parallel: bool) -> u64 {
+        self.count_normalized(text, self.normalization, allow_parallel)
+    }
+
+    /// Transformers 5.23 overrides OpenEmbed's line-ending replacement with NFC.
+    /// Keep the raw tokenizer and all other callers on the pinned normalizer.
+    pub(crate) fn count_open_embed_input(&self, text: &str) -> u64 {
+        self.count_normalized(text, Normalization::Nfc, true)
+    }
+
+    fn count_normalized(&self, text: &str, normalizer: Normalization, allow_parallel: bool) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
-            self.count_after_raw(seg, allow_parallel)
+            if seg.is_empty() {
+                return 0;
+            }
+            let normalized = normalizer.apply(seg);
+            if normalized.is_empty() {
+                return 0;
+            }
+            AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |part, _| {
+                self.count_pretokenized(part, allow_parallel)
+            })
         })
     }
 
@@ -1203,19 +1222,6 @@ impl ByteLevelBpe {
         }
         let normalized = self.normalization.apply(text);
         self.count_pretokenized(&normalized, true)
-    }
-
-    fn count_after_raw(&self, segment: &str, allow_parallel: bool) -> u64 {
-        if segment.is_empty() {
-            return 0;
-        }
-        let normalized = self.normalization.apply(segment);
-        if normalized.is_empty() {
-            return 0;
-        }
-        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, _| {
-            self.count_pretokenized(seg, allow_parallel)
-        })
     }
 
     fn count_pretokenized(&self, text: &str, allow_parallel: bool) -> u64 {
@@ -1348,6 +1354,7 @@ impl ByteLevelBpe {
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0u64;
+        let mut cache = MergeCache::for_len(text.len());
         let mut backtrack_errors = 0usize;
         while pos < bytes.len() {
             let scanned = if right_group3 {
@@ -1358,7 +1365,7 @@ impl ByteLevelBpe {
             .or_else(|| scan(bytes, pos))
             .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
             if let Some(end) = scanned {
-                total += self.count_piece(&bytes[pos..end]) as u64;
+                total += self.count_piece_cached(&bytes[pos..end], cache.as_mut()) as u64;
                 pos = end;
             } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
                 let next = text.ceil_char_boundary(pos + 1);
@@ -1456,6 +1463,11 @@ impl ByteLevelBpe {
 
     #[inline(always)]
     fn count_piece(&self, bytes: &[u8]) -> usize {
+        self.count_piece_cached(bytes, None)
+    }
+
+    #[inline(always)]
+    fn count_piece_cached<'a>(&self, bytes: &'a [u8], cache: Option<&mut MergeCache<'a>>) -> usize {
         let n = bytes.len();
         if n <= 1 {
             return n;
@@ -1474,10 +1486,17 @@ impl ByteLevelBpe {
                 2
             };
         }
-        if n <= SMALL_PIECE_MAX_BYTES {
-            self.merge_small(bytes)
+        let merge = || {
+            if n <= SMALL_PIECE_MAX_BYTES {
+                self.merge_small(bytes)
+            } else {
+                self.merge_large(bytes)
+            }
+        };
+        if let Some(cache) = cache {
+            cache.count(bytes, merge)
         } else {
-            self.merge_large(bytes)
+            merge()
         }
     }
 

@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Added an optional PyO3 wheel for CPython on Linux and macOS. Python and Ruby native declarations now share one generator.
+- Reduced repeated BPE merges and Unicode scanning on long inputs. Short budget checks can stop before normalizing the rest of a Qwen Max prompt.
+- Added OpenEmbed image and request accounting, A.X user turns and KURE-v3 query and passage formatting. Raw text counts stay separate.
+- Bound publication checks to the tested crate and both WebAssembly archives.
+
 - Added Java/Kotlin and .NET 10 bindings over the versioned native ABI, plus a shared installed-package matrix covering every JSON operation.
 - Added 41 raw-text routes across the two development rounds, including 19 Korean checkpoints, 16 more embeddings and both official Solar tokenizers. Exact raw text requires the pinned file. Query prefixes and provider framing remain separate.
 - Added explicit local tariffs and caller-provided currency conversion. Existing USD price sheets and result fields are unchanged.

@@ -116,7 +116,7 @@ impl Counter {
     ) -> Result<RequestProfile, Error> {
         let mut cap = crate::request::SectionCapture::default();
         let count = self.count_request_with_capture(request, true, Some(&mut cap))?;
-        let context = self.check_context(count.total, 0)?;
+        let context = self.request_limits().check(count.total, 0)?;
         let mut warnings = count.warnings;
         let cost_res = if count.breakdown.audio > 0 {
             self.estimate_cost(

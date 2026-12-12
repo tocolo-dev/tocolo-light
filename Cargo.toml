@@ -31,6 +31,7 @@ include = [
     "/tests/cli.rs",
     "/tests/fuzz_parsers.rs",
     "/tests/fixtures/*_chat.json",
+    "/tests/fixtures/open_embed.json",
     "/tests/fixtures/two-pages.pdf",
     "/tests/fixtures/square.png",
     "/tests/fixtures/silence.wav",

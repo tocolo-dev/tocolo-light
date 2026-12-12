@@ -757,7 +757,8 @@
     "limits": {
       "context_window": 262144,
       "max_input_tokens": 262143
-    }
+    },
+    "vision": "open_embed"
   },
   {
     "id": "UCSC-VLAA/OpenEmbed-2B",
@@ -768,7 +769,8 @@
     "limits": {
       "context_window": 262144,
       "max_input_tokens": 262143
-    }
+    },
+    "vision": "open_embed"
   },
   {
     "id": "UCSC-VLAA/OpenEmbed-4B",
@@ -779,7 +781,8 @@
     "limits": {
       "context_window": 262144,
       "max_input_tokens": 262143
-    }
+    },
+    "vision": "open_embed"
   },
   {
     "id": "UCSC-VLAA/OpenEmbed-9B",
@@ -790,7 +793,8 @@
     "limits": {
       "context_window": 262144,
       "max_input_tokens": 262143
-    }
+    },
+    "vision": "open_embed"
   },
   {
     "id": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
@@ -5381,7 +5385,8 @@
     "artifact": "skt/A.X-4.0",
     "limits": {
       "context_window": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "skt/A.X-K1",
@@ -5391,7 +5396,8 @@
     "artifact": "skt/A.X-K1",
     "limits": {
       "context_window": 131072
-    }
+    },
+    "single_user": true
   },
   {
     "id": "skt/A.X-K2",
@@ -5401,7 +5407,8 @@
     "artifact": "skt/A.X-K2",
     "limits": {
       "context_window": 262144
-    }
+    },
+    "single_user": true
   },
   {
     "id": "solar-mini-4-5",

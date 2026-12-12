@@ -2,6 +2,14 @@
 
 The original December 11 run identified a missing Ruby dependency. The gem now declares Fiddle, and the package suite tests dependency resolution in a clean installation. Each run records its source revision, coverage and consumer results. [Original results](../verification/RESULTS.md) · [Running the suite](../verification/README.md) · [Open issues and improvements](../verification/ISSUES.md)
 
+## Release archive identity
+
+Run [Release Artifacts](../.github/workflows/release.yml) manually with `publish` off for a dry run. This checks the packages without creating a draft or uploading to a registry. Pushing a matching version tag still creates a draft. Registry uploads require both the dispatch input and the repository setting.
+
+The builder records the source revision, version and SHA-256 of the crate and both WebAssembly packages in a job output. It checks the embedded manifests, verifies the packaged crate and runs Node probes against both staged bundles. The publisher checks the downloaded bytes against that output, verifies six native installation receipts and regenerates the crate with the same Cargo version. The draft includes `portable.json` and `SHA256SUMS`. These checks detect changes between jobs. They depend on a trusted build and do not independently sign its output.
+
+Cargo packages the source again at publication. The [credential provider](../scripts/verification/release_archives.py) checks the [publish request checksum](https://doc.rust-lang.org/cargo/reference/credential-provider-protocol.html) before releasing a token. The earlier verification runs without registry secrets. The upload skips a second build to keep secret-bearing steps separate from dependency build scripts. Refresh action commit pins, the manylinux image digest and Rust and Twine versions together with a dry run. Test archive replacement and the provider protocol offline with `python3 -m unittest discover -s scripts/verification -p test_release_archives.py`.
+
 ## Historical 2.0.0 development snapshot
 
 The figures in this section describe an earlier test run. For current coverage see the [live catalog summary](coverage.md) and use the [release workflow](../verification/README.md) to generate evidence for a specific commit.

@@ -1,11 +1,11 @@
-//! A canonical user message represents one embedding input, without chat framing.
+//! A canonical user message represents one embedding input, including checkpoint-specific formatting.
 //! Gemini Embedding 2 uses Google Cloud defaults (no PDF OCR or video soundtrack).
 //! <https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings>
 use super::{
     ContentPart, CountBreakdown, Request, RequestCount, Role, SectionCapture, add_tokens,
     count_part,
 };
-use crate::{AudioDirection, Counter, Error, Quality, Vision};
+use crate::{AudioDirection, Counter, Engine, Error, Quality, Vision};
 
 /// Track remaining seconds as a fraction to handle different PCM rates exactly.
 /// Adding per-clip tokens would round every partial second independently.
@@ -42,6 +42,49 @@ impl AudioBudget {
             .ok_or_else(too_many_rates)?;
         Ok(())
     }
+}
+
+/// Transformers 5.23 model-card flow. Count the body with the processor's
+/// normalizer. A leading image moves the text directly after its closing marker.
+/// Return the image, if any, for the usual bytes/dimensions validation below.
+fn open_embed<'a>(
+    counter: &Counter,
+    parts: &'a [ContentPart],
+    breakdown: &mut CountBreakdown,
+) -> Result<&'a [ContentPart], Error> {
+    let (text, images) = match parts.split_last() {
+        Some((ContentPart::Text { text }, images)) => (text.as_str(), images),
+        _ => ("", parts),
+    };
+    if !matches!(
+        images,
+        [] | [ContentPart::ImageBytes { .. } | ContentPart::ImageDimensions { .. }]
+    ) {
+        return Err(Error::Invalid(
+            "OpenEmbed accepts one optional image followed by one optional text part".into(),
+        ));
+    }
+    if text.contains("<|image_pad|>") || text.contains("<|video_pad|>") {
+        return Err(Error::Invalid(
+            "OpenEmbed reserves media placeholders for the processor".into(),
+        ));
+    }
+    let count = |s: &str| match counter.engine.as_ref() {
+        Engine::HfBpe(bpe) => Ok(bpe.count_open_embed_input(s)),
+        _ => counter.text_tokens(s), // Unprovisioned text estimate.
+    };
+    breakdown.text = count(text)?;
+    // im_start, im_end and the pooling marker each occupy one position.
+    // The role and newline may merge with text, so tokenize them together.
+    if images.is_empty() {
+        let body = count(&format!("user\n{text}"))?;
+        breakdown.text = breakdown.text.min(body);
+        breakdown.framing = body - breakdown.text;
+        add_tokens(&mut breakdown.framing, 3)?;
+    } else {
+        breakdown.framing = 4; // The isolated "user" role is one token.
+    }
+    Ok(images)
 }
 
 pub(super) fn count(
@@ -101,7 +144,12 @@ pub(super) fn count(
         remaining: 180,
         denominator: 1,
     };
-    for part in &input.content {
+    let parts = if model.vision == Some(Vision::OpenEmbed) {
+        open_embed(counter, &input.content, &mut breakdown)?
+    } else {
+        input.content.as_slice()
+    };
+    for part in parts {
         if let Some(joined) = &mut voyage_text
             && let ContentPart::Text { text } = part
         {
@@ -158,7 +206,9 @@ pub(super) fn count(
     } else {
         Quality::Estimate
     };
-    let method = if gemini {
+    let method = if model.vision == Some(Vision::OpenEmbed) {
+        "embedding:open_embed_transformers_5_23"
+    } else if gemini {
         "embedding:google_cloud"
     } else {
         "embedding"

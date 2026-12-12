@@ -17,6 +17,45 @@ pub(crate) mod spm;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
 
+/// Check sparse Unicode in source files without decoding entire ASCII runs.
+/// An ASCII scalar is always NFC and resets the canonical combining class.
+/// A complete ASCII block starts and ends at UTF-8 boundaries even when
+/// adjacent non-ASCII blocks split a character.
+fn quick_nfc(text: &str) -> unicode_normalization::IsNormalized {
+    use unicode_normalization::{IsNormalized, is_nfc_quick};
+
+    const BLOCK: usize = 256;
+    let mut start = 0;
+    for (index, block) in text.as_bytes().as_chunks::<BLOCK>().0.iter().enumerate() {
+        let offset = index * BLOCK;
+        if block.is_ascii() {
+            if offset != start && is_nfc_quick(text[start..offset].chars()) != IsNormalized::Yes {
+                // A later scalar could turn Maybe into No. Check the whole suffix.
+                break;
+            }
+            start = offset + BLOCK;
+        } else if offset != start {
+            // Two adjacent blocks with non-ASCII text. Prefer the normal scalar loop.
+            break;
+        }
+    }
+    is_nfc_quick(text[start..].chars())
+}
+
+#[test]
+fn sparse_nfc_matches_whole_text_with_utf8_and_combining_boundaries() {
+    use unicode_normalization::is_nfc_quick;
+    for n in 0..=520 {
+        for mark in ["🤝", "é", "é\u{301}", "가", "\u{301}\u{327}", "\u{0340}"] {
+            let input = format!("{}{mark}{}{mark}", "a".repeat(n), "z".repeat(512));
+            assert_eq!(quick_nfc(&input), is_nfc_quick(input.chars()));
+        }
+    }
+    // A Maybe block cannot hide a later No block.
+    let mixed = format!("a\u{301}{}\u{340}", "x".repeat(800));
+    assert_eq!(quick_nfc(&mixed), is_nfc_quick(mixed.chars()));
+}
+
 // Select differential fixtures by the file's declaration, independently of
 // native loader acceptance. A missing pin or a newly rejected model must fail.
 #[cfg(all(test, feature = "hf-tokenizers"))]

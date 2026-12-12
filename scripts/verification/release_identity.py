@@ -8,6 +8,19 @@ import xml.etree.ElementTree as ET
 from common import ROOT, read, require
 
 
+def check_shared_dependencies(root, extension):
+    """Keep the same locked implementations of shared crates across both wheels."""
+
+    def key(p):
+        return p["name"], p["version"], p.get("source"), p.get("checksum")
+
+    names = {p["name"] for p in root}
+    pinned = {key(p) for p in root}
+    for p in extension:
+        if p["name"] in names:
+            require(key(p) in pinned, f"accelerator dependency drift: {p['name']}")
+
+
 def version():
     def manifest(path):
         return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
@@ -24,7 +37,11 @@ def version():
         "ruby": re.search(r'spec\.version\s*=\s*"([^"]+)"', gem)[1],
         "nuget": nuget.findtext("PropertyGroup/Version"),
     }
-    for path in ("Cargo.lock", "verification/kani/Cargo.lock"):
+    accelerator = "bindings/python/accelerator/Cargo.lock"
+    check_shared_dependencies(
+        manifest("Cargo.lock")["package"], manifest(accelerator)["package"]
+    )
+    for path in ("Cargo.lock", "verification/kani/Cargo.lock", accelerator):
         (versions[path],) = [
             p["version"] for p in manifest(path)["package"] if p["name"] == "lexcount"
         ]

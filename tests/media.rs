@@ -328,8 +328,8 @@ fn vision_processors_manifest_covers_all_rules_and_golden_cases() {
     let specs = lexcount::vision_specs();
     assert_eq!(
         specs.len(),
-        33,
-        "expected all 33 Vision variants in data/vision_processors.json"
+        34,
+        "expected all 34 Vision variants in data/vision_processors.json"
     );
     // Every model declaring a vision rule in data/models.json must resolve to a pinned VisionSpec.
     for m in lexcount::models() {

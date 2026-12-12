@@ -284,6 +284,20 @@
       { "model": "qwen4-max", "width": 4096, "height": 4096, "detail": "low", "tokens": 2502 }
     ]
   },
+  "open_embed": {
+    "reference_source": "https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/blob/e55035dd7ef8364386ed7a1a256cd1db06e720ed/processor_config.json",
+    "processor_revision": "e55035dd7ef8364386ed7a1a256cd1db06e720ed",
+    "grid_px": 32,
+    "rounding": "ties_to_even",
+    "max_aspect_ratio": 200,
+    "marker_tokens": 2,
+    "golden_cases": [
+      { "model": "UCSC-VLAA/OpenEmbed-0.8B", "width": 224, "height": 224, "detail": "auto", "tokens": 66 },
+      { "model": "UCSC-VLAA/OpenEmbed-2B", "width": 1024, "height": 1024, "detail": "auto", "tokens": 1026 },
+      { "model": "UCSC-VLAA/OpenEmbed-4B", "width": 4096, "height": 4096, "detail": "auto", "tokens": 8102 },
+      { "model": "UCSC-VLAA/OpenEmbed-9B", "width": 10, "height": 2000, "detail": "auto", "tokens": 116 }
+    ]
+  },
   "qwen_vl_embedding": {
     "reference_source": "https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B/tree/9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",
     "processor_revision": "9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda",

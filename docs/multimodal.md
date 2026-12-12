@@ -4,7 +4,7 @@ Use the [embedding inventory](models.md#embeddings) to choose a model. It lists 
 
 ## Count one embedding item
 
-Use one user message for one embedding. Run a batch as separate items. Lexcount skips chat framing, rejects tools and conversation history, and reports the full count even when it exceeds a known context window. For text-only embeddings use a single text part. Use `text` to count raw strings without request semantics.
+Use one user message for one embedding. Run a batch as separate items. Lexcount applies only the checkpoint framing described below, rejects tools and conversation history, and reports the full count even when it exceeds a known context window. For text-only embeddings use a single text part. Use `text` to count raw strings without request semantics.
 
 ```python
 from lexcount import Counter
@@ -22,12 +22,13 @@ with Counter("voyage-multimodal-3.5") as model:
 
 Install the [pinned tokenizer](../data/artifacts.json) separately for reproducible raw text counts. With `exact_text` enabled, missing or inferred tokenizers fail. An exact raw tokenizer does not establish how a hosted endpoint wraps a query, formats instructions or resizes media. Include any application-specific prefixes, and leave room for those decisions near a boundary. Check both `fits` and `input_overflow`. A positive `remaining_context` can coexist with a smaller input cap. An unknown window returns a null fit decision unless a known individual limit already fails.
 
-The [catalog](models.md) includes 44 embedding identifiers. Check each route before counting an image or a video. For example, the four OpenEmbed entries count raw text with the pinned tokenizer. Add the checkpoint's prompt and pooling marker yourself when those are part of the input. Image markers in a tokenizer are insufficient to infer the visual token budget.
+The [catalog](models.md) includes 44 embedding identifiers. Check each route before counting an image or a video. For the four OpenEmbed checkpoints, pass plain text, one image, or one image followed by one text part. `count_request` estimates the [default prompt](https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/blob/e55035dd7ef8364386ed7a1a256cd1db06e720ed/chat_template.jinja), including the pooling marker. Leave out reserved media placeholders. Use `profile_request` to check the processed total against the 262,144-position window. Raw `check_context` already reserves the pooling position. The [processor study](studies/model-gaps.md#openembed-processor) explains why even text-only counts can differ.
 
 ## Embedding processors
 
 | Model | Local convention | Important limit |
 | --- | --- | --- |
+| [OpenEmbed 0.8B, 2B, 4B and 9B](https://huggingface.co/UCSC-VLAA/OpenEmbed-0.8B/blob/e55035dd7ef8364386ed7a1a256cd1db06e720ed/processor_config.json) | One position per 32px merged cell after resizing, plus two vision markers. A 224 × 224 image uses 66 positions alone or 70 in the default request. | Resize targets 65,536 to 8,388,608 pixels. Maximum aspect ratio 200∶1. |
 | [Gemini Embedding 2 on Google Cloud](https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings) | 258 per image or PDF page with OCR off, 25 per second of audio, 66 per sampled video frame with soundtrack extraction off | 8,192 shared tokens, six images, one PDF up to six pages, 180 seconds combined audio, one video up to 120 frames |
 | [Voyage Multimodal 3 and 3.5](https://docs.voyageai.com/reference/multimodal-embeddings-api) | [SDK image counting](https://github.com/voyage-ai/voyageai-python/blob/main/voyageai/_base.py) clamps each image to 50,000–2,000,000 pixels and divides by 560, rounding down. Text segments are joined in order. | 32,000 per item, up to 16 million source pixels per image |
 | [Cohere Embed 4](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-embed-v4.html) and [Embed 5 Pro and Fast](https://docs.cohere.com/docs/cohere-embed) | Estimate four tokens per 784 pixels, rounding the final count up. Clamp to 3,136–2,458,624 pixels. The [Embed 5 image guide](https://docs.cohere.com/docs/embeddings) gives these bounds for Pro. Both 5 variants use the Embed 4 conversion as an estimate. | Budget 128,000 tokens conservatively. For document images, count rendered pages and any accompanying text. Native PDF parsing is unavailable on these routes. |

@@ -68,6 +68,8 @@ pub enum Vision {
     MistralEmbedding,
     /// MiMo V2.6 32px image grid.
     MimoV26,
+    /// OpenEmbed still images using a 32px merged grid and two vision markers.
+    OpenEmbed,
     /// Default processor config for Qwen3-VL embedding checkpoints.
     QwenVlEmbedding,
     /// DashScope 32px grid with optional high resolution.

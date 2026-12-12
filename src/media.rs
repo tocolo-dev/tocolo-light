@@ -405,8 +405,8 @@ impl Counter {
                 let minimum = if rule == Qwen4Max { 65_536 } else { 4096 };
                 qwen_smart_resize(w, h, 32, minimum, if high { 16_777_216 } else { 2_621_440 })?
             }
-            QwenVlEmbedding | MiniMaxM3 | VoyageMultimodal | MistralEmbedding | MimoV26
-            | CohereEmbed => {
+            OpenEmbed | QwenVlEmbedding | MiniMaxM3 | VoyageMultimodal | MistralEmbedding
+            | MimoV26 | CohereEmbed => {
                 if detail != Detail::Auto {
                     return Err(Error::Unsupported(
                         "image processor requires automatic resolution".into(),
@@ -425,6 +425,7 @@ impl Counter {
                         grid(w) * grid(h)
                     }
                     MimoV26 => qwen_smart_resize(w, h, 32, 8192, 8_388_608)?,
+                    OpenEmbed => qwen_smart_resize(w, h, 32, 65_536, 8_388_608)?,
                     QwenVlEmbedding => qwen_smart_resize(w, h, 32, 4096, 1_310_720)?,
                     MiniMaxM3 => qwen_smart_resize(w, h, 28, 3136, 451_584)?,
                     _ => {
