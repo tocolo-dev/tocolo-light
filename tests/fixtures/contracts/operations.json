@@ -359,7 +359,7 @@
   {
     "id": "voyage.whole-frames",
     "model": "voyage-multimodal-3.5",
-    "source": "https://github.com/voyage-ai/voyageai-python/blob/main/voyageai/video_utils.py",
+    "source": "https://github.com/voyage-ai/voyageai-python/blob/460b08164694d4131eac7044c1f4758a8a54472b/voyageai/video_utils.py#L262-L290",
     "payload": {
       "op": "video",
       "duration_ms": 1999,
@@ -368,7 +368,7 @@
       "fps": 2
     },
     "expected": {
-      "tokens": 1341,
+      "tokens": 894,
       "quality": "estimate",
       "unit": "tokens"
     }
@@ -418,6 +418,122 @@
       "tokens": 2,
       "quality": "estimate",
       "unit": "placeholders"
+    }
+  },
+  {
+    "id": "gpt.marker.allowed",
+    "model": "gpt-4o",
+    "source": "openai/tiktoken o200k_base registered special token",
+    "payload": {
+      "op": "text_with_special",
+      "text": "<|endoftext|>",
+      "special": "allow_all"
+    },
+    "expected": {
+      "tokens": 1,
+      "quality": "exact",
+      "unit": "tokens",
+      "method": "allow_special:o200k_base"
+    }
+  },
+  {
+    "id": "gpt.chunks.zero-budget",
+    "model": "gpt-4o",
+    "source": "Nonempty text cannot form a chunk in zero tokens",
+    "payload": {
+      "op": "chunks",
+      "text": "hello",
+      "budget": 0
+    },
+    "error": "chunk budget"
+  },
+  {
+    "id": "history.openai.explicit",
+    "model": "gpt-4o",
+    "source": "37 supplied tokens, one visible token and seven framing tokens",
+    "payload": {
+      "op": "openai_responses",
+      "request": {
+        "input": "hello",
+        "previous_response_id": "resp_123"
+      },
+      "prior_tokens": 37
+    },
+    "expected": {
+      "total": 45,
+      "breakdown": {
+        "text": 38,
+        "framing": 7
+      }
+    }
+  },
+  {
+    "id": "price.wide-batch",
+    "model": "gpt-4o",
+    "source": "Exact integer comparison at 2^64+1. One more trillionth requires a second batch.",
+    "payload": {
+      "op": "plan_batch_with_costs",
+      "tokens": [
+        1,
+        1
+      ],
+      "costs_trillionths": [
+        "18446744073709551617",
+        "1"
+      ],
+      "max_cost_trillionths": "18446744073709551617",
+      "planner": {
+        "max_tokens": 8,
+        "max_items": 2,
+        "overhead_tokens": 0
+      }
+    },
+    "expected": [
+      {
+        "items": [
+          0
+        ],
+        "tokens": 1,
+        "cost_trillionths_usd": "18446744073709551617"
+      },
+      {
+        "items": [
+          1
+        ],
+        "tokens": 1,
+        "cost_trillionths_usd": "1"
+      }
+    ]
+  },
+  {
+    "id": "audio.breeze.strict",
+    "model": "BreezeBlue/Breeze-TTS-2",
+    "source": "Same one-second clip as audio.breeze at half the required PCM rate",
+    "payload": {
+      "op": "audio",
+      "frames": 12000,
+      "sample_rate": 12000,
+      "direction": "input",
+      "allow_resample": false
+    },
+    "error": "24000 Hz"
+  },
+  {
+    "id": "audio.breeze.resample",
+    "model": "BreezeBlue/Breeze-TTS-2",
+    "source": "Same one-second clip as audio.breeze at half the required PCM rate",
+    "payload": {
+      "op": "audio",
+      "frames": 12000,
+      "sample_rate": 12000,
+      "direction": "input",
+      "allow_resample": true
+    },
+    "expected": {
+      "tokens": 13,
+      "unit": "codec_frames",
+      "quality": "estimate",
+      "method": "breeze_tts_2_codec_frames+resampled"
     }
   }
 ]

@@ -668,8 +668,14 @@ fn embedding_processors_keep_vision_and_text_budgets_distinct() {
         assert!(c.image(4001, 4000, Detail::Auto).is_err());
         let video = c.video(1999, Some(2.), Some(1000), Some(501), Detail::Auto);
         if id.ends_with(".5") {
-            // Three whole frames, then divide once across the clip.
-            assert_eq!(video.unwrap().tokens, 1341);
+            // At 2 fps, 1999 ms has three whole frames but only one pair.
+            assert_eq!(video.unwrap().tokens, 894);
+            let count = |ms| c.video(ms, Some(2.), Some(1000), Some(501), Detail::Auto);
+            for ms in [0, 499, 500, 999] {
+                assert!(count(ms).is_err());
+            }
+            assert_eq!(count(1000).unwrap().tokens, 894);
+            assert_eq!(count(2000).unwrap().tokens, 1789);
             assert!(
                 c.video(u64::MAX, Some(1000.), Some(4000), Some(4000), Detail::Auto)
                     .is_err()
@@ -781,4 +787,21 @@ fn nano_omni_centers_audio_and_uses_a_separate_temporal_grid() {
         c.video(u64::MAX, Some(1000.), Some(512), Some(512), Detail::Auto)
             .is_err()
     );
+}
+
+#[test]
+fn glm_stills_enlarge_the_short_side_before_grid_rounding() {
+    use lexcount::Detail;
+    for id in ["glm-4.5v", "glm-4.6v", "glm-4.6v-flash"] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        for (w, h, n) in [(1, 1, 11), (27, 270, 12), (270, 27, 12), (28, 280, 12)] {
+            assert_eq!(
+                c.image(w, h, Detail::Auto).unwrap().tokens,
+                n,
+                "{id} {w}x{h}"
+            );
+        }
+        assert!(c.image(0, 1, Detail::Auto).is_err());
+        assert!(c.image(1, u32::MAX, Detail::Auto).is_err());
+    }
 }

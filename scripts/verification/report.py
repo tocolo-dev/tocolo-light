@@ -12,6 +12,15 @@ from mutations import MUTATIONS
 from run import LANES, PROOF, findings, source_identity
 
 
+PROCESSOR_CHECKS = {
+    "qwen.processor": ("images", "rejections"),
+    "voyage.processor": ("images", "videos", "rejections"),
+    "mistral.processor": ("images",),
+    "glm.processor": ("images", "rejections"),
+    "nano-omni.processor": ("images", "videos", "audio"),
+}
+
+
 def read_run(path):
     with gzip.open(path, "rt") as f:
         report = json.load(f)
@@ -128,7 +137,7 @@ def check_release(run, evidence):
         "wordpiece.whole-words",
         "sampling.hard-admission",
         "gemini.sdk",
-        "qwen.processor",
+        *PROCESSOR_CHECKS,
         "relations.qwen-max",
     }
     require(
@@ -137,6 +146,12 @@ def check_release(run, evidence):
         and contracts["catalog.routes"]["identifiers"] == len(models),
         "missing or incomplete operation contracts",
     )
+    for name, metrics in PROCESSOR_CHECKS.items():
+        for metric in metrics:
+            count = contracts[name].get(metric)
+            require(
+                type(count) is int and count > 0, f"{name} missing {metric} evidence"
+            )
     consumers = {
         "wheel",
         "lexcount-native",
@@ -245,6 +260,22 @@ def release(path):
                 f"Budget consistency passed on {len(passed)}/{len(budgets)} representative "
                 f"routes ({checks:,} comparisons against the local full count)."
             )
+    contracts = evidence.get("contracts", {}).get("results", {})
+    if any(name in contracts for name in PROCESSOR_CHECKS):
+        lines += [
+            "",
+            "## Processor comparisons",
+            "",
+            "| Processor | Result | Images | Videos | Audio | Expected errors |",
+            "| --- | --- | ---: | ---: | ---: | ---: |",
+        ]
+        for name in PROCESSOR_CHECKS:
+            row = contracts.get(name, {})
+            counts = " | ".join(
+                str(row.get(k, "–"))
+                for k in ("images", "videos", "audio", "rejections")
+            )
+            lines.append(f"| {name} | {row.get('status', 'unrecorded')} | {counts} |")
     if "packages" in evidence:
         lines += [
             "",

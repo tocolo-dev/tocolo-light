@@ -25,6 +25,46 @@
     "sha256": "d6ccdc0fe0f6b49aaeb3c10d2687289a057233ed685b30155202898a0e5e470f"
   },
   {
+    "file": "processor_voyage3.json",
+    "url": "https://huggingface.co/voyageai/voyage-multimodal-3/raw/1dea4a36f6c0b857c25147725895846e19cde93b/client_config.json",
+    "sha256": "95ef42ddb8ba11aeb30ced74a2f71d9c0fa00886fa8ba2036e608b98b9e68117"
+  },
+  {
+    "file": "processor_voyage35.json",
+    "url": "https://huggingface.co/voyageai/voyage-multimodal-3.5/raw/e33df0507cb152ea6fc576e5d96d9c51443e4191/client_config.json",
+    "sha256": "26f27fcc6ca6eada8b9330f2a3998d62bdaeb564dd3a252009b468c4a0db9c0e"
+  },
+  {
+    "file": "processor_mistral.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/raw/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff/config.json",
+    "sha256": "f8306d1cbdb96398bb60968cc9077f50b6b398c1a3d8c4812493248249b6fe65"
+  },
+  {
+    "file": "processor_mistral_image.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B/raw/bfdaf7bd6fd65a1c3c5cbb3cecf884ce153751ff/preprocessor_config.json",
+    "sha256": "045023a7b8ed56ffe6d284223e0fcaf8920076e4d4157f588fb154d8d6c24ab4"
+  },
+  {
+    "file": "processor_nano_omni.json",
+    "url": "https://huggingface.co/nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16/raw/e5e9932441de940c9a62185c870ea5bcd4cd24e2/config.json",
+    "sha256": "bf8859c106ef73d65fd194cbd336584d24dceaf724a408c762db7945e3925957"
+  },
+  {
+    "file": "processor_glm45v.json",
+    "url": "https://huggingface.co/zai-org/GLM-4.5V/raw/ed47433b37111465ec527affaaddceff371bca04/preprocessor_config.json",
+    "sha256": "d71bebc1307f2d1e38e87563b50faa78c72fd2e4093b5c69c756f12c444fec6a"
+  },
+  {
+    "file": "processor_glm46v.json",
+    "url": "https://huggingface.co/zai-org/GLM-4.6V/raw/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46/preprocessor_config.json",
+    "sha256": "02cc50c36240882ae35e8cd4077a25a379664108185d728d261cb785aefeccff"
+  },
+  {
+    "file": "processor_glm46v_flash.json",
+    "url": "https://huggingface.co/zai-org/GLM-4.6V-Flash/raw/411bb4d77144a3f03accbf4b780f5acb8b7cde4e/preprocessor_config.json",
+    "sha256": "02cc50c36240882ae35e8cd4077a25a379664108185d728d261cb785aefeccff"
+  },
+  {
     "file": "fiddle-1.1.8.gem",
     "url": "https://rubygems.org/downloads/fiddle-1.1.8.gem",
     "sha256": "7fa8ee3627271497f3add5503acdbc3f40b32f610fc1cf49634f083ef3f32eee"
@@ -98,5 +138,10 @@
     "file": "usage-grok-43-zenmux.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/zenmux/x_ai_grok_4_3/basic.json",
     "sha256": "efa66d698bb95ec2fccfbb3887bb716d54d37d7f7ea977de29a26d56dffcbc32"
+  },
+  {
+    "file": "typescript-5.9.3.tgz",
+    "url": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+    "sha256": "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"
   }
 ]

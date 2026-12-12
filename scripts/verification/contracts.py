@@ -201,6 +201,15 @@ def load_resize(path, digest):
     return namespace["smart_resize"]
 
 
+def processor_config(refs, name):
+    (digest,) = (
+        ref["sha256"]
+        for ref in read(ROOT / "verification/references.json")
+        if ref["file"] == name
+    )
+    return json.loads(verified_bytes(refs / name, digest))
+
+
 def qwen(refs):
     resize = load_resize(
         refs / "qwen_resize.py",
@@ -238,12 +247,9 @@ def qwen(refs):
         "Qwen/Qwen3-VL-Embedding-2B": "qwen_embed_2B.json",
         "Qwen/Qwen3-VL-Embedding-8B": "qwen_embed_8B.json",
     }
-    digests = {
-        ref["file"]: ref["sha256"]
-        for ref in read(ROOT / "verification/references.json")
-    }
+    images = rejections = 0
     for model, name in configs.items():
-        cfg = json.loads(verified_bytes(refs / name, digests[name]))
+        cfg = processor_config(refs, name)
         factor = cfg["patch_size"] * cfg["merge_size"]
         with Counter(model) as c:
             for width, height in sizes:
@@ -257,15 +263,187 @@ def qwen(refs):
                     )
                 except ValueError:
                     rejects(lambda: c.image(width, height), "aspect")
+                    rejections += 1
                     continue
-                expect(
-                    c.image(width, height),
-                    {"tokens": h * w // (factor * factor) + 2, "quality": "formula"},
+                media_count(
+                    c.image(width, height), h * w // (factor * factor) + 2, "formula"
                 )
+                images += 1
     return {
+        "images": images,
+        "rejections": rejections,
         "dimension_pairs": len(sizes),
         "routes": len(configs),
         "reference": "Transformers v4.57.1 + checkpoint config",
+    }
+
+
+def media_count(actual, tokens, quality="estimate", unit="tokens"):
+    expect(actual, {"tokens": tokens, "quality": quality, "unit": unit})
+
+
+def voyage(refs):
+    # voyageai 0.6.1 count_usage and _compute_basic_usage_for_path. Dimensions
+    # and rates describe submitted media, after any SDK optimization.
+    sizes = [
+        (1, 1),
+        (500, 100),
+        (503, 100),
+        (504, 100),
+        (1000, 501),
+        (2000, 1000),
+        (4000, 4000),
+    ]
+    clips = [(1000, 2), (1999, 2), (2000, 2), (5000, 1), (3500, 2.5), (10000, 29.97)]
+    short = [0, 1, 999, 1000, 1999]
+
+    def pixels(config, kind, width, height):
+        prefix = "multimodal_" + kind + "_pixels_"
+        return max(config[prefix + "min"], min(config[prefix + "max"], width * height))
+
+    images = videos = rejections = 0
+    for model, name in [
+        ("voyage-multimodal-3", "processor_voyage3.json"),
+        ("voyage-multimodal-3.5", "processor_voyage35.json"),
+    ]:
+        cfg = processor_config(refs, name)
+        with Counter(model) as c:
+            for w, h in sizes:
+                tokens = (
+                    pixels(cfg, "image", w, h)
+                    // cfg["multimodal_image_to_tokens_ratio"]
+                )
+                media_count(c.image(w, h), tokens, "formula")
+                images += 1
+            rejects(lambda: c.image(4001, 4000), "16 million")
+            rejections += 1
+            if model == "voyage-multimodal-3":
+                rejects(lambda: c.video(2000, width=500, height=100), "video embedding")
+                rejections += 1
+                continue
+            for ms in short:
+                rejects(
+                    lambda ms=ms: c.video(ms, fps=1, width=500, height=100),
+                    "two whole frames",
+                )
+                rejections += 1
+            for ms, fps in clips:
+                frames = 2 * int((ms / 1000) * fps / 2)
+                for w, h in sizes:
+                    total = pixels(cfg, "video", w, h) * frames
+                    tokens = total // cfg["multimodal_video_to_tokens_ratio"]
+                    media_count(c.video(ms, fps=fps, width=w, height=h), tokens)
+                    videos += 1
+    return {
+        "reference": "Voyage SDK 0.6.1 rules + client configs",
+        "images": images,
+        "videos": videos,
+        "rejections": rejections,
+    }
+
+
+def mistral(refs):
+    cfg = processor_config(refs, "processor_mistral.json")
+    transform = processor_config(refs, "processor_mistral_image.json")
+    expect(transform["transform"], "keep_ratio")
+    unit = cfg["patch_size"] * cfg["spatial_merge_size"]
+    size = transform["size"]
+    # _KeepRatioResize rounds to whole pixels before padding. Half-pixel
+    # ties immediately above a grid boundary distinguish the order.
+    sizes = [(200, 900), (1, 1), (4000, 1), (1920, 1080)]
+    sizes += [(2 * size, 2 * n * unit + i) for n in (1, 4, 15) for i in range(3)]
+    with Counter("mistralai/Mistral-Multimodal-Embed-1B") as c:
+        for w, h in sizes:
+            scale = size / max(w, h)
+            positions = math.prod(
+                math.ceil(max(1, round(n * scale)) / unit) for n in (w, h)
+            )
+            media_count(c.image(w, h), positions, "formula", "encoder_positions")
+    return {"reference": "Mistral contrastive keep_ratio", "images": len(sizes)}
+
+
+def glm(refs):
+    # Transformers 5.9.0 Glm4v / Glm46V smart_resize. Stills are repeated
+    # over one temporal patch. The pixel budget covers all repeated frames.
+    configs = {
+        "glm-4.5v": "processor_glm45v.json",
+        "glm-4.6v": "processor_glm46v.json",
+        "glm-4.6v-flash": "processor_glm46v_flash.json",
+    }
+    # Captured with both published smart_resize implementations. Null
+    # dimensions represent ValueError. No processor imports during replay.
+    fixture = read(FIXTURES / "contracts/glm-resize.json")
+    images = rejections = 0
+    for model, name in configs.items():
+        cfg = processor_config(refs, name)
+        stride = cfg["patch_size"] * cfg["merge_size"]
+        expect([stride, cfg["temporal_patch_size"]], [28, 2])
+        expect(cfg["size"], {"shortest_edge": 12544, "longest_edge": 9633792})
+        with Counter(model) as c:
+            for w, h, rw, rh in fixture["rows"]:
+                if rw is None and rh is None:
+                    rejects(lambda w=w, h=h: c.image(w, h), "aspect")
+                    rejections += 1
+                else:
+                    # A repeated still occupies one temporal patch, plus delimiters.
+                    media_count(c.image(w, h), (rw // stride) * (rh // stride) + 2)
+                    images += 1
+    return {
+        "reference": f"Transformers {fixture['transformers']} GLM grids + checkpoint configs",
+        "images": images,
+        "rejections": rejections,
+    }
+
+
+def nano_omni(refs):
+    cfg = processor_config(refs, "processor_nano_omni.json")
+    vision, audio = cfg["vision_config"], cfg["sound_config"]
+    # image_processing.py, grids before pixel shuffle. At 2048 square
+    # the initial 115x115 patches snap to 114x116 under the patch cap.
+    grids = [
+        (1, 1, vision["min_num_patches"]),
+        (333, 477, 40 * 28),
+        (1280, 720, 80 * 46),
+        (2048, 2048, 114 * 116),
+        (3840, 2160, 154 * 86),
+        (4000, 3000, 132 * 100),
+    ]
+    # Video uses its own target area and wraps each temporal group once.
+    frame_grids = [
+        (512, 512, vision["video_target_num_patches"]),
+        (1920, 1080, 42 * 24),
+        (480, 640, 28 * 36),
+    ]
+    frames = [1, 2, 3, 4, 5]
+    lengths = [1, 159, 160, 1279, 1280, 1281, 16000, 32000]
+    shuffle = round(1 / cfg["downsample_ratio"]) ** 2
+    with Counter("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") as c:
+        for w, h, patches in grids:
+            media_count(c.image(w, h), patches // shuffle + 2)
+        for w, h, patches in frame_grids:
+            for n in frames:
+                groups = math.ceil(n / vision["video_temporal_patch_size"])
+                media_count(
+                    c.video(n * 1000, fps=1, width=w, height=h),
+                    groups * (patches // shuffle + 2),
+                )
+        # processing.py: centered 160-sample hops, then padded convolutions.
+        kernel = audio["subsampling_conv_kernel_size"]
+        stride = audio["subsampling_conv_stride"]
+        for samples in lengths:
+            length = 1 + samples // 160
+            for _ in range(int(math.log2(audio["subsampling_factor"]))):
+                length = (length + 2 * (kernel // 2) - kernel) // stride + 1
+            media_count(
+                c.audio(samples, audio["sampling_rate"], "input"),
+                length,
+                unit="placeholders",
+            )
+    return {
+        "reference": "Nano Omni patch grids and Parakeet subsampling",
+        "images": len(grids),
+        "videos": len(frames) * len(frame_grids),
+        "audio": len(lengths),
     }
 
 
@@ -294,6 +472,10 @@ def run(cache, refs):
         ("sampling.hard-admission", admission),
         ("gemini.sdk", lambda: gemini(cache)),
         ("qwen.processor", lambda: qwen(refs)),
+        ("voyage.processor", lambda: voyage(refs)),
+        ("mistral.processor", lambda: mistral(refs)),
+        ("glm.processor", lambda: glm(refs)),
+        ("nano-omni.processor", lambda: nano_omni(refs)),
     ]:
         results[name] = outcome(fn)
     for model in [BGE, "gpt-4o", "gemini-2.5-pro", "Qwen/Qwen3-8B", "claude-opus-5-5"]:

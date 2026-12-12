@@ -96,7 +96,9 @@ def main():
 
         refs.mkdir(exist_ok=True)
         for pin in read(ROOT / "verification/references.json"):
-            if args.lane == "fetch-pr" and not pin["file"].startswith("qwen"):
+            if args.lane == "fetch-pr" and not pin["file"].startswith(
+                ("qwen", "processor_")
+            ):
                 continue
             fetch_reference(refs, pin)
         for name in ("cl100k_base", "o200k_base"):

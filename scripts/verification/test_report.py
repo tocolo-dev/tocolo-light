@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from common import BUDGET_MODELS, BUNDLED_MODELS
-from report import LANES, MUTATIONS, PROOF, check_release, release
+from report import LANES, MUTATIONS, PROCESSOR_CHECKS, PROOF, check_release, release
 
 
 class ReleaseCheck(unittest.TestCase):
@@ -89,10 +89,11 @@ class ReleaseCheck(unittest.TestCase):
                 "wordpiece.whole-words",
                 "sampling.hard-admission",
                 "gemini.sdk",
-                "qwen.processor",
                 "relations.qwen-max",
             )
         }
+        for name, metrics in PROCESSOR_CHECKS.items():
+            contracts[name] = {"status": "passed", **dict.fromkeys(metrics, 1)}
         contracts["catalog.routes"]["identifiers"] = 1
         self.data["contracts"]["results"] = contracts
         self.data["mutations"] = {
@@ -200,6 +201,31 @@ class ReleaseCheck(unittest.TestCase):
 
     def test_missing_reference(self):
         del self.data["contracts"]["results"]["gemini.sdk"]
+        with self.assertRaisesRegex(AssertionError, "contracts"):
+            self.check()
+
+    def test_processor_table_separates_counts_from_errors(self):
+        evidence = {"contracts": self.data["contracts"]}
+        evidence["contracts"]["results"]["voyage.processor"].update(
+            images=14, videos=42, rejections=8
+        )
+        with patch("report.read_run", return_value=(self.run_info, evidence)):
+            self.assertIn(
+                "| voyage.processor | passed | 14 | 42 | – | 8 |", release(None)
+            )
+
+    def test_processor_requires_each_modality(self):
+        rows = self.data["contracts"]["results"]
+        for value in (None, 0, True):
+            rows["nano-omni.processor"]["audio"] = value
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(AssertionError, "missing audio"),
+            ):
+                self.check()
+
+    def test_missing_processor(self):
+        del self.data["contracts"]["results"]["voyage.processor"]
         with self.assertRaisesRegex(AssertionError, "contracts"):
             self.check()
 

@@ -37,6 +37,16 @@ def require(value, message):
         raise AssertionError(message)
 
 
+def quickstart(language, root=ROOT):
+    """Read the single runnable example for a language from the consumer README."""
+    text = (root / "README.md").read_text(encoding="utf-8")
+    marker = f"```{language}\n"
+    require(text.count(marker) == 1, f"expected one {language} quickstart")
+    body, end, _ = text.split(marker)[1].partition("\n```")
+    require(end and body.strip(), f"incomplete {language} quickstart")
+    return body + "\n"
+
+
 def expect(actual, expected):
     """Match explicitly promised fields, tolerating unrelated new result fields."""
     if isinstance(expected, dict):

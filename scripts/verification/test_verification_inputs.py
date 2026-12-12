@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import run
 import worker
+from common import quickstart
 
 # These tests exercise input handling without requiring the optional oracle SDKs.
 with patch.dict(
@@ -21,6 +22,16 @@ with patch.dict(
 
 
 class VerificationInputs(unittest.TestCase):
+    def test_require_one_runnable_example(self):
+        doc = self.root / "README.md"
+        code = "```rust\nfn main() {}\n```\n"
+        doc.write_text(code)
+        self.assertEqual(quickstart("rust", self.root), "fn main() {}\n")
+        for text in ("", code * 2, code[:-4], "```rust\n\n```"):
+            doc.write_text(text)
+            with self.assertRaises(AssertionError):
+                quickstart("rust", self.root)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -65,6 +76,16 @@ class VerificationInputs(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"verified")
             worker.fetch_reference(self.root, self.pin)
             self.assertEqual(fetch.call_count, 2)
+
+    def test_processor_config_checked_before_parsing(self):
+        (self.root / self.pin["file"]).write_bytes(b"{}")
+        with (
+            patch.object(contracts, "read", return_value=[self.pin]),
+            patch.object(contracts.json, "loads") as parse,
+            self.assertRaises(AssertionError),
+        ):
+            contracts.processor_config(self.root, self.pin["file"])
+        parse.assert_not_called()
 
     def test_resize_parses_only_the_bytes_it_verified(self):
         source = b"def smart_resize(n): return max(1, n)"

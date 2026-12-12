@@ -306,11 +306,14 @@ impl Counter {
                 if rule == NemotronOmni {
                     nemotron_image(w, h)?
                 } else if rule == Glm4v {
-                    if w.min(h) < 28 {
-                        return Err(Error::Invalid(
-                            "GLM-4V requires at least 28 pixels per side".into(),
-                        ));
-                    }
+                    // GLM upscales both sides before evaluating the aspect ratio
+                    // and area. Match the processor's truncation to whole pixels.
+                    let (w, h) = if w.min(h) < 28 {
+                        let scale = 28. / w.min(h) as f64;
+                        ((w as f64 * scale) as u64, (h as f64 * scale) as u64)
+                    } else {
+                        (w, h)
+                    };
                     // A still occupies two temporal positions before merging.
                     qwen_smart_resize(w, h, 28, 12_544 / 2, 9_633_792 / 2)?
                 } else {
@@ -988,8 +991,14 @@ impl Counter {
                 }
                 VideoRule::VoyageMultimodal => {
                     let (w, h) = dimensions()?;
-                    // Voyage count_usage uses the submitted video after any client downsampling.
-                    let sampled = frames.max(u64::from(duration_ms != 0));
+                    // Voyage SDK 0.6.1 discards the last unpaired frame before
+                    // multiplying by the clamped pixel count and rounding once.
+                    let sampled = frames - frames % 2;
+                    if sampled == 0 {
+                        return Err(Error::Invalid(
+                            "Voyage video requires at least two whole frames".into(),
+                        ));
+                    }
                     let pixels = u128::from((w * h).clamp(50_000, 2_000_000)) * u128::from(sampled);
                     u64::try_from(pixels / 1120)
                         .map_err(|_| Error::Invalid("video token count overflows u64".into()))?
