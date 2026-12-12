@@ -133,7 +133,7 @@ impl Counter {
         limits.max_input_tokens = match self.model().vision {
             Some(crate::Vision::OpenEmbed) => limits.context_window,
             Some(crate::Vision::QwenVlEmbedding) => Some(8_192),
-            None if self.model().task == "embedding" => {
+            None | Some(crate::Vision::Gemma4) if self.model().task == "embedding" => {
                 // Raw limits may already reserve BOS, EOS or CLS/SEP. Only
                 // restore the verified markers, never a service's policy gap.
                 let markers = self.model().embedding_special_tokens();

@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Fixed custom rates for aliases and dated models in counters, streams and comparisons. Comparison rows include `requested_model` when it differs from the canonical ID. A counter opened for an unrecognized snapshot rejects requests for another unrecognized date.
 - Expanded the [catalog](docs/models.md) with Korean models, IBM Granite, AllenAI Olmo and Molmo, Snowflake Arctic, K2 Horizon and multilingual retrieval models. Added explicit Harmony control tokens for GPT-OSS 20B and 120B.
+- Added EmbeddingGemma 2, both sizes of Perplexity v2 Late and Context, OpenSearch Neural Embed v1 and NGA-KR's Korean retrieval model. Added configured text splitting for VultronRetrieverPrime v2 and ColQwen3.5 v4 and separate query and document counts for four Voyage rerankers.
 - Added [default query–document pair counts](docs/application.md#reranking) for [rerankers](docs/models.md#rerankers) in Rust, the CLI and all bindings. Included raw, template and Unicode checks for [Korean inputs](docs/i18n/korean.md).
 - Added [Microsoft and NVIDIA](docs/studies/microsoft-and-nvidia.md) checkpoint support for language models, embeddings, document parsing, speech and retrieval. Audio metadata now reports required sample rates where applicable.
 - Added [Kanana 2 O](docs/multimodal.md#kanana-2-o) image and audio estimates, including attachment boundaries within one user turn. Kanana 2 V Decide supports raw decision input text only.

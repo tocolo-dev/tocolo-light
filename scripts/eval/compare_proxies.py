@@ -90,9 +90,9 @@ def reference_counts(repo, pin, cache, sources, texts, fetch):
         ):
             raise ValueError("Longer corpus requires the provider's run splitting")
         return [len(ref.encode_ordinary(t)) for t in texts]
-    from tokenizers import Tokenizer
+    from hf_reference import hf_tokenizer
 
-    ref = Tokenizer.from_file(str(path))
+    ref = hf_tokenizer(path, pin)
     ref.no_truncation()
     ref.no_padding()
     return [len(ref.encode(t, add_special_tokens=False).ids) for t in texts]

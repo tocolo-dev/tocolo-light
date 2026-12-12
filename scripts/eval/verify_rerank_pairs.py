@@ -27,6 +27,7 @@ SEQUENCE_PAIRS = {
 }
 QWEN = "qwen3_transformers_default"
 LLAMA = "llama_nemotron_v2"
+VOYAGE = "voyage_sum"
 
 
 def read(path):
@@ -46,6 +47,10 @@ def oracle(tokenizer, recipe, source):
     # KURE Nano's saved tokenizer truncates long inputs by default.
     tokenizer.no_truncation()
     tokenizer.no_padding()
+    if recipe == VOYAGE:
+        # Voyage's SDK counts a list of independent strings, repeating the
+        # query for each document. No cross-field merges are possible.
+        return lambda q, d: sum(map(len, tokenizer.encode_batch([q, d])))
     if recipe in SEQUENCE_PAIRS:
         return lambda q, d: len(tokenizer.encode(q, d, add_special_tokens=True))
 
@@ -119,23 +124,24 @@ def main():
             cases.append(((edge["query"], document), window + offset))
 
         for model, revision in group["models"]:
-            pin = pins[model]
+            row = models.pop(model)
+            repo = row["artifact"]
+            pin = pins[repo]
             if (revision, digest) != (pin["revision"], pin["sha256"]):
                 raise ValueError(f"Tokenizer pin mismatch for {model}")
-            if models.pop(model)["limits"]["context_window"] != window:
+            if row["limits"]["context_window"] != window:
                 raise ValueError(f"Context mismatch for {model}")
-            url = f"https://huggingface.co/{model}/resolve/{revision}"
+            url = f"https://huggingface.co/{repo}/resolve/{revision}"
             path = args.cache / digest
             filename = "README.md" if recipe == LLAMA else "chat_template.jinja"
-            local = args.sources / model / filename
+            local = args.sources / repo / filename
+            uses_file = recipe not in SEQUENCE_PAIRS and recipe != VOYAGE
             if args.list_sources:
                 print(digest, path, f"{url}/tokenizer.json", sep="\t")
-                if recipe not in SEQUENCE_PAIRS:
+                if uses_file:
                     print(hashes[recipe], local, f"{url}/{filename}", sep="\t")
                 continue
-            source = (
-                None if recipe in SEQUENCE_PAIRS else checked(local, hashes[recipe])
-            )
+            source = checked(local, hashes[recipe]) if uses_file else None
             raw = checked(path, digest, pin["bytes"])
             count = oracle(tokenizers.Tokenizer.from_str(raw), recipe, source)
             for index, ((query, document), expected) in enumerate(cases):

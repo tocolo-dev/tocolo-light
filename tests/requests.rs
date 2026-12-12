@@ -2516,6 +2516,38 @@ fn open_embed_rejects_ambiguous_ordering_and_reserved_media_placeholders() {
 }
 
 #[test]
+fn embedding_gemma_separates_image_and_sequence_markers() {
+    use serde_json::json;
+    use tocolo::Quality;
+    let c = Counter::new("google/embeddinggemma-2", Options::default()).unwrap();
+    let image = json!({"type":"image_dimensions","width":320,"height":320});
+    let text = json!({"type":"text","text":"hello"});
+    let request = |content| {
+        serde_json::from_value(json!({"messages":[{"role":"user","content":content}]})).unwrap()
+    };
+    // Transformers 5.23 EmbeddingGemma2Processor emits BOS, BOI, 256 image
+    // placeholders, EOI and EOS. Optional caller text adds no extra separators.
+    assert_eq!(c.request_limits().max_input_tokens, Some(8192));
+    for parts in [json!([image]), json!([text, image]), json!([image, text])] {
+        let count = c.count_request(&request(parts)).unwrap();
+        assert_eq!(count.quality, Quality::Estimate);
+        assert_eq!(count.breakdown.images, 258);
+        assert_eq!(count.breakdown.framing, 2);
+        assert_eq!(count.total, 260 + count.breakdown.text);
+    }
+    for parts in [
+        json!([image, image]),
+        json!([text, text]),
+        json!([{"type":"text","text":""}]),
+        json!([image, {"type":"text","text":"<|image|>"}]),
+        json!([{"type":"text","text":"<|audio|>"}]),
+        json!([{"type":"text","text":"<|video|>"}]),
+    ] {
+        assert!(c.count_request(&request(parts)).is_err());
+    }
+}
+
+#[test]
 fn jina_v4_keeps_single_image_framing_out_of_text_and_image_counts() {
     use serde_json::json;
     use tocolo::{Detail, Error, Quality};

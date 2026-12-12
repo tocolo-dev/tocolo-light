@@ -47,7 +47,7 @@ Two text listings were excluded. At rank 52 `scaledown/toolcall:free` advertised
 
 ## Plan across the catalog
 
-The ordinary snapshot on the same day listed 466 chat and 43 embedding routes. With the full tokenizer cache and free variants disabled, the planner selected 253 routes from 37 vendor prefixes, using **246 distinct Tocolo IDs**. That covered 212 of 554 generation and reasoning IDs and 34 of 95 embedding IDs. With `--include-free` the plan reached 264 routes and 250 IDs. An extra route can share a checkpoint, so listing coverage and unique release coverage answer different questions. See the [recent release breakdown](studies/model-gaps.md#recent-text-models).
+The ordinary snapshot on the same day listed 466 chat and 43 embedding routes. With the full tokenizer cache and free variants disabled, the planner selected 253 routes from 37 vendor prefixes, using **246 distinct Tocolo IDs**. That covered 212 of 554 generation and reasoning IDs and 34 of 104 embedding IDs. The two Perplexity v2 Context checkpoints can count [raw text](multimodal.md#visual-retrieval-queries) locally. Their nested document inputs fall outside this planner. With `--include-free` the plan reached 264 routes and 250 IDs. An extra route can share a checkpoint, so listing coverage and unique release coverage answer different questions. See the [recent release breakdown](studies/model-gaps.md#recent-text-models).
 
 The default selection included 186 direct route matches, 35 reviewed aliases, 18 checkpoint links, seven canonical slugs and seven Pro modes. Exclusions include unsupported endpoints, unmapped versions, moving aliases and [a preview listing served by another release](https://openrouter.ai/api/v1/models/google/gemini-2.5-pro-preview/endpoints). Review `skipped` after refreshing.
 
@@ -141,6 +141,10 @@ python3 scripts/verification/public_usage.py /path/to/req_llm \
 The [manifest](../verification/public-usage.json) selects recorded request bodies with attributable usage for supported endpoints. A digest binds the selected paths to the contents. The script checks 393 recordings, including 283 direct and 110 routed calls, with 348 distinct serialized bodies. The sample overlaps the release suite. Do not add their totals. Some models share an identical input. Tool prompts, system messages and structured responses account for many of the larger errors.
 
 Use a fresh `--out` and pass the earlier file to `--baseline` to compare absolute errors on the same requests. Report improvements, regressions and unchanged rows separately. Hold out other inputs before fitting changes. The script works offline and never replays the prompts over a network.
+
+Start with `exact_mismatches`. A zero error on an estimate contributes to `matches` but does not establish exactness. Inspect `under_by_10_or_more`, `over_by_10_or_more` and the nearest-rank 95th percentile of absolute error. A small group can have a single outlier as its 95th percentile.
+
+Use `by_controls` to separate tool requests, Gemini function declarations, output schemas and explicit Anthropic thinking modes. A request with multiple controls appears once under their combined label. The `other` group can still include history or system messages. Compare `cases` with `wire_bodies` to see when the same bytes went to different models. Different serialized bodies can still share a prompt.
 
 ## Direct provider checks
 

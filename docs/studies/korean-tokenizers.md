@@ -2,9 +2,9 @@
 
 [한국어 사용 가이드](../i18n/korean.md) · [Korean study inputs, tokenizer hashes and count digests](../evidence/korean-tokenizers.json)
 
-On December 12, 2026, Tocolo matched the published tokenizer files on **6,528 of 6,528 checkpoint/input pairs** in both scalar and batch mode. We tested 128 strings on 51 catalog IDs with Hugging Face Tokenizers 0.22.2, 0.23.2 and 0.23.3. The versions repeat the same cases. The IDs share 38 distinct files and produce 21 distinct count vectors on this corpus. Identical counts alone cannot establish that two tokenizers are interchangeable.
+On December 12, 2026, Tocolo matched the published tokenizer files on **6,656 of 6,656 checkpoint/input pairs** in both scalar and batch mode. We tested 128 strings on 52 catalog IDs with Hugging Face Tokenizers 0.22.2, 0.23.2 and 0.23.3. The versions repeat the same cases. The IDs share 39 distinct files and produce 21 distinct count vectors on this corpus. Identical counts alone cannot establish that two tokenizers are interchangeable.
 
-This study covers 33 generation and reasoning models, 14 embeddings, three rerankers and one decision model. The original 20-checkpoint set remains replayable separately. The [jhgan maintainer](https://huggingface.co/jhgan/ko-sroberta-multitask/discussions/13) clarified the CC BY-SA 4.0 terms. Other files have their own [artifact licenses](../../data/artifacts.json), including the [Kanana Open License](https://huggingface.co/kakaocorp/kanana-2-3b-embedding/blob/2c85dbe61af8ff033d2c9d46a686c665153069aa/LICENSE). No tokenizers from these repositories are included with Tocolo.
+This study covers 33 generation and reasoning models, 15 embeddings, three rerankers and one decision model. The original 20-checkpoint set remains replayable separately. The [jhgan maintainer](https://huggingface.co/jhgan/ko-sroberta-multitask/discussions/13) clarified the CC BY-SA 4.0 terms. Other files have their own [artifact licenses](../../data/artifacts.json), including the [Kanana Open License](https://huggingface.co/kakaocorp/kanana-2-3b-embedding/blob/2c85dbe61af8ff033d2c9d46a686c665153069aa/LICENSE). No tokenizers from these repositories are included with Tocolo.
 
 - [Kanana 2 O 1.3B](https://huggingface.co/kakaocorp/kanana-2-o-1.3b/tree/5112669c1f031c13c2e648c23fdaaa6e33ad88e3) has a 32,768-position window. The [media profile](../multimodal.md#kanana-2-o) estimates image and audio placeholders for a single user turn.
 - [Kanana 2 V Decide](https://huggingface.co/kakaocorp/kanana-2-v-decide-3b-2611/blob/12820d654ed9789a0f7f48daeee1703c3483c464/README.md) scores candidates. Its published input limit is 20,480 positions. Pass the serialized scoring text to `text`. Tocolo rejects a chat request for this checkpoint.
@@ -131,6 +131,7 @@ Count a single input with the exact query or document prefix used by the applica
 
 | Checkpoint | Context | Maximum raw input | Basis |
 | --- | ---: | ---: | --- |
+| [`NGA-KR/ko-embed-midm`](https://huggingface.co/NGA-KR/ko-embed-midm/tree/6372c063f30e4705d4863ffb8ca4b23cd0176388) | 512 | 512 | The published inference limit includes the query instruction. Disable the serialized tokenizer's 256-token training truncation when counting. |
 | Kanana 2 Embedding [1.3B](https://huggingface.co/kakaocorp/kanana-2-1.3b-embedding/tree/107b09b19ea3628acbd42615ee9ad59b82f604a3) and [3B](https://huggingface.co/kakaocorp/kanana-2-3b-embedding/tree/2c85dbe61af8ff033d2c9d46a686c665153069aa) | 4,096 | 4,095 | The tokenizer prepends one beginning-of-text marker. Padding and automatic truncation are disabled for counting. |
 | [`nlpai-lab/KURE-v3`](https://huggingface.co/nlpai-lab/KURE-v3/blob/5b0494e801cd5cc21234012df1b83cfdb42b2065/README.md) | 8,192 | 8,192 | The standalone tokenizer adds no automatic special tokens. Include the [query or passage prefix](https://huggingface.co/nlpai-lab/KURE-v3/blob/5b0494e801cd5cc21234012df1b83cfdb42b2065/config_sentence_transformers.json) for retrieval. |
 | [`nlpai-lab/KURE-v2`](https://huggingface.co/nlpai-lab/KURE-v2/blob/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5/README.md) | Unknown | Unknown | The card describes 8,192-token documents and 64-token query expansion. The [sentence encoder](https://huggingface.co/nlpai-lab/KURE-v2/blob/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5/sentence_bert_config.json) declares 8,191 and the [tokenizer](https://huggingface.co/nlpai-lab/KURE-v2/blob/ff13f397c01e74eb5eb849b41ebd52c275fcb7c5/tokenizer_config.json) declares 255. Supply a deployment-specific limit. |
@@ -139,11 +140,13 @@ Count a single input with the exact query or document prefix used by the applica
 
 The [inventory](../models.md#embeddings) includes the remaining profiles. The three jhgan profiles allow 126 raw tokens in a 128-position window. KoE5 and multilingual-e5-small-ko-v2 allow 510 in 512. Both KURE Sparse sizes and snowflake-arctic-embed-l-v2.0-ko allow 8,190 in 8,192.
 
-With truncation disabled, each repetition of ` 서울` encodes to one raw token on the 14 embedding profiles. At the raw limit and one token above it, the tests check both counts and context decisions. The KURE-v2 profile keeps the fit decision unknown.
+With truncation disabled, each repetition of ` 서울` encodes to one raw token on the 15 embedding profiles. At the raw limit and one token above it, the tests check both counts and context decisions. The KURE-v2 profile keeps the fit decision unknown.
 
 For [reranking](../application.md#reranking), the KURE Base, KURE Nano and Korean BGE checkpoints use three different input formats. All three have 8,192 positions including formatting. Count the whole query–document pair for each candidate.
 
 ### Checkpoint prompts
+
+For NGA-KR, concatenate the [query prefix](https://huggingface.co/NGA-KR/ko-embed-midm/blob/6372c063f30e4705d4863ffb8ca4b23cd0176388/config_sentence_transformers.json) and text before counting. On `서울역에서 부산행 KTX는 몇 번 승강장에서 타나요?` the individual counts are 17 and 15. Tokenizing the complete string gives 30. Documents have no prefix.
 
 The [prompt fixtures](../evidence/korean-prompts.json) use the same 128 inputs with Transformers 5.23.0 and Tokenizers 0.23.2. For [A.X-4.0](https://huggingface.co/skt/A.X-4.0/blob/a3393fd67bf09a34a85e66dfd2c2da61c4497b67/tokenizer_config.json), [A.X-K1](https://huggingface.co/skt/A.X-K1/blob/de35cff14d27295fd58f81d6876547e540177ad3/chat_template.jinja) and [A.X-K2](https://huggingface.co/skt/A.X-K2/blob/52db6630c21d47cee9abdf126d121d4d3abefb33/chat_template.jinja), render one user string with `add_generation_prompt=True` and encode without adding special tokens. `user_message` and the equivalent canonical request replay all 384 lengths. K1 and K2 preserve whitespace and end with `</think>` by default. Tool prompts, thinking mode and conversation histories are outside this comparison.
 

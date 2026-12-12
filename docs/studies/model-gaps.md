@@ -6,7 +6,7 @@ Updated December 12, 2026 against the [model inventory](../models.md), [Artifici
 
 **45 of 51** scored [Artificial Analysis](https://artificialanalysis.ai/leaderboards/models) releases dated September 12 through December 12, 2026 had a local counter. These are the 51 recent releases among the 78 with a visible score in the December 12 capture. We used the release date listed by the benchmark, kept distinct sizes and versions, and counted a release once across providers and reasoning settings. This is a sample of text models. Embeddings and speech need separate comparisons.
 
-| Selection within the period | Local counter | Exact raw text with files installed | Also available for an OpenRouter check |
+| Selection within the period | Local counter | Exact raw text on the selected ID with files installed | Also available for an OpenRouter check |
 | --- | ---: | ---: | ---: |
 | First 10 | 10/10 | 0 | 10 |
 | First 25, including ties at the cutoff | 25/27 | 6 | 25 |
@@ -14,6 +14,8 @@ Updated December 12, 2026 against the [model inventory](../models.md), [Artifici
 | All scored releases | 45/51 | 19 | 40 |
 
 The 45 include at least one model from 26 of 30 creators. [Exact raw text](../coverage.md) describes the tokenizer input. A hosted service may add instructions or render a different prompt. Of the 40 eligible for [gateway verification](../live-verification.md), seven had exact local request counts on both smoke inputs. No new hosted usage was measured in this comparison.
+
+**22 of 51 have an exact raw tokenizer if you can choose the checkpoint.** The table uses the ID selected for each route. To get exact raw counts for three more releases, use [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo/tree/6c3135eb42c8ef2ae46eb693e1a503f57432ff26), [MiniMaxAI/MiniMax-M3.1-Flash](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/tree/ce7f4df87d2e05262f5775f373dac4772f134041) or [mistralai/Mistral-Large-4-1T-A52B](https://mistral.ai/news/mistral-large-4-oss/). Their hosted IDs remain estimates.
 
 For five supported releases the snapshot had no matching gateway route. Use the publisher's checkpoint for [Agnes 2.5 Pro Theta](https://huggingface.co/Agnes-AI/Agnes-2.5-Pro-Theta/tree/6c06a374dd7f0b0ce254544aebadcf0a4f992b7c), Nanbeige 4.3 (3B and 33B), MiniCPM5 or [LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B/tree/2c4698d322e04fd09df81e41d9a21dbe88b438ea). The [hosted Agnes ID](https://www.agnes-ai.com/en/docs/pricing) is an estimate.
 
@@ -29,6 +31,20 @@ For five supported releases the snapshot had no matching gateway route. Use the 
 The leaderboard also listed releases without a score. For example, [MAI Code 2.1](https://artificialanalysis.ai/models/mai-code-2-1) appears on [WebDev Arena](https://arena.ai/leaderboard/code/webdev). A coding product can insert context and tools before the model sees the user's text. Keep these releases visible in a separate review until there is an identifiable input contract.
 
 Other recent additions outside this scored set include [Ripple 65B Preview](https://huggingface.co/ricursiveAI/Ripple-65B-Preview/tree/d58dbcf43344e27494a40cec6727e180450f4a6b), [LingSante 3.1 Air VL](https://huggingface.co/inclusionAI/LingSante-3.1-air-VL/tree/1f398c937d6069994a156689636832c47d8c09be), and [Smaug-Nemotron 3.5](microsoft-and-nvidia.md#when-dimensions-matter). Ripple and LingSante support raw text and the default single-user string. For Ripple the [checkpoint](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) advertises 1,048,576 tokens. A specific gateway can expose less.
+
+## Recent retrieval models
+
+We also checked the top ten on six [MTEB leaderboards](https://huggingface.co/spaces/mteb/leaderboard) for the same release dates. Four entries qualified. All four have exact raw counters with the checkpoint files installed.
+
+| Benchmark | Recent entries in the top ten |
+| --- | --- |
+| MTEB English v2 | OpenSearch Neural Embed v1 (6) |
+| ViDoRe v3 | VultronRetrieverPrime Qwen3.5 8B v2 (1), ColQwen3.5 4.5B v4 (2), Perplexity Embed v2 Late 9B (6) |
+| MTEB Korean v2, MTEB Multilingual v2, MIEB Multilingual and RTEB English beta | No entries dated within this window |
+
+We also added `NGA-KR/ko-embed-midm` (11 on the Korean table) and [EmbeddingGemma 2](../multimodal.md#short-text-windows). Check the [query and document instructions](../multimodal.md#visual-retrieval-queries) before budgeting a retrieval request. An exact text count alone says nothing about a page image or a prompt added by a client.
+
+Five of the ten busiest [OpenRouter rerankers](https://openrouter.ai/rankings/rerank) in the week ending December 11 have [local pair counts](../application.md#reranking). They are Qwen3 Reranker 8B and the four Voyage 2.5 and 3 variants. The other five were Cohere models. For these, separate [chunking and truncation](https://docs.cohere.com/docs/reranking-best-practices) from billed search units. The live planner covers chat and embedding requests only.
 
 ## December release check
 

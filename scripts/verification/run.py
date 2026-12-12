@@ -58,6 +58,8 @@ PR_MODELS = (
     "Alibaba-NLP/gte-multilingual-reranker-base",
     "Alibaba-NLP/gte-reranker-modernbert-base",
     "hindsight-ai/hs-rerank-1",
+    # Both Voyage generations use the same bytes. Fetch the Apache-2.0 source.
+    "rerank-3",
     "nvidia/Nemotron-3.5-Rerank-1B-BF16",
     "nvidia/llama-nemotron-rerank-1b-v2",
 )

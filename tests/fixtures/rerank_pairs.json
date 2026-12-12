@@ -10,7 +10,8 @@
     "nemotron_3_5_default": {"source": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-8B-BF16/blob/a83e1ff1cc02745110586d723807b0ee0e09c422/chat_template.jinja", "sha256": "f2fb4bb2c72df2255ca5b7047d8dc38842302fed3860b67ec161144cb71e39e3", "recipe": "Text query and document roles, no trimming or BOS/EOS, escaped user markers."},
     "llama_nemotron_v2": {"source": "https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2/blob/828765652b05bd439c9789d2a6d093db1caa1443/README.md#L100-L138", "sha256": "9fe5f8cc81752d94a008dd4346e2b4e3919800f4322625887983105b09ac4f56", "recipe": "Card Transformers example, single sequence with BOS, padding and truncation disabled."},
     "nemotron_agent_default": {"source": "https://huggingface.co/nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B/blob/53450dd7659b9b14e55096816fe09b5f49539510/chat_template.jinja", "sha256": "6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d", "recipe": "Default query/document roles. Caller supplies any global query or reasoning in the query text."},
-    "tokenizer_source": "https://huggingface.co/{model}/blob/{revision}/tokenizer.json"
+    "voyage_sum": {"recipe": "Voyage SDK encode_batch on the query and document as separate strings. Sum both lengths before truncation. No framing.", "source": "https://www.mongodb.com/docs/voyageai/models/rerankers/", "sdk": "https://github.com/voyage-ai/voyageai-python/blob/460b08164694d4131eac7044c1f4758a8a54472b/voyageai/_base.py#L180-L219"},
+    "tokenizer_source": "https://huggingface.co/{artifact}/blob/{revision}/tokenizer.json"
   },
   "pairs": [
     ["서울 맛집", "한강 근처 식당을 알려 드릴게요."],
@@ -154,6 +155,18 @@
       "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
       "counts": [19, 24, 20, 21, 12, 6, 24, 6, 6, 4, 21, 5, 5, 14, 18, 19, 21],
       "boundary": {"query": "서울", "fragment": " a", "repeats": 507, "window": 512}
+    },
+    {
+      "recipe": "voyage_sum",
+      "models": [
+        ["rerank-3", "2d2c29517b5c3bbf130c879fda12b1678e598158"],
+        ["rerank-3-lite", "a44217a6a784556353ae851355d7852d2bc80f40"],
+        ["rerank-2.5", "5cf631991ecd82024c3dc64d8e34de27318d5b9e"],
+        ["rerank-2.5-lite", "cd39f6e7342335e12609121952aa3cc749628b3c"]
+      ],
+      "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+      "counts": [21, 25, 24, 20, 4, 7, 15, 2, 2, 0, 18, 2, 2, 15, 15, 15, 17],
+      "boundary": {"query": "서울", "fragment": "1", "repeats": 31998, "window": 32000}
     }
   ]
 }

@@ -52,13 +52,18 @@ fn pair_references_pin_each_checkpoint_and_context_limit() {
             assert!(row.capabilities().rerank_pair);
             let (_, dated) = tocolo::model_info(&format!("{id}-2099-01-01")).unwrap();
             assert!(!dated.rerank_pair);
-            assert_eq!(row.artifact.as_ref(), Some(id));
+            let repo = row.artifact.as_deref().unwrap();
+            if group.recipe == "voyage_sum" {
+                assert_eq!(repo, format!("MongoDB/{id}"));
+            } else {
+                assert_eq!(repo, id);
+            }
             assert_eq!(
                 row.limits.unwrap().context_window,
                 Some(edge.window),
                 "{id}"
             );
-            let pin = artifact(id).unwrap();
+            let pin = artifact(repo).unwrap();
             assert_eq!(&pin.revision, revision, "{id}");
             assert_eq!(pin.sha256, group.sha256, "{id}");
         }
@@ -114,6 +119,18 @@ fn rerank_pairs_match_full_reference_inputs_even_over_budget() {
     for group in reference.groups {
         for (id, _) in &group.models {
             let counter = pool.open(id, true).unwrap();
+            if group.recipe == "voyage_sum" {
+                let qualified = pool
+                    .open(&format!("openrouter/mongodb/{id}"), true)
+                    .unwrap();
+                assert_eq!(qualified.model().id, *id);
+                // Each field is a separate sequence. A single encoding of the
+                // joined fields would turn both pairs into one token.
+                for (q, d, total) in [("A", "B", 2), ("<|im_", "end|>", 7)] {
+                    assert_eq!(counter.text_tokens(&format!("{q}{d}")).unwrap(), 1);
+                    assert_eq!(qualified.rerank_pair(q, d).unwrap().tokens, total);
+                }
+            }
             let method = format!("rerank_pair:{}:{}", group.recipe, counter.text_method());
             for ((query, document), &tokens) in reference.pairs.iter().zip(&group.counts) {
                 let count = counter.rerank_pair(query, document).unwrap();

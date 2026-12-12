@@ -163,6 +163,32 @@ pub(super) fn count(
         ));
     }
 
+    if model.vision == Some(Vision::Gemma4) {
+        use ContentPart::{ImageBytes, ImageDimensions, Text};
+        // A structured image supplies one placeholder. Grouped images can
+        // introduce an extra space depending on the processor call.
+        match input.content.as_slice() {
+            [ImageBytes { .. } | ImageDimensions { .. }] => {}
+            [Text { text }]
+            | [ImageBytes { .. } | ImageDimensions { .. }, Text { text }]
+            | [Text { text }, ImageBytes { .. } | ImageDimensions { .. }] => {
+                if text.contains("<|image|>")
+                    || text.contains("<|audio|>")
+                    || text.contains("<|video|>")
+                {
+                    return Err(Error::Invalid(
+                        "EmbeddingGemma 2 reserves media placeholders for the processor".into(),
+                    ));
+                }
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "EmbeddingGemma 2 accepts at most one image and one text part".into(),
+                ));
+            }
+        }
+    }
+
     let gemini = model.vision == Some(Vision::GeminiEmbedding);
     let qwen_vl = model.vision == Some(Vision::QwenVlEmbedding);
     if qwen_vl {

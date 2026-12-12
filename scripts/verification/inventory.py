@@ -45,6 +45,8 @@ def method(model, pin):
         fmt = pin.get("format", "tokenizer.json")
         if fmt == "xai_tok":
             fmt = "grok_ascii_words_v1"
+        if fmt == "tokenizer.json" and pin.get("pattern"):
+            fmt = "tokenizer.json+split"
         return prefix + fmt + ":" + pin[
             "sha256"
         ], "exact" if backend == "artifact" else "estimate"
@@ -204,8 +206,8 @@ def run(cache):
                         require(
                             model["task"] == "embedding"
                             and model["id"] == model["artifact"]
-                            and not model.get("vision"),
-                            "special markers belong only to text embedding checkpoints",
+                            and model.get("vision") in (None, "gemma4"),
+                            "sequence markers require a verified embedding processor",
                         )
                         for text in ("hello", " 검색어: 서울 123", "foo\nbar", "[CLS]"):
                             request = {

@@ -16,6 +16,8 @@ from pathlib import Path
 import torch
 from tokenizers import Tokenizer
 from transformers import (
+    EmbeddingGemma2Processor,
+    EmbeddingGemma2VideoProcessor,
     Gemma4AudioFeatureExtractor,
     Gemma4ImageProcessor,
     Gemma4Processor,
@@ -76,8 +78,8 @@ LLAMA = [
     (20, 6144),
     (8192, 1),
 ]
-# Gemma 4 processor_config.json uses a default budget of 280 for all five
-# checkpoints. Explicit overrides are Tocolo's low/high/original conventions.
+# Gemma 4 and EmbeddingGemma 2 default to 280 soft image tokens.
+# Explicit overrides are Tocolo's low/high/original conventions.
 BUDGETS = {"auto": None, "low": 70, "high": 560, "original": 1120}
 
 
@@ -91,6 +93,13 @@ def processor(model, engine):
     tokenizer.eoi_token = "<image|>"
     tokenizer.image_token = "<|image|>"
     tokenizer.image_token_id = tokenizer.convert_tokens_to_ids(tokenizer.image_token)
+    if model == "google/embeddinggemma-2":
+        return EmbeddingGemma2Processor(
+            Gemma4AudioFeatureExtractor(),
+            Gemma4ImageProcessor(),
+            tokenizer,
+            EmbeddingGemma2VideoProcessor(),
+        )
     if model == "google/gemma-4-12B-it":
         return Gemma4UnifiedProcessor(
             Gemma4UnifiedAudioFeatureExtractor(),
@@ -153,6 +162,7 @@ def main():
             m: {k: pins[m][k] for k in ("revision", "sha256")}
             for m in sorted(pins)
             if m.startswith(family)
+            or (key == "gemma4" and m == "google/embeddinggemma-2")
         }
         rows = None
         for model, pin in models.items():

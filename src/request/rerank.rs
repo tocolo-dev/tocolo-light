@@ -16,7 +16,19 @@ impl Model {
 
     fn rerank_recipe(&self) -> Option<(&'static str, PairInput)> {
         let id = self.id.as_str();
-        if self.task != "reranking" || self.artifact.as_deref() != Some(id) {
+        if self.task != "reranking" {
+            return None;
+        }
+        let artifact = self.artifact.as_deref()?;
+        // Voyage uses short API names and publishes its tokenizers under MongoDB.
+        if matches!(
+            id,
+            "rerank-3" | "rerank-3-lite" | "rerank-2.5" | "rerank-2.5-lite"
+        ) {
+            return (self.provider == "MongoDB" && artifact.strip_prefix("MongoDB/") == Some(id))
+                .then_some(("voyage_sum", PairInput::Separate(0)));
+        }
+        if artifact != id {
             return None;
         }
         Some(match id {
@@ -94,6 +106,10 @@ impl Counter {
     /// any desired trace in the query. Qwen3 uses the Transformers example with
     /// its default instruction and single newlines. Its example cap of 8,192
     /// tokens is separate from the 32,768-token model window.
+    ///
+    /// Voyage rerank-3 and rerank-2.5 (including lite) sum the independently
+    /// encoded query and document. The 32,000-token pair window does not
+    /// enforce the provider's separate query and batch limits.
     ///
     /// Nemotron 3.5 escapes literal control tokens in each text field using its
     /// query/document template. Llama Nemotron v2 uses the model card's single

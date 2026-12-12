@@ -252,6 +252,15 @@ def processor_config(refs, name):
 
 
 def qwen(cache, refs):
+    # The serialized Qwen2 split differs from the configured tokenizer.
+    # Check both publishers' pinned settings before using the shared regex.
+    retrieval = {
+        "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2": "qwen35_vultron.json",
+        "athrael-soju/ColQwen3.5-4.5B-v4": "qwen35_colqwen.json",
+    }
+    for repo, filename in retrieval.items():
+        config = processor_config(refs, filename)
+        expect(PINS[repo]["pattern"], config["pretokenize_regex"])
     embeddings = {
         f"Qwen/Qwen3-VL-Embedding-{size}": f"qwen_embed_{size}.json"
         for size in ("2B", "8B")
@@ -484,6 +493,7 @@ def image_replacements(family):
         m: {k: pin[k] for k in ("revision", "sha256")}
         for m, pin in PINS.items()
         if m.startswith(prefix)
+        or (family == "gemma4" and m == "google/embeddinggemma-2")
     }
     require(cases["models"] == pins, f"{family} processor fixtures need refreshing")
     expect(cases["details"], details)

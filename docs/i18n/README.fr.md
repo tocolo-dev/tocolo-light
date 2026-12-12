@@ -4,7 +4,7 @@
 
 Tocolo (prononcé « toko-lo », de *Token Counting Locally*) compte ou estime les tokens sur votre machine. Avant d’envoyer une requête à un LLM, vous pouvez vérifier qu’elle tient dans la fenêtre de contexte et estimer son coût. Vous pouvez aussi découper des documents pour produire des embeddings. La bibliothèque Rust, la CLI et les interfaces pour les autres langages utilisent le même moteur. Le comptage fonctionne hors ligne, sans clé d’API ni poids du modèle.
 
-Le [catalogue](../models.md) recense **756 identifiants de modèles**, alias compris. Pour le texte brut, les encodages intégrés permettent un décompte exact pour 42 identifiants. Pour 462 autres, il suffit d’installer le tokenizer correspondant. Tocolo fournit une estimation pour les 252 restants. [Comment nous mesurons la couverture](../coverage.md)
+Le [catalogue](../models.md) recense **769 identifiants de modèles**, alias compris. Pour le texte brut, les encodages intégrés permettent un décompte exact pour 42 identifiants. Pour 475 autres, il suffit d’installer le tokenizer correspondant. Tocolo fournit une estimation pour les 252 restants. [Comment nous mesurons la couverture](../coverage.md)
 
 ## Essai à la racine du dépôt · résultat attendu `2`
 

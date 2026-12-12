@@ -58,6 +58,10 @@ fn embedding_limits_are_per_input_and_reserve_automatic_boundaries() {
         ("Alibaba-NLP/gte-Qwen2-7B-instruct", 32_768, 768),
         ("CohereLabs/Cohere-embed-english-v3.0", 512, 2),
         ("CohereLabs/Cohere-embed-multilingual-v3.0", 512, 2),
+        ("google/embeddinggemma-2", 8_192, 2),
+        ("opensearch-project/opensearch-neural-embed-v1", 8_192, 1),
+        ("perplexity-ai/pplx-embed-v2-context-0.6b", 262_144, 0),
+        ("perplexity-ai/pplx-embed-v2-context-9b", 262_144, 0),
         ("perplexity-ai/pplx-embed-v1-0.6b", 32_768, 768),
         ("perplexity-ai/pplx-embed-v1-4b", 32_768, 768),
         ("microsoft/harrier-oss-v1-0.6b", 32_768, 1),
@@ -81,7 +85,7 @@ fn embedding_limits_are_per_input_and_reserve_automatic_boundaries() {
         assert_eq!(caps.raw_text.quality_with_cache, Quality::Exact, "{id}");
         assert_eq!(
             model.vision.is_some(),
-            id.starts_with("nvidia/Nemotron-3.5-Embed-"),
+            id == "google/embeddinggemma-2" || id.starts_with("nvidia/Nemotron-3.5-Embed-"),
             "{id}"
         );
         assert!(model.video.is_none(), "{id}");
@@ -131,7 +135,17 @@ fn single_sequence_markers_are_counted_and_reserved_once() {
         ("nvidia/Nemotron-3-Embed-1B-BF16", 0, Some(32768)),
         ("nvidia/Nemotron-3-Embed-8B-BF16", 0, Some(32768)),
         ("nvidia/llama-embed-nemotron-8b", 1, Some(32768)),
+        ("google/embeddinggemma-2", 2, Some(8192)),
+        (
+            "opensearch-project/opensearch-neural-embed-v1",
+            1,
+            Some(8192),
+        ),
         ("perplexity-ai/pplx-embed-v1-0.6b", 0, Some(32000)),
+        ("perplexity-ai/pplx-embed-v2-context-0.6b", 0, Some(262144)),
+        ("perplexity-ai/pplx-embed-v2-context-9b", 0, Some(262144)),
+        ("perplexity-ai/pplx-embed-v2-late-0.6b", 0, None),
+        ("perplexity-ai/pplx-embed-v2-late-9b", 0, None),
         ("Alibaba-NLP/gte-Qwen2-1.5B-instruct", 0, Some(32000)),
     ] {
         let c = pool.open(id, true).unwrap();
@@ -147,6 +161,40 @@ fn single_sequence_markers_are_counted_and_reserved_once() {
             assert_eq!(count.breakdown.framing, markers, "{id}");
             assert_eq!(count.total, raw + markers, "{id}");
             assert_eq!(count.quality, Quality::Estimate);
+        }
+        if id.starts_with("perplexity-ai/pplx-embed-v2-") {
+            let contextual = id.contains("-context-");
+            for (text, n) in [
+                ("[Q] ", 1),
+                ("[Q]", 3),
+                ("[D] ", 1),
+                ("[D]", 2),
+                ("[Q] नमस्ते दुनिया", 7),
+                ("[D] 서울", 2),
+                ("<|chunk_sep|>", if contextual { 1 } else { 6 }),
+                ("[D] 서울<|chunk_sep|>도시", if contextual { 4 } else { 9 }),
+            ] {
+                assert_eq!(c.text_tokens(text).unwrap(), n, "{id} {text:?}");
+            }
+        }
+        if id == "google/embeddinggemma-2" {
+            use tocolo::{ContentPart, Detail};
+
+            for n in [7932, 7933] {
+                let mut message = Message::text(Role::User, " x".repeat(n));
+                message.content.push(ContentPart::ImageDimensions {
+                    width: 320,
+                    height: 320,
+                    detail: Detail::Auto,
+                });
+                let req = Request {
+                    messages: vec![message],
+                    ..Default::default()
+                };
+                let profile = c.profile_request(&req, None).unwrap();
+                assert_eq!(profile.total, n as u64 + 260);
+                assert_eq!(profile.context.fits, Some(n == 7932));
+            }
         }
         if id.starts_with("kakaocorp/") {
             for n in [4095, 4096] {
@@ -594,4 +642,47 @@ fn nemotron_sigma_base_and_instruct_have_distinct_text_profiles() {
             assert!(!caps.single_user_template);
         }
     }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the artifact cache"]
+fn visual_retrievers_keep_marks_and_reserved_literals_without_query_augmentation() {
+    let pool = tocolo::CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    for id in [
+        "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2",
+        "athrael-soju/ColQwen3.5-4.5B-v4",
+    ] {
+        let c = pool.open(id, true).unwrap();
+        assert!(c.text_method().starts_with("tokenizer.json+split:"));
+        // Transformers 5.23 AutoTokenizer. The bare files split Hindi into
+        // ten tokens, while the upstream Qwen pin splits the audio marker.
+        assert_eq!(
+            c.text_batch(&[
+                "",
+                "서울에서 부산까지",
+                "नमस्ते दुनिया",
+                "مَرْحَبًا بِالْعَالَمِ",
+                "<|audio_start|>",
+                "<|endoftext|>",
+            ])
+            .unwrap(),
+            [0, 4, 6, 10, 1, 1],
+            "{id}"
+        );
+    }
+
+    assert_eq!(pool.len(), 1);
+    let raw_file = std::path::PathBuf::from(std::env::var_os("TOCOLO_TEST_CACHE").unwrap()).join(
+        &tocolo::artifact("athrael-soju/ColQwen3.5-4.5B-v4")
+            .unwrap()
+            .sha256,
+    );
+    let custom = tocolo::Counter::from_tokenizer_bytes(
+        "standalone",
+        tocolo::CustomFormat::HuggingFaceJson,
+        &std::fs::read(raw_file).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(custom.text_tokens("नमस्ते दुनिया").unwrap(), 10);
 }

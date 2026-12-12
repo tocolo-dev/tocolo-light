@@ -1,13 +1,13 @@
 # Model inventory
 
-The [catalog](../data/models.json) lists 756 model IDs, including named aliases. The [artifact manifest](../data/artifacts.json) has 455 pins with 216 distinct SHA-256 digests. [Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)
+The [catalog](../data/models.json) lists 769 model IDs, including named aliases. The [artifact manifest](../data/artifacts.json) has 468 pins with 221 distinct SHA-256 digests. [Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)
 
 [By provider](#text) · [Audio](#audio) · [Embeddings](#embeddings) · [Rerankers](#rerankers) · [Single-user prompts](#single-user-prompts)
 
 | Raw text method | IDs |
 | --- | ---: |
 | Bundled exact encoding | 42 |
-| Exact with installed tokenizer | 462 |
+| Exact with installed tokenizer | 475 |
 | Claude reconstruction | 20 |
 | SDK or checkpoint reference | 92 |
 | Inferred tokenizer or configuration | 100 |
@@ -16,12 +16,12 @@ The [catalog](../data/models.json) lists 756 model IDs, including named aliases.
 
 | Additional capabilities (can overlap) | IDs |
 | --- | ---: |
-| Image | 249 |
+| Image | 250 |
 | Dedicated video rule | 36 |
 | Audio | 115 |
 | PDF | 89 |
-| Embedding | 95 |
-| Reranking | 19 |
+| Embedding | 104 |
+| Reranking | 23 |
 | Single-user prompt | 252 |
 | Bundled pricing | 270 |
 | Long-context pricing | 47 |
@@ -164,6 +164,7 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `CohereLabs/Cohere-embed-english-v3.0` | 512 | 510 | — | — | — | — |
 | `CohereLabs/Cohere-embed-multilingual-v3.0` | 512 | 510 | — | — | — | — |
 | `MongoDB/voyage-4-nano` | 32768 | 32768 | — | — | — | — |
+| `NGA-KR/ko-embed-midm` | 512 | 512 | — | — | — | — |
 | `Qwen/Qwen3-Embedding-0.6B` | 32768 | 32767 | — | — | — | — |
 | `Qwen/Qwen3-Embedding-4B` | 32768 | 32767 | — | — | — | — |
 | `Qwen/Qwen3-Embedding-8B` | 32768 | 32767 | — | — | — | — |
@@ -174,6 +175,7 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `UCSC-VLAA/OpenEmbed-2B` | 262144 | 262143 | `open_embed` | — | — | — |
 | `UCSC-VLAA/OpenEmbed-4B` | 262144 | 262143 | `open_embed` | — | — | — |
 | `UCSC-VLAA/OpenEmbed-9B` | 262144 | 262143 | `open_embed` | — | — | — |
+| `athrael-soju/ColQwen3.5-4.5B-v4` | 262144 | — | — | — | — | — |
 | `dragonkue/BGE-m3-ko` | 8192 | 8190 | — | — | — | — |
 | `dragonkue/multilingual-e5-small-ko-v2` | 512 | 510 | — | — | — | — |
 | `dragonkue/snowflake-arctic-embed-l-v2.0-ko` | 8192 | 8190 | — | — | — | — |
@@ -182,6 +184,7 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `embed-v5.0-pro` | 128000 | 128000 | `cohere_embed` | — | — | — |
 | `gemini-embedding-001` | 2048 | — | — | — | — | — |
 | `gemini-embedding-2` | 8192 | — | `gemini_embedding` | `gemini_embedding` | `gemini_embedding` | `gemini_embedding` |
+| `google/embeddinggemma-2` | 8192 | 8190 | `gemma4` | — | — | — |
 | `ibm-granite/granite-embedding-311m-multilingual-r2` | 32768 | 32767 | — | — | — | — |
 | `ibm-granite/granite-embedding-97m-multilingual-r2` | 32768 | 32766 | — | — | — | — |
 | `ibm-granite/granite-embedding-small-english-r2` | 8192 | 8190 | — | — | — | — |
@@ -222,8 +225,13 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `nvidia/Nemotron-3.5-Embed-8B-BF16` | 32768 | 32768 | `nemotron_retrieval` | — | — | — |
 | `nvidia/llama-embed-nemotron-8b` | 32768 | 32767 | — | — | — | — |
 | `nvidia/llama-nemotron-embed-1b-v2` | 8192 | 8191 | — | — | — | — |
+| `opensearch-project/opensearch-neural-embed-v1` | 8192 | 8191 | — | — | — | — |
 | `perplexity-ai/pplx-embed-v1-0.6b` | 32768 | 32000 | — | — | — | — |
 | `perplexity-ai/pplx-embed-v1-4b` | 32768 | 32000 | — | — | — | — |
+| `perplexity-ai/pplx-embed-v2-context-0.6b` | 262144 | 262144 | — | — | — | — |
+| `perplexity-ai/pplx-embed-v2-context-9b` | 262144 | 262144 | — | — | — | — |
+| `perplexity-ai/pplx-embed-v2-late-0.6b` | — | — | — | — | — | — |
+| `perplexity-ai/pplx-embed-v2-late-9b` | — | — | — | — | — | — |
 | `sentence-transformers/all-MiniLM-L12-v2` | 128 | 126 | — | — | — | — |
 | `sentence-transformers/all-MiniLM-L6-v2` | 256 | 254 | — | — | — | — |
 | `sentence-transformers/all-mpnet-base-v2` | 384 | 382 | — | — | — | — |
@@ -249,6 +257,7 @@ One row per model ID. The maximum input column shows a separate local budget whe
 | `voyage-code-4` | 32000 | 32000 | — | — | — | — |
 | `voyage-multimodal-3` | 32000 | 32000 | `voyage_multimodal` | — | — | — |
 | `voyage-multimodal-3.5` | 32000 | 32000 | `voyage_multimodal` | `voyage_multimodal` | — | — |
+| `vultr/VultronRetrieverPrime-Qwen3.5-8B-v2` | 262144 | — | — | — | — | — |
 
 ## Rerankers
 
@@ -275,6 +284,10 @@ Use [`rerank_pair`](application.md#reranking) for a text query and one candidate
 | `nvidia/Nemotron-3.5-Rerank-8B-BF16` | 32,768 | `nemotron_3_5_default` |
 | `nvidia/Nemotron-Labs-Agent-Context-Aware-Rerank-4B` | 32,768 | `nemotron_agent_default` |
 | `nvidia/llama-nemotron-rerank-1b-v2` | 8,192 | `llama_nemotron_v2` |
+| `rerank-2.5` | 32,000 | `voyage_sum` |
+| `rerank-2.5-lite` | 32,000 | `voyage_sum` |
+| `rerank-3` | 32,000 | `voyage_sum` |
+| `rerank-3-lite` | 32,000 | `voyage_sum` |
 
 ## Single-user prompts
 
@@ -550,6 +563,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | [Amazon-FMR](#amazon-fmr) | 3 | 0 |
 | [anthropic](#anthropic) | 20 | 0 |
 | [apodex](#apodex) | 2 | 0 |
+| [athrael-soju](#athrael-soju) | 1 | 0 |
 | [BAAI](#baai) | 5 | 0 |
 | [baidu](#baidu) | 1 | 0 |
 | [bosonai](#bosonai) | 2 | 0 |
@@ -564,7 +578,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | [dragonkue](#dragonkue) | 4 | 0 |
 | [facebook](#facebook) | 1 | 0 |
 | [fishaudio](#fishaudio) | 2 | 0 |
-| [google](#google) | 61 | 12 |
+| [google](#google) | 62 | 12 |
 | [gradium](#gradium) | 1 | 0 |
 | [hindsight-ai](#hindsight-ai) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
@@ -587,21 +601,23 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | [mistral](#mistral) | 27 | 0 |
 | [mistralai](#mistralai) | 20 | 0 |
 | [mixedbread-ai](#mixedbread-ai) | 1 | 0 |
-| [MongoDB](#mongodb) | 1 | 0 |
+| [MongoDB](#mongodb) | 5 | 0 |
 | [moonshotai](#moonshotai) | 10 | 0 |
 | [Motif-Technologies](#motif-technologies) | 3 | 0 |
 | [Nanbeige](#nanbeige) | 2 | 0 |
 | [naver-hyperclovax](#naver-hyperclovax) | 4 | 0 |
 | [nex-agi](#nex-agi) | 1 | 0 |
+| [NGA-KR](#nga-kr) | 1 | 0 |
 | [nlpai-lab](#nlpai-lab) | 8 | 0 |
 | [nomic-ai](#nomic-ai) | 3 | 0 |
 | [nvidia](#nvidia) | 65 | 0 |
 | [openai](#openai) | 67 | 8 |
 | [openbmb](#openbmb) | 3 | 0 |
 | [openrouter](#openrouter) | 3 | 0 |
+| [opensearch-project](#opensearch-project) | 1 | 0 |
 | [particle-ai](#particle-ai) | 2 | 0 |
 | [perplexity](#perplexity) | 4 | 0 |
-| [perplexity-ai](#perplexity-ai) | 2 | 0 |
+| [perplexity-ai](#perplexity-ai) | 6 | 0 |
 | [Qwen](#qwen) | 47 | 0 |
 | [RadixArk](#radixark) | 1 | 0 |
 | [RecursiveSI](#recursivesi) | 1 | 0 |
@@ -624,6 +640,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | [UCSC-VLAA](#ucsc-vlaa) | 4 | 0 |
 | [upstage](#upstage) | 4 | 0 |
 | [voyageai](#voyageai) | 11 | 0 |
+| [vultr](#vultr) | 1 | 0 |
 | [xai](#xai) | 7 | 0 |
 | [xiaomi](#xiaomi) | 5 | 0 |
 | [XiaomiMiMo](#xiaomimimo) | 1 | 0 |
@@ -786,6 +803,12 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `apodex-1.1-mini` | reasoning | [Checkpoint or SDK reference](https://huggingface.co/apodex/Apodex-1.1-mini/tree/4e4f109a5e32d1306dc6c75e4995a09c8b881811) | `apodex/Apodex-1.1-mini` | — | — | — |
 | `apodex/Apodex-1.1-mini` | reasoning | Published tokenizer | `apodex/Apodex-1.1-mini` | — | — | — |
+
+## athrael-soju
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `athrael-soju/ColQwen3.5-4.5B-v4` | embedding | Published tokenizer | `athrael-soju/ColQwen3.5-4.5B-v4` | — | — | — |
 
 ## BAAI
 
@@ -986,6 +1009,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | `gemma-4-31b-it` | reasoning | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
 | `gemma-4-e2b-it` | generation | Published tokenizer | `google/gemma-4-E2B-it` | — | — | — |
 | `gemma-4-e4b-it` | generation | Published tokenizer | `google/gemma-4-E4B-it` | — | — | — |
+| `google/embeddinggemma-2` | embedding | Published tokenizer | `google/embeddinggemma-2` | — | — | — |
 | `google/gemma-4-12B-it` | generation | Published tokenizer | `google/gemma-4-12B-it` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `google/gemma-4-26B-A4B-it` | generation | Published tokenizer | `google/gemma-4-26B-A4B-it` | — | — | — |
 | `google/gemma-4-31B-it` | generation | Published tokenizer | `google/gemma-4-31B-it` | — | — | — |
@@ -1300,6 +1324,10 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `MongoDB/voyage-4-nano` | embedding | Published tokenizer | `MongoDB/voyage-4-nano` | — | — | — |
+| `rerank-2.5` | reranking | Published tokenizer | `MongoDB/rerank-2.5` | — | — | — |
+| `rerank-2.5-lite` | reranking | Published tokenizer | `MongoDB/rerank-2.5-lite` | — | — | — |
+| `rerank-3` | reranking | Published tokenizer | `MongoDB/rerank-3` | — | — | — |
+| `rerank-3-lite` | reranking | Published tokenizer | `MongoDB/rerank-3-lite` | — | — | — |
 
 ## moonshotai
 
@@ -1345,6 +1373,12 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `nex-agi/Nex-N3-266B-Base` | generation | Published tokenizer | `nex-agi/Nex-N3-266B-Base` | — | — | — |
+
+## NGA-KR
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `NGA-KR/ko-embed-midm` | embedding | Published tokenizer | `NGA-KR/ko-embed-midm` | — | — | — |
 
 ## nlpai-lab
 
@@ -1525,6 +1559,12 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | `mistralai/mistral-large-4-0` | reasoning | [Checkpoint or SDK reference](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs/2026-10-10_090304) | `mistralai/Mistral-Large-4-1T-A52B` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 | `moonshotai/kimi-k2.7-code` | generation | [Checkpoint or SDK reference](https://github.com/tokenwaster/llm-testing-public/tree/0edab2520244ef34e1572959d0b3c1be335a46a4/runs) | `moonshotai/Kimi-K2.7-Code` | — | [50/50 checkpoint](evidence/featured-text-results.json) | — |
 
+## opensearch-project
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `opensearch-project/opensearch-neural-embed-v1` | embedding | Published tokenizer | `opensearch-project/opensearch-neural-embed-v1` | — | — | — |
+
 ## particle-ai
 
 | Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
@@ -1547,6 +1587,10 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `perplexity-ai/pplx-embed-v1-0.6b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v1-0.6b` | — | — | — |
 | `perplexity-ai/pplx-embed-v1-4b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v1-4b` | — | — | — |
+| `perplexity-ai/pplx-embed-v2-context-0.6b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v2-context-0.6b` | — | — | — |
+| `perplexity-ai/pplx-embed-v2-context-9b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v2-context-9b` | — | — | — |
+| `perplexity-ai/pplx-embed-v2-late-0.6b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v2-late-0.6b` | — | — | — |
+| `perplexity-ai/pplx-embed-v2-late-9b` | embedding | Published tokenizer | `perplexity-ai/pplx-embed-v2-late-9b` | — | — | — |
 
 ## Qwen
 
@@ -1767,6 +1811,12 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | `voyage-code-4` | embedding | Published tokenizer | `voyageai/voyage-code-4` | — | — | — |
 | `voyage-multimodal-3` | embedding | Published tokenizer | `voyageai/voyage-multimodal-3` | — | — | — |
 | `voyage-multimodal-3.5` | embedding | Published tokenizer | `voyageai/voyage-multimodal-3.5` | — | — | — |
+
+## vultr
+
+| Identifier | Task | Text method | External tokenizer | In cohort | SDK or checkpoint | Hosted |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| `vultr/VultronRetrieverPrime-Qwen3.5-8B-v2` | embedding | Published tokenizer | `vultr/VultronRetrieverPrime-Qwen3.5-8B-v2` | — | — | — |
 
 ## xai
 

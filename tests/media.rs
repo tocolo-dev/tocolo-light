@@ -446,9 +446,13 @@ fn deprecated_openai_images_support_only_unresized_patch_counts() {
 fn gemma4_images_resize_up_and_down_before_pooling() {
     use tocolo::Detail::*;
 
-    for model in ["google/gemma-4-12B-it", "gemma-4-31b-it"] {
+    for model in [
+        "google/gemma-4-12B-it",
+        "gemma-4-31b-it",
+        "google/embeddinggemma-2",
+    ] {
         let c = Counter::new(model, Options::default()).unwrap();
-        // Both Gemma processors resize even tiny inputs to the target area.
+        // Gemma processors resize even tiny inputs to the target area.
         // A square fills a 16×16 merged grid at the default budget of 280.
         for (detail, expected) in [(Low, 66), (Auto, 258), (High, 531), (Original, 1091)] {
             for edge in [1, 480, 2048, u32::MAX] {

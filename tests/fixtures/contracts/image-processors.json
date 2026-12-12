@@ -5,6 +5,10 @@
   "torchvision": "0.23.0",
   "gemma4": {
     "models": {
+      "google/embeddinggemma-2": {
+        "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+        "sha256": "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4"
+      },
       "google/gemma-4-12B-it": {
         "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
         "sha256": "9788bdb6a021b3170357cd3587b5d622b1177561ad3c5bf43d73728fd71aeacb"

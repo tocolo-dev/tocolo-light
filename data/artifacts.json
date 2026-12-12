@@ -603,6 +603,34 @@
     "revision": "ce7f4df87d2e05262f5775f373dac4772f134041",
     "sha256": "bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e"
   },
+  "MongoDB/rerank-2.5": {
+    "bytes": 7031645,
+    "license": "see-provider-terms",
+    "revision": "5cf631991ecd82024c3dc64d8e34de27318d5b9e",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "asset_only": true
+  },
+  "MongoDB/rerank-2.5-lite": {
+    "bytes": 7031645,
+    "license": "see-provider-terms",
+    "revision": "cd39f6e7342335e12609121952aa3cc749628b3c",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "asset_only": true
+  },
+  "MongoDB/rerank-3": {
+    "bytes": 7031645,
+    "license": "apache-2.0",
+    "revision": "2d2c29517b5c3bbf130c879fda12b1678e598158",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "asset_only": true
+  },
+  "MongoDB/rerank-3-lite": {
+    "bytes": 7031645,
+    "license": "apache-2.0",
+    "revision": "a44217a6a784556353ae851355d7852d2bc80f40",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "asset_only": true
+  },
   "MongoDB/voyage-4-nano": {
     "bytes": 7031645,
     "license": "apache-2.0",
@@ -664,6 +692,12 @@
         "<|endofturn|>"
       ]
     }
+  },
+  "NGA-KR/ko-embed-midm": {
+    "bytes": 10398734,
+    "license": "mit",
+    "revision": "6372c063f30e4705d4863ffb8ca4b23cd0176388",
+    "sha256": "6c7d0b5f63fde708270e0ef611d782924195880771c979a2e67351405a083b99"
   },
   "Nanbeige/Nanbeige4.3-33B": {
     "bytes": 18450979,
@@ -1480,6 +1514,13 @@
     "bytes": 12807982,
     "license": "apache-2.0"
   },
+  "athrael-soju/ColQwen3.5-4.5B-v4": {
+    "revision": "39aef25e3d7306f3722283b9ae93dccdcdb6aaee",
+    "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
+    "bytes": 19989325,
+    "license": "apache-2.0",
+    "pattern": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+  },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "revision": "ace1100dcde7bf4eb06add6ae11ce4f43a11ddfe",
     "sha256": "20e7c81f36fdfb90db664583fc6426d5c2ac6d6bcaf631c910941a8d8f30f2d9",
@@ -1867,6 +1908,17 @@
     "sha256": "f24e08099d45a8adf3f52f5f0b03276e433bb9d689bb15fcbcc48ce58744588b",
     "bytes": 12217872,
     "license": "fish-audio-research-license"
+  },
+  "google/embeddinggemma-2": {
+    "bytes": 32170510,
+    "license": "apache-2.0",
+    "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+    "sha256": "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4",
+    "embedding_special_tokens": 2,
+    "vision": "gemma4",
+    "vision_models": [
+      "google/embeddinggemma-2"
+    ]
   },
   "google/gemma-4-12B-it": {
     "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
@@ -4540,6 +4592,13 @@
       "tokenizer_config_sha256": "e9b1064649e771d7a8e15637c68b2d2749724877ba3648bd74a4ece31c26303b"
     }
   },
+  "opensearch-project/opensearch-neural-embed-v1": {
+    "bytes": 11423705,
+    "license": "apache-2.0",
+    "revision": "6bf3d28a4d19a62ef1a396c31ae9b13eccd798ba",
+    "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+    "embedding_special_tokens": 1
+  },
   "perplexity-ai/pplx-embed-v1-0.6b": {
     "bytes": 11422837,
     "license": "mit",
@@ -4551,6 +4610,30 @@
     "license": "mit",
     "revision": "06456497a00540a582918fe8dcd3a5eabb207772",
     "sha256": "c6fb5c5bbba5fa5f8332edfb6d8aa67bd7fb3d75365b1765f108201698eaebf5"
+  },
+  "perplexity-ai/pplx-embed-v2-context-0.6b": {
+    "bytes": 19989896,
+    "license": "mit",
+    "revision": "91073e9a1fa6f797033647ee7acc6ff27aad77fb",
+    "sha256": "d76b678db762df7761041239ca8950fb190135c94bb66ce8aeff5a0ff2933cf5"
+  },
+  "perplexity-ai/pplx-embed-v2-context-9b": {
+    "bytes": 19989896,
+    "license": "mit",
+    "revision": "dab89ff203fc943c4ca16e51c5882ff92790d758",
+    "sha256": "d76b678db762df7761041239ca8950fb190135c94bb66ce8aeff5a0ff2933cf5"
+  },
+  "perplexity-ai/pplx-embed-v2-late-0.6b": {
+    "bytes": 19989705,
+    "license": "mit",
+    "revision": "7bba8e7cf2075dec747fa8557f41eb90e70361ed",
+    "sha256": "a171436d73b1d30b9ba99ff6b7f15efcf45cf428b6ff908842286a8057030b1c"
+  },
+  "perplexity-ai/pplx-embed-v2-late-9b": {
+    "bytes": 19989705,
+    "license": "mit",
+    "revision": "e6f9fd05b69356dec68b9b15443d3e963f3d2c09",
+    "sha256": "a171436d73b1d30b9ba99ff6b7f15efcf45cf428b6ff908842286a8057030b1c"
   },
   "reflection/Beam-1.0-501B-A23B": {
     "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
@@ -5142,6 +5225,13 @@
     "revision": "e33df0507cb152ea6fc576e5d96d9c51443e4191",
     "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
     "asset_only": true
+  },
+  "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2": {
+    "revision": "0dbad6137ccfcd9f34bb6999671aef6d9335070a",
+    "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
+    "bytes": 19989325,
+    "license": "apache-2.0",
+    "pattern": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
   },
   "xai-org/grok-2": {
     "asset_only": true,

@@ -635,6 +635,14 @@ impl ByteLevelBpe {
         bytes: &[u8],
         extra_special: Option<&str>,
     ) -> Result<Option<Self>, Error> {
+        Self::try_load_configured(bytes, extra_special, None)
+    }
+
+    pub(crate) fn try_load_configured(
+        bytes: &[u8],
+        extra_special: Option<&str>,
+        split_pattern: Option<&str>,
+    ) -> Result<Option<Self>, Error> {
         let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
             Ok(p) => p,
             Err(_) => {
@@ -670,9 +678,32 @@ impl ByteLevelBpe {
         };
 
         // 3. Pre-tokenizer must end in ByteLevel (add_prefix_space=false) with Split/Digits stages.
-        let Some(pt) = parsed.pre_tokenizer else {
+        let Some(mut pt) = parsed.pre_tokenizer else {
             return Ok(None);
         };
+        if let Some(pattern) = split_pattern {
+            let [split, byte] = pt.pretokenizers.as_mut_slice() else {
+                return Ok(None);
+            };
+            if pt.kind != "Sequence"
+                || split.kind != "Split"
+                || split.behavior.as_deref() != Some("Isolated")
+                || split.invert.unwrap_or(false)
+                || byte.kind != "ByteLevel"
+                || byte.use_regex != Some(false)
+            {
+                return Ok(None);
+            }
+            let Some(raw) = split
+                .pattern
+                .as_mut()
+                .filter(|p| p.literal.is_none())
+                .and_then(|p| p.regex.as_mut())
+            else {
+                return Ok(None);
+            };
+            pattern.clone_into(raw);
+        }
         let Some(stages) = parse_bytelevel_pretokenizer(&pt)? else {
             return Ok(None);
         };
@@ -2658,6 +2689,31 @@ mod tests {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_split_does_not_change_the_serialized_tokenizer() {
+        let (bytes, _) = gpt2_byte_maps();
+        let mut vocab: serde_json::Map<_, _> = bytes
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        vocab.insert("ab".into(), 256.into());
+        let mut spec = serde_json::json!({
+            "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                {"type":"Split","pattern":{"Regex":"[a-z]"},"behavior":"Isolated"},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+            ]},
+            "model":{"type":"BPE","vocab":vocab,"merges":[["a","b"]]}
+        });
+        let load = |spec: &serde_json::Value, pat| {
+            ByteLevelBpe::try_load_configured(spec.to_string().as_bytes(), None, pat).unwrap()
+        };
+        assert_eq!(load(&spec, None).unwrap().count("ab"), 2);
+        assert_eq!(load(&spec, Some("[a-z]+")).unwrap().count("ab"), 1);
+        spec["pre_tokenizer"]["pretokenizers"][0]["invert"] = true.into();
+        assert!(load(&spec, Some("[a-z]+")).is_none());
+    }
 
     #[test]
     fn missing_controls_apply_between_split_and_merge() {

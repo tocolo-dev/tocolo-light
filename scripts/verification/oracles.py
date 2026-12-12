@@ -8,7 +8,6 @@ from functools import lru_cache
 import sentencepiece as spm
 import tiktoken
 from tocolo import Counter
-from tokenizers import Tokenizer
 from common import (
     ROOT,
     BUNDLED_MODELS,
@@ -21,6 +20,7 @@ from common import (
 
 sys.path.insert(0, str(ROOT / "scripts/eval"))
 from deberta_reference import deberta_tokenizer
+from hf_reference import hf_tokenizer
 
 SEED = 612455
 PINS = read(ROOT / "data/artifacts.json")
@@ -274,7 +274,7 @@ def check_embedding_limits(engine, assigned):
     for row in assigned:
         if row["task"] != "embedding" or row.get("artifact") != row["id"]:
             continue
-        if not row.get("vision"):
+        if row.get("vision") in (None, "gemma4"):
             expect(PINS[row["id"]].get("embedding_special_tokens", 0), reserved)
             if not checked_sequence:
                 # The empty-sequence count alone cannot detect duplicated
@@ -302,7 +302,7 @@ def compare_config(c, path, pin, model, assigned):
         texts.extend(forms)
         evidence["hangul_forms"] = len(forms)
     if fmt in ("tokenizer.json", "canary_salm"):
-        engine = Tokenizer.from_file(str(path))
+        engine = hf_tokenizer(path, pin)
         engine.no_padding()
         engine.no_truncation()
         check_embedding_limits(engine, assigned)

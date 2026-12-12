@@ -10,6 +10,7 @@
 cargo install --path . --locked --features cli,parallel
 tocolo --cache ./tokenizers cache install skt/A.X-K2
 tocolo --cache ./tokenizers cache install kakaocorp/kanana-2-3b-embedding
+tocolo --cache ./tokenizers cache install NGA-KR/ko-embed-midm
 tocolo --cache ./tokenizers cache install nlpai-lab/KURE-Reranker-nano
 ```
 
@@ -57,6 +58,17 @@ with Counter("kakaocorp/kanana-2-3b-embedding", cache="./tokenizers",
     request = {"messages": [{"role": "user", "content": parts}]}
     assert model.text(query)["tokens"] == 6
     assert model.profile_request(request)["total"] == 7
+```
+
+[`NGA-KR/ko-embed-midm`](https://huggingface.co/NGA-KR/ko-embed-midm/blob/6372c063f30e4705d4863ffb8ca4b23cd0176388/config_sentence_transformers.json)은 질의에만 접두사를 붙입니다. 접두사 끝의 공백을 살려 질의와 이어 붙인 뒤 한 번에 세세요. 아래 예시에서 접두사와 질의를 따로 세면 17토큰과 15토큰이지만, 이어 붙이면 30토큰입니다. 질의는 접두사를 포함해 최대 512토큰까지 입력할 수 있습니다.
+
+```python
+from tocolo import Counter
+
+prefix = "Instruct: Given a question, retrieve passages that answer the question\nQuery: "
+query = "서울역에서 부산행 KTX는 몇 번 승강장에서 타나요?"
+with Counter("NGA-KR/ko-embed-midm", cache="./tokenizers", exact_text=True) as model:
+    assert model.text_tokens(prefix + query) == 30
 ```
 
 검색 결과를 재정렬하는 모델은 질의와 후보 문서를 한 쌍으로 읽습니다. 같은 질의로 문서 10개를 비교하면 질의도 10번 들어갑니다. `rerank_pair`는 각 쌍에 필요한 구분자와 기본 지시문을 포함해 **길이 제한으로 잘리기 전**의 토큰 수를 계산합니다. 문서에 점수를 매기거나 순위를 정하는 기능은 없습니다.

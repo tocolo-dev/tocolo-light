@@ -400,6 +400,13 @@
       "reference_counts_sha256": "9496558908ac2bdef7b62b5ae1f27b3921ec6de6e91ac3b17e694b67543c2b3e"
     },
     {
+      "model": "NGA-KR/ko-embed-midm",
+      "revision": "6372c063f30e4705d4863ffb8ca4b23cd0176388",
+      "sha256": "6c7d0b5f63fde708270e0ef611d782924195880771c979a2e67351405a083b99",
+      "size": 10398734,
+      "reference_counts_sha256": "c012d5aa7689f1e46128443429203727f96a3bb849b7cc133e61d75e936c0cb2"
+    },
+    {
       "model": "dragonkue/bge-reranker-v2-m3-ko",
       "revision": "2aca5884ecac490192af9ebd86836d9073d826cd",
       "sha256": "b74659c780d49afad7a7b9799868f75cbd3014fb6c34956e85a793028d38094a",

@@ -230,7 +230,7 @@ pub struct Model {
 pub struct Artifact {
     /// Tokenizer file format (`None` for standard `tokenizer.json`, or `"tiktoken"`, `"tekken"`, `"sentencepiece"`, etc.).
     pub format: Option<String>,
-    /// Optional explicit regex pre-tokenization pattern for ranked BPE files.
+    /// Split pattern for ranked BPE, or a checkpoint override of the single HF regex split.
     pub pattern: Option<String>,
     /// Optional provider-specific chunking profile (`"kimi"`, `"dashscope"`, `"grok_ascii_words_v1"`).
     pub chunking: Option<String>,
@@ -250,7 +250,7 @@ pub struct Artifact {
     /// Verified single-user chat template profile, if available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_template: Option<crate::UserTemplate>,
-    /// Automatic markers added by the pinned tokenizer to a single text
+    /// Automatic markers added by the pinned tokenizer to a single
     /// embedding input. Raw text operations always exclude this framing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedding_special_tokens: Option<u8>,
@@ -426,7 +426,7 @@ impl Model {
     // bytes can back different wrappers (e.g. Qwen3 text and Qwen3-VL).
     pub(crate) fn embedding_special_tokens(&self) -> u64 {
         if self.task != "embedding"
-            || self.vision.is_some()
+            || !matches!(self.vision, None | Some(Vision::Gemma4))
             || self.artifact.as_deref() != Some(self.id.as_str())
         {
             return 0;

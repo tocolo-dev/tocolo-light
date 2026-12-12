@@ -49,11 +49,17 @@ For `jinaai/jina-embeddings-v4`, call `image` for the visual positions alone. Th
 
 We checked 32 sizes against Transformers 5.23.0 `Qwen2VLImageProcessor` using the pinned configuration. All 30 accepted grids and both aspect ratio rejections matched. Expanding each accepted grid in the single-image template and encoding it with the checkpoint tokenizer reproduced all 30 request totals. This checks local inputs before batch padding.
 
+### Visual retrieval queries
+
+The [VultronRetrieverPrime v2](https://huggingface.co/vultr/VultronRetrieverPrime-Qwen3.5-8B-v2/blob/0dbad6137ccfcd9f34bb6999671aef6d9335070a/tokenizer_config.json) and [ColQwen3.5 v4](https://huggingface.co/athrael-soju/ColQwen3.5-4.5B-v4/blob/39aef25e3d7306f3722283b9ae93dccdcdb6aaee/tokenizer_config.json) checkpoints configure a split rule that keeps combining marks with letters. Open the checkpoint by ID to use this rule (`tokenizer.json+split`). Loading the tokenizer file alone as a custom tokenizer uses the split stored in that file.
+
+For example, `नमस्ते दुनिया` costs six raw tokens with the configured split and ten with the standalone file. The [Sentence Transformers query template](https://huggingface.co/vultr/VultronRetrieverPrime-Qwen3.5-8B-v2/blob/0dbad6137ccfcd9f34bb6999671aef6d9335070a/additional_chat_templates/sentence_transformers.jinja) appends ten `<|endoftext|>` markers, giving sixteen positions. Reserve these ten positions once per query. Both profiles cover raw text only. The model configuration allows 262,144 positions and a deployment can impose a lower limit.
+
 ### Short text windows
 
 Count the query instruction, separator and text together because tokens can cross their boundaries. For the single-sequence checkpoints below, `text` returns the raw count. Pass it to `check_context`. The raw input limit already reserves the automatic markers.
 
-`count_request` includes the markers in `breakdown.framing`. Tocolo reads the reviewed `embedding_special_tokens` value for the specific [checkpoint](../data/artifacts.json). There are 35 text-only checkpoints with one or two markers. For example, an input of 254 raw tokens fills all 256 positions on MiniLM L6. For a complete request, use the context result from `profile_request` or compare the processed total with `request_limits()` in Rust. Feeding the processed count back into the raw limit would charge the markers twice. The request remains an estimate because a host may customize its processor.
+`count_request` includes the markers in `breakdown.framing`. Tocolo reads the reviewed `embedding_special_tokens` value for the specific [checkpoint](../data/artifacts.json). For example, an input of 254 raw tokens fills all 256 positions on MiniLM L6. For a complete request, use the context result from `profile_request` or compare the processed total with `request_limits()` in Rust. Feeding the processed count back into the raw limit would charge the markers twice. The request remains an estimate because a host may customize its processor.
 
 For a retrieval index, split each source document at the raw input limit and check the final text sent for each chunk. This example assumes the pinned BGE tokenizer is installed in `./tokenizers`. Pass that directory to Python explicitly. Reuse the counter across documents.
 
@@ -93,6 +99,16 @@ The two rows show 510 and 90 raw tokens, or 512 and 92 positions after adding `[
 Perplexity Embed v1 [0.6B](https://huggingface.co/perplexity-ai/pplx-embed-v1-0.6b/tree/2c4d510dd4a732063c31a0f70193e35067b51fd8) and [4B](https://huggingface.co/perplexity-ai/pplx-embed-v1-4b/tree/06456497a00540a582918fe8dcd3a5eabb207772) have a 32,768-position window and a 32,000-token input limit. The difference is a policy limit. Do not add 768 tokens to the count or reuse the v1 rule for contextual embeddings.
 
 Qwen's pinned tokenizer appends `<|endoftext|>`. With truncation at the advertised 32K length, supplying 32,768 raw tokens drops one input token. If your deployment changes the sequence length or disables automatic special tokens, supply its own limits.
+
+For [OpenSearch Neural Embed v1](https://huggingface.co/opensearch-project/opensearch-neural-embed-v1/tree/6bf3d28a4d19a62ef1a396c31ae9b13eccd798ba), the direct checkpoint fits 8,191 raw tokens plus EOS. The [query prompt](https://huggingface.co/opensearch-project/opensearch-neural-embed-v1/blob/6bf3d28a4d19a62ef1a396c31ae9b13eccd798ba/config_sentence_transformers.json) ends at `Query:` without a space. The [OpenSearch plugin](https://docs.opensearch.org/latest/ml-commons-plugin/pretrained-models/) applies its own prompt and truncates at 512.
+
+[EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2/blob/f9972ac22e696a105c482202646979e33e4b5a1e/config_sentence_transformers.json) has room for 8,190 raw tokens plus two sequence markers. Include the task prompt in your input. For search, count `task: search result | query: ` with the query and `title: none | text: ` with each untitled document.
+
+For an [image input](https://huggingface.co/google/embeddinggemma-2/blob/f9972ac22e696a105c482202646979e33e4b5a1e/processor_config.json), pass one image part with optional text before or after it. The image part supplies the placeholder. A square uses 256 visual positions and two image markers at default detail. The complete request uses 260 positions plus your text. Other shapes can differ. Use the checkpoint processor directly for grouped images, audio or video.
+
+Perplexity’s [0.6B](https://huggingface.co/perplexity-ai/pplx-embed-v2-late-0.6b/blob/7bba8e7cf2075dec747fa8557f41eb90e70361ed/sentence_bert_config.json) and [9B](https://huggingface.co/perplexity-ai/pplx-embed-v2-late-9b/blob/e6f9fd05b69356dec68b9b15443d3e963f3d2c09/sentence_bert_config.json) late-interaction models encode queries and documents separately. Their default limits are 1,024 query tokens and 4,096 document tokens, including the [role prefix](https://huggingface.co/perplexity-ai/pplx-embed-v2-late-9b/blob/e6f9fd05b69356dec68b9b15443d3e963f3d2c09/config_sentence_transformers.json). Pass `"[Q] " + query` or `"[D] " + document` to the raw counter. Keep the final space in each prefix. It makes the prefix a single special token. Tocolo leaves the role-independent limit unset.
+
+The [0.6B](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b/blob/91073e9a1fa6f797033647ee7acc6ff27aad77fb/config.json) and [9B](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-9b/blob/dab89ff203fc943c4ca16e51c5882ff92790d758/config.json) v2 Context checkpoints allow 262,144 tokens per sequence including the same role prefix. Count one prefixed query or single-chunk document at a time. The literal `<|chunk_sep|>` takes one token here and six on v2 Late. Tocolo counts supplied text only. It does not format nested chunks or apply [hosted limits](https://docs.perplexity.ai/docs/embeddings/contextualized-embeddings).
 
 ## Language model media
 

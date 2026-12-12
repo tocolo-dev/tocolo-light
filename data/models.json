@@ -674,6 +674,18 @@
     "single_user": true
   },
   {
+    "id": "NGA-KR/ko-embed-midm",
+    "provider": "NGA-KR",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "NGA-KR/ko-embed-midm",
+    "released": "2026-10-27",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 512
+    }
+  },
+  {
     "id": "Nanbeige/Nanbeige4.3-33B",
     "provider": "Nanbeige",
     "task": "generation",
@@ -1542,6 +1554,17 @@
     "limits": {
       "context_window": 262144
     }
+  },
+  {
+    "id": "athrael-soju/ColQwen3.5-4.5B-v4",
+    "provider": "athrael-soju",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "athrael-soju/ColQwen3.5-4.5B-v4",
+    "limits": {
+      "context_window": 262144
+    },
+    "released": "2026-11-17"
   },
   {
     "id": "baidu/ERNIE-5.5-Flash-Preview",
@@ -3370,6 +3393,19 @@
       "context_window": 1048576,
       "max_output_tokens": 131072
     }
+  },
+  {
+    "id": "google/embeddinggemma-2",
+    "provider": "google",
+    "task": "embedding",
+    "released": "2026-10-06",
+    "backend": "artifact",
+    "artifact": "google/embeddinggemma-2",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "vision": "gemma4"
   },
   {
     "id": "google/gemini-3.1-flash-lite-preview",
@@ -7256,6 +7292,18 @@
     "single_user": true
   },
   {
+    "id": "opensearch-project/opensearch-neural-embed-v1",
+    "provider": "opensearch-project",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "opensearch-project/opensearch-neural-embed-v1",
+    "released": "2026-11-06",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8191
+    }
+  },
+  {
     "id": "particle-1",
     "provider": "particle-ai",
     "task": "reasoning",
@@ -7299,6 +7347,46 @@
       "context_window": 32768,
       "max_input_tokens": 32000
     }
+  },
+  {
+    "id": "perplexity-ai/pplx-embed-v2-context-0.6b",
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-11-03",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-context-0.6b",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262144
+    }
+  },
+  {
+    "id": "perplexity-ai/pplx-embed-v2-context-9b",
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-11-03",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-context-9b",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262144
+    }
+  },
+  {
+    "id": "perplexity-ai/pplx-embed-v2-late-0.6b",
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-10-07",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-late-0.6b"
+  },
+  {
+    "id": "perplexity-ai/pplx-embed-v2-late-9b",
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-10-07",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-late-9b"
   },
   {
     "id": "qwen-audio-3.0-realtime-flash",
@@ -7899,6 +7987,50 @@
       "context_window": 1048576,
       "max_output_tokens": 131072
     }
+  },
+  {
+    "id": "rerank-2.5",
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-2.5",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2025-08-11"
+  },
+  {
+    "id": "rerank-2.5-lite",
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-2.5-lite",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2025-08-11"
+  },
+  {
+    "id": "rerank-3",
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-3",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2026-09-30"
+  },
+  {
+    "id": "rerank-3-lite",
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-3-lite",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2026-09-30"
   },
   {
     "id": "ricursiveAI/Ripple-65B-Preview",
@@ -8775,6 +8907,17 @@
       "context_window": 32000,
       "max_input_tokens": 32000
     }
+  },
+  {
+    "id": "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2",
+    "provider": "vultr",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2",
+    "limits": {
+      "context_window": 262144
+    },
+    "released": "2026-11-19"
   },
   {
     "id": "zai-org/GLM-4.5",

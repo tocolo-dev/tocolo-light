@@ -15,6 +15,16 @@
     "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
   },
   {
+    "file": "qwen35_vultron.json",
+    "url": "https://huggingface.co/vultr/VultronRetrieverPrime-Qwen3.5-8B-v2/raw/0dbad6137ccfcd9f34bb6999671aef6d9335070a/tokenizer_config.json",
+    "sha256": "20d688af7488f38bd680b8826607a4b253be0f34df6d703a97e2a4e7fbd494a3"
+  },
+  {
+    "file": "qwen35_colqwen.json",
+    "url": "https://huggingface.co/athrael-soju/ColQwen3.5-4.5B-v4/raw/39aef25e3d7306f3722283b9ae93dccdcdb6aaee/tokenizer_config.json",
+    "sha256": "4b79e335f5a5052cbe49c8a93d51c09c9a544fa1893bcd7d64daadb53eaf02b0"
+  },
+  {
     "file": "qwen35.json",
     "url": "https://huggingface.co/Qwen/Qwen3.5-27B/raw/81a287ca484a5e71148f5beb7f367bb5286d70f9/preprocessor_config.json",
     "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"

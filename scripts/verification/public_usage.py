@@ -60,26 +60,73 @@ def recordings(checkout, manifest):
         yield pin, json.loads(raw)
 
 
-def summarize(rows, previous=None):
+def request_controls(body):
+    """Classify verified wire fields without retaining the user's text or schemas."""
+    labels = []
+    tools = body.get("tools") or []
+    if tools:
+        if any(
+            "functionDeclarations" in t or "function_declarations" in t for t in tools
+        ):
+            labels.append("function_declarations")
+        else:
+            labels.append("tools")
+    config = body.get("generationConfig") or body.get("generation_config") or {}
+    formats = (
+        body.get("output_format"),
+        (body.get("output_config") or {}).get("format"),
+        (body.get("text") or {}).get("format"),
+        body.get("response_format"),
+    )
+    if any(
+        config.get(key) is not None
+        for key in (
+            "responseJsonSchema",
+            "responseSchema",
+            "response_json_schema",
+            "response_schema",
+        )
+    ) or any(isinstance(f, dict) and f.get("type") == "json_schema" for f in formats):
+        labels.append("schema")
+    mode = (body.get("thinking") or {}).get("type")
+    if mode in ("enabled", "adaptive", "disabled"):
+        labels.append(f"thinking_{mode}")
+    return "+".join(labels) or "other"
+
+
+def summarize(rows, previous=None, *, by_controls=False):
     grouped = defaultdict(list)
     keys = set()
     for row in rows:
         key = row["provider"], row["endpoint"], row["model"], row["wire_sha256"]
         require(key not in keys, "duplicate request for the same model")
         keys.add(key)
-        grouped[f"{row['provider']}/{row['endpoint']}"].append(row)
+        name = f"{row['provider']}/{row['endpoint']}"
+        if by_controls:
+            name += f"/{row['controls']}"
+        grouped[name].append(row)
 
     summary = {}
     for name, group in sorted(grouped.items()):
         errors = [r["error"] for r in group]
+        absolute = sorted(map(abs, errors))
+        exact = [r for r in group if r.get("local_quality") == "exact"]
         stats = {
             "cases": len(group),
             "models": len({r["model"] for r in group}),
+            "wire_bodies": len({r["wire_sha256"] for r in group}),
             "matches": errors.count(0),
+            "exact_claims": len(exact),
+            "exact_mismatches": sum(r["error"] != 0 for r in exact),
+            "within_one": sum(x <= 1 for x in absolute),
             "under": sum(x < 0 for x in errors),
+            "under_by_10_or_more": sum(x <= -10 for x in errors),
+            "over_by_10_or_more": sum(x >= 10 for x in errors),
             "min_error": min(errors),
             "max_error": max(errors),
-            "mean_absolute_error": sum(map(abs, errors)) / len(errors),
+            "mean_absolute_error": sum(absolute) / len(errors),
+            # Nearest-rank percentile. For fewer than 20 cases this is the maximum.
+            "p95_absolute_error": absolute[(95 * len(errors) - 1) // 100],
         }
         if previous is not None:
             changes = [
@@ -128,6 +175,8 @@ def replay(checkout, cache, manifest, baseline=None):
                 row["provider"] = "openrouter"
             else:
                 row = direct_input(pin, item, pool)
+            # Both paths already checked this value against the recorded bytes.
+            row["controls"] = request_controls(item["request"]["canonical_json"])
             rows.append(row)
     previous = None
     if baseline is not None:
@@ -141,6 +190,7 @@ def replay(checkout, cache, manifest, baseline=None):
         "files_sha256": manifest["files_sha256"],
         "bodies": len({row["wire_sha256"] for row in rows}),
         "summary": summarize(rows, previous),
+        "by_controls": summarize(rows, previous, by_controls=True),
         "rows": rows,
     }
 

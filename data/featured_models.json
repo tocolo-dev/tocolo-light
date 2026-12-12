@@ -454,6 +454,18 @@
     },
     "source": "https://huggingface.co/Motif-Technologies/Motif-3/tree/2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a"
   },
+  "NGA-KR/ko-embed-midm": {
+    "provider": "NGA-KR",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "NGA-KR/ko-embed-midm",
+    "released": "2026-10-27",
+    "limits": {
+      "context_window": 512,
+      "max_input_tokens": 512
+    },
+    "source": "https://huggingface.co/NGA-KR/ko-embed-midm/tree/6372c063f30e4705d4863ffb8ca4b23cd0176388"
+  },
   "Nanbeige/Nanbeige4.3-33B": {
     "provider": "Nanbeige",
     "task": "generation",
@@ -1008,6 +1020,17 @@
     },
     "source": "https://huggingface.co/apodex/Apodex-1.1-mini/tree/4e4f109a5e32d1306dc6c75e4995a09c8b881811"
   },
+  "athrael-soju/ColQwen3.5-4.5B-v4": {
+    "provider": "athrael-soju",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "athrael-soju/ColQwen3.5-4.5B-v4",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/athrael-soju/ColQwen3.5-4.5B-v4/tree/39aef25e3d7306f3722283b9ae93dccdcdb6aaee",
+    "released": "2026-11-17"
+  },
   "baidu/ERNIE-5.5-Flash-Preview": {
     "provider": "baidu",
     "task": "reasoning",
@@ -1531,6 +1554,18 @@
       "context_window": 1048576,
       "max_output_tokens": 131072
     }
+  },
+  "google/embeddinggemma-2": {
+    "provider": "google",
+    "task": "embedding",
+    "released": "2026-10-06",
+    "backend": "artifact",
+    "artifact": "google/embeddinggemma-2",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8190
+    },
+    "source": "https://huggingface.co/google/embeddinggemma-2/tree/f9972ac22e696a105c482202646979e33e4b5a1e"
   },
   "google/gemini-3.1-flash-lite-preview": {
     "provider": "openrouter",
@@ -3884,6 +3919,18 @@
     },
     "source": "https://huggingface.co/openbmb/MiniCPM5-2B/tree/42433e90dad95123ab87729fd7011e7110629556"
   },
+  "opensearch-project/opensearch-neural-embed-v1": {
+    "provider": "opensearch-project",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "opensearch-project/opensearch-neural-embed-v1",
+    "released": "2026-11-06",
+    "limits": {
+      "context_window": 8192,
+      "max_input_tokens": 8191
+    },
+    "source": "https://huggingface.co/opensearch-project/opensearch-neural-embed-v1/tree/6bf3d28a4d19a62ef1a396c31ae9b13eccd798ba"
+  },
   "particle-1": {
     "provider": "particle-ai",
     "task": "reasoning",
@@ -3928,6 +3975,46 @@
       "max_input_tokens": 32000
     },
     "source": "https://huggingface.co/perplexity-ai/pplx-embed-v1-4b/tree/06456497a00540a582918fe8dcd3a5eabb207772"
+  },
+  "perplexity-ai/pplx-embed-v2-context-0.6b": {
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-11-03",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-context-0.6b",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262144
+    },
+    "source": "https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b/tree/91073e9a1fa6f797033647ee7acc6ff27aad77fb"
+  },
+  "perplexity-ai/pplx-embed-v2-context-9b": {
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-11-03",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-context-9b",
+    "limits": {
+      "context_window": 262144,
+      "max_input_tokens": 262144
+    },
+    "source": "https://huggingface.co/perplexity-ai/pplx-embed-v2-context-9b/tree/dab89ff203fc943c4ca16e51c5882ff92790d758"
+  },
+  "perplexity-ai/pplx-embed-v2-late-0.6b": {
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-10-07",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-late-0.6b",
+    "source": "https://huggingface.co/perplexity-ai/pplx-embed-v2-late-0.6b/tree/7bba8e7cf2075dec747fa8557f41eb90e70361ed"
+  },
+  "perplexity-ai/pplx-embed-v2-late-9b": {
+    "provider": "perplexity-ai",
+    "task": "embedding",
+    "released": "2026-10-07",
+    "backend": "artifact",
+    "artifact": "perplexity-ai/pplx-embed-v2-late-9b",
+    "source": "https://huggingface.co/perplexity-ai/pplx-embed-v2-late-9b/tree/e6f9fd05b69356dec68b9b15443d3e963f3d2c09"
   },
   "qwen-audio-3.0-realtime-flash": {
     "provider": "alibaba",
@@ -4049,6 +4136,50 @@
       "max_output_tokens": 131072
     },
     "source": "https://huggingface.co/reflection/Beam-1.0-501B-A23B/tree/c44fcf32af1019a6d7761d9bf3488dfec85d0b82"
+  },
+  "rerank-2.5": {
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-2.5",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2025-08-11",
+    "source": "https://huggingface.co/MongoDB/rerank-2.5/tree/5cf631991ecd82024c3dc64d8e34de27318d5b9e"
+  },
+  "rerank-2.5-lite": {
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-2.5-lite",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2025-08-11",
+    "source": "https://huggingface.co/MongoDB/rerank-2.5-lite/tree/cd39f6e7342335e12609121952aa3cc749628b3c"
+  },
+  "rerank-3": {
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-3",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2026-09-30",
+    "source": "https://huggingface.co/MongoDB/rerank-3/tree/2d2c29517b5c3bbf130c879fda12b1678e598158"
+  },
+  "rerank-3-lite": {
+    "provider": "MongoDB",
+    "task": "reranking",
+    "backend": "artifact",
+    "artifact": "MongoDB/rerank-3-lite",
+    "limits": {
+      "context_window": 32000
+    },
+    "released": "2026-09-30",
+    "source": "https://huggingface.co/MongoDB/rerank-3-lite/tree/a44217a6a784556353ae851355d7852d2bc80f40"
   },
   "ricursiveAI/Ripple-65B-Preview": {
     "provider": "ricursiveAI",
@@ -4677,6 +4808,17 @@
       "context_window": 32000,
       "max_input_tokens": 32000
     }
+  },
+  "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2": {
+    "provider": "vultr",
+    "task": "embedding",
+    "backend": "artifact",
+    "artifact": "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2",
+    "limits": {
+      "context_window": 262144
+    },
+    "source": "https://huggingface.co/vultr/VultronRetrieverPrime-Qwen3.5-8B-v2/tree/0dbad6137ccfcd9f34bb6999671aef6d9335070a",
+    "released": "2026-11-19"
   },
   "zai-org/GLM-5.2": {
     "provider": "zai-org",

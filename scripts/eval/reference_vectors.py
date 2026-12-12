@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import tiktoken
-from tokenizers import Tokenizer
+from hf_reference import hf_tokenizer
 
 root = Path(__file__).resolve().parents[2]
 cache = Path(sys.argv[1])
@@ -76,7 +76,7 @@ for repo, pin in json.loads((root / "data/artifacts.json").read_text()).items():
         tekken = Tekkenizer.from_file(cache / key)
         gold[key] = [len(tekken.encode(t, bos=False, eos=False)) for t in texts]
         continue
-    enc = Tokenizer.from_file(str(cache / key))
+    enc = hf_tokenizer(cache / key, pin)
     enc.no_padding()
     enc.no_truncation()
     gold[key] = [len(enc.encode(t, add_special_tokens=False).ids) for t in texts]

@@ -43,6 +43,7 @@ const REASONING: &[(&str, u64)] = &[
 ];
 // (maximum raw tokens, maximum framed tokens) for one sequence.
 const EMBEDDINGS: &[(&str, Option<(u64, u64)>)] = &[
+    ("NGA-KR/ko-embed-midm", Some((512, 512))),
     ("dragonkue/BGE-m3-ko", Some((8_190, 8_192))),
     ("dragonkue/multilingual-e5-small-ko-v2", Some((510, 512))),
     (
@@ -351,6 +352,23 @@ fn kanana_omni_expands_placeholders_at_their_text_boundaries() {
             override_options
         );
     }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn midm_retrieval_query_keeps_the_publishers_trailing_space() {
+    let pool = tocolo::CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let counter = pool.open("NGA-KR/ko-embed-midm", true).unwrap();
+    let prompt = "Instruct: Given a question, retrieve passages that answer the question\nQuery: ";
+    let query = "서울역에서 부산행 KTX는 몇 번 승강장에서 타나요?";
+    // A token crosses the prompt boundary. Summing separate calls would give 32.
+    assert_eq!(counter.text_tokens(prompt).unwrap(), 17);
+    assert_eq!(counter.text_tokens(query).unwrap(), 15);
+    assert_eq!(
+        counter.text_tokens(&format!("{prompt}{query}")).unwrap(),
+        30
+    );
 }
 
 #[cfg(feature = "fs")]

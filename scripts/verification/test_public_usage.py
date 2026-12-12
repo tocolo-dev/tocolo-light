@@ -9,12 +9,62 @@ from public_usage import (
     compare,
     fingerprint,
     recordings,
+    request_controls,
     selection,
     summarize,
 )
 
 
 class PublicUsageTests(unittest.TestCase):
+    def test_request_controls_keep_combined_settings_separate(self):
+        schema = {"type": "json_schema"}
+        for body, expected in [
+            ({"tools": [], "text": {"format": {"type": "text"}}}, "other"),
+            ({"generationConfig": {"responseSchema": None}}, "other"),
+            ({"tools": [{"google_search": {}}]}, "tools"),
+            ({"tools": [{"functionDeclarations": [{}]}]}, "function_declarations"),
+            ({"generationConfig": {"responseJsonSchema": {}}}, "schema"),
+            ({"generation_config": {"response_schema": {}}}, "schema"),
+            ({"output_format": schema}, "schema"),
+            ({"output_config": {"format": schema}}, "schema"),
+            ({"text": {"format": schema}}, "schema"),
+            ({"tools": [{}], "response_format": schema}, "tools+schema"),
+            ({"thinking": {"type": "adaptive"}}, "thinking_adaptive"),
+            (
+                {"tools": [{}], "thinking": {"type": "enabled"}},
+                "tools+thinking_enabled",
+            ),
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(request_controls(body), expected)
+
+    def test_tail_and_exact_claims_are_separate_from_coincidental_matches(self):
+        rows = [
+            dict(
+                provider="a",
+                endpoint="b",
+                controls="tools" if i < 2 else "other",
+                model=str(i),
+                local_quality="exact" if i < 2 else "estimate",
+                wire_sha256="shared",
+                error=e,
+            )
+            for i, e in enumerate([0, -10, 10, 20, -1, 1] + [0] * 14)
+        ]
+        stats = summarize(rows)["a/b"]
+        self.assertEqual(stats["wire_bodies"], 1)
+        self.assertEqual(stats["p95_absolute_error"], 10)
+        self.assertEqual(stats["within_one"], 17)
+        self.assertEqual(stats["under_by_10_or_more"], 1)
+        self.assertEqual(stats["over_by_10_or_more"], 2)
+        self.assertEqual(stats["matches"], 15)
+        self.assertEqual(stats["exact_claims"], 2)
+        self.assertEqual(stats["exact_mismatches"], 1)
+        groups = summarize(rows, by_controls=True)
+        self.assertEqual(groups["a/b/tools"]["cases"], 2)
+        self.assertEqual(groups["a/b/tools"]["p95_absolute_error"], 10)
+        self.assertEqual(groups["a/b/other"]["exact_claims"], 0)
+
     def test_release_cases_also_in_the_larger_replay(self):
         manifest = read(MANIFEST)
         listed = selection(manifest)

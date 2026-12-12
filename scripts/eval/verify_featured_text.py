@@ -8,7 +8,7 @@ from pathlib import Path
 import sentencepiece
 from score_hosted_probes import diagnostic_texts
 from score_public_usage import ROOT, Counter
-from tokenizers import Tokenizer
+from hf_reference import hf_tokenizer
 
 
 def main():
@@ -80,7 +80,7 @@ def main():
                 return tokenizer.encode(text, bos=False, eos=False)
 
         else:
-            tokenizer = Tokenizer.from_file(str(path))
+            tokenizer = hf_tokenizer(path, pin)
             if pin.get("format") == "canary_salm":
                 from tokenizers import AddedToken
 

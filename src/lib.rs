@@ -498,6 +498,16 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
             "this tokenizer requires portable-spm or native-spm".into(),
         ));
     }
+    // Some Qwen retrieval checkpoints serialize a Qwen2 split, but their pinned
+    // tokenizer_config.json selects Qwen3.5's combining-mark-aware split.
+    if matches!(pin.format.as_deref(), None | Some("tokenizer.json"))
+        && let Some(pattern) = pin.pattern.as_deref()
+    {
+        validate_hf_json_safety(bytes)?;
+        let native = hf_bpe::ByteLevelBpe::try_load_configured(bytes, None, Some(pattern))?
+            .ok_or_else(|| Error::Artifact(format!("unexpected split profile for {repo}")))?;
+        return Ok(Engine::HfBpe(Box::new(native)));
+    }
     let extra = match pin.format.as_deref() {
         None | Some("tokenizer.json") => None,
         Some("canary_salm") => Some("<|audioplaceholder|>"),
@@ -1107,6 +1117,8 @@ impl Counter {
                 },
                 match pin.format.as_deref() {
                     Some("xai_tok") => "grok_ascii_words_v1",
+                    None | Some("tokenizer.json") if pin.pattern.is_some() =>
+                        "tokenizer.json+split",
                     Some(format) => format,
                     None => "tokenizer.json",
                 },
