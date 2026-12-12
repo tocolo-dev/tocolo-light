@@ -200,6 +200,15 @@ const costBatches = chat.planBatchWithCosts([10, 10, 10], [600, 600, 400], 1000,
 assert.equal(costBatches.length, 2);
 assert.equal(costBatches[0].cost_trillionths_usd, '600');
 assert.equal(costBatches[1].cost_trillionths_usd, '1000');
+const wideLimit = (1n << 64n) + 1n;
+assert.deepEqual(
+  chat.planBatchWithCosts([1, 1], [wideLimit, 1n], wideLimit, { max_items: 2, max_tokens: 8 })
+    .map(batch => batch.cost_trillionths_usd),
+  [wideLimit.toString(), '1'],
+);
+assert.throws(() => chat.cost({ input: 1 }, {
+  source: 'test', models: { 'gpt-4o': { input: 1, tiers: null } },
+}), /expected a sequence/);
 assert.throws(() => chat.planBatchWithCosts([10], [Number.MAX_SAFE_INTEGER + 1], 1000, { max_items: 10, max_tokens: 100 }), RangeError);
 assert.throws(() => chat.planBatchWithCosts([10], [100], Number.MAX_SAFE_INTEGER + 1, { max_items: 10, max_tokens: 100 }), RangeError);
 const stream = chat.stream();

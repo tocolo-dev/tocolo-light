@@ -38,7 +38,12 @@ try {
     case 'image': value = JSON.parse(c.imageJson(p.width, p.height, p.detail)); break;
     case 'video': value = JSON.parse(c.videoJson(p.duration_ms, p.fps, p.width, p.height, p.detail)); break;
     case 'audio': value = JSON.parse(c.audioJson(p.frames, p.sample_rate, p.direction, p.allow_resample)); break;
-    case 'pdf_file': value = JSON.parse(c.pdfBytesJson(readFileSync(p.path))); break;
+    case 'pdf_file': value = { pdf_bytes_available: 'pdfBytesJson' in c }; break;
+    case 'text_with_special': value = JSON.parse(c.textWithSpecialJson(p.text, p.special)); break;
+    case 'plan_batch_with_costs':
+      value = JSON.parse(c.planBatchWithCostsJson(JSON.stringify(p.tokens),
+        JSON.stringify(p.costs_trillionths), p.max_cost_trillionths, JSON.stringify(p.planner), p.order));
+      break;
     case 'profile_request': value = JSON.parse(c.profileRequestJson(JSON.stringify(p.request), optionalJson(p.prices))); break;
     case 'openai_responses': value = JSON.parse(c.openaiResponsesJson(JSON.stringify(p.request), p.prior_tokens)); break;
     case 'gemini_request': value = JSON.parse(c.geminiRequestJson(JSON.stringify(p.request), p.cached_tokens)); break;
@@ -48,6 +53,7 @@ try {
   }
   console.log(JSON.stringify(value));
 } catch (error) {
+  if (error.constructor !== Error) throw error;
   console.error(error.message);
   process.exitCode = 42;
 } finally {

@@ -1,28 +1,37 @@
 import json
 import sys
+
 from lexcount import Counter
 
-try:
-    with Counter(sys.argv[1], cache=sys.argv[2]) as counter:
-        p = json.loads(sys.argv[3])
-        value = counter.count(p)
-        if p["op"] in ("fits", "truncate", "chunks"):
-            fast = getattr(counter, p["op"])(p["text"], p["budget"])
-            if fast != value or type(fast) is not type(value):
-                raise AssertionError((fast, value))
-        elif p["op"] == "token_spans":
-            spans = [list(pair) for pair in counter.token_spans(p["text"])]
-            if spans != value:
-                raise AssertionError((spans, value))
-        elif p["op"] in ("image", "audio", "video"):
-            args = {k: v for k, v in p.items() if k != "op"}
-            typed = getattr(counter, p["op"])(**args)
-            if typed != value:
-                raise AssertionError((typed, value))
-        elif p["op"] == "text":
-            if counter.text_batch(["", p["text"]]) != [0, value["tokens"]]:
-                raise AssertionError("batch and scalar counts disagree")
-        print(json.dumps(value))
-except ValueError as exc:
-    print(str(exc), file=sys.stderr)
-    sys.exit(42)
+
+def observe(call):
+    try:
+        return call(), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def public_method(counter, payload):
+    args = dict(payload)
+    op = args.pop("op")
+    if op == "plan_batch_with_costs":
+        args.update(args.pop("planner"))
+    value = getattr(counter, op)(**args)
+    if op == "token_spans":
+        return [list(pair) for pair in value]
+    if op == "text" and counter.text_batch(["", args["text"]]) != [0, value["tokens"]]:
+        raise AssertionError("batch and scalar counts disagree")
+    return value
+
+
+with Counter(sys.argv[1], cache=sys.argv[2]) as counter:
+    payload = json.loads(sys.argv[3])
+    generic = observe(lambda: counter.count(payload))
+    typed = observe(lambda: public_method(counter, payload))
+    if typed != generic or type(typed[0]) is not type(generic[0]):
+        raise AssertionError((typed, generic))
+    value, error = typed
+    if error is not None:
+        print(error, file=sys.stderr)
+        sys.exit(42)
+    print(json.dumps(value))

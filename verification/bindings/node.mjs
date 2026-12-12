@@ -5,28 +5,51 @@ import { pathToFileURL } from 'node:url';
 const require = createRequire(resolve('package.json'));
 const { Counter } = await import(pathToFileURL(require.resolve('lexcount-native')));
 const [model, cache, request] = process.argv.slice(2);
-let counter;
-try {
-  counter = new Counter(model, { cache });
-  const p = JSON.parse(request);
-  const value = counter.count(p);
-  if (['fits', 'truncate', 'chunks'].includes(p.op)) {
-    assert.deepEqual(counter[p.op](p.text, p.budget), value);
-  } else if (p.op === 'token_spans') {
-    assert.deepEqual(counter.tokenSpans(p.text), value);
-  } else if (p.op === 'image') {
-    assert.deepEqual(counter.image(p.width, p.height, p.detail), value);
-  } else if (p.op === 'audio') {
-    assert.deepEqual(counter.audio(p.frames, p.sample_rate, p.direction, { allowResample: p.allow_resample }), value);
-  } else if (p.op === 'video') {
-    assert.deepEqual(counter.video(p.duration_ms, p), value);
-  } else if (p.op === 'text') {
-    assert.deepEqual(counter.textBatch(['', p.text]), [0, value.tokens]);
+
+function observe(call) {
+  try {
+    return { value: call() };
+  } catch (error) {
+    if (error.constructor !== Error) throw error;
+    return { error: error.message };
   }
-  console.log(JSON.stringify(value));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 42;
+}
+
+function publicMethod(c, p) {
+  switch (p.op) {
+    case 'text': {
+      const value = c.text(p.text);
+      assert.deepEqual(c.textBatch(['', p.text]), [0, value.tokens]);
+      return value;
+    }
+    case 'text_with_special': return c.textWithSpecial(p.text, p.special);
+    case 'fits': case 'truncate': case 'chunks': return c[p.op](p.text, p.budget);
+    case 'token_spans': return c.tokenSpans(p.text);
+    case 'image': return c.image(p.width, p.height, p.detail);
+    case 'audio': return c.audio(p.frames, p.sample_rate, p.direction, { allowResample: p.allow_resample });
+    case 'video': return c.video(p.duration_ms, p);
+    case 'pdf_file': return c.pdfFile(p.path);
+    case 'check_context': return c.checkContext(p.input_tokens, p.reserved_output, p.limits);
+    case 'profile_request': return c.profileRequest(p.request, p.prices);
+    case 'openai_responses': return c.openaiResponses(p.request, { priorTokens: p.prior_tokens });
+    case 'gemini_request': return c.geminiRequest(p.request, { cachedTokens: p.cached_tokens });
+    case 'plan_batch_with_costs':
+      return c.planBatchWithCosts(p.tokens, p.costs_trillionths, p.max_cost_trillionths, p.planner, p.order);
+    default: assert.fail('unimplemented verification operation ' + p.op);
+  }
+}
+
+const counter = new Counter(model, { cache });
+try {
+  const p = JSON.parse(request);
+  const typed = observe(() => publicMethod(counter, p));
+  assert.deepEqual(typed, observe(() => counter.count(p)));
+  if ('error' in typed) {
+    console.error(typed.error);
+    process.exitCode = 42;
+  } else {
+    console.log(JSON.stringify(typed.value));
+  }
 } finally {
-  counter?.close();
+  counter.close();
 }

@@ -8,7 +8,17 @@ import sys
 import tempfile
 from pathlib import Path
 
-from common import FIXTURES, ROOT, expect, operation_cases, outcome, read, require, sha
+from common import (
+    FIXTURES,
+    ROOT,
+    expect,
+    operation_cases,
+    outcome,
+    quickstart,
+    read,
+    require,
+    sha,
+)
 
 BRIDGES = ROOT / "verification/bindings"
 
@@ -94,7 +104,9 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         ):
             error = "bundled"
         elif p["op"] == "pdf_file":
-            error = "pdf"  # Browser builds omit the filesystem/PDF parser.
+            # Verify the deliberate feature exclusion, not an incidental JS
+            # TypeError mentioning a missing method.
+            case = {"expected": {"pdf_bytes_available": False}}
     process = subprocess.run(
         offline_prefix(env) + list(map(str, args)),
         cwd=directory,
@@ -107,7 +119,11 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         message = process.stderr
     elif process.returncode == 0:
         obj = json.loads(process.stdout)
-        message = obj.get("error") if isinstance(obj, dict) else None
+        require(
+            not isinstance(obj, dict) or "error" not in obj,
+            f"consumer returned an error as success: {str(obj)[:300]}",
+        )
+        message = None
     else:
         raise RuntimeError(
             f"consumer exit {process.returncode}: {process.stderr[-700:]}"
@@ -124,6 +140,56 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         require(field not in obj, f"unexpected {field}")
     if "warning" in case:
         require(any(case["warning"] in w for w in obj["warnings"]), "missing warning")
+
+
+def check_types(cache, directory, env):
+    """Compile a strict consumer using only the tarball's declarations."""
+    pin = next(
+        item
+        for item in read(ROOT / "verification/references.json")
+        if item["file"].startswith("typescript-")
+    )
+    archive = cache.parent / "references" / pin["file"]
+    expect(sha(archive), pin["sha256"])
+    tools = directory / "compiler"
+    tools.mkdir(exist_ok=True)
+    execute(
+        [
+            "npm",
+            "install",
+            "--offline",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--prefix",
+            tools,
+            "--cache",
+            tools / "cache",
+            archive.resolve(),
+        ],
+        directory,
+        env,
+        offline=True,
+    )
+    source = shutil.copy(BRIDGES / "typescript.mts", directory)
+    execute(
+        [
+            "node",
+            tools / "node_modules/typescript/bin/tsc",
+            "--strict",
+            "--noEmit",
+            "--target",
+            "ES2022",
+            "--lib",
+            "esnext",
+            "--module",
+            "NodeNext",
+            source,
+        ],
+        directory,
+        env,
+        offline=True,
+    )
 
 
 def run(cache):
@@ -175,6 +241,9 @@ def run(cache):
                 env,
                 offline=True,
             )
+            execute(
+                [py, "-I", "-c", quickstart("python")], directory, env, offline=True
+            )
             return {
                 "digest": sha(wheel),
                 "cases": suite("python", [py, "-I", BRIDGES / "python.py"]),
@@ -204,6 +273,7 @@ def run(cache):
                     env,
                     offline=True,
                 )
+                check_types(cache, directory, env)
                 bridge, wasm = ["node", BRIDGES / "node.mjs"], None
             else:
                 bridge, wasm = (
@@ -254,7 +324,9 @@ def run(cache):
             build(BRIDGES / src, binary)
             return {"library_sha256": sha(native), "cases": suite(name, [binary])}
 
-        results["c"] = outcome(lambda: compiled("c", "cc", ["-std=c11"], "c.c"))
+        results["c"] = outcome(
+            lambda: compiled("c", "cc", ["-std=c11"], "c.c", "native_c.c")
+        )
         results["cpp"] = outcome(
             lambda: compiled("cpp", "c++", ["-std=c++17"], "cpp.cpp", "native_cpp.cpp")
         )
@@ -322,6 +394,12 @@ def run(cache):
                     'require "lexcount"; deps = Gem.loaded_specs.fetch("lexcount").runtime_dependencies; '
                     'abort "undeclared fiddle" unless deps.any? { |d| d.name == "fiddle" }',
                 ],
+                directory,
+                custom,
+                offline=True,
+            )
+            execute(
+                ["ruby", ROOT / "tests/native_ruby.rb", "--installed"],
                 directory,
                 custom,
                 offline=True,

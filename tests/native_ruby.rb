@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
-$LOAD_PATH.unshift(File.expand_path("../bindings/ruby/lib", __dir__))
+unless ARGV.delete("--installed")
+  $LOAD_PATH.unshift(File.expand_path("../bindings/ruby/lib", __dir__))
+end
 require "lexcount"
 
 def assert(cond, msg = "assertion failed")

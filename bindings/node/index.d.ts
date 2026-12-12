@@ -34,7 +34,7 @@ export interface Rates {
   long_cache_read?: number | null;
   long_cache_write?: number | null;
   long_reasoning?: number | null;
-  tiers?: ContextTier[] | null;
+  tiers?: ContextTier[];
 }
 export interface Usage {
   input?: number;

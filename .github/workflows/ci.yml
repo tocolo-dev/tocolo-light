@@ -158,13 +158,15 @@ jobs:
           cargo build --release --locked --features ffi,parallel --lib
           BUILD_TMP="${{ runner.temp }}/lexcount-native-tests"
           mkdir -p "$BUILD_TMP"
+          cc -std=c11 -Wall -Wextra -Werror -Ibindings/include tests/native_c.c -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_c"
+          "$BUILD_TMP/test_lexcount_c"
           c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/include -Ibindings/cpp tests/native_cpp.cpp -Ltarget/release -llexcount -Wl,-rpath,"$PWD/target/release" -o "$BUILD_TMP/test_lexcount_cpp"
           "$BUILD_TMP/test_lexcount_cpp"
           LIB_EXT=$([ "$(uname -s)" = "Darwin" ] && echo dylib || echo so)
           (cd bindings/ruby && gem build lexcount.gemspec -o "$BUILD_TMP/lexcount.gem")
           gem install --no-document "$BUILD_TMP/lexcount.gem"
           ruby -e 'require "lexcount"'
-          LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb
+          LEXCOUNT_LIBRARY="$PWD/target/release/liblexcount.$LIB_EXT" ruby tests/native_ruby.rb --installed
           if [ "$(uname -s)" = "Darwin" ]; then
             (cd bindings/swift && swift build --scratch-path "$BUILD_TMP/swift-pm" -Xlinker -L"$PWD/../../target/release" -Xlinker -rpath -Xlinker "$PWD/../../target/release")
             swiftc -O -emit-module -emit-library -module-name Lexcount -I bindings/swift/Sources/CLexcount bindings/swift/Sources/Lexcount/Lexcount.swift -L target/release -llexcount -o "$BUILD_TMP/libLexcountSwift.dylib"
