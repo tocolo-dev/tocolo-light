@@ -1760,7 +1760,7 @@ impl MetaspaceBpe {
             let splits = find_safe_metaspace_splits(
                 text,
                 &self.sp_cross_prev,
-                32_768,
+                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
                 self.added_space_safe,
             );
             if splits.len() >= 3 {

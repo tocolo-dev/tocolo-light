@@ -5,9 +5,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-struct Tekken {
+struct Tekken<'a> {
     config: TekkenConfig,
-    vocab: Vec<TekkenEntry>,
+    #[serde(borrow)]
+    vocab: Vec<TekkenEntry<'a>>,
     #[serde(default)]
     special_tokens: Vec<TekkenSpecial>,
 }
@@ -26,25 +27,37 @@ struct TekkenConfig {
 }
 
 #[derive(Deserialize)]
-struct TekkenEntry {
+struct TekkenEntry<'a> {
     rank: u32,
-    token_bytes: String,
+    #[serde(borrow)]
+    token_bytes: crate::backends::hf_bpe::BorrowedStr<'a>,
 }
 
-type Ranks = std::collections::HashMap<Vec<u8>, u32>;
-
-fn insert(ranks: &mut Ranks, token: &str, rank: u32) -> Result<(), Error> {
-    let bytes = STANDARD
-        .decode(token)
+fn push_decoded(
+    arena: &mut Vec<u8>,
+    spans: &mut Vec<(u32, u32, u32)>,
+    token: &str,
+    rank: u32,
+) -> Result<(), Error> {
+    let start = arena.len();
+    STANDARD
+        .decode_vec(token.as_bytes(), arena)
         .map_err(|e| Error::Artifact(e.to_string()))?;
-    if bytes.is_empty() || ranks.insert(bytes, rank).is_some() {
+    let end = arena.len();
+    if end == start {
         return Err(Error::Artifact("empty or duplicate ranked token".into()));
     }
+    let start_u32 = u32::try_from(start)
+        .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
+    let end_u32 = u32::try_from(end)
+        .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
+    spans.push((start_u32, end_u32, rank));
     Ok(())
 }
 
 pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
-    let mut ranks = Ranks::default();
+    let mut arena = Vec::with_capacity((bytes.len() / 3).min(64 * 1024 * 1024));
+    let mut spans: Vec<(u32, u32, u32)> = Vec::new();
     let mut specials = std::collections::HashMap::default();
     let pattern = if pin.format.as_deref() == Some("tekken") {
         let file: Tekken =
@@ -58,11 +71,17 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             .vocab
             .get(..count)
             .ok_or_else(|| Error::Artifact("truncated Tekken vocabulary".into()))?;
+        spans.reserve(active.len());
         for (index, token) in active.iter().enumerate() {
             if index != token.rank as usize {
                 return Err(Error::Artifact("out-of-order Tekken ranks".into()));
             }
-            insert(&mut ranks, &token.token_bytes, token.rank)?;
+            push_decoded(
+                &mut arena,
+                &mut spans,
+                token.token_bytes.0.as_ref(),
+                token.rank,
+            )?;
         }
         for sp in file.special_tokens {
             if let Some(tok) = sp.token_str
@@ -74,6 +93,7 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
         file.config.pattern
     } else {
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+        spans.reserve((bytes.len() / 16).min(262_144));
         for line in text.lines() {
             if line.is_empty() {
                 continue;
@@ -84,7 +104,7 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             let rank = rank
                 .parse()
                 .map_err(|_| Error::Artifact("invalid BPE rank".into()))?;
-            insert(&mut ranks, token, rank)?;
+            push_decoded(&mut arena, &mut spans, token, rank)?;
         }
         pin.pattern
             .clone()
@@ -101,7 +121,14 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             specials.insert(marker, 151_643 + i as u32);
         }
     }
-    CoreBPE::new(ranks, specials, &pattern)
+    CoreBPE::from_unique_entries(
+        spans.len(),
+        spans
+            .iter()
+            .map(|&(s, e, rank)| (&arena[s as usize..e as usize], rank)),
+        specials,
+        &pattern,
+    )
 }
 
 const KIMI_RUN: usize = 25_000;
@@ -962,6 +989,47 @@ mod tests {
             assert_eq!(dashscope_overflow_prefix(&bpe, text, 1), None);
         }
         assert_eq!(dashscope_overflow_prefix(&bpe, "abc tail", u64::MAX), None);
+    }
+
+    #[test]
+    fn ranked_loader_rejects_empty_and_duplicate_tokens() {
+        let pin = Artifact {
+            format: Some("tiktoken".into()),
+            pattern: Some(crate::backends::bpe::GPT2_BYTELEVEL_PAT_STR.into()),
+            chunking: None,
+            ordinary_vocab_size: None,
+            url: None,
+            revision: String::new(),
+            sha256: String::new(),
+            bytes: 0,
+            license: String::new(),
+            user_template: None,
+            embedding_special_tokens: None,
+            speech_voices: None,
+        };
+        assert!(load(b" 0\n", &pin).is_err());
+        for dup in [
+            "YQ== 0\nYQ== 1\n",
+            "YWI= 0\nYWI= 1\n",
+            "YWJjZA== 0\nYWJjZA== 1\n",
+            "MDEyMzQ1Njc4OQ== 0\nMDEyMzQ1Njc4OQ== 1\n",
+        ] {
+            assert!(load(dup.as_bytes(), &pin).is_err(), "accepted dup: {dup:?}");
+        }
+        let mut dense: Vec<(Vec<u8>, u32)> = (0u32..65_536)
+            .map(|i| (i.to_le_bytes().to_vec(), i))
+            .collect();
+        dense.push((b"ab".to_vec(), 65_536));
+        dense.push((b"ab".to_vec(), 65_537));
+        assert!(
+            CoreBPE::from_unique_entries(
+                dense.len(),
+                dense.iter().map(|(k, r)| (k.as_slice(), *r)),
+                Default::default(),
+                crate::backends::bpe::GPT2_BYTELEVEL_PAT_STR,
+            )
+            .is_err()
+        );
     }
 
     #[test]

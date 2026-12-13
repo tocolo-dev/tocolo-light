@@ -1658,13 +1658,17 @@ impl ByteLevelBpe {
             let splits = if self.stages_gpt2_safe || self.added_nfkc_nl_safe {
                 crate::backends::bpe::find_constrained_bpe_splits(
                     text,
-                    32_768,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
                     !self.added_nfkc_nl_safe && self.added_inline_safe,
                     self.stages_gpt2_safe,
                     self.added_nfkc_nl_safe,
                 )
             } else {
-                crate::backends::bpe::find_safe_bpe_splits(text, 32_768, self.added_inline_safe)
+                crate::backends::bpe::find_safe_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    self.added_inline_safe,
+                )
             };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
@@ -1757,9 +1761,19 @@ impl ByteLevelBpe {
             use rayon::prelude::*;
             // Fires for single-line/minified-JSON inputs, NFKC models, or when added_nl_safe was false.
             let splits = if self.stages_gpt2_safe {
-                crate::backends::bpe::find_constrained_bpe_splits(text, 32_768, true, true, false)
+                crate::backends::bpe::find_constrained_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    true,
+                    true,
+                    false,
+                )
             } else {
-                crate::backends::bpe::find_safe_bpe_splits(text, 32_768, true)
+                crate::backends::bpe::find_safe_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    true,
+                )
             };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)

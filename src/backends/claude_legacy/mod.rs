@@ -25,23 +25,29 @@ pub(crate) fn count(text: &str) -> u64 {
         return 0;
     }
     #[cfg(feature = "parallel")]
-    if text.len() >= 131_072 && !VOCAB.nl_crosses_word() {
+    if !VOCAB.nl_crosses_word()
+        && let Some(_permit) = crate::backends::split_permit(text.len())
+    {
         use rayon::prelude::*;
-        let splits = crate::backends::find_parallel_splits(text, 32_768, |bytes, start, limit| {
-            let lim = limit.min(bytes.len());
-            let mut scan = start.max(2) - 1;
-            while scan + 1 < lim {
-                let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
-                    break;
-                };
-                let pos = scan + rel + 1;
-                if is_safe_seam(bytes, pos) {
-                    return Some(pos);
+        let splits = crate::backends::find_parallel_splits(
+            text,
+            crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+            |bytes, start, limit| {
+                let lim = limit.min(bytes.len());
+                let mut scan = start.max(2) - 1;
+                while scan + 1 < lim {
+                    let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
+                        break;
+                    };
+                    let pos = scan + rel + 1;
+                    if is_safe_seam(bytes, pos) {
+                        return Some(pos);
+                    }
+                    scan = pos;
                 }
-                scan = pos;
-            }
-            None
-        });
+                None
+            },
+        );
         if splits.len() >= 3 {
             let last_idx = splits.len() - 2;
             return (0..=last_idx)

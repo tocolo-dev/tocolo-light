@@ -444,8 +444,10 @@ impl WordPiece {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.added_no_ws && text.len() >= 65_536 {
-            let splits = find_safe_ws_splits(text, 16_384);
+        if self.added_no_ws
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
+            let splits = find_safe_ws_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
             if splits.len() >= 3 {
                 use rayon::prelude::*;
                 return (0..splits.len() - 1)

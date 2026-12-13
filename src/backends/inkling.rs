@@ -300,7 +300,8 @@ impl Encoder {
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
             use rayon::prelude::*;
-            let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+            let splits =
+                bpe::find_safe_bpe_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES, true);
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()

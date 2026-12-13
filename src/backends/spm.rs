@@ -328,7 +328,7 @@ impl PieceTable {
             }
         }
         #[cfg(feature = "parallel")]
-        let mut verified: Vec<(u32, usize)> = {
+        let verified: Vec<(u32, usize)> = {
             use rayon::prelude::*;
             (0..table.slots.len())
                 .into_par_iter()
@@ -349,7 +349,7 @@ impl PieceTable {
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let mut verified: Vec<(u32, usize)> = {
+        let verified: Vec<(u32, usize)> = {
             let mut inline_buf = [0u8; 8];
             (0..table.slots.len())
                 .filter_map(|slot_idx| {
@@ -367,9 +367,6 @@ impl PieceTable {
                 })
                 .collect()
         };
-        // Sort ascending by score_key so highest-score (most frequent) pieces are inserted last
-        // into `PieceSet` and win L1 `hot_short` slots.
-        verified.sort_unstable_by_key(|&(score_key, _)| score_key);
         if !verified.is_empty() {
             let mut builder = PieceSetBuilder::with_capacity(
                 verified.len().saturating_mul(2),
@@ -377,17 +374,17 @@ impl PieceTable {
             )?;
             let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
             let mut inline_buf = [0u8; 8];
-            for &(_, slot_idx) in &verified {
+            for &(score_key, slot_idx) in &verified {
                 let slot = table.slots[slot_idx];
                 table.slots[slot_idx].len_tag |= VERIFIED_SINGLE_BIT;
                 let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
                 // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
-                // and interleave `'▁'` and `' '` spellings in one ascending-score pass so
-                // high-frequency pieces always win L1 `hot_short` slots.
+                // and track priority by `score_key` so highest-frequency pieces win L1 `hot_short`.
                 if !slice.contains(&b' ') {
-                    builder.insert(slice)?;
+                    let prio = u64::from(score_key);
+                    builder.insert_with_priority(slice, prio)?;
                     if replace_sp_bytes_into(slice, &mut scratch) {
-                        builder.insert(&scratch)?;
+                        builder.insert_with_priority(&scratch, prio)?;
                     }
                 }
             }
@@ -957,8 +954,10 @@ impl Processor {
                 && let Some(safe_ascii) = &self.unigram_parallel_ascii
                 && let Some(_permit) = crate::backends::split_permit(text.len())
             {
-                let splits =
-                    crate::backends::find_parallel_splits(text, 16_384, |bytes, start, limit| {
+                let splits = crate::backends::find_parallel_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    |bytes, start, limit| {
                         let lim = limit.min(bytes.len().saturating_sub(1));
                         let mut scan = start.max(1);
                         while scan < lim {
@@ -978,7 +977,8 @@ impl Processor {
                             scan = pos + 1;
                         }
                         None
-                    });
+                    },
+                );
                 if splits.len() >= 3 {
                     use rayon::prelude::*;
                     let sp = self
@@ -1031,7 +1031,7 @@ impl Processor {
                 let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
                     text,
                     &table.sp_cross_prev,
-                    32_768,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
                     true, // Keep each user-defined space run entirely on the right.
                 );
                 if splits.len() >= 3 {

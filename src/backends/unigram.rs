@@ -55,6 +55,14 @@ impl ByteTrie {
             .filter(|(_, (s, _))| !s.is_empty())
             .map(|(id, (s, _))| (s.as_bytes(), id))
             .collect();
+        #[cfg(feature = "parallel")]
+        if sorted.len() >= 16_384 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            sorted.par_sort_unstable();
+        } else {
+            sorted.sort_unstable();
+        }
+        #[cfg(not(feature = "parallel"))]
         sorted.sort_unstable();
         let mut labels = vec![0]; // root
         let mut nodes = Vec::with_capacity(sorted.len());
@@ -545,11 +553,14 @@ impl HfUnigram {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.can_parallel_space_split && text.len() >= 32_768 {
-            let splits =
-                crate::backends::find_parallel_splits(text, 8_192, |bytes, start, limit| {
-                    self.find_seam(bytes, start, limit)
-                });
+        if self.can_parallel_space_split
+            && let Some(_permit) = crate::backends::split_permit(text.len().saturating_mul(2))
+        {
+            let splits = crate::backends::find_parallel_splits(
+                text,
+                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                |bytes, start, limit| self.find_seam(bytes, start, limit),
+            );
             if splits.len() >= 3 {
                 use rayon::prelude::*;
                 return (0..splits.len() - 1)

@@ -259,6 +259,21 @@ impl RankTable {
         count: usize,
         entries: impl Iterator<Item = (&'a [u8], Rank)>,
     ) -> Result<Self, Error> {
+        Self::from_entries_inner(count, entries, false)
+    }
+
+    pub(super) fn from_unique_entries<'a>(
+        count: usize,
+        entries: impl Iterator<Item = (&'a [u8], Rank)>,
+    ) -> Result<Self, Error> {
+        Self::from_entries_inner(count, entries, true)
+    }
+
+    fn from_entries_inner<'a>(
+        count: usize,
+        entries: impl Iterator<Item = (&'a [u8], Rank)>,
+        reject_duplicates: bool,
+    ) -> Result<Self, Error> {
         let cap = count
             .checked_mul(2)
             .and_then(|n| n.max(16).checked_next_power_of_two())
@@ -271,9 +286,13 @@ impl RankTable {
         let mut pairs = vec![Rank::MAX; pair_count].into_boxed_slice();
         let mut seen_single = [false; 256];
         let mut max_token_bytes = 1;
-        let mut hot_candidates: Vec<(Rank, u64)> = Vec::with_capacity(HOT_SHORT_SIZE);
+        let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
+        let mut hot_short_rank = Box::new([Rank::MAX; HOT_SHORT_SIZE]);
 
         for (bytes, rank) in entries {
+            if reject_duplicates && bytes.is_empty() {
+                return Err(Error::Artifact("empty or duplicate ranked token".into()));
+            }
             if rank == u32::MAX {
                 return Err(Error::Artifact(
                     "BPE rank u32::MAX is reserved as empty-slot sentinel".into(),
@@ -288,7 +307,11 @@ impl RankTable {
                 && let [a, b] = bytes
             {
                 let rank_slot = &mut pairs[u16::from_le_bytes([*a, *b]) as usize];
-                if *rank_slot == Rank::MAX {
+                if *rank_slot != Rank::MAX {
+                    if reject_duplicates {
+                        return Err(Error::Artifact("empty or duplicate ranked token".into()));
+                    }
+                } else {
                     *rank_slot = rank;
                 }
                 max_token_bytes = max_token_bytes.max(2);
@@ -298,23 +321,35 @@ impl RankTable {
             if len == 1 {
                 seen_single[bytes[0] as usize] = true;
             } else if (3..=7).contains(&len) && rank < 16_384 {
-                hot_candidates.push((rank, pack_short_7(bytes)));
+                let packed = pack_short_7(bytes);
+                let hs = hot_short_index(packed);
+                if rank < hot_short_rank[hs] {
+                    hot_short_rank[hs] = rank;
+                    hot_short[hs] = packed;
+                }
             }
             max_token_bytes = max_token_bytes.max(len as u16);
 
-            let (key_or_offset, h) = if (1..=8).contains(&len) {
+            let (inline_packed, h) = if (1..=8).contains(&len) {
                 let packed = pack_inline_8(bytes);
-                (packed, hash_inline_8(packed, len as u64, seed))
+                (Some(packed), hash_inline_8(packed, len as u64, seed))
             } else {
-                let offset = u32::try_from(arena.len())
-                    .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
-                arena.extend_from_slice(bytes);
-                (u64::from(offset), hash_bytes(bytes, seed))
+                (None, hash_bytes(bytes, seed))
             };
             let len_tag = pack_slot_len_tag(len, h);
             let mut idx = (h as usize) & mask;
             loop {
-                if slots[idx].rank == u32::MAX {
+                let slot = slots[idx];
+                if slot.rank == u32::MAX {
+                    let key_or_offset = if let Some(packed) = inline_packed {
+                        packed
+                    } else {
+                        let offset = u32::try_from(arena.len()).map_err(|_| {
+                            Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into())
+                        })?;
+                        arena.extend_from_slice(bytes);
+                        u64::from(offset)
+                    };
                     slots[idx] = Slot {
                         key_or_offset,
                         rank,
@@ -322,16 +357,21 @@ impl RankTable {
                     };
                     break;
                 }
+                if reject_duplicates && slot.len_tag == len_tag {
+                    let matched = if let Some(packed) = inline_packed {
+                        slot.key_or_offset == packed
+                    } else {
+                        let start = slot.key_or_offset as usize;
+                        &arena[start..start + len] == bytes
+                    };
+                    if matched {
+                        return Err(Error::Artifact("empty or duplicate ranked token".into()));
+                    }
+                }
                 idx = (idx + 1) & mask;
             }
         }
 
-        // Insert highest-rank first so lowest-rank (most frequent) tokens win direct-mapped slots.
-        hot_candidates.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
-        let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
-        for (_, packed) in hot_candidates {
-            hot_short[hot_short_index(packed)] = packed;
-        }
         let all_single_bytes = seen_single.iter().all(|&v| v);
 
         Ok(Self {
@@ -560,6 +600,30 @@ impl CoreBPE {
         })
     }
 
+    pub(crate) fn from_unique_entries<'a>(
+        count: usize,
+        entries: impl Iterator<Item = (&'a [u8], Rank)>,
+        specials: std::collections::HashMap<String, Rank>,
+        pattern: &str,
+    ) -> Result<Self, Error> {
+        let fast_ascii = Self::detect_fast_path(pattern);
+        let regex = OnceLock::new();
+        if matches!(fast_ascii, AsciiFastPath::None) {
+            let compiled = compile_bounded_fancy_regex(pattern)?;
+            let _ = regex.set(compiled);
+        }
+        let special_literals = collect_special_literals(&specials);
+        let table = RankTable::from_unique_entries(count, entries)?;
+        Ok(Self {
+            table,
+            pattern: pattern.to_owned(),
+            regex,
+            special_literals,
+            special_matcher: OnceLock::new(),
+            fast_ascii,
+        })
+    }
+
     #[cfg(any(
         feature = "bundled-openai",
         all(
@@ -643,9 +707,15 @@ impl CoreBPE {
         {
             use rayon::prelude::*;
             let splits = if self.fast_ascii == AsciiFastPath::Gpt2ByteLevel {
-                find_constrained_bpe_splits(text, 32_768, true, true, false)
+                find_constrained_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    true,
+                    true,
+                    false,
+                )
             } else {
-                find_safe_bpe_splits(text, 32_768, true)
+                find_safe_bpe_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES, true)
             };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)

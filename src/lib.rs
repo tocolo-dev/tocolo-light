@@ -438,9 +438,27 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, Error> {
-    if bytes.len() as u64 != pin.bytes || sha256_hex(bytes) != pin.sha256 {
+    if bytes.len() as u64 != pin.bytes {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
     }
+    #[cfg(feature = "parallel")]
+    if bytes.len() >= 1_048_576 && rayon::current_num_threads() > 1 {
+        let (digest, engine_res) = rayon::join(
+            || sha256_hex(bytes),
+            || decode_tokenizer_payload(repo, pin, bytes),
+        );
+        if digest != pin.sha256 {
+            return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
+        }
+        return engine_res;
+    }
+    if sha256_hex(bytes) != pin.sha256 {
+        return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
+    }
+    decode_tokenizer_payload(repo, pin, bytes)
+}
+
+fn decode_tokenizer_payload(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, Error> {
     if pin.format.as_deref() == Some("tml_h200k") {
         return Ok(Engine::Inkling(Box::new(inkling::Encoder::load(
             bytes, pin,
@@ -1216,45 +1234,57 @@ impl Counter {
                 MAX_CUSTOM_TOKENIZER_BYTES / (1024 * 1024)
             )));
         }
-        let digest = sha256_hex(bytes);
-        let (engine, fmt_label) = match format {
-            CustomFormat::HuggingFaceJson => (
-                load_hf_json_engine(bytes, None)?,
-                Cow::Borrowed("tokenizer.json"),
-            ),
-            CustomFormat::Tiktoken { pattern } => {
-                let pat_hash = sha256_hex(pattern.as_bytes());
-                (
-                    Engine::Ranked(Box::new(ranked::load(
-                        bytes,
-                        &synthetic_ranked_artifact("tiktoken", Some(pattern), &digest, bytes.len()),
-                    )?)),
-                    Cow::Owned(format!("tiktoken:{}", &pat_hash[..16])),
-                )
-            }
-            CustomFormat::Tekken => (
-                Engine::Ranked(Box::new(ranked::load(
-                    bytes,
-                    &synthetic_ranked_artifact("tekken", None, &digest, bytes.len()),
-                )?)),
-                Cow::Borrowed("tekken"),
-            ),
-            CustomFormat::SentencePiece => {
-                #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-                {
+        let load_custom = || -> Result<(Engine, Cow<'static, str>), Error> {
+            Ok(match format {
+                CustomFormat::HuggingFaceJson => (
+                    load_hf_json_engine(bytes, None)?,
+                    Cow::Borrowed("tokenizer.json"),
+                ),
+                CustomFormat::Tiktoken { pattern } => {
+                    let pat_hash = sha256_hex(pattern.as_bytes());
                     (
-                        Engine::SentencePiece(Box::new(Spm::load(bytes)?)),
-                        Cow::Borrowed("sentencepiece"),
+                        Engine::Ranked(Box::new(ranked::load(
+                            bytes,
+                            &synthetic_ranked_artifact("tiktoken", Some(pattern), "", bytes.len()),
+                        )?)),
+                        Cow::Owned(format!("tiktoken:{}", &pat_hash[..16])),
                     )
                 }
-                #[cfg(not(any(feature = "native-spm", feature = "portable-spm")))]
-                {
-                    return Err(Error::Unsupported(
-                        "SentencePiece custom tokenizers require portable-spm or native-spm".into(),
-                    ));
+                CustomFormat::Tekken => (
+                    Engine::Ranked(Box::new(ranked::load(
+                        bytes,
+                        &synthetic_ranked_artifact("tekken", None, "", bytes.len()),
+                    )?)),
+                    Cow::Borrowed("tekken"),
+                ),
+                CustomFormat::SentencePiece => {
+                    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+                    {
+                        (
+                            Engine::SentencePiece(Box::new(Spm::load(bytes)?)),
+                            Cow::Borrowed("sentencepiece"),
+                        )
+                    }
+                    #[cfg(not(any(feature = "native-spm", feature = "portable-spm")))]
+                    {
+                        return Err(Error::Unsupported(
+                            "SentencePiece custom tokenizers require portable-spm or native-spm"
+                                .into(),
+                        ));
+                    }
                 }
-            }
+            })
         };
+        #[cfg(feature = "parallel")]
+        let (digest, (engine, fmt_label)) =
+            if bytes.len() >= 1_048_576 && rayon::current_num_threads() > 1 {
+                let (digest, loaded) = rayon::join(|| sha256_hex(bytes), load_custom);
+                (digest, loaded?)
+            } else {
+                (sha256_hex(bytes), load_custom()?)
+            };
+        #[cfg(not(feature = "parallel"))]
+        let (digest, (engine, fmt_label)) = (sha256_hex(bytes), load_custom()?);
         let custom_model = Model {
             id: name.to_owned(),
             provider: "custom".into(),

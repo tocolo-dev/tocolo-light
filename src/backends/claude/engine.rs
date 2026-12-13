@@ -23,7 +23,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
     #[cfg(feature = "parallel")]
     if let Some(_permit) = crate::backends::split_permit(text.len()) {
         let stripped = trim_frame_tail(text, config.frame_tail);
-        let splits = find_safe_claude_splits(stripped, 32_768);
+        let splits = find_safe_claude_splits(stripped, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
         if splits.len() >= 3 {
             use rayon::prelude::*;
             let last_idx = splits.len() - 2;

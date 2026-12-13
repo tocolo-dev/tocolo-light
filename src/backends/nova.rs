@@ -8,7 +8,8 @@ pub(crate) fn count(text: &str) -> Result<u64, crate::Error> {
         // Every safe BPE split seam (non-ws ASCII after `\n`, or inline `alpha | ' ' + alpha` /
         // `alpha | '"' + punct`) is non-digit on at least the cut byte, so Nova's single-digit
         // split never crosses it.
-        let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+        let splits =
+            bpe::find_safe_bpe_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES, true);
         if splits.len() >= 3 {
             use rayon::prelude::*;
             return Ok((0..splits.len() - 1)

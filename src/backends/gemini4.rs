@@ -19,7 +19,10 @@ fn count_inner(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> 
     {
         use rayon::prelude::*;
         let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
-            text, crosses, 32_768, true,
+            text,
+            crosses,
+            crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+            true,
         );
         if splits.len() >= 3 {
             return (0..splits.len() - 1)

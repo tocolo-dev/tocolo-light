@@ -41,9 +41,10 @@ fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
         return Ok(bpe.count_ordinary(text));
     }
     #[cfg(feature = "parallel")]
-    if text.len() >= 131_072 {
+    if let Some(_permit) = crate::backends::split_permit(text.len()) {
         use rayon::prelude::*;
-        let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+        let splits =
+            bpe::find_safe_bpe_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES, true);
         if splits.len() >= 3 {
             return Ok((0..splits.len() - 1)
                 .into_par_iter()
@@ -142,9 +143,10 @@ fn count_with_word_ranks_serial(words: &CoreBPE, generic: &CoreBPE, text: &str) 
 pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, crate::Error> {
     let generic = bpe::o200k_base_singleton()?;
     #[cfg(feature = "parallel")]
-    if text.len() >= 131_072 {
+    if let Some(_permit) = crate::backends::split_permit(text.len()) {
         use rayon::prelude::*;
-        let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
+        let splits =
+            bpe::find_safe_bpe_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES, true);
         if splits.len() >= 3 {
             return Ok((0..splits.len() - 1)
                 .into_par_iter()

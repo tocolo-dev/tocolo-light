@@ -301,6 +301,12 @@ impl Drop for SplitPermit {
     }
 }
 
+/// Minimum chunk size for intra-document parallel tokenization once `split_permit` engages
+/// (`>= 64 KiB`). Keeps `<= 63 KiB` prompts zero-overhead serial while scaling `64 KiB–1 MiB`
+/// prompts across up to 8–32 cores automatically.
+#[cfg(feature = "parallel")]
+pub(crate) const PARALLEL_MIN_CHUNK_BYTES: usize = 8_192;
+
 #[cfg(feature = "parallel")]
 #[inline]
 fn split_permit(len: usize) -> Option<SplitPermit> {
