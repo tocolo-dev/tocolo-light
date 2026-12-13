@@ -414,13 +414,17 @@ fn responses_distinguish_selectable_text_scans_and_detail_per_file() {
 
 #[cfg(feature = "pdf")]
 #[test]
-fn responses_fall_back_when_the_image_is_not_a_page_scan() {
+fn responses_fall_back_when_the_image_geometry_is_uncertain() {
     let c = Counter::new("gpt-6.1-terra", Options::default()).unwrap();
     for commands in [
-        "q 112 0 0 112 0 0 cm /Test Do Q",
+        "q 112 0 0 112 640 0 cm /Test Do Q",
+        "q 112 1 0 112 0 0 cm /Test Do Q",
+        "q 0 0 0 112 0 0 cm /Test Do Q",
+        "q 40 40 30 20 re W n 612 0 0 792 0 0 cm /Test Do Q",
+        "q 312 0 0 180 0 0 cm /Test Do Q 10 20 40 50 re f",
         "q 612 0 0 792 0 0 cm /Test Do /Test Do Q",
         "q 612 0 0 792 0 0 cm /Missing Do Q",
-        "q 612 0 0 792 1 0 cm /Test Do Q",
+        "q 612 0 0 792 0 0 cm Q /Test Do",
         "q 1 0 0 1 0 0 cm 612 0 0 792 0 0 cm /Test Do Q",
     ] {
         let file = input_file(&sample_scan(commands, 612), "high");
@@ -432,6 +436,103 @@ fn responses_fall_back_when_the_image_is_not_a_page_scan() {
                 .iter()
                 .any(|w| w.contains("fixed visual allowance"))
         );
+    }
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn responses_respect_graphics_state_and_reject_ambiguous_figures() {
+    let c = Counter::new("gpt-5.4", Options::default()).unwrap();
+    let scan = "612 0 0 792 0 0 cm /Test Do";
+    let check = |commands: &str, expected| {
+        let bytes = composed_pdf(&[commands]);
+        let text = c.pdf_bytes(&bytes).unwrap().extracted_text.unwrap().tokens;
+        let result = responses_document(
+            &c,
+            json!([{"role":"user","content":[input_file(&bytes,"high")]}]),
+        );
+        assert_eq!(result.breakdown.pdf - text, expected, "{commands}");
+    };
+    check(&format!("q 0 0 612 792 re W n {scan} Q"), 2876);
+    check(&format!("q 8 8 20 20 re W n {scan} Q"), 1105);
+    check(&format!("q 8 8 20 20 re W n Q q {scan} Q"), 2876);
+    check(&format!("q {scan} Q q 8 8 20 20 re W* n Q"), 2876);
+    check("q 612 0 0 792 0 0 cm q Q /Test Do Q", 2876);
+    check(
+        "q 144 0 0 144 0 0 cm /Test Do Q BT /F1 12 Tf (A) Tj 500 700 Td ET",
+        1105,
+    );
+    check(
+        "0 0 m 80 0 l 40 60 l h f 80 0 m 160 0 l 120 60 l h f 0 0 m 160 0 l S",
+        1105,
+    );
+    check(
+        "24 36 266 600 re f 294 36 266 300 re f 24 36 m 564 36 l 1 w S",
+        2150,
+    );
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn responses_use_clipped_figure_bounds_only_on_patch_models() {
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let older = Counter::new("gpt-4o", Options::default()).unwrap();
+    // Direct preflights on a US Letter page, including ten prompt and
+    // framing tokens. The edges clip the padding around the figure.
+    for (placement, detail, expected) in [
+        ("144 0 0 144 0 0", "high", 355),
+        ("144 0 0 144 234 324", "low", 350),
+        ("360 0 0 360 0 0", "high", 859),
+        ("360 0 0 360 126 216", "high", 922),
+        ("480 0 0 540 40 100", "high", 1686),
+        ("516 0 0 522 65 130", "low", 964),
+        ("612 0 0 792 1 0", "high", 2886),
+    ] {
+        let bytes = sample_scan(&format!("q {placement} cm /Test Do Q"), 612);
+        let request = json!([{"role":"user","content":[
+            {"type":"input_text","text":"Read the attachment."},input_file(&bytes,detail)
+        ]}]);
+        assert_eq!(
+            responses_document(&c, request.clone()).total,
+            expected,
+            "{placement}"
+        );
+        assert_eq!(c.pdf_bytes(&bytes).unwrap().visual_allowance, 1105);
+        assert_eq!(responses_document(&older, request).breakdown.pdf, 1105);
+    }
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn responses_use_the_extent_of_a_simple_caption() {
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    for (position, expected) in [
+        ("90 266 Td", 507),
+        ("94 225 Td", 507),
+        ("35 725 Td", 1602),
+        ("1 0 0 1 35 725 Tm", 1602),
+    ] {
+        let content =
+            format!("q 312 0 0 190 80 64 cm /Test Do Q BT /F1 10 Tf {position} (Lab notes) Tj ET");
+        let bytes = composed_pdf(&[&content]);
+        let req = json!([{"role":"user","content":[{"type":"input_text","text":"Read the attachment."},input_file(&bytes,"high")]}]);
+        assert_eq!(responses_document(&c, req).total, expected, "{position}");
+    }
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn responses_distinguish_a_simple_mark_from_a_bar_chart() {
+    let c = Counter::new("gpt-6.3-astra", Options::default()).unwrap();
+    let axis = "1 w 24 36 m 564 36 l S";
+    for (bars, detail, expected) in [
+        ("24 36 536 600 re f", "high", 35),
+        ("24 36 266 600 re f 294 36 266 300 re f", "low", 30),
+        ("24 36 266 600 re f 294 36 266 300 re f", "high", 2160),
+    ] {
+        let bytes = sample_scan(&format!("q 0.1 0.4 0.7 rg {bars} {axis} Q"), 612);
+        let req = json!([{"role":"user","content":[{"type":"input_text","text":"Read the attachment."},input_file(&bytes,detail)]}]);
+        assert_eq!(responses_document(&c, req).total, expected, "{bars}");
     }
 }
 
@@ -567,6 +668,9 @@ fn responses_empty_text_allowance_belongs_to_the_whole_file() {
         verify(&["", &layer], raster + 13);
         verify(&[&layer, &layer], 2 * raster + 26);
         verify(&[text, scan, text], raster + 26);
+        let uncertain = format!("{scan} {scan} {text}");
+        verify(&[scan, &uncertain], raster + 1105);
+        verify(&[&uncertain, scan], raster + 1105);
     }
 }
 
@@ -607,7 +711,7 @@ fn an_uncertain_page_preserves_the_other_page_estimates() {
             use lopdf::{Object, Stream, dictionary};
             let data = doc.add_object(Stream::new(
                 dictionary! {},
-                b"30 40 50 60 re f 10 20 m 30 40 l S".to_vec(),
+                b"30 40 50 60 re f 10 20 m 11 22 18 30 30 40 c S".to_vec(),
             ));
             let second = doc.add_object(dictionary! {"Type"=>"Page","Parent"=>pages,
             "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()], "Contents"=>data});

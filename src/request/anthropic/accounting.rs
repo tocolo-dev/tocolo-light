@@ -303,7 +303,7 @@ impl BlockAcc<'_> {
         #[cfg(feature = "pdf")]
         {
             let mut chunks = 0;
-            let pdf = counter.inspect_pdf(data, crate::Detail::Auto, |text, _| {
+            let pdf = counter.inspect_pdf(data, crate::Detail::Auto, false, |text, _| {
                 if per_chunk != 0 {
                     chunks += sentence_chunks(text);
                 }

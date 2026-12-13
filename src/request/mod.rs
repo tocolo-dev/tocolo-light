@@ -648,7 +648,7 @@ fn count_pdf(
 ) -> Result<(), Error> {
     #[cfg(feature = "pdf")]
     {
-        let pdf = counter.inspect_pdf(data, detail, |_, _| {})?;
+        let pdf = counter.inspect_pdf(data, detail, false, |_, _| {})?;
         record_pdf(counter, pdf, breakdown, warnings)
     }
     #[cfg(not(feature = "pdf"))]

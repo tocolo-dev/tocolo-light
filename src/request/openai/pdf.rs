@@ -44,15 +44,27 @@ pub(super) fn count(
         }
     };
     let mut allowance = 0;
-    let mut raster = false;
+    let patch_grid = patch_model(model);
+    let mut render = false;
     let mut has_text = false;
     let mut fallback = 0;
-    let mut pdf = counter.inspect_pdf(bytes, Detail::Auto, |text, drawing| {
+    let mut pdf = counter.inspect_pdf(bytes, Detail::Auto, true, |text, drawing| {
+        // Extraction includes text from uncertain pages too. It can
+        // suppress the file-level empty-text charge on other pages.
+        let page_has_text = !text.trim().is_empty();
+        has_text |= page_has_text;
         match drawing {
             Drawing::None => {}
-            Drawing::MixedPaths if !high => {}
+            Drawing::MixedPaths(_) | Drawing::Decoration if !high => {}
+            Drawing::Decoration if patch_grid => {}
+            Drawing::PartialImage(w, h) | Drawing::MixedPaths(Some((w, h)))
+                if patch_grid && w.max(h) <= 1_800_000 =>
+            {
+                render = true;
+                allowance += scan(w, h, high, model);
+            }
             Drawing::FullImage(w, h) if w.max(h) <= 1_800_000 => {
-                raster = true;
+                render = true;
                 allowance += scan(w, h, high, model);
             }
             _ => {
@@ -63,8 +75,7 @@ pub(super) fn count(
                 return;
             }
         }
-        if !text.trim().is_empty() {
-            has_text = true;
+        if page_has_text {
             allowance += 13;
             normalize_gaps(text);
         }
@@ -76,7 +87,7 @@ pub(super) fn count(
     // The empty-text allowance is per file. Text on a separate page
     // has the same effect as a selectable layer on top of a scan.
     if !has_text {
-        allowance += if raster { 17 } else { 16 };
+        allowance += if render { 17 } else { 16 };
     }
     pdf.tokens = pdf.tokens - pdf.visual_allowance + allowance;
     pdf.visual_allowance = allowance;

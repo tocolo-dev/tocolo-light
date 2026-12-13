@@ -88,63 +88,8 @@ fn claude_page(w: u64, h: u64) -> u64 {
 
 pub(crate) const OPENAI_FALLBACK: u64 = 1105;
 
-/// Only a single unambiguous page-sized image is treated as a scan.
-/// Form objects, inline images and compound layouts retain the fallback.
-#[derive(Default)]
-pub(crate) enum Drawing {
-    #[default]
-    None,
-    FullImage(u64, u64),
-    MixedPaths,
-    Other,
-}
-
-fn full_image(
-    pdf: &lopdf::Document,
-    id: lopdf::ObjectId,
-    operands: &[lopdf::Object],
-    image: Option<Rect>,
-) -> Option<Drawing> {
-    let image = image?;
-    let page = Rect::visible(pdf, id)?;
-    if image.left > page.left
-        || image.bottom > page.bottom
-        || image.right < page.right
-        || image.top < page.top
-    {
-        return None;
-    }
-    let (w, h) = page.size()?;
-    let [name] = operands else {
-        return None;
-    };
-    // Inspect the resource dictionary only. Never expand image streams.
-    let resources = inherited(pdf, id, b"Resources")?.as_dict().ok()?;
-    let objects = resources.get_deref(b"XObject", pdf).ok()?.as_dict().ok()?;
-    let image = objects
-        .get_deref(name.as_name().ok()?, pdf)
-        .ok()?
-        .as_stream()
-        .ok()?;
-    (image.dict.get(b"Subtype").ok()?.as_name().ok()? == b"Image")
-        .then_some(Drawing::FullImage(w, h))
-}
-
-fn image_transform(operands: &[lopdf::Object]) -> Option<Rect> {
-    let [a, b, c, d, e, f] = operands else {
-        return None;
-    };
-    if b.as_float_f64().ok()? != 0. || c.as_float_f64().ok()? != 0. {
-        return None;
-    }
-    let (left, bottom) = (points(e)?, points(f)?);
-    Some(Rect {
-        left,
-        bottom,
-        right: left + points(a)?,
-        top: bottom + points(d)?,
-    })
-}
+mod layout;
+pub(crate) use layout::Drawing;
 
 impl Counter {
     /// Native PDF contribution under default provider processing from a local file path.
@@ -176,7 +121,7 @@ impl Counter {
 
     /// Native PDF contribution under default provider processing from encoded bytes.
     pub fn pdf_bytes(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
-        self.inspect_pdf(bytes, Detail::Auto, |_, _| {})
+        self.inspect_pdf(bytes, Detail::Auto, false, |_, _| {})
     }
 
     // Visit each extracted page before reusing its text buffer. A native
@@ -186,6 +131,7 @@ impl Counter {
         &self,
         bytes: &[u8],
         detail: Detail,
+        inspect_layout: bool,
         mut visit: impl FnMut(&mut String, Drawing),
     ) -> Result<PdfCount, Error> {
         const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
@@ -449,37 +395,15 @@ impl Counter {
             }
 
             page_text.clear();
-            let mut drawing = Drawing::None;
-            let (mut fill, mut stroke) = (false, false);
-            let mut transform = None;
-            let mut transforms = 0usize;
+            let mut layout = inspect_layout.then(layout::Layout::default);
             let mut current_encoding: Option<&lopdf::Encoding<'_>> = None;
             if !content_slice.is_empty() {
                 for op_res in lopdf::content::Content::decode_iter(content_slice) {
                     let operation = op_res.map_err(|e| Error::Invalid(e.to_string()))?;
+                    if let Some(layout) = layout.as_mut() {
+                        layout.observe(&pdf, page_id, &operation);
+                    }
                     match operation.operator.as_ref() {
-                        "cm" if rule == PdfRule::OpenAi => {
-                            transforms += 1;
-                            transform = image_transform(&operation.operands);
-                        }
-                        "Q" => transform = None,
-                        "Do" if rule == PdfRule::OpenAi => {
-                            drawing = if matches!(drawing, Drawing::None) && transforms == 1 {
-                                full_image(&pdf, page_id, &operation.operands, transform)
-                                    .unwrap_or(Drawing::Other)
-                            } else {
-                                Drawing::Other
-                            };
-                        }
-                        "BI" => drawing = Drawing::Other,
-                        // Mixed fills and strokes can be rendered as a
-                        // figure even without a bitmap XObject.
-                        "f" | "f*" | "F" => fill = true,
-                        "S" | "s" => stroke = true,
-                        "B" | "B*" | "b" | "b*" => {
-                            fill = true;
-                            stroke = true;
-                        }
                         "Tf" => {
                             let current_font = operation
                                 .operands
@@ -542,9 +466,9 @@ impl Counter {
                 }
             }
 
-            if fill && stroke && matches!(drawing, Drawing::None) {
-                drawing = Drawing::MixedPaths;
-            }
+            let drawing = layout.map_or(Drawing::None, |page| {
+                page.drawing(&pdf, page_id, &page_text)
+            });
             visit(&mut page_text, drawing);
             // A PDF producer may set a font and close the text object
             // without drawing anything. Don't charge a separator for it.
