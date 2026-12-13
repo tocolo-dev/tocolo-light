@@ -160,7 +160,8 @@ pub struct Options<'a> {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
-    /// Exact token count from the model's official or pinned checkpoint tokenizer.
+    /// Exact for the selected local tokenizer and, where applicable, its prompt formatting.
+    /// A hosted service may apply additional formatting or charge for different units.
     Exact,
     /// Empirical reconstruction, hosted-route estimate, snapshot fallback, or calibrated proxy.
     Estimate,

@@ -1101,16 +1101,8 @@ fn gemma4_lfm_and_qwen35_templates_match_pinned_jinja() {
             assert_eq!(got.quality, Quality::Exact);
         }
         let multi = c.count_request(&req).unwrap();
-        let expected_lfm = c
-            .text(
-                "<|startoftext|><|im_start|>system\n Be concise. <|im_end|>\n\
-                 <|im_start|>user\n Hi <|im_end|>\n\
-                 <|im_start|>assistant\n<think>short greeting</think>Hello!<|im_end|>\n\
-                 <|im_start|>user\n2+2?<|im_end|>\n\
-                 <|im_start|>assistant\n<think>",
-            )
-            .unwrap()
-            .tokens;
+        // Replay the checkpoint defaults. Neither includes the previous trace.
+        let expected_lfm = if id == "LiquidAI/LFM3-1.7B" { 39 } else { 37 };
         assert_eq!(multi.total, expected_lfm, "multi_turn {id}");
         assert_eq!(multi.quality, Quality::Exact);
         assert!(multi.method.starts_with("request:lfm_chat/"));
@@ -1309,5 +1301,150 @@ fn gemma4_chat_reasoning_alias_and_late_system_parts() {
             };
             assert_eq!(profile.sections[1].tokens, text_tokens, "{id} {turn}");
         }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned LiquidAI tokenizers"]
+fn lfm_chat_renders_default_history_and_keeps_current_reasoning() {
+    use serde_json::json;
+    use tocolo::{ChatRequest, ContentPart, TrimOptions};
+
+    // Upstream Jinja f45005c5 / ea663864, add_generation_prompt=true.
+    // Transformers 5.23.0, Tokenizers 0.23.3, add_special_tokens=false.
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    for (id, history, last) in [
+        ("LiquidAI/LFM3-1.7B", 25, 19),
+        ("LiquidAI/LFM2.5-24B-A2B", 23, 17),
+    ] {
+        let c = Counter::new(
+            id,
+            Options {
+                cache: Some(Path::new(&cache)),
+                exact_text: true,
+            },
+        )
+        .unwrap();
+        let user = json!({"role":"user","content":"Hi"});
+        let next = json!({"role":"user","content":"Next"});
+        let reply = json!({"role":"assistant","content":"Okay"});
+        let trace = json!({"role":"assistant","content":"Okay","reasoning_content":"New trace"});
+        let inline = json!({"role":"assistant","content":"<think>hidden</think>\u{1c} Okay \n"});
+        let parts = json!({"role":"assistant","content":[
+            {"type":"text","text":"one</think>two</thi"},
+            {"type":"text","text":"nk>\u{1f} Okay \n"}
+        ]});
+        let empty = json!({"role":"system","content":""});
+        for (messages, expected) in [
+            (json!([user, reply, next]), history),
+            (json!([user, trace, next]), history),
+            (json!([user, inline, next]), history),
+            (json!([empty, user, parts, next]), history),
+            (json!([empty, user]), 11),
+            (json!([trace]), 15),
+            (json!([reply, next]), last),
+            (json!([user, reply]), last),
+            (json!([user, trace]), 21),
+            (json!([user, reply, next, trace]), history + 10),
+        ] {
+            let chat: ChatRequest = serde_json::from_value(json!({"messages":messages})).unwrap();
+            let count = c.chat_detailed(&chat).unwrap();
+            assert_eq!(
+                (count.total, count.quality),
+                (expected, Quality::Exact),
+                "{id}: {messages}"
+            );
+            #[cfg(feature = "cli")]
+            assert_eq!(c.profile_chat(&chat, None).unwrap().total, expected);
+            let mut canonical = chat.to_canonical().unwrap();
+            assert_eq!(count, c.count_request(&canonical).unwrap());
+            let profile = c.profile_request(&canonical, None).unwrap();
+            assert_eq!(profile.total, expected);
+            assert_eq!(
+                profile.sections.iter().map(|s| s.tokens).sum::<u64>(),
+                expected
+            );
+            if expected == history {
+                let index = messages.as_array().unwrap().len() - 2;
+                assert_eq!(
+                    profile.sections[index].tokens,
+                    c.text_tokens("Okay").unwrap()
+                );
+                let trimmed = c
+                    .trim_request(
+                        &canonical,
+                        TrimOptions {
+                            max_tokens: last,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(trimmed.count.total, last);
+                assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+            }
+            if messages[0]["role"] != "system" {
+                canonical.system = Some(vec![ContentPart::Text {
+                    text: String::new(),
+                }]);
+                assert_eq!(count, c.count_request(&canonical).unwrap());
+            }
+        }
+        let responses =
+            serde_json::from_value(json!({"instructions":"","input":[user, reply, next]})).unwrap();
+        let count = c.openai_responses(&responses).unwrap();
+        assert_eq!((count.total, count.quality), (history, Quality::Exact));
+        let custom = serde_json::from_value(
+            json!({"messages":[user, trace, next],"preserve_thinking":true}),
+        )
+        .unwrap();
+        assert_eq!(c.chat_detailed(&custom).unwrap().quality, Quality::Estimate);
+
+        // Unwrapping one text part loses the original scalar/list distinction
+        // for LFM3's check of a current inline reasoning block.
+        let chat: ChatRequest = serde_json::from_value(json!({"messages":[user, inline]})).unwrap();
+        let count = c.chat_detailed(&chat).unwrap();
+        assert_eq!(count.total, 22);
+        if id == "LiquidAI/LFM3-1.7B" {
+            assert_eq!(count.quality, Quality::Estimate);
+            assert!(
+                count
+                    .warnings
+                    .iter()
+                    .any(|warning| warning == "chat_template_content_shape_unverified")
+            );
+        } else {
+            assert_eq!(count.quality, Quality::Exact);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Ergo tokenizer"]
+fn ergo_late_system_omits_default_preamble_and_leading_newline() {
+    use serde_json::json;
+    use tocolo::ChatRequest;
+
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let c = Counter::new(
+        "Amazon-FMR/Ergo",
+        Options {
+            cache: Some(Path::new(&cache)),
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    for role in ["system", "developer"] {
+        let chat: ChatRequest = serde_json::from_value(json!({"messages":[
+            {"role":"user","content":"Hi"},
+            {"role":role,"content":"Be concise."},
+            {"role":"user","content":"Next"}
+        ]}))
+        .unwrap();
+        let count = c.chat_detailed(&chat).unwrap();
+        assert_eq!((count.total, count.quality), (20, Quality::Exact));
+        assert_eq!(
+            count,
+            c.count_request(&chat.to_canonical().unwrap()).unwrap()
+        );
     }
 }

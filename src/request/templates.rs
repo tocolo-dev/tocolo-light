@@ -424,11 +424,71 @@ impl Rendered<'_> {
                 count_open_weight_tool_call(self.counter, self.style, call)?,
             )?;
         }
+        self.record_message(section)
+    }
+
+    fn record_message(&mut self, section: CountBreakdown) -> Result<(), Error> {
         super::add_breakdown(&mut self.total, &section)?;
         if let Some(capture) = &mut self.capture {
             capture.messages.push(section);
         }
         Ok(())
+    }
+
+    // The default Liquid templates discard traces before the last user. LFM3
+    // replaces each discarded trace with an empty block, LFM2.5 omits it.
+    fn lfm_assistant(
+        &mut self,
+        msg: &super::Message,
+        historical: bool,
+        lfm3: bool,
+    ) -> Result<(), Error> {
+        let joined;
+        let mut body = match msg.content.as_slice() {
+            [ContentPart::Text { text }] => text.as_str(),
+            parts => {
+                // parse_content concatenates before looking for a closing tag.
+                joined = plain_text_only(parts)
+                    .ok_or_else(|| Error::Invalid("expected text-only LFM history".into()))?;
+                &joined
+            }
+        };
+        let thought = if historical {
+            if let Some((_, answer)) = body.rsplit_once("</think>") {
+                body = answer.trim_matches(template_whitespace);
+            }
+            None
+        } else {
+            msg.reasoning_content.as_deref()
+        };
+        // LFM3 checks the original *scalar* content for an embedded closing
+        // tag. A singleton array is indistinguishable after canonicalization.
+        let inline = lfm3
+            && !historical
+            && thought.is_none()
+            && msg.content.len() == 1
+            && body.contains("</think>");
+        if inline && self.warnings.is_empty() {
+            self.warnings
+                .push("chat_template_content_shape_unverified".into());
+        }
+        let thought = thought.unwrap_or_default();
+        if !thought.is_empty() || (lfm3 && !inline) {
+            self.text.push_str("<think>");
+            self.text.push_str(thought);
+            self.text.push_str("</think>");
+        }
+        self.text.push_str(body);
+        let mut section = CountBreakdown::default();
+        if self.split {
+            if !thought.is_empty() {
+                section.text = self.counter.text_tokens(thought)?;
+            }
+            if !body.is_empty() {
+                add_tokens(&mut section.text, self.counter.text_tokens(body)?)?;
+            }
+        }
+        self.record_message(section)
     }
 
     fn finish(
@@ -465,7 +525,9 @@ impl Rendered<'_> {
     }
 }
 
-fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool {
+fn is_plain_text_template(request: &Request) -> bool {
+    let text_only =
+        |parts: &[ContentPart]| parts.iter().all(|p| matches!(p, ContentPart::Text { .. }));
     let system_count = usize::from(request.system.is_some())
         + request
             .messages
@@ -473,6 +535,7 @@ fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool
             .filter(|m| matches!(m.role, Role::System | Role::Developer))
             .count();
     system_count <= 1
+        && request.system.as_deref().is_none_or(text_only)
         && request.tools.is_empty()
         && request.response_format.is_none()
         && request.messages.iter().all(|m| {
@@ -480,11 +543,8 @@ fn is_plain_text_template(request: &Request, breakdown: &CountBreakdown) -> bool
                 && m.role != Role::Tool
                 && m.name.is_none()
                 && m.tool_call_id.is_none()
+                && text_only(&m.content)
         })
-        && breakdown.images == 0
-        && breakdown.audio == 0
-        && breakdown.pdf == 0
-        && breakdown.video == 0
 }
 
 pub(super) fn single_user_parts(request: &Request) -> Option<&[ContentPart]> {
@@ -748,7 +808,12 @@ fn count_ergo(mut prompt: Rendered<'_>, request: &Request) -> Result<RequestCoun
     {
         return res;
     }
-    let mut has_system = request.system.is_some();
+    // Ergo inserts a default system turn only if the entire history lacks one.
+    let has_system = request.system.is_some()
+        || request
+            .messages
+            .iter()
+            .any(|m| matches!(m.role, Role::System | Role::Developer));
     if let Some(sys) = &request.system {
         prompt.text.push_str("System<ctrl0>");
         prompt.system(sys)?;
@@ -756,10 +821,7 @@ fn count_ergo(mut prompt: Rendered<'_>, request: &Request) -> Result<RequestCoun
     }
     for msg in &request.messages {
         let role = match msg.role {
-            Role::System | Role::Developer => {
-                has_system = true;
-                "System"
-            }
+            Role::System | Role::Developer => "System",
             Role::User => "User",
             Role::Assistant => "Assistant",
             Role::Tool => "Tool",
@@ -778,7 +840,7 @@ fn count_ergo(mut prompt: Rendered<'_>, request: &Request) -> Result<RequestCoun
     } else {
         frame.map_or(40, |frame| frame.overhead.saturating_sub(8))
     };
-    let quality = if is_plain_text_template(request, &prompt.total)
+    let quality = if is_plain_text_template(request)
         && counter.text_quality() == Quality::Exact
         && counter.model().backend == crate::Backend::Artifact
     {
@@ -807,20 +869,43 @@ fn count_chatml_family(
     } else if let Some(res) = try_single_user_plain(counter, request, prompt.split) {
         return res;
     }
-    if let Some(sys) = &request.system {
+    let lfm_text = lfm && is_plain_text_template(request);
+    let lfm3 = counter.model().artifact.as_deref() == Some("LiquidAI/LFM3-1.7B");
+    let last_user = if lfm_text {
+        request.messages.iter().rposition(|m| m.role == Role::User)
+    } else {
+        None
+    };
+    let empty_system = |parts: &[ContentPart]| {
+        lfm_text
+            && parts
+                .iter()
+                .all(|part| matches!(part, ContentPart::Text { text } if text.is_empty()))
+    };
+    if let Some(sys) = &request.system
+        && !empty_system(sys)
+    {
         prompt.text.push_str("<|im_start|>system\n");
         prompt.system(sys)?;
         prompt.text.push_str("<|im_end|>\n");
     }
-    for msg in &request.messages {
+    for (i, msg) in request.messages.iter().enumerate() {
+        if i == 0 && msg.role == Role::System && empty_system(&msg.content) {
+            prompt.record_message(CountBreakdown::default())?;
+            continue;
+        }
         let role = match msg.role {
-            Role::Developer => "system",
+            Role::Developer if !lfm => "system",
             other => other.as_str(),
         };
         prompt.text.push_str("<|im_start|>");
         prompt.text.push_str(role);
         prompt.text.push('\n');
-        prompt.message(msg)?;
+        if lfm_text && msg.role == Role::Assistant {
+            prompt.lfm_assistant(msg, last_user.is_some_and(|last| i < last), lfm3)?;
+        } else {
+            prompt.message(msg)?;
+        }
         prompt.text.push_str("<|im_end|>\n");
     }
     prompt.text.push_str("<|im_start|>assistant\n");
@@ -828,7 +913,8 @@ fn count_chatml_family(
         prompt.text.push_str("<think>");
         let exact = counter.text_quality() == Quality::Exact
             && counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
-            && is_plain_text_template(request, &prompt.total);
+            && lfm_text
+            && prompt.warnings.is_empty();
         return prompt.finish(
             request,
             0,
@@ -1240,7 +1326,7 @@ fn count_gemma4(
 
     let exact_template = counter.text_quality() == Quality::Exact
         && counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
-        && is_plain_text_template(request, &breakdown);
+        && is_plain_text_template(request);
     finalize_rendered(
         counter,
         request,
