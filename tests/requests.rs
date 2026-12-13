@@ -3411,6 +3411,61 @@ fn jina_v4_keeps_single_image_framing_out_of_text_and_image_counts() {
 }
 
 #[test]
+fn embedding_clips_need_content_before_prompt_framing() {
+    use serde_json::json;
+    use tocolo::{Error, Request, TrimOptions};
+    let input = |parts| -> Request {
+        serde_json::from_value(json!({"messages":[{"role":"user","content":parts}]})).unwrap()
+    };
+    let video = |ms| json!({"type":"video","duration_ms":ms,"width":224,"height":224});
+    let text = json!({"type":"text","text":"A short caption."});
+    for model in ["gemini-embedding-2", "Qwen/Qwen3-VL-Embedding-2B"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let empty = input(json!([video(0)]));
+        assert!(matches!(c.count_request(&empty), Err(Error::Invalid(_))));
+        assert!(c.profile_request(&empty, None).is_err());
+        assert!(c.count_request(&input(json!([video(1)]))).is_ok());
+        let mixed = input(json!([video(0), text]));
+        assert!(c.count_request(&mixed).is_ok());
+        if model.starts_with("Qwen/") {
+            let lead = json!({"type":"text","text":"\nhello"});
+            let plain = c.count_request(&input(json!([lead]))).unwrap();
+            let absent = c.count_request(&input(json!([video(0), lead]))).unwrap();
+            assert_eq!(absent.breakdown, plain.breakdown);
+            let options = TrimOptions {
+                max_tokens: 20,
+                truncate_last: true,
+                ..Default::default()
+            };
+            assert!(c.trim_request(&mixed, options).is_err());
+        }
+    }
+
+    let c = Counter::new("gemini-embedding-2", Options::default()).unwrap();
+    let audio = |frames| json!({"type":"audio_frames","frames":frames,"sample_rate":16000});
+    assert!(c.count_request(&input(json!([audio(0)]))).is_err());
+    assert_eq!(
+        c.count_request(&input(json!([audio(0), audio(1)])))
+            .unwrap()
+            .total,
+        1
+    );
+    #[cfg(feature = "wav")]
+    {
+        let mut wav = include_bytes!("fixtures/silence.wav")[..44].to_vec();
+        wav[4..8].copy_from_slice(&36u32.to_le_bytes());
+        wav[40..44].fill(0);
+        for kind in ["wav_bytes", "audio_bytes"] {
+            let empty = json!({"type":kind,"data":wav});
+            assert!(matches!(
+                c.count_request(&input(json!([empty]))),
+                Err(Error::Invalid(_))
+            ));
+        }
+    }
+}
+
+#[test]
 fn qwen_vl_embeddings_follow_the_checkpoint_input_order() {
     use serde_json::json;
     let c = Counter::new("Qwen/Qwen3-VL-Embedding-2B", Options::default()).unwrap();

@@ -1042,11 +1042,34 @@ fn visual_processors_merge_frames_and_respect_sampling_defaults() {
     assert_eq!(run("qwen3.6-plus", 0, None, 320), 0);
     assert_eq!(run("qwen3.8-max", 1, None, 320), 202);
     assert_eq!(run("qwen3.5-plus", 4_000_000, None, 2048), 64_002);
+    // A 16px side rounds to zero. Upscaling an 80:1 strip needs 18 cells
+    // before the clip budget limits each of the 4,000 pairs to 16.
+    let hosted = Counter::new("qwen4-max", Options::default()).unwrap();
+    for (w, h) in [(1280, 16), (16, 1280), (3200, 16), (1280, 17)] {
+        let video = hosted
+            .video(400_000, Some(20.), Some(w), Some(h), Detail::Auto)
+            .unwrap();
+        assert_eq!(video.tokens, 64_002, "{w}x{h}");
+    }
+    assert_eq!(
+        hosted
+            .video(364_000, Some(20.), Some(1280), Some(16), Detail::Auto)
+            .unwrap()
+            .tokens,
+        65_522
+    );
     // These processors insert a pair of markers per temporal grid.
     assert_eq!(run("MiniMax-M3.1-Flash", 10_000, None, 280), 510);
     for id in ["Qwen/Qwen3-VL-Embedding-2B", "Qwen/Qwen3-VL-Embedding-8B"] {
-        assert_eq!(run(id, 10_000, None, 320), 510);
-        assert_eq!(run(id, 120_000, None, 320), 3264);
+        // The 128-cell video minimum scales a 320px square to 12 x 12.
+        assert_eq!(run(id, 10_000, None, 320), 730);
+        assert_eq!(run(id, 120_000, None, 320), 4672);
+        // Native 512px frames use 256 cells plus two markers per pair.
+        assert_eq!(run(id, 5_000, None, 512), 516);
+        assert_eq!(run(id, 5_999, None, 512), 516);
+        assert_eq!(run(id, 6_000, None, 512), 774);
+        assert_eq!(run(id, 2_399, Some(2.5), 512), 516);
+        assert_eq!(run(id, 2_400, Some(2.5), 512), 774);
     }
 }
 

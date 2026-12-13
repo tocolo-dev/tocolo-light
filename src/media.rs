@@ -520,21 +520,29 @@ fn sampled_frames(duration: Duration, fps: f64, whole_only: bool) -> Result<u64,
 // Duration and sample rate alone cannot recover source frame availability,
 // presentation timestamps, or provider-specific prompt wrapping.
 fn paired_video_tokens(rule: VideoRule, w: u64, h: u64, frames: u64) -> Result<u64, Error> {
-    let (stride, max_frames) = match rule {
-        VideoRule::QwenHosted => (32, 8000),
-        VideoRule::QwenVlEmbedding => (32, 64),
-        VideoRule::MiniMaxM3 => (28, 768),
+    let (stride, max_frames, min_cells) = match rule {
+        VideoRule::QwenHosted => (32, 8000, 4),
+        VideoRule::QwenVlEmbedding => (32, 64, 128),
+        VideoRule::MiniMaxM3 => (28, 768, 4),
         _ => unreachable!(),
     };
     let sampled = frames.clamp(4, max_frames);
-    let pairs = sampled.div_ceil(2);
+    // Qwen3-VL embedding passes file inputs to qwen-vl-utils, whose
+    // smart_nframes rounds down to whole pairs before resizing the frames.
+    let pairs = if rule == VideoRule::QwenVlEmbedding {
+        sampled / 2
+    } else {
+        sampled.div_ceil(2)
+    };
     let cell = stride * stride;
     let cap = if rule == VideoRule::QwenHosted {
         (65_536 * cell / pairs).min(768 * cell)
     } else {
         768 * cell
     };
-    let grid = qwen_smart_resize(w, h, stride, 4 * cell, cap)? - 2;
+    // A sub-cell side can round to zero. Restoring the minimum area can
+    // then exceed the pair's share of a long clip's pixel budget.
+    let grid = (qwen_smart_resize(w, h, stride, min_cells * cell, cap)? - 2).min(cap / cell);
     // DashScope wraps the clip once. The checkpoint processors wrap each pair.
     let markers = if rule == VideoRule::QwenHosted {
         2

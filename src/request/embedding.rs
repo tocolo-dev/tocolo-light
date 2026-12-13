@@ -297,6 +297,11 @@ pub(super) fn count(
         }
         count_part(counter, part, &mut breakdown, &mut warnings)?;
     }
+    // A zero-duration clip contributes no content, even if the template
+    // would add a system prompt and pooling marker afterwards.
+    if (gemini || qwen_vl) && breakdown.checked_total()? == 0 {
+        return Err(Error::Invalid("empty embedding input".into()));
+    }
     if let Some(joined) = voyage_text {
         breakdown.text = counter.text_tokens(&joined)?;
     }
@@ -310,7 +315,9 @@ pub(super) fn count(
         // the user close and assistant prompt 5, and the pooling marker 1.
         // A leading media marker separates the user header from the text.
         breakdown.framing = 20;
-        if let [ContentPart::Text { text }] = input.content.as_slice()
+        if breakdown.video == 0
+            && breakdown.images == 0
+            && let Some(ContentPart::Text { text }) = input.content.last()
             && text.starts_with(char::is_whitespace)
         {
             // The header newline may merge with the start of the text.

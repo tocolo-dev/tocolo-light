@@ -109,6 +109,102 @@ fn video(metadata: Value) -> GeminiRequest {
 }
 
 #[test]
+fn gemini_does_not_count_whole_files_for_unsupported_slices() {
+    let c = Counter::new("gemini-4-hydrogen", Options::default()).unwrap();
+    let pdf = inline(
+        "application/pdf",
+        &STANDARD.encode(include_bytes!("fixtures/two-pages.pdf")),
+    );
+    let wav = inline(
+        "audio/wav",
+        &STANDARD.encode(include_bytes!("fixtures/silence.wav")),
+    );
+    let sheet = inline("application/vnd.ms-excel", "AAAA");
+    for (base, field, settings) in [
+        (&pdf, "documentMetadata", json!({})),
+        (&pdf, "documentMetadata", json!({"startPage":1,"endPage":1})),
+        (
+            &pdf,
+            "document_metadata",
+            json!({"content_layers":["PAGE_TEXT"]}),
+        ),
+        (&wav, "audioMetadata", json!({"endOffset":"0.01s"})),
+        (&wav, "audio_metadata", json!({"start_offset":"0.01s"})),
+        (&sheet, "spreadsheetMetadata", json!({"sheetIndex":0})),
+        (
+            &sheet,
+            "spreadsheet_metadata",
+            json!({"visible_cells":"A1"}),
+        ),
+    ] {
+        let mut part = base.clone();
+        part[field] = settings;
+        for req in [
+            generation(vec![part.clone()]),
+            generation(vec![tool_result(part)]),
+        ] {
+            assert!(matches!(req.to_canonical(), Err(Error::Unsupported(_))));
+            assert!(matches!(
+                c.gemini_request_detailed(&req),
+                Err(Error::Unsupported(_))
+            ));
+        }
+    }
+    let mut with_null = pdf.clone();
+    with_null["documentMetadata"] = Value::Null;
+    assert_eq!(generation(vec![with_null]), generation(vec![pdf]));
+}
+
+#[test]
+fn gemini_video_layers_require_a_supported_visual_selection() {
+    let c = Counter::new("gemini-4-hydrogen", Options::default()).unwrap();
+    for layers in [
+        Value::Null,
+        json!([]),
+        json!(["FRAMES"]),
+        json!(["AUDIO", "FRAMES"]),
+        json!(["FRAMES", "AUDIO"]),
+    ] {
+        let req = video(json!({"endOffset":"2s","contentLayers":layers}));
+        assert_eq!(
+            c.gemini_request_detailed(&req).unwrap().breakdown.video,
+            140
+        );
+        assert!(req.to_canonical().is_ok());
+    }
+    for layers in [
+        json!(["AUDIO"]),
+        json!(["TRANSCRIPT"]),
+        json!(["FRAMES", "TRANSCRIPT"]),
+    ] {
+        let mut part = inline("video/mp4", "AAAA");
+        part["video_metadata"] = json!({"end_offset":"2s","content_layers":layers});
+        for req in [
+            generation(vec![part.clone()]),
+            generation(vec![tool_result(part)]),
+        ] {
+            assert!(matches!(req.to_canonical(), Err(Error::Unsupported(_))));
+            assert!(matches!(
+                c.gemini_request_detailed(&req),
+                Err(Error::Unsupported(_))
+            ));
+        }
+    }
+    for meta in [
+        json!({"endOffset":"2s","contentLayers":"FRAMES"}),
+        json!({"endOffset":"2s","contentLayers":[{}]}),
+        json!({"endOffset":"2s","contentLayers":[],"content_layers":[]}),
+    ] {
+        let req = video(meta);
+        assert!(matches!(req.to_canonical(), Err(Error::Invalid(_))));
+        assert!(matches!(
+            c.gemini_request_detailed(&req),
+            Err(Error::Invalid(_))
+        ));
+    }
+}
+
+#[test]
 fn gemini_samples_the_original_interval_before_rounding_to_milliseconds() {
     let c = Counter::new("gemini-4-argon", Options::default()).unwrap();
     for (start, end, fps, frames) in [

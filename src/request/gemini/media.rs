@@ -1,5 +1,5 @@
 //! Inline parts shared by generateContent, functionResponse and embedContent.
-use super::Generation;
+use super::{Generation, UncountedSettings};
 use crate::request::inline::{check_audio, check_image, decode_proto_bytes, strip_mime_params};
 use crate::request::{ContentPart, CountBreakdown, add_tokens, count_part, count_pdf};
 use crate::{Counter, Detail, Error};
@@ -24,6 +24,12 @@ pub(super) struct MediaPart {
     inline_data: Option<Blob>,
     #[serde(default, alias = "file_data")]
     file_data: Option<Value>,
+    #[serde(default, alias = "document_metadata")]
+    document_metadata: Option<UncountedSettings>,
+    #[serde(default, alias = "spreadsheet_metadata")]
+    spreadsheet_metadata: Option<UncountedSettings>,
+    #[serde(default, alias = "audio_metadata")]
+    audio_metadata: Option<UncountedSettings>,
     #[serde(default, alias = "video_metadata")]
     video_metadata: Option<Value>,
     #[serde(default, alias = "media_resolution")]
@@ -185,6 +191,21 @@ impl MediaPart {
                 "Gemini fileData URIs cannot be fetched offline; pass inlineData bytes".into(),
             ));
         }
+        // An empty documentMetadata object also changes the default layers.
+        // Do not count an entire file when the caller selected a slice.
+        if self.document_metadata.is_some() {
+            return Err(Error::Unsupported(
+                "Gemini documentMetadata page selection and content layers".into(),
+            ));
+        }
+        if self.spreadsheet_metadata.is_some() {
+            return Err(Error::Unsupported(
+                "Gemini spreadsheetMetadata slicing and content layers".into(),
+            ));
+        }
+        if self.audio_metadata.is_some() {
+            return Err(Error::Unsupported("Gemini audioMetadata clipping".into()));
+        }
         let Some(blob) = &self.inline_data else {
             if self.video_metadata.is_some() {
                 warnings.push(UNUSED_VIDEO_METADATA.into());
@@ -226,6 +247,7 @@ impl MediaPart {
                 ));
             }
             let meta = self.video_metadata.as_ref().unwrap_or(&Value::Null);
+            validate_video_layers(meta)?;
             let duration = clip_duration(meta)?;
             let fps = match meta.get("fps") {
                 None | Some(Value::Null) => None,
@@ -257,6 +279,33 @@ impl MediaPart {
     ) -> Result<Decoded, Error> {
         self.decode(config, warnings)?
             .ok_or_else(|| Error::Invalid("expected inline Gemini functionResponse media".into()))
+    }
+}
+
+// The static estimator covers frames. The default pair of frames and audio
+// carries the same audio omission warning as an unspecified selection.
+fn validate_video_layers(meta: &Value) -> Result<(), Error> {
+    let layers = match (meta.get("contentLayers"), meta.get("content_layers")) {
+        (Some(_), Some(_)) => {
+            return Err(Error::Invalid(
+                "duplicate Gemini video content layers".into(),
+            ));
+        }
+        (Some(v), _) | (_, Some(v)) if !v.is_null() => v,
+        _ => return Ok(()),
+    };
+    let invalid = || Error::Invalid("invalid Gemini videoMetadata contentLayers".into());
+    let values = layers.as_array().ok_or_else(invalid)?;
+    if values.iter().any(|v| !v.is_string()) {
+        return Err(invalid());
+    }
+    match values.as_slice() {
+        [] => Ok(()),
+        [one] if one == "FRAMES" => Ok(()),
+        [a, b] if (a == "FRAMES" && b == "AUDIO") || (a == "AUDIO" && b == "FRAMES") => Ok(()),
+        _ => Err(Error::Unsupported(
+            "Gemini videoMetadata contentLayers requires FRAMES with optional AUDIO".into(),
+        )),
     }
 }
 
