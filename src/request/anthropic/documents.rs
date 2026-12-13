@@ -1,7 +1,29 @@
 //! Estimates for the native Messages document envelope. The canonical
 //! request has already flattened titles, document boundaries and citations.
 use super::{Cow, Error, MediaSource, ToolResultContent, decode_base64_relaxed, strip_mime_params};
+use serde::Deserialize;
 use unicode_segmentation::UnicodeSegmentation;
+
+// During replay the visible answer and the provider's citation markers
+// count separately. Discard quoted excerpts, titles and offsets here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(super) struct Location {
+    #[serde(rename = "type")]
+    kind: LocationKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LocationKind {
+    CharLocation,
+    ContentBlockLocation,
+    #[serde(other)]
+    Other,
+}
+
+pub(super) fn measured_locations(locations: &[Location]) -> bool {
+    matches!(locations.len(), 1 | 2) && locations.iter().all(|l| l.kind != LocationKind::Other)
+}
 
 pub(super) enum Document<'a> {
     Text(Cow<'a, str>),

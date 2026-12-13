@@ -167,6 +167,8 @@ enum Content {
 enum Block {
     Text {
         text: String,
+        #[serde(default, deserialize_with = "de_null_default")]
+        citations: Vec<documents::Location>,
         #[serde(default)]
         cache_control: Option<Value>,
     },
@@ -512,6 +514,7 @@ impl AnthropicMessages {
                 if let Block::Text {
                     text: part,
                     cache_control,
+                    ..
                 } = block
                 {
                     if is_cache_control(cache_control) {
@@ -692,11 +695,19 @@ impl AnthropicMessages {
             warnings.push("anthropic_context_management_not_counted".into());
         }
 
+        #[derive(Default)]
+        struct Controls {
+            citations: bool,
+            thinking: bool,
+            references: bool,
+            unmeasured: bool,
+        }
+
         fn inspect(
             blocks: &[Block],
             system: bool,
-            citations: &mut bool,
-            history: &mut bool,
+            assistant: bool,
+            controls: &mut Controls,
         ) -> Result<(), Error> {
             for block in blocks {
                 let nested = match block {
@@ -715,10 +726,20 @@ impl AnthropicMessages {
                     Block::Text {
                         text,
                         cache_control,
-                    } if text.is_empty() && is_cache_control(cache_control) => {
-                        return Err(Error::Invalid(
-                            "cache_control on empty Anthropic text".into(),
-                        ));
+                        citations,
+                    } => {
+                        if text.is_empty() && is_cache_control(cache_control) {
+                            return Err(Error::Invalid(
+                                "cache_control on empty Anthropic text".into(),
+                            ));
+                        }
+                        if !citations.is_empty() {
+                            controls.references = true;
+                            controls.unmeasured |= !assistant
+                                || !controls.citations
+                                || !documents::measured_locations(citations);
+                        }
+                        continue;
                     }
                     Block::Thinking { cache_control, .. }
                     | Block::RedactedThinking { cache_control, .. }
@@ -727,7 +748,7 @@ impl AnthropicMessages {
                         return Err(Error::Invalid("cache_control on Anthropic thinking".into()));
                     }
                     Block::Thinking { .. } | Block::RedactedThinking { .. } => {
-                        *history = true;
+                        controls.thinking = true;
                         continue;
                     }
                     Block::Document {
@@ -735,30 +756,29 @@ impl AnthropicMessages {
                         citations: config,
                         ..
                     } => {
-                        *citations |= config.as_ref().is_some_and(|c| c.enabled);
+                        controls.citations |= config.as_ref().is_some_and(|c| c.enabled);
                         &source.content
                     }
                     Block::ToolResult { content, .. } => content,
                     _ => continue,
                 };
                 if let Some(ToolResultContent::Blocks(children)) = nested {
-                    inspect(children, system, citations, history)?;
+                    inspect(children, system, false, controls)?;
                 }
             }
             Ok(())
         }
-        let mut citations = false;
-        let mut history = false;
+        let mut controls = Controls::default();
         if let Some(Content::Blocks(blocks)) = &self.system {
-            inspect(blocks, true, &mut citations, &mut history)?;
+            inspect(blocks, true, false, &mut controls)?;
         }
         for message in &self.messages {
             if let Content::Blocks(blocks) = &message.content {
-                inspect(blocks, false, &mut citations, &mut history)?;
+                inspect(blocks, false, message.role == "assistant", &mut controls)?;
             }
         }
         // https://platform.claude.com/docs/en/build-with-claude/citations#token-costs
-        if citations {
+        if controls.citations {
             warnings.push(
                 if estimate_citations {
                     "anthropic_citation_overhead_estimated"
@@ -768,7 +788,17 @@ impl AnthropicMessages {
                 .into(),
             );
         }
-        if history {
+        if controls.references {
+            warnings.push(
+                if estimate_citations && !controls.unmeasured {
+                    "anthropic_citation_history_estimated"
+                } else {
+                    "anthropic_citation_history_not_fully_counted"
+                }
+                .into(),
+            );
+        }
+        if controls.thinking {
             warnings.push("anthropic_thinking_history_estimated".into());
         }
         Ok(warnings)

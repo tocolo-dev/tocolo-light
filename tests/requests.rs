@@ -3910,7 +3910,7 @@ fn anthropic_image_sources_agree_on_declared_format_and_header() {
 }
 
 #[test]
-fn anthropic_document_citations_warn_once_without_charging_a_guessed_overhead() {
+fn unmeasured_claude_citations_warn_once_without_charging_a_guessed_overhead() {
     use serde_json::{Value, json};
     use tocolo::{AnthropicMessages, Quality};
 

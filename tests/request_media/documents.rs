@@ -63,6 +63,98 @@ fn native_citations_charge_one_instruction_and_keep_prefix_order() {
 }
 
 #[test]
+fn cited_replies_charge_markers_at_the_marked_block_without_copying_the_quote() {
+    let body = json!({"messages":[
+        {"role":"user","content":[
+            {"type":"document", "source":{"type":"text","media_type":"text/plain","data":"One. Two."},
+             "citations":{"enabled":true}, "cache_control":{"type":"ephemeral"}},
+            {"type":"text","text":"Quote the two numbers."}]},
+        {"role":"assistant","content":[
+            {"type":"text","text":"First, one.","cache_control":{"type":"ephemeral"}},
+            {"type":"text","text":"Then two."}]},
+        {"role":"user","content":"Continue."}
+    ]});
+    let one = json!({"type":"char_location","document_index":0,"start_char_index":0,
+        "end_char_index":4, "cited_text":"One."});
+    let two = json!({"type":"char_location","document_index":0,"start_char_index":5,
+        "end_char_index":9, "cited_text":"Two."});
+    for (model, first) in [("claude-haiku-4-5", 16), ("claude-sonnet-5-5", 18)] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let count = |body: &Value| {
+            let input = serde_json::from_value(body.clone()).unwrap();
+            let result = c.anthropic_messages_detailed(&input).unwrap();
+            assert_eq!(result.quality, Quality::Estimate);
+            assert_eq!(result.total, result.breakdown.checked_total().unwrap());
+            #[cfg(feature = "cli")]
+            {
+                let profile = c.profile_anthropic(&input, None).unwrap();
+                assert_eq!(
+                    result.total,
+                    profile.sections.iter().map(|s| s.tokens).sum::<u64>()
+                );
+                assert_eq!(profile.breakdown, result.breakdown);
+            }
+            result
+        };
+        let base = count(&body);
+        for (a, b, early, extra) in [
+            (Value::Null, json!([]), 0, 0),
+            (json!([one]), json!([]), first, first),
+            (json!([]), json!([two]), 0, first),
+            (json!([one]), json!([two]), first, 2 * first),
+            (json!([one, two]), json!([]), first + 4, first + 4),
+        ] {
+            let mut request = body.clone();
+            request["messages"][1]["content"][0]["citations"] = a;
+            request["messages"][1]["content"][1]["citations"] = b;
+            let current = count(&request);
+            assert_eq!(current.breakdown.text, base.breakdown.text);
+            assert_eq!(current.total, base.total + extra);
+            assert_eq!(
+                current.cached_input_tokens.unwrap(),
+                base.cached_input_tokens.unwrap() + early
+            );
+            assert_eq!(
+                current
+                    .warnings
+                    .iter()
+                    .any(|w| w == "anthropic_citation_history_estimated"),
+                extra != 0
+            );
+        }
+        let mut request = body.clone();
+        let refs = "/messages/1/content/0/citations";
+        request["messages"][1]["content"][0]["citations"] = json!([one]);
+        let marked = count(&request);
+        request.pointer_mut(refs).unwrap()[0]["cited_text"] = json!("quote ".repeat(1000));
+        assert_eq!(count(&request), marked);
+        for unknown in [json!([{"type":"page_location"}]), json!([one, two, one])] {
+            *request.pointer_mut(refs).unwrap() = unknown;
+            let unsupported = count(&request);
+            assert_eq!(unsupported.total, base.total);
+            assert!(
+                unsupported
+                    .warnings
+                    .iter()
+                    .any(|w| w == "anthropic_citation_history_not_fully_counted")
+            );
+        }
+        // A document in a later turn cannot retroactively activate a marker.
+        request["messages"].as_array_mut().unwrap().swap(0, 2);
+        *request.pointer_mut(refs).unwrap() = json!([one]);
+        let before = count(&request);
+        assert!(
+            before
+                .warnings
+                .iter()
+                .any(|w| w == "anthropic_citation_history_not_fully_counted")
+        );
+        *request.pointer_mut(refs).unwrap() = json!([]);
+        assert_eq!(before.total, count(&request).total);
+    }
+}
+
+#[test]
 fn source_kinds_control_chunking_and_metadata() {
     let c = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
     let text = "One. Two. Three.";

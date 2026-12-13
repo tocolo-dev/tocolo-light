@@ -344,6 +344,7 @@ fn count_block_single_pass(
         Block::Text {
             text,
             cache_control,
+            ..
         } => {
             acc.add_text(counter, text)?;
             if is_cache_control(cache_control) {
@@ -463,6 +464,7 @@ fn count_block_single_pass(
                             && let Block::Text {
                                 text,
                                 cache_control,
+                                ..
                             } = b
                         {
                             acc.record_text(text, counter.count_interior_slice(text)?)?;
@@ -763,6 +765,24 @@ pub(super) fn count_anthropic_single_pass(
                     {
                         add_tokens(&mut acc.breakdown.tools, reply_frame)?;
                         add_tokens(acc.running, reply_frame)?;
+                    }
+                    // Apply the reference marker to this assistant block,
+                    // before its cache breakpoint. A cited document must
+                    // already have consumed the instruction frame.
+                    if msg.role == "assistant"
+                        && let Block::Text { citations, .. } = b
+                        && super::documents::measured_locations(citations)
+                        && acc
+                            .documents
+                            .as_ref()
+                            .is_some_and(|r| r.citation_instructions == 0)
+                    {
+                        let first = if super::is_claude_45_or_46(&counter.model.id) {
+                            16
+                        } else {
+                            18
+                        };
+                        acc.add_frame(first + 4 * u64::from(citations.len() == 2))?;
                     }
                     // A marker on text preceding the image must exclude its frame.
                     if image_frame != 0 && matches!(b, Block::Image { .. }) {

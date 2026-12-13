@@ -16,6 +16,10 @@ SUITES = {
         "custom_on",
         "pdf_off",
         "pdf_on",
+        "prior_none",
+        "prior_one",
+        "prior_separate",
+        "prior_joined",
     ),
     "tool-history": ("declaration", "one_call", "two_calls", "reversed_results"),
     "interleaved": ("ordinary", "ordinary_beta", "manual", "manual_beta"),
@@ -155,7 +159,52 @@ def _documents(provider, model, name):
     }
 
 
+def _history_citations(model, label):
+    """Keep the document, answer and follow-up fixed. Vary only prior references."""
+    lines = ["Doors open at nine.", "Last entry is at four."]
+    doc = {
+        "type": "document",
+        "title": "Entry hours",
+        "source": {
+            "type": "content",
+            "content": [{"type": "text", "text": s} for s in lines],
+        },
+        "citations": {"enabled": True},
+    }
+    refs = [
+        {
+            "type": "content_block_location",
+            "document_index": 0,
+            "document_title": doc["title"],
+            "start_block_index": i,
+            "end_block_index": i + 1,
+            "cited_text": text,
+        }
+        for i, text in enumerate(lines)
+    ]
+    answer = [{"type": "text", "text": t} for t in ("Open at nine. ", "Enter by four.")]
+    if label == "prior_joined":
+        answer[0]["citations"] = refs
+    elif label != "prior_none":
+        answer[0]["citations"] = refs[:1]
+        if label == "prior_separate":
+            answer[1]["citations"] = refs[1:]
+    return {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [doc, {"type": "text", "text": "What are the hours?"}],
+            },
+            {"role": "assistant", "content": answer},
+            {"role": "user", "content": "Translate that to Korean."},
+        ],
+    }
+
+
 def _citations(model, name):
+    if name.startswith("prior_"):
+        return _history_citations(model, name)
     kind, flag = name.split("_")
     lines = ["The library opens at nine.", "토요일에는 오후 네 시에 닫습니다."]
     if kind == "pdf":
