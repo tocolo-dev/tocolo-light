@@ -7,12 +7,13 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from accuracy import agreement, diagnostic_summary, observed_digest
 from common import (
-    ROOT,
     BUDGET_MODELS,
     BUNDLED_MODELS,
     PIN_FIELDS,
     RELATION_MODELS,
+    ROOT,
     check_usage_replay,
     korean_artifacts,
     operation_cases,
@@ -22,7 +23,6 @@ from common import (
 from holdout import holdout_regressions
 from mutations import MUTATIONS
 from run import LANES, PROOF, findings, source_identity
-
 
 PROCESSOR_CHECKS = {
     "gemini.processor": ("images", "videos", "audio", "pdfs", "requests", "rejections"),
@@ -83,16 +83,28 @@ def check_native_builds(evidence):
             require(digest == default, f"{lane} native build differs from inventory")
 
 
-def _valid_metrics(stats):
-    if not isinstance(stats, dict):
+def _recompute(row, prepared, baseline, method):
+    """Verify the scored input set and rebuild every aggregate from integer pairs."""
+    pairs = row.get("pairs")
+    prompts = baseline["prompts"]
+    if not isinstance(pairs, dict) or not pairs or not pairs.keys() <= set(prompts):
         return False
-    n, hits, worst = stats.get("n"), stats.get("matches"), stats.get("under_max")
-    return (
-        type(n) is type(hits) is type(worst) is int
-        and 0 <= hits <= n
-        and n > 0
-        and worst >= 0
-        and (hits < n or worst == 0)
+    if not all(
+        isinstance(pair, list)
+        and len(pair) == 2
+        and all(type(n) is int and n >= 0 for n in pair)
+        for pair in pairs.values()
+    ):
+        return False
+    observed = {key: pair[1] for key, pair in pairs.items()}
+    if prepared.get("observed_sha256") != observed_digest(observed):
+        return False
+    old = dict(zip(prompts, baseline["tokens_by_method"][method], strict=True))
+    stats = diagnostic_summary(pairs, old)
+    # Python treats booleans and some floats as equal to integers.
+    return all(
+        json.dumps(row.get(k), sort_keys=True) == json.dumps(v, sort_keys=True)
+        for k, v in stats.items()
     )
 
 
@@ -115,23 +127,16 @@ def check_public_diagnostics(references, closed):
     )
     for name, row in results.items():
         previous = baseline["models"][name]
-        summary = row.get("summary")
-        workloads = row.get("workloads")
-        groups = workloads.values() if isinstance(workloads, dict) else ()
         measured = previous["measured"]["n"]
         require(
             row.get("status") == prepared[name].get("status") == "passed"
             and row.get("observed") == sources[name]
             and row.get("baseline_method") == previous["method"]
             and row.get("p95_regressions") == []
-            and _valid_metrics(summary)
+            and row.get("local_quality") in ("exact","estimate","formula")
+            and _recompute(row, prepared[name], baseline, previous["method"])
             and type(prepared[name]["observations"]) is int
-            and summary["n"] == prepared[name]["observations"] == measured
-            and measured <= len(prompts)
-            and all(_valid_metrics(group) for group in groups)
-            and summary["n"] == sum(group["n"] for group in groups)
-            and summary["matches"] == sum(group["matches"] for group in groups)
-            and summary["under_max"] == max(group["under_max"] for group in groups),
+            and len(row["pairs"]) == prepared[name]["observations"] == measured,
             f"inconsistent provider replay for {name}",
         )
 
@@ -535,7 +540,29 @@ def release(path):
             f"The sources supplied {sum(r['summary']['n'] for _, r in ok):,} usable route/input measurements. "
             f"These comparisons detect regressions against the frozen baseline. Their signed errors describe this corpus.",
             "",
-            "| Largest undercounts | Exact matches | Maximum undercount |",
+        ]
+        raw = defaultdict(list)
+        for _, row in ok:
+            if "local_quality" in row and "pairs" in row:
+                raw[row["local_quality"]].extend(row["pairs"].values())
+        if raw:
+            lines += [
+                "Local quality describes the raw tokenizer. Hosted preprocessing can change the observed count. "
+                "The relative cutoff allows one token at 500 observed tokens. WAPE divides total absolute error by total observed tokens.",
+                "",
+                "| Raw quality | Equal | Within one | Within 0.2% | WAPE |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+            for quality, pairs in sorted(raw.items()):
+                stats = agreement(pairs)
+                rate = "n/a" if stats["wape"] is None else f"{stats['wape']:.3%}"
+                lines.append(
+                    f"| {quality} | {stats['matches']}/{len(pairs)} | {stats['within_one']}/{len(pairs)} | "
+                    f"{stats['within_0_2_percent']}/{stats['positive_observations']} | {rate} |"
+                )
+            lines.append("")
+        lines += [
+            "| Largest undercounts | Equal totals | Maximum undercount |",
             "| --- | ---: | ---: |",
         ]
         for m, r in sorted(ok, key=lambda row: -row[1]["summary"]["under_max"])[:5]:

@@ -6,6 +6,7 @@ import random
 import statistics
 import tempfile
 
+from accuracy import agreement, breakdown
 from common import ROOT, require, write
 from tocolo import Counter
 
@@ -100,6 +101,7 @@ def main():
                                 case=case,
                                 window=window,
                                 full=full["tokens"],
+                                full_quality=full["quality"],
                                 sample=result,
                             )
                         )
@@ -108,13 +110,20 @@ def main():
         r["sample"]["lower_bound_95"] <= r["full"] <= r["sample"]["upper_bound_95"]
         for r in sampled
     )
+    require(sampled, "no sampled estimates")
     mean_width = statistics.mean(r["sample"]["relative_error_95"] for r in sampled)
+    scores = agreement((r["sample"]["tokens"], r["full"]) for r in sampled)
     write(
         args.output,
         dict(
             covered=covered,
             sampled=len(sampled),
             mean_relative_half_width=mean_width,
+            reference="full local count, excluding exact fallbacks",
+            agreement=scores,
+            **breakdown(
+                (r["full_quality"], r["sample"]["tokens"], r["full"]) for r in sampled
+            ),
             rows=rows,
         ),
     )

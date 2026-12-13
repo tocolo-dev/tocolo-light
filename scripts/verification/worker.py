@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from common import ROOT, sha, read, write, require
+from common import ROOT, read, require, sha, write
 
 
 def fetch_reference(refs, pin):
@@ -93,6 +93,7 @@ def main():
         result = run(out, kani_environment(out))
     else:
         import tiktoken
+        from accuracy import observed_digest
         from closed import data
 
         refs.mkdir(exist_ok=True)
@@ -117,7 +118,11 @@ def main():
                 k: (
                     {"status": "unavailable", "error": v["error"]}
                     if "error" in v
-                    else {"status": "passed", "observations": len(v)}
+                    else {
+                        "status": "passed",
+                        "observations": len(v),
+                        "observed_sha256": observed_digest(v),
+                    }
                 )
                 for k, v in routes.items()
             },

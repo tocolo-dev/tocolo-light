@@ -10,6 +10,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from accuracy import agreement, breakdown
 from common import ROOT, read, require
 
 MANIFEST = ROOT / "verification/public-usage.json"
@@ -73,9 +74,12 @@ def gemini_schema(config):
         return True
     formats = config.get("responseFormat") or config.get("response_format")
     for item in formats if isinstance(formats, list) else [formats]:
-        if isinstance(item, dict) and isinstance(item.get("text"), dict):
-            if any(item["text"].get(k) is not None for k in ("schema", "jsonSchema")):
-                return True
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("text"), dict)
+            and any(item["text"].get(k) is not None for k in ("schema", "jsonSchema"))
+        ):
+            return True
     return False
 
 
@@ -223,27 +227,23 @@ def summarize(rows, previous=None, *, by_controls=False):
     summary = {}
     for name, group in sorted(grouped.items()):
         errors = [r["error"] for r in group]
-        absolute = sorted(map(abs, errors))
+        require(
+            all(type(r["error"]) is int and r["error"] == r["local"] - r["observed"] for r in group),
+            "inconsistent request counts",
+        )
         exact = [r for r in group if r.get("local_quality") == "exact"]
-        stats = {
-            "cases": len(group),
-            "models": len({r["model"] for r in group}),
-            "wire_bodies": len({r["wire_sha256"] for r in group}),
-            "matches": errors.count(0),
-            "exact_claims": len(exact),
-            "exact_mismatches": sum(r["error"] != 0 for r in exact),
-            "within_one": sum(x <= 1 for x in absolute),
-            "under": sum(x < 0 for x in errors),
-            "under_by_10_or_more": sum(x <= -10 for x in errors),
-            "over_by_10_or_more": sum(x >= 10 for x in errors),
-            "min_error": min(errors),
-            "max_error": max(errors),
-            "total_absolute_error": sum(absolute),
-            "signed_error": sum(errors),
-            "mean_absolute_error": sum(absolute) / len(errors),
-            # Nearest-rank percentile. For fewer than 20 cases this is the maximum.
-            "p95_absolute_error": absolute[(95 * len(errors) - 1) // 100],
-        }
+        stats = agreement((r["local"], r["observed"]) for r in group)
+        stats.update(
+            models=len({r["model"] for r in group}),
+            wire_bodies=len({r["wire_sha256"] for r in group}),
+            exact_claims=len(exact),
+            exact_mismatches=sum(r["error"] != 0 for r in exact),
+            under_by_10_or_more=sum(x <= -10 for x in errors),
+            over_by_10_or_more=sum(x >= 10 for x in errors),
+            min_error=min(errors),
+            max_error=max(errors),
+            mean_absolute_error=stats.pop("mean_abs"),
+        )
         if previous is not None:
             changes = [
                 abs(r["error"]) - abs(previous[r["recording_sha256"]]) for r in group
@@ -312,6 +312,7 @@ def replay(checkout, cache, manifest, baseline=None):
         "files_sha256": manifest["files_sha256"],
         "bodies": len({row["wire_sha256"] for row in rows}),
         "summary": summarize(rows, previous),
+        **breakdown((r["local_quality"], r["local"], r["observed"]) for r in rows),
         "by_controls": summarize(rows, previous, by_controls=True),
         "rows": rows,
     }

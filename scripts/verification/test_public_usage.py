@@ -186,6 +186,8 @@ class PublicUsageTests(unittest.TestCase):
                 model=str(i),
                 local_quality="exact" if i < 2 else "estimate",
                 wire_sha256="shared",
+                observed=200,
+                local=200+e,
                 error=e,
             )
             for i, e in enumerate([0, -10, 10, 20, -1, 1] + [0] * 14)

@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import patch
 
+from accuracy import diagnostic_summary, observed_digest
 from common import (
     BUDGET_MODELS,
     BUNDLED_MODELS,
@@ -12,8 +13,8 @@ from common import (
     outcome,
 )
 from holdout import holdout_regressions
-from run import findings
 from report import LANES, MUTATIONS, PROCESSOR_CHECKS, PROOF, check_release, release
+from run import findings
 
 
 class ReleaseCheck(unittest.TestCase):
@@ -37,7 +38,10 @@ class ReleaseCheck(unittest.TestCase):
             pins={"hash": {"status": "passed"}},
             references={
                 "distinct_inputs": 2,
-                "routes": {"provider": {"status": "passed", "observations": 2}},
+                "routes": {"provider": {
+                    "status": "passed", "observations": 2,
+                    "observed_sha256": observed_digest({"one": 9, "two": 11}),
+                }},
             },
         )
         for name in ("inventory", "inventory-hf", "contracts", "closed", "performance"):
@@ -96,9 +100,9 @@ class ReleaseCheck(unittest.TestCase):
                     "status": "passed",
                     "observed": {"route": "test"},
                     "baseline_method": "reference",
-                    "p95_regressions": [],
-                    "summary": {"n": 2, "matches": 1, "under_max": 1},
-                    "workloads": {"test": {"n": 2, "matches": 1, "under_max": 1}},
+                    "local_quality": "estimate",
+                    "pairs": {"one": [9,9], "two": [10,11]},
+                    **diagnostic_summary({"one": [9,9], "two": [10,11]}, {"one":9,"two":10}),
                 },
             },
             "declared_routes": 1,
@@ -288,6 +292,7 @@ class ReleaseCheck(unittest.TestCase):
             "hosted_probe_sources.json": {"routes": {"provider": {"route": "test"}}},
             "hosted-probe-results.json": {
                 "prompts": ["one", "two"],
+                "tokens_by_method": {"reference":[9,10]},
                 "models": {"provider": {"method": "reference", "measured": {"n": 2}}},
             },
             "holdout-baseline.json": {"held": 3},
@@ -619,7 +624,7 @@ class ReleaseCheck(unittest.TestCase):
     def test_both_diagnostic_passes_can_drop_the_same_input(self):
         self.data["prepare"]["references"]["routes"]["provider"]["observations"] = 1
         row = self.data["closed"]["results"]["public_diagnostics"]["provider"]
-        for counts in (row["summary"], row["workloads"]["test"]):
+        for counts in (row["summary"], row["workloads"]["multilingual and symbols"]):
             counts.update(n=1, matches=0)
         with self.assertRaisesRegex(AssertionError, "provider replay"):
             self.check()
@@ -637,8 +642,15 @@ class ReleaseCheck(unittest.TestCase):
             (row, {"summary": None}),
             (row["summary"], {"matches": 3}),
             (row["summary"], {"matches": True}),
-            (row["workloads"]["test"], {"matches": 0}),
-            (row["workloads"]["test"], {"under_max": 2}),
+            (row["summary"], {"within_0_2_percent": 2}),
+            (row["summary"], {"wape": 0.0}),
+            (row["pairs"], {"one": [9.0,9]}),
+            (row["pairs"], {"one": [9,10]}),
+            (row["pairs"], {"two": [11,11]}),
+            (row, {"local_quality": "verified"}),
+            (row, {"changes": [{"prompt":"one"}]}),
+            (row["workloads"]["multilingual and symbols"], {"matches": 0}),
+            (row["workloads"]["multilingual and symbols"], {"under_max": 2}),
         ):
             with (
                 self.subTest(change=change),

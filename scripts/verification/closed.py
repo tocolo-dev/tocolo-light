@@ -1,55 +1,16 @@
 """Replay public dated usage evidence and score signed errors by workload and source."""
 
-import math
 import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-from tocolo import CounterPool
-from holdout import replay, replay_usage
+from accuracy import diagnostic_summary, metrics
 from common import FIXTURES, ROOT, expect, outcome, read, require
+from holdout import replay, replay_usage
+from tocolo import CounterPool
 
 sys.path.insert(0, str(ROOT / "scripts/eval"))
 from score_hosted_probes import diagnostic_texts, measured_counts
-
-
-def workload(name):
-    if name.startswith(
-        (
-            "py-",
-            "json",
-            "html",
-            "regex",
-            "camel",
-            "snake",
-            "base64",
-            "hex",
-            "uuid",
-            "url",
-        )
-    ):
-        return "code and structured"
-    if name.startswith(("spaces", "tabs", "newlines", "mixed-ws", "digits", "float")):
-        return "numbers and whitespace"
-    if name.startswith(("en-", "rare-word", "repeat-tok")):
-        return "English and repetition"
-    return "multilingual and symbols"
-
-
-def metrics(pairs):
-    errors = [measured - expected for measured, expected in pairs]
-    misses = sorted(max(0, -e) for e in errors)
-    absolute = sum(abs(e) for e in errors)
-    denominator = sum(expected for _, expected in pairs)
-    return {
-        "n": len(pairs),
-        "matches": errors.count(0),
-        "mae": absolute / len(pairs),
-        "wape": absolute / denominator if denominator else None,
-        "under_fraction": sum(e < 0 for e in errors) / len(pairs),
-        "under_p95": misses[math.ceil(0.95 * len(misses)) - 1],
-        "under_max": max(misses),
-    }
 
 
 def data(cache, refs, fetch=False):
@@ -66,9 +27,7 @@ def data(cache, refs, fetch=False):
             return model, measured_counts(
                 model, spec, refs / "hosted", samples, baseline, fetch
             )
-        except (OSError, ValueError, KeyError, RuntimeError) as exc:
-            return model, {"error": str(exc)}
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
             return model, {"error": str(exc)}
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -86,49 +45,29 @@ def run(cache, refs):
             results[model] = {"status": "unavailable", "error": rows["error"]}
             continue
 
-        def compare():
+        def compare(model=model, rows=rows):
             # A fresh counter per route bounds memory when different families are interleaved.
             with CounterPool(str(cache)) as pool, pool.open(model) as c:
                 vals = dict(
                     zip(samples, c.text_batch(list(samples.values())), strict=True)
                 )
-                method = c.text("")["method"]
+                raw = c.text("")
             old_method = old["models"][model]["method"]
             old_vals = dict(
                 zip(samples, old["tokens_by_method"][old_method], strict=True)
             )
-            grouped = defaultdict(list)
-            old_groups = defaultdict(list)
-            changes = []
-            for name, expected in rows.items():
-                group = workload(name)
-                grouped[group].append((vals[name], expected))
-                old_groups[group].append((old_vals[name], expected))
-                if vals[name] != old_vals[name]:
-                    changes.append(
-                        {
-                            "prompt": name,
-                            "current": vals[name],
-                            "baseline": old_vals[name],
-                            "observed": expected,
-                        }
-                    )
             require(rows, "empty measurement group")
-            current = {k: metrics(v) for k, v in grouped.items()}
-            previous = {k: metrics(v) for k, v in old_groups.items()}
-            review = [
-                k for k in current if current[k]["under_p95"] > previous[k]["under_p95"]
-            ]
+            pairs = {k: [vals[k], observed] for k, observed in rows.items()}
+            stats = diagnostic_summary(pairs, old_vals)
             return {
-                "status": "review" if review else "passed",
-                "method": method,
+                "status": "review" if stats["p95_regressions"] else "passed",
+                "method": raw["method"],
+                "local_quality": raw["quality"],
                 "observed": sources["routes"][model],
                 "unit": "envelope-adjusted raw input",
-                "summary": metrics([(vals[k], v) for k, v in rows.items()]),
-                "workloads": current,
+                "pairs": pairs,
                 "baseline_method": old_method,
-                "p95_regressions": review,
-                "changes": changes,
+                **stats,
             }
 
         results[model] = outcome(compare)
