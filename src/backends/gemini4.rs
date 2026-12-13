@@ -1,5 +1,6 @@
 use crate::Error;
 use crate::Spm;
+use crate::backends::bpe::MergeCache;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Count raw text using the reconstructed vocabulary, keeping edge whitespace.
@@ -51,6 +52,9 @@ fn count_serial(
     ordinary_only: bool,
     allow_parallel: bool,
 ) -> Result<u64, Error> {
+    if sp.can_stream_fast() {
+        return count_serial_cached(sp, text, ordinary_only);
+    }
     let encode = |s: &str| -> Result<u64, Error> {
         if s.is_empty() {
             return Ok(0);
@@ -63,42 +67,132 @@ fn count_serial(
             sp.count_serial(s)
         }
     };
-    let mut count = 0;
-    let mut start = 0;
-    let mut chars = text.char_indices().peekable();
+    let mut count = 0u64;
+    let mut start = 0usize;
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
     let mut previous_lower = false;
-    while let Some((offset, ch)) = chars.next() {
-        if ch == '\r' && chars.next_if(|&(_, c)| c == '\n').is_some() {
-            let mut end = offset + 2;
-            while text.as_bytes()[end..].starts_with(b"\r\n") {
-                end += 2;
-                chars.next();
-                chars.next();
+    while i < n {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                let mut end = i + 2;
+                while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                    end += 2;
+                }
+                count += encode(&text[start..i])? + ((end - i) / 2).div_ceil(31) as u64;
+                i = end;
+                start = end;
+                previous_lower = false;
+                continue;
             }
-            count += encode(&text[start..offset])? + ((end - offset) / 2).div_ceil(31) as u64;
-            start = end;
-            previous_lower = false;
-        } else if ch == '▁' {
-            count += encode(&text[start..offset])? + 3;
-            start = offset + ch.len_utf8();
-            previous_lower = false;
-        } else if ch.is_ascii() {
-            let is_upper = ch.is_ascii_uppercase();
-            if previous_lower && is_upper {
-                count += encode(&text[start..offset])?;
-                start = offset;
+            if previous_lower && b.is_ascii_uppercase() {
+                count += encode(&text[start..i])?;
+                start = i;
             }
-            previous_lower = ch.is_ascii_lowercase();
+            previous_lower = b.is_ascii_lowercase();
+            i += 1;
         } else {
-            let category = get_general_category(ch);
-            if previous_lower && category == GeneralCategory::UppercaseLetter {
-                count += encode(&text[start..offset])?;
-                start = offset;
+            let ch = text[i..].chars().next().unwrap();
+            let clen = ch.len_utf8();
+            if ch == '▁' {
+                count += encode(&text[start..i])? + 3;
+                i += clen;
+                start = i;
+                previous_lower = false;
+            } else {
+                let category = get_general_category(ch);
+                if previous_lower && category == GeneralCategory::UppercaseLetter {
+                    count += encode(&text[start..i])?;
+                    start = i;
+                }
+                previous_lower = category == GeneralCategory::LowercaseLetter;
+                i += clen;
             }
-            previous_lower = category == GeneralCategory::LowercaseLetter;
         }
     }
     Ok(count + encode(&text[start..])?)
+}
+
+fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
+    MergeCache::with_for_len(text.len(), |mut cache| {
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let mut count = 0u64;
+        let mut start = 0usize;
+        let mut i = 0usize;
+        let mut previous_lower = false;
+        while i < n {
+            let b = bytes[i];
+            if b < 0x80 {
+                if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                    let mut end = i + 2;
+                    while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                        end += 2;
+                    }
+                    if start < i {
+                        count += sp.count_streaming_segment_cached(
+                            &text[start..i],
+                            ordinary_only,
+                            cache.as_deref_mut(),
+                        )?;
+                    }
+                    count += ((end - i) / 2).div_ceil(31) as u64;
+                    i = end;
+                    start = end;
+                    previous_lower = false;
+                    continue;
+                }
+                if previous_lower && b.is_ascii_uppercase() {
+                    if start < i {
+                        count += sp.count_streaming_segment_cached(
+                            &text[start..i],
+                            ordinary_only,
+                            cache.as_deref_mut(),
+                        )?;
+                    }
+                    start = i;
+                }
+                previous_lower = b.is_ascii_lowercase();
+                i += 1;
+            } else {
+                let ch = text[i..].chars().next().unwrap();
+                let clen = ch.len_utf8();
+                if ch == '▁' {
+                    if start < i {
+                        count += sp.count_streaming_segment_cached(
+                            &text[start..i],
+                            ordinary_only,
+                            cache.as_deref_mut(),
+                        )?;
+                    }
+                    count += 3;
+                    i += clen;
+                    start = i;
+                    previous_lower = false;
+                } else {
+                    let category = get_general_category(ch);
+                    if previous_lower && category == GeneralCategory::UppercaseLetter {
+                        if start < i {
+                            count += sp.count_streaming_segment_cached(
+                                &text[start..i],
+                                ordinary_only,
+                                cache.as_deref_mut(),
+                            )?;
+                        }
+                        start = i;
+                    }
+                    previous_lower = category == GeneralCategory::LowercaseLetter;
+                    i += clen;
+                }
+            }
+        }
+        if start < n {
+            count += sp.count_streaming_segment_cached(&text[start..], ordinary_only, cache)?;
+        }
+        Ok(count)
+    })
 }
 
 /// Return exact contiguous UTF-8 source byte spans matching `gemini4::count`.
@@ -119,70 +213,72 @@ pub(crate) fn token_spans_into(
     if text.is_empty() {
         return Ok(true);
     }
-    let mut scratch = Vec::new();
-    let mut push_sp =
-        |base: usize, s: &str, out: &mut Vec<std::ops::Range<usize>>| -> Result<bool, Error> {
-            if s.is_empty() {
-                return Ok(true);
-            }
-            if !sp.token_spans_into(s, &mut scratch)? {
-                return Ok(false);
-            }
-            out.extend(scratch.drain(..).map(|r| base + r.start..base + r.end));
-            Ok(true)
-        };
+    let bytes = text.as_bytes();
+    let n = bytes.len();
     let mut start = 0usize;
-    let mut chars = text.char_indices().peekable();
+    let mut i = 0usize;
     let mut previous_lower = false;
-    while let Some((offset, ch)) = chars.next() {
-        if ch == '\r' && chars.next_if(|&(_, c)| c == '\n').is_some() {
-            let mut end = offset + 2;
-            while text.as_bytes()[end..].starts_with(b"\r\n") {
-                end += 2;
-                chars.next();
-                chars.next();
-            }
-            if !push_sp(start, &text[start..offset], out)? {
-                return Ok(false);
-            }
-            let mut cur = offset;
-            while cur < end {
-                let next = (cur + 62).min(end);
-                out.push(cur..next);
-                cur = next;
-            }
-            start = end;
-            previous_lower = false;
-        } else if ch == '▁' {
-            if !push_sp(start, &text[start..offset], out)? {
-                return Ok(false);
-            }
-            for b in offset..offset + 3 {
-                out.push(b..b + 1);
-            }
-            start = offset + ch.len_utf8();
-            previous_lower = false;
-        } else if ch.is_ascii() {
-            let is_upper = ch.is_ascii_uppercase();
-            if previous_lower && is_upper {
-                if !push_sp(start, &text[start..offset], out)? {
+    while i < n {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                let mut end = i + 2;
+                while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                    end += 2;
+                }
+                if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
                     return Ok(false);
                 }
-                start = offset;
+                let mut cur = i;
+                while cur < end {
+                    let next = (cur + 62).min(end);
+                    out.push(cur..next);
+                    cur = next;
+                }
+                i = end;
+                start = end;
+                previous_lower = false;
+                continue;
             }
-            previous_lower = ch.is_ascii_lowercase();
+            if previous_lower && b.is_ascii_uppercase() {
+                if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
+                    return Ok(false);
+                }
+                start = i;
+            }
+            previous_lower = b.is_ascii_lowercase();
+            i += 1;
         } else {
-            let category = get_general_category(ch);
-            if previous_lower && category == GeneralCategory::UppercaseLetter {
-                if !push_sp(start, &text[start..offset], out)? {
+            let ch = text[i..].chars().next().unwrap();
+            let clen = ch.len_utf8();
+            if ch == '▁' {
+                if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
                     return Ok(false);
                 }
-                start = offset;
+                for b_off in i..i + 3 {
+                    out.push(b_off..b_off + 1);
+                }
+                i += clen;
+                start = i;
+                previous_lower = false;
+            } else {
+                let category = get_general_category(ch);
+                if previous_lower && category == GeneralCategory::UppercaseLetter {
+                    if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
+                        return Ok(false);
+                    }
+                    start = i;
+                }
+                previous_lower = category == GeneralCategory::LowercaseLetter;
+                i += clen;
             }
-            previous_lower = category == GeneralCategory::LowercaseLetter;
         }
     }
-    push_sp(start, &text[start..], out)
+    if start < n {
+        sp.append_token_spans_into(&text[start..], start, out)
+    } else {
+        Ok(true)
+    }
 }
 
 /// Single-pass prefix hint for `budget` tokens on Gemini 4 (delegates independent segments to `Spm`).
@@ -198,7 +294,9 @@ pub(crate) fn budget_prefix_hint(sp: &Spm, text: &str, budget: u64) -> Option<cr
     }
     let mut tokens = 0u64;
     let mut start = 0usize;
-    let mut chars = text.char_indices().peekable();
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
     let mut previous_lower = false;
     let step_seg = |seg_start: usize,
                     seg_end: usize,
@@ -213,76 +311,86 @@ pub(crate) fn budget_prefix_hint(sp: &Spm, text: &str, budget: u64) -> Option<cr
                 *tokens += st;
                 Some(Ok(()))
             }
-            crate::PrefixHint::Exceeded { cut, .. } => Some(Err(crate::PrefixHint::Exceeded {
-                cut: seg_start + cut,
-                tokens_at_cut: None,
-            })),
+            crate::PrefixHint::Exceeded { cut, .. }
+            | crate::PrefixHint::ExceededSeam { cut, .. } => {
+                Some(Err(crate::PrefixHint::Exceeded {
+                    cut: seg_start + cut,
+                    tokens_at_cut: None,
+                }))
+            }
             crate::PrefixHint::Aborted { cut, .. } => Some(Err(crate::PrefixHint::Aborted {
                 cut: seg_start + cut,
                 tokens_at_cut: None,
             })),
         }
     };
-    while let Some((offset, ch)) = chars.next() {
-        if ch == '\r' && chars.next_if(|&(_, c)| c == '\n').is_some() {
-            let mut end = offset + 2;
-            while text.as_bytes()[end..].starts_with(b"\r\n") {
-                end += 2;
-                chars.next();
-                chars.next();
-            }
-            if let Err(hint) = step_seg(start, offset, &mut tokens)? {
-                return Some(hint);
-            }
-            let crlf_tokens = ((end - offset) / 2).div_ceil(31) as u64;
-            if tokens + crlf_tokens <= budget {
-                tokens += crlf_tokens;
-                start = end;
-                previous_lower = false;
-            } else {
+    while i < n {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                let mut end = i + 2;
+                while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                    end += 2;
+                }
+                if let Err(hint) = step_seg(start, i, &mut tokens)? {
+                    return Some(hint);
+                }
+                let crlf_tokens = ((end - i) / 2).div_ceil(31) as u64;
+                if tokens + crlf_tokens <= budget {
+                    tokens += crlf_tokens;
+                    i = end;
+                    start = end;
+                    previous_lower = false;
+                    continue;
+                }
                 let rem = budget - tokens;
                 let fit_pairs = usize::try_from(rem.saturating_mul(31)).unwrap_or(usize::MAX);
-                let cut = offset.saturating_add(fit_pairs.saturating_mul(2)).min(end);
+                let cut = i.saturating_add(fit_pairs.saturating_mul(2)).min(end);
                 return Some(crate::PrefixHint::Exceeded {
                     cut,
                     tokens_at_cut: None,
                 });
             }
-        } else if ch == '▁' {
-            if let Err(hint) = step_seg(start, offset, &mut tokens)? {
-                return Some(hint);
-            }
-            if tokens + 3 <= budget {
-                tokens += 3;
-                start = offset + ch.len_utf8();
-                previous_lower = false;
-            } else {
-                return Some(crate::PrefixHint::Exceeded {
-                    cut: offset,
-                    tokens_at_cut: None,
-                });
-            }
-        } else if ch.is_ascii() {
-            let is_upper = ch.is_ascii_uppercase();
-            if previous_lower && is_upper {
-                if let Err(hint) = step_seg(start, offset, &mut tokens)? {
+            if previous_lower && b.is_ascii_uppercase() {
+                if let Err(hint) = step_seg(start, i, &mut tokens)? {
                     return Some(hint);
                 }
-                start = offset;
+                start = i;
             }
-            previous_lower = ch.is_ascii_lowercase();
+            previous_lower = b.is_ascii_lowercase();
+            i += 1;
         } else {
-            let category = get_general_category(ch);
-            if previous_lower && category == GeneralCategory::UppercaseLetter {
-                if let Err(hint) = step_seg(start, offset, &mut tokens)? {
+            let ch = text[i..].chars().next().unwrap();
+            let clen = ch.len_utf8();
+            if ch == '▁' {
+                if let Err(hint) = step_seg(start, i, &mut tokens)? {
                     return Some(hint);
                 }
-                start = offset;
+                if tokens + 3 <= budget {
+                    tokens += 3;
+                    i += clen;
+                    start = i;
+                    previous_lower = false;
+                } else {
+                    return Some(crate::PrefixHint::Exceeded {
+                        cut: i,
+                        tokens_at_cut: None,
+                    });
+                }
+            } else {
+                let category = get_general_category(ch);
+                if previous_lower && category == GeneralCategory::UppercaseLetter {
+                    if let Err(hint) = step_seg(start, i, &mut tokens)? {
+                        return Some(hint);
+                    }
+                    start = i;
+                }
+                previous_lower = category == GeneralCategory::LowercaseLetter;
+                i += clen;
             }
-            previous_lower = category == GeneralCategory::LowercaseLetter;
         }
     }
-    if let Err(hint) = step_seg(start, text.len(), &mut tokens)? {
+    if let Err(hint) = step_seg(start, n, &mut tokens)? {
         return Some(hint);
     }
     Some(crate::PrefixHint::Fits(tokens))

@@ -8,13 +8,13 @@
 //! line anchors for OpenEmbed. The optional Rust reference uses fancy-regex.
 use crate::Error;
 use crate::backends::bpe::{
-    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, HOT_SHORT_SIZE,
+    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, GapPattern, HOT_SHORT_SIZE,
     MAX_REGEX_BACKTRACK_ERRORS, MergeCache, compile_bounded_fancy_regex,
-    gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
+    deepseek_digits_ascii_next, gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
     leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_1_to_7,
     random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
-use aho_corasick::{AhoCorasick, MatchKind};
+use aho_corasick::{AhoCorasick, Anchored, Input, MatchKind, StartKind};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -29,6 +29,7 @@ const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$
 const ERNIE_DIGITS_PREFIX_PAT: &str = r"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)";
 const ERNIE_DIGITS_3_PAT: &str = r"\A\p{Nd}{3}|\G\p{Nd}{3}";
 const COHERE_DIGITS_PAT: &str = r"\d{1,3}(?=(?:\d{3})*\b)";
+const DIGITS_SINGLE_PAT: &str = r"\p{N}";
 const DIGITS_UP_TO_3_PAT: &str = r"\p{N}{1,3}";
 const CJK_KANA_RUN_PAT: &str = "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+";
 
@@ -390,35 +391,77 @@ enum AddedPrefilter {
     /// Used when `literals.len() > 64` (exceeding `aho-corasick`'s Teddy bucket limit) and every
     /// added token shares a `>= 2`-byte literal prefix (e.g. `<|` on Llama-3.3's 256 tokens).
     CommonPrefix(memchr::memmem::Finder<'static>),
+    /// Used when `literals.len() > 64` and every added token starts with one of 1–3 rare
+    /// non-alphanumeric, non-space bytes (e.g. `<` on Hy4/HyperCLOVAX, `<`/`[` on Granite-311M).
+    FirstByte1(u8),
+    FirstByte2(u8, u8),
+    FirstByte3(u8, u8, u8),
 }
 
 impl AddedPrefilter {
     fn build(literals: &[&str]) -> Self {
-        if literals.len() <= 64 || !literals.iter().all(|s| s.len() >= 2) {
+        if literals.len() <= 64 {
             return Self::None;
         }
-        let first_bytes = literals[0].as_bytes();
-        let mut prefix_len = first_bytes.len();
-        for lit in &literals[1..] {
-            let b = lit.as_bytes();
-            let mut k = 0;
-            let limit = prefix_len.min(b.len());
-            while k < limit && first_bytes[k] == b[k] {
-                k += 1;
+        if literals.iter().all(|s| s.len() >= 2) {
+            let first_bytes = literals[0].as_bytes();
+            let mut prefix_len = first_bytes.len();
+            for lit in &literals[1..] {
+                let b = lit.as_bytes();
+                let mut k = 0;
+                let limit = prefix_len.min(b.len());
+                while k < limit && first_bytes[k] == b[k] {
+                    k += 1;
+                }
+                prefix_len = k;
+                if prefix_len < 2 {
+                    break;
+                }
             }
-            prefix_len = k;
-            if prefix_len < 2 {
-                return Self::None;
+            if prefix_len >= 2 {
+                return Self::CommonPrefix(
+                    memchr::memmem::Finder::new(&first_bytes[..prefix_len]).into_owned(),
+                );
             }
         }
-        Self::CommonPrefix(memchr::memmem::Finder::new(&first_bytes[..prefix_len]).into_owned())
+        let mut unique = [0u8; 3];
+        let mut count = 0usize;
+        for lit in literals {
+            let Some(&b) = lit.as_bytes().first() else {
+                return Self::None;
+            };
+            if b.is_ascii_alphanumeric() || b == b' ' {
+                return Self::None;
+            }
+            if !unique[..count].contains(&b) {
+                if count == 3 {
+                    return Self::None;
+                }
+                unique[count] = b;
+                count += 1;
+            }
+        }
+        match count {
+            1 => Self::FirstByte1(unique[0]),
+            2 => Self::FirstByte2(unique[0], unique[1]),
+            3 => Self::FirstByte3(unique[0], unique[1], unique[2]),
+            _ => Self::None,
+        }
     }
 
     #[inline(always)]
-    fn first_candidate(&self, haystack: &[u8]) -> Option<usize> {
-        match self {
+    fn is_some(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    #[inline(always)]
+    fn find_next(&self, haystack: &[u8]) -> Option<usize> {
+        match *self {
             Self::None => Some(0),
-            Self::CommonPrefix(finder) => finder.find(haystack),
+            Self::CommonPrefix(ref finder) => finder.find(haystack),
+            Self::FirstByte1(a) => memchr::memchr(a, haystack),
+            Self::FirstByte2(a, b) => memchr::memchr2(a, b, haystack),
+            Self::FirstByte3(a, b, c) => memchr::memchr3(a, b, c, haystack),
         }
     }
 }
@@ -444,8 +487,12 @@ impl AddedMatcher {
             has_any_flags |= f.single_word || f.lstrip || f.rstrip;
         }
         let prefilter = AddedPrefilter::build(&literals);
-        let ac = AhoCorasick::builder()
-            .match_kind(MatchKind::LeftmostLongest)
+        let mut builder = AhoCorasick::builder();
+        builder.match_kind(MatchKind::LeftmostLongest);
+        if prefilter.is_some() {
+            builder.start_kind(StartKind::Both);
+        }
+        let ac = builder
             .build(literals)
             .map_err(|e| Error::Artifact(e.to_string()))?;
         Ok(Some(Self {
@@ -460,17 +507,90 @@ impl AddedMatcher {
     /// matching Hugging Face `AddedVocabulary::find_matches`.
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         let bytes = text.as_bytes();
-        let Some(first_hit) = self.prefilter.first_candidate(bytes) else {
-            if !text.is_empty() {
-                f(false, 0, text.len());
+        if self.prefilter.is_some() {
+            let mut search = 0usize;
+            let mut cursor = 0usize;
+            if !self.has_any_flags {
+                while search < bytes.len()
+                    && let Some(rel) = self.prefilter.find_next(&bytes[search..])
+                {
+                    let hit = search + rel;
+                    if let Some(m) = self.ac.find(
+                        Input::new(bytes)
+                            .span(hit..bytes.len())
+                            .anchored(Anchored::Yes),
+                    ) {
+                        let start = m.start();
+                        let stop = m.end();
+                        if start > cursor && !f(false, cursor, start) {
+                            return;
+                        }
+                        if !f(true, start, stop) {
+                            return;
+                        }
+                        cursor = stop;
+                        search = stop;
+                    } else {
+                        search = hit + 1;
+                    }
+                }
+                if cursor < text.len() {
+                    f(false, cursor, text.len());
+                }
+                return;
+            }
+            while search < bytes.len()
+                && let Some(rel) = self.prefilter.find_next(&bytes[search..])
+            {
+                let hit = search + rel;
+                let Some(m) = self.ac.find(
+                    Input::new(bytes)
+                        .span(hit..bytes.len())
+                        .anchored(Anchored::Yes),
+                ) else {
+                    search = hit + 1;
+                    continue;
+                };
+                search = m.end();
+                let mut start = m.start();
+                let mut stop = m.end();
+                if start < cursor {
+                    continue;
+                }
+                let fl = self.flags[m.pattern().as_usize()];
+                if fl.single_word {
+                    let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
+                    let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
+                    if !left_ok || !right_ok {
+                        continue;
+                    }
+                }
+                if fl.lstrip && start > cursor {
+                    start = cursor + text[cursor..start].trim_end().len();
+                }
+                if fl.rstrip {
+                    let ws_len = text[stop..].len() - text[stop..].trim_start().len();
+                    stop += ws_len;
+                }
+                let emit_start = start.max(cursor);
+                if emit_start > cursor && !f(false, cursor, emit_start) {
+                    return;
+                }
+                if !f(true, emit_start, stop) {
+                    return;
+                }
+                cursor = stop;
+            }
+            if cursor < text.len() {
+                f(false, cursor, text.len());
             }
             return;
-        };
+        }
         let mut cursor = 0usize;
         if !self.has_any_flags {
-            for m in self.ac.find_iter(&bytes[first_hit..]) {
-                let start = first_hit + m.start();
-                let stop = first_hit + m.end();
+            for m in self.ac.find_iter(bytes) {
+                let start = m.start();
+                let stop = m.end();
                 if start > cursor && !f(false, cursor, start) {
                     return;
                 }
@@ -1901,12 +2021,71 @@ impl ByteLevelBpe {
                 }
             };
         }
-        let mut total = 0u64;
-        visit_stages(&self.stages, text, 0, &mut |s, e| {
-            total += self.count_piece(&text.as_bytes()[s..e]) as u64;
-            true
-        });
-        total
+        // Fast fused single-pass ASCII path for the 3-stage DeepSeek / Hy4 / Nex-N3 / Step-5 /
+        // HyperCLOVAX pipeline (`[DigitsUpTo3 | Digits(individual), NonAsciiRun, DeepSeek]`).
+        if text.is_ascii()
+            && let [
+                stage0,
+                PreTokStage::NonAsciiRun,
+                PreTokStage::Split {
+                    fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+                    isolated_gaps: true,
+                    ..
+                },
+            ] = self.stages.as_slice()
+            && let Some(single_digits) = match stage0 {
+                PreTokStage::DigitsUpTo3 => Some(false),
+                PreTokStage::Digits {
+                    individual_digits: true,
+                } => Some(true),
+                _ => None,
+            }
+        {
+            let bytes = text.as_bytes();
+            return MergeCache::with_for_len(bytes.len(), |mut cache| {
+                let mut pos = 0usize;
+                let mut gap_start = 0usize;
+                let mut total = 0u64;
+                while pos < bytes.len() {
+                    if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single_digits) {
+                        if gap_start < pos {
+                            total += self
+                                .count_piece_cached(&bytes[gap_start..pos], cache.as_deref_mut())
+                                as u64;
+                        }
+                        if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                            let mut d_end = end;
+                            while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                                d_end += 1;
+                            }
+                            total += (d_end - pos) as u64;
+                            pos = d_end;
+                            gap_start = d_end;
+                        } else {
+                            total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut())
+                                as u64;
+                            pos = end;
+                            gap_start = end;
+                        }
+                    } else {
+                        pos += 1;
+                    }
+                }
+                if gap_start < bytes.len() {
+                    total += self.count_piece_cached(&bytes[gap_start..], cache) as u64;
+                }
+                total
+            });
+        }
+        MergeCache::with_for_len(text.len(), |mut cache| {
+            let mut total = 0u64;
+            visit_stages(&self.stages, text, 0, &mut |s, e| {
+                total +=
+                    self.count_piece_cached(&text.as_bytes()[s..e], cache.as_deref_mut()) as u64;
+                true
+            });
+            total
+        })
     }
 
     #[inline(always)]
@@ -2426,28 +2605,53 @@ fn visit_stages(
             }
         }
         PreTokStage::Digits { individual_digits } => {
+            let bytes = text.as_bytes();
             if *individual_digits {
                 let mut start = 0usize;
-                for (i, ch) in text.char_indices() {
-                    if ch.is_numeric() {
-                        if i > start && !emit(start, i) {
-                            return false;
+                let mut i = 0usize;
+                while i < bytes.len() {
+                    let b = bytes[i];
+                    if b < 0x80 {
+                        if b.is_ascii_digit() {
+                            if i > start && !emit(start, i) {
+                                return false;
+                            }
+                            if !emit(i, i + 1) {
+                                return false;
+                            }
+                            start = i + 1;
                         }
+                        i += 1;
+                    } else {
+                        let ch = text[i..].chars().next().unwrap();
                         let end = i + ch.len_utf8();
-                        if !emit(i, end) {
-                            return false;
+                        if ch.is_numeric() {
+                            if i > start && !emit(start, i) {
+                                return false;
+                            }
+                            if !emit(i, end) {
+                                return false;
+                            }
+                            start = end;
                         }
-                        start = end;
+                        i = end;
                     }
                 }
-                if start < text.len() && !emit(start, text.len()) {
+                if start < bytes.len() && !emit(start, bytes.len()) {
                     return false;
                 }
             } else {
                 let mut start = 0usize;
                 let mut in_num: Option<bool> = None;
-                for (i, ch) in text.char_indices() {
-                    let num = ch.is_numeric();
+                let mut i = 0usize;
+                while i < bytes.len() {
+                    let b = bytes[i];
+                    let (num, end) = if b < 0x80 {
+                        (b.is_ascii_digit(), i + 1)
+                    } else {
+                        let ch = text[i..].chars().next().unwrap();
+                        (ch.is_numeric(), i + ch.len_utf8())
+                    };
                     if let Some(prev) = in_num
                         && prev != num
                     {
@@ -2457,8 +2661,9 @@ fn visit_stages(
                         start = i;
                     }
                     in_num = Some(num);
+                    i = end;
                 }
-                if start < text.len() && !emit(start, text.len()) {
+                if start < bytes.len() && !emit(start, bytes.len()) {
                     return false;
                 }
             }
@@ -2742,6 +2947,12 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                             }
                             if pat == ERNIE_DIGITS_3_PAT {
                                 stages.push(PreTokStage::LeadingDecimal3);
+                                continue;
+                            }
+                            if pat == DIGITS_SINGLE_PAT {
+                                stages.push(PreTokStage::Digits {
+                                    individual_digits: true,
+                                });
                                 continue;
                             }
                             if pat == DIGITS_UP_TO_3_PAT {
@@ -4070,6 +4281,250 @@ mod unit_tests {
         for text in ["    \u{00A8}", "    \u{00B4}"] {
             assert!(counter.fits(text, 2).unwrap(), "fits failed for {text:?}");
             assert_eq!(counter.truncate(text, 2).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn deepseek_digits_fused_ascii_matches_staged_splitter() {
+        let deepseek_stage = PreTokStage::Split {
+            pattern: crate::backends::bpe::DEEPSEEK_STAGE2_PAT_STR.to_owned(),
+            regex: OnceLock::new(),
+            fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+            isolated_gaps: true,
+        };
+        let stages_up_to_3 = [
+            PreTokStage::DigitsUpTo3,
+            PreTokStage::NonAsciiRun,
+            PreTokStage::Split {
+                pattern: crate::backends::bpe::DEEPSEEK_STAGE2_PAT_STR.to_owned(),
+                regex: OnceLock::new(),
+                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+                isolated_gaps: true,
+            },
+        ];
+        let stages_single = [
+            PreTokStage::Digits {
+                individual_digits: true,
+            },
+            PreTokStage::NonAsciiRun,
+            deepseek_stage,
+        ];
+
+        let run_fused = |text: &str, single_digits: bool| -> Vec<(usize, usize)> {
+            let bytes = text.as_bytes();
+            let mut out = Vec::new();
+            let mut pos = 0usize;
+            let mut gap_start = 0usize;
+            while pos < bytes.len() {
+                if let Some(end) =
+                    crate::backends::bpe::deepseek_digits_ascii_next(bytes, pos, single_digits)
+                {
+                    if gap_start < pos {
+                        out.push((gap_start, pos));
+                    }
+                    out.push((pos, end));
+                    pos = end;
+                    gap_start = end;
+                } else {
+                    pos += 1;
+                }
+            }
+            if gap_start < bytes.len() {
+                out.push((gap_start, bytes.len()));
+            }
+            out
+        };
+
+        let run_staged = |stages: &[PreTokStage], text: &str| -> Vec<(usize, usize)> {
+            let mut out = Vec::new();
+            visit_stages(stages, text, 0, &mut |s, e| {
+                out.push((s, e));
+                true
+            });
+            out
+        };
+
+        let tricky = [
+            "",
+            " ",
+            "   ",
+            "  3",
+            "  12345",
+            "  \n  3",
+            "  \r\n  3",
+            "\x00\x01a",
+            "\x00\x013",
+            "\x00  3",
+            "!abc",
+            "3abc",
+            "a  1234  b",
+            "  !3",
+            "   \n   \r\n",
+            "fn main() { let x = 123456; }\n  // 42\n",
+        ];
+        for s in tricky {
+            assert_eq!(
+                run_fused(s, false),
+                run_staged(&stages_up_to_3, s),
+                "DigitsUpTo3 mismatch on {s:?}"
+            );
+            assert_eq!(
+                run_fused(s, true),
+                run_staged(&stages_single, s),
+                "Digits(single) mismatch on {s:?}"
+            );
+        }
+
+        // Exhaustive all 1..=3 byte combinations over representative ASCII classes.
+        let alphabet = b" \t\n\r'!./09AaZz\x00\x7f";
+        let mut buf = [0u8; 3];
+        for &a in alphabet {
+            buf[0] = a;
+            let s1 = std::str::from_utf8(&buf[..1]).unwrap();
+            assert_eq!(run_fused(s1, false), run_staged(&stages_up_to_3, s1));
+            assert_eq!(run_fused(s1, true), run_staged(&stages_single, s1));
+            for &b in alphabet {
+                buf[1] = b;
+                let s2 = std::str::from_utf8(&buf[..2]).unwrap();
+                assert_eq!(run_fused(s2, false), run_staged(&stages_up_to_3, s2));
+                assert_eq!(run_fused(s2, true), run_staged(&stages_single, s2));
+                for &c in alphabet {
+                    buf[2] = c;
+                    let s3 = std::str::from_utf8(&buf[..3]).unwrap();
+                    assert_eq!(
+                        run_fused(s3, false),
+                        run_staged(&stages_up_to_3, s3),
+                        "DigitsUpTo3 mismatch on triple {s3:?}"
+                    );
+                    assert_eq!(
+                        run_fused(s3, true),
+                        run_staged(&stages_single, s3),
+                        "Digits(single) mismatch on triple {s3:?}"
+                    );
+                }
+            }
+        }
+
+        // Pseudo-random multi-byte ASCII sequences covering multi-digit runs, spaces, controls.
+        let mut rng = 0x5EED_CAFE_1234_5678u64;
+        for _ in 0..1_000 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let len = ((rng >> 32) as usize) % 28 + 1;
+            let mut bytes = Vec::with_capacity(len);
+            for _ in 0..len {
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                bytes.push(alphabet[((rng >> 32) as usize) % alphabet.len()]);
+            }
+            let s = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(
+                run_fused(s, false),
+                run_staged(&stages_up_to_3, s),
+                "DigitsUpTo3 mismatch on random {s:?}"
+            );
+            assert_eq!(
+                run_fused(s, true),
+                run_staged(&stages_single, s),
+                "Digits(single) mismatch on random {s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn added_matcher_prefilters_match_unfiltered_aho_corasick() {
+        let collect = |m: &AddedMatcher, text: &str| -> Vec<(bool, usize, usize)> {
+            let mut out = Vec::new();
+            m.for_each_part(text, |is_added, s, e| {
+                out.push((is_added, s, e));
+                true
+            });
+            out
+        };
+
+        let make_unfiltered = |entries: &[(&str, AddedFlags)]| -> AddedMatcher {
+            let mut m = AddedMatcher::build(entries).unwrap().unwrap();
+            m.prefilter = AddedPrefilter::None;
+            m
+        };
+
+        let common_prefix: Vec<String> = (0..70).map(|i| format!("<|tok_{i}|>")).collect();
+        let mut first1: Vec<String> = (0..70)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("<tok_{i}>")
+                } else {
+                    format!("<alt_{i}>")
+                }
+            })
+            .collect();
+        first1.push("<tok_2>extra".to_owned());
+        let mut first2: Vec<String> = (0..40).map(|i| format!("<t{i}>")).collect();
+        first2.extend((0..40).map(|i| format!("[s{i}]")));
+        first2.push("[s0]long".to_owned());
+        let mut first3: Vec<String> = (0..25).map(|i| format!("<a{i}>")).collect();
+        first3.extend((0..25).map(|i| format!("[b{i}]")));
+        first3.extend((0..25).map(|i| format!("{{c{i}}}")));
+
+        let haystacks = [
+            "plain text with no markers at all",
+            "x < y && a[0] < b[1] && {not_a_tok} <<<|tok_1|><<<|tok_999|>",
+            "foo<tok_1>bar  <tok_1>extra   baz[s0]long  [s0]  {c12}  ",
+            "word<tok_2>word <tok_2>   [s3]   {c4}tail",
+            "<|tok_0|><|tok_69|><tok_1>extra[s0]long{c24}",
+        ];
+
+        for (name, lits, expect_prefilter) in [
+            ("CommonPrefix", &common_prefix, 0u8),
+            ("FirstByte1", &first1, 1u8),
+            ("FirstByte2", &first2, 2u8),
+            ("FirstByte3", &first3, 3u8),
+        ] {
+            for with_flags in [false, true] {
+                let entries: Vec<(&str, AddedFlags)> = lits
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        let f = if with_flags {
+                            AddedFlags {
+                                single_word: i % 3 == 0,
+                                lstrip: i % 5 == 1,
+                                rstrip: i % 5 == 2,
+                            }
+                        } else {
+                            AddedFlags {
+                                single_word: false,
+                                lstrip: false,
+                                rstrip: false,
+                            }
+                        };
+                        (s.as_str(), f)
+                    })
+                    .collect();
+                let filtered = AddedMatcher::build(&entries).unwrap().unwrap();
+                match expect_prefilter {
+                    0 => assert!(matches!(
+                        filtered.prefilter,
+                        AddedPrefilter::CommonPrefix(_)
+                    )),
+                    1 => assert!(matches!(filtered.prefilter, AddedPrefilter::FirstByte1(_))),
+                    2 => assert!(matches!(
+                        filtered.prefilter,
+                        AddedPrefilter::FirstByte2(_, _)
+                    )),
+                    3 => assert!(matches!(
+                        filtered.prefilter,
+                        AddedPrefilter::FirstByte3(_, _, _)
+                    )),
+                    _ => unreachable!(),
+                }
+                let unfiltered = make_unfiltered(&entries);
+                for text in haystacks {
+                    assert_eq!(
+                        collect(&filtered, text),
+                        collect(&unfiltered, text),
+                        "{name} (flags={with_flags}) mismatch on {text:?}"
+                    );
+                }
+            }
         }
     }
 }

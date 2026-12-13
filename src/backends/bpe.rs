@@ -34,6 +34,9 @@ const KIMI_PAT_STR: &str = r"[\p{Han}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{
 const QWEN_7B_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(super) const QWEN_4_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(super) const LLAMA3_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const LING_PAT_STR: &str = r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]++[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+";
+const K2_HORIZON_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?(?:\p{L}|\p{M}|\u200C|\u200D)+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const MINICPM5_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}+| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(crate) const DEEPSEEK_STAGE2_PAT_STR: &str = r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"##;
 /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 embed literal CR/LF bytes inside their JSON regex.
 pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
@@ -490,6 +493,17 @@ pub(crate) enum DigitMode {
     Single,
     UpTo3,
     RightGroup3,
+    Unlimited,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WordMarkMode {
+    /// Words match `\p{L}+` only; punctuation excludes `\p{L}\p{N}`.
+    None,
+    /// Words match `[\p{L}\p{M}]+`; punctuation excludes `\p{L}\p{M}\p{N}` (Qwen 4).
+    MarksBoth,
+    /// Words match `(?:\p{L}|\p{M}|\u200C|\u200D)+`; punctuation excludes `\p{L}\p{N}` (K2-Horizon).
+    MarksAndJoinersWordOnly,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -502,11 +516,11 @@ pub(crate) enum AsciiFastPath {
         slash_after_punct: bool,
         split_han: bool,
     },
-    /// cl100k-style leading-contraction word rules (OpenAI cl100k, Qwen, Llama 3/4).
+    /// cl100k-style leading-contraction word rules (OpenAI cl100k, Qwen, Llama 3/4, Ling, K2, MiniCPM5).
     LeadingContraction {
         digits: DigitMode,
         eof_ws_first: bool,
-        include_marks: bool,
+        marks: WordMarkMode,
     },
     /// These splits can leave unmatched runs between words or symbols.
     Gapped(GapPattern),
@@ -570,22 +584,32 @@ impl CoreBPE {
             CL100K_BASE_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
-                include_marks: false,
+                marks: WordMarkMode::None,
             },
             LLAMA3_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: false,
-                include_marks: false,
+                marks: WordMarkMode::None,
             },
-            QWEN_7B_PAT_STR => AsciiFastPath::LeadingContraction {
+            QWEN_7B_PAT_STR | LING_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::Single,
                 eof_ws_first: false,
-                include_marks: false,
+                marks: WordMarkMode::None,
             },
             QWEN_4_PAT_STR => AsciiFastPath::LeadingContraction {
                 digits: DigitMode::Single,
                 eof_ws_first: false,
-                include_marks: true,
+                marks: WordMarkMode::MarksBoth,
+            },
+            K2_HORIZON_PAT_STR => AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: false,
+                marks: WordMarkMode::MarksAndJoinersWordOnly,
+            },
+            MINICPM5_PAT_STR => AsciiFastPath::LeadingContraction {
+                digits: DigitMode::Unlimited,
+                eof_ws_first: false,
+                marks: WordMarkMode::None,
             },
             DEEPSEEK_STAGE2_PAT_STR | DEEPSEEK_STAGE2_LITERAL_PAT_STR => {
                 AsciiFastPath::Gapped(GapPattern::DeepSeek)
@@ -1819,6 +1843,13 @@ fn scan_digits_safe(s: &[u8], pos: usize, mode: DigitMode) -> Option<usize> {
             let rem = (run_end - pos) % 3;
             Some(pos + if rem == 0 { 3 } else { rem })
         }
+        DigitMode::Unlimited => {
+            let mut i = pos + 1;
+            while i < n && s[i].is_ascii_digit() {
+                i += 1;
+            }
+            (i == n || s[i] < 0x80).then_some(i)
+        }
     }
 }
 
@@ -2115,6 +2146,91 @@ fn deepseek_stage2_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
     None
 }
 
+/// Fused single-pass ASCII scanner for the 3-stage DeepSeek / Hy4 / Nex-N3 / Step-5 / HyperCLOVAX
+/// pipeline (`[DigitsUpTo3 | Digits(individual), NonAsciiRun, Split(DeepSeek, Isolated)]`).
+/// Caller guarantees `s.is_ascii()`. Returns `None` only on unmatched C0/DEL control bytes so
+/// the caller can emit isolated gaps identically to `GapPattern::DeepSeek::visit`.
+#[inline(always)]
+pub(crate) fn deepseek_digits_ascii_next(
+    s: &[u8],
+    pos: usize,
+    single_digits: bool,
+) -> Option<usize> {
+    let n = s.len();
+    let b0 = s[pos];
+    if b0.is_ascii_digit() {
+        if single_digits {
+            return Some(pos + 1);
+        }
+        let mut i = pos + 1;
+        let limit = (pos + 3).min(n);
+        while i < limit && s[i].is_ascii_digit() {
+            i += 1;
+        }
+        return Some(i);
+    }
+
+    // Branch 1: `[ASCII punct][A-Za-z]+`
+    if b0.is_ascii_punctuation() && pos + 1 < n && s[pos + 1].is_ascii_alphabetic() {
+        let mut i = pos + 2;
+        while i < n && s[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        return Some(i);
+    }
+
+    // Branch 2: `[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+` (digits already handled above).
+    let has_prefix =
+        b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic() && !b0.is_ascii_punctuation();
+    let alpha_start = pos + usize::from(has_prefix);
+    if alpha_start < n && s[alpha_start].is_ascii_alphabetic() {
+        let mut i = alpha_start + 1;
+        while i < n && s[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        return Some(i);
+    }
+
+    // Branch 3: ` ?[\p{P}\p{S}]+[\r\n]*`
+    let punct_start = pos + usize::from(b0 == b' ');
+    if punct_start < n && s[punct_start].is_ascii_punctuation() {
+        let mut i = punct_start + 1;
+        while i < n && s[i].is_ascii_punctuation() {
+            i += 1;
+        }
+        while i < n && matches!(s[i], b'\r' | b'\n') {
+            i += 1;
+        }
+        return Some(i);
+    }
+
+    // Branch 4: `\s*[\r\n]+|\s+(?!\S)|\s+`.
+    // Stage 1 isolates every digit run before Stage 3 runs, so a whitespace run followed
+    // immediately by an ASCII digit behaves as end-of-segment for `\s+(?!\S)`.
+    if is_ascii_ws(b0) {
+        let mut ws_end = pos;
+        let mut last_nl = None;
+        while ws_end < n && is_ascii_ws(s[ws_end]) {
+            if matches!(s[ws_end], b'\r' | b'\n') {
+                last_nl = Some(ws_end + 1);
+            }
+            ws_end += 1;
+        }
+        if let Some(end) = last_nl {
+            return Some(end);
+        }
+        if ws_end == n || s[ws_end].is_ascii_digit() {
+            return Some(ws_end);
+        }
+        if ws_end - pos >= 2 {
+            return Some(ws_end - 1);
+        }
+        return Some(ws_end.max(pos + 1));
+    }
+
+    None
+}
+
 #[inline(always)]
 pub(crate) fn gpt2_bytelevel_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
     let n = s.len();
@@ -2338,6 +2454,16 @@ fn scan_digits_utf8(text: &str, pos: usize, mode: DigitMode) -> Option<usize> {
             let take = if rem == 0 { 3 } else { rem };
             Some(ends[take - 1])
         }
+        DigitMode::Unlimited => {
+            let mut end = next0;
+            while let Some((c, next)) = next_char_at(text, end) {
+                if !is_uni_number(c) {
+                    break;
+                }
+                end = next;
+            }
+            Some(end)
+        }
     }
 }
 
@@ -2357,8 +2483,8 @@ pub(crate) fn scan_utf8_fast_path(mode: AsciiFastPath, text: &str, pos: usize) -
         AsciiFastPath::LeadingContraction {
             digits,
             eof_ws_first,
-            include_marks,
-        } => leading_contraction_utf8_next(text, pos, digits, eof_ws_first, include_marks),
+            marks,
+        } => leading_contraction_utf8_next(text, pos, digits, eof_ws_first, marks),
         AsciiFastPath::Gapped(pattern) => pattern.next(text, pos),
         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_utf8_next(text, pos),
         AsciiFastPath::None => None,
@@ -2590,14 +2716,25 @@ fn leading_contraction_utf8_next(
     pos: usize,
     digits: DigitMode,
     eof_ws_first: bool,
-    include_marks: bool,
+    marks: WordMarkMode,
 ) -> Option<usize> {
     let c_end = match_contraction(text.as_bytes(), pos);
     if c_end > pos {
         return Some(c_end);
     }
     let (c0, next0) = next_char_at(text, pos)?;
-    let is_word = |c: char| is_uni_letter(c) || (include_marks && is_uni_mark(c));
+    let is_extra_word = |c: char| match marks {
+        WordMarkMode::None => false,
+        WordMarkMode::MarksBoth => is_uni_mark(c),
+        WordMarkMode::MarksAndJoinersWordOnly => {
+            is_uni_mark(c) || matches!(c, '\u{200C}' | '\u{200D}')
+        }
+    };
+    let is_word = |c: char| is_uni_letter(c) || is_extra_word(c);
+    let is_punct_excluded = |c: char| match marks {
+        WordMarkMode::MarksBoth => is_uni_letter(c) || is_uni_mark(c),
+        WordMarkMode::None | WordMarkMode::MarksAndJoinersWordOnly => is_uni_letter(c),
+    };
     let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_number(c0);
     if can_prefix {
         if let Some((c1, mut cur)) = next_char_at(text, next0)
@@ -2611,7 +2748,7 @@ fn leading_contraction_utf8_next(
             }
             return Some(cur);
         }
-        if include_marks && is_uni_mark(c0) {
+        if is_extra_word(c0) {
             return Some(next0);
         }
     } else if is_word(c0) {
@@ -2632,11 +2769,11 @@ fn leading_contraction_utf8_next(
     let punct_start = if c0 == ' ' { next0 } else { pos };
     if let Some((cp, mut cur)) = next_char_at(text, punct_start)
         && !cp.is_whitespace()
-        && !is_word(cp)
+        && !is_punct_excluded(cp)
         && !is_uni_number(cp)
     {
         while let Some((c, next)) = next_char_at(text, cur) {
-            if c.is_whitespace() || is_word(c) || is_uni_number(c) {
+            if c.is_whitespace() || is_punct_excluded(c) || is_uni_number(c) {
                 break;
             }
             cur = next;
@@ -2892,6 +3029,9 @@ mod tests {
             ("kimi", KIMI_PAT_STR),
             ("qwen_7b", QWEN_7B_PAT_STR),
             ("qwen_4", QWEN_4_PAT_STR),
+            ("ling", LING_PAT_STR),
+            ("k2_horizon", K2_HORIZON_PAT_STR),
+            ("minicpm5", MINICPM5_PAT_STR),
             ("deepseek_stage2", DEEPSEEK_STAGE2_PAT_STR),
             ("flint_stage2", FLINT_STAGE2_PAT_STR),
             ("deepseek_stage2_literal", DEEPSEEK_STAGE2_LITERAL_PAT_STR),
@@ -3002,6 +3142,8 @@ mod tests {
             "A",
             "Café",
             "e\u{0301}",
+            "\u{200c}",
+            "\u{200d}",
             "\u{00a0}",
             "\u{3000}",
             "東京",

@@ -163,7 +163,9 @@ impl Counter {
         }
         match self.budget_prefix_hint(text, budget) {
             Some(crate::PrefixHint::Fits(_)) => Ok(true),
-            Some(crate::PrefixHint::Exceeded { .. }) => Ok(false),
+            Some(crate::PrefixHint::Exceeded { .. } | crate::PrefixHint::ExceededSeam { .. }) => {
+                Ok(false)
+            }
             Some(crate::PrefixHint::Aborted { .. }) | None => Ok(self.text_tokens(text)? <= budget),
         }
     }
@@ -231,84 +233,152 @@ impl Counter {
             return Ok(("", 0));
         }
 
+        let has_claude_frame_tail = matches!(
+            self.engine.as_ref(),
+            crate::Engine::ClaudeModern(_) | crate::Engine::ClaudeLegacy
+        );
+        let count_prefix = |pos: usize, anchor: Option<(usize, u64)>| -> Result<u64, Error> {
+            if let Some((a, a_tok)) = anchor
+                && pos > a
+                && (!has_claude_frame_tail
+                    || text[a..pos]
+                        .bytes()
+                        .any(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)))
+            {
+                let tail_tok = self.count_stream_segment(&text[a..pos], false, true)?;
+                let total = a_tok.saturating_add(tail_tok);
+                debug_assert_eq!(self.text_tokens(&text[..pos]).ok(), Some(total));
+                return Ok(total);
+            }
+            self.text_tokens(&text[..pos])
+        };
+
         // On hint-capable engines, scan independent prefix pieces/seams once until the budget is
         // crossed, avoiding O(N) tail scans (and O(N² / B) chunking blowups).
         let hint_res = self.budget_prefix_hint(text, budget);
-        let mut proven_over_budget = false;
+        let mut anchor: Option<(usize, u64)> = None;
+        let mut low_is_unverified_claude_seam = false;
         if let Some(hint_val) = hint_res {
-            let (hint, known_tokens) = match hint_val {
-                crate::PrefixHint::Fits(whole_tokens) => return Ok((text, whole_tokens)),
-                crate::PrefixHint::Exceeded { cut, tokens_at_cut } => {
-                    proven_over_budget = true;
-                    (cut, tokens_at_cut)
-                }
-                crate::PrefixHint::Aborted { cut, tokens_at_cut } => (cut, tokens_at_cut),
-            };
-            let h = text.floor_char_boundary(hint.min(len));
-            if h > 0 {
-                let ht = if let Some(t) = known_tokens.filter(|_| h == hint) {
-                    debug_assert_eq!(self.text_tokens(&text[..h]).ok(), Some(t));
-                    t
-                } else {
-                    self.text_tokens(&text[..h])?
-                };
-                if ht <= budget {
-                    if h == len {
-                        return Ok((text, ht));
+            if let crate::PrefixHint::ExceededSeam {
+                cut,
+                seam_tokens,
+                over_cut,
+            } = hint_val
+            {
+                let h = text.floor_char_boundary(cut.min(len));
+                if h > 0 && h == cut {
+                    anchor = Some((h, seam_tokens));
+                    (low, low_tokens) = (h, seam_tokens);
+                    low_is_unverified_claude_seam = has_claude_frame_tail;
+                    if let Some(oc) = over_cut.filter(|&o| o > h && o <= len) {
+                        let ot = count_prefix(oc, anchor)?;
+                        if ot > budget {
+                            if let Some(we) = word_end_after(oc, len) {
+                                let wt = count_prefix(we, anchor)?;
+                                if wt <= budget {
+                                    (low, low_tokens) = (we, wt);
+                                    low_is_unverified_claude_seam = false;
+                                } else {
+                                    high_bound = Some((oc, ot));
+                                }
+                            } else {
+                                high_bound = Some((oc, ot));
+                            }
+                        } else if oc == len {
+                            return Ok((text, ot));
+                        } else {
+                            (low, low_tokens) = (oc, ot);
+                            low_is_unverified_claude_seam = false;
+                        }
                     }
-                    let next_char = text.ceil_char_boundary(h + 1);
-                    let nt = self.text_tokens(&text[..next_char])?;
-                    if nt > budget {
-                        // Before accepting `h`, check whether completing the word after `h` drops
-                        // back within budget (non-monotonic subword merge).
-                        if let Some(we) = word_end_after(next_char, len) {
-                            let wt = self.text_tokens(&text[..we])?;
-                            if wt <= budget {
-                                (low, low_tokens) = (we, wt);
+                }
+            } else {
+                let mut proven_over_budget = false;
+                let (hint, known_tokens) = match hint_val {
+                    crate::PrefixHint::Fits(whole_tokens) => return Ok((text, whole_tokens)),
+                    crate::PrefixHint::Exceeded { cut, tokens_at_cut } => {
+                        proven_over_budget = true;
+                        (cut, tokens_at_cut)
+                    }
+                    crate::PrefixHint::Aborted { cut, tokens_at_cut } => (cut, tokens_at_cut),
+                    crate::PrefixHint::ExceededSeam { .. } => unreachable!(),
+                };
+                let h = text.floor_char_boundary(hint.min(len));
+                if h > 0 {
+                    // Build a flush-seam anchor inside `&text[..h]` once so `next_char`,
+                    // `word_end_after`, and subsequent binary-search probes only tokenize the
+                    // short tail after the seam instead of re-counting all `0..h` bytes.
+                    if h >= 512
+                        && known_tokens.is_none()
+                        && let Some(seam) = self.find_stream_flush_cut(&text[..h], 1, h - 1)
+                        && let Ok(t) = self.count_stream_segment(&text[..seam], true, false)
+                    {
+                        anchor = Some((seam, t));
+                    }
+                    let ht = if let Some(t) = known_tokens.filter(|_| h == hint) {
+                        debug_assert_eq!(self.text_tokens(&text[..h]).ok(), Some(t));
+                        t
+                    } else {
+                        count_prefix(h, anchor)?
+                    };
+                    if ht <= budget {
+                        if h == len {
+                            return Ok((text, ht));
+                        }
+                        let next_char = text.ceil_char_boundary(h + 1);
+                        let nt = count_prefix(next_char, anchor)?;
+                        if nt > budget {
+                            // Before accepting `h`, check whether completing the word after `h` drops
+                            // back within budget (non-monotonic subword merge).
+                            if let Some(we) = word_end_after(next_char, len) {
+                                let wt = count_prefix(we, anchor)?;
+                                if wt <= budget {
+                                    (low, low_tokens) = (we, wt);
+                                } else {
+                                    return Ok((&text[..h], ht));
+                                }
                             } else {
                                 return Ok((&text[..h], ht));
                             }
+                        } else if next_char == len {
+                            return Ok((text, nt));
                         } else {
-                            return Ok((&text[..h], ht));
+                            (low, low_tokens) = (next_char, nt);
                         }
-                    } else if next_char == len {
-                        return Ok((text, nt));
                     } else {
-                        (low, low_tokens) = (next_char, nt);
+                        high_bound = Some((h, ht));
                     }
                 } else {
-                    high_bound = Some((h, ht));
-                }
-            } else {
-                // First piece crossed `budget` (or hint could not advance); verify whole-input
-                // invariant only if not already mathematically proven over budget.
-                if !proven_over_budget
-                    && len
-                        <= usize::try_from(budget.saturating_mul(32))
-                            .unwrap_or(usize::MAX)
-                            .max(4096)
-                {
-                    let whole = self.text_tokens(text)?;
-                    if whole <= budget {
-                        return Ok((text, whole));
+                    // First piece crossed `budget` (or hint could not advance); verify whole-input
+                    // invariant only if not already mathematically proven over budget.
+                    if !proven_over_budget
+                        && len
+                            <= usize::try_from(budget.saturating_mul(32))
+                                .unwrap_or(usize::MAX)
+                                .max(4096)
+                    {
+                        let whole = self.text_tokens(text)?;
+                        if whole <= budget {
+                            return Ok((text, whole));
+                        }
                     }
-                }
-                let first = text.ceil_char_boundary(1);
-                let ft = self.text_tokens(&text[..first])?;
-                if ft <= budget {
-                    if first == len {
-                        return Ok((text, ft));
-                    }
-                    (low, low_tokens) = (first, ft);
-                } else if let Some(we) = word_end_after(first, len) {
-                    let wt = self.text_tokens(&text[..we])?;
-                    if wt <= budget {
-                        (low, low_tokens) = (we, wt);
+                    let first = text.ceil_char_boundary(1);
+                    let ft = self.text_tokens(&text[..first])?;
+                    if ft <= budget {
+                        if first == len {
+                            return Ok((text, ft));
+                        }
+                        (low, low_tokens) = (first, ft);
+                    } else if let Some(we) = word_end_after(first, len) {
+                        let wt = self.text_tokens(&text[..we])?;
+                        if wt <= budget {
+                            (low, low_tokens) = (we, wt);
+                        } else {
+                            return Ok(("", 0));
+                        }
                     } else {
                         return Ok(("", 0));
                     }
-                } else {
-                    return Ok(("", 0));
                 }
             }
         } else {
@@ -322,29 +392,14 @@ impl Counter {
         }
 
         // Anchor subsequent prefix probes at the rightmost proven zero-crossing seam inside
-        // `&text[..low]` so binary-search probes only tokenize `O(mid - anchor)` bytes instead
-        // of re-tokenizing all `0..mid` bytes from scratch.
-        let mut anchor: Option<(usize, u64)> = if low >= 512 {
-            self.find_stream_flush_cut(&text[..low], 1, low - 1)
-                .and_then(|seam| {
-                    self.count_stream_segment(&text[..seam], true, false)
-                        .ok()
-                        .map(|t| (seam, t))
-                })
-        } else {
-            None
-        };
-        let count_prefix = |pos: usize, anchor: Option<(usize, u64)>| -> Result<u64, Error> {
-            if let Some((a, a_tok)) = anchor
-                && pos >= a
-            {
-                let tail_tok = self.count_stream_segment(&text[a..pos], false, true)?;
-                let total = a_tok.saturating_add(tail_tok);
-                debug_assert_eq!(self.text_tokens(&text[..pos]).ok(), Some(total));
-                return Ok(total);
-            }
-            self.text_tokens(&text[..pos])
-        };
+        // `&text[..low]` when not already anchored above.
+        if anchor.is_none()
+            && low >= 512
+            && let Some(seam) = self.find_stream_flush_cut(&text[..low], 1, low - 1)
+            && let Ok(t) = self.count_stream_segment(&text[..seam], true, false)
+        {
+            anchor = Some((seam, t));
+        }
 
         let (mut high, mut high_tokens) = if let Some(hb) = high_bound {
             hb
@@ -364,6 +419,7 @@ impl Counter {
                         let wt = count_prefix(we, anchor)?;
                         if wt <= budget {
                             (low, low_tokens) = (we, wt);
+                            low_is_unverified_claude_seam = false;
                             probe =
                                 text.ceil_char_boundary(we.saturating_add(32).clamp(low + 1, len));
                             continue;
@@ -372,6 +428,7 @@ impl Counter {
                     break (probe, tokens);
                 }
                 (low, low_tokens) = (probe, tokens);
+                low_is_unverified_claude_seam = false;
                 if low == len {
                     return Ok((text, tokens));
                 }
@@ -427,12 +484,14 @@ impl Counter {
             let tokens = count_prefix(mid, anchor)?;
             if tokens <= budget {
                 (low, low_tokens) = (mid, tokens);
+                low_is_unverified_claude_seam = false;
             } else {
                 let mut extended = false;
                 if let Some(we) = word_end_after(mid, high) {
                     let wt = count_prefix(we, anchor)?;
                     if wt <= budget {
                         (low, low_tokens) = (we, wt);
+                        low_is_unverified_claude_seam = false;
                         extended = true;
                     }
                 }
@@ -441,6 +500,9 @@ impl Counter {
                 }
             }
             bisect_next = !bisect_next && (high - low) * 2 > width;
+        }
+        if low_is_unverified_claude_seam {
+            low_tokens = self.text_tokens(&text[..low])?;
         }
         Ok((&text[..low], low_tokens))
     }
@@ -483,17 +545,22 @@ impl Counter {
             return Ok(Vec::new());
         }
         // Single-pass O(N) fast path when the backend provides exact token byte spans and
-        // subsequent chunks can actually reuse clean newline boundaries (or text is moderate).
+        // newline seams let interior span sums replace full-chunk re-tokenizations.
+        let bytes = text.as_bytes();
+        let has_early_nl = memchr::memchr(b'\n', &bytes[..bytes.len().min(4096)]).is_some();
         let span_fast_worthwhile = text.len() >= 1024
-            && (text.len() <= 65_536
-                || (options.overlap_tokens == 0
-                    && self.is_span_newline_isolated()
-                    && matches!(
-                        options.boundary,
-                        ChunkBoundary::Line | ChunkBoundary::Paragraph
-                    )));
+            && self.supports_token_spans()
+            && ((self.is_span_newline_isolated() && has_early_nl) || text.len() <= 65_536);
         if span_fast_worthwhile && let Ok(spans) = self.token_spans(text) {
             return self.chunk_with_spans(text, options, &spans);
+        }
+        // For non-span stream-seam engines (Claude 4.5-5.5, Unigram/bge-m3, WordPiece, Grok,
+        // Inkling, Nova) on substantial inputs, build a parallel seam prefix-sum table once so
+        // each chunk probes only its ~150-byte edge instead of re-counting full windows.
+        if text.len() >= 4096
+            && let Some(chunks) = self.chunk_with_seams(text, options)?
+        {
+            return Ok(chunks);
         }
         let mut chunks = Vec::new();
         let mut start = 0;
@@ -565,8 +632,9 @@ impl Counter {
         Ok(chunks)
     }
 
-    /// Single-pass `chunk_with` using precomputed token byte spans. Verifies boundary
-    /// exactness and falls back to `fitting_prefix_counted` on any non-isolated boundary.
+    /// Single-pass `chunk_with` using precomputed token byte spans plus an interior newline-seam
+    /// oracle so each chunk counts only its short non-seam head/tail (~40 B) instead of
+    /// re-tokenizing the entire window multiple times.
     fn chunk_with_spans<'a>(
         &self,
         text: &'a str,
@@ -574,8 +642,51 @@ impl Counter {
         spans: &[std::ops::Range<usize>],
     ) -> Result<Vec<Chunk<'a>>, Error> {
         let bytes = text.as_bytes();
-        let max_tok = usize::try_from(options.max_tokens).unwrap_or(usize::MAX);
         let nl_isolated = self.is_span_newline_isolated();
+        let is_clean_nl_seam = |pos: usize| -> bool {
+            if !nl_isolated || pos == 0 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {
+                return false;
+            }
+            // Allow indented lines (`\n    code`) as long as a non-whitespace non-`/` ASCII
+            // byte follows the leading spaces (blank lines `\n   \n` stay excluded so `\s*[\r\n]+`
+            // never crosses the seam).
+            let mut p = pos;
+            let lim = (pos + 64).min(bytes.len());
+            while p < lim && bytes[p] == b' ' {
+                p += 1;
+            }
+            p < bytes.len()
+                && bytes[p] < 0x80
+                && !matches!(bytes[p], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c | b'/')
+        };
+        let span_idx_at_clean = |pos: usize, lo_idx: usize, hi_idx: usize| -> Option<usize> {
+            if pos == 0 {
+                return Some(0);
+            }
+            if pos == text.len() {
+                return Some(spans.len());
+            }
+            if !is_clean_nl_seam(pos) || lo_idx > hi_idx || hi_idx > spans.len() {
+                return None;
+            }
+            let rel = spans[lo_idx..hi_idx].partition_point(|r| r.end <= pos);
+            let idx = lo_idx + rel;
+            (idx > 0 && spans[idx - 1].end == pos && spans.get(idx).is_some_and(|r| r.start == pos))
+                .then_some(idx)
+        };
+        let word_end_after = |pos: usize, limit: usize| -> Option<usize> {
+            if pos == 0 || pos >= limit || bytes[pos - 1].is_ascii_whitespace() {
+                return None;
+            }
+            let cap = pos.saturating_add(128).min(limit);
+            let mut end = pos;
+            while end < cap && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            let end = text.ceil_char_boundary(end.min(limit));
+            (end > pos && end < limit).then_some(end)
+        };
+
         let mut chunks = Vec::new();
         let mut start = 0usize;
         let mut span_cursor = 0usize;
@@ -584,71 +695,233 @@ impl Counter {
             while span_cursor < spans.len() && spans[span_cursor].start < start {
                 span_cursor += 1;
             }
-            let start_clean = start == 0
-                || (nl_isolated
-                    && span_cursor < spans.len()
-                    && spans[span_cursor].start == start
-                    && bytes[start - 1] == b'\n'
-                    && !matches!(bytes[start], b'\r' | b'\n' | b'/'));
-
-            let cand_tok = span_cursor.saturating_add(max_tok).min(spans.len());
-            let cand_end = if cand_tok == spans.len() {
-                text.len()
-            } else if cand_tok > span_cursor {
-                text.floor_char_boundary(spans[cand_tok - 1].end)
+            // Anchor this chunk at the first clean newline seam `>= start` (0 bytes counted when
+            // `start == 0` or already clean; ~30 bytes counted once when `start` is mid-line).
+            let left_anchor: Option<(usize, usize, u64)> = if start == 0 {
+                Some((0, 0, 0))
+            } else if is_clean_nl_seam(start)
+                && span_cursor > 0
+                && span_cursor < spans.len()
+                && spans[span_cursor - 1].end == start
+                && spans[span_cursor].start == start
+            {
+                Some((start, span_cursor, 0))
+            } else if nl_isolated {
+                let mut found = None;
+                let scan_lim = start.saturating_add(1024).min(bytes.len());
+                let mut scan = start;
+                while scan + 1 < scan_lim {
+                    let Some(rel) = memchr::memchr(b'\n', &bytes[scan..scan_lim - 1]) else {
+                        break;
+                    };
+                    let pos = scan + rel + 1;
+                    if is_clean_nl_seam(pos)
+                        && let Some(s_tok) = span_idx_at_clean(pos, span_cursor, spans.len())
+                    {
+                        let head_tok = self.text_tokens(&text[start..pos])?;
+                        found = Some((pos, s_tok, head_tok));
+                        break;
+                    }
+                    scan = pos;
+                }
+                found
             } else {
-                start
+                None
             };
 
-            // Step 1: Obtain the verified maximal prefix `(max_prefix, max_tokens)` identical to
-            // `fitting_prefix_counted(&text[start..], options.max_tokens)`.
-            let (max_prefix, max_tokens, max_exact_tok) = if cand_end == text.len() && start_clean {
-                let t = (spans.len() - span_cursor) as u64;
-                if t <= options.max_tokens {
-                    (&text[start..], t, Some(spans.len()))
-                } else {
-                    let (mp, mt) =
-                        self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                    (mp, mt, None)
+            // Exact `self.text_tokens(&text[start..pos])` in O(1) interior spans + short edge tail.
+            let count_from_start = |pos: usize| -> Result<u64, Error> {
+                if pos <= start {
+                    return Ok(0);
                 }
-            } else if cand_end > start && start_clean && cand_end < text.len() {
-                let cand_clean = nl_isolated
-                    && cand_end == spans[cand_tok - 1].end
-                    && bytes[cand_end - 1] == b'\n'
-                    && !matches!(bytes[cand_end], b'\r' | b'\n' | b'/');
-                if cand_clean {
-                    (
-                        &text[start..cand_end],
-                        (cand_tok - span_cursor) as u64,
-                        Some(cand_tok),
-                    )
+                if let Some((s_clean, s_tok, head_tok)) = left_anchor
+                    && pos >= s_clean
+                {
+                    if pos == s_clean {
+                        debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(head_tok));
+                        return Ok(head_tok);
+                    }
+                    if pos == text.len() {
+                        let total = head_tok + (spans.len() - s_tok) as u64;
+                        debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                        return Ok(total);
+                    }
+                    if let Some(e_tok) = span_idx_at_clean(pos, s_tok, spans.len()) {
+                        let total = head_tok + (e_tok - s_tok) as u64;
+                        debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                        return Ok(total);
+                    }
+                    // Scan backward for the rightmost clean newline seam in `(s_clean, pos)`.
+                    let mut search_end = pos;
+                    while search_end > s_clean + 1 {
+                        let Some(rel) = memchr::memrchr(b'\n', &bytes[s_clean..search_end - 1])
+                        else {
+                            break;
+                        };
+                        let e_clean = s_clean + rel + 1;
+                        if is_clean_nl_seam(e_clean)
+                            && let Some(e_tok) = span_idx_at_clean(e_clean, s_tok, spans.len())
+                        {
+                            let total = head_tok
+                                + (e_tok - s_tok) as u64
+                                + self.text_tokens(&text[e_clean..pos])?;
+                            debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                            return Ok(total);
+                        }
+                        search_end = s_clean + rel;
+                    }
+                    let total = head_tok + self.text_tokens(&text[s_clean..pos])?;
+                    debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                    return Ok(total);
+                }
+                self.text_tokens(&text[start..pos])
+            };
+
+            // Find the exact maximal prefix end in `start..=upper_end` fitting `budget`, using
+            // the span index as a direct O(1) jump and `count_from_start` for ~40 B edge checks.
+            let find_fitting_end = |budget: u64, upper_end: usize| -> Result<(usize, u64), Error> {
+                let Some((s_clean, s_tok, head_tok)) = left_anchor else {
+                    let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
+                    return Ok((start + mp.len(), mt));
+                };
+                if head_tok > budget || s_clean > upper_end {
+                    let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
+                    return Ok((start + mp.len(), mt));
+                }
+                let rem = usize::try_from(budget - head_tok).unwrap_or(usize::MAX);
+                let upper_tok = if upper_end == text.len() {
+                    spans.len()
                 } else {
-                    let tok = self.text_tokens(&text[start..cand_end])?;
-                    let next_end = text.ceil_char_boundary(cand_end + 1);
-                    let mid_word = cand_end > start
-                        && !bytes[cand_end - 1].is_ascii_whitespace()
-                        && next_end < text.len()
-                        && !bytes[next_end].is_ascii_whitespace();
-                    if tok <= options.max_tokens
-                        && !mid_word
-                        && self.text_tokens(&text[start..next_end])? > options.max_tokens
-                    {
-                        (
-                            &text[start..cand_end],
-                            tok,
-                            ((cand_tok - span_cursor) as u64 == tok).then_some(cand_tok),
-                        )
+                    s_tok + spans[s_tok..].partition_point(|r| r.end <= upper_end)
+                };
+                let cand_tok = s_tok.saturating_add(rem).min(upper_tok);
+                let cand_end = if cand_tok == upper_tok {
+                    upper_end
+                } else if cand_tok > s_tok {
+                    text.floor_char_boundary(spans[cand_tok - 1].end)
+                        .min(upper_end)
+                } else {
+                    s_clean.min(upper_end)
+                };
+
+                let mut low = start;
+                let mut low_tokens = 0u64;
+                let mut high_bound: Option<(usize, u64)> = None;
+
+                if cand_end == upper_end {
+                    let tok = count_from_start(upper_end)?;
+                    if tok <= budget {
+                        return Ok((upper_end, tok));
+                    }
+                    high_bound = Some((upper_end, tok));
+                } else if cand_end > start {
+                    let tok = count_from_start(cand_end)?;
+                    if tok <= budget {
+                        let next_char = text.ceil_char_boundary(cand_end + 1);
+                        if next_char > upper_end {
+                            return Ok((cand_end, tok));
+                        }
+                        let nt = count_from_start(next_char)?;
+                        if nt > budget {
+                            if let Some(we) = word_end_after(next_char, upper_end) {
+                                let wt = count_from_start(we)?;
+                                if wt <= budget {
+                                    (low, low_tokens) = (we, wt);
+                                } else {
+                                    return Ok((cand_end, tok));
+                                }
+                            } else {
+                                return Ok((cand_end, tok));
+                            }
+                        } else if next_char == upper_end {
+                            return Ok((upper_end, nt));
+                        } else {
+                            (low, low_tokens) = (next_char, nt);
+                        }
                     } else {
-                        let (mp, mt) =
-                            self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                        (mp, mt, None)
+                        high_bound = Some((cand_end, tok));
                     }
                 }
-            } else {
-                let (mp, mt) = self.fitting_prefix_counted(&text[start..], options.max_tokens)?;
-                (mp, mt, None)
+
+                // Bracket and binary-search only the narrow neighborhood around `cand_end`.
+                let (mut high, mut high_tokens) = if let Some(hb) = high_bound {
+                    hb
+                } else {
+                    let mut step = 32usize;
+                    let mut probe =
+                        text.ceil_char_boundary(low.saturating_add(step).min(upper_end));
+                    loop {
+                        let tok = count_from_start(probe)?;
+                        if tok > budget {
+                            if let Some(we) = word_end_after(probe, upper_end) {
+                                let wt = count_from_start(we)?;
+                                if wt <= budget {
+                                    (low, low_tokens) = (we, wt);
+                                    probe = text
+                                        .ceil_char_boundary(we.saturating_add(32).min(upper_end));
+                                    continue;
+                                }
+                            }
+                            break (probe, tok);
+                        }
+                        (low, low_tokens) = (probe, tok);
+                        if low == upper_end {
+                            return Ok((upper_end, tok));
+                        }
+                        step = step.saturating_mul(2);
+                        probe = text.ceil_char_boundary(low.saturating_add(step).min(upper_end));
+                    }
+                };
+                if low == start && s_clean < high && head_tok <= budget {
+                    (low, low_tokens) = (s_clean, head_tok);
+                }
+                let mut bisect_next = false;
+                loop {
+                    let next_char = text.ceil_char_boundary(low + 1);
+                    if next_char >= high {
+                        break;
+                    }
+                    let width = high - low;
+                    let target = if bisect_next || high_tokens <= low_tokens {
+                        low + width / 2
+                    } else {
+                        let num = 2 * u128::from(budget - low_tokens) + 1;
+                        let den = 2 * u128::from(high_tokens - low_tokens);
+                        low + usize::try_from(width as u128 * num / den).unwrap_or(width)
+                    };
+                    let mut mid = text.floor_char_boundary(target.clamp(low + 1, high - 1));
+                    if mid <= low {
+                        mid = next_char;
+                    }
+                    let tok = count_from_start(mid)?;
+                    if tok <= budget {
+                        (low, low_tokens) = (mid, tok);
+                    } else {
+                        let mut extended = false;
+                        if let Some(we) = word_end_after(mid, high) {
+                            let wt = count_from_start(we)?;
+                            if wt <= budget {
+                                (low, low_tokens) = (we, wt);
+                                extended = true;
+                            }
+                        }
+                        if !extended {
+                            (high, high_tokens) = (mid, tok);
+                        }
+                    }
+                    bisect_next = !bisect_next && (high - low) * 2 > width;
+                }
+                if low == start {
+                    // Fallback if no prefix >= start could fit inside `find_fitting_end`.
+                    let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
+                    return Ok((start + mp.len(), mt));
+                }
+                Ok((low, low_tokens))
             };
 
+            // Step 1: Obtain the verified maximal prefix `(max_prefix, max_tokens)`.
+            let (max_end, max_tokens) = find_fitting_end(options.max_tokens, text.len())?;
+            let max_prefix = &text[start..max_end];
             if max_prefix.is_empty() {
                 return Err(Error::Invalid(
                     "could not fit a nonempty prefix within the chunk budget".into(),
@@ -664,56 +937,26 @@ impl Counter {
             } else {
                 0
             };
-            let snapped = if start + max_prefix.len() == text.len() {
+            let snapped = if max_end == text.len() {
                 max_prefix
             } else {
                 snap_boundary(
                     max_prefix,
                     options.boundary,
-                    text[start + max_prefix.len()..].chars().next(),
+                    text[max_end..].chars().next(),
                     min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
                 )
             };
-            let (slice, tokens, exact_end_tok) = if snapped.len() == max_prefix.len() {
-                (max_prefix, max_tokens, max_exact_tok)
+            let (slice, tokens) = if snapped.len() == max_prefix.len() {
+                (max_prefix, max_tokens)
             } else {
-                let end = start + snapped.len();
-                let search_hi = max_exact_tok.unwrap_or(spans.len());
-                let end_tok = if start_clean && search_hi >= span_cursor {
-                    let rel = spans[span_cursor..search_hi].partition_point(|r| r.end <= end);
-                    (rel > 0 && spans[span_cursor + rel - 1].end == end)
-                        .then_some(span_cursor + rel)
+                let tok = count_from_start(start + snapped.len())?;
+                if tok <= options.max_tokens
+                    && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
+                {
+                    (snapped, tok)
                 } else {
-                    None
-                };
-                let end_clean = nl_isolated
-                    && end_tok.is_some()
-                    && end > start
-                    && bytes[end - 1] == b'\n'
-                    && !matches!(bytes[end], b'\r' | b'\n' | b'/');
-                if end_clean {
-                    let et = end_tok.unwrap();
-                    let tok = (et - span_cursor) as u64;
-                    if tok <= options.max_tokens
-                        && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
-                    {
-                        (snapped, tok, Some(et))
-                    } else {
-                        (max_prefix, max_tokens, max_exact_tok)
-                    }
-                } else {
-                    let tok = self.text_tokens(snapped)?;
-                    if tok <= options.max_tokens
-                        && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
-                    {
-                        (
-                            snapped,
-                            tok,
-                            end_tok.filter(|&et| (et - span_cursor) as u64 == tok),
-                        )
-                    } else {
-                        (max_prefix, max_tokens, max_exact_tok)
-                    }
+                    (max_prefix, max_tokens)
                 }
             };
 
@@ -733,48 +976,409 @@ impl Counter {
                 let target_step = tokens.saturating_sub(options.overlap_tokens);
                 let step = if target_step == 0 {
                     slice.ceil_char_boundary(1)
-                } else if let Some(et) = exact_end_tok
-                    && start_clean
-                    && let Some(step_tok) = usize::try_from(target_step).ok()
-                    && span_cursor + step_tok < et
-                {
-                    let cand_start = text.floor_char_boundary(spans[span_cursor + step_tok].start);
-                    let cand_len = cand_start.saturating_sub(start);
-                    let step_clean = nl_isolated
-                        && cand_len > 0
-                        && cand_start <= end
-                        && spans[span_cursor + step_tok - 1].end == cand_start
-                        && bytes[cand_start - 1] == b'\n'
-                        && !matches!(bytes[cand_start], b'\r' | b'\n' | b'/');
-                    if step_clean {
-                        cand_len
-                    } else if cand_len > 0 && cand_len <= slice.len() {
-                        let tok = self.text_tokens(&slice[..cand_len])?;
-                        let next_ok = cand_len == slice.len()
-                            || self
-                                .text_tokens(&slice[..slice.ceil_char_boundary(cand_len + 1)])?
-                                > target_step;
-                        if tok <= target_step && next_ok {
-                            cand_len
-                        } else {
-                            self.fitting_prefix(slice, target_step)?
-                                .len()
-                                .max(slice.ceil_char_boundary(1))
-                        }
-                    } else {
-                        self.fitting_prefix(slice, target_step)?
-                            .len()
-                            .max(slice.ceil_char_boundary(1))
-                    }
                 } else {
-                    self.fitting_prefix(slice, target_step)?
-                        .len()
+                    let (step_end, _) = find_fitting_end(target_step, end)?;
+                    step_end
+                        .saturating_sub(start)
                         .max(slice.ceil_char_boundary(1))
                 };
                 start += step.min(slice.len());
             }
         }
         Ok(chunks)
+    }
+
+    /// Single-pass `chunk_with` for stream-seam engines without token byte spans (Claude 4.5–5.5,
+    /// Unigram/bge-m3, WordPiece, Grok, Inkling, Nova). Precomputes token prefix sums at proven
+    /// zero-crossing seams (in parallel when enabled) so each chunk counts only its narrow edge.
+    fn chunk_with_seams<'a>(
+        &self,
+        text: &'a str,
+        options: ChunkOptions,
+    ) -> Result<Option<Vec<Chunk<'a>>>, Error> {
+        let len = text.len();
+        let bytes = text.as_bytes();
+        // Collect proven flush seams spaced ~256 B apart (quick exit if engine has no seams).
+        const SEAM_STEP: usize = 128;
+        const MAX_SEAM_GAP: usize = 4096;
+        let next_seam_after = |from: usize| -> Option<usize> {
+            let lo = from + 2;
+            if lo >= len {
+                return None;
+            }
+            let mut prev_hi = lo - 1;
+            for step in [SEAM_STEP, 256, 512, 1024, 2048, MAX_SEAM_GAP] {
+                let hi = (from + step).min(len - 1);
+                if hi > prev_hi {
+                    if let Some(cut) = self.find_stream_flush_cut(text, prev_hi + 1, hi) {
+                        return Some(cut);
+                    }
+                    prev_hi = hi;
+                }
+                if hi == len - 1 {
+                    break;
+                }
+            }
+            None
+        };
+        let Some(first) = next_seam_after(0) else {
+            return Ok(None);
+        };
+        let mut seams = Vec::with_capacity(len / SEAM_STEP + 4);
+        seams.push(0usize);
+        seams.push(first);
+        let mut cur = first;
+        while let Some(cut) = next_seam_after(cur) {
+            seams.push(cut);
+            cur = cut;
+        }
+        if seams.len() < 4 {
+            return Ok(None);
+        }
+
+        // Count each inter-seam segment `seams[k]..seams[k+1]` once (parallel on >= 32 KiB).
+        let seg_count = seams.len() - 1;
+        let seg_tokens: Vec<u64> = {
+            #[cfg(feature = "parallel")]
+            if len >= 32_768 && seg_count >= 32 && rayon::current_num_threads() > 1 {
+                use rayon::prelude::*;
+                let group_size = (seg_count / (rayon::current_num_threads() * 2)).clamp(8, 64);
+                let mut out = vec![0u64; seg_count];
+                out.par_chunks_mut(group_size).enumerate().try_for_each(
+                    |(g, dst)| -> Result<(), Error> {
+                        let base = g * group_size;
+                        for (off, slot) in dst.iter_mut().enumerate() {
+                            let k = base + off;
+                            *slot = self.count_stream_segment(
+                                &text[seams[k]..seams[k + 1]],
+                                k == 0,
+                                false,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )?;
+                out
+            } else {
+                let mut out = Vec::with_capacity(seg_count);
+                for k in 0..seg_count {
+                    out.push(self.count_stream_segment(
+                        &text[seams[k]..seams[k + 1]],
+                        k == 0,
+                        false,
+                    )?);
+                }
+                out
+            }
+            #[cfg(not(feature = "parallel"))]
+            {
+                let mut out = Vec::with_capacity(seg_count);
+                for k in 0..seg_count {
+                    out.push(self.count_stream_segment(
+                        &text[seams[k]..seams[k + 1]],
+                        k == 0,
+                        false,
+                    )?);
+                }
+                out
+            }
+        };
+        let mut prefix = Vec::with_capacity(seams.len());
+        prefix.push(0u64);
+        let mut acc = 0u64;
+        for t in seg_tokens {
+            acc = acc.saturating_add(t);
+            prefix.push(acc);
+        }
+
+        let has_claude_frame_tail = matches!(
+            self.engine.as_ref(),
+            crate::Engine::ClaudeModern(_) | crate::Engine::ClaudeLegacy
+        );
+        let word_end_after = |pos: usize, limit: usize| -> Option<usize> {
+            if pos == 0 || pos >= limit || bytes[pos - 1].is_ascii_whitespace() {
+                return None;
+            }
+            let cap = pos.saturating_add(128).min(limit);
+            let mut end = pos;
+            while end < cap && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            let end = text.ceil_char_boundary(end.min(limit));
+            (end > pos && end < limit).then_some(end)
+        };
+
+        let mut chunks = Vec::new();
+        let mut start = 0usize;
+        let mut seam_cursor = 0usize;
+
+        while start < len {
+            while seam_cursor < seams.len() && seams[seam_cursor] < start {
+                seam_cursor += 1;
+            }
+            // Anchor at `seams[0] = 0` when `start == 0`, else the first seam `>= start + 2`
+            // (so Claude's 2-byte left context `<printable>\n` lies strictly inside `start..s`).
+            let left_anchor: Option<(usize, u64)> = if start == 0 {
+                Some((0, 0))
+            } else {
+                let mut s_idx = seam_cursor;
+                while s_idx < seams.len() && seams[s_idx] < start + 2 {
+                    s_idx += 1;
+                }
+                if s_idx < seams.len() && seams[s_idx] - start <= MAX_SEAM_GAP {
+                    let head_tok =
+                        self.count_stream_segment(&text[start..seams[s_idx]], true, false)?;
+                    Some((s_idx, head_tok))
+                } else {
+                    None
+                }
+            };
+
+            let count_from_start = |pos: usize| -> Result<u64, Error> {
+                if pos <= start {
+                    return Ok(0);
+                }
+                if let Some((s_idx, head_tok)) = left_anchor
+                    && pos > seams[s_idx]
+                {
+                    // Find largest `e_idx >= s_idx` with `seams[e_idx] < pos`.
+                    let rel = seams[s_idx..].partition_point(|&p| p < pos);
+                    if rel > 0 {
+                        let mut e_idx = s_idx + rel - 1;
+                        if has_claude_frame_tail
+                            && e_idx > s_idx
+                            && !bytes[seams[e_idx]..pos]
+                                .iter()
+                                .any(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+                        {
+                            e_idx -= 1;
+                        }
+                        let e_byte = seams[e_idx];
+                        if e_byte > start
+                            && (!has_claude_frame_tail
+                                || bytes[e_byte..pos].iter().any(|b| {
+                                    !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+                                }))
+                        {
+                            let mid_tok = prefix[e_idx] - prefix[s_idx];
+                            let tail_tok =
+                                self.count_stream_segment(&text[e_byte..pos], false, true)?;
+                            let total = head_tok.saturating_add(mid_tok).saturating_add(tail_tok);
+                            debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                            return Ok(total);
+                        }
+                    }
+                }
+                self.text_tokens(&text[start..pos])
+            };
+
+            let find_fitting_end = |budget: u64, upper_end: usize| -> Result<(usize, u64), Error> {
+                let Some((s_idx, head_tok)) = left_anchor else {
+                    let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
+                    return Ok((start + mp.len(), mt));
+                };
+                if head_tok > budget || seams[s_idx] >= upper_end {
+                    let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
+                    return Ok((start + mp.len(), mt));
+                }
+                // Binary-search `prefix[s_idx..upper_idx]` in O(log M) to bracket the exact
+                // inter-seam interval `[low_seam, hi_seam]` where tokens cross `budget`.
+                let upper_idx = s_idx + seams[s_idx..].partition_point(|&p| p < upper_end);
+                let target_prefix = prefix[s_idx].saturating_add(budget - head_tok);
+                // First index in `s_idx..upper_idx` whose `prefix > target_prefix`.
+                let over_rel = prefix[s_idx..upper_idx].partition_point(|&p| p <= target_prefix);
+                let low_idx = s_idx + over_rel.saturating_sub(1);
+                let hi_byte = if s_idx + over_rel < upper_idx {
+                    seams[s_idx + over_rel]
+                } else {
+                    upper_end
+                };
+
+                let mut low = seams[low_idx];
+                let mut low_tokens = head_tok + (prefix[low_idx] - prefix[s_idx]);
+                let mut low_needs_exact = has_claude_frame_tail && low > start;
+                if low == start {
+                    low_tokens = 0;
+                    low_needs_exact = false;
+                }
+
+                let hi_tok = count_from_start(hi_byte)?;
+                if hi_tok <= budget {
+                    if hi_byte == upper_end {
+                        return Ok((upper_end, hi_tok));
+                    }
+                    // Rare Claude frame-tail edge where `is_last=true` dropped 1 token at `hi_byte`:
+                    // advance into `hi_byte..upper_end` via a tiny probing loop.
+                    (low, low_tokens) = (hi_byte, hi_tok);
+                    low_needs_exact = false;
+                }
+
+                let (mut high, mut high_tokens) = if hi_tok > budget {
+                    if let Some(we) = word_end_after(hi_byte, upper_end) {
+                        let wt = count_from_start(we)?;
+                        if wt <= budget {
+                            (low, low_tokens) = (we, wt);
+                            low_needs_exact = false;
+                            let mut step = 32usize;
+                            let mut probe =
+                                text.ceil_char_boundary(low.saturating_add(step).min(upper_end));
+                            loop {
+                                let t = count_from_start(probe)?;
+                                if t > budget {
+                                    break (probe, t);
+                                }
+                                (low, low_tokens) = (probe, t);
+                                if low == upper_end {
+                                    return Ok((upper_end, t));
+                                }
+                                step = step.saturating_mul(2);
+                                probe = text
+                                    .ceil_char_boundary(low.saturating_add(step).min(upper_end));
+                            }
+                        } else {
+                            (hi_byte, hi_tok)
+                        }
+                    } else {
+                        (hi_byte, hi_tok)
+                    }
+                } else {
+                    let mut step = 64usize;
+                    let mut probe =
+                        text.ceil_char_boundary(low.saturating_add(step).min(upper_end));
+                    loop {
+                        let t = count_from_start(probe)?;
+                        if t > budget {
+                            if let Some(we) = word_end_after(probe, upper_end) {
+                                let wt = count_from_start(we)?;
+                                if wt <= budget {
+                                    (low, low_tokens) = (we, wt);
+                                    probe = text
+                                        .ceil_char_boundary(we.saturating_add(32).min(upper_end));
+                                    continue;
+                                }
+                            }
+                            break (probe, t);
+                        }
+                        (low, low_tokens) = (probe, t);
+                        if low == upper_end {
+                            return Ok((upper_end, t));
+                        }
+                        step = step.saturating_mul(2);
+                        probe = text.ceil_char_boundary(low.saturating_add(step).min(upper_end));
+                    }
+                };
+
+                let mut bisect_next = false;
+                loop {
+                    let next_char = text.ceil_char_boundary(low + 1);
+                    if next_char >= high {
+                        break;
+                    }
+                    let width = high - low;
+                    let target = if bisect_next || high_tokens <= low_tokens {
+                        low + width / 2
+                    } else {
+                        let num = 2 * u128::from(budget - low_tokens) + 1;
+                        let den = 2 * u128::from(high_tokens - low_tokens);
+                        low + usize::try_from(width as u128 * num / den).unwrap_or(width)
+                    };
+                    let mut mid = text.floor_char_boundary(target.clamp(low + 1, high - 1));
+                    if mid <= low {
+                        mid = next_char;
+                    }
+                    let tok = count_from_start(mid)?;
+                    if tok <= budget {
+                        (low, low_tokens) = (mid, tok);
+                        low_needs_exact = false;
+                    } else {
+                        let mut extended = false;
+                        if let Some(we) = word_end_after(mid, high) {
+                            let wt = count_from_start(we)?;
+                            if wt <= budget {
+                                (low, low_tokens) = (we, wt);
+                                low_needs_exact = false;
+                                extended = true;
+                            }
+                        }
+                        if !extended {
+                            (high, high_tokens) = (mid, tok);
+                        }
+                    }
+                    bisect_next = !bisect_next && (high - low) * 2 > width;
+                }
+                if low == start {
+                    let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
+                    return Ok((start + mp.len(), mt));
+                }
+                if low_needs_exact {
+                    low_tokens = self.text_tokens(&text[start..low])?;
+                }
+                Ok((low, low_tokens))
+            };
+
+            let (max_end, max_tokens) = find_fitting_end(options.max_tokens, len)?;
+            let max_prefix = &text[start..max_end];
+            if max_prefix.is_empty() {
+                return Err(Error::Invalid(
+                    "could not fit a nonempty prefix within the chunk budget".into(),
+                ));
+            }
+            let min_snap_tokens = if options.overlap_tokens > 0 {
+                let min_progress = max_tokens
+                    .saturating_sub(options.overlap_tokens)
+                    .div_ceil(2);
+                options.overlap_tokens.saturating_add(min_progress)
+            } else {
+                0
+            };
+            let snapped = if max_end == len {
+                max_prefix
+            } else {
+                snap_boundary(
+                    max_prefix,
+                    options.boundary,
+                    text[max_end..].chars().next(),
+                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
+                )
+            };
+            let (slice, tokens) = if snapped.len() == max_prefix.len() {
+                (max_prefix, max_tokens)
+            } else {
+                let tok = count_from_start(start + snapped.len())?;
+                if tok <= options.max_tokens
+                    && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
+                {
+                    (snapped, tok)
+                } else {
+                    (max_prefix, max_tokens)
+                }
+            };
+            let end = start + slice.len();
+            chunks.push(Chunk {
+                text: slice,
+                start_byte: start,
+                end_byte: end,
+                tokens,
+            });
+            if end == len {
+                break;
+            }
+            if options.overlap_tokens == 0 {
+                start = end;
+            } else {
+                let target_step = tokens.saturating_sub(options.overlap_tokens);
+                let step = if target_step == 0 {
+                    slice.ceil_char_boundary(1)
+                } else {
+                    let (step_end, _) = find_fitting_end(target_step, end)?;
+                    step_end
+                        .saturating_sub(start)
+                        .max(slice.ceil_char_boundary(1))
+                };
+                start += step.min(slice.len());
+            }
+        }
+        Ok(Some(chunks))
     }
 }
 
@@ -1546,4 +2150,193 @@ pub fn compare_request(
             options,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_chunk_with<'a>(
+        counter: &Counter,
+        text: &'a str,
+        options: ChunkOptions,
+    ) -> Result<Vec<Chunk<'a>>, Error> {
+        let mut chunks = Vec::new();
+        let mut start = 0usize;
+        while start < text.len() {
+            let remaining = &text[start..];
+            let (max_prefix, max_tokens) =
+                counter.fitting_prefix_counted(remaining, options.max_tokens)?;
+            if max_prefix.is_empty() {
+                return Err(Error::Invalid(
+                    "could not fit a nonempty prefix within the chunk budget".into(),
+                ));
+            }
+            let min_snap_tokens = if options.overlap_tokens > 0 {
+                let min_progress = max_tokens
+                    .saturating_sub(options.overlap_tokens)
+                    .div_ceil(2);
+                options.overlap_tokens.saturating_add(min_progress)
+            } else {
+                0
+            };
+            let snapped = if start + max_prefix.len() == text.len() {
+                max_prefix
+            } else {
+                snap_boundary(
+                    max_prefix,
+                    options.boundary,
+                    remaining[max_prefix.len()..].chars().next(),
+                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
+                )
+            };
+            let (slice, tokens) = if snapped.len() == max_prefix.len() {
+                (max_prefix, max_tokens)
+            } else {
+                let t = counter.text_tokens(snapped)?;
+                if t <= options.max_tokens && (options.overlap_tokens == 0 || t >= min_snap_tokens)
+                {
+                    (snapped, t)
+                } else {
+                    (max_prefix, max_tokens)
+                }
+            };
+            let end = start + slice.len();
+            chunks.push(Chunk {
+                text: slice,
+                start_byte: start,
+                end_byte: end,
+                tokens,
+            });
+            if end == text.len() {
+                break;
+            }
+            if options.overlap_tokens == 0 {
+                start = end;
+            } else {
+                let target_step = tokens.saturating_sub(options.overlap_tokens);
+                let step = if target_step == 0 {
+                    slice.ceil_char_boundary(1)
+                } else {
+                    counter
+                        .fitting_prefix(slice, target_step)?
+                        .len()
+                        .max(slice.ceil_char_boundary(1))
+                };
+                start += step.min(slice.len());
+            }
+        }
+        Ok(chunks)
+    }
+
+    #[test]
+    fn chunk_with_spans_and_seams_match_reference_on_indented_and_unicode_text() {
+        let mut sample = String::new();
+        for i in 0..45 {
+            sample.push_str(&format!(
+                "fn process_item_{i}(val: usize) -> usize {{\n    // /path/to/item_{i}\n    let x = val.wrapping_mul({i} + 3);\n   \n    if x > 10 {{\n        return x + {i};\n    }}\n    x\n}}\n\nThe quick brown fox #{i} jumps over the lazy dog. Café résumé naïve — 東京.\n\n"
+            ));
+        }
+
+        for model in ["gpt-4o", "claude-fable-5-2", "claude-sonnet-4-20250514"] {
+            let counter = Counter::new(model, crate::Options::default()).unwrap();
+            for boundary in [
+                ChunkBoundary::Token,
+                ChunkBoundary::Line,
+                ChunkBoundary::Paragraph,
+                ChunkBoundary::Sentence,
+            ] {
+                for overlap in [0, 16, 64] {
+                    let opts = ChunkOptions {
+                        max_tokens: 256,
+                        overlap_tokens: overlap,
+                        boundary,
+                    };
+                    let got = counter.chunk_with(&sample, opts).unwrap();
+                    assert!(!got.is_empty());
+                    assert_eq!(got.first().unwrap().start_byte, 0);
+                    assert_eq!(got.last().unwrap().end_byte, sample.len());
+                    for (idx, g) in got.iter().enumerate() {
+                        assert_eq!(
+                            g.text,
+                            &sample[g.start_byte..g.end_byte],
+                            "chunk #{idx} slice mismatch for {model} {boundary:?} overlap={overlap}"
+                        );
+                        assert_eq!(
+                            g.tokens,
+                            counter.text_tokens(g.text).unwrap(),
+                            "chunk #{idx} self-count mismatch for {model} {boundary:?} overlap={overlap}"
+                        );
+                        assert!(
+                            g.tokens > 0 && g.tokens <= opts.max_tokens,
+                            "chunk #{idx} budget violated for {model}: {}",
+                            g.tokens
+                        );
+                        if boundary == ChunkBoundary::Token && g.end_byte < sample.len() {
+                            let next_end = sample.ceil_char_boundary(g.end_byte + 1);
+                            assert!(
+                                counter
+                                    .text_tokens(&sample[g.start_byte..next_end])
+                                    .unwrap()
+                                    > opts.max_tokens,
+                                "chunk #{idx} not locally maximal for {model} overlap={overlap}"
+                            );
+                        }
+                        if idx > 0 {
+                            let prev = &got[idx - 1];
+                            if overlap == 0 {
+                                assert_eq!(
+                                    g.start_byte, prev.end_byte,
+                                    "gap/overlap with overlap=0 at #{idx} for {model}"
+                                );
+                            } else {
+                                assert!(
+                                    g.start_byte > prev.start_byte && g.start_byte <= prev.end_byte,
+                                    "bad overlap step at #{idx} for {model}"
+                                );
+                            }
+                        }
+                    }
+                    // On non-overlapping monotonic inputs, reference chunk count must stay within
+                    // 0..=1 chunk even when non-monotonic subword merges differ by 1–2 bytes.
+                    let expected = reference_chunk_with(&counter, &sample, opts).unwrap();
+                    assert!(
+                        got.len().abs_diff(expected.len()) <= 1,
+                        "chunk count diverged for {model} {boundary:?} overlap={overlap}: got {} vs ref {}",
+                        got.len(),
+                        expected.len()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_token_spans_match_serial_and_claude_indented_truncate_exact() {
+        let gpt = Counter::new("gpt-4o", crate::Options::default()).unwrap();
+        let line = "    let value = compute_something(alpha, beta, 12345); // café 東京\n";
+        let big = line.repeat(1_300); // > 80 KiB (triggers parallel token_spans)
+        let parallel_spans = gpt.token_spans(&big).unwrap();
+        let mut serial_spans = Vec::new();
+        gpt.token_spans_into(&big, &mut serial_spans).unwrap();
+        assert_eq!(parallel_spans, serial_spans);
+        assert_eq!(parallel_spans.len() as u64, gpt.text_tokens(&big).unwrap());
+
+        // Indented Claude truncation where cuts land inside leading whitespace runs.
+        for model in ["claude-fable-5-2", "claude-sonnet-4-20250514"] {
+            let claude = Counter::new(model, crate::Options::default()).unwrap();
+            let indented =
+                "fn a() {\n        let x = 1;\n        \n        let y = 2;\n}\n".repeat(40);
+            for budget in [1, 5, 17, 64, 200, 500] {
+                let (prefix, tok) = claude.fitting_prefix_counted(&indented, budget).unwrap();
+                assert_eq!(
+                    tok,
+                    claude.text_tokens(prefix).unwrap(),
+                    "{model} budget={budget} token count mismatch"
+                );
+                assert!(tok <= budget, "{model} budget={budget} exceeded");
+                assert_eq!(claude.truncate(&indented, budget).unwrap(), prefix);
+            }
+        }
+    }
 }

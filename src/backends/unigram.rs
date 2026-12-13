@@ -425,7 +425,8 @@ impl HfUnigram {
                         }
                 }
                 NormStep::ReplaceRegex { regex, to } => {
-                    matches!(regex.as_str(), " {2,}" | r"\s{2,}|[\n\r\t]") && to == " "
+                    (matches!(regex.as_str(), " {2,}" | r"\s{2,}|[\n\r\t]") && to == " ")
+                        || (regex.as_str() == " {2,}" && to == "▁")
                 }
                 NormStep::Precompiled(map) => {
                     map.printable_ascii_space_split_safe(&added_lstrip_ascii, has_non_ascii_lstrip)

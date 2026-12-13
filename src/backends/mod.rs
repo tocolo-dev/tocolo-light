@@ -292,7 +292,7 @@ pub(crate) const SP_BYTES: &[u8; 3] = b"\xe2\x96\x81";
 static SPLIT_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(feature = "parallel")]
-struct SplitPermit;
+pub(crate) struct SplitPermit;
 
 #[cfg(feature = "parallel")]
 impl Drop for SplitPermit {
@@ -309,7 +309,7 @@ pub(crate) const PARALLEL_MIN_CHUNK_BYTES: usize = 8_192;
 
 #[cfg(feature = "parallel")]
 #[inline]
-fn split_permit(len: usize) -> Option<SplitPermit> {
+pub(crate) fn split_permit(len: usize) -> Option<SplitPermit> {
     use std::sync::atomic::Ordering::Relaxed;
     if len < 65_536 {
         return None;

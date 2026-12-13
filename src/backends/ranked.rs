@@ -181,7 +181,8 @@ pub(crate) fn kimi_budget_prefix_hint(bpe: &CoreBPE, text: &str, budget: u64) ->
                 *tokens += ct;
                 None
             }
-            crate::PrefixHint::Exceeded { cut, .. } => Some(crate::PrefixHint::Exceeded {
+            crate::PrefixHint::Exceeded { cut, .. }
+            | crate::PrefixHint::ExceededSeam { cut, .. } => Some(crate::PrefixHint::Exceeded {
                 cut: s + cut,
                 tokens_at_cut: None,
             }),
@@ -308,7 +309,9 @@ pub(crate) fn dashscope_budget_prefix_hint(
         // windows changes a piece. Use the scan only to suggest a cut. The
         // caller independently counts it with the full DashScope rules.
         match bpe.budget_prefix_hint(prefix, budget) {
-            crate::PrefixHint::Exceeded { cut, .. } | crate::PrefixHint::Aborted { cut, .. } => {
+            crate::PrefixHint::Exceeded { cut, .. }
+            | crate::PrefixHint::ExceededSeam { cut, .. }
+            | crate::PrefixHint::Aborted { cut, .. } => {
                 return Some(crate::PrefixHint::Exceeded {
                     cut,
                     tokens_at_cut: None,
@@ -328,7 +331,8 @@ pub(crate) fn dashscope_budget_prefix_hint(
                 *tokens += ct;
                 None
             }
-            crate::PrefixHint::Exceeded { cut, .. } => Some(crate::PrefixHint::Exceeded {
+            crate::PrefixHint::Exceeded { cut, .. }
+            | crate::PrefixHint::ExceededSeam { cut, .. } => Some(crate::PrefixHint::Exceeded {
                 cut: s + cut,
                 tokens_at_cut: None,
             }),

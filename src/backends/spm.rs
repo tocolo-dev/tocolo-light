@@ -2,7 +2,7 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
-use crate::backends::hf_bpe::{PieceSet, PieceSetBuilder};
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder};
 #[cfg(feature = "parallel")]
 use crate::backends::hf_metaspace_bpe::PrecompiledCharsmap;
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
@@ -36,7 +36,7 @@ pub(crate) struct Processor {
     user_pieces: Option<AhoCorasick>,
     user_pieces_known: bool,
     /// Space-free user-defined pieces (matched directly on raw text when `user_pieces_streamable`).
-    user_non_space: Option<AhoCorasick>,
+    user_non_space: Option<AddedMatcher>,
     /// Bitmask of pure `▁`-run lengths `2..=63` present as known `UserDefined` pieces.
     user_sp_runs: u64,
     /// Bitmask of pure `\n`-run lengths `1..=63` present as known `UserDefined` pieces.
@@ -675,12 +675,14 @@ impl Processor {
             }
         }
         let user_non_space = if user_pieces_streamable && !non_space_users.is_empty() {
-            Some(
-                AhoCorasick::builder()
-                    .match_kind(MatchKind::LeftmostLongest)
-                    .build(non_space_users)
-                    .map_err(|e| Error::Artifact(e.to_string()))?,
-            )
+            let no_flags = AddedFlags {
+                single_word: false,
+                lstrip: false,
+                rstrip: false,
+            };
+            let entries: Vec<(&str, AddedFlags)> =
+                non_space_users.into_iter().map(|s| (s, no_flags)).collect();
+            AddedMatcher::build(&entries)?
         } else {
             None
         };
@@ -857,44 +859,34 @@ impl Processor {
             );
             cont
         };
-        let mut cursor = 0usize;
         if let Some(matcher) = &self.user_non_space {
-            for m in matcher.find_iter(text.as_bytes()) {
-                if m.start() > cursor
-                    && !step_raw_span(
-                        cursor,
-                        m.start(),
-                        &mut tokens,
-                        &mut was_unknown,
-                        &mut cut,
-                        &mut outcome,
-                    )
-                {
-                    break;
-                }
-                let piece = &text.as_bytes()[m.start()..m.end()];
-                let unknown = !(self.user_pieces_known || table.contains(piece));
-                let ct = if !unknown {
-                    1
-                } else if self.byte_fallback {
-                    piece.len() as u64
+            matcher.for_each_part(text, |is_added, s, e| {
+                if !is_added {
+                    step_raw_span(s, e, &mut tokens, &mut was_unknown, &mut cut, &mut outcome)
                 } else {
-                    u64::from(!was_unknown)
-                };
-                was_unknown = unknown;
-                if tokens + ct <= budget {
-                    tokens += ct;
-                } else {
-                    outcome = 1;
-                    cut = m.start();
-                    break;
+                    let piece = &text.as_bytes()[s..e];
+                    let unknown = !(self.user_pieces_known || table.contains(piece));
+                    let ct = if !unknown {
+                        1
+                    } else if self.byte_fallback {
+                        piece.len() as u64
+                    } else {
+                        u64::from(!was_unknown)
+                    };
+                    was_unknown = unknown;
+                    if tokens + ct <= budget {
+                        tokens += ct;
+                        true
+                    } else {
+                        outcome = 1;
+                        cut = s;
+                        false
+                    }
                 }
-                cursor = m.end();
-            }
-        }
-        if outcome == 0 && cursor < text.len() {
+            });
+        } else {
             step_raw_span(
-                cursor,
+                0,
                 text.len(),
                 &mut tokens,
                 &mut was_unknown,
@@ -1192,6 +1184,15 @@ impl Processor {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<bool, Error> {
         out.clear();
+        self.append_token_spans_into(text, 0, out)
+    }
+
+    pub(crate) fn append_token_spans_into(
+        &self,
+        text: &str,
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<bool, Error> {
         let Some(table) = &self.bpe_table else {
             return Ok(false);
         };
@@ -1209,34 +1210,40 @@ impl Processor {
         }
         let raw_bytes = text.as_bytes();
         let mut was_unknown = false;
-        let mut cursor = 0usize;
+        let mut err: Option<Error> = None;
         if let Some(matcher) = &self.user_non_space {
-            for m in matcher.find_iter(raw_bytes) {
-                if m.start() > cursor {
-                    self.push_streaming_raw_spans(
+            matcher.for_each_part(text, |is_added, s, e| {
+                if !is_added {
+                    if let Err(er) = self.push_streaming_raw_spans(
                         table,
-                        &text[cursor..m.start()],
-                        cursor,
+                        &text[s..e],
+                        base + s,
                         &mut was_unknown,
                         out,
-                    )?;
+                    ) {
+                        err = Some(er);
+                        return false;
+                    }
+                } else {
+                    let piece = &raw_bytes[s..e];
+                    let unknown = !(self.user_pieces_known || table.contains(piece));
+                    push_spm_piece_spans(
+                        unknown,
+                        self.byte_fallback,
+                        piece.len(),
+                        base + s,
+                        base + e,
+                        &mut was_unknown,
+                        out,
+                    );
                 }
-                let piece = &raw_bytes[m.start()..m.end()];
-                let unknown = !(self.user_pieces_known || table.contains(piece));
-                push_spm_piece_spans(
-                    unknown,
-                    self.byte_fallback,
-                    piece.len(),
-                    m.start(),
-                    m.end(),
-                    &mut was_unknown,
-                    out,
-                );
-                cursor = m.end();
-            }
+                true
+            });
+        } else {
+            self.push_streaming_raw_spans(table, text, base, &mut was_unknown, out)?;
         }
-        if cursor < text.len() {
-            self.push_streaming_raw_spans(table, &text[cursor..], cursor, &mut was_unknown, out)?;
+        if let Some(er) = err {
+            return Err(er);
         }
         Ok(true)
     }
@@ -1293,23 +1300,42 @@ impl Processor {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<(), Error> {
         let bytes = raw.as_bytes();
-        if bytes.is_empty() {
+        let n = bytes.len();
+        if n == 0 {
             return Ok(());
         }
-        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
-            if table.ascii_known[bytes[0] as usize] {
+        if n == 1 {
+            let b0 = bytes[0];
+            if b0 < 128 && table.ascii_sp_known[b0 as usize] {
                 *was_unknown = false;
                 out.push(base..base + 1);
                 return Ok(());
             }
-        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+        } else if n == 2 {
+            let b0 = bytes[0];
+            let b1 = bytes[1];
+            if (b0 | b1) < 128
+                && table.ascii_sp_known[b0 as usize]
+                && table.ascii_sp_known[b1 as usize]
+            {
+                *was_unknown = false;
+                if table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)] != NO_MERGE_KEY
+                {
+                    out.push(base..base + 2);
+                } else {
+                    out.push(base..base + 1);
+                    out.push(base + 1..base + 2);
+                }
+                return Ok(());
+            }
+        } else if n <= VERIFIED_SINGLE_MAX_BYTES
             && table
                 .verified_raw_single
                 .as_ref()
                 .is_some_and(|vs| vs.contains(bytes))
         {
             *was_unknown = false;
-            out.push(base..base + bytes.len());
+            out.push(base..base + n);
             return Ok(());
         }
 
@@ -1338,14 +1364,43 @@ impl Processor {
         let mut raw_starts = [0usize; SMALL_CHUNK_MAX_CHARS + 1];
         let mut len = 0usize;
         let mut norm_pos = 0usize;
-        for (raw_off, ch) in raw.char_indices() {
-            if len == SMALL_CHUNK_MAX_CHARS {
-                return self.push_large_chunk_spans(table, raw, norm_bytes, base, was_unknown, out);
+        let mut all_ascii_known = n <= SMALL_CHUNK_MAX_CHARS;
+        if all_ascii_known {
+            for (i, &b) in bytes.iter().enumerate() {
+                if b >= 128 {
+                    all_ascii_known = false;
+                    break;
+                }
+                norm_starts[i] = norm_pos as u32;
+                raw_starts[i] = base + i;
+                norm_pos += if b == b' ' { 3 } else { 1 };
+                if !table.ascii_sp_known[b as usize] {
+                    all_ascii_known = false;
+                }
             }
-            norm_starts[len] = norm_pos as u32;
-            raw_starts[len] = base + raw_off;
-            norm_pos += if ch == ' ' { 3 } else { ch.len_utf8() };
-            len += 1;
+            if all_ascii_known {
+                len = n;
+            } else {
+                norm_pos = 0;
+            }
+        }
+        if !all_ascii_known {
+            for (raw_off, ch) in raw.char_indices() {
+                if len == SMALL_CHUNK_MAX_CHARS {
+                    return self.push_large_chunk_spans(
+                        table,
+                        raw,
+                        norm_bytes,
+                        base,
+                        was_unknown,
+                        out,
+                    );
+                }
+                norm_starts[len] = norm_pos as u32;
+                raw_starts[len] = base + raw_off;
+                norm_pos += if ch == ' ' { 3 } else { ch.len_utf8() };
+                len += 1;
+            }
         }
         if len == 0 {
             return Ok(());
@@ -1369,12 +1424,19 @@ impl Processor {
 
         let mut merged = [false; SMALL_CHUNK_MAX_CHARS];
         let mut scores = [NO_MERGE_KEY; SMALL_CHUNK_MAX_CHARS];
-        for i in 0..len - 1 {
-            let s = norm_starts[i] as usize;
-            let e = norm_starts[i + 2] as usize;
-            scores[i] = table
-                .normal_score_key(&norm_bytes[s..e])
-                .unwrap_or(NO_MERGE_KEY);
+        if all_ascii_known {
+            for i in 0..len - 1 {
+                scores[i] = table.ascii_sp_pair_scores
+                    [((bytes[i] as usize) << 7) | (bytes[i + 1] as usize)];
+            }
+        } else {
+            for i in 0..len - 1 {
+                let s = norm_starts[i] as usize;
+                let e = norm_starts[i + 2] as usize;
+                scores[i] = table
+                    .normal_score_key(&norm_bytes[s..e])
+                    .unwrap_or(NO_MERGE_KEY);
+            }
         }
         while len > 1 {
             let mut best_score = NO_MERGE_KEY;
@@ -1545,43 +1607,135 @@ impl Processor {
         Ok(())
     }
 
-    fn count_streaming_top_serial(&self, table: &PieceTable, text: &str) -> Result<u64, Error> {
-        let raw_bytes = text.as_bytes();
-        let mut total = 0u64;
+    #[inline]
+    pub(crate) fn can_stream_fast(&self) -> bool {
+        self.bpe_table.is_some() && self.identity_spaces && self.user_pieces_streamable
+    }
+
+    /// Count a raw streaming segment reusing a caller-owned `MergeCache` across pre-splits
+    /// (used by Gemini 4 so camelCase splits within a chunk share one cache).
+    pub(super) fn count_streaming_segment_cached<'a>(
+        &self,
+        text: &'a str,
+        ordinary_only: bool,
+        mut cache: Option<&mut MergeCache<'a, (u64, bool)>>,
+    ) -> Result<u64, Error> {
+        let Some(table) = &self.bpe_table else {
+            return if ordinary_only {
+                self.count_ordinary(text)
+            } else {
+                self.count_serial(text)
+            };
+        };
+        if !self.identity_spaces || !self.user_pieces_streamable {
+            return if ordinary_only {
+                self.count_ordinary(text)
+            } else {
+                self.count_serial(text)
+            };
+        }
+        if text.is_empty() {
+            return Ok(0);
+        }
+        if text.len() >= NONE as usize {
+            return Err(Error::Invalid(
+                "input exceeds SentencePiece 4 GiB limit".into(),
+            ));
+        }
         let mut was_unknown = false;
-        let mut cursor = 0usize;
+        if ordinary_only {
+            return self.count_streaming_raw_span_with_cache(
+                table,
+                text,
+                &mut was_unknown,
+                false,
+                cache,
+            );
+        }
         if let Some(matcher) = &self.user_non_space {
-            for m in matcher.find_iter(raw_bytes) {
-                if m.start() > cursor {
-                    total += self.count_streaming_raw_span_serial(
+            let raw_bytes = text.as_bytes();
+            let mut total = 0u64;
+            let mut err: Option<Error> = None;
+            matcher.for_each_part(text, |is_added, s, e| {
+                if !is_added {
+                    match self.count_streaming_raw_span_with_cache(
                         table,
-                        &text[cursor..m.start()],
+                        &text[s..e],
                         &mut was_unknown,
                         true,
-                    )?;
-                }
-                let piece = &raw_bytes[m.start()..m.end()];
-                let unknown = !(self.user_pieces_known || table.contains(piece));
-                total += if !unknown {
-                    1
-                } else if self.byte_fallback {
-                    piece.len() as u64
+                        cache.as_deref_mut(),
+                    ) {
+                        Ok(c) => total += c,
+                        Err(er) => {
+                            err = Some(er);
+                            return false;
+                        }
+                    }
                 } else {
-                    u64::from(!was_unknown)
-                };
-                was_unknown = unknown;
-                cursor = m.end();
+                    let piece = &raw_bytes[s..e];
+                    let unknown = !(self.user_pieces_known || table.contains(piece));
+                    total += if !unknown {
+                        1
+                    } else if self.byte_fallback {
+                        piece.len() as u64
+                    } else {
+                        u64::from(!was_unknown)
+                    };
+                    was_unknown = unknown;
+                }
+                true
+            });
+            if let Some(er) = err {
+                return Err(er);
             }
+            return Ok(total);
         }
-        if cursor < text.len() {
-            total += self.count_streaming_raw_span_serial(
-                table,
-                &text[cursor..],
-                &mut was_unknown,
-                true,
-            )?;
+        self.count_streaming_raw_span_with_cache(table, text, &mut was_unknown, true, cache)
+    }
+
+    fn count_streaming_top_serial(&self, table: &PieceTable, text: &str) -> Result<u64, Error> {
+        let mut was_unknown = false;
+        if let Some(matcher) = &self.user_non_space {
+            let raw_bytes = text.as_bytes();
+            let mut total = 0u64;
+            let mut err: Option<Error> = None;
+            MergeCache::with_for_len(text.len(), |mut cache| {
+                matcher.for_each_part(text, |is_added, s, e| {
+                    if !is_added {
+                        match self.count_streaming_raw_span_with_cache(
+                            table,
+                            &text[s..e],
+                            &mut was_unknown,
+                            true,
+                            cache.as_deref_mut(),
+                        ) {
+                            Ok(c) => total += c,
+                            Err(er) => {
+                                err = Some(er);
+                                return false;
+                            }
+                        }
+                    } else {
+                        let piece = &raw_bytes[s..e];
+                        let unknown = !(self.user_pieces_known || table.contains(piece));
+                        total += if !unknown {
+                            1
+                        } else if self.byte_fallback {
+                            piece.len() as u64
+                        } else {
+                            u64::from(!was_unknown)
+                        };
+                        was_unknown = unknown;
+                    }
+                    true
+                });
+            });
+            if let Some(er) = err {
+                return Err(er);
+            }
+            return Ok(total);
         }
-        Ok(total)
+        self.count_streaming_raw_span_serial(table, text, &mut was_unknown, true)
     }
 
     fn count_streaming_raw_span_serial(
@@ -1591,7 +1745,20 @@ impl Processor {
         was_unknown: &mut bool,
         user_runs: bool,
     ) -> Result<u64, Error> {
-        MergeCache::with_for_len(span.len(), |mut cache| {
+        MergeCache::with_for_len(span.len(), |cache| {
+            self.count_streaming_raw_span_with_cache(table, span, was_unknown, user_runs, cache)
+        })
+    }
+
+    fn count_streaming_raw_span_with_cache<'a>(
+        &self,
+        table: &PieceTable,
+        span: &'a str,
+        was_unknown: &mut bool,
+        user_runs: bool,
+        mut cache: Option<&mut MergeCache<'a, (u64, bool)>>,
+    ) -> Result<u64, Error> {
+        {
             let mut total = 0u64;
             let mut err: Option<Error> = None;
             visit_special_runs(
@@ -1682,7 +1849,7 @@ impl Processor {
                 return Err(e);
             }
             Ok(total)
-        })
+        }
     }
 
     #[inline(always)]

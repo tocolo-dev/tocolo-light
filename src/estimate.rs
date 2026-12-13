@@ -987,7 +987,9 @@ impl Counter {
                     Some(crate::PrefixHint::Fits(exact)) => {
                         return finish(exact_sampled_count(self, exact, byte_bound));
                     }
-                    Some(crate::PrefixHint::Exceeded { .. }) => return finish(est),
+                    Some(
+                        crate::PrefixHint::Exceeded { .. } | crate::PrefixHint::ExceededSeam { .. },
+                    ) => return finish(est),
                     Some(crate::PrefixHint::Aborted { .. }) | None => {}
                 }
             }

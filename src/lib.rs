@@ -1056,7 +1056,7 @@ fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engi
     }
 }
 
-/// Three-way single-pass prefix hint returned by `Counter::budget_prefix_hint`.
+/// Single-pass prefix hint returned by `Counter::budget_prefix_hint`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PrefixHint {
     /// Entire input fits within `budget` with this exact token count.
@@ -1066,6 +1066,14 @@ pub(crate) enum PrefixHint {
     Exceeded {
         cut: usize,
         tokens_at_cut: Option<u64>,
+    },
+    /// Like `Exceeded`, where `cut > 0` is a proven `find_stream_flush_cut` seam with
+    /// `count_stream_segment(&text[..cut], true, false) == seam_tokens` and optional next-seam
+    /// candidate `over_cut` (`cut < over_cut <= text.len()`).
+    ExceededSeam {
+        cut: usize,
+        seam_tokens: u64,
+        over_cut: Option<usize>,
     },
     /// Encountered a single piece/seam-free run larger than `max_eager` at `cut` before proving
     /// `> budget`; caller must probe beyond `cut`.
@@ -1589,6 +1597,81 @@ impl Counter {
     /// Returns [`Error::Unsupported`] for backends that do not expose exact source byte spans
     /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).
     pub fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, Error> {
+        #[cfg(feature = "parallel")]
+        if self.is_span_newline_isolated()
+            && let Some(_permit) = backends::split_permit(text.len())
+        {
+            let splits = match self.engine.as_ref() {
+                Engine::Bpe(_) => backends::bpe::find_safe_bpe_splits(
+                    text,
+                    backends::PARALLEL_MIN_CHUNK_BYTES,
+                    true,
+                ),
+                Engine::Ranked(bpe) => backends::bpe::find_safe_bpe_splits(
+                    text,
+                    backends::PARALLEL_MIN_CHUNK_BYTES,
+                    bpe.is_inline_safe(),
+                ),
+                Engine::HfBpe(bpe) => backends::bpe::find_safe_bpe_splits(
+                    text,
+                    backends::PARALLEL_MIN_CHUNK_BYTES,
+                    bpe.can_inline_split(),
+                ),
+                Engine::HfMetaspaceBpe(bpe) => match bpe.stream_space_cross_prev() {
+                    Some(crosses) => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
+                        text,
+                        crosses,
+                        backends::PARALLEL_MIN_CHUNK_BYTES,
+                        true,
+                    ),
+                    None => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
+                        text,
+                        &[true; 256],
+                        backends::PARALLEL_MIN_CHUNK_BYTES,
+                        false,
+                    ),
+                },
+                #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+                Engine::SentencePiece(sp) | Engine::Gemini4(sp) => {
+                    match sp.stream_space_cross_prev() {
+                        Some(crosses) => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
+                            text,
+                            crosses,
+                            backends::PARALLEL_MIN_CHUNK_BYTES,
+                            true,
+                        ),
+                        None => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            };
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                let parts: Result<Vec<Vec<std::ops::Range<usize>>>, Error> = (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| {
+                        let base = splits[i];
+                        let chunk = &text[base..splits[i + 1]];
+                        let mut v = Vec::with_capacity(chunk.len() / 3 + 4);
+                        self.token_spans_into(chunk, &mut v)?;
+                        if base > 0 {
+                            for r in &mut v {
+                                r.start += base;
+                                r.end += base;
+                            }
+                        }
+                        Ok(v)
+                    })
+                    .collect();
+                let parts = parts?;
+                let total_len: usize = parts.iter().map(Vec::len).sum();
+                let mut out = Vec::with_capacity(total_len);
+                for part in parts {
+                    out.extend(part);
+                }
+                return Ok(out);
+            }
+        }
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => Ok(bpe.token_spans(text)),
             Engine::Ranked(bpe) => Ok(bpe.token_spans(text)),
@@ -1913,9 +1996,16 @@ impl Counter {
                 if tokens.saturating_add(ct) <= budget {
                     return Some(PrefixHint::Fits(tokens + ct));
                 }
+                if prev > 0 {
+                    return Some(PrefixHint::ExceededSeam {
+                        cut: prev,
+                        seam_tokens: tokens,
+                        over_cut: Some(len),
+                    });
+                }
                 return Some(PrefixHint::Exceeded {
-                    cut: prev,
-                    tokens_at_cut: None,
+                    cut: 0,
+                    tokens_at_cut: Some(0),
                 });
             }
             let lo = prev + 1;
@@ -1936,9 +2026,16 @@ impl Counter {
                     if tokens.saturating_add(ct) <= budget {
                         return Some(PrefixHint::Fits(tokens + ct));
                     }
+                    if prev > 0 {
+                        return Some(PrefixHint::ExceededSeam {
+                            cut: prev,
+                            seam_tokens: tokens,
+                            over_cut: Some(len),
+                        });
+                    }
                     return Some(PrefixHint::Exceeded {
-                        cut: prev,
-                        tokens_at_cut: None,
+                        cut: 0,
+                        tokens_at_cut: Some(0),
                     });
                 }
                 return Some(PrefixHint::Aborted {
@@ -1953,9 +2050,16 @@ impl Counter {
                 tokens += ct;
                 prev = cut;
             } else {
+                if prev > 0 {
+                    return Some(PrefixHint::ExceededSeam {
+                        cut: prev,
+                        seam_tokens: tokens,
+                        over_cut: Some(cut),
+                    });
+                }
                 return Some(PrefixHint::Exceeded {
-                    cut: prev,
-                    tokens_at_cut: None,
+                    cut: 0,
+                    tokens_at_cut: Some(0),
                 });
             }
         }

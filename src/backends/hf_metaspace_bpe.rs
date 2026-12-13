@@ -696,12 +696,21 @@ impl MetaspaceBpe {
             norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-        let raw_has_nl = raw_entries
-            .iter()
-            .any(|(lit, fl)| lit.contains('\n') || fl.lstrip || fl.rstrip);
-        let raw_has_sp = raw_entries
-            .iter()
-            .any(|(lit, fl)| lit.contains(' ') || lit.contains('▁') || fl.lstrip || fl.rstrip);
+        // Pure flag-free `\n`-runs and pure `▁`-runs cannot cross `\n | non-\n` or
+        // `non-space/non-▁ | ' '` parallel cuts (verified in `find_safe_metaspace_splits` and
+        // `find_stream_flush_cut`). This unlocks intra-document parallelism on Gemma-3/Sarvam/
+        // Harrier/Breeze-TTS models whose `\n` and `▁` runs are registered with `normalized=false`.
+        let raw_has_nl = raw_entries.iter().any(|(lit, fl)| {
+            fl.lstrip
+                || fl.rstrip
+                || (lit.contains('\n') && (fl.single_word || !lit.bytes().all(|b| b == b'\n')))
+        });
+        let raw_has_sp = raw_entries.iter().any(|(lit, fl)| {
+            fl.lstrip
+                || fl.rstrip
+                || lit.contains(' ')
+                || (lit.contains('▁') && (fl.single_word || !lit.chars().all(|c| c == '▁')))
+        });
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
         let mut added_norm_sp_runs = 0u64;
@@ -1202,12 +1211,27 @@ impl MetaspaceBpe {
         let mut tokens = 0u64;
         let mut cut = text.len();
         let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted
-        let fuse_unk = self.fuse_unk;
+        // Complete UTF-8 byte fallback (e.g. Gemma 4, Ergo, Nemotron 3.5) never emits `<unk>`,
+        // so `fuse_unk` can never reduce a boundary count by 1. Even when `<unk>` is reachable,
+        // advance past `budget + 1` instead of aborting immediately at `budget + 1`.
+        let all_utf8_byte_fallback = self.byte_fallback_ids.as_ref().is_some_and(|bf| {
+            bf.iter()
+                .enumerate()
+                .all(|(b, &id)| id != NONE || b == 0xC0 || b == 0xC1 || b >= 0xF5)
+        });
+        let effective_fuse_unk = self.fuse_unk && self.unk_id.is_some() && !all_utf8_byte_fallback;
+        let stop_budget = if effective_fuse_unk {
+            budget.saturating_add(1)
+        } else {
+            budget
+        };
+        let mut first_over_cut: Option<usize> = None;
         let step_plain = |seg_start: usize,
                           seg_end: usize,
                           tokens: &mut u64,
                           cut: &mut usize,
-                          outcome: &mut u8|
+                          outcome: &mut u8,
+                          first_over_cut: &mut Option<usize>|
          -> bool {
             let mut cont = true;
             visit_special_runs(
@@ -1220,24 +1244,30 @@ impl MetaspaceBpe {
                             *tokens += 1;
                             true
                         } else {
-                            *outcome = 1;
-                            cont = false;
-                            *cut = seg_start + rs;
-                            false
+                            let c = *first_over_cut.get_or_insert(seg_start + rs);
+                            if *tokens < stop_budget {
+                                *tokens += 1;
+                                true
+                            } else {
+                                *outcome = 1;
+                                cont = false;
+                                *cut = c;
+                                false
+                            }
                         }
                     } else {
                         let base = seg_start + rs;
                         let prepend_seg =
                             self.should_prepend(&text[seg_start..seg_end], seg_start, true);
                         self.for_each_streaming_chunk(&text[base..seg_start + re], |s, e| {
-                            let rem = budget - *tokens;
+                            let rem = stop_budget.saturating_sub(*tokens);
                             let max_eager = usize::try_from(rem.saturating_mul(16))
                                 .unwrap_or(usize::MAX)
                                 .max(4096);
                             if e - s > max_eager {
                                 *outcome = 2;
                                 cont = false;
-                                *cut = base + s;
+                                *cut = first_over_cut.unwrap_or(base + s);
                                 return false;
                             }
                             let ct = self.count_raw_chunk_ex(
@@ -1248,15 +1278,16 @@ impl MetaspaceBpe {
                                 *tokens += ct;
                                 true
                             } else {
-                                // Guard against rare `fuse_unk` merging by 1 token at boundary.
-                                *outcome = if !fuse_unk || *tokens + ct > budget + 1 {
-                                    1
+                                let c = *first_over_cut.get_or_insert(base + s);
+                                if *tokens + ct <= stop_budget {
+                                    *tokens += ct;
+                                    true
                                 } else {
-                                    2
-                                };
-                                cont = false;
-                                *cut = base + s;
-                                false
+                                    *outcome = 1;
+                                    cont = false;
+                                    *cut = c;
+                                    false
+                                }
                             }
                         });
                         cont
@@ -1269,7 +1300,8 @@ impl MetaspaceBpe {
                             seg_end: usize,
                             tokens: &mut u64,
                             cut: &mut usize,
-                            outcome: &mut u8|
+                            outcome: &mut u8,
+                            first_over_cut: &mut Option<usize>|
          -> bool {
             if let Some(norm_non_sp) = &self.added_norm_non_space {
                 let mut cont = true;
@@ -1279,19 +1311,32 @@ impl MetaspaceBpe {
                             *tokens += 1;
                             true
                         } else {
-                            *outcome = 1;
-                            cont = false;
-                            *cut = seg_start + s;
-                            false
+                            let c = *first_over_cut.get_or_insert(seg_start + s);
+                            if *tokens < stop_budget {
+                                *tokens += 1;
+                                true
+                            } else {
+                                *outcome = 1;
+                                cont = false;
+                                *cut = c;
+                                false
+                            }
                         }
                     } else {
-                        cont = step_plain(seg_start + s, seg_start + e, tokens, cut, outcome);
+                        cont = step_plain(
+                            seg_start + s,
+                            seg_start + e,
+                            tokens,
+                            cut,
+                            outcome,
+                            first_over_cut,
+                        );
                         cont
                     }
                 });
                 cont
             } else {
-                step_plain(seg_start, seg_end, tokens, cut, outcome)
+                step_plain(seg_start, seg_end, tokens, cut, outcome, first_over_cut)
             }
         };
         if let Some(raw) = &self.added_raw {
@@ -1301,16 +1346,43 @@ impl MetaspaceBpe {
                         tokens += 1;
                         true
                     } else {
-                        outcome = 1;
-                        cut = start;
-                        false
+                        let c = *first_over_cut.get_or_insert(start);
+                        if tokens < stop_budget {
+                            tokens += 1;
+                            true
+                        } else {
+                            outcome = 1;
+                            cut = c;
+                            false
+                        }
                     }
                 } else {
-                    step_segment(start, end, &mut tokens, &mut cut, &mut outcome)
+                    step_segment(
+                        start,
+                        end,
+                        &mut tokens,
+                        &mut cut,
+                        &mut outcome,
+                        &mut first_over_cut,
+                    )
                 }
             });
         } else {
-            step_segment(0, text.len(), &mut tokens, &mut cut, &mut outcome);
+            step_segment(
+                0,
+                text.len(),
+                &mut tokens,
+                &mut cut,
+                &mut outcome,
+                &mut first_over_cut,
+            );
+        }
+        if outcome == 0
+            && let Some(c) = first_over_cut
+        {
+            // Reached EOF with `budget < tokens <= stop_budget` under active `fuse_unk`.
+            outcome = 2;
+            cut = c;
         }
         Some(match outcome {
             0 => crate::PrefixHint::Fits(tokens),
@@ -1443,25 +1515,65 @@ impl MetaspaceBpe {
 
     fn push_raw_chunk_spans(&self, raw: &str, base: usize, out: &mut Vec<std::ops::Range<usize>>) {
         let bytes = raw.as_bytes();
-        if bytes.is_empty() {
+        let n = bytes.len();
+        if n == 0 {
             return;
         }
-        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
-            if self.ascii_ids[bytes[0] as usize] != NONE {
+        if n == 1 {
+            let b0 = bytes[0];
+            if b0 < 128 && self.ascii_sp_ids[b0 as usize] != NONE {
                 out.push(base..base + 1);
                 return;
             }
-        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
+        } else if n == 2 {
+            let b0 = bytes[0];
+            let b1 = bytes[1];
+            if (b0 | b1) < 128
+                && self.ascii_sp_ids[b0 as usize] != NONE
+                && self.ascii_sp_ids[b1 as usize] != NONE
+            {
+                if self.ascii_sp_pairs[((b0 as usize) << 7) | (b1 as usize)].0 != NONE {
+                    out.push(base..base + 2);
+                } else {
+                    out.push(base..base + 1);
+                    out.push(base + 1..base + 2);
+                }
+                return;
+            }
+        } else if n <= VERIFIED_SINGLE_MAX_BYTES
             && self
                 .verified_single
                 .as_ref()
                 .is_some_and(|vs| vs.contains(bytes))
         {
-            out.push(base..base + bytes.len());
+            out.push(base..base + n);
             return;
         }
 
-        // Uncached chunk: build initial symbols with exact raw source byte spans.
+        // Fast ASCII direct-mapped path using `ascii_sp_ids` + L2 `ascii_sp_pairs` and compact
+        // `u8` relative spans (covers ~95% of code/English/JSON chunks with zero char decoding).
+        if n <= SMALL_CHUNK_MAX_SYMS && n <= u8::MAX as usize {
+            let mut small_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+            let mut all_ascii_direct = true;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b >= 128 {
+                    all_ascii_direct = false;
+                    break;
+                }
+                let id = self.ascii_sp_ids[b as usize];
+                if id == NONE {
+                    all_ascii_direct = false;
+                    break;
+                }
+                small_ids[i] = id;
+            }
+            if all_ascii_direct {
+                self.merge_small_ascii_spans(bytes, &mut small_ids, base, out);
+                return;
+            }
+        }
+
+        // General path: build initial symbols with exact raw source byte spans.
         type SpanOverflow = (Vec<u32>, Vec<(usize, usize)>);
         let mut small_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
         let mut small_starts = [0usize; SMALL_CHUNK_MAX_SYMS];
@@ -1591,6 +1703,81 @@ impl MetaspaceBpe {
                 len,
                 out,
             );
+        }
+    }
+
+    fn merge_small_ascii_spans(
+        &self,
+        bytes: &[u8],
+        ids: &mut [u32; SMALL_CHUNK_MAX_SYMS],
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let mut len = bytes.len();
+        if len == 0 {
+            return;
+        }
+        if len == 1 {
+            out.push(base..base + 1);
+            return;
+        }
+        let mut starts = [0u8; SMALL_CHUNK_MAX_SYMS];
+        let mut ends = [0u8; SMALL_CHUNK_MAX_SYMS];
+        let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
+        let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+        for i in 0..len {
+            starts[i] = i as u8;
+            ends[i] = (i + 1) as u8;
+        }
+        for i in 0..len - 1 {
+            let (rank, mid) =
+                self.ascii_sp_pairs[((bytes[i] as usize) << 7) | (bytes[i + 1] as usize)];
+            ranks[i] = rank;
+            merged_ids[i] = mid;
+        }
+        while len > 1 {
+            let mut best_rank = NONE;
+            let mut best_idx = 0usize;
+            for (i, &r) in ranks[..len - 1].iter().enumerate() {
+                if r < best_rank {
+                    best_rank = r;
+                    best_idx = i;
+                }
+            }
+            if best_rank == NONE {
+                break;
+            }
+            ids[best_idx] = merged_ids[best_idx];
+            ends[best_idx] = ends[best_idx + 1];
+            if best_idx + 2 < len {
+                ids.copy_within(best_idx + 2..len, best_idx + 1);
+                starts.copy_within(best_idx + 2..len, best_idx + 1);
+                ends.copy_within(best_idx + 2..len, best_idx + 1);
+            }
+            if best_idx + 2 < len - 1 {
+                ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
+                merged_ids.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            }
+            len -= 1;
+            if best_idx > 0 {
+                if let Some((rank, mid)) = self.merges.get(ids[best_idx - 1], ids[best_idx]) {
+                    ranks[best_idx - 1] = rank;
+                    merged_ids[best_idx - 1] = mid;
+                } else {
+                    ranks[best_idx - 1] = NONE;
+                }
+            }
+            if best_idx + 1 < len {
+                if let Some((rank, mid)) = self.merges.get(ids[best_idx], ids[best_idx + 1]) {
+                    ranks[best_idx] = rank;
+                    merged_ids[best_idx] = mid;
+                } else {
+                    ranks[best_idx] = NONE;
+                }
+            }
+        }
+        for i in 0..len {
+            out.push(base + starts[i] as usize..base + ends[i] as usize);
         }
     }
 
