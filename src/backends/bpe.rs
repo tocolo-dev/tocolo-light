@@ -185,6 +185,10 @@ pub(crate) fn hot_short_index(packed: u64) -> usize {
 }
 
 const MERGE_CACHE_LEN: usize = 512;
+/// Skip allocating/zeroing the 12-16 KiB `MergeCache` below 4 KiB so short prompts
+/// (<= 4 KiB) keep tiny probe-free stack frames, while 4 KiB+ prompts and 8 KiB parallel
+/// chunks retain full multi-token merge caching.
+const MERGE_CACHE_THRESHOLD: usize = 4_096;
 const PAIR_KEYS: usize = 1 << 16;
 
 /// Reuse expensive piece counts only within the current scan. Each entry
@@ -195,14 +199,32 @@ pub(super) struct MergeCache<'a, T = usize> {
 
 impl<'a, T: Copy> MergeCache<'a, T> {
     #[inline]
-    pub(super) fn for_len(input_len: usize) -> Option<Self> {
-        // Avoid initializing the table on short messages.
-        if input_len < 1024 {
-            return None;
-        }
-        Some(Self {
+    pub(super) fn new() -> Self {
+        Self {
             entries: [None; MERGE_CACHE_LEN],
-        })
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_len(input_len: usize) -> Option<Self> {
+        (input_len >= MERGE_CACHE_THRESHOLD).then(Self::new)
+    }
+
+    /// Invoke `f` with `None` below `MERGE_CACHE_THRESHOLD` (keeping the caller's stack frame
+    /// tiny and probe-free) and with a stack-allocated cache inside an out-of-line trampoline
+    /// on larger inputs.
+    #[inline(always)]
+    pub(super) fn with_for_len<R>(input_len: usize, f: impl FnOnce(Option<&mut Self>) -> R) -> R {
+        #[inline(never)]
+        fn run_cached<'a, T: Copy, R>(f: impl FnOnce(Option<&mut MergeCache<'a, T>>) -> R) -> R {
+            let mut cache = MergeCache::new();
+            f(Some(&mut cache))
+        }
+        if input_len < MERGE_CACHE_THRESHOLD {
+            f(None)
+        } else {
+            run_cached(f)
+        }
     }
 
     #[inline]
@@ -778,13 +800,15 @@ impl CoreBPE {
                 });
             }
             AsciiFastPath::Gapped(pattern) => {
-                let mut total = 0;
-                let mut cache = MergeCache::for_len(text.len());
-                pattern.visit(text, false, |start, end| {
-                    total += self.count_piece_cached(&text.as_bytes()[start..end], cache.as_mut());
-                    true
+                return MergeCache::with_for_len(text.len(), |mut cache| {
+                    let mut total = 0;
+                    pattern.visit(text, false, |start, end| {
+                        total += self
+                            .count_piece_cached(&text.as_bytes()[start..end], cache.as_deref_mut());
+                        true
+                    });
+                    total
                 });
-                return total;
             }
             AsciiFastPath::Gpt2ByteLevel => {
                 return self.count_scanned(text, gpt2_bytelevel_ascii_next_safe);
@@ -865,46 +889,49 @@ impl CoreBPE {
                 ..
             }
         );
-        let mut digit_run_end = 0usize;
-        let mut pos = 0usize;
-        let mut total = 0usize;
-        let mut cache = MergeCache::for_len(text.len());
-        let mut backtrack_errors = 0usize;
-        while pos < bytes.len() {
-            let end = if right_group3
-                && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
-            {
-                e
-            } else {
-                match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
-                    Some(end) => end,
-                    None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
-                        text.ceil_char_boundary(pos + 1)
-                    }
-                    None => match self.regex().find_from_pos(text, pos) {
-                        Ok(Some(m)) => {
-                            if m.start() > pos {
-                                pos = m.start();
-                            }
-                            m.end()
-                        }
-                        Ok(None) => break,
-                        Err(_) => {
-                            backtrack_errors += 1;
+        MergeCache::with_for_len(text.len(), |mut cache| {
+            let mut digit_run_end = 0usize;
+            let mut pos = 0usize;
+            let mut total = 0usize;
+            let mut backtrack_errors = 0usize;
+            while pos < bytes.len() {
+                let end = if right_group3
+                    && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
+                {
+                    e
+                } else {
+                    match scan(bytes, pos)
+                        .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
+                    {
+                        Some(end) => end,
+                        None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
                             text.ceil_char_boundary(pos + 1)
                         }
-                    },
+                        None => match self.regex().find_from_pos(text, pos) {
+                            Ok(Some(m)) => {
+                                if m.start() > pos {
+                                    pos = m.start();
+                                }
+                                m.end()
+                            }
+                            Ok(None) => break,
+                            Err(_) => {
+                                backtrack_errors += 1;
+                                text.ceil_char_boundary(pos + 1)
+                            }
+                        },
+                    }
+                };
+                if end > pos {
+                    total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut());
+                    pos = end;
+                } else {
+                    // Empty regex matches must still advance by one scalar.
+                    pos = text.ceil_char_boundary(pos + 1);
                 }
-            };
-            if end > pos {
-                total += self.count_piece_cached(&bytes[pos..end], cache.as_mut());
-                pos = end;
-            } else {
-                // Empty regex matches must still advance by one scalar.
-                pos = text.ceil_char_boundary(pos + 1);
             }
-        }
-        total
+            total
+        })
     }
 
     /// Only these pretokenizers partition the entire string into nonempty
@@ -2755,8 +2782,8 @@ mod tests {
 
     #[test]
     fn merge_cache_compares_complete_pieces_on_collision() {
-        assert!(MergeCache::<usize>::for_len(1023).is_none());
-        let mut cache = MergeCache::for_len(1024).unwrap();
+        assert!(MergeCache::<usize>::for_len(MERGE_CACHE_THRESHOLD - 1).is_none());
+        let mut cache = MergeCache::for_len(MERGE_CACHE_THRESHOLD).unwrap();
         // Same length and two bytes on each end. A partial match is not enough.
         assert_eq!(cache.count(b"abcde", || 2), 2);
         assert_eq!(cache.count(b"abcde", || unreachable!()), 2);
@@ -2766,7 +2793,7 @@ mod tests {
 
     #[test]
     fn cache_preserves_state_and_does_not_store_failed_counts() {
-        let mut cache = MergeCache::for_len(2048).unwrap();
+        let mut cache = MergeCache::new();
         assert_eq!(cache.try_count(b"piece", || Err("invalid")), Err("invalid"));
         assert_eq!(cache.count(b"piece", || (2_u64, true)), (2, true));
         // A failed collision must not overwrite a previous success.

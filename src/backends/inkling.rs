@@ -316,52 +316,53 @@ impl Encoder {
     }
 
     fn count_serial(&self, text: &str) -> Result<u64, Error> {
-        let mut total = 0u64;
-        let mut cache = MergeCache::for_len(text.len());
-        if self.o200k_fast {
-            let bytes = text.as_bytes();
-            let o200k_mode = bpe::AsciiFastPath::SplitCase {
-                contractions: true,
-                digits: bpe::DigitMode::UpTo3,
-                slash_after_punct: true,
-                split_han: false,
-            };
-            let mut pos = 0;
-            while pos < bytes.len() {
-                let end = match bpe::o200k_ascii_next_safe(bytes, pos)
-                    .or_else(|| bpe::scan_utf8_fast_path(o200k_mode, text, pos))
-                {
-                    Some(end) => end,
-                    None => self
-                        .pieces_regex()
-                        .find_from_pos(text, pos)
-                        .map_err(|e| Error::Tokenization(e.to_string()))?
-                        .filter(|m| m.start() == pos)
-                        .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
+        MergeCache::with_for_len(text.len(), |mut cache| {
+            let mut total = 0u64;
+            if self.o200k_fast {
+                let bytes = text.as_bytes();
+                let o200k_mode = bpe::AsciiFastPath::SplitCase {
+                    contractions: true,
+                    digits: bpe::DigitMode::UpTo3,
+                    slash_after_punct: true,
+                    split_han: false,
                 };
-                let piece = &bytes[pos..end];
+                let mut pos = 0;
+                while pos < bytes.len() {
+                    let end = match bpe::o200k_ascii_next_safe(bytes, pos)
+                        .or_else(|| bpe::scan_utf8_fast_path(o200k_mode, text, pos))
+                    {
+                        Some(end) => end,
+                        None => self
+                            .pieces_regex()
+                            .find_from_pos(text, pos)
+                            .map_err(|e| Error::Tokenization(e.to_string()))?
+                            .filter(|m| m.start() == pos)
+                            .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
+                    };
+                    let piece = &bytes[pos..end];
+                    total += if self.ranks.is_single_token_fast(piece) {
+                        1
+                    } else if let Some(cache) = cache.as_deref_mut() {
+                        cache.try_count(piece, || self.piece_count_uncached(piece))? as u64
+                    } else {
+                        self.piece_count_uncached(piece)? as u64
+                    };
+                    pos = end.max(text.ceil_char_boundary(pos + 1));
+                }
+                return Ok(total);
+            }
+            for part in self.pieces_regex().find_iter(text) {
+                let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
+                let piece = part.as_str().as_bytes();
                 total += if self.ranks.is_single_token_fast(piece) {
                     1
-                } else if let Some(cache) = &mut cache {
+                } else if let Some(cache) = cache.as_deref_mut() {
                     cache.try_count(piece, || self.piece_count_uncached(piece))? as u64
                 } else {
                     self.piece_count_uncached(piece)? as u64
                 };
-                pos = end.max(text.ceil_char_boundary(pos + 1));
             }
-            return Ok(total);
-        }
-        for part in self.pieces_regex().find_iter(text) {
-            let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
-            let piece = part.as_str().as_bytes();
-            total += if self.ranks.is_single_token_fast(piece) {
-                1
-            } else if let Some(cache) = &mut cache {
-                cache.try_count(piece, || self.piece_count_uncached(piece))? as u64
-            } else {
-                self.piece_count_uncached(piece)? as u64
-            };
-        }
-        Ok(total)
+            Ok(total)
+        })
     }
 }

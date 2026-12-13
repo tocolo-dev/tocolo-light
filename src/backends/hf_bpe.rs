@@ -1874,15 +1874,17 @@ impl ByteLevelBpe {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 }),
                 AsciiFastPath::Gapped(pattern) => {
-                    let mut total = 0;
-                    let mut cache = MergeCache::for_len(text.len());
-                    pattern.visit(text, *isolated_gaps, |start, end| {
-                        total += self
-                            .count_piece_cached(&text.as_bytes()[start..end], cache.as_mut())
-                            as u64;
-                        true
-                    });
-                    total
+                    MergeCache::with_for_len(text.len(), |mut cache| {
+                        let mut total = 0;
+                        pattern.visit(text, *isolated_gaps, |start, end| {
+                            total += self.count_piece_cached(
+                                &text.as_bytes()[start..end],
+                                cache.as_deref_mut(),
+                            ) as u64;
+                            true
+                        });
+                        total
+                    })
                 }
                 AsciiFastPath::Gpt2ByteLevel => self.count_scanned(
                     text,
@@ -1934,74 +1936,76 @@ impl ByteLevelBpe {
                 ..
             }
         );
-        let mut digit_run_end = 0usize;
-        let mut pos = 0usize;
-        let mut total = 0u64;
-        let mut cache = MergeCache::for_len(text.len());
-        let mut backtrack_errors = 0usize;
-        while pos < bytes.len() {
-            let scanned = if right_group3 {
-                scan_right_group3_cached(text, pos, &mut digit_run_end)
-            } else {
-                None
-            }
-            .or_else(|| scan(bytes, pos))
-            .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
-            if let Some(mut end) = scanned {
-                // Single-number patterns isolate each ASCII digit as one
-                // byte. Added tokens and sparse vocabularies have already
-                // been handled before this loop.
-                if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
-                    while end < bytes.len() && bytes[end].is_ascii_digit() {
-                        end += 1;
-                    }
-                    total += (end - pos) as u64;
+        MergeCache::with_for_len(text.len(), |mut cache| {
+            let mut digit_run_end = 0usize;
+            let mut pos = 0usize;
+            let mut total = 0u64;
+            let mut backtrack_errors = 0usize;
+            while pos < bytes.len() {
+                let scanned = if right_group3 {
+                    scan_right_group3_cached(text, pos, &mut digit_run_end)
                 } else {
-                    total += self.count_piece_cached(&bytes[pos..end], cache.as_mut()) as u64;
+                    None
                 }
-                pos = end;
-            } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
-                let next = text.ceil_char_boundary(pos + 1);
-                total += self.count_piece(&bytes[pos..next]) as u64;
-                pos = next;
-            } else {
-                let regex = lazy_regex.1.get_or_init(|| {
-                    compile_bounded_fancy_regex(lazy_regex.0)
-                        .expect("validated built-in split pattern")
-                });
-                match regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) => {
-                        if m.start() > pos && isolated_gaps {
-                            total += self.count_piece(&bytes[pos..m.start()]) as u64;
+                .or_else(|| scan(bytes, pos))
+                .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
+                if let Some(mut end) = scanned {
+                    // Single-number patterns isolate each ASCII digit as one
+                    // byte. Added tokens and sparse vocabularies have already
+                    // been handled before this loop.
+                    if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                        while end < bytes.len() && bytes[end].is_ascii_digit() {
+                            end += 1;
                         }
-                        if m.end() > m.start() {
-                            total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
-                            pos = m.end();
-                        } else {
-                            let next = text.ceil_char_boundary(pos + 1);
-                            if isolated_gaps {
-                                total += self.count_piece(&bytes[pos..next]) as u64;
+                        total += (end - pos) as u64;
+                    } else {
+                        total +=
+                            self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut()) as u64;
+                    }
+                    pos = end;
+                } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
+                    let next = text.ceil_char_boundary(pos + 1);
+                    total += self.count_piece(&bytes[pos..next]) as u64;
+                    pos = next;
+                } else {
+                    let regex = lazy_regex.1.get_or_init(|| {
+                        compile_bounded_fancy_regex(lazy_regex.0)
+                            .expect("validated built-in split pattern")
+                    });
+                    match regex.find_from_pos(text, pos) {
+                        Ok(Some(m)) => {
+                            if m.start() > pos && isolated_gaps {
+                                total += self.count_piece(&bytes[pos..m.start()]) as u64;
                             }
+                            if m.end() > m.start() {
+                                total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
+                                pos = m.end();
+                            } else {
+                                let next = text.ceil_char_boundary(pos + 1);
+                                if isolated_gaps {
+                                    total += self.count_piece(&bytes[pos..next]) as u64;
+                                }
+                                pos = next;
+                            }
+                        }
+                        Ok(None) => {
+                            if isolated_gaps {
+                                total += self.count_piece(&bytes[pos..]) as u64;
+                            }
+                            break;
+                        }
+                        Err(_) => {
+                            // Never silently drop remaining document text or spin O(N * backtrack_limit).
+                            backtrack_errors += 1;
+                            let next = text.ceil_char_boundary(pos + 1);
+                            total += self.count_piece(&bytes[pos..next]) as u64;
                             pos = next;
                         }
                     }
-                    Ok(None) => {
-                        if isolated_gaps {
-                            total += self.count_piece(&bytes[pos..]) as u64;
-                        }
-                        break;
-                    }
-                    Err(_) => {
-                        // Never silently drop remaining document text or spin O(N * backtrack_limit).
-                        backtrack_errors += 1;
-                        let next = text.ceil_char_boundary(pos + 1);
-                        total += self.count_piece(&bytes[pos..next]) as u64;
-                        pos = next;
-                    }
                 }
             }
-        }
-        total
+            total
+        })
     }
 
     fn count_regex_matches(&self, text: &str, regex: &Regex, isolated_gaps: bool) -> u64 {

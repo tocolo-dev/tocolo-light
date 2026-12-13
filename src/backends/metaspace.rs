@@ -83,23 +83,24 @@ impl PrependScheme {
             return 0;
         }
         let prepend = self.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
-        let mut cache = MergeCache::for_len(text.len());
-        let mut count = |word: &'a str, prefix: bool| {
-            if !prefix && let Some(cache) = &mut cache {
-                return cache.count(word.as_bytes(), || count(word, false));
+        MergeCache::with_for_len(text.len(), |mut cache| {
+            let mut count = |word: &'a str, prefix: bool| {
+                if !prefix && let Some(cache) = cache.as_deref_mut() {
+                    return cache.count(word.as_bytes(), || count(word, false));
+                }
+                count(word, prefix)
+            };
+            let mut total = 0;
+            let mut start = 0;
+            for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
+                let i = i + 1;
+                if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
+                    total += count(&text[start..i], start == 0 && prepend);
+                    start = i;
+                }
             }
-            count(word, prefix)
-        };
-        let mut total = 0;
-        let mut start = 0;
-        for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
-            let i = i + 1;
-            if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
-                total += count(&text[start..i], start == 0 && prepend);
-                start = i;
-            }
-        }
-        total + count(&text[start..], start == 0 && prepend)
+            total + count(&text[start..], start == 0 && prepend)
+        })
     }
 
     /// Fallback for custom replacement characters, unsplit input and BPEs

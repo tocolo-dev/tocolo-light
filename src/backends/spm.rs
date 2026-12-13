@@ -9,6 +9,7 @@ use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_into};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
 use aho_corasick::{AhoCorasick, MatchKind};
+use rustc_hash::FxHashSet;
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
 
@@ -108,8 +109,11 @@ struct PieceTable {
 }
 
 impl PieceTable {
-    fn build(sp: &SentencePieceProcessor) -> Result<Self, Error> {
-        let pieces = sp.model().pieces();
+    fn build_from_raw(
+        pieces: &[RawSpmPiece<'_>],
+        has_byte_fallback: bool,
+        check_global_uniqueness: bool,
+    ) -> Result<Self, Error> {
         let cap = pieces
             .len()
             .checked_mul(2)
@@ -129,7 +133,9 @@ impl PieceTable {
         ];
         let long_bytes: usize = pieces
             .iter()
-            .filter(|p| p.piece.len() > 8)
+            .filter(|p| {
+                matches!(p.kind, PieceType::Normal | PieceType::UserDefined) && p.piece.len() > 8
+            })
             .fold(0usize, |acc, p| acc.saturating_add(p.piece.len()));
         let mut arena = Vec::with_capacity(long_bytes.min(64 * 1024 * 1024));
         let mut max_normal_len = 0usize;
@@ -138,10 +144,13 @@ impl PieceTable {
         let mut sp_cross_prev = [false; 256];
         let mut ascii_cross = [0u64; 256];
         let mut nl_isolated = true;
-        let has_byte_fallback = pieces.iter().any(|p| p.kind == PieceType::Byte);
+        let mut other_pieces: Vec<&str> = Vec::new();
 
-        for (id, p) in pieces.iter().enumerate() {
+        for p in pieces {
             if !matches!(p.kind, PieceType::Normal | PieceType::UserDefined) {
+                if check_global_uniqueness {
+                    other_pieces.push(p.piece);
+                }
                 continue;
             }
             let bytes = p.piece.as_bytes();
@@ -152,7 +161,6 @@ impl PieceTable {
             let len_tag = pack_len_tag(bytes.len(), h);
             let inline_key = (bytes.len() <= 8).then(|| pack_inline_u64(bytes));
             let mut idx = (h as usize) & mask;
-            let mut duplicate = false;
             while slots[idx].len_tag != EMPTY_SLOT {
                 let slot = slots[idx];
                 if (slot.len_tag & LEN_TAG_MASK) == len_tag {
@@ -163,14 +171,13 @@ impl PieceTable {
                         &arena[start..start + bytes.len()] == bytes
                     };
                     if matched {
-                        duplicate = true;
-                        break;
+                        return Err(Error::Artifact(format!(
+                            "duplicate SentencePiece piece {:?}",
+                            p.piece
+                        )));
                     }
                 }
                 idx = (idx + 1) & mask;
-            }
-            if duplicate && sp.model().try_piece_to_id(&p.piece) != Some(id) {
-                continue;
             }
             let score_key = if p.kind == PieceType::Normal {
                 max_normal_len = max_normal_len.max(bytes.len());
@@ -221,36 +228,25 @@ impl PieceTable {
             } else {
                 NON_NORMAL_KEY
             };
-            if duplicate {
-                slots[idx].score_key = score_key;
-                if score_key == NON_NORMAL_KEY {
-                    if bytes.len() == 1 && bytes[0] < 128 {
-                        ascii_known[bytes[0] as usize] = false;
-                    } else if bytes == SP_BYTES {
-                        sp_normal = false;
-                    }
-                }
-            } else {
-                if bytes.len() > LEN_MASK as usize {
-                    return Err(Error::Artifact(
-                        "SentencePiece piece exceeds 32767-byte table limit".into(),
-                    ));
-                }
-                let key_or_offset = if let Some(k) = inline_key {
-                    k
-                } else {
-                    let offset = u32::try_from(arena.len()).map_err(|_| {
-                        Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
-                    })?;
-                    arena.extend_from_slice(bytes);
-                    u64::from(offset)
-                };
-                slots[idx] = PieceSlot {
-                    key_or_offset,
-                    score_key,
-                    len_tag,
-                };
+            if bytes.len() > LEN_MASK as usize {
+                return Err(Error::Artifact(
+                    "SentencePiece piece exceeds 32767-byte table limit".into(),
+                ));
             }
+            let key_or_offset = if let Some(k) = inline_key {
+                k
+            } else {
+                let offset = u32::try_from(arena.len()).map_err(|_| {
+                    Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
+                })?;
+                arena.extend_from_slice(bytes);
+                u64::from(offset)
+            };
+            slots[idx] = PieceSlot {
+                key_or_offset,
+                score_key,
+                len_tag,
+            };
         }
 
         let mut ascii_sp_known = ascii_known;
@@ -296,6 +292,17 @@ impl PieceTable {
             verified_raw_single: None,
             seed,
         };
+        if check_global_uniqueness && !other_pieces.is_empty() {
+            let mut seen_other: FxHashSet<&str> =
+                FxHashSet::with_capacity_and_hasher(other_pieces.len(), Default::default());
+            for piece in other_pieces {
+                if !seen_other.insert(piece) || table.contains(piece.as_bytes()) {
+                    return Err(Error::Artifact(format!(
+                        "duplicate SentencePiece piece {piece:?}"
+                    )));
+                }
+            }
+        }
         {
             let mut buf = [0u8; 6];
             for b0 in 0..128u8 {
@@ -590,23 +597,35 @@ struct Candidate {
 
 impl Processor {
     pub(crate) fn load(bytes: &[u8]) -> Result<Self, Error> {
-        let sp = SentencePieceProcessor::from_serialized_model(bytes)
-            .map_err(|e| Error::Artifact(e.to_string()))?;
-        let pieces = sp.model().pieces();
-        if pieces.iter().any(|p| !p.score.is_finite()) {
-            return Err(Error::Artifact(
-                "unsupported SentencePiece vocabulary".into(),
-            ));
-        }
-        let bpe_table = if sp.model().model_type() == ModelType::Bpe {
-            Some(PieceTable::build(&sp)?)
+        let proto = parse_spm_proto(bytes)?;
+        let identity_spaces = proto.spec.identity_spaces();
+        let fast_identity_bpe = proto.model_type == ModelType::Bpe
+            && identity_spaces
+            && !proto.has_denormalizer_charsmap;
+
+        let sp = if fast_identity_bpe {
+            None
+        } else {
+            Some(
+                SentencePieceProcessor::from_serialized_model(bytes)
+                    .map_err(|e| Error::Artifact(e.to_string()))?,
+            )
+        };
+        let byte_fallback = proto.pieces.iter().any(|p| p.kind == PieceType::Byte);
+        let bpe_table = if proto.model_type == ModelType::Bpe {
+            Some(PieceTable::build_from_raw(
+                &proto.pieces,
+                byte_fallback,
+                fast_identity_bpe,
+            )?)
         } else {
             None
         };
-        let users: Vec<_> = pieces
+        let users: Vec<&str> = proto
+            .pieces
             .iter()
             .filter(|p| p.kind == PieceType::UserDefined)
-            .map(|p| p.piece.as_str())
+            .map(|p| p.piece)
             .collect();
         if users.iter().any(|u| u.is_empty()) {
             return Err(Error::Artifact(
@@ -666,7 +685,10 @@ impl Processor {
             None
         };
         let user_non_space_no_nl = !other_user_has_nl;
-        let user_pieces = if users.is_empty() {
+        // On streaming identity-space BPE models (`Gemma 2/3`, `Gemini 2.0-4`), `count_streaming_plain`
+        // handles all user pieces via `user_non_space` + run bitmasks and never reads `user_pieces`.
+        let need_user_pieces = !(bpe_table.is_some() && identity_spaces && user_pieces_streamable);
+        let user_pieces = if !need_user_pieces || users.is_empty() {
             None
         } else {
             Some(
@@ -676,22 +698,19 @@ impl Processor {
                     .map_err(|e| Error::Artifact(e.to_string()))?,
             )
         };
-        let byte_fallback = pieces.iter().any(|p| p.kind == PieceType::Byte);
-        let spec = inspect_spm_specs(bytes)?;
-        let identity_spaces = spec.identity_spaces();
         #[cfg(feature = "parallel")]
         let unigram_parallel_ascii = if bpe_table.is_none()
-            && sp.model().model_type() == ModelType::Unigram
+            && proto.model_type == ModelType::Unigram
             && user_pieces.is_none()
-            && !spec.treat_whitespace_as_suffix
-            && spec.add_dummy_prefix
-            && spec.escape_whitespaces
-            && !spec.has_rule_tsv
+            && !proto.spec.treat_whitespace_as_suffix
+            && proto.spec.add_dummy_prefix
+            && proto.spec.escape_whitespaces
+            && !proto.spec.has_rule_tsv
         {
             let mut has_sp = false;
             let mut no_interior_sp = true;
             let mut safe_ascii = [false; 128];
-            for p in pieces {
+            for p in &proto.pieces {
                 if p.kind == PieceType::Normal {
                     let b = p.piece.as_bytes();
                     if b == SP_BYTES {
@@ -707,7 +726,7 @@ impl Processor {
                     break;
                 }
             }
-            let charsmap_safe = match spec.charsmap {
+            let charsmap_safe = match proto.spec.charsmap {
                 None => true,
                 Some(raw) => PrecompiledCharsmap::from_bytes(raw)
                     .map(|cm| cm.printable_ascii_space_split_safe(&[false; 128], false))
@@ -719,7 +738,7 @@ impl Processor {
         };
         let keep_sp = bpe_table.is_none() || !identity_spaces;
         Ok(Self {
-            sp: keep_sp.then_some(sp),
+            sp: if keep_sp { sp } else { None },
             bpe_table,
             user_pieces,
             user_pieces_known,
@@ -1572,87 +1591,98 @@ impl Processor {
         was_unknown: &mut bool,
         user_runs: bool,
     ) -> Result<u64, Error> {
-        let mut total = 0u64;
-        let mut err: Option<Error> = None;
-        let mut cache = MergeCache::for_len(span.len());
-        visit_special_runs(
-            span,
-            if user_runs { self.user_sp_runs } else { 0 },
-            if user_runs { self.user_nl_runs } else { 0 },
-            |is_run, rs, re| {
-                if is_run {
-                    *was_unknown = false;
-                    total += 1;
-                    true
-                } else {
-                    let sub = &span[rs..re];
-                    let mut ok = true;
-                    for_each_streaming_raw_chunk(table, sub, |s, e| {
-                        let raw = &sub[s..e];
-                        let rb = raw.as_bytes();
-                        let rlen = rb.len();
-                        if rlen == 1 {
-                            let b0 = rb[0];
-                            if b0 < 128 && table.ascii_sp_known[b0 as usize] {
+        MergeCache::with_for_len(span.len(), |mut cache| {
+            let mut total = 0u64;
+            let mut err: Option<Error> = None;
+            visit_special_runs(
+                span,
+                if user_runs { self.user_sp_runs } else { 0 },
+                if user_runs { self.user_nl_runs } else { 0 },
+                |is_run, rs, re| {
+                    if is_run {
+                        *was_unknown = false;
+                        total += 1;
+                        true
+                    } else {
+                        let sub = &span[rs..re];
+                        let mut ok = true;
+                        for_each_streaming_raw_chunk(table, sub, |s, e| {
+                            let raw = &sub[s..e];
+                            let rb = raw.as_bytes();
+                            let rlen = rb.len();
+                            if rlen == 1 {
+                                let b0 = rb[0];
+                                if b0 < 128 && table.ascii_sp_known[b0 as usize] {
+                                    *was_unknown = false;
+                                    total += 1;
+                                    return true;
+                                }
+                            } else if rlen == 2 {
+                                let b0 = rb[0];
+                                let b1 = rb[1];
+                                if (b0 | b1) < 128
+                                    && table.ascii_sp_known[b0 as usize]
+                                    && table.ascii_sp_known[b1 as usize]
+                                {
+                                    *was_unknown = false;
+                                    total += if table.ascii_sp_pair_scores
+                                        [((b0 as usize) << 7) | (b1 as usize)]
+                                        != NO_MERGE_KEY
+                                    {
+                                        1
+                                    } else {
+                                        2
+                                    };
+                                    return true;
+                                }
+                            } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
+                                && table
+                                    .verified_raw_single
+                                    .as_ref()
+                                    .is_some_and(|vs| vs.contains(rb))
+                            {
                                 *was_unknown = false;
                                 total += 1;
                                 return true;
                             }
-                        } else if rlen == 2 {
-                            let b0 = rb[0];
-                            let b1 = rb[1];
-                            if (b0 | b1) < 128
-                                && table.ascii_sp_known[b0 as usize]
-                                && table.ascii_sp_known[b1 as usize]
+                            // Unknown runs can fuse across a boundary. Only reuse
+                            // counts starting outside one and restore the end state.
+                            let result = if !*was_unknown && let Some(cache) = cache.as_deref_mut()
                             {
-                                *was_unknown = false;
-                                total += if table.ascii_sp_pair_scores
-                                    [((b0 as usize) << 7) | (b1 as usize)]
-                                    != NO_MERGE_KEY
-                                {
-                                    1
-                                } else {
-                                    2
-                                };
-                                return true;
+                                cache
+                                    .try_count(rb, || {
+                                        let mut unknown = false;
+                                        self.count_raw_chunk(table, raw, &mut unknown)
+                                            .map(|n| (n, unknown))
+                                    })
+                                    .map(|(n, unknown)| {
+                                        *was_unknown = unknown;
+                                        n
+                                    })
+                            } else {
+                                self.count_raw_chunk(table, raw, was_unknown)
+                            };
+                            match result {
+                                Ok(c) => {
+                                    total += c;
+                                    true
+                                }
+                                Err(e) => {
+                                    err = Some(e);
+                                    ok = false;
+                                    false
+                                }
                             }
-                        }
-                        // Unknown runs can fuse across a boundary. Only reuse
-                        // counts starting outside one and restore the end state.
-                        let result = if !*was_unknown && let Some(cache) = &mut cache {
-                            cache
-                                .try_count(rb, || {
-                                    let mut unknown = false;
-                                    self.count_raw_chunk(table, raw, &mut unknown)
-                                        .map(|n| (n, unknown))
-                                })
-                                .map(|(n, unknown)| {
-                                    *was_unknown = unknown;
-                                    n
-                                })
-                        } else {
-                            self.count_raw_chunk(table, raw, was_unknown)
-                        };
-                        match result {
-                            Ok(c) => {
-                                total += c;
-                                true
-                            }
-                            Err(e) => {
-                                err = Some(e);
-                                ok = false;
-                                false
-                            }
-                        }
-                    });
-                    ok
-                }
-            },
-        );
-        if let Some(e) = err {
-            return Err(e);
-        }
-        Ok(total)
+                        });
+                        ok
+                    }
+                },
+            );
+            if let Some(e) = err {
+                return Err(e);
+            }
+            Ok(total)
+        })
     }
 
     #[inline(always)]
@@ -2155,7 +2185,21 @@ fn for_each_streaming_raw_chunk(
     }
 }
 
-struct SpmSpec<'a> {
+pub(crate) struct RawSpmPiece<'a> {
+    pub(crate) piece: &'a str,
+    pub(crate) score: f32,
+    pub(crate) kind: PieceType,
+}
+
+pub(crate) struct ParsedSpmProto<'a> {
+    pub(crate) pieces: Vec<RawSpmPiece<'a>>,
+    pub(crate) model_type: ModelType,
+    pub(crate) unk_id: usize,
+    spec: SpmSpec<'a>,
+    has_denormalizer_charsmap: bool,
+}
+
+pub(crate) struct SpmSpec<'a> {
     name: &'a str,
     charsmap: Option<&'a [u8]>,
     has_rule_tsv: bool,
@@ -2164,6 +2208,21 @@ struct SpmSpec<'a> {
     escape_whitespaces: bool,
     #[cfg(feature = "parallel")]
     treat_whitespace_as_suffix: bool,
+}
+
+impl Default for SpmSpec<'_> {
+    fn default() -> Self {
+        Self {
+            name: "",
+            charsmap: None,
+            has_rule_tsv: false,
+            add_dummy_prefix: true,
+            remove_extra_whitespaces: true,
+            escape_whitespaces: true,
+            #[cfg(feature = "parallel")]
+            treat_whitespace_as_suffix: false,
+        }
+    }
 }
 
 impl SpmSpec<'_> {
@@ -2177,76 +2236,250 @@ impl SpmSpec<'_> {
     }
 }
 
-/// Inspect `ModelProto.trainer_spec` (field 2) and `normalizer_spec` (field 3) directly from
-/// protobuf wire bytes.
-fn inspect_spm_specs(bytes: &[u8]) -> Result<SpmSpec<'_>, Error> {
-    let mut spec = SpmSpec {
-        name: "",
-        charsmap: None,
-        has_rule_tsv: false,
-        add_dummy_prefix: true,
-        remove_extra_whitespaces: true,
-        escape_whitespaces: true,
-        #[cfg(feature = "parallel")]
-        treat_whitespace_as_suffix: false,
-    };
+fn parse_byte_piece(piece: &str) -> Option<u8> {
+    let hex = piece.strip_prefix("<0x")?.strip_suffix('>')?;
+    if hex.len() != 2 {
+        return None;
+    }
+    u8::from_str_radix(hex, 16).ok()
+}
+
+/// Zero-copy protobuf parser for SentencePiece `ModelProto` (`pieces`, `trainer_spec`,
+/// `normalizer_spec`, and `denormalizer_spec`). Matches `sentencepiece-rs` wire decoding
+/// and piece invariants without allocating per-piece `String`s or SipHash maps.
+pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error> {
+    let mut pieces = Vec::with_capacity((bytes.len() / 20).min(262_144));
+    let mut model_type = ModelType::Unigram;
+    let mut byte_fallback = false;
+    let mut spec = SpmSpec::default();
+    let mut has_denormalizer_charsmap = false;
+    let mut unk_id: Option<usize> = None;
+    let mut saw_byte = false;
+    let mut byte_found = [false; 256];
 
     let mut pos = 0;
     while pos < bytes.len() {
         let key = read_varint(bytes, &mut pos)?;
         let field = key >> 3;
         let wire = key & 7;
-        #[cfg(feature = "parallel")]
-        if field == 2 && wire == 2 {
-            let sub = read_bytes(bytes, &mut pos)?;
-            let mut spos = 0;
-            while spos < sub.len() {
-                let skey = read_varint(sub, &mut spos)?;
-                let sfield = skey >> 3;
-                let swire = skey & 7;
-                if sfield == 24 && swire == 0 {
-                    spec.treat_whitespace_as_suffix = read_varint(sub, &mut spos)? != 0;
-                } else {
-                    skip_wire(sub, &mut spos, swire)?;
-                }
-            }
-            continue;
+        if field == 0 {
+            return Err(Error::Artifact(
+                "invalid SentencePiece protobuf field 0".into(),
+            ));
         }
-        if field == 3 && wire == 2 {
-            let sub = read_bytes(bytes, &mut pos)?;
-            let mut spos = 0;
-            while spos < sub.len() {
-                let skey = read_varint(sub, &mut spos)?;
-                let sfield = skey >> 3;
-                let swire = skey & 7;
-                match (sfield, swire) {
-                    (1, 2) => {
-                        let raw = read_bytes(sub, &mut spos)?;
-                        spec.name =
-                            std::str::from_utf8(raw).map_err(|e| Error::Artifact(e.to_string()))?;
+        match (field, wire) {
+            (1, 2) => {
+                let sub = read_bytes(bytes, &mut pos)?;
+                let mut spos = 0;
+                let mut piece: &str = "";
+                let mut score = 0.0f32;
+                let mut kind = PieceType::Normal;
+                while spos < sub.len() {
+                    let skey = read_varint(sub, &mut spos)?;
+                    let sfield = skey >> 3;
+                    let swire = skey & 7;
+                    if sfield == 0 {
+                        return Err(Error::Artifact(
+                            "invalid SentencePiece piece protobuf field 0".into(),
+                        ));
                     }
-                    (2, 2) => {
-                        let raw = read_bytes(sub, &mut spos)?;
-                        if !raw.is_empty() {
-                            spec.charsmap = Some(raw);
+                    match (sfield, swire) {
+                        (1, 2) => {
+                            let raw = read_bytes(sub, &mut spos)?;
+                            piece = std::str::from_utf8(raw)
+                                .map_err(|e| Error::Artifact(e.to_string()))?;
+                        }
+                        (2, 5) => {
+                            let end = spos.checked_add(4).filter(|&e| e <= sub.len()).ok_or_else(
+                                || Error::Artifact("truncated SentencePiece piece score".into()),
+                            )?;
+                            score = f32::from_le_bytes(sub[spos..end].try_into().unwrap());
+                            spos = end;
+                        }
+                        (3, 0) => {
+                            kind = match read_varint(sub, &mut spos)? as i32 {
+                                2 => PieceType::Unknown,
+                                3 => PieceType::Control,
+                                4 => PieceType::UserDefined,
+                                5 => PieceType::Unused,
+                                6 => PieceType::Byte,
+                                _ => PieceType::Normal,
+                            };
+                        }
+                        _ => skip_wire(sub, &mut spos, swire)?,
+                    }
+                }
+                if piece.is_empty() || piece.as_bytes().contains(&0) {
+                    return Err(Error::Artifact(
+                        "invalid empty or NUL SentencePiece piece".into(),
+                    ));
+                }
+                if !score.is_finite() {
+                    return Err(Error::Artifact(
+                        "unsupported SentencePiece vocabulary".into(),
+                    ));
+                }
+                let id = pieces.len();
+                match kind {
+                    PieceType::Unknown => {
+                        if unk_id.replace(id).is_some() {
+                            return Err(Error::Artifact(
+                                "SentencePiece unk is already defined".into(),
+                            ));
                         }
                     }
-                    (3, 0) => spec.add_dummy_prefix = read_varint(sub, &mut spos)? != 0,
-                    (4, 0) => spec.remove_extra_whitespaces = read_varint(sub, &mut spos)? != 0,
-                    (5, 0) => spec.escape_whitespaces = read_varint(sub, &mut spos)? != 0,
-                    (6, 2) => {
-                        if !read_bytes(sub, &mut spos)?.is_empty() {
-                            spec.has_rule_tsv = true;
-                        }
+                    PieceType::Byte => {
+                        saw_byte = true;
+                        let b = parse_byte_piece(piece).ok_or_else(|| {
+                            Error::Artifact(format!("invalid SentencePiece byte piece {piece}"))
+                        })?;
+                        byte_found[b as usize] = true;
                     }
-                    _ => skip_wire(sub, &mut spos, swire)?,
+                    _ => {}
+                }
+                pieces.push(RawSpmPiece { piece, score, kind });
+            }
+            (2, 2) => {
+                let sub = read_bytes(bytes, &mut pos)?;
+                model_type = ModelType::Unigram;
+                byte_fallback = false;
+                #[cfg(feature = "parallel")]
+                {
+                    spec.treat_whitespace_as_suffix = false;
+                }
+                let mut spos = 0;
+                while spos < sub.len() {
+                    let skey = read_varint(sub, &mut spos)?;
+                    let sfield = skey >> 3;
+                    let swire = skey & 7;
+                    if sfield == 0 {
+                        return Err(Error::Artifact(
+                            "invalid SentencePiece trainer_spec field 0".into(),
+                        ));
+                    }
+                    match (sfield, swire) {
+                        (3, 0) => {
+                            model_type = match read_varint(sub, &mut spos)? as i32 {
+                                2 => ModelType::Bpe,
+                                3 => ModelType::Word,
+                                4 => ModelType::Char,
+                                _ => ModelType::Unigram,
+                            };
+                        }
+                        #[cfg(feature = "parallel")]
+                        (24, 0) => {
+                            spec.treat_whitespace_as_suffix = read_varint(sub, &mut spos)? != 0;
+                        }
+                        (35, 0) => {
+                            byte_fallback = read_varint(sub, &mut spos)? != 0;
+                        }
+                        _ => skip_wire(sub, &mut spos, swire)?,
+                    }
                 }
             }
-        } else {
-            skip_wire(bytes, &mut pos, wire)?;
+            (3, 2) => {
+                let sub = read_bytes(bytes, &mut pos)?;
+                #[cfg(feature = "parallel")]
+                let saved_suffix = spec.treat_whitespace_as_suffix;
+                spec = SpmSpec::default();
+                #[cfg(feature = "parallel")]
+                {
+                    spec.treat_whitespace_as_suffix = saved_suffix;
+                }
+                let mut spos = 0;
+                while spos < sub.len() {
+                    let skey = read_varint(sub, &mut spos)?;
+                    let sfield = skey >> 3;
+                    let swire = skey & 7;
+                    if sfield == 0 {
+                        return Err(Error::Artifact(
+                            "invalid SentencePiece normalizer_spec field 0".into(),
+                        ));
+                    }
+                    match (sfield, swire) {
+                        (1, 2) => {
+                            let raw = read_bytes(sub, &mut spos)?;
+                            spec.name = std::str::from_utf8(raw)
+                                .map_err(|e| Error::Artifact(e.to_string()))?;
+                        }
+                        (2, 2) => {
+                            let raw = read_bytes(sub, &mut spos)?;
+                            if !raw.is_empty() {
+                                spec.charsmap = Some(raw);
+                            }
+                        }
+                        (3, 0) => spec.add_dummy_prefix = read_varint(sub, &mut spos)? != 0,
+                        (4, 0) => spec.remove_extra_whitespaces = read_varint(sub, &mut spos)? != 0,
+                        (5, 0) => spec.escape_whitespaces = read_varint(sub, &mut spos)? != 0,
+                        (6, 2) => {
+                            if !read_bytes(sub, &mut spos)?.is_empty() {
+                                spec.has_rule_tsv = true;
+                            }
+                        }
+                        _ => skip_wire(sub, &mut spos, swire)?,
+                    }
+                }
+            }
+            (5, 2) => {
+                let sub = read_bytes(bytes, &mut pos)?;
+                has_denormalizer_charsmap = false;
+                let mut spos = 0;
+                while spos < sub.len() {
+                    let skey = read_varint(sub, &mut spos)?;
+                    let sfield = skey >> 3;
+                    let swire = skey & 7;
+                    if sfield == 0 {
+                        return Err(Error::Artifact(
+                            "invalid SentencePiece denormalizer_spec field 0".into(),
+                        ));
+                    }
+                    if sfield == 2 && swire == 2 {
+                        if !read_bytes(sub, &mut spos)?.is_empty() {
+                            has_denormalizer_charsmap = true;
+                        }
+                    } else {
+                        skip_wire(sub, &mut spos, swire)?;
+                    }
+                }
+            }
+            _ => skip_wire(bytes, &mut pos, wire)?,
         }
     }
-    Ok(spec)
+
+    let unk_id =
+        unk_id.ok_or_else(|| Error::Artifact("SentencePiece unk is not defined".into()))?;
+    if saw_byte && !byte_fallback {
+        return Err(Error::Artifact(
+            "SentencePiece byte piece present without byte_fallback".into(),
+        ));
+    }
+    if byte_fallback && byte_found.iter().any(|&found| !found) {
+        return Err(Error::Artifact(
+            "SentencePiece byte_fallback requires all 256 byte pieces".into(),
+        ));
+    }
+    Ok(ParsedSpmProto {
+        pieces,
+        model_type,
+        unk_id,
+        spec,
+        has_denormalizer_charsmap,
+    })
+}
+
+/// Validate global piece uniqueness across all pieces in `proto` (used by `HfUnigram::deberta`).
+pub(crate) fn validate_unique_spm_pieces(proto: &ParsedSpmProto<'_>) -> Result<(), Error> {
+    let mut seen: FxHashSet<&str> =
+        FxHashSet::with_capacity_and_hasher(proto.pieces.len(), Default::default());
+    for p in &proto.pieces {
+        if !seen.insert(p.piece) {
+            return Err(Error::Artifact(format!(
+                "duplicate SentencePiece piece {:?}",
+                p.piece
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, Error> {
@@ -2341,6 +2574,100 @@ mod tests {
                 assert!(score_to_key(w[0]) < score_to_key(w[1]));
             }
         }
+    }
+
+    #[test]
+    fn zero_copy_spm_proto_enforces_model_invariants() {
+        fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
+            loop {
+                let mut b = (v & 0x7f) as u8;
+                v >>= 7;
+                if v != 0 {
+                    b |= 0x80;
+                }
+                out.push(b);
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+        fn encode_len_field(out: &mut Vec<u8>, field: u64, data: &[u8]) {
+            encode_varint(out, (field << 3) | 2);
+            encode_varint(out, data.len() as u64);
+            out.extend_from_slice(data);
+        }
+        fn encode_piece(out: &mut Vec<u8>, text: &[u8], score: f32, kind: u64) {
+            let mut sub = Vec::new();
+            encode_len_field(&mut sub, 1, text);
+            encode_varint(&mut sub, (2 << 3) | 5);
+            sub.extend_from_slice(&score.to_le_bytes());
+            encode_varint(&mut sub, 3 << 3);
+            encode_varint(&mut sub, kind);
+            encode_len_field(out, 1, &sub);
+        }
+        fn encode_bpe_identity_meta(out: &mut Vec<u8>, byte_fallback: bool) {
+            let mut ts = Vec::new();
+            encode_varint(&mut ts, 3 << 3);
+            encode_varint(&mut ts, 2); // BPE
+            if byte_fallback {
+                encode_varint(&mut ts, 35 << 3);
+                encode_varint(&mut ts, 1);
+            }
+            encode_len_field(out, 2, &ts);
+            let mut ns = Vec::new();
+            encode_len_field(&mut ns, 1, b"identity");
+            encode_varint(&mut ns, 3 << 3);
+            encode_varint(&mut ns, 0); // add_dummy_prefix = false
+            encode_varint(&mut ns, 4 << 3);
+            encode_varint(&mut ns, 0); // remove_extra_whitespaces = false
+            encode_varint(&mut ns, 5 << 3);
+            encode_varint(&mut ns, 1); // escape_whitespaces = true
+            encode_len_field(out, 3, &ns);
+        }
+
+        // Valid minimal identity-space BPE model loads without invoking sentencepiece-rs.
+        let mut valid = Vec::new();
+        encode_piece(&mut valid, b"<unk>", 0.0, 2);
+        encode_piece(&mut valid, b"a", -1.0, 1);
+        encode_piece(&mut valid, "▁".as_bytes(), -2.0, 1);
+        encode_bpe_identity_meta(&mut valid, false);
+        let proc = Processor::load(&valid).unwrap();
+        assert!(proc.sp.is_none());
+        assert_eq!(proc.count("a a").unwrap(), 3);
+
+        // Missing <unk> is rejected.
+        let mut no_unk = Vec::new();
+        encode_piece(&mut no_unk, b"a", -1.0, 1);
+        encode_bpe_identity_meta(&mut no_unk, false);
+        assert!(Processor::load(&no_unk).is_err());
+
+        // Duplicate Normal/Control piece is rejected.
+        let mut dup_ctrl = valid.clone();
+        encode_piece(&mut dup_ctrl, b"a", 0.0, 3);
+        assert!(Processor::load(&dup_ctrl).is_err());
+
+        // Duplicate Normal/Normal piece is rejected.
+        let mut dup_norm = valid.clone();
+        encode_piece(&mut dup_norm, b"a", -3.0, 1);
+        assert!(Processor::load(&dup_norm).is_err());
+
+        // NUL byte and non-finite score are rejected.
+        let mut nul_piece = valid.clone();
+        encode_piece(&mut nul_piece, b"x\0y", -1.0, 1);
+        assert!(Processor::load(&nul_piece).is_err());
+        let mut nan_score = valid.clone();
+        encode_piece(&mut nan_score, b"z", f32::NAN, 1);
+        assert!(Processor::load(&nan_score).is_err());
+
+        // Byte piece without byte_fallback, or byte_fallback without all 256 byte pieces.
+        let mut stray_byte = valid.clone();
+        encode_piece(&mut stray_byte, b"<0x41>", 0.0, 6);
+        assert!(Processor::load(&stray_byte).is_err());
+        let mut incomplete_bf = Vec::new();
+        encode_piece(&mut incomplete_bf, b"<unk>", 0.0, 2);
+        encode_piece(&mut incomplete_bf, b"<0x00>", 0.0, 6);
+        encode_bpe_identity_meta(&mut incomplete_bf, true);
+        assert!(Processor::load(&incomplete_bf).is_err());
     }
 
     #[test]

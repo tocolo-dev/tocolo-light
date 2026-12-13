@@ -193,10 +193,22 @@ fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     })
 }
 
-// Direct-mapped word cache, scoped to one normalized document >= 2 KiB.
-// Short inputs and 1 KiB sampling windows skip the 24 KiB stack array zeroing completely.
+// Direct-mapped word cache, scoped to one normalized document >= 12 KiB.
+// Short prompts and 8 KiB parallel chunks skip the 24 KiB stack frame and zeroing completely.
 const CACHE_SLOTS: usize = 1024;
-const CACHE_THRESHOLD_BYTES: usize = 2048;
+const CACHE_THRESHOLD_BYTES: usize = 12_288;
+
+#[inline(never)]
+fn emit_and_count_cached(
+    norm: &str,
+    config: FamilyConfig,
+    raw_head_space: bool,
+    vocabulary: &Vocabulary,
+) -> u64 {
+    let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
+    emit_normalized(norm, config, raw_head_space, &mut counter);
+    counter.dfa.token_count()
+}
 
 #[inline]
 fn emit_and_count(
@@ -206,9 +218,7 @@ fn emit_and_count(
     vocabulary: &Vocabulary,
 ) -> u64 {
     if norm.len() >= CACHE_THRESHOLD_BYTES {
-        let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
-        emit_normalized(norm, config, raw_head_space, &mut counter);
-        counter.dfa.token_count()
+        emit_and_count_cached(norm, config, raw_head_space, vocabulary)
     } else {
         let mut counter = Counter::<0>::new(vocabulary);
         emit_normalized(norm, config, raw_head_space, &mut counter);

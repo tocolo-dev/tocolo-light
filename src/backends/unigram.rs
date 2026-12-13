@@ -245,24 +245,25 @@ impl HfUnigram {
     // applies its own DebertaV2Tokenizer pipeline, without byte fallback.
     #[cfg(feature = "portable-spm")]
     pub(crate) fn deberta(bytes: &[u8]) -> Result<Self, Error> {
-        use sentencepiece_rs::{ModelType, PieceType, SentencePieceModel};
-        let sp =
-            SentencePieceModel::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
-        if sp.model_type() != ModelType::Unigram
-            || sp.unk_id() != 3
+        use sentencepiece_rs::{ModelType, PieceType};
+        let proto = crate::backends::spm::parse_spm_proto(bytes)?;
+        crate::backends::spm::validate_unique_spm_pieces(&proto)?;
+        if proto.model_type != ModelType::Unigram
+            || proto.unk_id != 3
+            || proto.pieces.len() < 4
             || !["[PAD]", "[CLS]", "[SEP]", "[UNK]"]
                 .iter()
                 .enumerate()
-                .all(|(i, name)| sp.try_piece_to_id(name) == Some(i))
+                .all(|(i, &name)| proto.pieces[i].piece == name)
         {
             return Err(Error::Artifact("unexpected DeBERTa vocabulary".into()));
         }
-        let added: Vec<_> = sp
-            .pieces()
+        let added: Vec<_> = proto
+            .pieces
             .iter()
             .filter_map(|piece| match piece.kind {
-                PieceType::Control | PieceType::Unknown => Some((piece.piece.as_str(), true)),
-                PieceType::UserDefined => Some((piece.piece.as_str(), false)),
+                PieceType::Control | PieceType::Unknown => Some((piece.piece, true)),
+                PieceType::UserDefined => Some((piece.piece, false)),
                 _ => None,
             })
             .chain([("[MASK]", true)])
@@ -275,12 +276,11 @@ impl HfUnigram {
                 special,
             })
             .collect();
-        let vocab: Vec<(Cow<'_, str>, f64)> = sp
-            .pieces()
+        let vocab: Vec<(Cow<'_, str>, f64)> = proto
+            .pieces
             .iter()
-            .map(|p| (Cow::Owned(p.piece.clone()), f64::from(p.score)))
+            .map(|p| (Cow::Borrowed(p.piece), f64::from(p.score)))
             .collect();
-        drop(sp);
         let norm = vec![
             NormStep::ReplaceRegex {
                 regex: regex::Regex::new(r"\s{2,}|[\n\r\t]")
@@ -635,32 +635,33 @@ impl HfUnigram {
                         i += 1;
                     }
                     let first_prefix = prepend.enabled(orig_start + first_start);
-                    let mut cache = MergeCache::for_len(n);
-                    let mut total = self.count_unigram_raw_word_cached(
-                        &bytes[first_start..i],
-                        first_prefix,
-                        first_prefix == prefix,
-                        &mut cache,
-                    );
-                    while i < n {
-                        while i < n && matches!(bytes[i], b' ' | 0x09..=0x0d) {
-                            i += 1;
-                        }
-                        if i == n {
-                            break;
-                        }
-                        let w_start = i;
-                        while i < n && !matches!(bytes[i], b' ' | 0x09..=0x0d) {
-                            i += 1;
-                        }
-                        total += self.count_unigram_raw_word_cached(
-                            &bytes[w_start..i],
-                            prefix,
-                            true,
-                            &mut cache,
+                    return MergeCache::with_for_len(n, |mut cache| {
+                        let mut total = self.count_unigram_raw_word_cached(
+                            &bytes[first_start..i],
+                            first_prefix,
+                            first_prefix == prefix,
+                            cache.as_deref_mut(),
                         );
-                    }
-                    return total;
+                        while i < n {
+                            while i < n && matches!(bytes[i], b' ' | 0x09..=0x0d) {
+                                i += 1;
+                            }
+                            if i == n {
+                                break;
+                            }
+                            let w_start = i;
+                            while i < n && !matches!(bytes[i], b' ' | 0x09..=0x0d) {
+                                i += 1;
+                            }
+                            total += self.count_unigram_raw_word_cached(
+                                &bytes[w_start..i],
+                                prefix,
+                                true,
+                                cache.as_deref_mut(),
+                            );
+                        }
+                        total
+                    });
                 }
                 let mut words = text.split_whitespace();
                 let Some(first) = words.next() else {
@@ -676,26 +677,27 @@ impl HfUnigram {
                     prepend,
                     split,
                 );
-                let mut cache = MergeCache::for_len(text.len());
-                for word in words {
-                    if plain {
-                        total += self.count_unigram_raw_word_cached(
-                            word.as_bytes(),
-                            prefix,
-                            true,
-                            &mut cache,
-                        );
-                    } else {
-                        total += if let Some(cache) = &mut cache {
-                            cache.count(word.as_bytes(), || {
-                                self.count_metaspace_piece(word, 1, replacement, prepend, split)
-                            })
+                MergeCache::with_for_len(text.len(), |mut cache| {
+                    for word in words {
+                        if plain {
+                            total += self.count_unigram_raw_word_cached(
+                                word.as_bytes(),
+                                prefix,
+                                true,
+                                cache.as_deref_mut(),
+                            );
                         } else {
-                            self.count_metaspace_piece(word, 1, replacement, prepend, split)
-                        };
+                            total += if let Some(cache) = cache.as_deref_mut() {
+                                cache.count(word.as_bytes(), || {
+                                    self.count_metaspace_piece(word, 1, replacement, prepend, split)
+                                })
+                            } else {
+                                self.count_metaspace_piece(word, 1, replacement, prepend, split)
+                            };
+                        }
                     }
-                }
-                total
+                    total
+                })
             }
         }
     }
@@ -715,20 +717,25 @@ impl HfUnigram {
             let bytes = text.as_bytes();
             let prepend_first =
                 prepend.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
-            let mut cache = MergeCache::for_len(bytes.len());
-            let mut total = 0u64;
-            let mut start = 0usize;
-            for rel in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
-                let i = rel + 1;
-                if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
-                    let p = start == 0 && prepend_first;
-                    total +=
-                        self.count_unigram_raw_word_cached(&bytes[start..i], p, !p, &mut cache);
-                    start = i;
+            return MergeCache::with_for_len(bytes.len(), |mut cache| {
+                let mut total = 0u64;
+                let mut start = 0usize;
+                for rel in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
+                    let i = rel + 1;
+                    if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
+                        let p = start == 0 && prepend_first;
+                        total += self.count_unigram_raw_word_cached(
+                            &bytes[start..i],
+                            p,
+                            !p,
+                            cache.as_deref_mut(),
+                        );
+                        start = i;
+                    }
                 }
-            }
-            let p = start == 0 && prepend_first;
-            return total + self.count_unigram_raw_word_cached(&bytes[start..], p, !p, &mut cache);
+                let p = start == 0 && prepend_first;
+                total + self.count_unigram_raw_word_cached(&bytes[start..], p, !p, cache)
+            });
         }
         prepend.count_normalized(text, orig_start, replacement, split, |word| {
             self.viterbi_count(word)
@@ -744,7 +751,7 @@ impl HfUnigram {
         raw: &'a [u8],
         prepend_sp: bool,
         allow_cache: bool,
-        cache: &mut Option<MergeCache<'a, u64>>,
+        cache: Option<&mut MergeCache<'a, u64>>,
     ) -> u64 {
         if raw.is_empty() {
             return 0;
@@ -781,13 +788,13 @@ impl HfUnigram {
             {
                 return 1;
             }
-            return if allow_cache && let Some(cache) = cache.as_mut() {
+            return if allow_cache && let Some(cache) = cache {
                 cache.count(raw, || self.viterbi_count_bytes_uncached(raw))
             } else {
                 self.viterbi_count_bytes_uncached(raw)
             };
         };
-        if allow_cache && let Some(cache) = cache.as_mut() {
+        if allow_cache && let Some(cache) = cache {
             return cache.count(raw, || self.viterbi_count_sp_raw(rest));
         }
         self.viterbi_count_sp_raw(rest)

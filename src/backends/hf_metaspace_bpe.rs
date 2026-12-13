@@ -1920,61 +1920,71 @@ impl MetaspaceBpe {
         if segment.is_empty() {
             return 0;
         }
-        let mut total = 0u64;
-        let mut cache = MergeCache::for_len(segment.len());
-        visit_special_runs(
-            segment,
-            self.added_norm_sp_runs,
-            self.added_norm_nl_runs,
-            |is_run, rs, re| {
-                if is_run {
-                    total += 1;
-                } else {
-                    let sub = &segment[rs..re];
-                    self.for_each_streaming_chunk(sub, |s, e| {
-                        let raw = &sub[s..e];
-                        let prefix = prepend_sp && rs == 0 && s == 0;
-                        if !prefix {
-                            let rb = raw.as_bytes();
-                            let rlen = rb.len();
-                            if rlen == 1 {
-                                let b0 = rb[0];
-                                if b0 < 128 && self.ascii_sp_ids[b0 as usize] != NONE {
+        MergeCache::with_for_len(segment.len(), |mut cache| {
+            let mut total = 0u64;
+            visit_special_runs(
+                segment,
+                self.added_norm_sp_runs,
+                self.added_norm_nl_runs,
+                |is_run, rs, re| {
+                    if is_run {
+                        total += 1;
+                    } else {
+                        let sub = &segment[rs..re];
+                        self.for_each_streaming_chunk(sub, |s, e| {
+                            let raw = &sub[s..e];
+                            let prefix = prepend_sp && rs == 0 && s == 0;
+                            if !prefix {
+                                let rb = raw.as_bytes();
+                                let rlen = rb.len();
+                                if rlen == 1 {
+                                    let b0 = rb[0];
+                                    if b0 < 128 && self.ascii_sp_ids[b0 as usize] != NONE {
+                                        total += 1;
+                                        return true;
+                                    }
+                                } else if rlen == 2 {
+                                    let b0 = rb[0];
+                                    let b1 = rb[1];
+                                    if (b0 | b1) < 128
+                                        && self.ascii_sp_ids[b0 as usize] != NONE
+                                        && self.ascii_sp_ids[b1 as usize] != NONE
+                                    {
+                                        total += if self.ascii_sp_pairs
+                                            [((b0 as usize) << 7) | (b1 as usize)]
+                                            .0
+                                            != NONE
+                                        {
+                                            1
+                                        } else {
+                                            2
+                                        };
+                                        return true;
+                                    }
+                                } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
+                                    && self
+                                        .verified_single
+                                        .as_ref()
+                                        .is_some_and(|vs| vs.contains(rb))
+                                {
                                     total += 1;
                                     return true;
                                 }
-                            } else if rlen == 2 {
-                                let b0 = rb[0];
-                                let b1 = rb[1];
-                                if (b0 | b1) < 128
-                                    && self.ascii_sp_ids[b0 as usize] != NONE
-                                    && self.ascii_sp_ids[b1 as usize] != NONE
-                                {
-                                    total += if self.ascii_sp_pairs
-                                        [((b0 as usize) << 7) | (b1 as usize)]
-                                        .0
-                                        != NONE
-                                    {
-                                        1
-                                    } else {
-                                        2
-                                    };
+                                if let Some(cache) = cache.as_deref_mut() {
+                                    total +=
+                                        cache.count(rb, || self.count_raw_chunk_ex(raw, false));
                                     return true;
                                 }
                             }
-                            if let Some(cache) = &mut cache {
-                                total += cache.count(rb, || self.count_raw_chunk_ex(raw, false));
-                                return true;
-                            }
-                        }
-                        total += self.count_raw_chunk_ex(raw, prefix);
-                        true
-                    });
-                }
-                true
-            },
-        );
-        total
+                            total += self.count_raw_chunk_ex(raw, prefix);
+                            true
+                        });
+                    }
+                    true
+                },
+            );
+            total
+        })
     }
 
     /// Stream raw-text chunks on mathematically proven zero-crossing boundaries (both any
