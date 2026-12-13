@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { types } from 'node:util';
 import koffi from 'koffi';
 import { bindNative } from './abi.js';
@@ -7,12 +9,37 @@ const finalizer = new FinalizationRegistry(({ close, handle }) => close(handle))
 
 const libraries = new Map();
 const pooled = Symbol();
+// Only split archives declare platform packages. A standalone archive
+// never searches the application for a replacement native dependency.
+function packagedLibrary(file) {
+  const require = createRequire(import.meta.url);
+  const { optionalDependencies, version } = require('./package.json');
+  if (!optionalDependencies) return fileURLToPath(new URL('./native/' + file, import.meta.url));
+  const { platform, arch } = process;
+  const suffix = platform === 'linux' ? '-gnu' : '';
+  const id = Object.keys(optionalDependencies).find(name => name.endsWith(`/native-${platform}-${arch}${suffix}`));
+  if (!id || (platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime)) {
+    throw new Error(`No Tocolo package for ${platform}-${arch}. Set TOCOLO_LIBRARY to a compatible build.`);
+  }
+  try {
+    const manifest = require.resolve(id + '/package.json');
+    const pkg = require(manifest);
+    if (pkg.name !== id || pkg.version !== version || optionalDependencies[id] !== version ||
+        pkg.os?.[0] !== platform || pkg.cpu?.[0] !== arch ||
+        (platform === 'linux' && pkg.libc?.[0] !== 'glibc')) throw new Error('Platform or version mismatch');
+    return join(dirname(manifest), file);
+  } catch (cause) {
+    throw new Error(`Install ${id}@${version} with optional dependencies enabled or set TOCOLO_LIBRARY.`, { cause });
+  }
+}
+
+let packaged;
 function native(library = process.env.TOCOLO_LIBRARY) {
   if (!library && process.env.LEXCOUNT_LIBRARY) {
     throw new Error('Replace LEXCOUNT_LIBRARY with TOCOLO_LIBRARY pointing to a Tocolo build');
   }
   const file = { win32: 'tocolo.dll', darwin: 'libtocolo.dylib' }[process.platform] ?? 'libtocolo.so';
-  library = library || fileURLToPath(new URL('./native/' + file, import.meta.url));
+  library = library || (packaged ??= packagedLibrary(file));
   if (libraries.has(library)) return libraries.get(library);
   const api = bindNative(koffi.load(library));
   libraries.set(library, api);

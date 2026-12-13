@@ -19,15 +19,20 @@ class NativeReceipts(unittest.TestCase):
             ("darwin", "arm64", "macosx_11_0_arm64"),
             ("win32", "x64", "win_amd64"),
             ("linux", "x64", "manylinux_2_28_x86_64"),
+            ("linux", "arm64", None),
         ]:
-            distributions = [
-                ("python", f"tocolo_native-{tag}-py3-none-{wheel}.whl"),
-                ("node", f"tocolo-native-{tag}-{os}-{arch}.tgz"),
-            ]
-            if os != "win32":
-                distributions.append(
-                    ("python-abi3", f"tocolo_native-{tag}-cp310-abi3-{wheel}.whl")
-                )
+            distributions = [("tools", f"tocolo-tools-{tag}-{os}-{arch}.zip")]
+            if os == "darwin":
+                distributions.append(("ruby", f"tocolo-{tag}.gem"))
+            if wheel:
+                distributions.extend([
+                    ("python", f"tocolo_native-{tag}-py3-none-{wheel}.whl"),
+                    ("node", f"tocolo-native-{tag}-{os}-{arch}.tgz"),
+                ])
+                if os != "win32":
+                    distributions.append(
+                        ("python-abi3", f"tocolo_native-{tag}-cp310-abi3-{wheel}.whl")
+                    )
             for runtime, name in distributions:
                 archive = self.root / name
                 archive.write_bytes(name.encode())
@@ -67,6 +72,16 @@ class NativeReceipts(unittest.TestCase):
         receipt = read(self.root / (old_name + ".install.json"))
         write(self.root / (new_name + ".install.json"), dict(receipt, archive=new_name))
         with self.assertRaisesRegex(AssertionError, "unexpected or duplicate"):
+            verify(self.root, "fixture")
+
+    def test_missing_arm_kit(self):
+        next(self.root.glob("*linux-arm64.zip")).unlink()
+        with self.assertRaisesRegex(AssertionError, "missing native installs"):
+            verify(self.root, "fixture")
+
+    def test_changed_gem(self):
+        next(self.root.glob("*.gem")).write_bytes(b"changed")
+        with self.assertRaisesRegex(AssertionError, "artifact mismatch"):
             verify(self.root, "fixture")
 
     def test_missing_target(self):

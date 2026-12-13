@@ -14,11 +14,19 @@ For public diagnostics the offline release suite records the observed count for 
 
 Run [Release Artifacts](../.github/workflows/release.yml) manually with `publish` off for a dry run. This checks the packages without creating a draft or uploading to a registry. Pushing a matching version tag still creates a draft. Registry uploads require both the dispatch input and the repository setting.
 
-The builder records the source revision, version and SHA-256 of the crate, both WebAssembly packages, the binary and source JARs for both JVM adapters and the NuGet package in a job output. It checks the embedded manifests, tests the managed packages against the Linux library, verifies the packaged crate and runs Node probes against both staged bundles. A read-only job verifies the downloaded bytes, checks eight native installation receipts and regenerates the crate with the same Cargo version. It passes the digest of `SHA256SUMS` separately from the uploaded files.
+The builder records the source revision, version and SHA-256 of the crate, both WebAssembly packages, the binary and source JARs for both JVM adapters and the NuGet package in a job output. It checks the embedded manifests, tests the managed packages against the Linux library, verifies the packaged crate and runs Node probes against both staged bundles. A read-only job verifies the downloaded bytes, checks the native installation receipts and regenerates the crate with the same Cargo version. It passes the digest of `SHA256SUMS` separately from the uploaded files.
 
 The tag-only draft and registry jobs each validate the complete file list and digest again. Only the draft job can write repository contents. Only the registry job can request an identity token for npm provenance. Both use the `release` environment, which can require separate approvals. Set the repository variable `ENABLE_REGISTRY_PUBLISH=true` only when registry publishing is intended. The draft includes `portable.json` and `SHA256SUMS`. These checks detect changes between jobs. They depend on a trusted build and do not independently sign its output.
 
 Cargo packages the source again at publication. The [credential provider](../scripts/verification/release_archives.py) checks the [publish request checksum](https://doc.rust-lang.org/cargo/reference/credential-provider-protocol.html) before releasing a token. The earlier verification runs without registry secrets. The upload skips a second build to keep secret-bearing steps separate from dependency build scripts. Refresh action commit pins, the manylinux image digest and Rust and Twine versions together with a dry run. Test archive replacement and the provider protocol offline with `python3 -m unittest discover -s scripts/verification -p test_release_archives.py`.
+
+### Local developer kit
+
+Run `python3 scripts/package_native.py --only standalone` to build a platform ZIP containing the CLI, shared library, headers and notices. Test the unpacked contents with `python3 scripts/verification/native_install.py dist/*.zip`. Set `TOCOLO_LIBRARY` to the extracted library for dynamic bindings. The Ruby gem installs separately and uses the same library.
+
+The release workflow requests developer kits for Apple Silicon, Windows x64, Linux x64 and Linux ARM64. The ARM64 job builds on Ubuntu 24.04 and makes no claim of manylinux wheel compatibility. Only a successful native installation receipt qualifies each archive. The workflow tests the portable Ruby gem on macOS.
+
+The regular Node archive still includes its native library. For an offline registry rehearsal after the regular install has populated npm’s cache, run `python3 scripts/package_native.py --only npm` followed by `python3 scripts/verification/split_node.py`. The loader declares exact optional packages for each target. The rehearsal uses the placeholder scope `@tocolo-local` and private manifests. Registry publication stays disabled for these packages. Confirm control of a real scope and verify every target before changing that.
 
 ## Historical 2.0.0 development snapshot
 

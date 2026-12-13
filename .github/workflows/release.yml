@@ -28,6 +28,8 @@ jobs:
             label: macos-arm64
           - os: windows-latest
             label: windows-x64
+          - os: ubuntu-24.04-arm
+            label: linux-arm64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -46,17 +48,35 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - run: python scripts/package_native.py --only standalone
+      - name: Install and test the developer kit
+        run: python scripts/verification/native_install.py --out dist dist/*.zip
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        if: runner.os == 'macOS'
+        with:
+          ruby-version: '3.3'
+      - name: Build the portable gem and test it against the standalone library
+        if: runner.os == 'macOS'
+        run: |
+          (cd bindings/ruby && gem build tocolo.gemspec)
+          mv bindings/ruby/tocolo-*.gem dist/
+          python scripts/verification/native_install.py --out dist dist/*.gem
       - run: python scripts/package_native.py
+        if: runner.os != 'Linux'
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        if: runner.os != 'Linux'
         with:
           distribution: temurin
           java-version: '25'
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        if: runner.os != 'Linux'
         with:
           dotnet-version: '10.0.x'
       - name: Test Java, Kotlin and C# against the wheel library
+        if: runner.os != 'Linux'
         run: python scripts/verification/managed_install.py dist/*.whl
       - name: Verify native installs and record checksums
+        if: runner.os != 'Linux'
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
             mv dist/ctypes/*.whl dist/
@@ -86,9 +106,11 @@ jobs:
           for wheel in dist/*.whl dist/ctypes/*.whl; do
             auditwheel repair --only-plat --plat manylinux_2_28_x86_64 --wheel-dir wheelhouse "$wheel"
           done
-          /opt/python/cp313-cp313/bin/python scripts/verification/native_install.py --out wheelhouse wheelhouse/*.whl
           mkdir -p linux-so
           cp target/release/libtocolo.so linux-so/libtocolo.so
+          /opt/python/cp313-cp313/bin/python scripts/package_native.py --only standalone
+          mv dist/*.zip wheelhouse/
+          /opt/python/cp313-cp313/bin/python scripts/verification/native_install.py --out wheelhouse wheelhouse/*.whl wheelhouse/*.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-wheel
@@ -117,7 +139,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-linux-so
           path: linux-so
@@ -208,12 +230,12 @@ jobs:
           else
             python3 scripts/verification/release_identity.py --candidate
           fi
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
-      - name: Match all eight native archives to clean-install receipts
+      - name: Match all native archives to clean-install receipts
         run: python3 scripts/verification/native_install.py --verify "${{ runner.temp }}/release-assets"
       - name: Check crate, WASM and managed archives against the tested bytes
         id: checked
@@ -241,7 +263,7 @@ jobs:
       contents: write
     environment: release
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-release
           path: ${{ runner.temp }}/release-assets
@@ -286,7 +308,7 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-release
           path: ${{ runner.temp }}/release-assets

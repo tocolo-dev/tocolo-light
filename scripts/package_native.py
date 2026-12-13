@@ -252,7 +252,16 @@ def pack_npm(stage, files, archive_name):
     print(path)
 
 
-def node(native, notices):
+# Registry-layout rehearsal only. Keep these packages private until a
+# registry owner has been selected and each target has passed a native run.
+NODE_PLATFORMS = (("darwin", "arm64"), ("linux", "x64"), ("linux", "arm64"), ("win32", "x64"))
+
+
+def native_name(host, arch):
+    return f"@tocolo-local/native-{host}-{arch}" + ("-gnu" if host == "linux" else "")
+
+
+def node(native, notices, *, split=False):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         src = ROOT / "bindings/node"
@@ -270,11 +279,41 @@ def node(native, notices):
                 [node_bin, "-p", "JSON.stringify([process.platform,process.arch])"]
             ).decode("utf-8")
         )
-        package.update(os=[host], cpu=[arch])
+        if split:
+            if (host, arch) not in NODE_PLATFORMS:
+                raise ValueError(f"No platform package for {host}-{arch}")
+            (DIST / "npm").mkdir(exist_ok=True)
+            package.update(private=True, optionalDependencies={
+                native_name(*platform): VERSION for platform in NODE_PLATFORMS
+            })
+            package["files"].remove("native/**")
+        else:
+            package.update(os=[host], cpu=[arch])
         (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
         shutil.copy(src / "README.md", stage / "README.md")
         shutil.copy(ROOT / "LICENSE", stage / "LICENSE")
         (stage / "THIRD_PARTY.txt").write_bytes(notices)
+        if split:
+            # Keep the loader identical on all hosts. Native notices travel
+            # in the platform package containing that particular build.
+            shutil.copy(ROOT / "NOTICE", stage / "THIRD_PARTY.txt")
+            pack_npm(stage, files, f"npm/tocolo-native-{VERSION}.tgz")
+            with tempfile.TemporaryDirectory() as temp:
+                platform_stage = Path(temp)
+                name = native_name(host, arch)
+                meta = dict(name=name, version=VERSION, license="MIT", private=True,
+                            os=[host], cpu=[arch], files=[LIB, "THIRD_PARTY.txt"])
+                if host == "linux":
+                    meta["libc"] = ["glibc"]
+                (platform_stage / "package.json").write_text(json.dumps(meta), encoding="utf-8")
+                (platform_stage / "README.md").write_text(
+                    "Platform library for tocolo-native. Install the matching loader.\n", encoding="utf-8"
+                )
+                shutil.copy(ROOT / "LICENSE", platform_stage)
+                (platform_stage / "THIRD_PARTY.txt").write_bytes(notices)
+                shutil.copy2(native, platform_stage / LIB)
+                pack_npm(platform_stage, [LIB], f"npm/{name.split('/')[1]}-{VERSION}.tgz")
+            return
         (stage / "native").mkdir()
         dest_lib = stage / "native" / LIB
         shutil.copy2(native, dest_lib)
@@ -295,9 +334,26 @@ def supports_accelerator():
     )
 
 
+def standalone(native, packaged, notices, env):
+    """One developer kit per host. Only include the files from this build."""
+    arch = platform.machine().lower()
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(arch, arch)
+    cli = native.with_name("tocolo.exe" if sys.platform == "win32" else "tocolo")
+    check_build_paths(cli, env)
+    path = DIST / f"tocolo-tools-{VERSION}-{sys.platform}-{arch}.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for item in [cli, packaged, ROOT / "bindings/include/tocolo.h",
+                     ROOT / "bindings/cpp/tocolo.hpp", ROOT / "LICENSE"]:
+            archive.write(item, item.name)
+        if sys.platform == "win32":
+            archive.write(native.with_suffix(".dll.lib"), "tocolo.dll.lib")
+        archive.writestr("THIRD_PARTY.txt", notices)
+    print(path)
+
+
 def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
     build_env = os.environ.copy()
-    build_args = ["--features", "ffi,parallel"]
+    build_args = ["--features", "cli,ffi,parallel" if only == "standalone" else "ffi,parallel"]
     library = LIB
     link_args = []
     if accelerated:
@@ -323,6 +379,7 @@ def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
                 "--release",
                 *build_args,
                 "--lib",
+                *(["--bin", "tocolo"] if only == "standalone" else []),
                 *link_args,
             ],
             cwd=ROOT,
@@ -369,6 +426,8 @@ def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
             subprocess.run(["codesign", "--force", "--sign", "-", packaged], check=True)
         if prebuilt is None:
             check_build_paths(packaged, build_env)
+        if only == "standalone":
+            standalone(native, packaged, notices, build_env)
         if only == "library":
             directory = DIST / "native"
             directory.mkdir(exist_ok=True)
@@ -381,15 +440,16 @@ def build(only, prebuilt=None, *, accelerated=False, directory=DIST):
             print(directory / LIB)
         if only in ("wheel", "both"):
             wheel(packaged, notices, accelerated=accelerated, directory=directory)
-        if only in ("node", "both"):
-            node(packaged, notices)
+        if only in ("node", "both", "npm"):
+            node(packaged, notices, split=only == "npm")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--only", choices=["wheel", "node", "both", "library", "accelerator", "ctypes"], default="both",
-        help="wheel selects PyO3 when supported. both also builds Node and a ctypes wheel. "
+        "--only", choices=["wheel", "node", "both", "library", "standalone", "npm", "accelerator", "ctypes"], default="both",
+        help="standalone builds the CLI and C/C++ kit. npm builds private split packages. "
+             "wheel selects PyO3 when supported. both also builds Node and a ctypes wheel. "
              "ctypes and accelerator force a variant in a separate subdirectory.",
     )
     parser.add_argument(
@@ -397,6 +457,8 @@ def main():
         help="Package an existing C library. Python wheels built from it always use ctypes.",
     )
     opts = parser.parse_args()
+    if opts.only == "standalone" and opts.prebuilt_lib:
+        parser.error("standalone builds the CLI and the library from the same source")
     preferred = supports_accelerator() and opts.prebuilt_lib is None
     if opts.only == "accelerator":
         if not preferred:
