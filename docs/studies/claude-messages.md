@@ -18,6 +18,56 @@ with Counter("claude-fable-5-2") as model:
 | 6 tokens | Opus 4.8, Sonnet 5, Fable 5 and Opus 5 |
 | 8 tokens | Fable 5.1, Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 |
 
+## Full request estimates
+
+Use `anthropic_messages_detailed` with the original [Messages](https://platform.claude.com/docs/en/api/messages) payload. Its `total` estimates the input for the whole request. A standalone image count covers only visual patches. A standalone text count omits message framing. Don't add either to the returned total.
+
+```python
+from tocolo import Counter
+
+with Counter("claude-sonnet-5-5") as counter:
+    request = {
+        "system": "Be concise.",
+        "messages": [{"role": "user", "content": "한국어로 답해 주세요."}],
+    }
+    usage = counter.anthropic_messages_detailed(request)
+    assert usage["quality"] == "estimate"
+    assert usage["total"] == sum(usage["breakdown"].values())
+    print(usage["total"], usage.get("warnings", []))
+```
+
+## What changes the estimate
+
+- **Text and turns.** For one plain text-only user message on a supported profile, Tocolo joins consecutive text parts without a separator. Splitting a Korean syllable or moving a newline across a block boundary can change the result of counting each part separately. Use the top-level `system` field. The Messages adapter rejects a `system` role inside `messages`. Simple system prompts and user–assistant–user exchanges have their own measured framing on [selected profiles](../../src/request/anthropic/framing.rs).
+- **Tools.** Tocolo adds the tool prompt once. It uses the [published token counts](https://platform.claude.com/docs/en/about-claude/pricing#tool-use) where available. Otherwise it estimates the size and reports `anthropic_tool_prompt_unpublished`. Definition costs use the name, description, a spaced serialization of the schema and estimated delimiters. The cost of selecting a tool enters the prefix after the system blocks. The adapter rejects server tools, MCP and `defer_loading: true`. A [deferred schema](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) may never enter the context.
+- **Thinking.** On Claude 4.5 and 4.6, Tocolo adds an estimated 29 input tokens for manual thinking with a budget of at least 1,024. This requires one uncached user string or text block without `effort` or `task_budget`. Two matched pairs gave the same increase on [Sonnet](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_thinking_prompt.yaml) and [Haiku](https://github.com/crmne/ruby_llm/blob/6626b07b928cf993e1409f1d559f545810f14fd5/spec/fixtures/vcr_cassettes/chat_count_tokens_with_anthropic_claude-haiku-4-5_counts_requests_with_thinking_enabled.yml). This adjustment excludes adaptive thinking, tool requests, system prompts and schemas. Tocolo never adds the requested output budget to the input count.
+- **Structured output.** A `json_schema` format with an object schema adds 140 estimated instruction tokens once, in addition to the compact format object. The [provider describes the extra prompt](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#prompt-modification-and-token-costs). Its wording and size can change. Other format shapes retain an omission warning.
+- **Caching and history.** `cached_input_tokens` identifies an eligible prefix, including a possible zero. [Actual cache reads and writes](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) depend on prior calls. For a [stored thread](https://platform.claude.com/docs/en/build-with-claude/message-threads), supply the complete local history without the continuation reference. An ID alone cannot recover prior context.
+
+## Images and PDFs
+
+A plain user turn with one inline image adds three estimated framing tokens, whether or not it includes text. Multiple images, documents, tools, output schemas, history and system prompts fall outside this adjustment. Text split into multiple caption blocks retains the same image framing. This last property is a local consistency rule.
+
+[Visual tokens](https://platform.claude.com/docs/en/build-with-claude/vision) are computed from resized dimensions. For example, 1920 × 1080 uses 1,560 patches on Sonnet 4.6 and 2,691 on Sonnet 5.5. [PDF pages](https://platform.claude.com/docs/en/build-with-claude/pdf-support) always use the standard tier. Tocolo budgets its maximum of 1,568 visual tokens per page plus locally extracted text. That visual allowance can be high. Missing text and [citation instructions](https://platform.claude.com/docs/en/build-with-claude/citations#token-costs) can make the overall estimate low.
+
+One [Sonnet 5.5 PDF](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_anthropic/test_document_binary_content_input.yaml) was 31 tokens low. With citations, comparable recordings on [Sonnet 4.5](https://github.com/pydantic/pydantic-ai/blob/97b06fff7f8d8355671da38d378fd472755c756a/tests/models/cassettes/test_citations/test_document_citations%5Banthropic-pdf%5D.yaml) and [Sonnet 5.5](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_citations/test_document_citations%5Banthropic-pdf%5D.yaml) were 525 and 854 tokens low. Tocolo reports `anthropic_citation_overhead_not_counted`. Use reported usage for billing and leave headroom when checking long or citation-heavy inputs.
+
+## Evidence and limits
+
+The December 12, 2026 review compared selected public recordings with local counts before and after the framing changes. Some examples informed development, and some groups overlap. Repeated formats and prompts reduce the number of independent tests. These samples cannot predict the error rate for an application.
+
+| Recorded requests | What was compared | Before | After |
+| --- | --- | ---: | ---: |
+| 90 [ReqLLM Messages](../live-verification.md#replay-a-larger-public-sample) | Mean absolute error, tokens | 49.26 | 26.53 |
+| 71 comparable Claude 5.x requests from [Cloudflare](https://github.com/cloudflare/cloudflare-docs/tree/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models) and two Pydantic AI revisions ([first](https://github.com/pydantic/pydantic-ai/tree/11efbf606e9767bda88e12c261997327b75e80f5/tests/models/cassettes/test_anthropic), [second](https://github.com/pydantic/pydantic-ai/tree/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models)) | Matched totals | 28 | 53 |
+| 34 additional [Claude 5.x client-tool requests](https://github.com/pydantic/pydantic-ai/tree/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests) held back from fitting | Matched totals | 0 | 27 |
+| 29 no-tool schema requests including [n8n](https://github.com/n8n-io/n8n/tree/35d1c49731eb2f5cba84ca72cdb9266f4d5c64f7/packages/%40n8n/agents/src/__tests__/integration/cassettes/structured-output) | Mean absolute error, tokens | 143.66 | 10.76 |
+| 17 plain single-image requests including [ellmer](https://github.com/tidyverse/ellmer/blob/8689612cf21940055122fc4c2202aec6169f5f0a/tests/testthat/_vcr/anthropic-images.yml) and [Braintrust](https://github.com/braintrustdata/braintrust-sdk-python/blob/dc5be6b8e58fcf52e0907af1864ed7658ebdf9e4/py/src/braintrust/integrations/anthropic/cassettes/0.48.0/test_anthropic_messages_create_with_image_attachment_input.yaml) | Matched totals | 0 | 16 |
+
+All eight held-back single-image requests matched. None of the 29 schema requests matched exactly. One of the 34 tool requests worsened by ten tokens. Multi-turn tool use, citation-enabled documents, task budgets and thinking history remain particularly uncertain. Rejections earn no accuracy credit.
+
+[Run the processor comparisons](../../verification/README.md#multimodal-processor-comparisons) to check both image tiers, PDF accounting and mixed Messages locally. The [larger replay](../live-verification.md#replay-a-larger-public-sample) separately tests the 90 ReqLLM inputs against recorded usage.
+
 ## Measured complete requests
 
 We compared the public package method to recorded request totals without subtracting a frame. Cloudflare’s catalog includes 38 qualifying receipts across 15 provider aliases. All 38 matched. Nine of those receipts also identify one of three dated snapshots. Each snapshot produced the same result as its alias. For streams the scorer reads the input count from the initial message event and checks for a complete stream. Some requests specify thinking or output options. Agreement on those examples leaves other option combinations unverified. [Recorded requests](https://github.com/cloudflare/cloudflare-docs/tree/d249ca92b72d010e182c746768489e7ac5e0edd6/src/content/catalog-models) · [Counts and response IDs](../evidence/claude-message-results.json)

@@ -189,15 +189,16 @@ impl Counter {
         let n = drop_order.len();
         let mut min_candidate = None;
         if n > 0 && cap.additive_messages {
+            let claude_dialogue = self.model().backend == crate::Backend::Claude
+                && request.tools.is_empty()
+                && request.response_format.is_none();
             let subtract_dropped = |drop_count: usize,
                                     cand: &Request|
              -> Result<RequestCount, Error> {
-                let claude_single_edge = self.model().backend == crate::Backend::Claude
-                    && cand.messages.len() == 1
-                    && cand.system.is_none()
-                    && cand.tools.is_empty()
-                    && cand.response_format.is_none();
-                if claude_single_edge || !initial.warnings.is_empty() {
+                // Removing history can switch to a measured single turn,
+                // system prompt or three-turn Claude frame.
+                let claude_frame_edge = claude_dialogue && matches!(cand.messages.len(), 1 | 3);
+                if claude_frame_edge || !initial.warnings.is_empty() {
                     return self.count_request(cand);
                 }
                 let mut bd = initial.breakdown.clone();
@@ -234,13 +235,24 @@ impl Counter {
             };
             let mut removed = 0u64;
             let mut found_drop = None;
+            let mut remaining = request.messages.len();
             for (k, &g) in drop_order.iter().enumerate() {
+                remaining -= groups[g].len();
                 for &idx in &groups[g] {
                     removed = removed
                         .saturating_add(cap.messages[idx].total())
                         .saturating_add(cap.message_extra_framing[idx]);
                 }
-                if initial.total.saturating_sub(removed) <= input_budget {
+                // Three plain Claude turns can save one token on each of
+                // two boundaries. Let the full recount decide before we
+                // discard a turn that might still fit.
+                let projected = initial.total.saturating_sub(removed);
+                if projected <= input_budget
+                    || (claude_dialogue
+                        && request.system.is_none()
+                        && remaining == 3
+                        && projected.saturating_sub(2) <= input_budget)
+                {
                     found_drop = Some(k + 1);
                     break;
                 }

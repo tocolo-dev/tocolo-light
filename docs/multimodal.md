@@ -127,6 +127,12 @@ Check the dedicated `video` capability first. Most generation models with only a
 - [MiMo V2.6](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/tree/c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8) uses 32px cells and 24 kHz audio patches. [GLM-4.6V](https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46) first [upscales the shorter side to at least 28 pixels](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/glm46v/image_processing_glm46v.py#L57-L60) and duplicates stills before temporal merging. [GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/processor_config.json) sets 16–8,000 image cells. Related hosted routes are estimates.
 - [OpenAI image rules](https://developers.openai.com/api/docs/guides/images-vision) on newly mapped Pro, Codex and GPT-6 variants transfer a related published grid. [PDF inputs](https://developers.openai.com/api/docs/guides/pdf-files) use selectable text plus a fixed 1,105-token estimate per page. Neither calculation certifies a provider's rasterization or billing. See [Astra video reads](application.md#gpt-63-astra-video-reads).
 
+### Claude images and documents
+
+Use `image(width, height)` to count visual patches. Claude selects the [resolution tier](https://platform.claude.com/docs/en/build-with-claude/vision) automatically. The native Messages adapter accepts inline PNG, JPEG, GIF and WebP images and checks a declared MIME type against the header. It does not fetch URLs or validate every pixel.
+
+For complete prompts use [the Messages adapter](studies/claude-messages.md#images-and-pdfs). PDFs combine local text extraction with an allowance of 1,568 visual tokens per page, including on models with high-resolution image support. A scan, blank page or missing font mapping can trigger `scanned_warning`. Tocolo does no OCR. Check the warning list for omitted citation instructions.
+
 ### Kanana 2 O
 
 For `kakaocorp/kanana-2-o-1.3b`, use one user message with text, still images or mono audio. The estimates follow the [pinned processor settings](https://huggingface.co/kakaocorp/kanana-2-o-1.3b/blob/5112669c1f031c13c2e648c23fdaaa6e33ad88e3/preprocessor_config.json). Video is unsupported.

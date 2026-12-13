@@ -120,7 +120,7 @@ The release suite replays 53 [ReqLLM recordings](https://hexdocs.pm/req_llm/fixt
 | OpenRouter chat completions | 12 | 4 | −69 to +6 |
 | OpenAI embeddings, including batched input | 4 | 4 | 0 |
 | OpenAI Responses | 4 | 1 | −39 to +28 |
-| Anthropic Messages | 6 | 1 | −168 to 0 |
+| Anthropic Messages | 6 | 5 | −28 to 0 |
 | Google generateContent | 5 | 0 | −98 to +21 |
 
 The raw text count matched five of the 22 routed embedding observations. Including the checkpoint’s single-sequence markers raised that to 20. The 17 with a pinned Hugging Face tokenizer all matched the default postprocessor. Thirteen added two tokens. Qwen3-Embedding 4B and 8B added one. Both Perplexity v1 checkpoints added none. The two remaining differences were Gemini Embedding 001 (one token low) and Mistral Embed (two low). Use the [per-input limits](multimodal.md#short-text-windows) to avoid reserving those positions twice. A single prompt cannot establish which postprocessor a host uses.
@@ -130,6 +130,8 @@ These are diagnostics on selected prompts. They do not establish an accuracy rat
 The offline `closed` lane also parses real recorded [Nova Pro](https://github.com/agentjido/req_llm/blob/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/amazon_nova_pro_v1/basic.json) and [Grok 4.3](https://github.com/agentjido/req_llm/blob/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/x_ai_grok_4_3/basic.json) usage. On the same visible three-token input, the recorded totals were 3 and 133. Local generic chat framing gave 10 on both. The Grok request included a reasoning setting. Two observations cannot establish a constant correction.
 
 ## Replay a larger public sample
+
+The [Claude analysis](studies/claude-messages.md#evidence-and-limits) separates measured request changes from the remaining uncertainty around tools, schemas and media. The six direct Messages rows above overlap the larger sample below.
 
 With the current wheel, PyYAML, Hugging Face `tokenizers` and the verified cache installed, point the script at a local [ReqLLM checkout](https://github.com/agentjido/req_llm/tree/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures) at commit `cfae953f36c471f39cd9aee1038d3dce086ae973`.
 

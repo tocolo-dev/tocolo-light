@@ -680,7 +680,7 @@ pub(crate) fn count_part(
                 let pdf = counter.pdf_bytes(data)?;
                 if pdf.scanned_warning {
                     warnings.push(
-                        "scanned PDF detected: no selectable text extracted (visual allowance only)"
+                        "At least one PDF page had no extractable text. Only its visual allowance was counted."
                             .into(),
                     );
                 }
@@ -720,7 +720,15 @@ pub(crate) fn single_user_request_count(
 ) -> Result<RequestCount, Error> {
     let single = counter.user_message(text)?;
     let breakdown = if need_text_split {
-        let raw = counter.text_tokens(text)?;
+        // Claude adds a fixed frame to exactly the same raw count. Other
+        // templates can retokenize across the boundary and need both counts.
+        let raw = if counter.model().backend == Backend::Claude {
+            single
+                .tokens
+                .saturating_sub(anthropic::claude_base_overhead(counter))
+        } else {
+            counter.text_tokens(text)?
+        };
         CountBreakdown {
             text: raw.min(single.tokens),
             framing: single.tokens.saturating_sub(raw),

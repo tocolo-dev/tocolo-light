@@ -448,8 +448,15 @@ impl Counter {
                         && let Ok(n) = openai::count_single_tool_body(self, tool)
                     {
                         n
+                    } else if is_claude {
+                        super::anthropic::tool_body_tokens(
+                            self,
+                            &tool.name,
+                            tool.description.as_deref(),
+                            tool.parameters.as_ref(),
+                        )?
                     } else {
-                        let mut n: u64 = if is_claude { 16 } else { 0 };
+                        let mut n: u64 = 0;
                         n = n.saturating_add(self.text_tokens(&tool.name)?);
                         if let Some(desc) = &tool.description {
                             n = n.saturating_add(self.text_tokens(desc)?);

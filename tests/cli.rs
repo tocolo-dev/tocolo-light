@@ -737,6 +737,7 @@ fn malformed_anthropic_fields_are_not_silently_retried_as_chat() {
         json!({"system":false}),
         json!({"system":[{}]}),
         json!({"mcp_servers":"bad"}),
+        json!({"thread":{"type":"continue","previous_message_id":"msg_private"}}),
     ] {
         row["messages"] = json!([{"role":"user","content":"hello"}]);
         std::fs::write(&path, row.to_string()).unwrap();
@@ -859,12 +860,22 @@ fn claude_profiles_preserve_forced_tool_choice_and_thinking_warnings() {
         .iter()
         .find(|s| s["label"] == "tools_overhead")
         .unwrap();
-    assert_eq!(overhead["tokens"], 589);
+    // Forced selection renders the one-token tool name once outside the body.
+    assert_eq!(overhead["tokens"], 589 + 2 + 1);
     let thinking =
         probe(json!({"messages":messages,"thinking":{"type":"enabled","budget_tokens":1024}}));
     assert_eq!(
         thinking["warnings"][0],
-        "anthropic_thinking_configuration_not_counted"
+        "anthropic_manual_thinking_overhead_estimated"
+    );
+    let serial = probe(json!({
+        "messages":messages,
+        "tools":[{"name":"x","input_schema":{"type":"object"}}],
+        "tool_choice":{"type":"auto","disable_parallel_tool_use":true}
+    }));
+    assert_eq!(
+        serial["warnings"][0],
+        "anthropic_parallel_tool_use_configuration_not_counted"
     );
 }
 

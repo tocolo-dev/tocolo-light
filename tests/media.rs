@@ -750,6 +750,69 @@ fn wave1_and_wave2_ogg_eos_granule_and_multipage_pdf_regressions() {
 
 #[cfg(feature = "pdf")]
 #[test]
+fn pdf_pages_without_text_warn_even_in_mixed_documents() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    use tocolo::Quality;
+    let build = |first: &[u8], second: &[u8]| {
+        let mut pdf = lopdf::Document::load_mem(include_bytes!("fixtures/two-pages.pdf")).unwrap();
+        for (page, stream) in [(1, first), (2, second)] {
+            pdf.change_page_content(pdf.get_pages()[&page], stream.to_vec())
+                .unwrap();
+        }
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        bytes
+    };
+    let empty = b"BT /F1 10 Tf T* ET";
+    let drawn = b"BT /F1 10 Tf (a page) Tj ET";
+    let blank = build(empty, b"BT /F1 10 Tf (   ) Tj ET");
+    let first = build(empty, drawn);
+    let second = build(drawn, empty);
+    let prefixed = build(&[empty.as_slice(), b" ", drawn.as_slice()].concat(), empty);
+    for id in [
+        "gpt-4o",
+        "claude-sonnet-4-6",
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let no_text = c.pdf_bytes(&blank).unwrap();
+        assert!(no_text.scanned_warning);
+        assert_eq!(no_text.tokens, no_text.visual_allowance);
+        assert_eq!(no_text.extracted_text.unwrap().tokens, 0);
+        let mixed = c.pdf_bytes(&first).unwrap();
+        assert_eq!(mixed, c.pdf_bytes(&second).unwrap());
+        assert_eq!(mixed, c.pdf_bytes(&prefixed).unwrap());
+        assert_eq!(mixed.pages, 2);
+        assert!(mixed.scanned_warning);
+        assert_eq!(
+            mixed.tokens,
+            mixed.visual_allowance + c.text_tokens("a page\n").unwrap()
+        );
+        if id.starts_with("claude-") {
+            assert_eq!(mixed.visual_allowance, 3136);
+            let body = serde_json::from_value(json!({
+                "messages":[{"role":"user","content":[
+                    {"type":"document","source":{"type":"base64","media_type":"application/pdf","data":STANDARD.encode(&first)}},
+                    {"type":"text","text":"요약해 주세요."}
+                ]}]
+            })).unwrap();
+            let receipt = c.anthropic_messages_detailed(&body).unwrap();
+            assert_eq!(receipt.quality, Quality::Estimate);
+            assert_eq!(receipt.breakdown.pdf, mixed.tokens);
+            assert!(
+                receipt
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("no extractable text"))
+            );
+        }
+    }
+}
+
+#[cfg(feature = "pdf")]
+#[test]
 fn pdf_text_spacing_does_not_depend_on_numeric_spelling() {
     let counter = Counter::new("gpt-4o", Options::default()).unwrap();
     let tokens = |offset: &str| {

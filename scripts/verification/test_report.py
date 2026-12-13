@@ -491,7 +491,7 @@ class ReleaseCheck(unittest.TestCase):
         )
         with patch("report.read_run", return_value=(self.run_info, evidence)):
             self.assertIn(
-                "| voyage.processor | passed | 14 | 42 | – | – | 8 |", release(None)
+                "| voyage.processor | passed | 14 | 42 | – | – | – | 8 |", release(None)
             )
 
     def test_processor_requires_each_modality(self):

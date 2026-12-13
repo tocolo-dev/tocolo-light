@@ -180,6 +180,12 @@ def to_openai_chat(probe: dict, model: str) -> dict:
 
 
 def to_anthropic_payload(probe: dict, model: str) -> dict:
+    # A dropped control would disappear from both the estimate and the wire hash.
+    if probe.keys() - {"name", "messages", "system", "tools"} or any(
+        tool.keys() - {"name", "description", "parameters"}
+        for tool in probe.get("tools", ())
+    ):
+        raise ValueError("unmapped Anthropic probe field")
     req = {"model": model, "messages": probe["messages"]}
     if "system" in probe:
         req["system"] = probe["system"]

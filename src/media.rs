@@ -48,8 +48,10 @@ fn cohere_command_a(w: u64, h: u64, detail: Detail) -> Result<u64, Error> {
 fn claude(w: u64, h: u64, high: bool) -> u64 {
     let (edge, budget) = if high { (2576, 4784) } else { (1568, 1568) };
     let (long, short) = (w.max(h), w.min(h));
-    let short_at =
-        |n: u64| ((short as f64 * n as f64 / long as f64).round_ties_even() as u64).max(1);
+    // Match Anthropic's ratio-first arithmetic. Reordering the division can
+    // round a half-pixel onto a different 28px patch row.
+    let aspect_ratio = long as f64 / short as f64;
+    let short_at = |n: u64| ((n as f64 / aspect_ratio).round_ties_even() as u64).max(1);
     let mut lo = 1;
     let mut hi = long.min(edge) + 1;
     while lo + 1 < hi {
@@ -503,7 +505,8 @@ pub struct PdfCount {
     pub extracted_text: Option<Count>,
     /// Per-page visual token allowance summed across all pages.
     pub visual_allowance: u64,
-    /// True when a text+vision PDF rule extracted zero selectable text tokens on a nonempty document.
+    /// True when a text+vision rule found a page without extractable text.
+    /// A blank page or unsupported font can trigger this as well as a scan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scanned_warning: bool,
 }
@@ -891,7 +894,8 @@ impl Counter {
             Ok(())
         }
 
-        for (idx, (&(_, page_id), cids)) in pages.iter().zip(page_content_ids.iter()).enumerate() {
+        let mut missing_text = false;
+        for (&(_, page_id), cids) in pages.iter().zip(&page_content_ids) {
             // Decompress each page's content stream once and charge every page reference against
             // `remaining_decompressed` so thousands of pages sharing one huge non-text stream
             // cannot amplify CPU/RAM 10,000× while avoiding `lopdf`'s O(P² log P) per-page
@@ -1025,7 +1029,7 @@ impl Counter {
                         }
                         "'" => {
                             if let Some(encoding) = current_encoding {
-                                if !page_text.ends_with('\n') {
+                                if !page_text.is_empty() && !page_text.ends_with('\n') {
                                     page_text.push('\n');
                                 }
                                 collect_pdf_text(&mut page_text, encoding, &operation.operands)?;
@@ -1033,7 +1037,7 @@ impl Counter {
                         }
                         "\"" => {
                             if let Some(encoding) = current_encoding {
-                                if !page_text.ends_with('\n') {
+                                if !page_text.is_empty() && !page_text.ends_with('\n') {
                                     page_text.push('\n');
                                 }
                                 if let Some(string_operand) = operation.operands.get(2) {
@@ -1045,7 +1049,7 @@ impl Counter {
                                 }
                             }
                         }
-                        "T*" | "ET" if !page_text.ends_with('\n') => {
+                        "T*" | "ET" if !page_text.is_empty() && !page_text.ends_with('\n') => {
                             page_text.push('\n');
                         }
                         _ => {}
@@ -1069,7 +1073,13 @@ impl Counter {
                 }
             }
 
-            if idx > 0 && !extracted.is_empty() && !page_text.is_empty() {
+            // A PDF producer may set a font and close the text object
+            // without drawing anything. Don't charge a separator for it.
+            if page_text.trim().is_empty() {
+                missing_text = true;
+                continue;
+            }
+            if !extracted.is_empty() {
                 extracted.push('\n');
             }
             if extracted.len().saturating_add(page_text.len()) > MAX_PDF_EXTRACTED_BYTES {
@@ -1086,7 +1096,7 @@ impl Counter {
             _ => 1568,
         };
         let visual = per_page_visual * pages.len() as u64;
-        let scanned_warning = extracted.trim().is_empty() || text.tokens == 0;
+        let scanned_warning = missing_text || text.tokens == 0;
         Ok(PdfCount {
             tokens: text.tokens + visual,
             quality: Quality::Estimate,
@@ -1302,10 +1312,16 @@ mod tests {
             (1, 1, 1),
             (28, 28, 1),
             (29, 28, 2),
+            (3136, 953, 1008),
             (u32::MAX as u64, 1, 56),
         ] {
             assert_eq!(claude(w, h, false), cost);
             assert_eq!(claude(h, w, false), cost);
+        }
+        // https://platform.claude.com/docs/en/build-with-claude/vision-coordinates
+        for (w, h, cost) in [(5152, 1009, 1748), (3864, 3809, 4761)] {
+            assert_eq!(claude(w, h, true), cost);
+            assert_eq!(claude(h, w, true), cost);
         }
     }
 }

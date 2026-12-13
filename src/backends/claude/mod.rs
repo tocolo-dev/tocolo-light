@@ -184,11 +184,16 @@ impl ClaudeTokenizer {
         Self { version }
     }
 
+    pub(crate) const fn message_overhead(self) -> u64 {
+        FamilyConfig::for_version(self.version).message_overhead as u64
+    }
+
     pub(crate) fn content_count(self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
-        self.token_count(text) - FamilyConfig::for_version(self.version).message_overhead as u64
+        let config = FamilyConfig::for_version(self.version);
+        engine::count(&strip_namespace(text), config, vocabulary())
     }
 
     pub(crate) fn absorbs_trailing_whitespace(self) -> bool {
@@ -230,8 +235,7 @@ impl ClaudeTokenizer {
     /// Counts one user message, including the family-specific message frame.
     #[must_use]
     pub fn token_count(self, text: &str) -> u64 {
-        let config = FamilyConfig::for_version(self.version);
-        config.message_overhead as u64 + engine::count(&strip_namespace(text), config, vocabulary())
+        self.content_count(text) + self.message_overhead()
     }
 }
 

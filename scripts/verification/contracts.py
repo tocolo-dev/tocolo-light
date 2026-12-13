@@ -398,6 +398,138 @@ def media_count(actual, tokens, quality="estimate", unit="tokens"):
     expect(actual, {"tokens": tokens, "quality": quality, "unit": unit})
 
 
+def claude_media():
+    # https://platform.claude.com/docs/en/build-with-claude/vision-coordinates
+    # Descend through pixel sizes instead of using the runtime's binary search.
+    def visual(w, h, high):
+        edge, budget = (2576, 4784) if high else (1568, 1568)
+        ratio = max(w, h) / min(w, h)
+        for side in range(min(max(w, h), edge), 0, -1):
+            short = max(1, round(side / ratio))
+            tokens = math.ceil(side / 28) * math.ceil(short / 28)
+            if tokens <= budget:
+                return tokens
+        raise AssertionError((w, h))
+
+    # https://platform.claude.com/docs/en/build-with-claude/vision
+    examples = {
+        (200, 200): (64, 64),
+        (1000, 1000): (1296, 1296),
+        (1092, 1092): (1521, 1521),
+        (1920, 1080): (1560, 2691),
+        (2000, 1500): (1564, 3888),
+        (3840, 2160): (1560, 4784),
+    }
+    # Half-pixel ties where changing floating-point operation order can cross a patch.
+    sizes = set(examples) | {
+        (1, 1),
+        (28, 28),
+        (29, 28),
+        (1, 8000),
+        (2354, 2017),
+        (2522, 1905),
+        (3136, 953),
+        (4708, 4034),
+        (5044, 3810),
+        (6272, 1906),
+        (7062, 6051),
+        (7566, 5715),
+        (3864, 3809),
+        (4200, 3473),
+        (4368, 3361),
+        (5152, 225),
+        (5152, 1009),
+        (7728, 7618),
+    }
+    rng = random.Random(28)
+    sizes.update((rng.randint(1, 8000), rng.randint(1, 8000)) for _ in range(32))
+    sizes |= {(h, w) for w, h in sizes}
+    refs = {}
+    for high in (False, True):
+        refs[high] = {d: visual(*d, high) for d in sorted(sizes)}
+        for d, expected in examples.items():
+            expect(refs[high][d], expected[high])
+
+    def block(kind, mime, data):
+        return {
+            "type": kind,
+            "source": {
+                "type": "base64",
+                "media_type": mime,
+                "data": base64.b64encode(data).decode("ascii"),
+            },
+        }
+
+    png, pdf = FIXTURES / "square.png", FIXTURES / "two-pages.pdf"
+    image = block("image", "image/png", png.read_bytes())
+    document = block("document", "application/pdf", pdf.read_bytes())
+    question = "Compare the files. 두 파일의 차이는?"
+    text = {"type": "text", "text": question, "cache_control": {"type": "ephemeral"}}
+    request = {"messages": [{"role": "user", "content": [image, document, text]}]}
+    bad = block("image", "image/jpeg", png.read_bytes())
+    mismatch = {"messages": [{"role": "user", "content": [bad]}]}
+    ids = [
+        m["id"] for m in read(ROOT / "data/models.json") if m["provider"] == "anthropic"
+    ]
+    for model in ids:
+        # Determine the tier from the published version boundary, independent of
+        # the catalog's vision field. Require review for new naming conventions.
+        version = re.fullmatch(
+            r"claude-(?:opus|haiku|sonnet|fable)-([45])(?:-(\d))?(?:-\d{8})?", model
+        )
+        require(version, f"review Claude image tier for {model}")
+        high = (int(version[1]), int(version[2] or 0)) >= (4, 7)
+        with Counter(model) as c:
+            for (w, h), tokens in refs[high].items():
+                media_count(c.image(w, h), tokens, "formula")
+            icon = c.image_file(png)
+            media_count(icon, 4, "formula")
+            expect(c.image_bytes(png.read_bytes()), icon)
+            # PDF pages use the standard tier even on high-resolution models.
+            result = c.pdf_file(pdf)
+            expect(c.pdf_bytes(pdf.read_bytes()), result)
+            n = c.text_tokens("hello world\nsecond page")
+            expect(
+                result,
+                {
+                    "quality": "estimate",
+                    "pages": 2,
+                    "extracted_text": {"tokens": n},
+                    "visual_allowance": 3136,
+                    "tokens": 3136 + n,
+                },
+            )
+            require(not result.get("scanned_warning"), model)
+            mixed = c.anthropic_messages_detailed(request)
+            total = sum(mixed["breakdown"].values())
+            expect(
+                mixed,
+                {
+                    "quality": "estimate",
+                    "total": total,
+                    "cached_input_tokens": total,
+                    "breakdown": {
+                        "images": 4,
+                        "pdf": result["tokens"],
+                        "text": c.text_tokens(question),
+                    },
+                },
+            )
+            media_count(c.anthropic_messages(request), total)
+            rejects(lambda: c.image(256, 256, "high"), "automatic resolution")
+            rejects(
+                lambda: c.anthropic_messages(mismatch), "does not match image header"
+            )
+    return {
+        "models": len(ids),
+        "images": len(ids) * (len(sizes) + 1),
+        "pdfs": len(ids),
+        "requests": len(ids),
+        "rejections": len(ids) * 2,
+        "reference": "Anthropic vision and PDF rules, local Messages consistency",
+    }
+
+
 def voyage(refs):
     # voyageai 0.6.1 count_usage and _compute_basic_usage_for_path. Dimensions
     # and rates describe submitted media, after any SDK optimization.
@@ -625,6 +757,7 @@ def run(cache, refs):
         ("wordpiece.whole-words", lambda: bge(cache)),
         ("sampling.hard-admission", admission),
         ("gemini.sdk", lambda: gemini(cache)),
+        ("claude.processor", claude_media),
         ("qwen.processor", lambda: qwen(cache, refs)),
         ("openembed.processor", lambda: open_embed(cache, refs)),
         ("voyage.processor", lambda: voyage(refs)),

@@ -485,6 +485,271 @@ fn gemini_text_output_formats_preserve_schema_counts_and_profiles() {
 }
 
 #[test]
+fn claude_single_user_breakdown_matches_the_raw_profile() {
+    use tocolo::{Backend, Message, Request, Role, models};
+    for model in models()
+        .iter()
+        .filter(|m| m.backend == Backend::Claude && m.single_user)
+    {
+        let c = Counter::new(&model.id, Options::default()).unwrap();
+        for text in ["a", "  ", "한글\r\n", "fn main() {}\n\n"] {
+            let request = Request {
+                messages: vec![Message::text(Role::User, text)],
+                ..Default::default()
+            };
+            let result = c.count_request(&request).unwrap();
+            let raw = c.text_tokens(text).unwrap();
+            assert_eq!(result.breakdown.text, raw, "{}", model.id);
+            assert_eq!(result.total, c.user_message(text).unwrap().tokens);
+            assert_eq!(result.breakdown.framing, result.total - raw);
+        }
+    }
+}
+
+#[test]
+fn anthropic_split_text_and_cache_prefixes_share_one_turn() {
+    use serde_json::{Value, json};
+    use tocolo::AnthropicMessages;
+    let mark = json!({"type":"ephemeral"});
+    for model in ["claude-sonnet-4-6", "claude-sonnet-5-5", "claude-haiku-5-5"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let check = |value: &Value| {
+            let req: AnthropicMessages = serde_json::from_value(value.clone()).unwrap();
+            let direct = c.anthropic_messages_detailed(&req).unwrap();
+            let canonical = c.count_request(&req.to_canonical().unwrap()).unwrap();
+            assert_eq!(direct.total, canonical.total);
+            assert_eq!(direct.breakdown, canonical.breakdown);
+            direct
+        };
+        for (left, right) in [("ᄒ", "ᅡᆫ글을 보여 주세요."), ("Hello\n", "\nworld")] {
+            let mut body = json!({"messages":[{"role":"user","content":[
+                {"type":"text","text":left},{"type":"text","text":right}
+            ]}]});
+            let whole = check(&body);
+            let combined = format!("{left}{right}");
+            assert_eq!(whole.total, c.user_message(&combined).unwrap().tokens);
+            assert_eq!(whole.breakdown.text, c.text_tokens(&combined).unwrap());
+            assert_eq!(whole.cached_input_tokens, None);
+            body["messages"][0]["content"][0]["cache_control"] = mark.clone();
+            let first = check(&body);
+            assert_eq!(first.total, whole.total);
+            assert_eq!(
+                first.cached_input_tokens,
+                Some(c.user_message(left).unwrap().tokens.min(whole.total))
+            );
+            body["cache_control"] = mark.clone();
+            assert_eq!(check(&body).cached_input_tokens, Some(whole.total));
+            body["cache_control"] = Value::Null;
+            body["messages"][0]["content"][1]["cache_control"] = mark.clone();
+            assert_eq!(check(&body).cached_input_tokens, Some(whole.total));
+        }
+        let mut body = json!({"system":[{"type":"text","text":"Be concise."}],
+            "messages":[{"role":"user","content":"hi"}]});
+        let plain = check(&body);
+        assert_eq!(
+            plain.total,
+            c.user_message("hi").unwrap().tokens + c.text_tokens("Be concise.").unwrap() + 1
+        );
+        body["system"][0]["cache_control"] = mark.clone();
+        body["thinking"] = json!({"type":"disabled"});
+        let marked = check(&body);
+        assert_eq!(marked.total, plain.total);
+        assert_eq!(
+            marked.cached_input_tokens,
+            Some(c.text_tokens("Be concise.").unwrap())
+        );
+        if model == "claude-sonnet-5-5" {
+            body["system"][0]["text"] = json!(" ");
+            assert_eq!(check(&body).cached_input_tokens, Some(0));
+            body["system"][0]["cache_control"] = Value::Null;
+            assert_eq!(check(&body).cached_input_tokens, None);
+        }
+    }
+}
+
+#[test]
+fn anthropic_tool_schema_separators_preserve_string_contents() {
+    use serde_json::json;
+    use tocolo::AnthropicMessages;
+    let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
+    let count = |description: &str| {
+        let req: AnthropicMessages = serde_json::from_value(json!({
+            "messages":[{"role":"user","content":"hi"}],
+            "tools":[{"name":"lookup","description":description,"input_schema":{
+                "type":"object","properties":{"x":{"enum":["a,b:c","\"끝\""]}}
+            }}]
+        }))
+        .unwrap();
+        c.anthropic_messages_detailed(&req).unwrap().breakdown.tools
+    };
+    let rendered = r#"{"properties": {"x": {"enum": ["a,b:c", "\"끝\""]}}, "type": "object"}"#;
+    let plain = 286 + 19 + c.text_tokens("lookup").unwrap() + c.text_tokens(rendered).unwrap();
+    assert_eq!(count(""), plain);
+    assert_eq!(
+        count("Look up."),
+        plain + 5 + c.text_tokens("Look up.").unwrap()
+    );
+}
+
+#[test]
+fn claude_trim_recounts_haiku_prefill_after_removing_a_tool_pair() {
+    use serde_json::json;
+    use tocolo::{Request, TrimOptions, TrimStrategy};
+    let request: Request = serde_json::from_value(json!({
+        "tools":[{"name":"lookup","parameters":{"type":"object"}}],
+        "messages":[
+            {"role":"user","content":[{"type":"text","text":"yes"}]},
+            {"role":"assistant","content":[],"tool_calls":[{"id":"call_1","name":"lookup","arguments":"{}"}]},
+            {"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"result"}]},
+            {"role":"assistant","content":[{"type":"text","text":"yes"}]}
+        ]
+    })).unwrap();
+    let mut compact = request.clone();
+    compact.messages.drain(1..3);
+    for model in ["claude-haiku-4-5", "claude-haiku-4-5-20251001"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let expected = c.count_request(&compact).unwrap();
+        for max_tokens in [expected.total, expected.total + 3] {
+            let trimmed = c
+                .trim_request(
+                    &request,
+                    TrimOptions {
+                        strategy: TrimStrategy::KeepFirstAndLast,
+                        max_tokens,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(trimmed.request, compact);
+            assert_eq!(trimmed.count, expected);
+            assert_eq!(trimmed.dropped_messages, 2);
+        }
+    }
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn anthropic_simple_image_frame_is_separate_from_patches_and_prefixes() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::{Value, json};
+    use tocolo::AnthropicMessages;
+    let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png",
+        "data":STANDARD.encode(include_bytes!("fixtures/square.png"))}});
+    let text = json!({"type":"text","text":"Explain."});
+    for (model, base) in [
+        ("claude-sonnet-4-20250514", 7),
+        ("claude-haiku-4-5", 7),
+        ("claude-sonnet-5-5", 8),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let check = |parts: Value, system: Value| {
+            let request: AnthropicMessages = serde_json::from_value(json!({
+                "system":system,"messages":[{"role":"user","content":parts}]
+            }))
+            .unwrap();
+            let count = c.anthropic_messages_detailed(&request).unwrap();
+            let canonical = c.count_request(&request.to_canonical().unwrap()).unwrap();
+            assert_eq!(canonical.breakdown, count.breakdown);
+            assert_eq!(c.anthropic_messages(&request).unwrap().tokens, count.total);
+            count
+        };
+        let mut marked_text = text.clone();
+        marked_text["cache_control"] = json!({"type":"ephemeral"});
+        let mut marked_image = image.clone();
+        marked_image["cache_control"] = json!({"type":"ephemeral"});
+        let caption = c.text_tokens("Explain.").unwrap();
+        for (parts, prefix, extra) in [
+            (json!([image]), None, 0),
+            (json!([marked_text, image]), Some(base + caption), caption),
+            (json!([marked_image, text]), Some(base + 3 + 4), caption),
+            (
+                json!([text, marked_image]),
+                Some(base + 3 + 4 + caption),
+                caption,
+            ),
+        ] {
+            let result = check(parts, Value::Null);
+            assert_eq!(result.breakdown.images, 4);
+            assert_eq!(result.breakdown.framing, base + 3);
+            assert_eq!(result.total, base + 3 + 4 + extra);
+            assert_eq!(result.cached_input_tokens, prefix);
+        }
+        assert_eq!(
+            check(json!([image, image]), Value::Null).breakdown.framing,
+            base
+        );
+        assert_eq!(
+            check(json!([image, text]), json!("Be brief."))
+                .breakdown
+                .framing,
+            base
+        );
+    }
+}
+
+#[test]
+fn anthropic_rejects_direct_cache_markers_on_ineligible_blocks() {
+    use serde_json::json;
+    use tocolo::AnthropicMessages;
+    let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
+    for mut block in [
+        json!({"type":"text","text":""}),
+        json!({"type":"thinking","thinking":"prior"}),
+        json!({"type":"redacted_thinking","data":"prior"}),
+    ] {
+        let message = |b: &serde_json::Value| {
+            serde_json::from_value::<AnthropicMessages>(json!({"messages":[{
+                "role":"assistant","content":[b,{"type":"text","text":"Answer."}]
+            }]}))
+            .unwrap()
+        };
+        assert!(c.anthropic_messages(&message(&block)).is_ok());
+        block["cache_control"] = json!({"type":"ephemeral"});
+        let req = message(&block);
+        assert!(req.to_canonical().is_err());
+        assert!(
+            c.anthropic_messages(&req)
+                .unwrap_err()
+                .to_string()
+                .contains("cache_control")
+        );
+    }
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn claude_trimming_cannot_hide_the_image_frame_with_empty_caption_blocks() {
+    use serde_json::json;
+    use tocolo::{Request, TrimOptions};
+    let c = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let req: Request = serde_json::from_value(json!({"messages":[{
+        "role":"user", "content":[
+            {"type":"image_dimensions","width":32,"height":32},
+            {"type":"text","text":"hello world"},
+            {"type":"text","text":"hello world"}
+        ]
+    }]}))
+    .unwrap();
+    let trim = |max_tokens| {
+        c.trim_request(
+            &req,
+            TrimOptions {
+                max_tokens,
+                truncate_last: true,
+                ..Default::default()
+            },
+        )
+    };
+    // Eight base tokens plus three framing the image and four patches.
+    assert!(trim(12).is_err());
+    assert!(trim(14).is_err());
+    let trimmed = trim(15).unwrap();
+    assert_eq!(trimmed.request.messages[0].content.len(), 1);
+    assert_eq!(trimmed.count.total, 15);
+    assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+}
+
+#[test]
 fn anthropic_messages_replays_archived_haiku_usage() {
     #[derive(Deserialize)]
     struct Row {
@@ -551,11 +816,24 @@ fn anthropic_legacy_and_current_response_formats_count_the_same_schema_once() {
     assert_eq!(result.quality, Quality::Estimate);
     assert_eq!(
         result.breakdown.response_format,
-        c.text_tokens(&format.to_string()).unwrap()
+        c.text_tokens(&format.to_string()).unwrap() + 140
     );
     assert_eq!(result.total, result.breakdown.total());
     assert_eq!(
         result.warnings,
+        ["anthropic_structured_output_instructions_estimated"]
+    );
+
+    let generic = json!({"type":"object","properties":{}});
+    let fallback = c
+        .anthropic_messages_detailed(&request(&generic, &Value::Null))
+        .unwrap();
+    assert_eq!(
+        fallback.breakdown.response_format,
+        c.text_tokens(&generic.to_string()).unwrap()
+    );
+    assert_eq!(
+        fallback.warnings,
         ["anthropic_structured_output_instructions_not_counted"]
     );
 
@@ -585,9 +863,14 @@ fn anthropic_thinking_settings_warn_without_charging_the_output_budget() {
         let plain = count(json!(null), json!(null));
         assert_eq!(count(json!({"type": "disabled"}), json!(null)), plain);
         for (thinking, effort) in [
+            (json!({"type": "enabled"}), json!(null)),
+            (
+                json!({"type": "enabled", "budget_tokens": 512}),
+                json!(null),
+            ),
             (
                 json!({"type": "enabled", "budget_tokens": 2048}),
-                json!(null),
+                json!("high"),
             ),
             (json!({"type": "adaptive"}), json!("medium")),
             (json!(null), json!("high")),
@@ -600,6 +883,196 @@ fn anthropic_thinking_settings_warn_without_charging_the_output_budget() {
                 ["anthropic_thinking_configuration_not_counted"]
             );
         }
+    }
+}
+
+#[test]
+fn anthropic_threads_require_complete_local_history() {
+    use serde_json::{Value, json};
+    use tocolo::{AnthropicMessages, Error};
+    let c = Counter::new("claude-fable-5-2", Options::default()).unwrap();
+    let body = |thread: Value| -> AnthropicMessages {
+        serde_json::from_value(json!({
+            "messages": [{"role":"user", "content":"Continue."}],
+            "thread": thread,
+        }))
+        .unwrap()
+    };
+    let create = body(json!({"type":"create"}));
+    assert_eq!(
+        c.anthropic_messages(&create).unwrap(),
+        c.anthropic_messages(&body(Value::Null)).unwrap()
+    );
+    for mode in ["continue", "unknown"] {
+        let continuation = body(json!({"type":mode,"previous_message_id":"msg_private"}));
+        assert!(!format!("{continuation:?}").contains("msg_private"));
+        assert!(matches!(
+            continuation.to_canonical(),
+            Err(Error::Unsupported(_))
+        ));
+        let err = c.anthropic_messages_detailed(&continuation).unwrap_err();
+        assert!(matches!(err, Error::Unsupported(_)));
+        assert!(err.to_string().contains("full conversation"));
+        assert!(!err.to_string().contains("msg_private"));
+        #[cfg(feature = "cli")]
+        assert!(
+            Counter::new("gpt-4o", Options::default())
+                .unwrap()
+                .count_anthropic_for_target(&continuation)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn anthropic_distinguishes_omitted_task_budget_from_prior_thinking() {
+    use serde_json::json;
+    let c = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let mut data = json!({"messages":[{"role":"user","content":"Go."}]});
+    let count = |data: &serde_json::Value| {
+        c.anthropic_messages_detailed(&serde_json::from_value(data.clone()).unwrap())
+            .unwrap()
+    };
+    let plain = count(&data);
+    data["output_config"] = json!({"task_budget":{"type":"tokens","total":50000}});
+    let configured = count(&data);
+    assert_eq!(configured.total, plain.total);
+    assert_eq!(configured.warnings, ["anthropic_task_budget_not_counted"]);
+    data["messages"] = json!([
+        {"role":"user","content":"Help."},
+        {"role":"assistant","content":[
+            {"type":"thinking","thinking":"Previous thought"},
+            {"type":"redacted_thinking","data":"opaque"},
+            {"type":"text","text":"Hello"}
+        ]},
+        {"role":"user","content":"Go."},
+    ]);
+    assert_eq!(
+        count(&data).warnings,
+        [
+            "anthropic_task_budget_not_counted",
+            "anthropic_thinking_history_estimated"
+        ]
+    );
+}
+
+#[test]
+fn anthropic_manual_thinking_counts_a_frame_only_for_plain_recorded_profiles() {
+    use serde_json::{Value, json};
+    use tocolo::{AnthropicMessages, Quality};
+
+    // The published Messages request pair in docs/studies/claude-messages.md.
+    let base = json!({"messages":[{"role":"user","content":[
+        {"type":"text","text":"Two names for a pet pelican, be brief"}
+    ]}]});
+    for model in [
+        "claude-sonnet-4-5",
+        "claude-haiku-4-5-20251001",
+        "claude-opus-4-6",
+        "claude-sonnet-5-5",
+    ] {
+        let counter = Counter::new(model, Options::default()).unwrap();
+        let count = |data: Value| {
+            let request: AnthropicMessages = serde_json::from_value(data).unwrap();
+            let result = counter.anthropic_messages_detailed(&request).unwrap();
+            assert_eq!(result.quality, Quality::Estimate);
+            assert_eq!(
+                counter.anthropic_messages(&request).unwrap().tokens,
+                result.total
+            );
+            result
+        };
+        let plain = count(base.clone());
+        for budget in [1024, 2048, 16384] {
+            let mut req = base.clone();
+            req["thinking"] = json!({"type":"enabled","budget_tokens":budget});
+            let estimated = count(req.clone());
+            if model == "claude-sonnet-5-5" {
+                assert_eq!(estimated.total, plain.total);
+                assert_eq!(
+                    estimated.warnings,
+                    ["anthropic_thinking_configuration_not_counted"]
+                );
+                req["thinking"] = json!({"type":"between_tools"});
+                assert_eq!(count(req), estimated);
+                continue;
+            }
+            if model == "claude-sonnet-4-5" {
+                assert_eq!((plain.total, estimated.total), (17, 46));
+            }
+            assert_eq!(estimated.total, plain.total + 29);
+            assert_eq!(estimated.breakdown.text, plain.breakdown.text);
+            assert_eq!(estimated.breakdown.framing, plain.breakdown.framing + 29);
+            assert_eq!(
+                estimated.warnings,
+                ["anthropic_manual_thinking_overhead_estimated"]
+            );
+        }
+        for (key, value) in [
+            ("system", json!("Be concise.")),
+            (
+                "tools",
+                json!([{"name":"search","input_schema":{"type":"object"}}]),
+            ),
+            (
+                "output_config",
+                json!({"format":{"type":"json_schema","schema":{}}}),
+            ),
+            ("cache_control", json!({"type":"ephemeral"})),
+            (
+                "messages",
+                json!([
+                    {"role":"user","content":"a"}, {"role":"assistant","content":"b"},
+                    {"role":"user","content":"c"}
+                ]),
+            ),
+        ] {
+            let mut req = base.clone();
+            req[key] = value;
+            let control = count(req.clone());
+            req["thinking"] = json!({"type":"enabled","budget_tokens":2048});
+            let estimated = count(req);
+            assert_eq!(estimated.total, control.total, "{model} {key}");
+            assert!(
+                estimated
+                    .warnings
+                    .iter()
+                    .any(|w| w == "anthropic_thinking_configuration_not_counted")
+            );
+        }
+    }
+}
+
+#[test]
+fn anthropic_parallel_tool_setting_is_visible_without_assuming_a_surcharge() {
+    use serde_json::json;
+    let counter = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    for choice in ["auto", "any", "tool"] {
+        let mut api = json!({
+            "messages":[{"role":"user","content":"Read it."}],
+            "tools":[{"name":"read","input_schema":{"type":"object"}}],
+            "tool_choice":{"type":choice}
+        });
+        if choice == "tool" {
+            api["tool_choice"]["name"] = json!("read");
+        }
+        let count = |body| {
+            counter
+                .anthropic_messages_detailed(&serde_json::from_value(body).unwrap())
+                .unwrap()
+        };
+        let plain = count(api.clone());
+        api["tool_choice"]["disable_parallel_tool_use"] = json!(false);
+        assert_eq!(count(api.clone()), plain);
+        api["tool_choice"]["disable_parallel_tool_use"] = json!(true);
+        let serial = count(api.clone());
+        assert_eq!(serial.breakdown, plain.breakdown);
+        assert_eq!(
+            serial.warnings,
+            ["anthropic_parallel_tool_use_configuration_not_counted"]
+        );
+        api["tool_choice"]["disable_parallel_tool_use"] = json!("yes");
+        assert!(serde_json::from_value::<tocolo::AnthropicMessages>(api).is_err());
     }
 }
 
@@ -644,8 +1117,14 @@ fn anthropic_tool_prompts_follow_model_and_choice_even_with_shared_tokenizers() 
         ("claude-sonnet-5-5", 286, None),
     ] {
         let c = pool.open(model, false).unwrap();
-        let body =
-            16 + c.text_tokens("search").unwrap() + c.text_tokens(r#"{"type":"object"}"#).unwrap();
+        let definition = if c.text_method() == "ctok_v3_r2" {
+            15
+        } else {
+            19
+        };
+        let body = definition
+            + c.text_tokens("search").unwrap()
+            + c.text_tokens(r#"{"type": "object"}"#).unwrap();
         let direct = c.anthropic_messages_detailed(&default).unwrap();
         assert_eq!(direct.quality, Quality::Estimate);
         assert!(direct.warnings.is_empty());
@@ -658,10 +1137,19 @@ fn anthropic_tool_prompts_follow_model_and_choice_even_with_shared_tokenizers() 
                     .unwrap()
             );
         }
-        for payload in [&forced, &request(json!({"type":"any"}))] {
+        for (named, payload) in [(true, &forced), (false, &request(json!({"type":"any"})))] {
             let counted = c.anthropic_messages_detailed(payload);
             if let Some(n) = required {
-                assert_eq!(counted.unwrap().breakdown.tools, body + n, "{model}");
+                let selected_name = if named && model.contains("-4-") {
+                    2 + c.text_tokens("search").unwrap()
+                } else {
+                    0
+                };
+                assert_eq!(
+                    counted.unwrap().breakdown.tools,
+                    body + n + selected_name,
+                    "{model}"
+                );
             } else {
                 assert!(matches!(counted, Err(Error::Unsupported(_))), "{model}");
             }
@@ -679,6 +1167,65 @@ fn anthropic_tool_prompts_follow_model_and_choice_even_with_shared_tokenizers() 
                 Err(Error::Unsupported(_))
             ));
         }
+    }
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn anthropic_images_respect_model_tiers_and_nested_cache_prefixes() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    use tocolo::{AnthropicMessages, Detail, Quality};
+
+    // A solid black 1920x1080 lossless WebP. The two visual token totals
+    // come from https://platform.claude.com/docs/en/build-with-claude/vision
+    let screen = concat!(
+        "UklGRngAAABXRUJQVlA4TGwAAAAvf8cNAQcQEf0PCEiS/u8PjOh/xn/+85///Oc///nPf/7zn//85z//",
+        "+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7z",
+        "n//85z//7wU="
+    );
+    let icon = STANDARD.encode(include_bytes!("fixtures/square.png"));
+    let suffix = "Compare the two icons.";
+    let request: AnthropicMessages = serde_json::from_value(json!({
+        "tools":[{"name":"lookup_icon","input_schema":{"type":"object","properties":{}}}],
+        "messages":[
+            {"role":"user","content":[
+                {"type":"image","source":{"type":"base64","media_type":"image/webp","data":screen}},
+                {"type":"text","text":"Find the toolbar icon."}
+            ]},
+            {"role":"assistant","content":[
+                {"type":"tool_use","id":"call_1","name":"lookup_icon","input":{}}
+            ]},
+            {"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"call_1","cache_control":{"type":"ephemeral"},
+                 "content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":icon}}]},
+                {"type":"text","text":suffix}
+            ]}
+        ]
+    })).unwrap();
+    let bytes = STANDARD.decode(screen).unwrap();
+    for (model, screen_tokens) in [
+        ("claude-sonnet-4-6", 1560),
+        ("claude-opus-4-7", 2691),
+        ("claude-opus-5-5", 2691),
+        ("claude-sonnet-5-5", 2691),
+        ("claude-haiku-5-5", 2691),
+        ("claude-fable-5-2", 2691),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let image = c.image_bytes(&bytes, Detail::Auto).unwrap();
+        assert_eq!(image.quality, Quality::Formula);
+        assert_eq!(image.tokens, screen_tokens, "{model}");
+        let count = c.anthropic_messages_detailed(&request).unwrap();
+        assert_eq!(count.quality, Quality::Estimate);
+        // The nested 32x32 icon costs four 28px patches on either tier.
+        assert_eq!(count.breakdown.images, screen_tokens + 4, "{model}");
+        assert_eq!(count.total, count.breakdown.checked_total().unwrap());
+        assert_eq!(
+            count.cached_input_tokens,
+            Some(count.total - c.text_tokens(suffix).unwrap()),
+            "{model}"
+        );
     }
 }
 
@@ -705,7 +1252,10 @@ fn anthropic_tool_prompt_is_counted_once_before_the_cache_breakpoint() {
     };
     let prefix = count(json!([tool]), named.clone());
     let paired = count(json!([cached, next]), named.clone());
-    assert_eq!(paired.cached_input_tokens, Some(prefix.breakdown.tools));
+    assert_eq!(
+        paired.cached_input_tokens,
+        Some(count(json!([tool]), Value::Null).breakdown.tools)
+    );
     let suffix = count(json!([next]), Value::Null);
     assert_eq!(
         paired.breakdown.tools,
@@ -716,11 +1266,23 @@ fn anthropic_tool_prompt_is_counted_once_before_the_cache_breakpoint() {
         count(json!([tool, next]), named.clone()).total
     );
     let automatic = count(json!([cached, next]), Value::Null);
-    assert_eq!(paired.total - automatic.total, 589 - 497);
-    assert_eq!(
-        paired.cached_input_tokens.unwrap() - automatic.cached_input_tokens.unwrap(),
-        589 - 497
-    );
+    let named_delta = 589 - 497 + 2 + c.text_tokens("lookup").unwrap();
+    assert_eq!(paired.total - automatic.total, named_delta);
+    assert_eq!(paired.cached_input_tokens, automatic.cached_input_tokens);
+    // By the end of the first message the selection has entered the prefix.
+    let mut end = json!({
+        "messages":[{"role":"user","content":[
+            {"type":"text","text":"Hello","cache_control":{"type":"ephemeral"}}
+        ]}],
+        "tools":[tool,next], "tool_choice":named,
+    });
+    let marked = |body: &Value| {
+        c.anthropic_messages_detailed(&serde_json::from_value(body.clone()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(marked(&end).cached_input_tokens, Some(paired.total));
+    end["tool_choice"] = Value::Null;
+    assert_eq!(marked(&end).cached_input_tokens, Some(automatic.total));
     let canonical = payload(json!([cached, next]), Value::Null)
         .to_canonical()
         .unwrap();
@@ -2949,6 +3511,7 @@ fn anthropic_only_estimates_client_defined_tools() {
     for config in [
         json!({"tools":[{"type":"web_search_20250305","name":"web_search"}]}),
         json!({"tools":[{"type":"mcp_toolset","mcp_server_name":"my-mcp"}]}),
+        json!({"tools":[{"name":"lookup","input_schema":{"type":"object"},"defer_loading":true}]}),
         json!({"mcp_servers":[{"name":"example","authorization_token":"sensitive-value"}]}),
     ] {
         let input = read(config);
@@ -2962,6 +3525,7 @@ fn anthropic_only_estimates_client_defined_tools() {
     let mut tool = json!({"name":"lookup","input_schema":{"type":"object"}});
     let first = read(json!({"tools":[tool]}));
     tool["type"] = json!("custom");
+    tool["defer_loading"] = json!(false);
     let typed = read(json!({"tools":[tool], "mcp_servers":[]}));
     assert_eq!(
         counter.anthropic_messages_detailed(&first).unwrap(),
@@ -3150,5 +3714,112 @@ fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
             frame,
             "{req:?}"
         );
+    }
+}
+
+#[test]
+fn claude_trim_keeps_three_turns_when_the_shorter_frame_fits() {
+    use tocolo::{Message, Request, Role, TrimOptions, TrimStrategy};
+
+    let c = Counter::new("claude-opus-5-5", Options::default()).unwrap();
+    let req = Request {
+        messages: [
+            Role::User,
+            Role::Assistant,
+            Role::User,
+            Role::Assistant,
+            Role::User,
+        ]
+        .into_iter()
+        .map(|role| Message::text(role, "a"))
+        .collect(),
+        ..Default::default()
+    };
+    for strategy in [TrimStrategy::DropOldest, TrimStrategy::KeepFirstAndLast] {
+        for (max_tokens, expected) in [(14, 2), (15, 3), (16, 3), (17, 3)] {
+            let trimmed = c
+                .trim_request(
+                    &req,
+                    TrimOptions {
+                        max_tokens,
+                        strategy,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(trimmed.request.messages.len(), expected);
+            assert_eq!(trimmed.count, c.count_request(&trimmed.request).unwrap());
+            assert!(trimmed.count.total <= max_tokens);
+        }
+    }
+}
+
+#[cfg(feature = "image")]
+#[test]
+fn anthropic_image_sources_agree_on_declared_format_and_header() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    use tocolo::AnthropicMessages;
+
+    let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
+    let png = STANDARD.encode(include_bytes!("fixtures/square.png"));
+    // A valid 1x1 RGB BMP. Generic image sizing supports more formats than Messages.
+    let bmp = "Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAADEDgAAxA4AAAAAAAAAAAAAAAAAAA==";
+    for (mime, data) in [
+        ("image/jpeg", png.as_str()),
+        ("text/plain", png.as_str()),
+        ("image/bmp", bmp),
+        ("image/png", "bad base64!"),
+        ("image/png", "YWJj"),
+    ] {
+        let req: AnthropicMessages = serde_json::from_value(json!({"messages":[{
+            "role":"user","content":[{"type":"image","source":{
+                "type":"base64","media_type":mime,"data":data
+            }}]
+        }]}))
+        .unwrap();
+        assert!(c.anthropic_messages_detailed(&req).is_err(), "{mime}");
+        assert!(req.to_canonical().is_err(), "{mime}");
+    }
+}
+
+#[test]
+fn anthropic_document_citations_warn_once_without_charging_a_guessed_overhead() {
+    use serde_json::{Value, json};
+    use tocolo::{AnthropicMessages, Quality};
+
+    let c = Counter::new("claude-fable-5-2", Options::default()).unwrap();
+    let document = json!({
+        "type":"document",
+        "source":{"type":"text","media_type":"text/plain","data":"One. Two. Three."}
+    });
+    let payload = |blocks: Value| -> AnthropicMessages {
+        serde_json::from_value(json!({"messages":[{"role":"user","content":blocks}]})).unwrap()
+    };
+    let count = |req: &AnthropicMessages| c.anthropic_messages_detailed(req).unwrap();
+    let plain = count(&payload(json!([document])));
+    assert!(plain.warnings.is_empty());
+    let mut cited = document.clone();
+    cited["citations"] = json!({"enabled":false});
+    assert!(count(&payload(json!([cited]))).warnings.is_empty());
+    cited["citations"]["enabled"] = json!(true);
+    let single = payload(json!([cited]));
+    let warning = "anthropic_citation_overhead_not_counted";
+    let result = count(&single);
+    assert_eq!(result.quality, Quality::Estimate);
+    assert_eq!(result.total, plain.total);
+    assert_eq!(result.warnings, [warning]);
+    let nested = payload(json!([{
+        "type":"tool_result","tool_use_id":"call_1","content":[cited,cited]
+    }]));
+    let result = count(&nested);
+    assert_eq!(result.breakdown.text, 2 * plain.breakdown.text);
+    assert_eq!(result.warnings, [warning]);
+    #[cfg(feature = "cli")]
+    {
+        let target = Counter::new("gpt-4o", Options::default()).unwrap();
+        let translated = target.count_anthropic_for_target(&single).unwrap();
+        assert_eq!(translated.quality, Quality::Estimate);
+        assert!(translated.warnings.iter().any(|w| w == warning));
     }
 }

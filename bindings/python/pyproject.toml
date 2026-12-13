@@ -12,7 +12,6 @@ requires-python = ">=3.11"
 license = "MIT"
 keywords = ["tokenizer", "llm", "tokens", "bpe", "ai", "cost-estimation"]
 classifiers = [
-  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",

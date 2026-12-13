@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Updated [Claude Messages estimates](docs/studies/claude-messages.md) for split text, tools, thinking, structured output and single images. Fixed history trimming and cache prefixes. Remote thread continuations and deferred tools now return an error. The detailed result warns about omitted citation costs.
+- Fixed rare image resize ties and PDF counts on pages with no selectable text. A mixed document now flags pages with no extractable text.
+
 - Counted Claude tool input examples and Gemini text schemas under `generationConfig.responseFormat`. Corrected a one-token overestimate for [seven direct Responses IDs](docs/studies/route-framing.md#direct-single-user-responses) on plain single-user inputs.
 - Fixed custom rates for aliases and dated models in counters, streams and comparisons. Comparison rows include `requested_model` when it differs from the canonical ID. A counter opened for an unrecognized snapshot rejects requests for another unrecognized date.
 - Expanded the [catalog](docs/models.md) with Korean models, IBM Granite, AllenAI Olmo and Molmo, Snowflake Arctic, K2 Horizon and multilingual retrieval models. Added explicit Harmony control tokens for GPT-OSS 20B and 120B.

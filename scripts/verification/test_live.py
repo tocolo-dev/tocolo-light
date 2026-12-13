@@ -121,6 +121,22 @@ def usage(count=20, cost="0.00003", provider="example"):
 
 
 class RouterPlan(unittest.TestCase):
+    def test_anthropic_converter_rejects_unmapped_controls(self):
+        probe = live.PROBES["single_tool_schema"]
+        tool = probe["tools"][0]
+        for extra in (
+            {"thinking": {"type": "adaptive"}},
+            {"output_config": {"effort": "low"}},
+            {"tool_choice": {"type": "auto"}},
+            {"tools": [tool, {**tool, "input_examples": [{"city": "Seoul"}]}]},
+            {"tools": [{**tool, "strict": True}]},
+        ):
+            with (
+                self.subTest(extra=extra),
+                self.assertRaisesRegex(ValueError, "unmapped Anthropic probe field"),
+            ):
+                live.to_anthropic_payload({**probe, **extra}, "model")
+
     def test_execution_requires_the_full_flag(self):
         with (
             patch(

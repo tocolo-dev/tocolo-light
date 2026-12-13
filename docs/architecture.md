@@ -64,7 +64,7 @@ Structured counters, budgets, overrides and media buffers are documented in the 
 {"op":"pdf_file","path":"sample.pdf"}
 ```
 
-The examples are independent JSON objects. Text accepts an optional calibration object. Image detail defaults to auto. A normal result contains tokens, quality, and method. A PDF result contains `tokens`, `quality`, `pages`, `visual_allowance`, `extracted_text`, and optional `scanned_warning` (true when a text-extracting PDF rule finds zero selectable text). `extracted_text` is null for the Gemini page-only contribution. FFI errors contain an error string. The Rust interface exposes typed errors.
+The examples are independent JSON objects. Text accepts an optional calibration object. Image detail defaults to auto. A normal result contains tokens, quality, and method. A PDF result contains `tokens`, `quality`, `pages`, `visual_allowance`, `extracted_text`, and optional `scanned_warning` (true when extraction yields no tokens or any page has no extractable text). `extracted_text` is null for the Gemini page-only contribution. FFI errors contain an error string. The Rust interface exposes typed errors.
 
 Audio counts a contiguous clip by its PCM sample frames and sample rate. Realtime rates, native audio encoder positions, and semantic codec frames each have their own method label. The WAV path reads metadata and checks the declared sample data length. [Speech units and model coverage](studies/speech-and-frontier.md)
 

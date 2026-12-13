@@ -200,7 +200,7 @@ The CLI now preserves provider-specific request shapes and warnings in [profile 
 
 ### V-054 · Claude tool and schema estimates missed provider instructions
 
-The [Messages adapter](../src/request/anthropic.rs) accounts for the documented tool prompt once, including forced tool choice where specified. It reads legacy and current structured output formats and reports omitted instructions. The [replayed requests](../docs/live-verification.md#examples-from-real-recordings) still show undercounts. See V-051 before using a tool estimate for admission.
+The [Messages adapter](../src/request/anthropic.rs) accounts for the documented tool prompt once, including forced tool choice where specified. It reads legacy and current structured output formats, estimates instructions for wrapped JSON schemas and warns when an adjustment is unavailable. The [replayed requests](../docs/live-verification.md#examples-from-real-recordings) still show undercounts. See V-051 before using a tool estimate for admission.
 
 ### V-055 · A custom tokenizer could discard all of a nonempty input
 
@@ -237,6 +237,14 @@ Claude tool examples now contribute to both the tool estimate and its cacheable 
 ### V-063 · Simple direct Responses inputs could be one token high
 
 The [recording index](../docs/evidence/responses-single.json) covers 38 requests on seven direct IDs with 12 distinct user strings. Attributing six tokens to framing on these inputs corrected the measured difference. The [scope and controls](../docs/studies/route-framing.md#direct-single-user-responses) keep this estimate separate from gateway routes, aliases, tools, prior state and multipart requests.
+
+### V-065 · Message boundaries could change the result of trimming
+
+[Claude request tests](../tests/requests.rs) exercise a three-turn dialogue, an assistant prefill exposed when a tool pair is removed and a split caption truncated to an image alone. The trim path rechecks shapes whose framing can change. A cache marker within a plain text turn selects a prefix without changing the full joined text.
+
+### V-066 · PDF extraction treated layout commands as text
+
+[Media tests](../tests/media.rs) check a page with text-positioning commands and no visible text, both alone and alongside a page with text. For PDF profiles that extract text locally, a page without extractable text now raises the scan warning. A blank page and an unreadable font can trigger it too.
 
 ## Open product issues
 
@@ -279,7 +287,9 @@ The [gateway comparison](../docs/live-verification.md#examples-from-real-recordi
 
 ### V-064 · Requests with tools, thinking or output schemas still need matched controls
 
-In the December 12 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample), 101 of 393 input counts were low by at least ten tokens. Claude accounted for 60 and Gemini for 27. Conversely, all six Gemini schema cases were high by at least ten tokens and used just two distinct bodies. These are selected recordings, with some repeated prompts. For each affected model and revision, compare the same prompt with one option changed at a time. Reserve unseen prompts for validation before fitting any offset. Keep warnings on estimates and use measured provider usage for billing.
+In the December 12 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample), 74 of 393 totals remain low by at least ten tokens, down from 101. Claude accounts for 33 and Gemini for 27. All six Gemini schema cases were high by at least ten tokens and used just two distinct bodies. The sample includes development examples and repeated prompts. For each affected revision, compare the same prompt with one option changed. Reserve unseen prompts for validation and use reported usage for billing.
+
+Claude citation overhead varies by model and document. The [recorded cases](../docs/studies/claude-messages.md#images-and-pdfs) include errors of several hundred tokens. Keep the omission warning. Seek paired inputs with and without citations and distinct documents, including scans and multipage PDFs, before using a numerical correction.
 
 ## Improvements to consider
 

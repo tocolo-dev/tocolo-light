@@ -1218,6 +1218,7 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
         .is_some_and(|arr| {
             arr.iter().any(|t| {
                 t.get("input_schema").is_some()
+                    || t.get("defer_loading").is_some()
                     || t.get("input_examples").is_some()
                     || (t.get("type").is_some() && t.get("function").is_none())
             })
@@ -1226,6 +1227,7 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
         return true;
     }
     if value.get("system").is_some_and(|s| s.is_string())
+        || !value["thread"].is_null()
         || !value["mcp_servers"].is_null()
         || !value["output_config"].is_null()
         || !value["output_format"].is_null()
@@ -1311,7 +1313,7 @@ fn prepare_auto_payload(counter: &Counter, value: &mut Value) -> Result<bool, to
         > 1;
     let has = |keys: &[&str]| keys.iter().any(|key| !value[*key].is_null());
     if multiple_inputs
-        || (raw || gemini || responses) && has(&["system"])
+        || (raw || gemini || responses) && has(&["system", "thread"])
         || raw && has(&["tools"])
         || !gemini
             && has(&[
@@ -1639,6 +1641,7 @@ fn count_jsonl_payload(
                     "content",
                     "text",
                     "system",
+                    "thread",
                     "instructions",
                 ]
                 .iter()

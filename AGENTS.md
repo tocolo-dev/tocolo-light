@@ -17,7 +17,7 @@ This file provides a compact, authoritative map of **Tocolo** so AI agents and h
 | `src/lib.rs` | `Counter`, `Options`, `Quality`, `Count`, `Error`, `CustomFormat`, `SpecialTokens`, engine dispatch, `text_batch`, `token_spans`, re-exports |
 | `src/catalog.rs` | Embedded `data/models.json` & `data/artifacts.json`, smart alias & dated-snapshot resolution |
 | `src/pool.rs` | `CounterPool` (`#[cfg(feature = "fs")]`), lock-free warm-hit `OnceLock` + per-artifact slot locking, `Send + Sync` static assertions |
-| `src/request/` | Unified structured request engine, including single-item embedding inputs in `embedding.rs`, `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `pub openai.rs` (Chat + Responses), plus `pub(crate)` `profile.rs`, `anthropic.rs`, `gemini.rs`, `templates.rs`, `trim.rs` |
+| `src/request/` | Unified structured request engine, including single-item embedding inputs in `embedding.rs`, `mod.rs` (`Request`, `RequestCount`, `CountBreakdown`), `pub openai.rs` (Chat + Responses), plus `pub(crate)` `profile.rs`, `anthropic.rs` (Messages input), `anthropic/accounting.rs` (totals and prefixes), `anthropic/framing.rs` (measured adjustments), `gemini.rs`, `templates.rs`, `trim.rs` |
 | `src/budget.rs` | `ModelLimits`, `ContextCheck`, `fits()`, incremental `truncate()`, `chunks()`, `chunk_with()`, `BatchPlanner` (O(N log N) FFD), `compare_text`, `compare_request` |
 | `src/estimate.rs` | Shared stratified text and file sampling, empirical error intervals, conservative `check_context_sampled` and opt-in `check_context_sampled_provisional` |
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
