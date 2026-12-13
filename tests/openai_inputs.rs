@@ -483,3 +483,45 @@ fn initial_computer_cost_composes_with_explicit_functions() {
         assert!(count.warnings.iter().any(|w| w.contains("omitted")));
     }
 }
+
+#[cfg(feature = "image")]
+#[test]
+fn chat_keeps_the_serial_frame_after_a_result_with_one_inline_image() {
+    let image = json!({"type":"image_url","image_url":{"url":
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"}});
+    let request = json!({"messages":[
+        {"role":"user","content":"Hi"},
+        {"role":"assistant","content":null,"tool_calls":[{"type":"function","id":"call_1",
+            "function":{"name":"ping","arguments":"{}"}}]},
+        {"role":"tool","content":"OK","tool_call_id":"call_1"},
+        {"role":"user","content":[{"type":"text","text":"hel"},image]}],
+        "tools":[{"type":"function","function":{"name":"ping","description":"Ping the server.",
+            "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}}]});
+    for id in ["gpt-5-mini", "gpt-6.1-terra"] {
+        let mut body = request.clone();
+        let result = chat(id, body.clone());
+        assert_eq!(result.total, 148);
+        assert_eq!(result.breakdown.images, 2);
+        body["messages"][3]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"text","text":"lo"}));
+        // The image separates the two text runs, even when they would merge.
+        assert_eq!(chat(id, body.clone()).total, 149);
+        body["messages"][3]["content"][1]["image_url"]["detail"] = json!("high");
+        assert_eq!(chat(id, body).total, 62);
+        for (path, value) in [
+            ("/messages/2/tool_call_id", json!("call_2")),
+            ("/messages/3/role", json!("assistant")),
+            ("/messages/3/content/0/text", json!("")),
+            ("/messages/3/content/0", image.clone()),
+        ] {
+            let mut excluded = request.clone();
+            *excluded.pointer_mut(path).unwrap() = value;
+            assert_eq!(chat(id, excluded).breakdown.tools, 33, "{path}");
+        }
+    }
+    for id in ["gpt-5.4", "openai/gpt-5-mini", "gpt-5-mini-2025-08-07"] {
+        assert_eq!(chat(id, request.clone()).total, 61, "{id}");
+    }
+}

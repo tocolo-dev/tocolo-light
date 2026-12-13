@@ -259,7 +259,15 @@ fn initial_computer(wire: &ResponsesRequest) -> bool {
         })
 }
 
-fn chat_message(m: &ChatMessage) -> bool {
+// A client may follow an adjacent matched call/result with a user turn
+// carrying an image. Count the image separately from its neighboring text.
+fn result_image(parts: &[ChatPart]) -> bool {
+    matches!(parts, [ChatPart::Text { text }, ChatPart::ImageUrl { image_url }, tail @ ..]
+        if !text.is_empty() && image_url.detail == Detail::Auto
+            && (tail.is_empty() || matches!(tail, [ChatPart::Text { text }] if !text.is_empty())))
+}
+
+fn chat_message(m: &ChatMessage, allow_image: bool) -> bool {
     m.name.is_none()
         && m.role != "function"
         && m.function_call.is_none()
@@ -271,9 +279,10 @@ fn chat_message(m: &ChatMessage) -> bool {
             Some(ChatContent::Parts(parts)) => {
                 m.role != "tool"
                     && !parts.is_empty()
-                    && parts
-                        .iter()
-                        .all(|part| matches!(part, ChatPart::Text{text} if !text.is_empty()))
+                    && ((allow_image && result_image(parts))
+                        || parts
+                            .iter()
+                            .all(|part| matches!(part, ChatPart::Text{text} if !text.is_empty())))
             }
             Some(ChatContent::Text(s)) => !s.is_empty() || !m.tool_calls.is_empty(),
             None => !m.tool_calls.is_empty(),
@@ -282,10 +291,16 @@ fn chat_message(m: &ChatMessage) -> bool {
 
 pub(super) fn chat(counter: &Counter, wire: &ChatRequest, req: &Request) -> Option<Frame> {
     let id = target(counter, wire.model.as_deref())?;
+    let (last, prior) = wire.messages.split_last()?;
+    let allow_image = matches!(id, "gpt-5-mini" | "gpt-6.1-terra")
+        && !wire.tools.is_empty()
+        && last.role == "user"
+        && matches!(prior, [_, _, result] if result.role == "tool");
     if !wire.functions.is_empty()
         || wire.response_format.is_some()
         || req.messages.first()?.role != Role::User
-        || !wire.messages.iter().all(chat_message)
+        || !prior.iter().all(|m| chat_message(m, false))
+        || !chat_message(last, allow_image)
         || !wire.template_options.iter().all(|(k, v)| match k.as_str() {
             "reasoning_effort" => v == "none",
             "tool_choice" => !wire.tools.is_empty() && v == "required",
