@@ -136,11 +136,14 @@ def _library(library=None):
     return _bundled(os.environ.get("TOCOLO_ACCELERATOR", os.environ.get("LEXCOUNT_ACCELERATOR")) != "0")
 
 
+_decode_json = json.JSONDecoder().decode
+
+
 def _read(lib, pointer):
     if not pointer:
         raise RuntimeError("tocolo returned NULL")
     try:
-        result = json.loads(c.string_at(pointer))
+        result = _decode_json(c.string_at(pointer).decode("utf-8"))
     finally:
         lib.tocolo_v2_free(pointer)
     if isinstance(result, dict) and "error" in result:
@@ -210,8 +213,12 @@ _SPECIAL_MODES = {"default": 0, "ordinary_only": 1, "allow_all": 2}
 _CHUNK_BOUNDARIES = {"token": 0, "line": 1, "paragraph": 2, "sentence": 3}
 
 
+# The encoder stores settings. Each call keeps its own recursion checks.
+_encode_json = json.JSONEncoder(allow_nan=False, ensure_ascii=False).encode
+
+
 def _json_bytes(value):
-    return json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    return _encode_json(value).encode("utf-8")
 
 
 def _list_arg(values, name):
@@ -718,8 +725,19 @@ class Counter(_Handle):
         """Whether this counter uses the optional CPython fast path."""
         return self._lease.fast is not None
 
+    def _request_reader(self):
+        # A subclass can expose self while the reader is being installed.
+        # Never retain a revision on the C handle and then switch readers.
+        fast = self._lease.fast
+        if fast is None and self._lib._clone_text is not None:
+            raise ValueError("closed counter")
+        return fast
+
     def count(self, request):
-        data = _json_bytes(request)
+        data = _encode_json(request)
+        if (fast := self._request_reader()) is not None:
+            return _decode_json(fast.count_json(data))
+        data = data.encode("utf-8")
         with self._lease as handle:
             return _read(self._lib, self._lib.tocolo_v2_count(handle, data))
 
@@ -742,6 +760,10 @@ class Counter(_Handle):
 
         Send the complete current text. Pass an empty string to discard it.
         """
+        if (fast := self._request_reader()) is not None:
+            if not isinstance(text, str):
+                raise TypeError("text must be str")
+            return _decode_json(fast.recount_json(text))
         if not hasattr(self._lib, "tocolo_v2_recount"):
             return self.text(text)
         data = _utf8_bytes(text)

@@ -43,6 +43,14 @@ impl Text {
         });
     }
 
+    fn count_json(&self, py: Python<'_>, request: &str) -> PyResult<String> {
+        self.read(py, |c| c.ffi_count_json(request))
+    }
+
+    fn recount_json(&self, py: Python<'_>, text: &str) -> PyResult<String> {
+        self.read(py, |c| c.ffi_recount_json(text))
+    }
+
     fn text_tokens(&self, py: Python<'_>, text: &str) -> PyResult<u64> {
         self.read(py, |c| c.text_tokens(text))
     }

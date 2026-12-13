@@ -137,7 +137,7 @@ with Counter("gpt-4o", exact_text=True) as counter:
     counter.recount("")  # Release the previous document
 ```
 
-PyO3 accelerates `text_tokens`, `text`, `text_batch`, `fits` and `truncate`. Recount uses the same native handle as JSON calls. An explicit library path or `TOCOLO_ACCELERATOR=0` selects ctypes. To build a standalone ctypes wheel, run `python3 scripts/package_native.py --only ctypes` and install the wheel in `dist/ctypes`. CPython may keep a UTF-8 copy of non-ASCII strings for their lifetime. Use bounded batches for large iterators. See [runtime requirements](bindings.md).
+PyO3 accelerates structured requests and the `text_tokens`, `text`, `text_batch`, `fits` and `truncate` methods. Both `recount(text)` and a `recount` request use one document cache on the same reader. An explicit library path or `TOCOLO_ACCELERATOR=0` selects ctypes. To build a standalone ctypes wheel, run `python3 scripts/package_native.py --only ctypes` and install the wheel in `dist/ctypes`. CPython may keep a UTF-8 copy of non-ASCII strings for their lifetime. Use bounded batches for large iterators. See [runtime requirements](bindings.md).
 
 Python and Node can download tokenizer files during setup. The packages include type definitions. [Python `.pyi`](../bindings/python/tocolo/__init__.pyi) · [TypeScript `.d.ts`](../bindings/node/index.d.ts)
 

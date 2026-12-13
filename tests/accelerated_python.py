@@ -1,5 +1,6 @@
 """Exercise the installed accelerated wheel against its own unaccelerated C API."""
 
+import base64
 import gc
 import os
 import random
@@ -8,6 +9,7 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 
 from tocolo import Counter, CounterPool, _accelerated
 
@@ -15,14 +17,37 @@ from tocolo import Counter, CounterPool, _accelerated
 def rejected(kind, call, *args):
     try:
         call(*args)
-    except kind:
-        return
+    except kind as error:
+        return str(error)
     raise AssertionError(f"expected {kind.__name__}")
 
 
 class StringSubclass(str):
     def encode(self, *args, **kwargs):
         raise AssertionError("dispatched to an overridden encoder")
+
+
+def compare_requests(fast, slow):
+    image = Path(__file__).parent / "fixtures" / "square.png"
+    png = base64.b64encode(image.read_bytes()).decode("ascii")
+    content = [
+        {"type": "input_text", "text": StringSubclass("분석해 주세요.\0🧪")},
+        {"type": "input_image", "image_url": "data:image/png;base64," + png},
+    ]
+    body = {"input": [{"role": "user", "content": content}]}
+    assert fast.openai_responses(body) == slow.openai_responses(body)
+    cycle = []
+    cycle.append(cycle)
+    for kind, request in [
+        (ValueError, {"op": "recount", "text": "x", "extra": 1}),
+        (ValueError, {"op": "fits", "text": "", "budget": 2**64}),
+        (ValueError, {"op": "text", "text": cycle}),
+        (ValueError, {"op": "chat", "request": {"temperature": float("inf")}}),
+        (ValueError, {"op": "text", "text": float("nan")}),
+        (TypeError, {"op": "text", "text": b"abc"}),
+        (UnicodeEncodeError, {"op": "text", "text": "\udfff"}),
+    ]:
+        assert rejected(kind, fast.count, request) == rejected(kind, slow.count, request)
 
 
 def main():
@@ -54,11 +79,17 @@ def main():
             assert fast._lib._handle == slow._lib._handle
             for whole in ("한글 abc" * 10000, StringSubclass("hi")):
                 assert fast.truncate(whole, 2**64 - 1) is whole
-            # Recount uses the original C handle even when ordinary counts
-            # dispatch through the extension's separate, immutable reader.
+            if model == "gpt-4o":
+                compare_requests(fast, slow)
+            # Both entry points must use the same reader and revision cache.
             doc = "한글 abc é 🛝\n" * 2048
-            for edit in (doc, doc + "!", doc[:700] + "👩🏽‍💻" + doc[702:], "", doc):
-                assert fast.recount(edit) == slow.recount(edit) == fast.text(edit)
+            with (
+                patch.object(fast._lib, "tocolo_v2_count", side_effect=AssertionError),
+                patch.object(fast._lib, "tocolo_v2_recount", side_effect=AssertionError),
+            ):
+                for edit in (doc, doc + "!", doc[:700] + "👩🏽‍💻" + doc[702:], "", doc):
+                    assert fast.recount(edit) == slow.recount(edit) == fast.text(edit)
+                    assert fast.count({"op": "recount", "text": edit}) == fast.text(edit)
             expected = slow.text_batch(rows)
             assert fast.text_batch(iter(rows)) == expected
             for s, n in zip(rows, expected):
@@ -72,6 +103,7 @@ def main():
             for client in (fast, slow):
                 rejected(UnicodeEncodeError, client.text_tokens, "\udfff")
                 rejected(UnicodeEncodeError, client.recount, "\udfff")
+                rejected(TypeError, client.recount, b"a")
                 rejected(UnicodeEncodeError, client.text_batch, ["a", "\udfff"])
                 rejected(TypeError, client.text_tokens, b"a")
                 rejected(TypeError, client.text_batch, "abc")
@@ -79,6 +111,7 @@ def main():
                 rejected(ValueError, client.fits, "abc", 2**64)
                 rejected(ValueError, client.truncate, "abc", -1)
         for method, args in [
+            (fast.count, ({"op": "text", "text": "x"},)),
             (fast.text_tokens, ("x",)),
             (fast.text_with_special, ("x",)),
             (fast.recount, ("x",)),
@@ -114,6 +147,14 @@ def main():
     gc.collect()
     assert reference() is None, "private ctypes bridge retained a Python reference"
 
+    with Counter("gpt-4o") as owner:
+        class ClosingRequest(dict):
+            def items(self):
+                owner.close()
+                return super().items()
+
+        rejected(ValueError, owner.count, ClosingRequest(op="text", text="x"))
+
     def race(pool):
         counter = Counter("gpt-4o")
         start = Barrier(4)
@@ -124,6 +165,7 @@ def main():
             start.wait()
             for _ in range(16):
                 try:
+                    assert counter.count({"op": "text", "text": text})["tokens"] == n
                     assert counter.text_tokens(text) == n
                     assert counter.recount(text)["tokens"] == n
                     assert counter.text_batch([text]) == [n]

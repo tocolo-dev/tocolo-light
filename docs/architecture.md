@@ -32,7 +32,7 @@ Ship each adapter with the matching Tocolo native library. Go and Swift resolve 
 
 The [C header](../bindings/include/tocolo.h) defines the shared native interface. The checked-in Python ctypes, Node Koffi and Ruby Fiddle declarations come from Clang's view of this header. Run `python3 scripts/generate_abi.py --check` from a checkout to verify them. Python uses the generated argument and result types for native calls. Its public methods handle lifetimes, exceptions, calibration and batching. The [UniFFI experiment](studies/binding-comparison.md) compares two ways of passing strings from Python and Swift to the same Rust library.
 
-The [default wheel](examples.md#python--nodejs--typescript) for standard CPython on macOS and Linux bundles one shared library. Windows and free-threaded builds use a separate ctypes wheel. A private PyO3 bridge clones the Rust counter under a live C handle lease, sharing the tokenizer. Calls keep the input strings alive and release the interpreter lock while counting. Close waits for active readers. External libraries always use ctypes. The extension has a separate Cargo workspace so it adds no dependencies to Rust or WASM consumers.
+The [default wheel](examples.md#python--nodejs--typescript) for standard CPython on macOS and Linux bundles one shared library. Windows and free-threaded builds use a separate ctypes wheel. A private PyO3 bridge clones the Rust counter under a live C handle lease, sharing the tokenizer. The bridge uses the C ABI’s Rust request parser and dispatcher. Both Python recount entry points use the same cloned reader, so they share one revision cache. Calls keep input strings alive and release the interpreter lock while counting. Close waits for active readers. External libraries always use ctypes. The extension has a separate Cargo workspace so it adds no dependencies to Rust or WASM consumers.
 
 ### Recounting edits
 
@@ -44,9 +44,11 @@ Each counter owns a bounded cache behind a lock. Ordinary counting never takes t
 
 | Quality | Interpretation |
 | --- | --- |
-| exact | Token sequence length of the selected local encoding applied to this raw text. OpenAI (`o200k_base` / `cl100k_base`) uses ordinary encoding (matching `tiktoken.encode_ordinary`: literals like `<|endoftext|>` count as ordinary text). Hugging Face `tokenizer.json` engines retain their configured normalizer, pre-tokenizer, vocabulary, and `added_tokens` matcher (matching `Tokenizer::encode(text, false)`), with padding, truncation, and automatic BOS/EOS insertion disabled. |
+| exact | Length of the token sequence for the selected local operation. For raw text this covers the configured encoding. For supported checkpoint prompts and reranking pairs it also covers the specified formatting. It makes no promise about a hosted service's hidden instructions or billing. |
 | formula | Evaluation of a documented media sizing or accounting rule for a supported model and detail setting. Rounding or future service changes can affect observed usage. |
 | estimate | A reconstructed Claude tokenizer, Google local reference, a published checkpoint selected for a hosted route, a family mapping inferred from public usage, a general or workload-calibrated proxy, an audio duration estimate, or a PDF estimate with assumptions about provider extraction and rendering. |
+
+OpenAI encodings use ordinary text by default, including literal control strings like `<|endoftext|>`. Hugging Face JSON tokenizers retain the configured normalizer and added-token matcher with padding, truncation and automatic special tokens disabled. The catalog can apply a checkpoint-specific [split rule](multimodal.md) from the tokenizer configuration. A custom tokenizer loaded from JSON alone uses the rule in the file.
 
 The `unit` field describes what was counted. In particular, encoder positions and codec frames are different from billable language tokens. See the [media guide](application.md#media) for the complete unit list.
 

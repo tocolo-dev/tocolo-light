@@ -235,6 +235,20 @@ fn serialize_json<T: Serialize + ?Sized>(val: &T) -> Result<String, Error> {
     serde_json::to_string(val).map_err(|e| Error::Invalid(e.to_string()))
 }
 
+// Private Rust entry points for the CPython wheel. Both requests and direct
+// recounts must run on one reader, since each clone has its own revision cache.
+impl Counter {
+    #[doc(hidden)]
+    pub fn ffi_count_json(&self, input: &str) -> Result<String, Error> {
+        dispatch_json(self, input)
+    }
+
+    #[doc(hidden)]
+    pub fn ffi_recount_json(&self, text: &str) -> Result<String, Error> {
+        serialize_json(&self.recount(text)?)
+    }
+}
+
 fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
     let req: Request = serde_json::from_str(input).map_err(|e| Error::Invalid(e.to_string()))?;
     match req {
@@ -357,7 +371,7 @@ fn dispatch_json(counter: &Counter, input: &str) -> Result<String, Error> {
             };
             serialize_json(&res)
         }
-        Request::Recount { text } => serialize_json(&counter.recount(&text)?),
+        Request::Recount { text } => counter.ffi_recount_json(&text),
         Request::Text { text, calibration } => serialize_json(&match calibration {
             Some(profile) => counter.calibrated_text(&text, &profile)?,
             None => counter.text(&text)?,
@@ -697,7 +711,7 @@ pub unsafe extern "C" fn tocolo_v2_count(
 ) -> *mut c_char {
     json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
-        dispatch_json(counter, unsafe { string(request)? })
+        counter.ffi_count_json(unsafe { string(request)? })
     })
 }
 #[unsafe(no_mangle)]
@@ -735,7 +749,7 @@ pub unsafe extern "C" fn tocolo_v2_recount(
     json_str_result(|| {
         let counter = unsafe { aligned_ref(handle, "closed counter")? };
         let text = utf8_text(unsafe { buffer(utf8, len)? })?;
-        serialize_json(&counter.recount(text)?)
+        counter.ffi_recount_json(text)
     })
 }
 

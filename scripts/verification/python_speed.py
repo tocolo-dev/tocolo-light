@@ -77,6 +77,7 @@ def main():
             ("short", "text_tokens", short, 25000),
             ("fresh", "text_tokens", "한글 👨🏽‍💻", 5000),
             ("metadata", "text", short, 15000),
+            ("request", "count", {"op": "text", "text": short}, 5000),
             ("batch32", "text_batch", rows, 1000),
             ("medium", "text_tokens", line * 64, 250),
             ("long", "text_tokens", line * 1024, 20),
@@ -88,6 +89,11 @@ def main():
                 loops,
                 opts.rounds,
                 fresh=label == "fresh",
+            )
+        if opts.model == "gpt-4o":
+            request = {"messages": [{"role": "user", "content": "안녕하세요 👨🏽‍💻"}]}
+            results["chat"] = compare(
+                (baseline, fast), "chat_detailed", request, 1000, opts.rounds
             )
     print(
         json.dumps(

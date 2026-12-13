@@ -489,6 +489,17 @@ def _close_during_open():
             return info(handle)
 
         def delayed_clone(handle):
+            if clone:
+                for method, arg in (
+                    (target.recount, "x"),
+                    (target.count, {"op": "recount", "text": "x"}),
+                ):
+                    try:
+                        method(arg)
+                    except ValueError as error:
+                        assert "closed" in str(error)
+                    else:
+                        raise AssertionError("used a second revision cache during open")
             reader = clone(handle) if clone else None
             closer.start()
             deadline = monotonic() + 5
