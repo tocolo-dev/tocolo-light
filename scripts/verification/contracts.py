@@ -49,7 +49,7 @@ def replay(case, cache):
         if "warning" in case:
             require(
                 any(case["warning"] in w for w in result["warnings"]),
-                "missing pricing warning",
+                f"missing {case['warning']!r} warning",
             )
 
 

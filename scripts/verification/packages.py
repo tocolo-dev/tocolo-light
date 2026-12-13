@@ -20,6 +20,7 @@ from common import (
     read,
     require,
     sha,
+    wasm_expectation,
 )
 from release_identity import archive_for, standalone_wheel
 from release_identity import version as release_version
@@ -168,7 +169,6 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
     if "path" in p:
         p["path"] = str(FIXTURES / p["path"])
     args = [*bridge, case["model"], str(cache), json.dumps(p, ensure_ascii=False)]
-    error = case.get("error")
     if wasm:
         ids, pins, slim = wasm
         # Install the canonical file, but open the counter with the requested
@@ -176,19 +176,8 @@ def case_result(bridge, case, cache, directory, env, *, wasm=None):
         model = ids[case.get("canonical_model", case["model"])]
         artifact = model.get("artifact")
         args.append(pins[artifact]["sha256"] if artifact else "")
-        if (
-            slim
-            and not artifact
-            and model["backend"]
-            in ("cl100k_base", "o200k_base", "proxy", "measured_o200k")
-        ):
-            error = "bundled"
-        elif p["op"] == "estimate_file_sampled":
-            case = {"expected": {"estimate_file_sampled_available": False}}
-        elif p["op"] == "pdf_file":
-            # Verify the deliberate feature exclusion, not an incidental JS
-            # TypeError mentioning a missing method.
-            case = {"expected": {"pdf_bytes_available": False}}
+        case = wasm_expectation(case, model, slim)
+    error = case.get("error")
     process = subprocess.run(
         offline_prefix(env) + list(map(str, args)),
         cwd=directory,

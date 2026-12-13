@@ -249,8 +249,9 @@ class ReleaseCheck(unittest.TestCase):
             )
         }
         self.enterContext(patch("report.source_identity", return_value=source.copy()))
+        self.operation = {"id": "example", "model": "model", "payload": {"op": "text"}}
         self.enterContext(
-            patch("report.operation_cases", return_value=[{"id": "example"}])
+            patch("report.operation_cases", return_value=[self.operation])
         )
         usage = self.data["closed"]["results"]["usage_recordings"]
         recordings = [
@@ -718,6 +719,29 @@ class ReleaseCheck(unittest.TestCase):
                     self.check()
                 self.data["packages"][name] = record
 
+    def test_success_cannot_be_replaced_by_rejection(self):
+        row = self.data["packages"]["ruby"]["cases"]["example"]
+        row["expected_error"] = "unexpected"
+        with self.assertRaisesRegex(AssertionError, "ruby example package rejection"):
+            self.check()
+
+    def test_pdf_feature_rejection_only_for_wasm(self):
+        self.operation.update(payload={"op": "openai_responses"}, requires_pdf=True)
+        for package in ("tocolo-wasm", "tocolo-wasm-slim"):
+            row = self.data["packages"][package]["cases"]["example"]
+            row["expected_error"] = "PDF inspection requires"
+        self.check()
+        for reason in ("bundled", None):
+            with self.subTest(reason=reason):
+                if reason:
+                    row["expected_error"] = reason
+                else:
+                    del row["expected_error"]
+                with self.assertRaisesRegex(
+                    AssertionError, "wasm-slim example package rejection"
+                ):
+                    self.check()
+
     def test_missing_case(self):
         self.data["packages"]["swift"]["cases"].clear()
         with self.assertRaisesRegex(AssertionError, "swift"):
@@ -756,6 +780,14 @@ class ReleaseCheck(unittest.TestCase):
             self.assertIn("one Korean query–document pair", text)
             oracle["status"] = "failed"
             self.assertNotIn("Hangul forms", release(None))
+
+    def test_package_table_distinguishes_expected_errors(self):
+        cases = self.data["packages"]["c"]["cases"]
+        cases["invalid"] = {"status": "passed", "expected_error": "bad input"}
+        cases["broken"] = {"status": "failed", "error": "consumer exit 1"}
+        evidence = {"packages": self.data["packages"]}
+        with patch("report.read_run", return_value=(self.run_info, evidence)):
+            self.assertIn("| c | failed | 2/3 | 1 |", release(None))
 
     def test_processor_table_separates_counts_from_errors(self):
         evidence = {"contracts": self.data["contracts"]}

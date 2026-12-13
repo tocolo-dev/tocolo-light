@@ -19,6 +19,7 @@ from common import (
     operation_cases,
     read,
     require,
+    wasm_expectation,
 )
 from holdout import holdout_regressions
 from mutations import MUTATIONS
@@ -326,7 +327,9 @@ def check_release(run, evidence):
         "incomplete Messages replay",
     )
     check_usage_replay(closed.get("usage_recordings", {}), recordings)
-    cases = {c["id"] for c in operation_cases()}
+    operations = operation_cases()
+    cases = {c["id"] for c in operations}
+    by_id = {m["id"]: m for m in catalog}
     contracts = evidence["contracts"]["results"]
     required = cases | {
         "catalog.routes",
@@ -372,6 +375,20 @@ def check_release(run, evidence):
             and all(row["status"] == "passed" for row in package["cases"].values()),
             f"incomplete package contracts for {name}",
         )
+        for case in operations:
+            row = package["cases"][case["id"]]
+            contract = case
+            if name in ("tocolo-wasm", "tocolo-wasm-slim"):
+                model = by_id[case.get("canonical_model", case["model"])]
+                contract = wasm_expectation(case, model, name.endswith("-slim"))
+            # Success may mean an intended rejection. A receipt must preserve
+            # which path was exercised, including the expected reason.
+            require(
+                "error" not in row
+                and ("expected_error" in row) == ("error" in contract)
+                and row.get("expected_error") == contract.get("error"),
+                f"{name} {case['id']} package rejection mismatch",
+            )
     if "browser" in evidence:
         for variant, name in [
             ("full", "tocolo-wasm"),
@@ -500,8 +517,8 @@ def release(path):
             "",
             "## Package consumers",
             "",
-            "| Consumer | Clean result | Shared cases passed |",
-            "| --- | --- | ---: |",
+            "| Consumer | Clean result | Shared cases passed | Of which, expected errors |",
+            "| --- | --- | ---: | ---: |",
         ]
         for name, row in evidence["packages"].items():
             if not isinstance(row, dict):
@@ -517,7 +534,11 @@ def release(path):
                 if cases
                 else "could not run"
             )
-            lines.append(f"| {name} | {clean} | {count} |")
+            rejected = sum(
+                x["status"] == "passed" and "expected_error" in x
+                for x in cases.values()
+            )
+            lines.append(f"| {name} | {clean} | {count} | {rejected} |")
         control = (
             evidence["packages"]
             .get("ruby", {})

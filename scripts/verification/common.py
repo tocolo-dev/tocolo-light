@@ -154,11 +154,78 @@ def rejects(operation, fragment):
         raise AssertionError(f"expected error containing {fragment!r}")
 
 
+def direct_cases():
+    """Local regression targets on the same synthetic bodies as the direct CLI."""
+    import direct_inputs as probes
+
+    def case(provider, model, op, name, total, **breakdown):
+        body = probes.request(provider, model, probes.PROBES[name])
+        return {
+            "id": f"direct.{name}",
+            "model": model,
+            "payload": {"op": op, "request": body},
+            "expected": {"quality": "estimate", "total": total, "breakdown": breakdown},
+        }
+
+    # See docs/studies/direct-preflights.md. Check the file contribution
+    # separately from the message and any function call that returned it.
+    for name, total, pdf in (
+        ("figure_only", 355, 345),
+        ("caption_near", 373, 363),
+        ("caption_far", 699, 689),
+        ("single_bar", 35, 25),
+        ("diagram_high", 883, 873),
+        ("diagram_low", 30, 20),
+        ("returned_high", 1509, 1478),
+        ("returned_low", 678, 647),
+    ):
+        row = case("openai", "gpt-5.5", "openai_responses", name, total, pdf=pdf)
+        row["requires_pdf"] = True
+        row["warning"] = "page layout"
+        yield row
+
+    # The estimates include history markers on prior assistant turns. Keep
+    # grouped citations separate from those attached to different spans.
+    op = "anthropic_messages_detailed"
+    for name, total, framing, warning in (
+        ("prior_none", 601, 567, "anthropic_citation_overhead_estimated"),
+        ("prior_one", 617, 583, "anthropic_citation_history_estimated"),
+        ("prior_separate", 633, 599, "anthropic_citation_history_estimated"),
+        ("prior_joined", 621, 587, "anthropic_citation_history_estimated"),
+        ("manual", 593, 36, "anthropic_manual_thinking_overhead_estimated"),
+        ("manual_beta", 611, 54, "anthropic_interleaved_thinking_overhead_estimated"),
+    ):
+        row = case("anthropic", "claude-sonnet-4-6", op, name, total, framing=framing)
+        row["warning"] = warning
+        yield row
+    yield case("anthropic", "claude-opus-5-5", op, "reversed_results", 535, tools=505)
+
+
+def wasm_expectation(case, model, slim):
+    """The slim archive omits bundled encodings and both builds omit PDF inspection."""
+    if (
+        slim
+        and not model.get("artifact")
+        and model["backend"] in ("cl100k_base", "o200k_base", "proxy", "measured_o200k")
+    ):
+        return {"error": "bundled"}
+    if case.get("requires_pdf"):
+        return {"error": "PDF inspection requires"}
+    op = case["payload"]["op"]
+    if op == "estimate_file_sampled":
+        return {"expected": {"estimate_file_sampled_available": False}}
+    if op == "pdf_file":
+        # Verify deliberate feature exclusion, not an incidental JS TypeError.
+        return {"expected": {"pdf_bytes_available": False}}
+    return case
+
+
 def operation_cases():
     """Use the native binding fixtures as the canonical text, image and audio cases."""
     bindings = read(FIXTURES / "binding_contract.json")
     cases = read(FIXTURES / "contracts/operations.json")
     cases.extend(read(FIXTURES / "contracts/currency.json"))
+    cases.extend(direct_cases())
     # One full pair per recipe and tokenizer. Include an embedded NUL and
     # a decomposed Hangul example in the installed-client checks.
     pairs = read(FIXTURES / "rerank_pairs.json")
