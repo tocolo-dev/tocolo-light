@@ -48,8 +48,14 @@ struct MergeSlot {
 
 impl MergeTable {
     pub(crate) fn build(entries: Vec<(u32, u32, u32, u32)>) -> Result<Self, Error> {
-        let cap = entries
-            .len()
+        Self::build_iter(entries.len(), entries)
+    }
+
+    pub(crate) fn build_iter(
+        count: usize,
+        entries: impl IntoIterator<Item = (u32, u32, u32, u32)>,
+    ) -> Result<Self, Error> {
+        let cap = count
             .checked_mul(2)
             .and_then(|n| n.max(16).checked_next_power_of_two())
             .ok_or_else(|| Error::Artifact("BPE merges exceed table capacity".into()))?;
@@ -159,6 +165,8 @@ pub(crate) struct PieceSetBuilder {
     max_len: usize,
     has_empty: bool,
     hot_short: Box<[u64; HOT_SHORT_SIZE]>,
+    /// Highest priority currently stored in each `hot_short` slot (dropped in `finish()`).
+    hot_short_prio: Box<[u64; HOT_SHORT_SIZE]>,
 }
 
 impl PieceSetBuilder {
@@ -179,6 +187,7 @@ impl PieceSetBuilder {
             max_len: 0,
             has_empty: false,
             hot_short: Box::new([0u64; HOT_SHORT_SIZE]),
+            hot_short_prio: Box::new([0u64; HOT_SHORT_SIZE]),
         })
     }
 
@@ -212,6 +221,16 @@ impl PieceSetBuilder {
     }
 
     pub(crate) fn insert(&mut self, piece: &[u8]) -> Result<(), Error> {
+        self.insert_with_priority(piece, u64::MAX)
+    }
+
+    /// Insert `piece` into the set; when `len` is `2..=7`, update the L1 `hot_short` slot
+    /// iff `priority >= current_slot_priority` (avoiding an O(V log V) sort of the full vocab).
+    pub(crate) fn insert_with_priority(
+        &mut self,
+        piece: &[u8],
+        priority: u64,
+    ) -> Result<(), Error> {
         let len = piece.len();
         if len == 0 {
             if !self.has_empty {
@@ -232,7 +251,11 @@ impl PieceSetBuilder {
         if len <= 7 {
             let packed = pack_short_1_to_7(piece);
             if len >= 2 {
-                self.hot_short[hot_short_index(packed)] = packed;
+                let hs = hot_short_index(packed);
+                if priority >= self.hot_short_prio[hs] {
+                    self.hot_short[hs] = packed;
+                    self.hot_short_prio[hs] = priority;
+                }
             }
             let h = hash_packed_short(packed, self.seed);
             let mut idx = (h as usize) & self.mask;
@@ -740,7 +763,7 @@ impl ByteLevelBpe {
         extra_special: Option<&str>,
         split_pattern: Option<&str>,
     ) -> Result<Option<Self>, Error> {
-        let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
+        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
             Ok(p) => p,
             Err(_) => {
                 // Distinguish genuinely malformed JSON from valid non-BPE models (WordPiece/Unigram).
@@ -919,30 +942,108 @@ impl ByteLevelBpe {
             }
         }
 
-        let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
-        let mut concat = String::new();
-        for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
-            let Some((left, right)) = entry.as_pair() else {
-                return Ok(None);
-            };
-            let Some(&left_id) = parsed.model.vocab.get(left) else {
-                continue;
-            };
-            let Some(&right_id) = parsed.model.vocab.get(right) else {
-                continue;
-            };
-            concat.clear();
-            concat.push_str(left);
-            concat.push_str(right);
-            let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
-                continue;
-            };
-            let rank = u32::try_from(rank_idx)
-                .map_err(|_| Error::Artifact("BPE merges exceed u32".into()))?;
-            merge_entries.push((left_id, right_id, rank, merged_id));
+        if !parsed.model.merges.is_empty() && u32::try_from(parsed.model.merges.len() - 1).is_err()
+        {
+            return Err(Error::Artifact("BPE merges exceed u32".into()));
         }
+        let merges = {
+            #[cfg(feature = "parallel")]
+            type MergeChunk = Vec<(u32, u32, u32, u32)>;
+            #[cfg(feature = "parallel")]
+            let resolved_chunks: Option<Vec<MergeChunk>> =
+                if parsed.model.merges.len() >= 16_384 && rayon::current_num_threads() > 1 {
+                    use rayon::prelude::*;
+                    const CHUNK: usize = 16_384;
+                    let vocab = &parsed.model.vocab;
+                    let Some(chunks): Option<Vec<_>> = parsed
+                        .model
+                        .merges
+                        .par_chunks(CHUNK)
+                        .enumerate()
+                        .map(|(chunk_idx, chunk)| {
+                            let base = chunk_idx * CHUNK;
+                            let mut local = Vec::with_capacity(chunk.len());
+                            let mut concat = String::with_capacity(64);
+                            for (i, entry) in chunk.iter().enumerate() {
+                                let (left, right) = entry.as_pair()?;
+                                let Some(&left_id) = vocab.get(left) else {
+                                    continue;
+                                };
+                                let Some(&right_id) = vocab.get(right) else {
+                                    continue;
+                                };
+                                concat.clear();
+                                concat.push_str(left);
+                                concat.push_str(right);
+                                let Some(&merged_id) = vocab.get(concat.as_str()) else {
+                                    continue;
+                                };
+                                local.push((left_id, right_id, (base + i) as u32, merged_id));
+                            }
+                            Some(local)
+                        })
+                        .collect()
+                    else {
+                        return Ok(None);
+                    };
+                    Some(chunks)
+                } else {
+                    None
+                };
 
-        let merges = MergeTable::build(merge_entries)?;
+            #[cfg(feature = "parallel")]
+            if let Some(chunks) = resolved_chunks {
+                let total: usize = chunks.iter().map(Vec::len).sum();
+                MergeTable::build_iter(total, chunks.iter().flatten().copied())?
+            } else {
+                let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
+                let mut concat = String::with_capacity(64);
+                for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
+                    let Some((left, right)) = entry.as_pair() else {
+                        return Ok(None);
+                    };
+                    let Some(&left_id) = parsed.model.vocab.get(left) else {
+                        continue;
+                    };
+                    let Some(&right_id) = parsed.model.vocab.get(right) else {
+                        continue;
+                    };
+                    concat.clear();
+                    concat.push_str(left);
+                    concat.push_str(right);
+                    let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
+                        continue;
+                    };
+                    merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
+                }
+                MergeTable::build(merge_entries)?
+            }
+
+            #[cfg(not(feature = "parallel"))]
+            {
+                let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
+                let mut concat = String::with_capacity(64);
+                for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
+                    let Some((left, right)) = entry.as_pair() else {
+                        return Ok(None);
+                    };
+                    let Some(&left_id) = parsed.model.vocab.get(left) else {
+                        continue;
+                    };
+                    let Some(&right_id) = parsed.model.vocab.get(right) else {
+                        continue;
+                    };
+                    concat.clear();
+                    concat.push_str(left);
+                    concat.push_str(right);
+                    let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
+                        continue;
+                    };
+                    merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
+                }
+                MergeTable::build(merge_entries)?
+            }
+        };
         let mut ascii_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
             vec![(u32::MAX, 0u32); ASCII_PAIR_KEYS]
                 .into_boxed_slice()
@@ -968,30 +1069,23 @@ impl ByteLevelBpe {
         }
         let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
         let whole_vocab = if ignore_merges {
-            let mut decoded_with_id: Vec<(u32, &str)> = parsed
-                .model
-                .vocab
-                .iter()
-                .map(|(k, &id)| (id, k.as_ref()))
-                .collect();
-            decoded_with_id.sort_unstable_by_key(|&(id, _)| Reverse(id));
             let mut builder = PieceSetBuilder::with_capacity(
-                decoded_with_id.len(),
-                decoded_with_id.len().saturating_mul(8),
+                parsed.model.vocab.len(),
+                parsed.model.vocab.len().saturating_mul(8),
             )?;
             let mut scratch = Vec::with_capacity(64);
-            for (_, key) in decoded_with_id {
-                if decode_gpt2_bytes_into(key, &u2b, &mut scratch) && scratch.len() >= 2 {
+            for (key, &id) in &parsed.model.vocab {
+                if decode_gpt2_bytes_into(key.as_ref(), &u2b, &mut scratch) && scratch.len() >= 2 {
                     if scratch.len() > u16::MAX as usize {
                         return Ok(None);
                     }
-                    builder.insert(&scratch)?;
+                    builder.insert_with_priority(&scratch, u64::from(u32::MAX - id))?;
                 }
             }
             (!builder.is_empty()).then(|| builder.finish())
         } else {
             #[cfg(feature = "parallel")]
-            let mut verified_keys: Vec<(u32, &str)> = {
+            let verified_keys: Vec<(u32, &str)> = {
                 use rayon::prelude::*;
                 let entries: Vec<(&str, u32)> = parsed
                     .model
@@ -1016,7 +1110,7 @@ impl ByteLevelBpe {
                     .collect()
             };
             #[cfg(not(feature = "parallel"))]
-            let mut verified_keys: Vec<(u32, &str)> = {
+            let verified_keys: Vec<(u32, &str)> = {
                 let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
                 parsed
                     .model
@@ -1035,9 +1129,6 @@ impl ByteLevelBpe {
                     })
                     .collect()
             };
-            // Sort descending by vocab ID so lowest-ID (highest-frequency) pieces are inserted
-            // last into `PieceSet` and win L1 `hot_short` direct-mapped slots.
-            verified_keys.sort_unstable_by_key(|&(id, _)| Reverse(id));
             if verified_keys.is_empty() {
                 None
             } else {
@@ -1046,9 +1137,9 @@ impl ByteLevelBpe {
                     verified_keys.len().saturating_mul(8),
                 )?;
                 let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                for (_, key) in verified_keys {
+                for (id, key) in verified_keys {
                     if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf) {
-                        builder.insert(&buf[..n])?;
+                        builder.insert_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
                     }
                 }
                 Some(builder.finish())
@@ -2882,6 +2973,34 @@ impl<'de: 'a, 'a> Deserialize<'de> for BorrowedStr<'a> {
     }
 }
 
+std::thread_local! {
+    /// Byte length of the `tokenizer.json` currently being deserialized on this thread,
+    /// used to pre-size `vocab` maps and `merges` vectors since `serde_json` yields no
+    /// `size_hint()`.
+    static JSON_BYTES_HINT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+pub(crate) fn json_bytes_hint() -> usize {
+    JSON_BYTES_HINT.with(std::cell::Cell::get)
+}
+
+/// Deserialize a Hugging Face `tokenizer.json` payload while exposing `bytes.len()` as a
+/// panic-safe thread-local sizing hint to [`deserialize_vocab_map`] and [`deserialize_merges_vec`].
+pub(crate) fn deserialize_hf_json<'a, T: Deserialize<'a>>(
+    bytes: &'a [u8],
+) -> Result<T, serde_json::Error> {
+    struct Reset(usize);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            JSON_BYTES_HINT.with(|c| c.set(self.0));
+        }
+    }
+    let prev = JSON_BYTES_HINT.with(|c| c.replace(bytes.len()));
+    let _reset = Reset(prev);
+    serde_json::from_slice(bytes)
+}
+
 /// Deserialize a Hugging Face `vocab` JSON map directly into `FxHashMap<Cow<'de, str>, u32>`
 /// without SipHash or per-key `String` allocations on unescaped entries.
 pub(crate) fn deserialize_vocab_map<'de: 'a, 'a, D>(
@@ -2900,10 +3019,10 @@ where
             self,
             mut map: A,
         ) -> Result<Self::Value, A::Error> {
-            let mut out = FxHashMap::with_capacity_and_hasher(
-                map.size_hint().unwrap_or(0),
-                Default::default(),
-            );
+            let cap = map
+                .size_hint()
+                .unwrap_or_else(|| (json_bytes_hint() / 96).min(262_144));
+            let mut out = FxHashMap::with_capacity_and_hasher(cap, Default::default());
             while let Some((BorrowedStr(k), v)) = map.next_entry::<BorrowedStr<'de>, u32>()? {
                 out.insert(k, v);
             }
@@ -2911,6 +3030,36 @@ where
         }
     }
     deserializer.deserialize_map(VocabVisitor)
+}
+
+/// Deserialize a Hugging Face BPE `merges` array with pre-sized capacity from `json_bytes_hint()`.
+pub(crate) fn deserialize_merges_vec<'de: 'a, 'a, D>(
+    deserializer: D,
+) -> Result<Vec<RawMerge<'a>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct MergesVisitor;
+    impl<'de> serde::de::Visitor<'de> for MergesVisitor {
+        type Value = Vec<RawMerge<'de>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a sequence of BPE merge rules")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let cap = seq
+                .size_hint()
+                .unwrap_or_else(|| (json_bytes_hint() / 64).min(524_288));
+            let mut out = Vec::with_capacity(cap);
+            while let Some(entry) = seq.next_element::<RawMerge<'de>>()? {
+                out.push(entry);
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_seq(MergesVisitor)
 }
 
 #[derive(Deserialize)]
@@ -3001,7 +3150,7 @@ struct RawModel<'a> {
     byte_fallback: bool,
     #[serde(borrow, deserialize_with = "deserialize_vocab_map")]
     vocab: FxHashMap<Cow<'a, str>, u32>,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "deserialize_merges_vec")]
     merges: Vec<RawMerge<'a>>,
 }
 

@@ -504,7 +504,7 @@ fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, 
     if matches!(pin.format.as_deref(), None | Some("tokenizer.json"))
         && let Some(pattern) = pin.pattern.as_deref()
     {
-        validate_hf_json_safety(bytes)?;
+        validate_hf_json_safety(bytes, false)?;
         let native = hf_bpe::ByteLevelBpe::try_load_configured(bytes, None, Some(pattern))?
             .ok_or_else(|| Error::Artifact(format!("unexpected split profile for {repo}")))?;
         return Ok(Engine::HfBpe(Box::new(native)));
@@ -526,9 +526,16 @@ const MAX_CUSTOM_TOKENIZER_BYTES: usize = 64 * 1024 * 1024;
 /// Enforce adversarial DoS policy limits on Hugging Face `tokenizer.json` normalizers and
 /// pre-tokenizers BEFORE any native loader or `hf-tokenizers` fallback runs, so enabling
 /// `--features hf-tokenizers` can never silently bypass native safety bounds. Returns
-/// `(model_type, has_byte_level_pretokenizer)` so [`load_hf_json_engine`] can dispatch directly
-/// to the right native loader without re-parsing multi-megabyte JSON files up to 5x.
-fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error> {
+/// `(model_type, has_byte_level_pretokenizer, scanned_full)` so [`load_hf_json_engine`] can
+/// dispatch directly to the right native loader without re-parsing multi-megabyte JSON files.
+/// When `scanned_full` is false, all three header fields appeared before `vocab`/`merges` and
+/// the fast scanner exited early; either a native loader's full `#[derive(Deserialize)]` pass
+/// verifies uniqueness and syntax of the whole document, or the caller re-runs with
+/// `force_full = true` before falling back.
+fn validate_hf_json_safety(
+    bytes: &[u8],
+    force_full: bool,
+) -> Result<(Option<String>, bool, bool), Error> {
     #[derive(serde::Deserialize)]
     struct PartialModelHeader {
         #[serde(rename = "type")]
@@ -704,12 +711,14 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error
         norm: Option<&'a [u8]>,
         pretok: Option<&'a [u8]>,
         model_type: Option<&'a [u8]>,
+        scanned_full: bool,
     }
 
-    /// Fast byte-level JSON slice extractor for the 3 small header fields (`normalizer`,
-    /// `pre_tokenizer`, and `model.type`), skipping multi-megabyte `vocab` and `merges` payloads
-    /// with `memchr`. Returns `None` on any unusual/escaped/duplicate/malformed syntax so the
-    /// caller falls back to full `serde_json::from_slice::<PartialHeader>`.
+    /// Fast single-pass byte-level JSON slice extractor for the 3 small header fields
+    /// (`normalizer`, `pre_tokenizer`, and `model.type`). Scans inside `model` inline instead
+    /// of rescanning multi-megabyte `vocab`/`merges` payloads, and exits immediately once all
+    /// three keys are observed (setting `scanned_full = false`). Returns `None` on any
+    /// escaped/duplicate/unusual syntax so the caller falls back to full `serde_json`.
     fn scan_hf_header_slices(bytes: &[u8]) -> Option<HeaderSlices<'_>> {
         #[inline(always)]
         fn skip_ws(b: &[u8], mut i: usize) -> usize {
@@ -776,95 +785,154 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error
                 }
             }
         }
-        fn scan_object_fields<'a>(
-            b: &'a [u8],
-            mut on_field: impl FnMut(&'a [u8], &'a [u8]) -> bool,
-        ) -> Option<()> {
-            let mut i = skip_ws(b, 0);
-            if b.get(i) != Some(&b'{') {
+        #[inline(always)]
+        fn read_unescaped_key(b: &[u8], i: usize) -> Option<(&[u8], usize)> {
+            if b.get(i) != Some(&b'"') {
                 return None;
             }
-            i = skip_ws(b, i + 1);
-            if b.get(i) == Some(&b'}') {
-                return (skip_ws(b, i + 1) == b.len()).then_some(());
+            let k_end = skip_string(b, i)?;
+            let key = &b[i + 1..k_end - 1];
+            if memchr::memchr(b'\\', key).is_some() {
+                return None;
             }
-            loop {
-                if b.get(i) != Some(&b'"') {
-                    return None;
-                }
-                let k_end = skip_string(b, i)?;
-                let key = &b[i + 1..k_end - 1];
-                if memchr::memchr(b'\\', key).is_some() {
-                    return None;
-                }
-                i = skip_ws(b, k_end);
-                if b.get(i) != Some(&b':') {
-                    return None;
-                }
-                let v_start = skip_ws(b, i + 1);
-                let v_end = skip_value(b, v_start)?;
-                if !on_field(key, &b[v_start..v_end]) {
-                    return None;
-                }
-                i = skip_ws(b, v_end);
-                match b.get(i)? {
-                    b',' => i = skip_ws(b, i + 1),
-                    b'}' => return (skip_ws(b, i + 1) == b.len()).then_some(()),
-                    _ => return None,
-                }
+            let colon = skip_ws(b, k_end);
+            if b.get(colon) != Some(&b':') {
+                return None;
             }
+            Some((key, skip_ws(b, colon + 1)))
+        }
+
+        let mut i = skip_ws(bytes, 0);
+        if bytes.get(i) != Some(&b'{') {
+            return None;
+        }
+        i = skip_ws(bytes, i + 1);
+        if bytes.get(i) == Some(&b'}') {
+            return (skip_ws(bytes, i + 1) == bytes.len()).then_some(HeaderSlices {
+                norm: None,
+                pretok: None,
+                model_type: None,
+                scanned_full: true,
+            });
         }
 
         let mut norm: Option<&[u8]> = None;
         let mut pretok: Option<&[u8]> = None;
-        let mut model: Option<&[u8]> = None;
-        scan_object_fields(bytes, |key, val| match key {
-            b"normalizer" => norm.replace(val).is_none(),
-            b"pre_tokenizer" => pretok.replace(val).is_none(),
-            b"model" => model.replace(val).is_none(),
-            _ => true,
-        })?;
         let mut model_type: Option<&[u8]> = None;
-        if let Some(m) = model
-            && m != b"null"
-        {
-            scan_object_fields(m, |key, val| {
-                !(key == b"type" && model_type.replace(val).is_some())
-            })?;
+        let mut seen_model = false;
+
+        loop {
+            let (key, v_start) = read_unescaped_key(bytes, i)?;
+            if key == b"model" {
+                if seen_model {
+                    return None;
+                }
+                seen_model = true;
+                if bytes.get(v_start) == Some(&b'{') {
+                    let mut mi = skip_ws(bytes, v_start + 1);
+                    if bytes.get(mi) == Some(&b'}') {
+                        i = skip_ws(bytes, mi + 1);
+                    } else {
+                        loop {
+                            let (mkey, mv_start) = read_unescaped_key(bytes, mi)?;
+                            let mv_end = skip_value(bytes, mv_start)?;
+                            if mkey == b"type" {
+                                if model_type.replace(&bytes[mv_start..mv_end]).is_some() {
+                                    return None;
+                                }
+                                let after = skip_ws(bytes, mv_end);
+                                if norm.is_some()
+                                    && pretok.is_some()
+                                    && matches!(bytes.get(after), Some(b',' | b'}'))
+                                {
+                                    return Some(HeaderSlices {
+                                        norm,
+                                        pretok,
+                                        model_type,
+                                        scanned_full: false,
+                                    });
+                                }
+                            }
+                            mi = skip_ws(bytes, mv_end);
+                            match bytes.get(mi)? {
+                                b',' => mi = skip_ws(bytes, mi + 1),
+                                b'}' => {
+                                    i = skip_ws(bytes, mi + 1);
+                                    break;
+                                }
+                                _ => return None,
+                            }
+                        }
+                    }
+                } else {
+                    let v_end = skip_value(bytes, v_start)?;
+                    if &bytes[v_start..v_end] != b"null" {
+                        return None;
+                    }
+                    i = skip_ws(bytes, v_end);
+                }
+            } else {
+                let v_end = skip_value(bytes, v_start)?;
+                match key {
+                    b"normalizer" if norm.replace(&bytes[v_start..v_end]).is_some() => {
+                        return None;
+                    }
+                    b"pre_tokenizer" if pretok.replace(&bytes[v_start..v_end]).is_some() => {
+                        return None;
+                    }
+                    _ => {}
+                }
+                i = skip_ws(bytes, v_end);
+            }
+
+            match bytes.get(i)? {
+                b',' => i = skip_ws(bytes, i + 1),
+                b'}' => {
+                    return (skip_ws(bytes, i + 1) == bytes.len()).then_some(HeaderSlices {
+                        norm,
+                        pretok,
+                        model_type,
+                        scanned_full: true,
+                    });
+                }
+                _ => return None,
+            }
         }
-        Some(HeaderSlices {
-            norm,
-            pretok,
-            model_type,
-        })
     }
 
-    let parsed: PartialHeader = if let Some(slices) = scan_hf_header_slices(bytes) {
-        let normalizer = match slices.norm {
-            Some(s) => serde_json::from_slice::<Option<serde_json::Value>>(s)
-                .map_err(|e| Error::Artifact(e.to_string()))?,
-            None => None,
-        };
-        let pre_tokenizer = match slices.pretok {
-            Some(s) => serde_json::from_slice::<Option<serde_json::Value>>(s)
-                .map_err(|e| Error::Artifact(e.to_string()))?,
-            None => None,
-        };
-        let model = match slices.model_type {
-            Some(s) => Some(PartialModelHeader {
-                kind: serde_json::from_slice::<Option<String>>(s)
+    let (parsed, scanned_full): (PartialHeader, bool) =
+        if !force_full && let Some(slices) = scan_hf_header_slices(bytes) {
+            let normalizer = match slices.norm {
+                Some(s) => serde_json::from_slice::<Option<serde_json::Value>>(s)
                     .map_err(|e| Error::Artifact(e.to_string()))?,
-            }),
-            None => None,
+                None => None,
+            };
+            let pre_tokenizer = match slices.pretok {
+                Some(s) => serde_json::from_slice::<Option<serde_json::Value>>(s)
+                    .map_err(|e| Error::Artifact(e.to_string()))?,
+                None => None,
+            };
+            let model = match slices.model_type {
+                Some(s) => Some(PartialModelHeader {
+                    kind: serde_json::from_slice::<Option<String>>(s)
+                        .map_err(|e| Error::Artifact(e.to_string()))?,
+                }),
+                None => None,
+            };
+            (
+                PartialHeader {
+                    normalizer,
+                    pre_tokenizer,
+                    model,
+                },
+                slices.scanned_full,
+            )
+        } else {
+            (
+                serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?,
+                true,
+            )
         };
-        PartialHeader {
-            normalizer,
-            pre_tokenizer,
-            model,
-        }
-    } else {
-        serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?
-    };
     if let Some(ref norm) = parsed.normalizer {
         let mut steps = 0usize;
         let mut expansion = 1usize;
@@ -875,11 +943,15 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error
         let mut splits = 0usize;
         walk_pretok(pt, 0, &mut splits, &mut has_byte_level)?;
     }
-    Ok((parsed.model.and_then(|m| m.kind), has_byte_level))
+    Ok((
+        parsed.model.and_then(|m| m.kind),
+        has_byte_level,
+        scanned_full,
+    ))
 }
 
 fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engine, Error> {
-    let (model_type, has_byte_level) = validate_hf_json_safety(bytes)?;
+    let (model_type, has_byte_level, scanned_full) = validate_hf_json_safety(bytes, false)?;
     match model_type.as_deref() {
         Some("WordPiece") if extra_special.is_none() => {
             if let Some(native) = wordpiece::WordPiece::try_load(bytes)? {
@@ -929,6 +1001,11 @@ fn load_hf_json_engine(bytes: &[u8], extra_special: Option<&str>) -> Result<Engi
             }
         }
         _ => {}
+    }
+    // No native loader accepted the document; if the fast header scanner exited early,
+    // verify the full JSON document (duplicate keys, trailing syntax, and DoS limits) now.
+    if !scanned_full {
+        validate_hf_json_safety(bytes, true)?;
     }
     #[cfg(feature = "hf-tokenizers")]
     {
@@ -2051,3 +2128,62 @@ const _: fn() = || {
     #[cfg(feature = "fs")]
     assert_send_sync::<CounterPool>();
 };
+
+#[cfg(test)]
+mod hf_header_safety_tests {
+    use super::*;
+
+    #[test]
+    fn fast_header_early_exit_rejects_duplicate_and_malformed_payloads() {
+        // 1. Duplicate `normalizer` smuggled after `model` (even when first normalizer is null).
+        let dup_norm = br#"{
+            "normalizer": null,
+            "pre_tokenizer": null,
+            "model": {"type": "BPE", "vocab": {"a": 0}, "merges": []},
+            "normalizer": {"type": "Replace", "pattern": {"String": ""}, "content": "bomb"}
+        }"#;
+        assert!(matches!(
+            Counter::from_tokenizer_bytes("dup-norm", CustomFormat::HuggingFaceJson, dup_norm),
+            Err(Error::Artifact(_))
+        ));
+
+        // 2. Duplicate `type` inside `model`.
+        let dup_type = br#"{
+            "normalizer": null,
+            "pre_tokenizer": null,
+            "model": {"type": "BPE", "vocab": {"a": 0}, "merges": [], "type": "WordPiece"}
+        }"#;
+        assert!(matches!(
+            Counter::from_tokenizer_bytes("dup-type", CustomFormat::HuggingFaceJson, dup_type),
+            Err(Error::Artifact(_))
+        ));
+
+        // 3. Truncated / malformed JSON after early-exit point (both BPE and unknown model type).
+        let bad_bpe = br#"{"normalizer":null,"pre_tokenizer":null,"model":{"type":"BPE", BAD"#;
+        assert!(matches!(
+            Counter::from_tokenizer_bytes("bad-bpe", CustomFormat::HuggingFaceJson, bad_bpe),
+            Err(Error::Artifact(_))
+        ));
+        let bad_other =
+            br#"{"normalizer":null,"pre_tokenizer":null,"model":{"type":"WordLevel", BAD"#;
+        assert!(matches!(
+            Counter::from_tokenizer_bytes("bad-other", CustomFormat::HuggingFaceJson, bad_other),
+            Err(Error::Artifact(_))
+        ));
+
+        // 4. `model` before `normalizer` (single-pass full scan must still catch bomb).
+        let model_first = br#"{
+            "model": {"type": "BPE", "vocab": {"a": 0}, "merges": []},
+            "pre_tokenizer": null,
+            "normalizer": {"type": "Replace", "pattern": {"String": ""}, "content": "bomb"}
+        }"#;
+        assert!(matches!(
+            Counter::from_tokenizer_bytes(
+                "model-first",
+                CustomFormat::HuggingFaceJson,
+                model_first
+            ),
+            Err(Error::Artifact(_))
+        ));
+    }
+}

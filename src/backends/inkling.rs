@@ -17,8 +17,11 @@ type Pair = (Rank, Rank);
 
 pub(crate) struct Encoder {
     ranks: RankTable,
+    single_ranks: [Rank; 256],
     lengths: Vec<u16>,
     max_by_first: [usize; 256],
+    /// 64 KiB L2 table: max token length starting with `(b0, b1)` (clamped at 255; 0 = no >=2B token).
+    max_by_pair: Box<[u8; 65_536]>,
     prefix: Vec<Option<Rank>>,
     splits: Vec<Pair>,
     merges: MergeTable,
@@ -53,6 +56,11 @@ impl Encoder {
         offsets.push(0usize);
         let mut lengths = Vec::with_capacity(size);
         let mut max_by_first = [0usize; 256];
+        let mut max_by_pair: Box<[u8; 65_536]> = vec![0u8; 65_536]
+            .into_boxed_slice()
+            .try_into()
+            .expect("fixed pair max table");
+        let mut single_ranks = [Rank::MAX; 256];
         // The file appends control tokens after its ordinary vocabulary.
         for (i, line) in data.lines().take(size).enumerate() {
             let (token, id) = line.split_once(' ').ok_or_else(bad)?;
@@ -70,6 +78,15 @@ impl Encoder {
             }
             let first = raw_arena[start] as usize;
             max_by_first[first] = max_by_first[first].max(len);
+            if len == 1 {
+                single_ranks[first] = rank;
+            } else {
+                let p = u16::from_le_bytes([raw_arena[start], raw_arena[start + 1]]) as usize;
+                let capped = len.min(255) as u8;
+                if capped > max_by_pair[p] {
+                    max_by_pair[p] = capped;
+                }
+            }
             lengths.push(len as u16);
             offsets.push(raw_arena.len());
         }
@@ -116,8 +133,10 @@ impl Encoder {
         let merges = MergeTable::build(merge_entries)?;
         Ok(Self {
             ranks,
+            single_ranks,
             lengths,
             max_by_first,
+            max_by_pair,
             prefix,
             splits,
             merges,
@@ -185,9 +204,30 @@ impl Encoder {
     }
 
     #[inline]
-    fn longest(&self, bytes: &[u8]) -> Option<Rank> {
-        let max = self.max_by_first[*bytes.first()? as usize].min(bytes.len());
-        (1..=max).rev().find_map(|n| self.ranks.get(&bytes[..n]))
+    fn longest_bounded(&self, bytes: &[u8], max_cap: usize) -> Option<Rank> {
+        let len = bytes.len().min(max_cap);
+        if len == 0 {
+            return None;
+        }
+        let b0 = bytes[0];
+        if len == 1 {
+            return Some(self.single_ranks[b0 as usize]);
+        }
+        let pmax = self.max_by_pair[u16::from_le_bytes([b0, bytes[1]]) as usize] as usize;
+        if pmax == 0 {
+            return Some(self.single_ranks[b0 as usize]);
+        }
+        let max = if pmax < 255 {
+            pmax.min(len)
+        } else {
+            self.max_by_first[b0 as usize].min(len)
+        };
+        for n in (2..=max).rev() {
+            if let Some(r) = self.ranks.get(&bytes[..n]) {
+                return Some(r);
+            }
+        }
+        Some(self.single_ranks[b0 as usize])
     }
 
     #[inline]
@@ -196,12 +236,14 @@ impl Encoder {
     }
 
     fn piece_count_uncached(&self, bytes: &[u8]) -> Result<usize, Error> {
+        // Caller already verified `bytes` is not a single token, so position 0 skips `len == bytes.len()`.
+        let init_cap = bytes.len().saturating_sub(1);
         if bytes.len() <= 64 {
             let mut stack = [0 as Rank; 64];
             let mut slen = 0usize;
             let mut dead = [false; 65];
             let mut pos = 0usize;
-            let mut next = self.longest(bytes);
+            let mut next = self.longest_bounded(bytes, init_cap);
             while pos < bytes.len() {
                 if let Some(rank) = next {
                     let end = pos + self.lengths[rank as usize] as usize;
@@ -209,7 +251,7 @@ impl Encoder {
                         stack[slen] = rank;
                         slen += 1;
                         pos = end;
-                        next = self.longest(&bytes[pos..]);
+                        next = self.longest_bounded(&bytes[pos..], bytes.len() - pos);
                     } else {
                         next = self.prefix[rank as usize];
                     }
@@ -229,14 +271,14 @@ impl Encoder {
         let mut stack = Vec::new();
         let mut dead = vec![false; bytes.len() + 1];
         let mut pos = 0;
-        let mut next = self.longest(bytes);
+        let mut next = self.longest_bounded(bytes, init_cap);
         while pos < bytes.len() {
             if let Some(rank) = next {
                 let end = pos + self.lengths[rank as usize] as usize;
                 if !dead[end] && stack.last().is_none_or(|&prev| self.valid(prev, rank)) {
                     stack.push(rank);
                     pos = end;
-                    next = self.longest(&bytes[pos..]);
+                    next = self.longest_bounded(&bytes[pos..], bytes.len() - pos);
                 } else {
                     next = self.prefix[rank as usize];
                 }

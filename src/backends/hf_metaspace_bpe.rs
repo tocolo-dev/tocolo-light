@@ -7,7 +7,7 @@
 use crate::Error;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, MergeTable, PieceSet, PieceSetBuilder, RawAddedToken, RawMerge,
-    deserialize_vocab_map,
+    deserialize_hf_json, deserialize_merges_vec, deserialize_vocab_map,
 };
 use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_into};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
@@ -593,7 +593,7 @@ pub(crate) struct MetaspaceBpe {
 
 impl MetaspaceBpe {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
+        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
             Ok(p) => p,
             Err(_) => {
                 serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
@@ -824,81 +824,172 @@ impl MetaspaceBpe {
                 }
             }
         }
-        let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
-        let mut sp_cross_prev = [false; 256];
-        let mut nl_isolated = true;
-        let mut concat = String::new();
-        for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
-            let Some((left, right)) = entry.as_pair() else {
-                return Ok(None);
-            };
-            let Some(&left_id) = parsed.model.vocab.get(left) else {
-                continue;
-            };
-            let Some(&right_id) = parsed.model.vocab.get(right) else {
-                continue;
-            };
-            concat.clear();
-            concat.push_str(left);
-            concat.push_str(right);
-            let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
-                continue;
-            };
-            // Mark every adjacent (char(a), char(b)) pair appearing inside any merged vocab token.
-            let mut prev_mapped: Option<u8> = None;
-            for ch in concat.chars() {
-                let cur = if ch == '▁' {
-                    Some(b' ')
-                } else if (ch as u32) < 128 && ch != ' ' {
-                    Some(ch as u8)
+        if !parsed.model.merges.is_empty() && u32::try_from(parsed.model.merges.len() - 1).is_err()
+        {
+            return Err(Error::Artifact("BPE merges exceed u32".into()));
+        }
+        let has_nl_fallback = byte_fallback_ids
+            .as_ref()
+            .is_some_and(|bf| bf[b'\n' as usize] != NONE);
+        struct ResolvedSlice {
+            entries: Vec<(u32, u32, u32, u32)>,
+            ascii_cross: [u64; 256],
+            sp_cross_prev: [bool; 256],
+            nl_isolated: bool,
+        }
+        let resolve_slice = |slice: &[RawMerge<'_>], base: usize| -> Option<ResolvedSlice> {
+            let vocab = &parsed.model.vocab;
+            let mut local_entries = Vec::with_capacity(slice.len());
+            let mut local_cross = [0u64; 256];
+            let mut local_sp = [false; 256];
+            let mut local_nl = true;
+            let mut concat = String::with_capacity(64);
+            for (i, entry) in slice.iter().enumerate() {
+                let (left, right) = entry.as_pair()?;
+                let Some(&left_id) = vocab.get(left) else {
+                    continue;
+                };
+                let Some(&right_id) = vocab.get(right) else {
+                    continue;
+                };
+                concat.clear();
+                concat.push_str(left);
+                concat.push_str(right);
+                let Some(&merged_id) = vocab.get(concat.as_str()) else {
+                    continue;
+                };
+                // Mark every adjacent (char(a), char(b)) pair appearing inside any merged vocab token.
+                let mut prev_mapped: Option<u8> = None;
+                for ch in concat.chars() {
+                    let cur = if ch == '▁' {
+                        Some(b' ')
+                    } else if (ch as u32) < 128 && ch != ' ' {
+                        Some(ch as u8)
+                    } else {
+                        None
+                    };
+                    if let (Some(a), Some(b)) = (prev_mapped, cur) {
+                        local_cross[((a as usize) << 1) | ((b as usize) >> 6)] |= 1u64 << (b & 63);
+                    }
+                    prev_mapped = cur;
+                }
+                let cbytes = concat.as_bytes();
+                if cbytes.len() > 3 {
+                    let mut pos = 1usize;
+                    while pos + 3 <= cbytes.len() {
+                        if &cbytes[pos..pos + 3] == SP_BYTES {
+                            if pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES {
+                                local_sp[cbytes[pos - 1] as usize] = true;
+                                if let Some(ref bf) = byte_fallback_ids
+                                    && pos >= 6
+                                    && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
+                                    && bf[fb as usize] != NONE
+                                {
+                                    local_sp[fb as usize] = true;
+                                }
+                                if let Some(unk) = unk_token_str
+                                    && cbytes[..pos].ends_with(unk.as_bytes())
+                                {
+                                    local_sp = [true; 256];
+                                }
+                            }
+                            pos += 3;
+                        } else {
+                            pos += 1;
+                        }
+                    }
+                }
+                if local_nl
+                    && ((cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n'))
+                        || (has_nl_fallback
+                            && concat.contains("<0x0A>")
+                            && !concat.replace("<0x0A>", "").is_empty()))
+                {
+                    local_nl = false;
+                }
+                local_entries.push((left_id, right_id, (base + i) as u32, merged_id));
+            }
+            Some(ResolvedSlice {
+                entries: local_entries,
+                ascii_cross: local_cross,
+                sp_cross_prev: local_sp,
+                nl_isolated: local_nl,
+            })
+        };
+
+        let (merges, mut sp_cross_prev, nl_isolated) = {
+            #[cfg(feature = "parallel")]
+            let resolved_chunks =
+                if parsed.model.merges.len() >= 16_384 && rayon::current_num_threads() > 1 {
+                    use rayon::prelude::*;
+                    const CHUNK: usize = 16_384;
+                    let Some(chunks): Option<Vec<ResolvedSlice>> = parsed
+                        .model
+                        .merges
+                        .par_chunks(CHUNK)
+                        .enumerate()
+                        .map(|(chunk_idx, chunk)| resolve_slice(chunk, chunk_idx * CHUNK))
+                        .collect()
+                    else {
+                        return Ok(None);
+                    };
+                    Some(chunks)
                 } else {
                     None
                 };
-                if let (Some(a), Some(b)) = (prev_mapped, cur) {
-                    ascii_cross[((a as usize) << 1) | ((b as usize) >> 6)] |= 1u64 << (b & 63);
-                }
-                prev_mapped = cur;
-            }
-            let cbytes = concat.as_bytes();
-            if cbytes.len() > 3 {
-                let mut pos = 1usize;
-                while pos + 3 <= cbytes.len() {
-                    if &cbytes[pos..pos + 3] == SP_BYTES {
-                        if pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES {
-                            sp_cross_prev[cbytes[pos - 1] as usize] = true;
-                            if let Some(ref bf) = byte_fallback_ids
-                                && pos >= 6
-                                && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
-                                && bf[fb as usize] != NONE
-                            {
-                                sp_cross_prev[fb as usize] = true;
-                            }
-                            if let Some(unk) = unk_token_str
-                                && cbytes[..pos].ends_with(unk.as_bytes())
-                            {
-                                sp_cross_prev = [true; 256];
-                            }
-                        }
-                        pos += 3;
-                    } else {
-                        pos += 1;
+
+            #[cfg(feature = "parallel")]
+            if let Some(chunks) = resolved_chunks {
+                let mut total = 0usize;
+                let mut sp_cross_prev = [false; 256];
+                let mut nl_isolated = true;
+                for chunk in &chunks {
+                    total += chunk.entries.len();
+                    for (dst, &src) in ascii_cross.iter_mut().zip(chunk.ascii_cross.iter()) {
+                        *dst |= src;
                     }
+                    for (dst, &src) in sp_cross_prev.iter_mut().zip(chunk.sp_cross_prev.iter()) {
+                        *dst |= src;
+                    }
+                    nl_isolated &= chunk.nl_isolated;
                 }
+                (
+                    MergeTable::build_iter(
+                        total,
+                        chunks.iter().flat_map(|c| c.entries.iter().copied()),
+                    )?,
+                    sp_cross_prev,
+                    nl_isolated,
+                )
+            } else {
+                let Some(res) = resolve_slice(&parsed.model.merges, 0) else {
+                    return Ok(None);
+                };
+                for (dst, &src) in ascii_cross.iter_mut().zip(res.ascii_cross.iter()) {
+                    *dst |= src;
+                }
+                (
+                    MergeTable::build(res.entries)?,
+                    res.sp_cross_prev,
+                    res.nl_isolated,
+                )
             }
-            if nl_isolated
-                && ((cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n'))
-                    || (byte_fallback_ids
-                        .as_ref()
-                        .is_some_and(|bf| bf[b'\n' as usize] != NONE)
-                        && concat.contains("<0x0A>")
-                        && !concat.replace("<0x0A>", "").is_empty()))
+
+            #[cfg(not(feature = "parallel"))]
             {
-                nl_isolated = false;
+                let Some(res) = resolve_slice(&parsed.model.merges, 0) else {
+                    return Ok(None);
+                };
+                for (dst, &src) in ascii_cross.iter_mut().zip(res.ascii_cross.iter()) {
+                    *dst |= src;
+                }
+                (
+                    MergeTable::build(res.entries)?,
+                    res.sp_cross_prev,
+                    res.nl_isolated,
+                )
             }
-            let rank = u32::try_from(rank_idx)
-                .map_err(|_| Error::Artifact("BPE merges exceed u32".into()))?;
-            merge_entries.push((left_id, right_id, rank, merged_id));
-        }
+        };
 
         // Only safe to split on ▁ when ▁ itself is in vocab (never unknown).
         if sp_id == NONE {
@@ -979,7 +1070,6 @@ impl MetaspaceBpe {
                     }
                 ));
 
-        let merges = MergeTable::build(merge_entries)?;
         let mut ascii_sp_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
             vec![(NONE, 0u32); ASCII_PAIR_KEYS]
                 .into_boxed_slice()
@@ -1037,7 +1127,7 @@ impl MetaspaceBpe {
             pre_tok,
         };
         #[cfg(feature = "parallel")]
-        let mut verified_with_id: Vec<(u32, &str)> = {
+        let verified_with_id: Vec<(u32, &str)> = {
             use rayon::prelude::*;
             let keys: Vec<(&str, u32)> = parsed
                 .model
@@ -1053,7 +1143,7 @@ impl MetaspaceBpe {
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let mut verified_with_id: Vec<(u32, &str)> = parsed
+        let verified_with_id: Vec<(u32, &str)> = parsed
             .model
             .vocab
             .iter()
@@ -1067,8 +1157,6 @@ impl MetaspaceBpe {
                 }
             })
             .collect();
-        // Insert descending by vocab ID so highest-frequency (lowest ID) words win L1 `hot_short`.
-        verified_with_id.sort_unstable_by_key(|&(id, _)| Reverse(id));
         if !verified_with_id.is_empty() {
             let mut builder = PieceSetBuilder::with_capacity(
                 verified_with_id
@@ -1077,15 +1165,15 @@ impl MetaspaceBpe {
                 verified_with_id.len().saturating_mul(16),
             )?;
             let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
-            for &(_, key) in &verified_with_id {
+            for &(id, key) in &verified_with_id {
                 // When raw text is probed directly (`index_raw_spaces`), exclude pieces
                 // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
-                // Interleave `'▁'` and `' '` spellings in one descending-ID pass so high-frequency
-                // pieces always win L1 `hot_short` slots.
+                // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
                 if !index_raw_spaces || !key.contains(' ') {
-                    builder.insert(key.as_bytes())?;
+                    let prio = u64::from(u32::MAX - id);
+                    builder.insert_with_priority(key.as_bytes(), prio)?;
                     if index_raw_spaces && replace_sp_bytes_into(key.as_bytes(), &mut scratch) {
-                        builder.insert(&scratch)?;
+                        builder.insert_with_priority(&scratch, prio)?;
                     }
                 }
             }
@@ -2718,7 +2806,7 @@ struct RawModel<'a> {
     ignore_merges: Option<bool>,
     #[serde(borrow, deserialize_with = "deserialize_vocab_map")]
     vocab: FxHashMap<Cow<'a, str>, u32>,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "deserialize_merges_vec")]
     merges: Vec<RawMerge<'a>>,
 }
 

@@ -559,9 +559,6 @@ pub(crate) fn dashscope_layout(
 }
 
 fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
-    use std::borrow::Cow;
-    use unicode_normalization::IsNormalized;
-
     let count = |s: &str, serial: bool| {
         if allow_special && s.contains("<|") {
             bpe.count_with_special_tokens(s)
@@ -571,12 +568,10 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
             bpe.count_ordinary(s)
         }
     };
-    // On large mixed-UTF-8 inputs with sparse non-NFC runs, normalize only the tiny non-NFC
-    // spans instead of allocating and copying the entire document into a multi-megabyte String.
-    if !text.is_ascii()
-        && text.len() > DASHSCOPE_WINDOW
-        && super::quick_nfc(text) != IsNormalized::Yes
-    {
+    // On large mixed-UTF-8 inputs, fuse NFC checking, sparse non-NFC normalization, and
+    // O(1)-per-window `memrchr(b'\n')` ASCII jumps into a single pass without allocating
+    // a full-document copy.
+    if !text.is_ascii() && text.len() > DASHSCOPE_WINDOW {
         let windows = dashscope_nfc_segment_windows(text, DASHSCOPE_WINDOW);
         if windows.len() < 2 {
             return windows.first().map_or(0, |w| count(w, false));
@@ -594,7 +589,6 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
         return windows.iter().map(|w| count(w.as_ref(), true)).sum();
     }
     let (text, windows) = dashscope_layout(text);
-    let _ = Cow::<str>::Borrowed("");
     if windows.len() < 2 {
         return count(&text, false);
     }
@@ -612,7 +606,8 @@ fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usiz
 }
 
 /// Normalize only the sparse non-NFC segments of `text` and pack exact DashScope `limit`-scalar
-/// windows. Unmodified windows stay zero-copy `Cow::Borrowed` slices into `text`.
+/// windows. Unmodified windows stay zero-copy `Cow::Borrowed` slices into `text`, and pure-ASCII
+/// segments jump `limit` bytes per window via `memrchr(b'\n')` just like `ascii_windows`.
 fn dashscope_nfc_segment_windows<'a>(
     text: &'a str,
     limit: usize,
@@ -621,102 +616,171 @@ fn dashscope_nfc_segment_windows<'a>(
     use unicode_normalization::IsNormalized;
 
     let base_ptr = text.as_ptr() as usize;
-    let mut segments: Vec<Cow<'a, str>> = Vec::new();
-    let mut pending: Option<(usize, usize)> = None;
-    let push_borrowed = |pending: &mut Option<(usize, usize)>, span: &'a str| {
+    let mut segments: Vec<(Cow<'a, str>, bool)> = Vec::new();
+    let mut pending: Option<(usize, usize, bool)> = None;
+    let push_borrowed = |pending: &mut Option<(usize, usize, bool)>,
+                         segments: &mut Vec<(Cow<'a, str>, bool)>,
+                         span: &'a str,
+                         ascii: bool| {
         let s = span.as_ptr() as usize - base_ptr;
         let e = s + span.len();
-        if let Some((_, pe)) = pending
-            && *pe == s
-        {
-            *pe = e;
-        } else {
-            *pending = Some((s, e));
+        if let Some((ps, pe, pa)) = *pending {
+            if pe == s && pa == ascii {
+                *pending = Some((ps, e, pa));
+                return;
+            }
+            segments.push((Cow::Borrowed(&text[ps..pe]), pa));
         }
+        *pending = Some((s, e, ascii));
     };
     super::visit_nfc_segments(text, |is_ascii, span| {
-        if is_ascii || super::unicode16::quick(span.chars()) == IsNormalized::Yes {
-            push_borrowed(&mut pending, span);
+        if is_ascii {
+            push_borrowed(&mut pending, &mut segments, span, true);
+        } else if super::unicode16::quick(span.trim_start_matches(super::nfc_starter).chars())
+            == IsNormalized::Yes
+        {
+            push_borrowed(&mut pending, &mut segments, span, false);
         } else {
             let normed: String = super::unicode16::nfc(span).collect();
             if normed == span {
-                push_borrowed(&mut pending, span);
+                push_borrowed(&mut pending, &mut segments, span, false);
             } else {
-                if let Some((ps, pe)) = pending.take() {
-                    segments.push(Cow::Borrowed(&text[ps..pe]));
+                if let Some((ps, pe, pa)) = pending.take() {
+                    segments.push((Cow::Borrowed(&text[ps..pe]), pa));
                 }
-                segments.push(Cow::Owned(normed));
+                let ascii = normed.is_ascii();
+                segments.push((Cow::Owned(normed), ascii));
             }
         }
         true
     });
-    if let Some((ps, pe)) = pending.take() {
-        segments.push(Cow::Borrowed(&text[ps..pe]));
+    if let Some((ps, pe, pa)) = pending.take() {
+        segments.push((Cow::Borrowed(&text[ps..pe]), pa));
     }
     if segments.is_empty() {
         return Vec::new();
-    }
-    if segments.len() == 1
-        && let Cow::Borrowed(whole) = segments[0]
-    {
-        return scalar_windows(whole, limit)
-            .into_iter()
-            .map(|r| Cow::Borrowed(&whole[r]))
-            .collect();
     }
     pack_segment_windows(&segments, limit)
 }
 
 fn pack_segment_windows<'a>(
-    segments: &[std::borrow::Cow<'a, str>],
+    segments: &[(std::borrow::Cow<'a, str>, bool)],
     limit: usize,
 ) -> Vec<std::borrow::Cow<'a, str>> {
     use std::borrow::Cow;
     const BLOCK: usize = 128;
 
-    let slice_window =
-        |ws_seg: usize, ws_off: usize, we_seg: usize, we_off: usize| -> Cow<'a, str> {
+    struct Packer<'a, 's> {
+        segments: &'s [(Cow<'a, str>, bool)],
+        limit: usize,
+        windows: Vec<Cow<'a, str>>,
+        win_seg: usize,
+        win_off: usize,
+        win_len: usize,
+    }
+
+    impl<'a, 's> Packer<'a, 's> {
+        fn slice_window(
+            &self,
+            ws_seg: usize,
+            ws_off: usize,
+            we_seg: usize,
+            we_off: usize,
+        ) -> Cow<'a, str> {
             if ws_seg == we_seg {
-                return match &segments[ws_seg] {
+                return match &self.segments[ws_seg].0 {
                     Cow::Borrowed(s) => Cow::Borrowed(&s[ws_off..we_off]),
                     Cow::Owned(s) => Cow::Owned(s[ws_off..we_off].to_owned()),
                 };
             }
-            let mut cap = segments[ws_seg].len() - ws_off + we_off;
-            for seg in &segments[ws_seg + 1..we_seg] {
+            let mut cap = self.segments[ws_seg].0.len() - ws_off + we_off;
+            for (seg, _) in &self.segments[ws_seg + 1..we_seg] {
                 cap += seg.len();
             }
             let mut out = String::with_capacity(cap);
-            out.push_str(&segments[ws_seg][ws_off..]);
-            for seg in &segments[ws_seg + 1..we_seg] {
+            out.push_str(&self.segments[ws_seg].0[ws_off..]);
+            for (seg, _) in &self.segments[ws_seg + 1..we_seg] {
                 out.push_str(seg);
             }
-            out.push_str(&segments[we_seg][..we_off]);
+            out.push_str(&self.segments[we_seg].0[..we_off]);
             Cow::Owned(out)
-        };
-
-    let mut windows: Vec<Cow<'a, str>> = Vec::new();
-    let mut win_seg = 0usize;
-    let mut win_off = 0usize;
-    let mut win_len = 0usize;
-    let mut add_piece = |p_seg: usize, p_off: usize, p_len: usize| {
-        if win_len + p_len > limit {
-            windows.push(slice_window(win_seg, win_off, p_seg, p_off));
-            win_seg = p_seg;
-            win_off = p_off;
-            win_len = 0;
         }
-        win_len += p_len;
+
+        #[inline]
+        fn add_piece(&mut self, p_seg: usize, p_off: usize, p_len: usize) {
+            if self.win_len + p_len > self.limit {
+                let w = self.slice_window(self.win_seg, self.win_off, p_seg, p_off);
+                self.windows.push(w);
+                self.win_seg = p_seg;
+                self.win_off = p_off;
+                self.win_len = 0;
+            }
+            self.win_len += p_len;
+        }
+    }
+
+    let mut packer = Packer {
+        segments,
+        limit,
+        windows: Vec::new(),
+        win_seg: 0,
+        win_off: 0,
+        win_len: 0,
     };
 
     let mut piece_seg = 0usize;
     let mut piece_off = 0usize;
     let mut piece_len = 0usize;
-    for (seg_idx, seg) in segments.iter().enumerate() {
+    for (seg_idx, (seg, known_ascii)) in segments.iter().enumerate() {
         let s: &str = seg.as_ref();
         let bytes = s.as_bytes();
         let n = bytes.len();
         let mut pos = 0usize;
+        if *known_ascii {
+            while pos < n {
+                if packer.win_seg == seg_idx && n - packer.win_off > limit {
+                    let start = packer.win_off;
+                    let end = memchr::memrchr(b'\n', &bytes[start + 1..=start + limit])
+                        .map_or(start + limit, |offset| start + 1 + offset);
+                    let w = packer.slice_window(seg_idx, start, seg_idx, end);
+                    packer.windows.push(w);
+                    packer.win_seg = seg_idx;
+                    packer.win_off = end;
+                    packer.win_len = 0;
+                    piece_seg = seg_idx;
+                    piece_off = end;
+                    piece_len = 0;
+                    pos = end;
+                    continue;
+                }
+                let nl = memchr::memchr(b'\n', &bytes[pos..]).map(|r| pos + r);
+                let run_end = nl.unwrap_or(n);
+                let mut cur = pos;
+                while cur < run_end {
+                    let avail = limit - piece_len;
+                    let step = (run_end - cur).min(avail);
+                    if step == 0 {
+                        packer.add_piece(piece_seg, piece_off, piece_len);
+                        piece_seg = seg_idx;
+                        piece_off = cur;
+                        piece_len = 0;
+                    } else {
+                        piece_len += step;
+                        cur += step;
+                    }
+                }
+                if let Some(nl_pos) = nl {
+                    packer.add_piece(piece_seg, piece_off, piece_len);
+                    piece_seg = seg_idx;
+                    piece_off = nl_pos;
+                    piece_len = 1;
+                    pos = nl_pos + 1;
+                } else {
+                    pos = n;
+                }
+            }
+            continue;
+        }
         while pos < n {
             if pos + BLOCK <= n && bytes[pos..pos + BLOCK].is_ascii() {
                 let mut block_end = pos + BLOCK;
@@ -734,7 +798,7 @@ fn pack_segment_windows<'a>(
                         let avail = limit - piece_len;
                         let step = (run_end - cur).min(avail);
                         if step == 0 {
-                            add_piece(piece_seg, piece_off, piece_len);
+                            packer.add_piece(piece_seg, piece_off, piece_len);
                             piece_seg = seg_idx;
                             piece_off = cur;
                             piece_len = 0;
@@ -744,7 +808,7 @@ fn pack_segment_windows<'a>(
                         }
                     }
                     if let Some(nl_pos) = nl {
-                        add_piece(piece_seg, piece_off, piece_len);
+                        packer.add_piece(piece_seg, piece_off, piece_len);
                         piece_seg = seg_idx;
                         piece_off = nl_pos;
                         piece_len = 1;
@@ -758,27 +822,33 @@ fn pack_segment_windows<'a>(
             }
             let step_until = (pos + BLOCK).min(n);
             while pos < step_until {
-                let ch = s[pos..].chars().next().unwrap();
-                if ch == '\n' || piece_len == limit {
-                    add_piece(piece_seg, piece_off, piece_len);
+                let b = bytes[pos];
+                if b == b'\n' || piece_len == limit {
+                    packer.add_piece(piece_seg, piece_off, piece_len);
                     piece_seg = seg_idx;
                     piece_off = pos;
                     piece_len = 0;
                 }
                 piece_len += 1;
-                pos += ch.len_utf8();
+                pos += match b {
+                    0..=0x7f => 1,
+                    0xc0..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    _ => 4,
+                };
             }
         }
     }
-    add_piece(piece_seg, piece_off, piece_len);
+    packer.add_piece(piece_seg, piece_off, piece_len);
     let last_seg = segments.len() - 1;
-    windows.push(slice_window(
-        win_seg,
-        win_off,
+    let tail = packer.slice_window(
+        packer.win_seg,
+        packer.win_off,
         last_seg,
-        segments[last_seg].len(),
-    ));
-    windows
+        segments[last_seg].0.len(),
+    );
+    packer.windows.push(tail);
+    packer.windows
 }
 
 fn scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
@@ -1027,6 +1097,29 @@ mod tests {
                 .map(|c| c.into_owned())
                 .collect();
             assert_eq!(got, expected, "segment windows limit={limit}");
+        }
+
+        // Exercise O(1)-per-window ASCII fast jumps after a non-ASCII prefix, including
+        // both newline-delimited lines and newline-free runs longer than `limit`.
+        let mixed_long = format!(
+            "Café e\u{0301} {}\n{}x{}e\u{0301}\n{}",
+            "hello world!\n".repeat(150),
+            "a".repeat(900),
+            "line_end\n".repeat(80),
+            "tail_line\n".repeat(120),
+        );
+        let norm_long: String =
+            unicode_normalization::UnicodeNormalization::nfc(mixed_long.as_str()).collect();
+        for limit in [64, 127, 128, 256, 300, 512] {
+            let expected: Vec<String> = ref_scalar_windows(&norm_long, limit)
+                .into_iter()
+                .map(|r| norm_long[r].to_owned())
+                .collect();
+            let got: Vec<String> = dashscope_nfc_segment_windows(&mixed_long, limit)
+                .into_iter()
+                .map(|c| c.into_owned())
+                .collect();
+            assert_eq!(got, expected, "mixed_long segment windows limit={limit}");
         }
     }
 }

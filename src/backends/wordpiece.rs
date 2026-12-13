@@ -1,8 +1,8 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
 use crate::backends::hf_bpe::{
-    AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, deserialize_vocab_map,
-    normalize_nfc,
+    AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, deserialize_hf_json,
+    deserialize_vocab_map, normalize_nfc,
 };
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -108,7 +108,7 @@ pub(crate) struct WordPiece {
 
 impl WordPiece {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
+        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
             Ok(p) => p,
             Err(_) => {
                 serde_json::from_slice::<serde::de::IgnoredAny>(bytes)

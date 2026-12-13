@@ -3,6 +3,7 @@
 use crate::Error;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, BorrowedStr, PieceSet, PieceSetBuilder, RawAddedToken,
+    deserialize_hf_json, json_bytes_hint,
 };
 use crate::backends::hf_metaspace_bpe::{
     NormStep, RawNorm, apply_norm_steps, apply_norm_steps_tracked, parse_norm_steps,
@@ -189,7 +190,7 @@ pub(crate) struct HfUnigram {
 
 impl HfUnigram {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let parsed: RawTokenizer = match serde_json::from_slice(bytes) {
+        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
             Ok(p) => p,
             Err(_) => {
                 serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
@@ -452,7 +453,7 @@ impl HfUnigram {
         let pieces = vocab.par_iter();
         #[cfg(not(feature = "parallel"))]
         let pieces = vocab.iter();
-        let mut single_with_score: Vec<_> = pieces
+        let single_with_score: Vec<_> = pieces
             .filter_map(|(piece, score)| {
                 let b = piece.as_bytes();
                 ((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
@@ -460,9 +461,6 @@ impl HfUnigram {
                     .then_some((*score, piece.as_ref()))
             })
             .collect();
-        // Sort ascending by log-prob score so highest-probability (most frequent) pieces are
-        // inserted last into `PieceSet` and win L1 `hot_short` direct-mapped slots.
-        single_with_score.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         if !single_with_score.is_empty() {
             let mut builder = PieceSetBuilder::with_capacity(
                 single_with_score
@@ -471,7 +469,14 @@ impl HfUnigram {
                 single_with_score.len().saturating_mul(16),
             )?;
             let mut raw_buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-            for (_, piece) in single_with_score {
+            for (score, piece) in single_with_score {
+                // Order-preserving IEEE-754 f64 -> u64 key so highest log-prob wins `hot_short`.
+                let bits = score.to_bits();
+                let prio = if (bits as i64) < 0 {
+                    !bits
+                } else {
+                    bits ^ (1u64 << 63)
+                };
                 let b = piece.as_bytes();
                 if uses_sp_split {
                     // Exclude pieces containing literal ASCII `' '` so raw pre-escape probes
@@ -479,16 +484,16 @@ impl HfUnigram {
                     if b.contains(&b' ') {
                         continue;
                     }
-                    builder.insert(b)?;
+                    builder.insert_with_priority(b, prio)?;
                     if b.len() >= 3 && &b[..3] == SP_BYTES && !piece[3..].contains('▁') {
                         let rest = &b[3..];
                         let raw_len = 1 + rest.len();
                         raw_buf[0] = b' ';
                         raw_buf[1..raw_len].copy_from_slice(rest);
-                        builder.insert(&raw_buf[..raw_len])?;
+                        builder.insert_with_priority(&raw_buf[..raw_len], prio)?;
                     }
                 } else {
-                    builder.insert(b)?;
+                    builder.insert_with_priority(b, prio)?;
                 }
             }
             if !builder.is_empty() {
@@ -1048,7 +1053,10 @@ where
             self,
             mut seq: A,
         ) -> Result<Self::Value, A::Error> {
-            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            let cap = seq
+                .size_hint()
+                .unwrap_or_else(|| (json_bytes_hint() / 64).min(262_144));
+            let mut out = Vec::with_capacity(cap);
             while let Some((BorrowedStr(s), score)) =
                 seq.next_element::<(BorrowedStr<'de>, f64)>()?
             {
