@@ -1,12 +1,13 @@
-# Qwen Max and edited documents
+# Editing text with the Qwen2.5-Max tokenizer
 
-`qwen-max` is a [catalog ID](../models.md) used in benchmarks because it is the only route in this snapshot using DashScope's legacy ranked byte-pair encoding (BPE). The [SDK model list](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) identifies the Qwen-7B-Chat vocabulary. This documents the local reference. It cannot establish the hosted checkpoint or billing behavior.
+This study uses the legacy DashScope `qwen-max` route to test how edits near a window boundary affect a count. [Alibaba](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-max) links this ID to the January 25, 2025 snapshot of [Qwen2.5-Max](https://qwenlm.github.io/blog/qwen2.5-max/). The [main performance suite](performance-ci.md) uses Qwen4 and Qwen3.8. The [SDK model list](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) identifies the Qwen-7B-Chat vocabulary. This documents the local reference. It cannot establish the hosted checkpoint or billing behavior.
 
 | ID | Local route with pinned files | Raw quality |
 |---|---|---|
 | `qwen-max` | DashScope SDK rules and Qwen-7B-Chat ranks | Estimate |
 | `qwen4-max` | Inferred from Qwen4-35B-A3B | Estimate |
-| `Qwen/Qwen3-8B` | Checkpoint ByteLevel BPE | Exact |
+| `Qwen/Qwen4-35B-A3B` | Checkpoint ranked BPE | Exact |
+| `Qwen/Qwen3.8-27B` | Checkpoint ByteLevel BPE | Exact |
 | `Qwen/Qwen3-Embedding-0.6B` | Embedding checkpoint ByteLevel BPE | Exact |
 
 ### Why a one-character edit can change distant tokens

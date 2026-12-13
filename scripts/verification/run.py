@@ -42,6 +42,8 @@ PR_MODELS = (
     "gemini-2.5-pro",
     "google/gemma-4-E4B-it",
     "Qwen/Qwen3-8B",
+    "Qwen/Qwen3.8-27B",
+    "Qwen/Qwen4-35B-A3B",
     "Qwen/Qwen3-VL-Embedding-2B",
     "Qwen/Qwen3.5-27B",
     "UCSC-VLAA/OpenEmbed-0.8B",

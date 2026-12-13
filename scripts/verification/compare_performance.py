@@ -3,11 +3,11 @@
 import argparse
 import hashlib
 import json
-import sys
 import os
 import platform
 import statistics
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -18,11 +18,23 @@ from common import ROOT, check_benchmark_method, read, require, sha, write
 # One representative ID can exercise a tokenizer shared by many routes.
 # Keep format and method checks next to the workloads so a missing artifact
 # cannot silently turn a tokenizer measurement into a proxy measurement.
+QWEN4 = "Qwen/Qwen4-35B-A3B"
+QWEN38 = "Qwen/Qwen3.8-27B"
+OPUS = "claude-opus-5-5"
 ENGINES = {
     "gpt-4o": "Ranked BPE (o200k_base)",
+    QWEN4: "Ranked BPE (Qwen4)",
+    QWEN38: "ByteLevel BPE",
+    "qwen4-max": "Ranked BPE (Qwen4, inferred)",
+    "qwen3.8-flash": "ByteLevel BPE (reference)",
+    OPUS: "Claude reconstruction",
+    "claude-sonnet-5-5": "Claude reconstruction",
+    "claude-haiku-5-5": "Claude reconstruction",
+    "claude-fable-5-2": "Claude reconstruction",
+}
+HISTORICAL = {
     "Qwen/Qwen3-8B": "ByteLevel BPE",
-    "qwen-max": "Ranked BPE (DashScope)",
-    "claude-opus-5-5": "Claude reconstruction",
+    "qwen-max": "Qwen2.5-Max · DashScope tokenizer (ranked BPE)",
 }
 EXTENDED = {
     "text-embedding-3-small": "Ranked BPE (cl100k_base)",
@@ -69,8 +81,9 @@ def workloads(extended=False):
     mixed = "English Ελληνικά 日本語 👨🏽‍💻 print(123)   watch  ▁ X\n" * 1000
     code = (ROOT / "src/lib.rs").read_text()[:77000]
     data = (ROOT / "data/models.json").read_text()[:77000]
+    short = "Summarize this document. 数字: ①②③"
     if extended:
-        for model in ENGINES | EXTENDED:
+        for model in ENGINES | EXTENDED | HISTORICAL:
             # Includes client dispatch, validation and the C call. No BPE work.
             yield model, "empty-scalar", "", 500
         passage = (ROOT / "docs/i18n/README.ko.md").read_text(encoding="utf-8")[:3500]
@@ -82,28 +95,54 @@ def workloads(extended=False):
                 80,
             )
             yield model, "document", passage, 3
-        for model in ("gpt-4o", "qwen-max"):
+        for model in ("gpt-4o", QWEN4, "qwen-max"):
             yield (
                 model,
                 "common-words",
                 "the quick brown fox jumps over the lazy dog " * 1200,
                 3,
             )
-    for model in ("gpt-4o", "Qwen/Qwen3-8B", "qwen-max"):
-        yield model, "short", "Summarize this document. 数字: ①②③", 300
+        for model in HISTORICAL:
+            yield model, "mixed", mixed, 3
+        yield "Qwen/Qwen3-8B", "fits", "hello world " * 50000 + "é", 15
+    for model in ("gpt-4o", QWEN4, QWEN38, OPUS):
+        yield model, "short", short, 300
         yield model, "mixed", mixed, 3
         yield model, "concurrent", mixed, 1
         yield model, "code", code, 3
         yield model, "json", data, 3
-    # Keep the original code row comparable and separate file-specific
-    # effects from a repeatable change in the Qwen Max scanning path.
-    for name in ("audio.rs", "media.rs", "budget.rs", "backends/bpe.rs", "main.rs"):
-        yield "qwen-max", f"code/{name}", (ROOT / "src" / name).read_text()[:77000], 3
-    yield "qwen-max", "ascii", "very long 1234\n" * 40000, 2
-    yield "qwen-max", "fits", "hello world " * 50000, 15
-    yield "Qwen/Qwen3-8B", "fits", "hello world " * 50000 + "é", 15
-    yield "claude-opus-5-5", "mixed", mixed, 3
-    for model in ("gpt-4o", "claude-opus-5-5"):
+    # Check framing on the routed IDs as well as raw checkpoint throughput.
+    for model in ("qwen4-max", "qwen3.8-flash", "claude-haiku-5-5", "claude-fable-5-2"):
+        yield model, "user-message", short, 100
+    # Detailed single-user counting should tokenize long content only once.
+    yield (
+        OPUS,
+        "messages",
+        json.dumps(
+            {"messages": [{"role": "user", "content": code}]}, ensure_ascii=False
+        ),
+        2,
+    )
+    yield (
+        "claude-sonnet-5-5",
+        "messages",
+        json.dumps(
+            {
+                "system": "Answer in the language of the last message.",
+                "messages": [
+                    {"role": "user", "content": "Find the invoice."},
+                    {"role": "assistant", "content": "Which month?"},
+                    {"role": "user", "content": "지난달 결제 내역을 알려 주세요."},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        50,
+    )
+    yield QWEN4, "ascii", "very long 1234\n" * 40000, 2
+    yield QWEN4, "fits", "hello world " * 50000, 15
+    yield QWEN38, "fits", "hello world " * 50000 + "é", 15
+    for model in ("gpt-4o", OPUS):
         yield model, "sample", mixed * 20, 5
 
 
@@ -131,7 +170,13 @@ def summarize(pairs):
 
 
 def measure(counters, label, text, loops, rounds, pool):
+    request = json.loads(text) if label == "messages" else None
+
     def operation(c):
+        if label == "user-message":
+            return c.user_message(text)
+        if label == "messages":
+            return c.anthropic_messages_detailed(request)
         if label == "empty-scalar":
             return c.text_tokens(text)
         if label == "fits":
@@ -237,13 +282,16 @@ def main():
     args = parser.parse_args()
     if args.startup and sys.platform not in ("linux", "darwin"):
         parser.error("--startup requires Linux or macOS")
-    engines = ENGINES | EXTENDED if args.extended else ENGINES
+    engines = ENGINES | EXTENDED | HISTORICAL if args.extended else ENGINES
     models = {r["id"]: r for r in read(ROOT / "data/models.json")}
     pins = read(ROOT / "data/artifacts.json")
     if args.list_assets:
+        seen = set()
         for name in engines:
-            if models[name].get("artifact"):
+            repo = models[name].get("artifact")
+            if repo and pins[repo]["sha256"] not in seen:
                 print(name)
+                seen.add(pins[repo]["sha256"])
         return
     if not args.baseline or not args.candidate:
         parser.error("supply both release libraries")

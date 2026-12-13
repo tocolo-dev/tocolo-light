@@ -57,14 +57,60 @@ class PairedTimings(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "unstable"):
             measure([a, b], "sample", "x", 1, 3, None)
 
+    def test_request_fidelity_and_breakdown_are_observable(self):
+        from compare_performance import measure
+
+        class Stub:
+            quality = "estimate"
+            framing = 8
+
+            def text(self, _):
+                return {"tokens": 1}
+
+            def user_message(self, _):
+                return {"tokens": 9, "quality": self.quality}
+
+            def anthropic_messages_detailed(self, _):
+                return {"total": 9, "breakdown": {"framing": self.framing}}
+
+        a, b = Stub(), Stub()
+        b.quality = "exact"
+        b.framing = 7
+        for case in ("user-message", "messages"):
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(AssertionError, "operation changed"),
+            ):
+                measure([a, b], case, "{}", 1, 3, None)
+
     def test_specialist_profiles_and_controls(self):
-        from compare_performance import ENGINES, EXTENDED, ROOT, read, workloads
+        from compare_performance import (
+            ENGINES,
+            EXTENDED,
+            HISTORICAL,
+            ROOT,
+            read,
+            workloads,
+        )
 
         catalog = {row["id"]: row for row in read(ROOT / "data/models.json")}
         cases = list(workloads(extended=True))
-        self.assertEqual(set(ENGINES), {m for m, *_ in workloads()})
-        self.assertEqual(set(ENGINES | EXTENDED), {m for m, *_ in cases})
-        for model in ENGINES | EXTENDED:
+        default = {(m, label) for m, label, *_ in workloads()}
+        engines = ENGINES | EXTENDED | HISTORICAL
+        self.assertEqual(set(ENGINES), {m for m, _ in default})
+        self.assertEqual(set(engines), {m for m, *_ in cases})
+        self.assertEqual(len(cases), len({(m, label) for m, label, *_ in cases}))
+        self.assertFalse(set(HISTORICAL) & set(ENGINES))
+        self.assertIn(("claude-sonnet-5-5", "messages"), default)
+        self.assertIn(("claude-opus-5-5", "messages"), default)
+        for model in (
+            "qwen4-max",
+            "qwen3.8-flash",
+            "claude-fable-5-2",
+            "claude-haiku-5-5",
+        ):
+            self.assertIn((model, "user-message"), default)
+        for model in engines:
             self.assertIn(model, catalog)
             self.assertTrue(
                 any(

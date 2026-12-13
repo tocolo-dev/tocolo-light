@@ -1662,21 +1662,24 @@ pub(crate) fn leading_contraction_ascii_next_safe(
 ) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
-    if b0 >= 0x80 {
-        return None;
-    }
-
-    if b0.is_ascii_digit() {
-        return scan_digits_safe(s, pos, digits);
-    }
-
-    let c_end = match_contraction(s, pos);
-    if c_end > pos {
-        return (c_end == n || s[c_end] < 0x80).then_some(c_end);
-    }
-
-    let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic();
-    let alpha_start = pos + usize::from(has_prefix);
+    // A literal space already qualifies as a possible word prefix.
+    // Keep pos intact for punctuation and whitespace if no word follows.
+    let alpha_start = if b0 == b' ' {
+        pos + 1
+    } else {
+        if b0 >= 0x80 {
+            return None;
+        }
+        if b0.is_ascii_digit() {
+            return scan_digits_safe(s, pos, digits);
+        }
+        let c_end = match_contraction(s, pos);
+        if c_end > pos {
+            return (c_end == n || s[c_end] < 0x80).then_some(c_end);
+        }
+        let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic();
+        pos + usize::from(has_prefix)
+    };
     if alpha_start < n {
         if s[alpha_start] >= 0x80 {
             return None;
@@ -2541,6 +2544,8 @@ mod tests {
             "",
             "hello world",
             " aBc",
+            " 's 42 !\r\n",
+            " 한글 A\u{0301} \u{0301}b",
             " ABc",
             " ABC",
             " A's",

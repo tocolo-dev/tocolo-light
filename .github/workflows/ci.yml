@@ -435,6 +435,10 @@ jobs:
           RAYON_NUM_THREADS: '2'
           PYTHONPATH: bindings/python
         run: |
+          python3 scripts/verification/compare_performance.py --list-assets >target/paired-models.txt
+          while IFS= read -r id; do
+            python3 scripts/fetch_tokenizer.py "$id" --cache .assets
+          done <target/paired-models.txt
           cargo build --locked --release --lib --features ffi,parallel --manifest-path target/paired-base/Cargo.toml --target-dir target/paired-base/target
           cargo build --locked --release --lib --features ffi,parallel
           python3 scripts/verification/compare_performance.py target/paired-base/target/release/libtocolo.so target/release/libtocolo.so --cache .assets

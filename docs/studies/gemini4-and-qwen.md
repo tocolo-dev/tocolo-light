@@ -1,4 +1,4 @@
-# Gemini 4 and Qwen Max text estimates
+# Gemini 4 and Qwen2.5-Max text estimates
 
 ## Reconstructed Gemini 4 vocabulary
 
@@ -68,6 +68,8 @@ python3 scripts/eval/score_gemini4.py --cache tokenizers --experiment sources/ex
 ```
 
 ## Qwen Max
+
+Here `qwen-max` means the older [Qwen2.5-Max route](qwen-recount.md). For Qwen4 use `qwen4-max` for the hosted estimate or `Qwen/Qwen4-35B-A3B` for that checkpoint’s raw counts.
 
 The DashScope SDK lists qwen-max in its supported local tokenizers and pins the SHA-256 of the Qwen-7B-Chat vocabulary. Tocolo reproduces the SDK's NFC normalization, ranked BPE pattern, 208 special-token spellings and packing of long input into windows of up to 100,000 Unicode scalars. A missing artifact falls back to the labeled generic estimate. The vocabulary is provisioned separately under the Qwen model license. The other Qwen routes retain their own model mappings. [SDK model list and vocabulary digest](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/tokenizer.py) · [SDK text encoder](https://github.com/dashscope/dashscope-sdk-python/blob/6ecd574b90d3e02a2de3710032616d956fe14733/dashscope/legacy_1x/tokenizers/qwen_tokenizer.py) · [Upstream vocabulary and terms](https://huggingface.co/Qwen/Qwen-7B-Chat/tree/93a65d34827a3cc269b727e67004743b723e2f83)
 

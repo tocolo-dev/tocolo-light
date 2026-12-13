@@ -4,8 +4,9 @@ import platform
 import resource
 import statistics
 import time
-from tocolo import Counter
+
 from common import ROOT, check_benchmark_method, read, require
+from tocolo import Counter
 
 
 def median_ns(fn, loops=1):
@@ -23,8 +24,14 @@ def run(cache):
     pins = read(ROOT / "data/artifacts.json")
     rows = {}
     long = "English Ελληνικά 日本語 👨🏽‍💻 print(123)\n" * 3000
-    for model in ("gpt-4o", "BAAI/bge-large-en-v1.5", "Qwen/Qwen3-8B", "qwen-max"):
-        strict = model != "qwen-max"
+    for model in (
+        "gpt-4o",
+        "BAAI/bge-large-en-v1.5",
+        "Qwen/Qwen3.8-27B",
+        "Qwen/Qwen4-35B-A3B",
+        "claude-opus-5-5",
+    ):
+        strict = model != "claude-opus-5-5"
 
         def open_and_count():
             with Counter(model, cache=str(cache), exact_text=strict) as c:
@@ -52,9 +59,9 @@ def run(cache):
     # Time early exits separately so a whole-input normalization fallback is visible.
     prefix = {}
     for label, model, text in [
-        ("late_unicode", "Qwen/Qwen3-8B", "hello world " * 50000 + "é"),
-        ("nfc", "Qwen/Qwen3-8B", "café " * 100000),
-        ("dashscope", "qwen-max", "hello world " * 50000),
+        ("late_unicode", "Qwen/Qwen3.8-27B", "hello world " * 50000 + "é"),
+        ("nfc", "Qwen/Qwen3.8-27B", "café " * 100000),
+        ("ranked", "Qwen/Qwen4-35B-A3B", "hello world " * 50000),
     ]:
         with Counter(model, cache=str(cache)) as c:
             require(
