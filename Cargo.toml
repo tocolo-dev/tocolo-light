@@ -21,7 +21,7 @@ include = [
     "/docs/evidence/README.md",
     "/docs/evidence/*.json",
     "/docs/evidence/model-ids-1.1.0.txt",
-    "/tests/*.rs",
+    "/tests/**/*.rs",
     "/tests/fixtures/vectors.json",
     "/tests/fixtures/proxy_cohort.json",
     "/tests/fixtures/common_prompts.json",
