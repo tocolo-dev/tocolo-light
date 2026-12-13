@@ -1,8 +1,6 @@
 use std::borrow::Cow;
 
 use crate::backends::unicode16::nfc;
-#[cfg(test)]
-use unicode_normalization::UnicodeNormalization;
 
 use super::constants::SHIFT;
 use super::properties::{is_folded_space, is_stripped_control};
@@ -211,13 +209,15 @@ mod tests {
             "\u{e000}a",
             "\u{340}",
             "\u{1100}\u{1161}\u{11a8}",
+            "e\u{5c8}\u{301}",
         ] {
-            let nfc = text.nfc().collect::<String>();
-            assert_eq!(normalize(text), rewrite_normalized(&nfc), "{text:?}");
+            let normalized = nfc(text).collect::<String>();
+            assert_eq!(normalize(text), rewrite_normalized(&normalized), "{text:?}");
         }
         // Removed controls must not cause a second round of composition.
         assert_eq!(normalize("A\u{1}\u{30a}"), "A\u{30a}");
         assert_eq!(normalize("ทํ\u{1}างาน"), "ทํางาน");
+        assert_eq!(normalize("e\u{5c8}\u{301}"), "e\u{5c8}\u{301}");
     }
 
     #[test]
@@ -250,7 +250,7 @@ mod tests {
 #[test]
 fn segmented_nfc_matches_full_normalization() {
     crate::backends::claude::test_cases::visit(|text| {
-        let nfc = text.nfc().collect::<String>();
-        assert_eq!(normalize(text), rewrite_normalized(&nfc), "{text:?}");
+        let normalized = nfc(text).collect::<String>();
+        assert_eq!(normalize(text), rewrite_normalized(&normalized), "{text:?}");
     });
 }

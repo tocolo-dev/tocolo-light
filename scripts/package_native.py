@@ -261,6 +261,24 @@ def native_name(host, arch):
     return f"@tocolo-local/native-{host}-{arch}" + ("-gnu" if host == "linux" else "")
 
 
+def _normalize_modes(root, executables=()):
+    if sys.platform == "win32":
+        return
+    exec_set = set(executables)
+    for staged_file in root.rglob("*"):
+        if staged_file.is_file():
+            os.chmod(staged_file, 0o755 if staged_file in exec_set else 0o644)
+
+
+def _write_zip_member(archive, name, data, *, executable=False):
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3
+    mode = 0o755 if executable else 0o644
+    info.external_attr = (stat.S_IFREG | mode) << 16
+    archive.writestr(info, data)
+
+
 def node(native, notices, *, split=False):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
@@ -297,6 +315,7 @@ def node(native, notices, *, split=False):
             # Keep the loader identical on all hosts. Native notices travel
             # in the platform package containing that particular build.
             shutil.copy(ROOT / "NOTICE", stage / "THIRD_PARTY.txt")
+            _normalize_modes(stage)
             pack_npm(stage, files, f"npm/tocolo-native-{VERSION}.tgz")
             with tempfile.TemporaryDirectory() as temp:
                 platform_stage = Path(temp)
@@ -311,16 +330,15 @@ def node(native, notices, *, split=False):
                 )
                 shutil.copy(ROOT / "LICENSE", platform_stage)
                 (platform_stage / "THIRD_PARTY.txt").write_bytes(notices)
-                shutil.copy2(native, platform_stage / LIB)
+                dest_lib = platform_stage / LIB
+                shutil.copy2(native, dest_lib)
+                _normalize_modes(platform_stage, executables=(dest_lib,))
                 pack_npm(platform_stage, [LIB], f"npm/{name.split('/')[1]}-{VERSION}.tgz")
             return
         (stage / "native").mkdir()
         dest_lib = stage / "native" / LIB
         shutil.copy2(native, dest_lib)
-        if sys.platform != "win32":
-            for staged_file in stage.rglob("*"):
-                if staged_file.is_file():
-                    os.chmod(staged_file, 0o755 if staged_file == dest_lib else 0o644)
+        _normalize_modes(stage, executables=(dest_lib,))
         pack_npm(stage, (*files, f"native/{LIB}"), f"tocolo-native-{VERSION}-{host}-{arch}.tgz")
 
 
@@ -340,14 +358,21 @@ def standalone(native, packaged, notices, env):
     arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(arch, arch)
     cli = native.with_name("tocolo.exe" if sys.platform == "win32" else "tocolo")
     check_build_paths(cli, env)
+    members = {
+        cli.name: (cli.read_bytes(), True),
+        packaged.name: (packaged.read_bytes(), True),
+        "tocolo.h": (ROOT / "bindings/include/tocolo.h").read_bytes(),
+        "tocolo.hpp": (ROOT / "bindings/cpp/tocolo.hpp").read_bytes(),
+        "LICENSE": (ROOT / "LICENSE").read_bytes(),
+        "THIRD_PARTY.txt": notices,
+    }
+    if sys.platform == "win32":
+        members["tocolo.dll.lib"] = native.with_suffix(".dll.lib").read_bytes()
     path = DIST / f"tocolo-tools-{VERSION}-{sys.platform}-{arch}.zip"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for item in [cli, packaged, ROOT / "bindings/include/tocolo.h",
-                     ROOT / "bindings/cpp/tocolo.hpp", ROOT / "LICENSE"]:
-            archive.write(item, item.name)
-        if sys.platform == "win32":
-            archive.write(native.with_suffix(".dll.lib"), "tocolo.dll.lib")
-        archive.writestr("THIRD_PARTY.txt", notices)
+        for name, entry in sorted(members.items()):
+            data, executable = entry if isinstance(entry, tuple) else (entry, False)
+            _write_zip_member(archive, name, data, executable=executable)
     print(path)
 
 

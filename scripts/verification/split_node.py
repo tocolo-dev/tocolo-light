@@ -43,7 +43,12 @@ def main():
             require(result.returncode != 0 and f"Install @tocolo-local/{name}@" in result.stderr,
                     "missing or incompatible native dependency silently accepted")
 
-        for change in ({"version": "0.0.0"}, {"cpu": ["unknown"]}):
+        for change in (
+            {"version": "0.0.0"},
+            {"cpu": ["unknown"]},
+            {"cpu": [arch, "unknown"]},
+            {"os": [host, "unknown"]},
+        ):
             manifest.write_text(json.dumps(meta | change), encoding="utf-8")
             rejected()
         package.rename(app / "removed")

@@ -18,15 +18,18 @@ function packagedLibrary(file) {
   const { platform, arch } = process;
   const suffix = platform === 'linux' ? '-gnu' : '';
   const id = Object.keys(optionalDependencies).find(name => name.endsWith(`/native-${platform}-${arch}${suffix}`));
-  if (!id || (platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime)) {
+  if (!id || (platform === 'linux' && !process.report?.getReport()?.header?.glibcVersionRuntime)) {
     throw new Error(`No Tocolo package for ${platform}-${arch}. Set TOCOLO_LIBRARY to a compatible build.`);
   }
   try {
     const manifest = require.resolve(id + '/package.json');
     const pkg = require(manifest);
     if (pkg.name !== id || pkg.version !== version || optionalDependencies[id] !== version ||
-        pkg.os?.[0] !== platform || pkg.cpu?.[0] !== arch ||
-        (platform === 'linux' && pkg.libc?.[0] !== 'glibc')) throw new Error('Platform or version mismatch');
+        pkg.os?.length !== 1 || pkg.os[0] !== platform ||
+        pkg.cpu?.length !== 1 || pkg.cpu[0] !== arch ||
+        (platform === 'linux' && (pkg.libc?.length !== 1 || pkg.libc[0] !== 'glibc'))) {
+      throw new Error('Platform or version mismatch');
+    }
     return join(dirname(manifest), file);
   } catch (cause) {
     throw new Error(`Install ${id}@${version} with optional dependencies enabled or set TOCOLO_LIBRARY.`, { cause });

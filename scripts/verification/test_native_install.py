@@ -1,11 +1,15 @@
 """Offline negative controls for the release archive checks."""
 
+import os
 from pathlib import Path
+import stat
+import sys
 import tempfile
 import unittest
+import zipfile
 
-from common import read, sha, write
-from native_install import verify
+from common import ROOT, read, sha, write
+from native_install import unpack_tools, verify
 from release_identity import version
 
 
@@ -103,3 +107,44 @@ class NativeReceipts(unittest.TestCase):
     def test_wrong_commit(self):
         with self.assertRaisesRegex(AssertionError, "stale or failed"):
             verify(self.root, "new-revision")
+
+    def test_kit_permissions(self):
+        exe = "tocolo.exe" if os.name == "nt" else "tocolo"
+        lib = {"darwin": "libtocolo.dylib", "win32": "tocolo.dll"}.get(
+            sys.platform, "libtocolo.so"
+        )
+        members = {
+            exe: (b"cli", 0o755),
+            lib: (b"lib", 0o755),
+            "tocolo.h": ((ROOT / "bindings/include/tocolo.h").read_bytes(), 0o644),
+            "tocolo.hpp": ((ROOT / "bindings/cpp/tocolo.hpp").read_bytes(), 0o644),
+            "LICENSE": (b"MIT", 0o644),
+            "THIRD_PARTY.txt": (b"notices", 0o644),
+        }
+        if os.name == "nt":
+            members["tocolo.dll.lib"] = (b"import", 0o644)
+
+        def write_kit(path, overrides=()):
+            bad = dict(overrides)
+            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as kit:
+                for name, (data, mode) in sorted(members.items()):
+                    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.create_system = 3
+                    info.external_attr = bad.get(name, (stat.S_IFREG | mode) << 16)
+                    kit.writestr(info, data)
+
+        good = self.root / "good.zip"
+        write_kit(good)
+        out = self.root / "good-out"
+        out.mkdir()
+        cli, shared = unpack_tools(good, out)
+        self.assertEqual(cli.name, exe)
+        self.assertEqual(shared.name, lib)
+
+        private_notices = self.root / "bad.zip"
+        write_kit(private_notices, overrides={"THIRD_PARTY.txt": 0o600 << 16})
+        bad_out = self.root / "bad-out"
+        bad_out.mkdir()
+        with self.assertRaisesRegex(AssertionError, "unexpected kit permissions"):
+            unpack_tools(private_notices, bad_out)

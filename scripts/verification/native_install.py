@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,13 @@ def unpack_tools(archive, root):
     with zipfile.ZipFile(archive) as kit:
         require(sorted(kit.namelist()) == sorted(expected), "unexpected developer kit contents")
         for name in expected:
-            require(kit.getinfo(name).file_size > 0, f"empty kit member {name}")
+            info = kit.getinfo(name)
+            require(info.file_size > 0, f"empty kit member {name}")
+            expected_mode = stat.S_IFREG | (0o755 if name in (exe, lib) else 0o644)
+            require(
+                (info.external_attr >> 16) == expected_mode,
+                f"unexpected kit permissions for {name}",
+            )
             kit.extract(name, root)
     for header in ("include/tocolo.h", "cpp/tocolo.hpp"):
         require(sha(ROOT / "bindings" / header) == sha(root / Path(header).name), "wrong header")
@@ -54,8 +61,14 @@ def install(archive, out):
         "PYTHONHOME",
         "NODE_PATH",
         "NODE_OPTIONS",
+        "GEM_HOME",
+        "GEM_PATH",
+        "RUBYLIB",
+        "RUBYOPT",
     ):
         env.pop(key, None)
+    machine = platform.machine().lower()
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
     digest = sha(archive)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -66,7 +79,7 @@ def install(archive, out):
         if archive.suffix in (".zip", ".gem"):
             release = release_version()
             kit = archive if archive.suffix == ".zip" else archive.with_name(
-                f"tocolo-tools-{release}-darwin-arm64.zip"
+                f"tocolo-tools-{release}-{sys.platform}-{arch}.zip"
             )
             cli, library = unpack_tools(kit, root)
             env["TOCOLO_LIBRARY"] = str(library)
@@ -86,7 +99,9 @@ def install(archive, out):
                     'abort unless Gem.loaded_specs.fetch("tocolo").gem_dir.start_with?(ENV.fetch("GEM_HOME") + "/")')
                 run("ruby", ROOT / "tests/native_ruby.rb", "--installed")
                 runtime = "ruby"
-                version = subprocess.check_output(["ruby", "-v"], text=True).strip()
+                version = subprocess.check_output(
+                    ["ruby", "-v"], cwd=root, env=env, text=True
+                ).strip()
         elif archive.suffix == ".whl":
             run(sys.executable, "-I", "-m", "venv", "venv")
             exe = (
@@ -153,8 +168,6 @@ require('node:assert/strict')(relative.startsWith('node_modules' + path.sep));""
                 ["node", "-v"], cwd=root, env=env, text=True
             ).strip()
     require(digest == sha(archive), "distribution changed during test")
-    machine = platform.machine().lower()
-    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
     write(
         out / (archive.name + ".install.json"),
         dict(
