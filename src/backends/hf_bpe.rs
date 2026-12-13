@@ -332,7 +332,6 @@ impl PieceSet {
             idx = (idx + 1) & self.mask;
         }
     }
-
 }
 
 #[inline(always)]
@@ -642,13 +641,14 @@ impl Normalization {
                     || (!text.contains("[\u{200c}") && !text.contains("<\u{200c}"))
             }
             // ASCII and modern Hangul syllables are already composed.
-            // Any Jamo or compatibility character requires the full check.
+            // Skip pure-ASCII 128-byte blocks in bulk instead of scanning char-by-char.
             Self::Nfkc => {
                 text.is_ascii()
-                    || text
-                        .chars()
-                        .all(|c| c.is_ascii() || matches!(c, '\u{ac00}'..='\u{d7a3}'))
-                    || is_nfkc(text)
+                    || super::all_nfc_segments(text, |span| {
+                        span.chars()
+                            .all(|c| c.is_ascii() || matches!(c, '\u{ac00}'..='\u{d7a3}'))
+                            || is_nfkc(span)
+                    })
             }
             Self::Nfc | Self::LineEndsThenNfc => text.is_ascii() || is_already_nfc(text),
         }
@@ -684,7 +684,7 @@ impl Normalization {
         } else if self == Self::RetrievalUnescape {
             Cow::Owned(input.replace("[\u{200c}", "[").replace("<\u{200c}", "<"))
         } else if self == Self::Nfkc {
-            Cow::Owned(input.nfkc().map(|(ch, _)| ch).collect())
+            Cow::Owned(super::collect_nfc(&input, |s| s.nfkc().map(|(ch, _)| ch)))
         } else {
             Cow::Owned(super::collect_nfc(&input, |s| s.nfc().map(|(ch, _)| ch)))
         }
@@ -710,8 +710,15 @@ pub(crate) struct ByteLevelBpe {
     normalization: Normalization,
     /// True when every Split stage has a proven zero-crossing `\n` boundary.
     stages_nl_safe: bool,
+    /// True when stages include `Gpt2ByteLevel` and all stages respect isolated `\n` / inline seams.
+    #[cfg(feature = "parallel")]
+    stages_gpt2_safe: bool,
     /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
     added_nl_safe: bool,
+    /// True for `NFKC` models whose added tokens contain no `\n` or flags, permitting 4-ASCII-byte
+    /// newline parallel cuts where NFKC is guaranteed identity on both sides.
+    #[cfg(feature = "parallel")]
+    added_nfkc_nl_safe: bool,
     /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
     added_inline_safe: bool,
 }
@@ -1040,38 +1047,53 @@ impl ByteLevelBpe {
         };
 
         let mut has_nl_safe_split = false;
+        let mut has_gpt2_split = false;
         let mut digits_isolated = false;
-        let stages_nl_safe = !stages.is_empty()
-            && stages.iter().all(|s| match s {
+        let mut all_stages_nl_or_gpt2 = !stages.is_empty();
+        for s in &stages {
+            match s {
                 PreTokStage::Split { fast_ascii, .. } => {
-                    let ok = fast_ascii.is_nl_safe();
-                    has_nl_safe_split |= ok;
-                    ok
+                    if fast_ascii.is_nl_safe() {
+                        has_nl_safe_split = true;
+                    } else if *fast_ascii == AsciiFastPath::Gpt2ByteLevel {
+                        has_gpt2_split = true;
+                    } else {
+                        all_stages_nl_or_gpt2 = false;
+                    }
                 }
                 // Cohere leaves digits followed by a word character inside the gap.
                 PreTokStage::RightGroupDecimal {
                     require_word_boundary: true,
                     ..
-                } => true,
+                } => {}
                 PreTokStage::Digits { .. }
                 | PreTokStage::DigitsUpTo3
                 | PreTokStage::RightGroupDecimal { .. } => {
                     digits_isolated = true;
-                    true
                 }
-                PreTokStage::LeadingDecimalMod3 | PreTokStage::LeadingDecimal3 => digits_isolated,
-                PreTokStage::NonAsciiRun => true,
+                PreTokStage::LeadingDecimalMod3 | PreTokStage::LeadingDecimal3 => {
+                    if !digits_isolated {
+                        all_stages_nl_or_gpt2 = false;
+                    }
+                }
+                PreTokStage::NonAsciiRun => {}
                 // A literal can bridge newline and inline split points.
-                PreTokStage::Literal { .. } => false,
-            })
-            && has_nl_safe_split;
-        // Split only after NFKC (it may create whitespace), retrieval
-        // unescaping or line-ending replacement (a split creates a new end).
+                PreTokStage::Literal { .. } => {
+                    all_stages_nl_or_gpt2 = false;
+                }
+            }
+        }
+        let stages_nl_safe = all_stages_nl_or_gpt2 && has_nl_safe_split && !has_gpt2_split;
+        #[cfg(feature = "parallel")]
+        let stages_gpt2_safe = all_stages_nl_or_gpt2 && has_gpt2_split;
+        let added_no_nl_or_flags = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
         let added_nl_safe = matches!(normalization, Normalization::Identity | Normalization::Nfc)
-            && raw_entries
-                .iter()
-                .chain(norm_entries.iter())
-                .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
+            && added_no_nl_or_flags;
+        #[cfg(feature = "parallel")]
+        let added_nfkc_nl_safe = normalization == Normalization::Nfkc && added_no_nl_or_flags;
         let added_inline_safe = added_nl_safe
             && raw_entries
                 .iter()
@@ -1090,7 +1112,11 @@ impl ByteLevelBpe {
             marker_lookahead,
             normalization,
             stages_nl_safe,
+            #[cfg(feature = "parallel")]
+            stages_gpt2_safe,
             added_nl_safe,
+            #[cfg(feature = "parallel")]
+            added_nfkc_nl_safe,
             added_inline_safe,
         }))
     }
@@ -1523,14 +1549,23 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.stages_nl_safe
-            && self.added_nl_safe
+        if (self.stages_nl_safe || self.stages_gpt2_safe)
+            && (self.added_nl_safe || self.added_nfkc_nl_safe)
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
             use rayon::prelude::*;
             // Prefer newline splits, falling back to inline ASCII/JSON seams when added tokens allow.
-            let splits =
-                crate::backends::bpe::find_safe_bpe_splits(text, 32_768, self.added_inline_safe);
+            let splits = if self.stages_gpt2_safe || self.added_nfkc_nl_safe {
+                crate::backends::bpe::find_constrained_bpe_splits(
+                    text,
+                    32_768,
+                    !self.added_nfkc_nl_safe && self.added_inline_safe,
+                    self.stages_gpt2_safe,
+                    self.added_nfkc_nl_safe,
+                )
+            } else {
+                crate::backends::bpe::find_safe_bpe_splits(text, 32_768, self.added_inline_safe)
+            };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()
@@ -1616,12 +1651,16 @@ impl ByteLevelBpe {
         }
         #[cfg(feature = "parallel")]
         if allow_parallel
-            && self.stages_nl_safe
+            && (self.stages_nl_safe || self.stages_gpt2_safe)
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
             use rayon::prelude::*;
-            // Fires for single-line/minified-JSON inputs or when added_nl_safe was false.
-            let splits = crate::backends::bpe::find_safe_bpe_splits(text, 32_768, true);
+            // Fires for single-line/minified-JSON inputs, NFKC models, or when added_nl_safe was false.
+            let splits = if self.stages_gpt2_safe {
+                crate::backends::bpe::find_constrained_bpe_splits(text, 32_768, true, true, false)
+            } else {
+                crate::backends::bpe::find_safe_bpe_splits(text, 32_768, true)
+            };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()

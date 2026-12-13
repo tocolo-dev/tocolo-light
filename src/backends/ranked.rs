@@ -353,6 +353,12 @@ pub(crate) fn dashscope_budget_prefix_hint(
     Some(crate::PrefixHint::Fits(tokens))
 }
 
+#[inline(always)]
+fn is_ascii_kimi_ws(b: u8) -> bool {
+    // Python str.isspace on ASCII: \t \n \x0b \x0c \r \x1c..\x1f ' '
+    matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f)
+}
+
 /// Moonshot's text encoder resets every 400k Unicode scalars and after each
 /// 25k consecutive whitespace or non-whitespace scalars within that window.
 pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
@@ -363,6 +369,15 @@ pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
     #[cfg(feature = "parallel")]
     if ranges.len() >= 2 && rayon::current_num_threads() > 1 {
         use rayon::prelude::*;
+        let threads = rayon::current_num_threads();
+        if ranges.len() < threads {
+            // Few large 400k-scalar Kimi windows (e.g. 1 MB = 3 chunks on an 18-core CPU):
+            // let each window fan out across idle Rayon workers via `count_ordinary`.
+            return ranges
+                .into_par_iter()
+                .map(|(s, e)| bpe.count_ordinary(&text[s..e]))
+                .sum();
+        }
         return ranges
             .into_par_iter()
             .map(|(s, e)| bpe.count_ordinary_serial(&text[s..e]))
@@ -375,16 +390,58 @@ pub(crate) fn kimi_count(bpe: &CoreBPE, text: &str) -> usize {
 }
 
 fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
-    if text.is_ascii() {
-        let bytes = text.as_bytes();
-        let mut ranges = Vec::with_capacity(bytes.len() / KIMI_WINDOW + 1);
-        let mut start = 0usize;
-        let mut window = 0usize;
-        let mut run = 0usize;
-        let mut last_space = false;
-        for (pos, &b) in bytes.iter().enumerate() {
-            // Python str.isspace on ASCII: \t \n \x0b \x0c \r \x1c..\x1f ' '
-            let space = matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f);
+    const BLOCK: usize = 128;
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut ranges = Vec::with_capacity(n / KIMI_WINDOW + 1);
+    let mut start = 0usize;
+    let mut window = 0usize;
+    let mut run = 0usize;
+    let mut last_space = false;
+    let mut pos = 0usize;
+    while pos < n {
+        // Strictly O(N): test 128-byte ASCII blocks and coalesce consecutive ASCII blocks up to
+        // `safe_skip` (<= 4096). When a block contains non-ASCII, step char-by-char across that
+        // single 128-byte block without re-scanning it.
+        let safe_skip = (KIMI_WINDOW - window)
+            .saturating_sub(1)
+            .min((KIMI_RUN - run).saturating_sub(1))
+            .min(4096)
+            .min(n - pos);
+        if safe_skip >= BLOCK && bytes[pos..pos + BLOCK].is_ascii() {
+            let mut skip = BLOCK;
+            while skip + BLOCK <= safe_skip && bytes[pos + skip..pos + skip + BLOCK].is_ascii() {
+                skip += BLOCK;
+            }
+            let block = &bytes[pos..pos + skip];
+            let end_ws = is_ascii_kimi_ws(block[skip - 1]);
+            let mut tail = 1usize;
+            while tail < skip && is_ascii_kimi_ws(block[skip - 1 - tail]) == end_ws {
+                tail += 1;
+            }
+            if tail == skip {
+                run = if end_ws == last_space {
+                    run + skip
+                } else {
+                    skip
+                };
+            } else {
+                run = tail;
+            }
+            last_space = end_ws;
+            window += skip;
+            pos += skip;
+            continue;
+        }
+        let step_until = (pos + BLOCK).min(n);
+        while pos < step_until {
+            let b = bytes[pos];
+            let (space, step) = if b < 128 {
+                (is_ascii_kimi_ws(b), 1)
+            } else {
+                let ch = text[pos..].chars().next().unwrap();
+                (kimi_whitespace(ch), ch.len_utf8())
+            };
             if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
                 ranges.push((start, pos));
                 start = pos;
@@ -399,33 +456,10 @@ fn kimi_chunk_ranges(text: &str) -> Vec<(usize, usize)> {
             last_space = space;
             run += 1;
             window += 1;
+            pos += step;
         }
-        ranges.push((start, bytes.len()));
-        return ranges;
     }
-    let mut ranges = Vec::with_capacity(text.len() / KIMI_WINDOW + 1);
-    let mut start = 0;
-    let mut window = 0;
-    let mut run = 0;
-    let mut last_space = false;
-    for (pos, ch) in text.char_indices() {
-        let space = kimi_whitespace(ch);
-        if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
-            ranges.push((start, pos));
-            start = pos;
-            run = 0;
-            if window == KIMI_WINDOW {
-                window = 0;
-            }
-        }
-        if space != last_space {
-            run = 0;
-        }
-        last_space = space;
-        run += 1;
-        window += 1;
-    }
-    ranges.push((start, text.len()));
+    ranges.push((start, n));
     ranges
 }
 
@@ -526,26 +560,33 @@ pub(crate) fn dashscope_layout(
 
 fn dashscope_count_inner(bpe: &CoreBPE, text: &str, allow_special: bool) -> usize {
     let (text, windows) = dashscope_layout(text);
-    let count = |s: &str| {
+    let count = |s: &str, serial: bool| {
         if allow_special && s.contains("<|") {
             bpe.count_with_special_tokens(s)
+        } else if serial {
+            bpe.count_ordinary_serial(s)
         } else {
             bpe.count_ordinary(s)
         }
     };
     if windows.len() < 2 {
-        return count(&text);
+        return count(&text, false);
     }
     #[cfg(feature = "parallel")]
     {
         use rayon::prelude::*;
-        windows.par_iter().map(|r| count(&text[r.clone()])).sum()
+        let serial_inner = windows.len() >= rayon::current_num_threads();
+        windows
+            .par_iter()
+            .map(|r| count(&text[r.clone()], serial_inner))
+            .sum()
     }
     #[cfg(not(feature = "parallel"))]
-    windows.iter().map(|r| count(&text[r.clone()])).sum()
+    windows.iter().map(|r| count(&text[r.clone()], true)).sum()
 }
 
 fn scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
+    const BLOCK: usize = 128;
     let mut windows: Vec<std::ops::Range<usize>> = Vec::new();
     let mut window_start = 0;
     let mut window_len = 0;
@@ -557,18 +598,61 @@ fn scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
         }
         window_len += len;
     };
+    let bytes = text.as_bytes();
+    let n = bytes.len();
     let mut piece_start = 0;
     let mut piece_len = 0;
-    for (i, ch) in text.char_indices() {
-        if ch == '\n' || piece_len == limit {
-            add_piece(piece_start, piece_len);
-            piece_start = i;
-            piece_len = 0;
+    let mut pos = 0;
+    while pos < n {
+        if pos + BLOCK <= n && bytes[pos..pos + BLOCK].is_ascii() {
+            let mut block_end = pos + BLOCK;
+            let max_end = (pos + 4096).min(n);
+            while block_end + BLOCK <= max_end && bytes[block_end..block_end + BLOCK].is_ascii() {
+                block_end += BLOCK;
+            }
+            let mut off = pos;
+            while off < block_end {
+                let nl = memchr::memchr(b'\n', &bytes[off..block_end]).map(|r| off + r);
+                let run_end = nl.unwrap_or(block_end);
+                let mut cur = off;
+                while cur < run_end {
+                    let avail = limit - piece_len;
+                    let step = (run_end - cur).min(avail);
+                    if step == 0 {
+                        add_piece(piece_start, piece_len);
+                        piece_start = cur;
+                        piece_len = 0;
+                    } else {
+                        piece_len += step;
+                        cur += step;
+                    }
+                }
+                if let Some(nl_pos) = nl {
+                    add_piece(piece_start, piece_len);
+                    piece_start = nl_pos;
+                    piece_len = 1;
+                    off = nl_pos + 1;
+                } else {
+                    off = block_end;
+                }
+            }
+            pos = block_end;
+            continue;
         }
-        piece_len += 1;
+        let step_until = (pos + BLOCK).min(n);
+        while pos < step_until {
+            let ch = text[pos..].chars().next().unwrap();
+            if ch == '\n' || piece_len == limit {
+                add_piece(piece_start, piece_len);
+                piece_start = pos;
+                piece_len = 0;
+            }
+            piece_len += 1;
+            pos += ch.len_utf8();
+        }
     }
     add_piece(piece_start, piece_len);
-    windows.push(window_start..text.len());
+    windows.push(window_start..n);
     windows
 }
 
@@ -628,6 +712,90 @@ mod tests {
                     "{text:?} at {limit}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn fast_kimi_and_scalar_windows_match_char_reference() {
+        fn ref_kimi_ranges(text: &str) -> Vec<(usize, usize)> {
+            let mut ranges = Vec::new();
+            let mut start = 0;
+            let mut window = 0;
+            let mut run = 0;
+            let mut last_space = false;
+            for (pos, ch) in text.char_indices() {
+                let space = kimi_whitespace(ch);
+                if window == KIMI_WINDOW || (run == KIMI_RUN && space == last_space) {
+                    ranges.push((start, pos));
+                    start = pos;
+                    run = 0;
+                    if window == KIMI_WINDOW {
+                        window = 0;
+                    }
+                }
+                if space != last_space {
+                    run = 0;
+                }
+                last_space = space;
+                run += 1;
+                window += 1;
+            }
+            ranges.push((start, text.len()));
+            ranges
+        }
+        fn ref_scalar_windows(text: &str, limit: usize) -> Vec<std::ops::Range<usize>> {
+            let mut windows = Vec::new();
+            let mut window_start = 0;
+            let mut window_len = 0;
+            let mut add_piece = |start, len| {
+                if window_len + len > limit {
+                    windows.push(window_start..start);
+                    window_start = start;
+                    window_len = 0;
+                }
+                window_len += len;
+            };
+            let mut piece_start = 0;
+            let mut piece_len = 0;
+            for (i, ch) in text.char_indices() {
+                if ch == '\n' || piece_len == limit {
+                    add_piece(piece_start, piece_len);
+                    piece_start = i;
+                    piece_len = 0;
+                }
+                piece_len += 1;
+            }
+            add_piece(piece_start, piece_len);
+            windows.push(window_start..text.len());
+            windows
+        }
+
+        // Mixed ASCII + non-ASCII spanning > 1 Kimi window and > 1 Kimi run boundary.
+        let mut s = String::new();
+        s.push_str(&"hello world\n".repeat(34_000)); // > 400k scalars
+        s.push_str("한글é\u{a0}⚡");
+        s.push_str(&"x".repeat(KIMI_RUN + 500));
+        s.push_str(&" ".repeat(KIMI_RUN + 123));
+        s.push_str("é\n");
+        s.push_str(&"ab cd ".repeat(20_000));
+        assert_eq!(kimi_chunk_ranges(&s), ref_kimi_ranges(&s));
+
+        // Long lines + short lines + mixed UTF-8 for scalar_windows.
+        let mut d = String::new();
+        d.push('\n');
+        d.push_str(&"a".repeat(250));
+        d.push('é');
+        d.push_str(&"b".repeat(500));
+        d.push('\n');
+        d.push_str(&"line of text\n".repeat(400));
+        d.push_str("中\n");
+        d.push_str(&"z".repeat(4500));
+        for limit in [64, 127, 128, 250, 1000, 4096] {
+            assert_eq!(
+                scalar_windows(&d, limit),
+                ref_scalar_windows(&d, limit),
+                "limit={limit}"
+            );
         }
     }
 }

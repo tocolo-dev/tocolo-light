@@ -3,6 +3,8 @@
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
 use crate::backends::hf_bpe::{PieceSet, PieceSetBuilder};
+#[cfg(feature = "parallel")]
+use crate::backends::hf_metaspace_bpe::PrecompiledCharsmap;
 use crate::backends::hf_metaspace_bpe::visit_special_runs;
 use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_into};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
@@ -11,6 +13,7 @@ use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
 
 const NONE: u32 = u32::MAX;
+const EMPTY_SLOT: u32 = 0;
 const NON_NORMAL_KEY: u32 = u32::MAX;
 const NO_MERGE_KEY: u32 = 0;
 const FLAG_KNOWN: u8 = 1;
@@ -20,6 +23,8 @@ const LEN_MASK: u32 = (1 << TAG_SHIFT) - 1;
 const LEN_TAG_MASK: u32 = !VERIFIED_SINGLE_BIT;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
+const COMPACT_CHUNK_MAX_CHARS: usize = 16;
+const ASCII_PAIR_KEYS: usize = 128 * 128;
 
 pub(crate) struct Processor {
     /// Retained only when needed for non-BPE (Unigram) encoding or non-identity normalization.
@@ -41,13 +46,39 @@ pub(crate) struct Processor {
     user_pieces_streamable: bool,
     identity_spaces: bool,
     byte_fallback: bool,
+    /// Safe printable-ASCII set for intra-document parallel splitting of SentencePiece Unigram
+    /// models (e.g. DeBERTa-v2/v3) on `safe_ascii + ' ' + safe_ascii` seams.
+    #[cfg(feature = "parallel")]
+    unigram_parallel_ascii: Option<[bool; 128]>,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy)]
 struct PieceSlot {
-    offset: u32,
-    len: u32,
+    /// Inline little-endian key bytes when `(len_tag & LEN_MASK) <= 8`; otherwise arena byte offset.
+    key_or_offset: u64,
     score_key: u32,
+    /// `0` (`EMPTY_SLOT`) marks an empty slot; occupied slots always have `(len_tag & LEN_MASK) >= 1`.
+    len_tag: u32,
+}
+
+#[inline(always)]
+fn pack_inline_u64(bytes: &[u8]) -> u64 {
+    let mut buf = [0u8; 8];
+    buf[..bytes.len()].copy_from_slice(bytes);
+    u64::from_le_bytes(buf)
+}
+
+#[inline(always)]
+fn slot_bytes<'a>(slot: PieceSlot, arena: &'a [u8], inline_buf: &'a mut [u8; 8]) -> &'a [u8] {
+    let len = (slot.len_tag & LEN_MASK) as usize;
+    if len <= 8 {
+        *inline_buf = slot.key_or_offset.to_le_bytes();
+        &inline_buf[..len]
+    } else {
+        let start = slot.key_or_offset as usize;
+        &arena[start..start + len]
+    }
 }
 
 struct PieceTable {
@@ -56,6 +87,13 @@ struct PieceTable {
     mask: usize,
     max_normal_len: usize,
     ascii_known: [bool; 128],
+    /// Copy of `ascii_known` with `b' '` mapped to whether `'▁'` is a `Normal` piece.
+    ascii_sp_known: [bool; 128],
+    /// 64 KiB L2 direct lookup of `(b0, b1)` (with `b' '` = `'▁'`) -> `score_key` or `NO_MERGE_KEY`.
+    ascii_sp_pair_scores: Box<[u32; ASCII_PAIR_KEYS]>,
+    /// 2 KiB L1 bitset: bit `(b0, b1)` is 1 iff some `Normal` piece contains adjacent
+    /// `(char(b0), char(b1))` (with `b' '` = `'▁'`) or either byte is not in `ascii_sp_known`.
+    ascii_cross: [u64; 256],
     /// Bytes `b` for which some `Normal` piece contains `b` immediately before `▁`
     /// (excluding `▁▁` runs). Any other byte before `▁` is a mathematically proven
     /// zero-crossing BPE boundary.
@@ -83,35 +121,48 @@ impl PieceTable {
         let seed = crate::backends::bpe::random_hash_seed();
         let mut slots = vec![
             PieceSlot {
-                offset: NONE,
-                len: 0,
+                key_or_offset: 0,
                 score_key: NON_NORMAL_KEY,
+                len_tag: EMPTY_SLOT,
             };
             cap
         ];
-        let total_bytes: usize = pieces
+        let long_bytes: usize = pieces
             .iter()
+            .filter(|p| p.piece.len() > 8)
             .fold(0usize, |acc, p| acc.saturating_add(p.piece.len()));
-        let mut arena = Vec::with_capacity(total_bytes.min(64 * 1024 * 1024));
+        let mut arena = Vec::with_capacity(long_bytes.min(64 * 1024 * 1024));
         let mut max_normal_len = 0usize;
         let mut ascii_known = [false; 128];
+        let mut sp_normal = false;
         let mut sp_cross_prev = [false; 256];
+        let mut ascii_cross = [0u64; 256];
         let mut nl_isolated = true;
+        let has_byte_fallback = pieces.iter().any(|p| p.kind == PieceType::Byte);
 
         for (id, p) in pieces.iter().enumerate() {
             if !matches!(p.kind, PieceType::Normal | PieceType::UserDefined) {
                 continue;
             }
             let bytes = p.piece.as_bytes();
+            if bytes.is_empty() {
+                continue;
+            }
             let h = hash_bytes(bytes, seed);
             let len_tag = pack_len_tag(bytes.len(), h);
+            let inline_key = (bytes.len() <= 8).then(|| pack_inline_u64(bytes));
             let mut idx = (h as usize) & mask;
             let mut duplicate = false;
-            while slots[idx].offset != NONE {
+            while slots[idx].len_tag != EMPTY_SLOT {
                 let slot = slots[idx];
-                if (slot.len & LEN_TAG_MASK) == len_tag {
-                    let start = slot.offset as usize;
-                    if &arena[start..start + bytes.len()] == bytes {
+                if (slot.len_tag & LEN_TAG_MASK) == len_tag {
+                    let matched = if let Some(k) = inline_key {
+                        slot.key_or_offset == k
+                    } else {
+                        let start = slot.key_or_offset as usize;
+                        &arena[start..start + bytes.len()] == bytes
+                    };
+                    if matched {
                         duplicate = true;
                         break;
                     }
@@ -123,6 +174,23 @@ impl PieceTable {
             }
             let score_key = if p.kind == PieceType::Normal {
                 max_normal_len = max_normal_len.max(bytes.len());
+                if bytes.len() >= 2 {
+                    let mut prev_mapped: Option<u8> = None;
+                    for ch in p.piece.chars() {
+                        let cur = if ch == '▁' {
+                            Some(b' ')
+                        } else if (ch as u32) < 128 && ch != ' ' {
+                            Some(ch as u8)
+                        } else {
+                            None
+                        };
+                        if let (Some(a), Some(b)) = (prev_mapped, cur) {
+                            ascii_cross[((a as usize) << 1) | ((b as usize) >> 6)] |=
+                                1u64 << (b & 63);
+                        }
+                        prev_mapped = cur;
+                    }
+                }
                 if bytes.len() > 3 {
                     let mut pos = 1usize;
                     while pos + 3 <= bytes.len() {
@@ -146,6 +214,8 @@ impl PieceTable {
                 }
                 if bytes.len() == 1 && bytes[0] < 128 {
                     ascii_known[bytes[0] as usize] = true;
+                } else if bytes == SP_BYTES {
+                    sp_normal = true;
                 }
                 score_to_key(p.score)
             } else {
@@ -153,38 +223,110 @@ impl PieceTable {
             };
             if duplicate {
                 slots[idx].score_key = score_key;
-                if score_key == NON_NORMAL_KEY && bytes.len() == 1 && bytes[0] < 128 {
-                    ascii_known[bytes[0] as usize] = false;
+                if score_key == NON_NORMAL_KEY {
+                    if bytes.len() == 1 && bytes[0] < 128 {
+                        ascii_known[bytes[0] as usize] = false;
+                    } else if bytes == SP_BYTES {
+                        sp_normal = false;
+                    }
                 }
             } else {
-                let offset = u32::try_from(arena.len()).map_err(|_| {
-                    Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
-                })?;
                 if bytes.len() > LEN_MASK as usize {
                     return Err(Error::Artifact(
                         "SentencePiece piece exceeds 32767-byte table limit".into(),
                     ));
                 }
-                arena.extend_from_slice(bytes);
+                let key_or_offset = if let Some(k) = inline_key {
+                    k
+                } else {
+                    let offset = u32::try_from(arena.len()).map_err(|_| {
+                        Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
+                    })?;
+                    arena.extend_from_slice(bytes);
+                    u64::from(offset)
+                };
                 slots[idx] = PieceSlot {
-                    offset,
-                    len: len_tag,
+                    key_or_offset,
                     score_key,
+                    len_tag,
                 };
             }
         }
 
+        let mut ascii_sp_known = ascii_known;
+        ascii_sp_known[b' ' as usize] = sp_normal;
+        for (c, &known) in ascii_sp_known.iter().enumerate() {
+            if !known {
+                ascii_cross[c << 1] = u64::MAX;
+                ascii_cross[(c << 1) | 1] = u64::MAX;
+                let hi = c >> 6;
+                let bit = 1u64 << (c & 63);
+                for prev in 0..128usize {
+                    ascii_cross[(prev << 1) | hi] |= bit;
+                }
+            }
+        }
+        if nl_isolated && !ascii_known[b'\n' as usize] && has_byte_fallback {
+            let nl = b'\n' as usize;
+            let nl_hi = nl >> 6;
+            let nl_bit = 1u64 << (nl & 63);
+            for (c, &known) in ascii_sp_known.iter().enumerate() {
+                if c != nl && known {
+                    ascii_cross[(c << 1) | nl_hi] &= !nl_bit;
+                    ascii_cross[(nl << 1) | (c >> 6)] &= !(1u64 << (c & 63));
+                }
+            }
+        }
+
+        let ascii_sp_pair_scores: Box<[u32; ASCII_PAIR_KEYS]> = vec![NO_MERGE_KEY; ASCII_PAIR_KEYS]
+            .into_boxed_slice()
+            .try_into()
+            .expect("fixed ASCII pair score table length");
         let mut table = Self {
             arena,
             slots,
             mask,
             max_normal_len,
             ascii_known,
+            ascii_sp_known,
+            ascii_sp_pair_scores,
+            ascii_cross,
             sp_cross_prev,
             nl_isolated,
             verified_raw_single: None,
             seed,
         };
+        {
+            let mut buf = [0u8; 6];
+            for b0 in 0..128u8 {
+                if !table.ascii_sp_known[b0 as usize] {
+                    continue;
+                }
+                let n0 = if b0 == b' ' {
+                    buf[..3].copy_from_slice(SP_BYTES);
+                    3
+                } else {
+                    buf[0] = b0;
+                    1
+                };
+                let row = (b0 as usize) << 7;
+                for b1 in 0..128u8 {
+                    if !table.ascii_sp_known[b1 as usize] {
+                        continue;
+                    }
+                    let n1 = if b1 == b' ' {
+                        buf[n0..n0 + 3].copy_from_slice(SP_BYTES);
+                        n0 + 3
+                    } else {
+                        buf[n0] = b1;
+                        n0 + 1
+                    };
+                    if let Some(sk) = table.normal_score_key(&buf[..n1]) {
+                        table.ascii_sp_pair_scores[row | (b1 as usize)] = sk;
+                    }
+                }
+            }
+        }
         #[cfg(feature = "parallel")]
         let mut verified: Vec<(u32, usize)> = {
             use rayon::prelude::*;
@@ -192,35 +334,39 @@ impl PieceTable {
                 .into_par_iter()
                 .filter_map(|slot_idx| {
                     let slot = table.slots[slot_idx];
-                    if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
+                    if slot.len_tag == EMPTY_SLOT || slot.score_key == NON_NORMAL_KEY {
                         return None;
                     }
-                    let len = (slot.len & LEN_MASK) as usize;
+                    let len = (slot.len_tag & LEN_MASK) as usize;
                     if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
                         return None;
                     }
-                    let start = slot.offset as usize;
-                    merges_to_single_known_token(&table, &table.arena[start..start + len])
+                    let mut inline_buf = [0u8; 8];
+                    let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
+                    merges_to_single_known_token(&table, slice)
                         .then_some((slot.score_key, slot_idx))
                 })
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let mut verified: Vec<(u32, usize)> = (0..table.slots.len())
-            .filter_map(|slot_idx| {
-                let slot = table.slots[slot_idx];
-                if slot.offset == NONE || slot.score_key == NON_NORMAL_KEY {
-                    return None;
-                }
-                let len = (slot.len & LEN_MASK) as usize;
-                if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
-                    return None;
-                }
-                let start = slot.offset as usize;
-                merges_to_single_known_token(&table, &table.arena[start..start + len])
-                    .then_some((slot.score_key, slot_idx))
-            })
-            .collect();
+        let mut verified: Vec<(u32, usize)> = {
+            let mut inline_buf = [0u8; 8];
+            (0..table.slots.len())
+                .filter_map(|slot_idx| {
+                    let slot = table.slots[slot_idx];
+                    if slot.len_tag == EMPTY_SLOT || slot.score_key == NON_NORMAL_KEY {
+                        return None;
+                    }
+                    let len = (slot.len_tag & LEN_MASK) as usize;
+                    if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
+                        return None;
+                    }
+                    let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
+                    merges_to_single_known_token(&table, slice)
+                        .then_some((slot.score_key, slot_idx))
+                })
+                .collect()
+        };
         // Sort ascending by score_key so highest-score (most frequent) pieces are inserted last
         // into `PieceSet` and win L1 `hot_short` slots.
         verified.sort_unstable_by_key(|&(score_key, _)| score_key);
@@ -230,12 +376,11 @@ impl PieceTable {
                 verified.len().saturating_mul(16),
             )?;
             let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
+            let mut inline_buf = [0u8; 8];
             for &(_, slot_idx) in &verified {
                 let slot = table.slots[slot_idx];
-                let start = slot.offset as usize;
-                let len = (slot.len & LEN_MASK) as usize;
-                table.slots[slot_idx].len |= VERIFIED_SINGLE_BIT;
-                let slice = &table.arena[start..start + len];
+                table.slots[slot_idx].len_tag |= VERIFIED_SINGLE_BIT;
+                let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
                 // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
                 // and interleave `'▁'` and `' '` spellings in one ascending-score pass so
                 // high-frequency pieces always win L1 `hot_short` slots.
@@ -254,21 +399,40 @@ impl PieceTable {
     }
 
     #[inline(always)]
+    fn ascii_pair_crosses(&self, prev: u8, cur: u8) -> bool {
+        (self.ascii_cross[((prev as usize) << 1) | ((cur as usize) >> 6)] >> (cur & 63)) & 1 != 0
+    }
+
+    #[inline(always)]
     fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
-        if bytes.len() > LEN_MASK as usize {
+        let len = bytes.len();
+        if len == 0 || len > LEN_MASK as usize {
             return None;
         }
         let h = hash_bytes(bytes, self.seed);
-        let target = pack_len_tag(bytes.len(), h);
+        let target = pack_len_tag(len, h);
         let mut idx = (h as usize) & self.mask;
+        if len <= 8 {
+            let key = pack_inline_u64(bytes);
+            loop {
+                let slot = self.slots[idx];
+                if slot.len_tag == EMPTY_SLOT {
+                    return None;
+                }
+                if (slot.len_tag & LEN_TAG_MASK) == target && slot.key_or_offset == key {
+                    return Some(slot.score_key);
+                }
+                idx = (idx + 1) & self.mask;
+            }
+        }
         loop {
             let slot = self.slots[idx];
-            if slot.offset == NONE {
+            if slot.len_tag == EMPTY_SLOT {
                 return None;
             }
-            if (slot.len & LEN_TAG_MASK) == target {
-                let start = slot.offset as usize;
-                if &self.arena[start..start + bytes.len()] == bytes {
+            if (slot.len_tag & LEN_TAG_MASK) == target {
+                let start = slot.key_or_offset as usize;
+                if &self.arena[start..start + len] == bytes {
                     return Some(slot.score_key);
                 }
             }
@@ -278,20 +442,34 @@ impl PieceTable {
 
     #[inline(always)]
     fn is_verified_single(&self, bytes: &[u8]) -> bool {
-        if bytes.len() > VERIFIED_SINGLE_MAX_BYTES {
+        let len = bytes.len();
+        if len == 0 || len > VERIFIED_SINGLE_MAX_BYTES {
             return false;
         }
         let h = hash_bytes(bytes, self.seed);
-        let target = pack_len_tag(bytes.len(), h) | VERIFIED_SINGLE_BIT;
+        let target = pack_len_tag(len, h) | VERIFIED_SINGLE_BIT;
         let mut idx = (h as usize) & self.mask;
+        if len <= 8 {
+            let key = pack_inline_u64(bytes);
+            loop {
+                let slot = self.slots[idx];
+                if slot.len_tag == EMPTY_SLOT {
+                    return false;
+                }
+                if slot.len_tag == target && slot.key_or_offset == key {
+                    return true;
+                }
+                idx = (idx + 1) & self.mask;
+            }
+        }
         loop {
             let slot = self.slots[idx];
-            if slot.offset == NONE {
+            if slot.len_tag == EMPTY_SLOT {
                 return false;
             }
-            if slot.len == target {
-                let start = slot.offset as usize;
-                if &self.arena[start..start + bytes.len()] == bytes {
+            if slot.len_tag == target {
+                let start = slot.key_or_offset as usize;
+                if &self.arena[start..start + len] == bytes {
                     return true;
                 }
             }
@@ -308,6 +486,37 @@ impl PieceTable {
             Some(key) if key != NON_NORMAL_KEY => Some(key),
             _ => None,
         }
+    }
+
+    /// Look up `normal_score_key` for an ASCII raw slice where `' '` maps to `▁`,
+    /// avoiding any heap allocation or UTF-8 validation.
+    #[inline(always)]
+    fn normal_score_key_raw_ascii(&self, slice: &[u8]) -> Option<u32> {
+        let Some(first_sp) = memchr::memchr(b' ', slice) else {
+            return self.normal_score_key(slice);
+        };
+        if first_sp == 0 && !slice[1..].contains(&b' ') {
+            let total = 2 + slice.len();
+            if total > self.max_normal_len {
+                return None;
+            }
+            let mut buf = [0u8; SMALL_CHUNK_MAX_CHARS + 4];
+            buf[..3].copy_from_slice(SP_BYTES);
+            buf[3..total].copy_from_slice(&slice[1..]);
+            return self.normal_score_key(&buf[..total]);
+        }
+        let mut buf = [0u8; SMALL_CHUNK_MAX_CHARS * 3];
+        let mut out_len = 0usize;
+        for &b in slice {
+            if b == b' ' {
+                buf[out_len..out_len + 3].copy_from_slice(SP_BYTES);
+                out_len += 3;
+            } else {
+                buf[out_len] = b;
+                out_len += 1;
+            }
+        }
+        self.normal_score_key(&buf[..out_len])
     }
 
     #[inline(always)]
@@ -471,7 +680,46 @@ impl Processor {
             )
         };
         let byte_fallback = pieces.iter().any(|p| p.kind == PieceType::Byte);
-        let identity_spaces = has_identity_space_normalizer(bytes)?;
+        let spec = inspect_spm_specs(bytes)?;
+        let identity_spaces = spec.identity_spaces();
+        #[cfg(feature = "parallel")]
+        let unigram_parallel_ascii = if bpe_table.is_none()
+            && sp.model().model_type() == ModelType::Unigram
+            && user_pieces.is_none()
+            && !spec.treat_whitespace_as_suffix
+            && spec.add_dummy_prefix
+            && spec.escape_whitespaces
+            && !spec.has_rule_tsv
+        {
+            let mut has_sp = false;
+            let mut no_interior_sp = true;
+            let mut safe_ascii = [false; 128];
+            for p in pieces {
+                if p.kind == PieceType::Normal {
+                    let b = p.piece.as_bytes();
+                    if b == SP_BYTES {
+                        has_sp = true;
+                    } else if b.len() == 1 && (0x21..=0x7e).contains(&b[0]) {
+                        safe_ascii[b[0] as usize] = true;
+                    }
+                }
+                if let Some(first) = p.piece.chars().next()
+                    && p.piece[first.len_utf8()..].contains('▁')
+                {
+                    no_interior_sp = false;
+                    break;
+                }
+            }
+            let charsmap_safe = match spec.charsmap {
+                None => true,
+                Some(raw) => PrecompiledCharsmap::from_bytes(raw)
+                    .map(|cm| cm.printable_ascii_space_split_safe(&[false; 128], false))
+                    .unwrap_or(false),
+            };
+            (has_sp && no_interior_sp && charsmap_safe).then_some(safe_ascii)
+        } else {
+            None
+        };
         let keep_sp = bpe_table.is_none() || !identity_spaces;
         Ok(Self {
             sp: keep_sp.then_some(sp),
@@ -493,6 +741,8 @@ impl Processor {
             user_pieces_streamable,
             identity_spaces,
             byte_fallback,
+            #[cfg(feature = "parallel")]
+            unigram_parallel_ascii,
         })
     }
 
@@ -702,6 +952,57 @@ impl Processor {
 
     fn count_with_parallel(&self, text: &str, allow_parallel: bool) -> Result<u64, Error> {
         let Some(table) = &self.bpe_table else {
+            #[cfg(feature = "parallel")]
+            if allow_parallel
+                && let Some(safe_ascii) = &self.unigram_parallel_ascii
+                && let Some(_permit) = crate::backends::split_permit(text.len())
+            {
+                let splits =
+                    crate::backends::find_parallel_splits(text, 16_384, |bytes, start, limit| {
+                        let lim = limit.min(bytes.len().saturating_sub(1));
+                        let mut scan = start.max(1);
+                        while scan < lim {
+                            let Some(rel) = memchr::memchr(b' ', &bytes[scan..lim]) else {
+                                break;
+                            };
+                            let pos = scan + rel;
+                            let prev = bytes[pos - 1];
+                            let next = bytes[pos + 1];
+                            if prev < 128
+                                && next < 128
+                                && safe_ascii[prev as usize]
+                                && safe_ascii[next as usize]
+                            {
+                                return Some(pos);
+                            }
+                            scan = pos + 1;
+                        }
+                        None
+                    });
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    let sp = self
+                        .sp
+                        .as_ref()
+                        .expect("non-BPE SentencePiece retains processor");
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .try_fold(
+                            || 0u64,
+                            |acc, i| {
+                                let s = if i == 0 { splits[i] } else { splits[i] + 1 };
+                                let e = splits[i + 1];
+                                let n = sp
+                                    .encode_to_ids(&text[s..e])
+                                    .map(|x| x.len() as u64)
+                                    .map_err(|e| Error::Tokenization(e.to_string()))?;
+                                Ok(acc + n)
+                            },
+                        )
+                        .try_reduce(|| 0u64, |a, b| Ok(a + b));
+                }
+            }
+            let _ = allow_parallel;
             return self
                 .sp
                 .as_ref()
@@ -1288,11 +1589,39 @@ impl Processor {
                     let mut ok = true;
                     for_each_streaming_raw_chunk(table, sub, |s, e| {
                         let raw = &sub[s..e];
+                        let rb = raw.as_bytes();
+                        let rlen = rb.len();
+                        if rlen == 1 {
+                            let b0 = rb[0];
+                            if b0 < 128 && table.ascii_sp_known[b0 as usize] {
+                                *was_unknown = false;
+                                total += 1;
+                                return true;
+                            }
+                        } else if rlen == 2 {
+                            let b0 = rb[0];
+                            let b1 = rb[1];
+                            if (b0 | b1) < 128
+                                && table.ascii_sp_known[b0 as usize]
+                                && table.ascii_sp_known[b1 as usize]
+                            {
+                                *was_unknown = false;
+                                total += if table.ascii_sp_pair_scores
+                                    [((b0 as usize) << 7) | (b1 as usize)]
+                                    != NO_MERGE_KEY
+                                {
+                                    1
+                                } else {
+                                    2
+                                };
+                                return true;
+                            }
+                        }
                         // Unknown runs can fuse across a boundary. Only reuse
                         // counts starting outside one and restore the end state.
                         let result = if !*was_unknown && let Some(cache) = &mut cache {
                             cache
-                                .try_count(raw.as_bytes(), || {
+                                .try_count(rb, || {
                                     let mut unknown = false;
                                     self.count_raw_chunk(table, raw, &mut unknown)
                                         .map(|n| (n, unknown))
@@ -1334,22 +1663,72 @@ impl Processor {
         was_unknown: &mut bool,
     ) -> Result<u64, Error> {
         let bytes = raw.as_bytes();
-        if bytes.is_empty() {
+        let n = bytes.len();
+        if n == 0 {
             return Ok(0);
         }
-        if bytes.len() == 1 && bytes[0] < 128 && bytes[0] != b' ' {
-            if table.ascii_known[bytes[0] as usize] {
+        if n == 1 {
+            let b = bytes[0];
+            if b < 128 && table.ascii_sp_known[b as usize] {
                 *was_unknown = false;
                 return Ok(1);
             }
-        } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
-            && table
-                .verified_raw_single
-                .as_ref()
-                .is_some_and(|vs| vs.contains(bytes))
+        } else if n == 2 {
+            let b0 = bytes[0];
+            let b1 = bytes[1];
+            if (b0 | b1) < 128
+                && table.ascii_sp_known[b0 as usize]
+                && table.ascii_sp_known[b1 as usize]
+            {
+                *was_unknown = false;
+                return Ok(
+                    if table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)]
+                        != NO_MERGE_KEY
+                    {
+                        1
+                    } else {
+                        2
+                    },
+                );
+            }
+        }
+        if n <= VERIFIED_SINGLE_MAX_BYTES
+            && let Some(vs) = &table.verified_raw_single
+        {
+            if vs.contains(bytes) {
+                *was_unknown = false;
+                return Ok(1);
+            }
+            if n == 3 {
+                let b0 = bytes[0];
+                let b1 = bytes[1];
+                let b2 = bytes[2];
+                if (b0 | b1 | b2) < 128
+                    && table.ascii_sp_known[b0 as usize]
+                    && table.ascii_sp_known[b1 as usize]
+                    && table.ascii_sp_known[b2 as usize]
+                {
+                    let s0 = table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)];
+                    let s1 = table.ascii_sp_pair_scores[((b1 as usize) << 7) | (b2 as usize)];
+                    *was_unknown = false;
+                    return Ok(if s0 != NO_MERGE_KEY || s1 != NO_MERGE_KEY {
+                        2
+                    } else {
+                        3
+                    });
+                }
+            }
+        }
+        if n <= SMALL_CHUNK_MAX_CHARS
+            && bytes.is_ascii()
+            && bytes.iter().all(|&b| table.ascii_sp_known[b as usize])
         {
             *was_unknown = false;
-            return Ok(1);
+            return Ok(if n <= COMPACT_CHUNK_MAX_CHARS {
+                count_ascii_raw_known_n::<{ COMPACT_CHUNK_MAX_CHARS + 1 }>(table, bytes)
+            } else {
+                count_ascii_raw_known_n::<{ SMALL_CHUNK_MAX_CHARS + 1 }>(table, bytes)
+            });
         }
         if bytes[0] == b' ' {
             let rest = &bytes[1..];
@@ -1676,6 +2055,55 @@ fn merges_to_single_known_token(table: &PieceTable, bytes: &[u8]) -> bool {
     len == 1 && merged[0]
 }
 
+/// Zero-copy SentencePiece BPE merge count for ASCII raw chunks where every byte
+/// (with `' '` representing `'▁'`) is a known `Normal` piece. `N` must be `>= bytes.len() + 1`.
+#[inline(always)]
+fn count_ascii_raw_known_n<const N: usize>(table: &PieceTable, bytes: &[u8]) -> u64 {
+    let mut len = bytes.len();
+    let mut starts = [0u8; N];
+    for (i, slot) in starts[..=len].iter_mut().enumerate() {
+        *slot = i as u8;
+    }
+    let mut scores = [NO_MERGE_KEY; N];
+    for i in 0..len - 1 {
+        scores[i] =
+            table.ascii_sp_pair_scores[((bytes[i] as usize) << 7) | (bytes[i + 1] as usize)];
+    }
+    while len > 1 {
+        let mut best_score = NO_MERGE_KEY;
+        let mut best_idx = 0usize;
+        for (i, &sc) in scores[..len - 1].iter().enumerate() {
+            if sc > best_score {
+                best_score = sc;
+                best_idx = i;
+            }
+        }
+        if best_score == NO_MERGE_KEY {
+            break;
+        }
+        starts.copy_within(best_idx + 2..=len, best_idx + 1);
+        if best_idx + 2 < len - 1 {
+            scores.copy_within(best_idx + 2..len - 1, best_idx + 1);
+        }
+        len -= 1;
+        if best_idx > 0 {
+            let s = starts[best_idx - 1] as usize;
+            let e = starts[best_idx + 1] as usize;
+            scores[best_idx - 1] = table
+                .normal_score_key_raw_ascii(&bytes[s..e])
+                .unwrap_or(NO_MERGE_KEY);
+        }
+        if best_idx + 1 < len {
+            let s = starts[best_idx] as usize;
+            let e = starts[best_idx + 2] as usize;
+            scores[best_idx] = table
+                .normal_score_key_raw_ascii(&bytes[s..e])
+                .unwrap_or(NO_MERGE_KEY);
+        }
+    }
+    len as u64
+}
+
 fn for_each_streaming_raw_chunk(
     table: &PieceTable,
     span: &str,
@@ -1691,6 +2119,16 @@ fn for_each_streaming_raw_chunk(
     while i < n {
         let b = bytes[i];
         let prev = bytes[i - 1];
+        if (prev | b) < 128 {
+            if !table.ascii_pair_crosses(prev, b) {
+                if !f(chunk_start, i) {
+                    return;
+                }
+                chunk_start = i;
+            }
+            i += 1;
+            continue;
+        }
         let is_space = b == b' ';
         let is_raw_sp = !is_space
             && b == SP_BYTES[0]
@@ -1717,21 +2155,63 @@ fn for_each_streaming_raw_chunk(
     }
 }
 
-/// Inspect ModelProto.normalizer_spec (field 3) directly from protobuf wire bytes.
-/// Returns true when the model uses identity normalization with escaped spaces and
-/// neither dummy prefix nor whitespace collapsing or a precompiled charsmap.
-fn has_identity_space_normalizer(bytes: &[u8]) -> Result<bool, Error> {
-    let mut name = "";
-    let mut has_charsmap = false;
-    let mut add_dummy_prefix = true;
-    let mut remove_extra_whitespaces = true;
-    let mut escape_whitespaces = true;
+struct SpmSpec<'a> {
+    name: &'a str,
+    charsmap: Option<&'a [u8]>,
+    has_rule_tsv: bool,
+    add_dummy_prefix: bool,
+    remove_extra_whitespaces: bool,
+    escape_whitespaces: bool,
+    #[cfg(feature = "parallel")]
+    treat_whitespace_as_suffix: bool,
+}
+
+impl SpmSpec<'_> {
+    fn identity_spaces(&self) -> bool {
+        (self.name == "identity" || self.name.is_empty())
+            && self.charsmap.is_none()
+            && !self.has_rule_tsv
+            && !self.add_dummy_prefix
+            && !self.remove_extra_whitespaces
+            && self.escape_whitespaces
+    }
+}
+
+/// Inspect `ModelProto.trainer_spec` (field 2) and `normalizer_spec` (field 3) directly from
+/// protobuf wire bytes.
+fn inspect_spm_specs(bytes: &[u8]) -> Result<SpmSpec<'_>, Error> {
+    let mut spec = SpmSpec {
+        name: "",
+        charsmap: None,
+        has_rule_tsv: false,
+        add_dummy_prefix: true,
+        remove_extra_whitespaces: true,
+        escape_whitespaces: true,
+        #[cfg(feature = "parallel")]
+        treat_whitespace_as_suffix: false,
+    };
 
     let mut pos = 0;
     while pos < bytes.len() {
         let key = read_varint(bytes, &mut pos)?;
         let field = key >> 3;
         let wire = key & 7;
+        #[cfg(feature = "parallel")]
+        if field == 2 && wire == 2 {
+            let sub = read_bytes(bytes, &mut pos)?;
+            let mut spos = 0;
+            while spos < sub.len() {
+                let skey = read_varint(sub, &mut spos)?;
+                let sfield = skey >> 3;
+                let swire = skey & 7;
+                if sfield == 24 && swire == 0 {
+                    spec.treat_whitespace_as_suffix = read_varint(sub, &mut spos)? != 0;
+                } else {
+                    skip_wire(sub, &mut spos, swire)?;
+                }
+            }
+            continue;
+        }
         if field == 3 && wire == 2 {
             let sub = read_bytes(bytes, &mut pos)?;
             let mut spos = 0;
@@ -1742,18 +2222,21 @@ fn has_identity_space_normalizer(bytes: &[u8]) -> Result<bool, Error> {
                 match (sfield, swire) {
                     (1, 2) => {
                         let raw = read_bytes(sub, &mut spos)?;
-                        name =
+                        spec.name =
                             std::str::from_utf8(raw).map_err(|e| Error::Artifact(e.to_string()))?;
                     }
                     (2, 2) => {
-                        has_charsmap = !read_bytes(sub, &mut spos)?.is_empty();
+                        let raw = read_bytes(sub, &mut spos)?;
+                        if !raw.is_empty() {
+                            spec.charsmap = Some(raw);
+                        }
                     }
-                    (3, 0) => add_dummy_prefix = read_varint(sub, &mut spos)? != 0,
-                    (4, 0) => remove_extra_whitespaces = read_varint(sub, &mut spos)? != 0,
-                    (5, 0) => escape_whitespaces = read_varint(sub, &mut spos)? != 0,
+                    (3, 0) => spec.add_dummy_prefix = read_varint(sub, &mut spos)? != 0,
+                    (4, 0) => spec.remove_extra_whitespaces = read_varint(sub, &mut spos)? != 0,
+                    (5, 0) => spec.escape_whitespaces = read_varint(sub, &mut spos)? != 0,
                     (6, 2) => {
                         if !read_bytes(sub, &mut spos)?.is_empty() {
-                            has_charsmap = true;
+                            spec.has_rule_tsv = true;
                         }
                     }
                     _ => skip_wire(sub, &mut spos, swire)?,
@@ -1763,11 +2246,7 @@ fn has_identity_space_normalizer(bytes: &[u8]) -> Result<bool, Error> {
             skip_wire(bytes, &mut pos, wire)?;
         }
     }
-    Ok((name == "identity" || name.is_empty())
-        && !has_charsmap
-        && !add_dummy_prefix
-        && !remove_extra_whitespaces
-        && escape_whitespaces)
+    Ok(spec)
 }
 
 fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, Error> {

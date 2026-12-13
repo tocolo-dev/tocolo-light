@@ -19,7 +19,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const NONE: u32 = u32::MAX;
 const SMALL_CHUNK_MAX_SYMS: usize = 64;
+const COMPACT_CHUNK_MAX_SYMS: usize = 16;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
+const ASCII_PAIR_KEYS: usize = 128 * 128;
 
 /// Pure-Rust decoder & normalizer for SentencePiece binary `precompiled_charsmap`
 /// (Darts DoubleArray trie + NUL-terminated UTF-8 replacement pool).
@@ -481,21 +483,42 @@ enum MetaspacePreTok {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StreamPrepend {
+    None,
+    /// `[Prepend("▁"), Replace(" ", "▁")]` (Mistral-7B-v0.3 / Mixtral): unconditionally
+    /// prepend `'▁'` at the start of every non-empty post-raw segment.
+    AlwaysRawSegment,
+    /// `Metaspace { replacement: '▁', prepend: First, split: false }` (Nanbeige): prepend `'▁'`
+    /// only at document byte 0 when the segment does not already start with `' '` or `'▁'`.
+    MetaspaceFirst,
+    /// `Metaspace { replacement: '▁', prepend: Always, split: false }`: prepend `'▁'` at the
+    /// start of every non-empty post-raw segment unless it already starts with `' '` or `'▁'`.
+    MetaspaceAlways,
+}
+
 /// Native Metaspace / Replace-space BPE counter for Hugging Face `tokenizer.json`.
 pub(crate) struct MetaspaceBpe {
     ascii_ids: [u32; 128],
+    /// Copy of `ascii_ids` with `b' '` mapped directly to `sp_id` (`'▁'`) for branchless raw-ASCII lookup.
+    ascii_sp_ids: [u32; 128],
+    sp_id: u32,
     char_ids: FxHashMap<char, u32>,
     byte_fallback_ids: Option<[u32; 256]>,
     unk_id: Option<u32>,
     fuse_unk: bool,
     merges: MergeTable,
+    /// 128 KiB L2 direct lookup for ASCII pairs `(b0, b1)` -> `(rank, merged_id)` with `b' '` = `'▁'`.
+    ascii_sp_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]>,
+    /// 2 KiB L1 bitset: bit `(b0, b1)` is 1 iff some merge output contains `(char(b0), char(b1))`
+    /// (with `b' '` representing `'▁'`) or either byte lacks a direct vocab ID.
+    /// Any cleared bit is a mathematically proven zero-crossing BPE boundary.
+    ascii_cross: [u64; 256],
     verified_single: Option<PieceSet>,
     sp_cross_prev: [bool; 256],
     nl_safe_split: bool,
     simple_replace_space: bool,
-    /// True when `simple_replace_space` also prepends a synthetic `'▁'` at the start of each
-    /// non-empty post-raw segment (`[Prepend("▁"), Replace(" ", "▁")]`, e.g. Mistral-7B-v0.3 / Mixtral).
-    prepend_first_sp: bool,
+    stream_prepend: StreamPrepend,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
     /// Space-free normalized added tokens (matched directly on raw text when `simple_replace_space`).
@@ -728,7 +751,23 @@ impl MetaspaceBpe {
             None
         };
 
-        // 5. Build MergeTable and compute exact zero-crossing ▁ and \n boundary flags.
+        // 5. Build MergeTable and compute exact zero-crossing ▁, \n, and ASCII-pair boundary tables.
+        let sp_id = char_ids.get(&'▁').copied().unwrap_or(NONE);
+        let mut ascii_sp_ids = ascii_ids;
+        ascii_sp_ids[b' ' as usize] = sp_id;
+        let mut ascii_cross = [0u64; 256];
+        for (c, &id) in ascii_sp_ids.iter().enumerate() {
+            if id == NONE {
+                // Unknown/fallback ASCII byte cannot safely anchor a zero-crossing cut.
+                ascii_cross[c << 1] = u64::MAX;
+                ascii_cross[(c << 1) | 1] = u64::MAX;
+                let hi = c >> 6;
+                let bit = 1u64 << (c & 63);
+                for prev in 0..128usize {
+                    ascii_cross[(prev << 1) | hi] |= bit;
+                }
+            }
+        }
         let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
         let mut sp_cross_prev = [false; 256];
         let mut nl_isolated = true;
@@ -749,6 +788,21 @@ impl MetaspaceBpe {
             let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
                 continue;
             };
+            // Mark every adjacent (char(a), char(b)) pair appearing inside any merged vocab token.
+            let mut prev_mapped: Option<u8> = None;
+            for ch in concat.chars() {
+                let cur = if ch == '▁' {
+                    Some(b' ')
+                } else if (ch as u32) < 128 && ch != ' ' {
+                    Some(ch as u8)
+                } else {
+                    None
+                };
+                if let (Some(a), Some(b)) = (prev_mapped, cur) {
+                    ascii_cross[((a as usize) << 1) | ((b as usize) >> 6)] |= 1u64 << (b & 63);
+                }
+                prev_mapped = cur;
+            }
             let cbytes = concat.as_bytes();
             if cbytes.len() > 3 {
                 let mut pos = 1usize;
@@ -791,7 +845,7 @@ impl MetaspaceBpe {
         }
 
         // Only safe to split on ▁ when ▁ itself is in vocab (never unknown).
-        if !char_ids.contains_key(&'▁') {
+        if sp_id == NONE {
             sp_cross_prev = [true; 256];
         }
         let nl_safe_split = nl_isolated
@@ -799,6 +853,19 @@ impl MetaspaceBpe {
                 || byte_fallback_ids
                     .as_ref()
                     .is_some_and(|bf| bf[b'\n' as usize] != NONE));
+        // When `\n` is isolated via `<0x0A>` byte-fallback (`ascii_ids['\n'] == NONE`),
+        // preserve zero-crossing splits between `\n` and non-`\n` known ASCII bytes.
+        if nl_safe_split && ascii_ids[b'\n' as usize] == NONE {
+            let nl = b'\n' as usize;
+            let nl_hi = nl >> 6;
+            let nl_bit = 1u64 << (nl & 63);
+            for (c, &id) in ascii_sp_ids.iter().enumerate() {
+                if c != nl && id != NONE {
+                    ascii_cross[(c << 1) | nl_hi] &= !nl_bit;
+                    ascii_cross[(nl << 1) | (c >> 6)] &= !(1u64 << (c & 63));
+                }
+            }
+        }
         let plain_replace_space = can_stream_norm
             && matches!(
                 pre_tok,
@@ -808,18 +875,45 @@ impl MetaspaceBpe {
                 norm_steps.as_slice(),
                 [NormStep::ReplaceString { from, to }] if from == " " && to == "▁"
             );
-        let prepend_first_sp = !plain_replace_space
+        let prepend_raw_segment = !plain_replace_space
             && added_normalized.is_none()
-            && char_ids.contains_key(&'▁')
+            && sp_id != NONE
             && matches!(pre_tok, MetaspacePreTok::None)
             && matches!(
                 norm_steps.as_slice(),
                 [NormStep::Prepend(p), NormStep::ReplaceString { from, to }]
                     if p == "▁" && from == " " && to == "▁"
             );
-        let simple_replace_space = plain_replace_space || prepend_first_sp;
+        let metaspace_unsplit_prepend = if !plain_replace_space
+            && !prepend_raw_segment
+            && can_stream_norm
+            && norm_steps.is_empty()
+            && added_norm_sp_runs == 0
+            && added_norm_nl_runs == 0
+            && sp_id != NONE
+            && let MetaspacePreTok::Metaspace {
+                replacement: '▁',
+                prepend,
+                split: false,
+            } = pre_tok
+        {
+            Some(match prepend {
+                PrependScheme::Never => StreamPrepend::None,
+                PrependScheme::First => StreamPrepend::MetaspaceFirst,
+                PrependScheme::Always => StreamPrepend::MetaspaceAlways,
+            })
+        } else {
+            None
+        };
+        let simple_replace_space =
+            plain_replace_space || prepend_raw_segment || metaspace_unsplit_prepend.is_some();
+        let stream_prepend = if prepend_raw_segment {
+            StreamPrepend::AlwaysRawSegment
+        } else {
+            metaspace_unsplit_prepend.unwrap_or(StreamPrepend::None)
+        };
         let index_raw_spaces = simple_replace_space
-            || (char_ids.contains_key(&'▁')
+            || (sp_id != NONE
                 && matches!(
                     pre_tok,
                     MetaspacePreTok::Metaspace {
@@ -829,18 +923,45 @@ impl MetaspaceBpe {
                     }
                 ));
 
+        let merges = MergeTable::build(merge_entries)?;
+        let mut ascii_sp_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
+            vec![(NONE, 0u32); ASCII_PAIR_KEYS]
+                .into_boxed_slice()
+                .try_into()
+                .expect("fixed ASCII pair table length");
+        {
+            let pairs_ref: &mut [(u32, u32); ASCII_PAIR_KEYS] = &mut ascii_sp_pairs;
+            for (b0, &id0) in ascii_sp_ids.iter().enumerate() {
+                if id0 == NONE {
+                    continue;
+                }
+                let row = b0 << 7;
+                for (b1, &id1) in ascii_sp_ids.iter().enumerate() {
+                    if id1 != NONE
+                        && let Some(entry) = merges.get(id0, id1)
+                    {
+                        pairs_ref[row | b1] = entry;
+                    }
+                }
+            }
+        }
+
         let mut model = Self {
             ascii_ids,
+            ascii_sp_ids,
+            sp_id,
             char_ids,
             byte_fallback_ids,
             unk_id,
             fuse_unk,
-            merges: MergeTable::build(merge_entries)?,
+            merges,
+            ascii_sp_pairs,
+            ascii_cross,
             verified_single: None,
             sp_cross_prev,
             nl_safe_split,
             simple_replace_space,
-            prepend_first_sp,
+            stream_prepend,
             added_raw,
             added_normalized,
             added_norm_non_space,
@@ -963,6 +1084,8 @@ impl MetaspaceBpe {
                         }
                     } else {
                         let base = seg_start + rs;
+                        let prepend_seg =
+                            self.should_prepend(&text[seg_start..seg_end], seg_start, true);
                         self.for_each_streaming_chunk(&text[base..seg_start + re], |s, e| {
                             let rem = budget - *tokens;
                             let max_eager = usize::try_from(rem.saturating_mul(16))
@@ -976,7 +1099,7 @@ impl MetaspaceBpe {
                             }
                             let ct = self.count_raw_chunk_ex(
                                 &text[base + s..base + e],
-                                self.prepend_first_sp && rs == 0 && s == 0,
+                                prepend_seg && rs == 0 && s == 0,
                             );
                             if *tokens + ct <= budget {
                                 *tokens += ct;
@@ -1059,15 +1182,41 @@ impl MetaspaceBpe {
         })
     }
 
+    #[inline(always)]
+    fn should_prepend(&self, seg: &str, seg_start: usize, allow_prepend_at_zero: bool) -> bool {
+        match self.stream_prepend {
+            StreamPrepend::None => false,
+            StreamPrepend::AlwaysRawSegment => allow_prepend_at_zero || seg_start > 0,
+            StreamPrepend::MetaspaceFirst => {
+                allow_prepend_at_zero
+                    && seg_start == 0
+                    && !seg.starts_with(' ')
+                    && !seg.starts_with('▁')
+            }
+            StreamPrepend::MetaspaceAlways => {
+                (allow_prepend_at_zero || seg_start > 0)
+                    && !seg.starts_with(' ')
+                    && !seg.starts_with('▁')
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn ascii_pair_crosses(&self, prev: u8, cur: u8) -> bool {
+        (self.ascii_cross[((prev as usize) << 1) | ((cur as usize) >> 6)] >> (cur & 63)) & 1 != 0
+    }
+
     pub(crate) fn is_nl_safe_split(&self) -> bool {
         self.simple_replace_space
-            && !self.prepend_first_sp
+            && self.stream_prepend == StreamPrepend::None
             && self.nl_safe_split
             && self.added_no_nl
     }
 
     pub(crate) fn is_byte_bounded(&self) -> bool {
-        self.simple_replace_space && !self.prepend_first_sp && self.char_ids.contains_key(&'▁')
+        self.simple_replace_space
+            && self.stream_prepend == StreamPrepend::None
+            && self.sp_id != NONE
     }
 
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
@@ -1088,7 +1237,9 @@ impl MetaspaceBpe {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
-        if !self.simple_replace_space || self.prepend_first_sp || !self.char_ids.contains_key(&'▁')
+        if !self.simple_replace_space
+            || self.stream_prepend != StreamPrepend::None
+            || self.sp_id == NONE
         {
             return false;
         }
@@ -1483,18 +1634,18 @@ impl MetaspaceBpe {
 
     fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, start, allow_prepend_at_zero || start > 0)
+            self.count_after_raw(seg, start, start, allow_prepend_at_zero)
         })
     }
 
     /// Count an interior slice of a larger document (`orig_start > 0`), suppressing
-    /// `PrependScheme::First` and `prepend_first_sp` synthetic leading `▁` prefixes.
+    /// `PrependScheme::First` and synthetic leading `▁` prefixes at offset 0.
     pub(crate) fn count_interior(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, 1 + start, start > 0)
+            self.count_after_raw(seg, 1 + start, start, false)
         })
     }
 
@@ -1504,9 +1655,10 @@ impl MetaspaceBpe {
             return 0;
         }
         if self.simple_replace_space {
+            let prepend_first = self.should_prepend(text, 0, true);
             let mut total = 0u64;
             self.for_each_streaming_chunk(text, |s, e| {
-                total += self.count_raw_chunk_ex(&text[s..e], self.prepend_first_sp && s == 0);
+                total += self.count_raw_chunk_ex(&text[s..e], prepend_first && s == 0);
                 true
             });
             return total;
@@ -1515,16 +1667,25 @@ impl MetaspaceBpe {
         self.count_pretokenized(&normalized, usize::from(stripped_leading))
     }
 
-    fn count_after_raw(&self, segment: &str, orig_start: usize, allow_prepend: bool) -> u64 {
+    fn count_after_raw(
+        &self,
+        segment: &str,
+        orig_start: usize,
+        seg_start: usize,
+        allow_prepend_at_zero: bool,
+    ) -> u64 {
         if segment.is_empty() {
             return 0;
         }
         if self.simple_replace_space {
-            let prepend_sp = self.prepend_first_sp && allow_prepend;
             return AddedMatcher::count_with(
                 self.added_norm_non_space.as_ref(),
                 segment,
-                |seg, _| self.count_streaming_plain(seg, prepend_sp),
+                |seg, start| {
+                    let prepend_sp =
+                        self.should_prepend(seg, seg_start + start, allow_prepend_at_zero);
+                    self.count_streaming_plain(seg, prepend_sp)
+                },
             );
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
@@ -1565,7 +1726,7 @@ impl MetaspaceBpe {
                 prepend,
                 split,
             } => {
-                if split && replacement == '▁' && self.char_ids.contains_key(&'▁') {
+                if split && replacement == '▁' && self.sp_id != NONE {
                     prepend.count_raw(text, orig_start, |word, prefix| {
                         self.count_raw_chunk_ex(word, prefix)
                     })
@@ -1630,11 +1791,40 @@ impl MetaspaceBpe {
                     self.for_each_streaming_chunk(sub, |s, e| {
                         let raw = &sub[s..e];
                         let prefix = prepend_sp && rs == 0 && s == 0;
-                        total += if !prefix && let Some(cache) = &mut cache {
-                            cache.count(raw.as_bytes(), || self.count_raw_chunk_ex(raw, false))
-                        } else {
-                            self.count_raw_chunk_ex(raw, prefix)
-                        };
+                        if !prefix {
+                            let rb = raw.as_bytes();
+                            let rlen = rb.len();
+                            if rlen == 1 {
+                                let b0 = rb[0];
+                                if b0 < 128 && self.ascii_sp_ids[b0 as usize] != NONE {
+                                    total += 1;
+                                    return true;
+                                }
+                            } else if rlen == 2 {
+                                let b0 = rb[0];
+                                let b1 = rb[1];
+                                if (b0 | b1) < 128
+                                    && self.ascii_sp_ids[b0 as usize] != NONE
+                                    && self.ascii_sp_ids[b1 as usize] != NONE
+                                {
+                                    total += if self.ascii_sp_pairs
+                                        [((b0 as usize) << 7) | (b1 as usize)]
+                                        .0
+                                        != NONE
+                                    {
+                                        1
+                                    } else {
+                                        2
+                                    };
+                                    return true;
+                                }
+                            }
+                            if let Some(cache) = &mut cache {
+                                total += cache.count(rb, || self.count_raw_chunk_ex(raw, false));
+                                return true;
+                            }
+                        }
+                        total += self.count_raw_chunk_ex(raw, prefix);
                         true
                     });
                 }
@@ -1644,8 +1834,9 @@ impl MetaspaceBpe {
         total
     }
 
-    /// Stream raw-text chunks on proven zero-crossing ` `/`▁` and `\n` boundaries without
-    /// allocating a full-document `escape_spaces` copy.
+    /// Stream raw-text chunks on mathematically proven zero-crossing boundaries (both any
+    /// non-crossing ASCII pair via the 2 KiB `ascii_cross` L1 bitset and non-ASCII `▁`/`\n`
+    /// seams) without allocating a full-document `escape_spaces` copy.
     fn for_each_streaming_chunk(&self, segment: &str, mut f: impl FnMut(usize, usize) -> bool) {
         let bytes = segment.as_bytes();
         let n = bytes.len();
@@ -1657,6 +1848,16 @@ impl MetaspaceBpe {
         while i < n {
             let b = bytes[i];
             let prev = bytes[i - 1];
+            if (prev | b) < 128 {
+                if !self.ascii_pair_crosses(prev, b) {
+                    if !f(chunk_start, i) {
+                        return;
+                    }
+                    chunk_start = i;
+                }
+                i += 1;
+                continue;
+            }
             let is_space = b == b' ';
             let is_raw_sp = !is_space
                 && b == SP_BYTES[0]
@@ -1686,30 +1887,54 @@ impl MetaspaceBpe {
     #[inline(always)]
     fn count_raw_chunk_ex(&self, raw: &str, prepend_sp: bool) -> u64 {
         let bytes = raw.as_bytes();
-        if bytes.is_empty() {
+        let n = bytes.len();
+        if n == 0 {
             return 0;
         }
         if !prepend_sp {
-            if bytes.len() == 1 {
+            if n == 1 {
                 let b = bytes[0];
-                if b == b' ' {
-                    if self.char_ids.contains_key(&'▁') {
-                        return 1;
-                    }
-                } else if b < 128 && self.ascii_ids[b as usize] != NONE {
+                if b < 128 && self.ascii_sp_ids[b as usize] != NONE {
                     return 1;
                 }
-            } else if bytes.len() <= VERIFIED_SINGLE_MAX_BYTES
-                && self
-                    .verified_single
-                    .as_ref()
-                    .is_some_and(|vs| vs.contains(bytes))
+            } else if n == 2 {
+                let b0 = bytes[0];
+                let b1 = bytes[1];
+                if (b0 | b1) < 128
+                    && self.ascii_sp_ids[b0 as usize] != NONE
+                    && self.ascii_sp_ids[b1 as usize] != NONE
+                {
+                    return if self.ascii_sp_pairs[((b0 as usize) << 7) | (b1 as usize)].0 != NONE {
+                        1
+                    } else {
+                        2
+                    };
+                }
+            }
+            if n <= VERIFIED_SINGLE_MAX_BYTES
+                && let Some(vs) = &self.verified_single
             {
-                return 1;
+                if vs.contains(bytes) {
+                    return 1;
+                }
+                if n == 3 {
+                    let b0 = bytes[0];
+                    let b1 = bytes[1];
+                    let b2 = bytes[2];
+                    if (b0 | b1 | b2) < 128
+                        && self.ascii_sp_ids[b0 as usize] != NONE
+                        && self.ascii_sp_ids[b1 as usize] != NONE
+                        && self.ascii_sp_ids[b2 as usize] != NONE
+                    {
+                        let r0 = self.ascii_sp_pairs[((b0 as usize) << 7) | (b1 as usize)].0;
+                        let r1 = self.ascii_sp_pairs[((b1 as usize) << 7) | (b2 as usize)].0;
+                        return if r0 != NONE || r1 != NONE { 2 } else { 3 };
+                    }
+                }
             }
             return self.count_bpe_chunk_uncached(raw, true, false);
         }
-        let raw_len = 1 + bytes.len();
+        let raw_len = 1 + n;
         if raw_len <= VERIFIED_SINGLE_MAX_BYTES
             && let Some(vs) = &self.verified_single
         {
@@ -1741,47 +1966,94 @@ impl MetaspaceBpe {
     }
 
     fn count_bpe_chunk_uncached(&self, chunk: &str, map_spaces: bool, prepend_sp: bool) -> u64 {
+        let bytes = chunk.as_bytes();
+        // Fast ASCII path (plus leading `▁` + ASCII for normalized load-time verification):
+        // bypasses UTF-8 decoding and HashMap lookups, seeding initial pair ranks from L2 `ascii_sp_pairs`.
+        if map_spaces {
+            let extra = usize::from(prepend_sp && self.sp_id != NONE);
+            let total_len = extra + bytes.len();
+            if total_len <= SMALL_CHUNK_MAX_SYMS && bytes.is_ascii() {
+                if total_len <= COMPACT_CHUNK_MAX_SYMS {
+                    if let Some(cnt) =
+                        self.count_ascii_raw_n::<COMPACT_CHUNK_MAX_SYMS>(bytes, extra == 1)
+                    {
+                        return cnt as u64;
+                    }
+                } else if let Some(cnt) =
+                    self.count_ascii_raw_n::<SMALL_CHUNK_MAX_SYMS>(bytes, extra == 1)
+                {
+                    return cnt as u64;
+                }
+            }
+        } else if !prepend_sp && self.sp_id != NONE {
+            let (has_sp, rest) = if bytes.starts_with(SP_BYTES) {
+                (true, &bytes[3..])
+            } else {
+                (false, bytes)
+            };
+            let total_len = usize::from(has_sp) + rest.len();
+            if total_len <= SMALL_CHUNK_MAX_SYMS && rest.is_ascii() && !rest.contains(&b' ') {
+                if total_len <= COMPACT_CHUNK_MAX_SYMS {
+                    if let Some(cnt) =
+                        self.count_ascii_raw_n::<COMPACT_CHUNK_MAX_SYMS>(rest, has_sp)
+                    {
+                        return cnt as u64;
+                    }
+                } else if let Some(cnt) =
+                    self.count_ascii_raw_n::<SMALL_CHUNK_MAX_SYMS>(rest, has_sp)
+                {
+                    return cnt as u64;
+                }
+            }
+        }
+
         let mut small = [0u32; SMALL_CHUNK_MAX_SYMS];
         let mut len = 0usize;
         let mut prev_unk = false;
         let mut overflow: Option<Vec<u32>> = None;
 
-        if prepend_sp && let Some(&sp_id) = self.char_ids.get(&'▁') {
-            small[0] = sp_id;
+        if prepend_sp && self.sp_id != NONE {
+            small[0] = self.sp_id;
             len = 1;
         }
 
         for raw_ch in chunk.chars() {
-            let ch = if map_spaces && raw_ch == ' ' {
-                '▁'
-            } else {
-                raw_ch
-            };
-            let direct = if (ch as u32) < 128 {
-                let id = self.ascii_ids[ch as usize];
+            let direct = if map_spaces && raw_ch == ' ' {
+                (self.sp_id != NONE).then_some(self.sp_id)
+            } else if (raw_ch as u32) < 128 {
+                let id = self.ascii_ids[raw_ch as usize];
                 (id != NONE).then_some(id)
+            } else if raw_ch == '▁' {
+                (self.sp_id != NONE).then_some(self.sp_id)
             } else {
-                self.char_ids.get(&ch).copied()
+                self.char_ids.get(&raw_ch).copied()
             };
             let mut buf = [0u8; 4];
             if let Some(id) = direct {
                 prev_unk = false;
                 push_sym(&mut small, &mut len, &mut overflow, id);
-            } else if let Some((bf, enc)) = self.byte_fallback_ids.as_ref().and_then(|bf| {
-                let enc = ch.encode_utf8(&mut buf).as_bytes();
-                enc.iter()
-                    .all(|&b| bf[b as usize] != NONE)
-                    .then_some((bf, enc))
-            }) {
-                prev_unk = false;
-                for &b in enc {
-                    push_sym(&mut small, &mut len, &mut overflow, bf[b as usize]);
+            } else {
+                let ch = if map_spaces && raw_ch == ' ' {
+                    '▁'
+                } else {
+                    raw_ch
+                };
+                if let Some((bf, enc)) = self.byte_fallback_ids.as_ref().and_then(|bf| {
+                    let enc = ch.encode_utf8(&mut buf).as_bytes();
+                    enc.iter()
+                        .all(|&b| bf[b as usize] != NONE)
+                        .then_some((bf, enc))
+                }) {
+                    prev_unk = false;
+                    for &b in enc {
+                        push_sym(&mut small, &mut len, &mut overflow, bf[b as usize]);
+                    }
+                } else if let Some(unk) = self.unk_id {
+                    if !(self.fuse_unk && prev_unk) {
+                        push_sym(&mut small, &mut len, &mut overflow, unk);
+                    }
+                    prev_unk = true;
                 }
-            } else if let Some(unk) = self.unk_id {
-                if !(self.fuse_unk && prev_unk) {
-                    push_sym(&mut small, &mut len, &mut overflow, unk);
-                }
-                prev_unk = true;
             }
         }
 
@@ -1792,8 +2064,49 @@ impl MetaspaceBpe {
         }
     }
 
+    #[inline(always)]
+    fn count_ascii_raw_n<const N: usize>(&self, bytes: &[u8], prepend_sp: bool) -> Option<usize> {
+        let mut ids = [0u32; N];
+        let mut key_bytes = [0u8; N];
+        let mut len = 0usize;
+        if prepend_sp {
+            ids[0] = self.sp_id;
+            key_bytes[0] = b' ';
+            len = 1;
+        }
+        for &b in bytes {
+            let id = self.ascii_sp_ids[b as usize];
+            if id == NONE {
+                return None;
+            }
+            ids[len] = id;
+            key_bytes[len] = b;
+            len += 1;
+        }
+        if len <= 1 {
+            return Some(len);
+        }
+        if len == 2 {
+            let k = ((key_bytes[0] as usize) << 7) | (key_bytes[1] as usize);
+            return Some(if self.ascii_sp_pairs[k].0 != NONE {
+                1
+            } else {
+                2
+            });
+        }
+        let mut ranks = [NONE; N];
+        let mut merged_ids = [0u32; N];
+        for i in 0..len - 1 {
+            let (rank, mid) =
+                self.ascii_sp_pairs[((key_bytes[i] as usize) << 7) | (key_bytes[i + 1] as usize)];
+            ranks[i] = rank;
+            merged_ids[i] = mid;
+        }
+        Some(self.finish_small_merges(&mut ids, &mut ranks, &mut merged_ids, len))
+    }
+
     #[inline]
-    fn merge_small_ids(&self, ids: &mut [u32; SMALL_CHUNK_MAX_SYMS], mut len: usize) -> usize {
+    fn merge_small_ids(&self, ids: &mut [u32; SMALL_CHUNK_MAX_SYMS], len: usize) -> usize {
         if len <= 1 {
             return len;
         }
@@ -1804,6 +2117,19 @@ impl MetaspaceBpe {
                 2
             };
         }
+        if len <= COMPACT_CHUNK_MAX_SYMS {
+            let mut small = [0u32; COMPACT_CHUNK_MAX_SYMS];
+            small[..len].copy_from_slice(&ids[..len]);
+            let mut ranks = [NONE; COMPACT_CHUNK_MAX_SYMS];
+            let mut merged_ids = [0u32; COMPACT_CHUNK_MAX_SYMS];
+            for i in 0..len - 1 {
+                if let Some((rank, mid)) = self.merges.get(small[i], small[i + 1]) {
+                    ranks[i] = rank;
+                    merged_ids[i] = mid;
+                }
+            }
+            return self.finish_small_merges(&mut small, &mut ranks, &mut merged_ids, len);
+        }
         let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
         let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
         for i in 0..len - 1 {
@@ -1812,6 +2138,17 @@ impl MetaspaceBpe {
                 merged_ids[i] = mid;
             }
         }
+        self.finish_small_merges(ids, &mut ranks, &mut merged_ids, len)
+    }
+
+    #[inline(always)]
+    fn finish_small_merges<const N: usize>(
+        &self,
+        ids: &mut [u32; N],
+        ranks: &mut [u32; N],
+        merged_ids: &mut [u32; N],
+        mut len: usize,
+    ) -> usize {
         while len > 1 {
             let mut best_rank = NONE;
             let mut best_idx = 0usize;
@@ -2520,15 +2857,88 @@ mod unit_tests {
         let m = MetaspaceBpe::try_load(tok_json.as_bytes())
             .unwrap()
             .unwrap();
-        assert!(m.simple_replace_space && m.prepend_first_sp);
+        assert!(m.simple_replace_space && m.stream_prepend == StreamPrepend::AlwaysRawSegment);
         assert!(!m.is_byte_bounded());
         assert!(!m.is_nl_safe_split());
-        // "ab c\nab" -> "▁ab▁c\n▁ab" -> ["▁ab", "▁c", "\n", "▁ab"]? Wait: "\nab" -> "▁ab▁c\nab" -> ["▁ab", "▁c", "\n", "a", "b"] = 5.
+        // "ab c\nab" -> "▁ab▁c\nab" -> ["▁ab", "▁c", "\n", "a", "b"] = 5.
         assert_eq!(m.count("ab c\nab"), 5);
         assert_eq!(m.count_ordinary("ab c\nab"), 5);
         assert_eq!(m.count("ab c"), 2);
         let big = "ab c\n".repeat(20_000);
         // Verify parallel split matches serial count identically!
         assert_eq!(m.count(&big), m.count_serial_with_prepend(&big, true));
+    }
+
+    #[test]
+    fn metaspace_unsplit_streaming_and_ascii_cross_match_reference() {
+        for scheme in ["first", "always", "never"] {
+            let tok_json = serde_json::json!({
+                "version": "1.0",
+                "added_tokens": [
+                    { "id": 9, "content": "<bos>", "special": true }
+                ],
+                "normalizer": null,
+                "pre_tokenizer": {
+                    "type": "Metaspace",
+                    "replacement": "▁",
+                    "prepend_scheme": scheme,
+                    "split": false
+                },
+                "model": {
+                    "type": "BPE",
+                    "unk_token": "<unk>",
+                    "vocab": {
+                        "<unk>": 0, "▁": 1, "a": 2, "b": 3, "c": 4, ".": 5, "\n": 6,
+                        "▁a": 7, "▁ab": 8, "<bos>": 9, "▁c": 10, "ab": 11, "bc": 12
+                    },
+                    "merges": [["▁", "a"], ["▁a", "b"], ["▁", "c"], ["a", "b"], ["b", "c"]]
+                }
+            })
+            .to_string();
+            let m = MetaspaceBpe::try_load(tok_json.as_bytes())
+                .unwrap()
+                .unwrap();
+            assert!(m.simple_replace_space);
+            // '.' never appears in any merge -> must be non-crossing with 'a'/'b'/'c'/' '.
+            assert!(!m.ascii_pair_crosses(b'a', b'.'));
+            assert!(!m.ascii_pair_crosses(b'.', b'a'));
+            assert!(m.ascii_pair_crosses(b'a', b'b'));
+            assert!(m.ascii_pair_crosses(b' ', b'a'));
+            let samples = [
+                "",
+                "ab",
+                " ab",
+                "▁ab",
+                "ab.bc c\nab.a",
+                "<bos>ab c",
+                "<bos> ab c",
+                "ab<bos>ab.c",
+                "a.b.c ab.bc\nab.c ",
+            ];
+            for s in samples {
+                // Compare streaming count against non-streaming Metaspace reference path.
+                let mut ref_m = MetaspaceBpe::try_load(tok_json.as_bytes())
+                    .unwrap()
+                    .unwrap();
+                ref_m.simple_replace_space = false;
+                assert_eq!(m.count(s), ref_m.count(s), "scheme={scheme} s={s:?}");
+                assert_eq!(
+                    m.count_interior(s),
+                    ref_m.count_interior(s),
+                    "interior scheme={scheme} s={s:?}"
+                );
+                assert_eq!(
+                    m.count_ordinary(s),
+                    ref_m.count_ordinary(s),
+                    "ordinary scheme={scheme} s={s:?}"
+                );
+            }
+            let big = "ab.bc c\nab.a <bos>ab.c\n".repeat(4_000);
+            let mut ref_m = MetaspaceBpe::try_load(tok_json.as_bytes())
+                .unwrap()
+                .unwrap();
+            ref_m.simple_replace_space = false;
+            assert_eq!(m.count(&big), ref_m.count(&big), "big scheme={scheme}");
+        }
     }
 }

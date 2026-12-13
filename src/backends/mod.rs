@@ -76,10 +76,7 @@ fn sparse_nfc<T: PartialEq>(text: &str, yes: T, maybe: T, quick: impl Fn(&str) -
 // the combining class. Emit interior ASCII runs verbatim, keeping only the
 // final ASCII byte before a non-ASCII block because it can compose with a
 // combining mark at the next byte.
-fn visit_nfc_segments<'a>(
-    text: &'a str,
-    mut visit: impl FnMut(bool, &'a str) -> bool,
-) -> bool {
+fn visit_nfc_segments<'a>(text: &'a str, mut visit: impl FnMut(bool, &'a str) -> bool) -> bool {
     let (blocks, tail_bytes) = text.as_bytes().as_chunks::<NFC_BLOCK>();
     let mut non_ascii_start: Option<usize> = None;
     let mut ascii_run_start: Option<usize> = None;

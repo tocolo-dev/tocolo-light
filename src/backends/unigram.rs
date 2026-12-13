@@ -358,7 +358,12 @@ impl HfUnigram {
                 }
             )
             && norm_steps.iter().all(|s| match s {
-                NormStep::Nfc | NormStep::Strip { .. } | NormStep::Prepend(_) => false,
+                NormStep::Prepend(_) => false,
+                // At `printable_ascii | ' ' | printable_ascii`: `' '` is an ASCII starter (`ccc=0`),
+                // so NFC never composes across it, and right-only stripping is a no-op on the left
+                // chunk (which ends with printable non-whitespace ASCII) while preserving `' '` on the right.
+                NormStep::Nfc => true,
+                NormStep::Strip { left, .. } => !left,
                 NormStep::ReplaceString { from, to } => {
                     !from.contains(' ')
                         && !to.is_empty()
@@ -371,7 +376,9 @@ impl HfUnigram {
                             None => false,
                         }
                 }
-                NormStep::ReplaceRegex { regex, to } => regex.as_str() == " {2,}" && to == " ",
+                NormStep::ReplaceRegex { regex, to } => {
+                    matches!(regex.as_str(), " {2,}" | r"\s{2,}|[\n\r\t]") && to == " "
+                }
                 NormStep::Precompiled(map) => {
                     map.printable_ascii_space_split_safe(&added_lstrip_ascii, has_non_ascii_lstrip)
                 }

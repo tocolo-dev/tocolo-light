@@ -155,16 +155,17 @@ pub(crate) const HOT_SHORT_SIZE: usize = 8192;
 pub(crate) fn pack_short_1_to_7(bytes: &[u8]) -> u64 {
     debug_assert!((1..=7).contains(&bytes.len()));
     let len = bytes.len();
-    let word = if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
-        u64::from(u32::from_le_bytes(*first))
-            | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
-    } else if len >= 2 {
-        u64::from(bytes[0])
-            | (u64::from(bytes[1]) << 8)
-            | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
-    } else {
-        u64::from(bytes[0])
-    };
+    let word =
+        if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+            u64::from(u32::from_le_bytes(*first))
+                | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
+        } else if len >= 2 {
+            u64::from(bytes[0])
+                | (u64::from(bytes[1]) << 8)
+                | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
+        } else {
+            u64::from(bytes[0])
+        };
     (word << 8) | len as u64
 }
 
@@ -632,11 +633,15 @@ impl CoreBPE {
         }
         #[cfg(feature = "parallel")]
         // Permit two 32 KiB chunks even inside DashScope's 100k scalar windows.
-        if self.fast_ascii.is_nl_safe()
+        if (self.fast_ascii.is_nl_safe() || self.fast_ascii == AsciiFastPath::Gpt2ByteLevel)
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
             use rayon::prelude::*;
-            let splits = find_safe_bpe_splits(text, 32_768, true);
+            let splits = if self.fast_ascii == AsciiFastPath::Gpt2ByteLevel {
+                find_constrained_bpe_splits(text, 32_768, true, true, false)
+            } else {
+                find_safe_bpe_splits(text, 32_768, true)
+            };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
                     .into_par_iter()
@@ -1574,7 +1579,32 @@ pub(crate) fn find_safe_bpe_splits(
     allow_inline_fallback: bool,
 ) -> Vec<usize> {
     crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
-        find_bpe_cut(bytes, start, limit, allow_inline_fallback)
+        find_bpe_cut_inner(bytes, start, limit, allow_inline_fallback, false, false)
+    })
+}
+
+/// Find mathematically proven zero-crossing split boundaries for `Gpt2ByteLevel`
+/// (`\s+(?!\S)|\s+`) and/or `NFKC` normalizers. When `require_isolated_nl` is true, requires
+/// non-whitespace ASCII before `\n` (1-byte `\n` run). When `require_ascii_after_nl` is true,
+/// requires an additional ASCII byte after `bytes[pos]` so NFKC cannot rewrite or compose
+/// across the seam.
+#[cfg(feature = "parallel")]
+pub(crate) fn find_constrained_bpe_splits(
+    text: &str,
+    min_chunk_bytes: usize,
+    allow_inline_fallback: bool,
+    require_isolated_nl: bool,
+    require_ascii_after_nl: bool,
+) -> Vec<usize> {
+    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
+        find_bpe_cut_inner(
+            bytes,
+            start,
+            limit,
+            allow_inline_fallback,
+            require_isolated_nl,
+            require_ascii_after_nl,
+        )
     })
 }
 
@@ -1586,15 +1616,33 @@ pub(crate) fn find_bpe_cut(
     limit: usize,
     allow_inline_fallback: bool,
 ) -> Option<usize> {
+    find_bpe_cut_inner(bytes, start, limit, allow_inline_fallback, false, false)
+}
+
+#[inline]
+fn find_bpe_cut_inner(
+    bytes: &[u8],
+    start: usize,
+    limit: usize,
+    allow_inline_fallback: bool,
+    require_isolated_nl: bool,
+    require_ascii_after_nl: bool,
+) -> Option<usize> {
     let lim = limit.min(bytes.len());
-    let mut scan = start.max(1) - 1;
+    let mut scan = start.max(if require_isolated_nl { 2 } else { 1 }) - 1;
     while scan + 1 < lim {
         let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
             break;
         };
         let pos = scan + rel + 1;
         let b = bytes[pos];
-        if b < 0x80 && !is_ascii_ws(b) && b != b'/' {
+        if b < 0x80
+            && !is_ascii_ws(b)
+            && b != b'/'
+            && (!require_isolated_nl
+                || (pos >= 2 && bytes[pos - 2] < 0x80 && !is_ascii_ws(bytes[pos - 2])))
+            && (!require_ascii_after_nl || (pos + 1 < bytes.len() && bytes[pos + 1] < 0x80))
+        {
             return Some(pos);
         }
         scan = pos;
