@@ -143,7 +143,9 @@ class VerificationInputs(unittest.TestCase):
 
     def test_messages_replay_counts_cache_creation_once_and_requires_direct_host(self):
         counter = Mock()
-        counter.anthropic_messages_detailed.return_value = {"total": 76, "quality": "estimate"}
+        counter.anthropic_messages_detailed.return_value = {
+            "total": 76, "quality": "estimate", "breakdown": {"text": 76},
+        }
         data = {"model": "example", "messages": [{"role": "user", "content": "hello"}]}
         usage = {
             "input_tokens": 4,
@@ -169,6 +171,7 @@ class VerificationInputs(unittest.TestCase):
         )
         row = recorded_requests.compare(*args)
         self.assertEqual((row["observed"], row["error"]), (75, 1))
+        self.assertEqual(row["local_total"], row["breakdown"]["text"])
         self.assertNotIn("hello", str(row))
         for obj, override in [
             (request, {"uri": "https://gateway.invalid/v1/messages"}),

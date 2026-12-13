@@ -167,218 +167,268 @@
   {
     "file": "usage-nova-micro-converse.yaml",
     "url": "https://raw.githubusercontent.com/Arize-ai/openinference/736ffdeb2a393d3945a0556e634b80065ddf89a1/python/instrumentation/openinference-instrumentation-bedrock/tests/openinference/instrumentation/bedrock/cassettes/TestNovaInvokeModel.test_nova_converse.yaml",
-    "sha256": "3b135b076bb531fb41f3a26ba7e49d3068c4bb5038c581d8a64e107785366227"
+    "sha256": "3b135b076bb531fb41f3a26ba7e49d3068c4bb5038c581d8a64e107785366227",
+    "model": "amazon.nova-micro-v1:0",
+    "observations": {"single_input": 7}
   },
   {
     "file": "usage-nova-lite-system.yaml",
     "url": "https://raw.githubusercontent.com/Arize-ai/openinference/736ffdeb2a393d3945a0556e634b80065ddf89a1/python/instrumentation/openinference-instrumentation-bedrock/tests/openinference/instrumentation/bedrock/cassettes/TestNovaInvokeModel.test_nova_lite_with_system.yaml",
-    "sha256": "576bb48b54aa0f49ac87da50d26e147ba327c9868e89ddaa556c524c70f7310c"
+    "sha256": "576bb48b54aa0f49ac87da50d26e147ba327c9868e89ddaa556c524c70f7310c",
+    "model": "amazon.nova-lite-v1:0",
+    "observations": {"reply": 27}
   },
   {
     "file": "usage-nova-micro-number.yaml",
     "url": "https://raw.githubusercontent.com/Arize-ai/openinference/736ffdeb2a393d3945a0556e634b80065ddf89a1/python/instrumentation/openinference-instrumentation-bedrock/tests/openinference/instrumentation/bedrock/cassettes/TestNovaInvokeModel.test_nova_micro_text.yaml",
-    "sha256": "4d6ca3bc99a5a2884c4f85e8af5ab2c46efc5abf9f227760a8a97fc8815d81c8"
+    "sha256": "4d6ca3bc99a5a2884c4f85e8af5ab2c46efc5abf9f227760a8a97fc8815d81c8",
+    "model": "amazon.nova-micro-v1:0",
+    "observations": {"single_input": 13, "reply": 3}
   },
   {
     "file": "usage-nova-micro-statement.yaml",
     "url": "https://raw.githubusercontent.com/open-telemetry/opentelemetry-python-contrib/ed3191ce74b4bfb85e4001b91fdec401c0486a9e/instrumentation/opentelemetry-instrumentation-botocore/tests/cassettes/test_invoke_model_no_content%5Bamazon.nova%5D.yaml",
-    "sha256": "0cc30ac6cf1d6e5d9da689dfadc8b3ca88636b875e8e3ee170301e324ece0055"
+    "sha256": "0cc30ac6cf1d6e5d9da689dfadc8b3ca88636b875e8e3ee170301e324ece0055",
+    "model": "amazon.nova-micro-v1:0",
+    "observations": {"single_input": 5}
   },
   {
     "file": "usage-nova-lite-joke.yaml",
     "url": "https://raw.githubusercontent.com/traceloop/openllmetry/b21f689caa09a93e98aa642f8f82eae620c8d800/packages/opentelemetry-instrumentation-bedrock/tests/traces/cassettes/test_nova/test_nova_cross_region_invoke.yaml",
-    "sha256": "774be171bd28e4232f8e2762f60dce2d8cdb66dd2982f943c4c16051bc3a9329"
+    "sha256": "774be171bd28e4232f8e2762f60dce2d8cdb66dd2982f943c4c16051bc3a9329",
+    "model": "amazon.nova-lite-v1:0",
+    "observations": {"single_input": 7, "reply": 53}
   },
   {
     "file": "usage-nova-pro-openrouter.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/amazon_nova_pro_v1/basic.json",
-    "sha256": "7cca21b2cb9b364e22b32b002a6ebbc028254b19cbe01da34bde1e621b69a112"
+    "sha256": "7cca21b2cb9b364e22b32b002a6ebbc028254b19cbe01da34bde1e621b69a112",
+    "model": "amazon.nova-pro-v1:0",
+    "observations": {"routed_input": 3, "reply": 45}
   },
   {
     "file": "usage-grok-43-openrouter.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/x_ai_grok_4_3/basic.json",
-    "sha256": "f678b42108691f04f6bfa895d3f238d214e8658074d1d4aefb8020c2d9ab7fd5"
+    "sha256": "f678b42108691f04f6bfa895d3f238d214e8658074d1d4aefb8020c2d9ab7fd5",
+    "model": "grok-4.3",
+    "observations": {"routed_input": 133, "reply": 9}
   },
   {
     "file": "usage-grok-43-zenmux.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/zenmux/x_ai_grok_4_3/basic.json",
-    "sha256": "efa66d698bb95ec2fccfbb3887bb716d54d37d7f7ea977de29a26d56dffcbc32"
+    "sha256": "efa66d698bb95ec2fccfbb3887bb716d54d37d7f7ea977de29a26d56dffcbc32",
+    "model": "grok-4.3",
+    "observations": {"reply": 12}
   },
   {
     "file": "router-baai_bge_base_en_v1_5-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/baai_bge_base_en_v1_5/embed_basic.json",
-    "sha256": "3dc9dd4d7503ff70605fbc64708f4c217220dbb90277768fd3fe043ddabc1faf"
+    "sha256": "3dc9dd4d7503ff70605fbc64708f4c217220dbb90277768fd3fe043ddabc1faf",
+    "expect": {"model": "BAAI/bge-base-en-v1.5", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-baai_bge_large_en_v1_5-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/baai_bge_large_en_v1_5/embed_basic.json",
-    "sha256": "e95ce34fee7ce4325174ce033dd8f61120524f0a923b4ccc94e02f7f493dfbcc"
+    "sha256": "e95ce34fee7ce4325174ce033dd8f61120524f0a923b4ccc94e02f7f493dfbcc",
+    "expect": {"model": "BAAI/bge-large-en-v1.5", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-baai_bge_m3-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/baai_bge_m3/embed_basic.json",
-    "sha256": "e1f2b6b9481fc9f201254a74415ba3bc21725cc890e3f9fb6573800d90c32756"
+    "sha256": "e1f2b6b9481fc9f201254a74415ba3bc21725cc890e3f9fb6573800d90c32756",
+    "expect": {"model": "BAAI/bge-m3", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-google_gemini_3_flash_preview-context_append_1.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/context_append_1.json",
-    "sha256": "044fe4dfbfb715a1cd9ac65dde6d054d9e77a0a053bb9373e2640604d87be454"
+    "sha256": "044fe4dfbfb715a1cd9ac65dde6d054d9e77a0a053bb9373e2640604d87be454",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 8}
   },
   {
     "file": "router-google_gemini_3_flash_preview-context_append_2.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/context_append_2.json",
-    "sha256": "985a805d04eab4e07439c85320a6072c551f4a13887e73280f7b7724ba88574d"
+    "sha256": "985a805d04eab4e07439c85320a6072c551f4a13887e73280f7b7724ba88574d",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 11}
   },
   {
     "file": "router-google_gemini_3_flash_preview-multi_tool.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/multi_tool.json",
-    "sha256": "f3e10cb5a11d79de188413981829be50777f1e823fb22bd8bd75079e061f9db0"
+    "sha256": "f3e10cb5a11d79de188413981829be50777f1e823fb22bd8bd75079e061f9db0",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 53}
   },
   {
     "file": "router-google_gemini_3_flash_preview-object_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/object_basic.json",
-    "sha256": "c68020b4970edb0d443f36f3321d75733a37abf717c9cffdd8ff6a5fcd694097"
+    "sha256": "c68020b4970edb0d443f36f3321d75733a37abf717c9cffdd8ff6a5fcd694097",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 106}
   },
   {
     "file": "router-google_gemini_3_flash_preview-reasoning_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/reasoning_basic.json",
-    "sha256": "998b1f3515e686ac2d616ed77d7b65ec81404d5cd9e6a79dab4d81f804f23f83"
+    "sha256": "998b1f3515e686ac2d616ed77d7b65ec81404d5cd9e6a79dab4d81f804f23f83",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 15}
   },
   {
     "file": "router-google_gemini_3_flash_preview-token_limit.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/token_limit.json",
-    "sha256": "644547e6d4727a077569c504ba44b7c32a5351161f4897155545c9a5f82c10a7"
+    "sha256": "644547e6d4727a077569c504ba44b7c32a5351161f4897155545c9a5f82c10a7",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 10}
   },
   {
     "file": "router-google_gemini_3_flash_preview-tool_round_trip_2.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_3_flash_preview/tool_round_trip_2.json",
-    "sha256": "044fa8e23f3a6b4a236f1fd7ba6b2874c4b0128fa1050a65492af608d4847353"
+    "sha256": "044fa8e23f3a6b4a236f1fd7ba6b2874c4b0128fa1050a65492af608d4847353",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "chat/completions", "observed": 34}
   },
   {
     "file": "router-google_gemini_embedding_001-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemini_embedding_001/embed_basic.json",
-    "sha256": "7735d39021b0055fd06172186a20cea93c787b192039e8bac15e18fb78418845"
+    "sha256": "7735d39021b0055fd06172186a20cea93c787b192039e8bac15e18fb78418845",
+    "expect": {"model": "gemini-embedding-001", "endpoint": "embeddings", "observed": 3}
   },
   {
     "file": "router-google_gemma_4_26b_a4b_it-basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemma_4_26b_a4b_it/basic.json",
     "sha256": "227855292d7eb9f535c4bdd439e8ba85335198569465058ff9fd875e17f64c7e",
-    "canonical": "google/gemma-4-26b-a4b-it-20260403"
+    "canonical": "google/gemma-4-26b-a4b-it-20260403",
+    "expect": {"model": "google/gemma-4-26B-A4B-it", "endpoint": "chat/completions", "observed": 10}
   },
   {
     "file": "router-google_gemma_4_31b_it-basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/google_gemma_4_31b_it/basic.json",
     "sha256": "ea23914bc0ea2aaf3bf42edf97d9a82d5b41feaeae2a595b9a216e5715e5e1ce",
-    "canonical": "google/gemma-4-31b-it-20260402"
+    "canonical": "google/gemma-4-31b-it-20260402",
+    "expect": {"model": "google/gemma-4-31B-it", "endpoint": "chat/completions", "observed": 19}
   },
   {
     "file": "router-intfloat_e5_base_v2-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/intfloat_e5_base_v2/embed_basic.json",
-    "sha256": "3263a0c85e9bf9d313e71f880f9e8d65a1a9ab82b244663fcaf063dc81d36f1c"
+    "sha256": "3263a0c85e9bf9d313e71f880f9e8d65a1a9ab82b244663fcaf063dc81d36f1c",
+    "expect": {"model": "intfloat/e5-base-v2", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-intfloat_e5_large_v2-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/intfloat_e5_large_v2/embed_basic.json",
-    "sha256": "bcb3d7cd670f67f8743ce16b9387db6aef3bce8e992f1246bbd088c8fd833f53"
+    "sha256": "bcb3d7cd670f67f8743ce16b9387db6aef3bce8e992f1246bbd088c8fd833f53",
+    "expect": {"model": "intfloat/e5-large-v2", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-intfloat_multilingual_e5_large-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/intfloat_multilingual_e5_large/embed_basic.json",
-    "sha256": "5b6b6eb3ddb8a420ca252ab0c0ca8b126913f6a3e51576c4b0af4ede3e165363"
+    "sha256": "5b6b6eb3ddb8a420ca252ab0c0ca8b126913f6a3e51576c4b0af4ede3e165363",
+    "expect": {"model": "intfloat/multilingual-e5-large", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-mistralai_mistral_embed_2312-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/mistralai_mistral_embed_2312/embed_basic.json",
     "sha256": "4f5b17a5779af829dcc570266391c3fa395b7a45a5aca074a1ac8d74e2b05320",
-    "local_model": "mistral-embed"
+    "local_model": "mistral-embed",
+    "expect": {"model": "mistral-embed", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-openai_gpt_4_1_mini-billing_basic_usage_buffered_cold.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_gpt_4_1_mini/billing_basic_usage_buffered_cold.json",
-    "sha256": "1e33d0a2a81f35c4f9f035600be5b876405232cca76ebd954cebf9e65accfe24"
+    "sha256": "1e33d0a2a81f35c4f9f035600be5b876405232cca76ebd954cebf9e65accfe24",
+    "expect": {"model": "gpt-4.1-mini", "endpoint": "chat/completions", "observed": 23}
   },
   {
     "file": "router-openai_gpt_oss_20b-basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_gpt_oss_20b/basic.json",
-    "sha256": "896cc789807e45912aa35d51fd958b8f39310fd5958317605e5359e74baba71a"
+    "sha256": "896cc789807e45912aa35d51fd958b8f39310fd5958317605e5359e74baba71a",
+    "expect": {"model": "openai/gpt-oss-20b", "endpoint": "chat/completions", "observed": 57}
   },
   {
     "file": "router-openai_text_embedding_3_large-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_text_embedding_3_large/embed_basic.json",
-    "sha256": "f9fa04808416f9b8e4a3af15a96601f21da3c9d1d6e209887340f9d75f09609c"
+    "sha256": "f9fa04808416f9b8e4a3af15a96601f21da3c9d1d6e209887340f9d75f09609c",
+    "expect": {"model": "text-embedding-3-large", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "router-openai_text_embedding_3_small-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_text_embedding_3_small/embed_basic.json",
-    "sha256": "e8bda1db0e04cdb2511d4f4dc8b4ea3ac2d1f5e9fa7b5e14b90fa7b4d5bce0b0"
+    "sha256": "e8bda1db0e04cdb2511d4f4dc8b4ea3ac2d1f5e9fa7b5e14b90fa7b4d5bce0b0",
+    "expect": {"model": "text-embedding-3-small", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "router-openai_text_embedding_ada_002-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/openai_text_embedding_ada_002/embed_basic.json",
-    "sha256": "06ed9d814bc9df141f8f15cdd156138bd7bd814fa321947b07ddb80e7ec1d555"
+    "sha256": "06ed9d814bc9df141f8f15cdd156138bd7bd814fa321947b07ddb80e7ec1d555",
+    "expect": {"model": "text-embedding-ada-002", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "router-perplexity_pplx_embed_v1_0_6b-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/perplexity_pplx_embed_v1_0_6b/embed_basic.json",
     "sha256": "441b18fb9402e4638dd93e79620f4a318c250863eac8402845c50f46d9571ecd",
-    "local_model": "perplexity-ai/pplx-embed-v1-0.6b"
+    "local_model": "perplexity-ai/pplx-embed-v1-0.6b",
+    "expect": {"model": "perplexity-ai/pplx-embed-v1-0.6b", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "router-perplexity_pplx_embed_v1_4b-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/perplexity_pplx_embed_v1_4b/embed_basic.json",
     "sha256": "2066b7e2c1afd99e00c7242042cda839baa093e1a08a31266e5275337bf821ce",
-    "local_model": "perplexity-ai/pplx-embed-v1-4b"
+    "local_model": "perplexity-ai/pplx-embed-v1-4b",
+    "expect": {"model": "perplexity-ai/pplx-embed-v1-4b", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "router-qwen_qwen3_5_9b-basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/qwen_qwen3_5_9b/basic.json",
     "sha256": "9210e8e7cdeabadbc9201487ccb49d2c481b591f7896662202fa41b9000c5779",
-    "canonical": "qwen/qwen3.5-9b-20260310"
+    "canonical": "qwen/qwen3.5-9b-20260310",
+    "expect": {"model": "Qwen/Qwen3.5-9B", "endpoint": "chat/completions", "observed": 13}
   },
   {
     "file": "router-qwen_qwen3_embedding_4b-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/qwen_qwen3_embedding_4b/embed_basic.json",
-    "sha256": "911891b77ee3ef198c84747a5c9c309e0cefaeb597987e6b20ed1a14078893a4"
+    "sha256": "911891b77ee3ef198c84747a5c9c309e0cefaeb597987e6b20ed1a14078893a4",
+    "expect": {"model": "Qwen/Qwen3-Embedding-4B", "endpoint": "embeddings", "observed": 3}
   },
   {
     "file": "router-qwen_qwen3_embedding_8b-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/qwen_qwen3_embedding_8b/embed_basic.json",
-    "sha256": "5bee55b3441ee54e08dc9f21af77f2c4982d5f41f591af44f2139946122b8c1d"
+    "sha256": "5bee55b3441ee54e08dc9f21af77f2c4982d5f41f591af44f2139946122b8c1d",
+    "expect": {"model": "Qwen/Qwen3-Embedding-8B", "endpoint": "embeddings", "observed": 3}
   },
   {
     "file": "router-sentence_transformers_all_minilm_l12_v2-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_all_minilm_l12_v2/embed_basic.json",
-    "sha256": "7ba3a6519a84348e165eaf9319e4858a7652e542c7f3480bedf6686d14b310ee"
+    "sha256": "7ba3a6519a84348e165eaf9319e4858a7652e542c7f3480bedf6686d14b310ee",
+    "expect": {"model": "sentence-transformers/all-MiniLM-L12-v2", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-sentence_transformers_all_minilm_l6_v2-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_all_minilm_l6_v2/embed_basic.json",
-    "sha256": "5c75904dca9758c163773b5cd27d079ffda79b574dd0e2acf4648a686b8643ca"
+    "sha256": "5c75904dca9758c163773b5cd27d079ffda79b574dd0e2acf4648a686b8643ca",
+    "expect": {"model": "sentence-transformers/all-MiniLM-L6-v2", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-sentence_transformers_all_mpnet_base_v2-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_all_mpnet_base_v2/embed_basic.json",
-    "sha256": "6890960d9e6c40846b3b8673fe521d8f58331edb89baab9b0092d4c341059b6b"
+    "sha256": "6890960d9e6c40846b3b8673fe521d8f58331edb89baab9b0092d4c341059b6b",
+    "expect": {"model": "sentence-transformers/all-mpnet-base-v2", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-sentence_transformers_multi_qa_mpnet_base_dot_v1-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_multi_qa_mpnet_base_dot_v1/embed_basic.json",
-    "sha256": "9c976baae2608b15e5de61fbc05dbb59a2df9b8bf3d07693d5ef6ca857db32ff"
+    "sha256": "9c976baae2608b15e5de61fbc05dbb59a2df9b8bf3d07693d5ef6ca857db32ff",
+    "expect": {"model": "sentence-transformers/multi-qa-mpnet-base-dot-v1", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-sentence_transformers_paraphrase_minilm_l6_v2-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/sentence_transformers_paraphrase_minilm_l6_v2/embed_basic.json",
-    "sha256": "582effdd31a7b3f9055eccfa948ebc617baed61bf89037942b4ab1af850e1455"
+    "sha256": "582effdd31a7b3f9055eccfa948ebc617baed61bf89037942b4ab1af850e1455",
+    "expect": {"model": "sentence-transformers/paraphrase-MiniLM-L6-v2", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-thenlper_gte_base-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/thenlper_gte_base/embed_basic.json",
-    "sha256": "2acbc7a7b5315bf623b0016e63baf97cbf3f6a507deba65dceaf218c208f458a"
+    "sha256": "2acbc7a7b5315bf623b0016e63baf97cbf3f6a507deba65dceaf218c208f458a",
+    "expect": {"model": "thenlper/gte-base", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "router-thenlper_gte_large-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/thenlper_gte_large/embed_basic.json",
-    "sha256": "9562840d087004292017ccb8ef3a0520710be33cb226c127d6c4078b22cacb89"
+    "sha256": "9562840d087004292017ccb8ef3a0520710be33cb226c127d6c4078b22cacb89",
+    "expect": {"model": "thenlper/gte-large", "endpoint": "embeddings", "observed": 4}
   },
   {
     "file": "typescript-5.9.3.tgz",
@@ -389,115 +439,134 @@
     "file": "direct-anthropic-claude_opus_4_5-object_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_opus_4_5/object_basic.json",
     "sha256": "293fd120ac8e7b2d8e92df59c9a2b927d83c202f73f32167690c4b5d4b4aa969",
-    "served": "claude-opus-4-5-20251101"
+    "served": "claude-opus-4-5-20251101",
+    "expect": {"model": "claude-opus-4-5", "endpoint": "messages", "observed": 262}
   },
   {
     "file": "direct-anthropic-claude_opus_4_7-tool_round_trip_1.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_opus_4_7/tool_round_trip_1.json",
     "sha256": "157ac22151529de20e729c3d24e74c0d293c7921a7c9dd8ae9ad7e2f69ac5148",
-    "served": "claude-opus-4-7"
+    "served": "claude-opus-4-7",
+    "expect": {"model": "claude-opus-4-7", "endpoint": "messages", "observed": 947}
   },
   {
     "file": "direct-anthropic-claude_opus_4_8-no_tool.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_opus_4_8/no_tool.json",
     "sha256": "dc96542d667f972fdd997456a733a83c150a47f62258b343794f2ca9f862e4d1",
-    "served": "claude-opus-4-8"
+    "served": "claude-opus-4-8",
+    "expect": {"model": "claude-opus-4-8", "endpoint": "messages", "observed": 387}
   },
   {
     "file": "direct-anthropic-claude_sonnet_4_6-basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_sonnet_4_6/basic.json",
     "sha256": "c15c59e4942310b4a01058cc687488acfde09bbcfd9df39b80aa0617f7aa88ae",
-    "served": "claude-sonnet-4-6"
+    "served": "claude-sonnet-4-6",
+    "expect": {"model": "claude-sonnet-4-6", "endpoint": "messages", "observed": 39}
   },
   {
     "file": "direct-anthropic-claude_sonnet_4_6-tool_round_trip_1.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_sonnet_4_6/tool_round_trip_1.json",
     "sha256": "50618a1a4beaac33693ee5e86d8a7a685f1e03ca3d3d3be4c8ba79e4001cc075",
-    "served": "claude-sonnet-4-6"
+    "served": "claude-sonnet-4-6",
+    "expect": {"model": "claude-sonnet-4-6", "endpoint": "messages", "observed": 697}
   },
   {
     "file": "direct-anthropic-claude_sonnet_4_6-usage.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/anthropic/claude_sonnet_4_6/usage.json",
     "sha256": "f3512867d52057182de26d20eecccc5f64d53f9ac360cb6df78ec5024f6a7c7d",
-    "served": "claude-sonnet-4-6"
+    "served": "claude-sonnet-4-6",
+    "expect": {"model": "claude-sonnet-4-6", "endpoint": "messages", "observed": 10}
   },
   {
     "file": "direct-google-gemini_3_flash_preview-context_append_1.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/context_append_1.json",
     "sha256": "ae6e2ad2f8e5496b282dd34b959b256162dd1238c17aaa808e2f2b1506b3b914",
-    "served": "gemini-3-flash-preview"
+    "served": "gemini-3-flash-preview",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "generateContent", "observed": 9}
   },
   {
     "file": "direct-google-gemini_3_flash_preview-multi_tool.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/multi_tool.json",
     "sha256": "d5d3b213ad8211f0e517000faee7f95282d3680e7a8b503d2bee98e67d28e3ec",
-    "served": "gemini-3-flash-preview"
+    "served": "gemini-3-flash-preview",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "generateContent", "observed": 145}
   },
   {
     "file": "direct-google-gemini_3_flash_preview-object_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/object_basic.json",
     "sha256": "5e5534c3c66a4e0f75d06a0bf9a6969383f5d7793f0cbe5d8004bad60f209c48",
-    "served": "gemini-3-flash-preview"
+    "served": "gemini-3-flash-preview",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "generateContent", "observed": 6}
   },
   {
     "file": "direct-google-gemini_3_flash_preview-reasoning_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/reasoning_basic.json",
     "sha256": "48e0e150e3ce4fd6102329675df47b2c1ee463f99c7ec4aa960f92a8ba0d9f18",
-    "served": "gemini-3-flash-preview"
+    "served": "gemini-3-flash-preview",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "generateContent", "observed": 15}
   },
   {
     "file": "direct-google-gemini_3_flash_preview-token_limit.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/google/gemini_3_flash_preview/token_limit.json",
     "sha256": "6151740e17fe2e9b2b272715fc59278f87805267e42da6c5d4ff8762a1291e9d",
-    "served": "gemini-3-flash-preview"
+    "served": "gemini-3-flash-preview",
+    "expect": {"model": "gemini-3-flash-preview", "endpoint": "generateContent", "observed": 10}
   },
   {
     "file": "direct-openai-gpt_4o_mini-basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_4o_mini/basic.json",
     "sha256": "c7cd71188ab70d9efd0434ca848b0961d37c41db5c34a04fc6e3d27415d57b4a",
-    "served": "gpt-4o-mini-2024-07-18"
+    "served": "gpt-4o-mini-2024-07-18",
+    "expect": {"model": "gpt-4o-mini", "endpoint": "responses", "observed": 10}
   },
   {
     "file": "direct-openai-gpt_5_mini-object_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_5_mini/object_basic.json",
     "sha256": "d409a37120a6ec57c207e98a9ddb693dd88236948e462c0a7a303835c46fc4c9",
-    "served": "gpt-5-mini-2025-08-07"
+    "served": "gpt-5-mini-2025-08-07",
+    "expect": {"model": "gpt-5-mini", "endpoint": "responses", "observed": 70}
   },
   {
     "file": "direct-openai-gpt_5_mini-tool_round_trip_1.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_5_mini/tool_round_trip_1.json",
     "sha256": "1e647b2fcae0c0303aa9ff0e05ad66e12db6cb277075d23a0e7d0493078c928a",
-    "served": "gpt-5-mini-2025-08-07"
+    "served": "gpt-5-mini-2025-08-07",
+    "expect": {"model": "gpt-5-mini", "endpoint": "responses", "observed": 68}
   },
   {
     "file": "direct-openai-gpt_6_astra-astra_async_tools_1.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/gpt_6_astra/astra_async_tools_1.json",
     "sha256": "4ad094d5b732c5a84e06f960b5b409c99e984623d0b6f70ae9e8694cbeb31785",
-    "served": "gpt-6-astra"
+    "served": "gpt-6-astra",
+    "expect": {"model": "gpt-6-astra", "endpoint": "responses", "observed": 111}
   },
   {
     "file": "direct-openai-text_embedding_3_large-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_3_large/embed_basic.json",
     "sha256": "b45a01deb141438193248cb36f0f1ffa96d9c9e43dae5862becdfa620282f2e3",
-    "served": "text-embedding-3-large"
+    "served": "text-embedding-3-large",
+    "expect": {"model": "text-embedding-3-large", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "direct-openai-text_embedding_3_small-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_3_small/embed_basic.json",
     "sha256": "b208978210deda5bdbf50032b8bd1dc9c8c082527333b78bba5054e30aaf77cc",
-    "served": "text-embedding-3-small"
+    "served": "text-embedding-3-small",
+    "expect": {"model": "text-embedding-3-small", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "direct-openai-text_embedding_3_small-embed_batch.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_3_small/embed_batch.json",
     "sha256": "3173517aa5538baa4682d118329f0e24b44c64386f92ff1150f72c653d465bd5",
-    "served": "text-embedding-3-small"
+    "served": "text-embedding-3-small",
+    "expect": {"model": "text-embedding-3-small", "endpoint": "embeddings", "observed": 8}
   },
   {
     "file": "direct-openai-text_embedding_ada_002-embed_basic.json",
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_ada_002/embed_basic.json",
     "sha256": "c3ef83b61668a79a741a1de0e54baea2f6a4ee26e6e7788bec42ba63735631ae",
-    "served": "text-embedding-ada-002-v2"
+    "served": "text-embedding-ada-002-v2",
+    "expect": {"model": "text-embedding-ada-002", "endpoint": "embeddings", "observed": 2}
   },
   {
     "file": "request-claude-serial.yml",
@@ -510,7 +579,8 @@
         "index": 2,
         "field": "total",
         "observed": 1110,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       }
     ]
   },
@@ -525,7 +595,8 @@
         "index": 1,
         "field": "total",
         "observed": 893,
-        "max_error": 59
+        "max_error": 59,
+        "requires": ["text", "tools"]
       }
     ]
   },
@@ -540,7 +611,8 @@
         "index": 1,
         "field": "total",
         "observed": 67,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text"]
       }
     ]
   },
@@ -555,7 +627,8 @@
         "index": 1,
         "field": "total",
         "observed": 3330,
-        "max_error": 18
+        "max_error": 18,
+        "requires": ["text", "tools", "pdf"]
       }
     ]
   },
@@ -570,7 +643,8 @@
         "index": 0,
         "field": "total",
         "observed": 181,
-        "max_error": 1
+        "max_error": 1,
+        "requires": ["text", "response_format"]
       }
     ]
   },
@@ -585,7 +659,8 @@
         "index": 1,
         "field": "total",
         "observed": 6346,
-        "max_error": 1
+        "max_error": 1,
+        "requires": ["text", "tools"]
       }
     ]
   },
@@ -600,13 +675,15 @@
         "index": 0,
         "field": "total",
         "observed": 87,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       },
       {
         "index": 1,
         "field": "total",
         "observed": 149,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       }
     ]
   },
@@ -621,13 +698,15 @@
         "index": 0,
         "field": "total",
         "observed": 56,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       },
       {
         "index": 1,
         "field": "total",
         "observed": 88,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       }
     ]
   },
@@ -642,13 +721,15 @@
         "index": 0,
         "field": "total",
         "observed": 57,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       },
       {
         "index": 1,
         "field": "total",
         "observed": 133,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools"]
       }
     ]
   },
@@ -663,7 +744,8 @@
         "index": 0,
         "field": "total",
         "observed": 33,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "response_format"]
       }
     ],
     "served": "gpt-5.4-nano-2026-03-17"
@@ -679,7 +761,8 @@
         "index": 0,
         "field": "total",
         "observed": 844,
-        "max_error": 1
+        "max_error": 1,
+        "requires": ["text", "tools"]
       }
     ],
     "served": "gpt-5.4-mini-2026-03-17"
@@ -696,7 +779,9 @@
         "field": "total",
         "observed": 10,
         "pair": "plain",
-        "wire_sha256": "8a3ed9a33528fd01957ea2d5e77bce267cad8481eedbed97aa8fbfd08bde20bb"
+        "wire_sha256": "8a3ed9a33528fd01957ea2d5e77bce267cad8481eedbed97aa8fbfd08bde20bb",
+        "local_baseline": 9,
+        "requires": ["text"]
       }
     ]
   },
@@ -712,7 +797,9 @@
         "field": "total",
         "observed": 9,
         "pair": "plain",
-        "wire_sha256": "8a3ed9a33528fd01957ea2d5e77bce267cad8481eedbed97aa8fbfd08bde20bb"
+        "wire_sha256": "8a3ed9a33528fd01957ea2d5e77bce267cad8481eedbed97aa8fbfd08bde20bb",
+        "local_baseline": 9,
+        "requires": ["text"]
       }
     ]
   },
@@ -728,13 +815,16 @@
         "field": "total",
         "observed": 51,
         "pair": "image",
-        "wire_sha256": "23e900f8a37a7186274fd65bb7eaa8abc68af4d50f3acb4f8cea396b0032b9fd"
+        "wire_sha256": "23e900f8a37a7186274fd65bb7eaa8abc68af4d50f3acb4f8cea396b0032b9fd",
+        "local_baseline": 32,
+        "requires": ["text", "tools"]
       },
       {
         "index": 1,
         "field": "images",
         "observed": 1089,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "images"]
       }
     ]
   },
@@ -750,13 +840,16 @@
         "field": "total",
         "observed": 40,
         "pair": "image",
-        "wire_sha256": "23e900f8a37a7186274fd65bb7eaa8abc68af4d50f3acb4f8cea396b0032b9fd"
+        "wire_sha256": "23e900f8a37a7186274fd65bb7eaa8abc68af4d50f3acb4f8cea396b0032b9fd",
+        "local_baseline": 32,
+        "requires": ["text", "tools"]
       },
       {
         "index": 2,
         "field": "images",
         "observed": 1089,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "images"]
       }
     ]
   },
@@ -772,13 +865,16 @@
         "field": "total",
         "observed": 52,
         "pair": "pdf",
-        "wire_sha256": "d5430ad40a2fd26c59b888e1b113d48108b7ef53daf28c59f958564289a48a27"
+        "wire_sha256": "d5430ad40a2fd26c59b888e1b113d48108b7ef53daf28c59f958564289a48a27",
+        "local_baseline": 33,
+        "requires": ["text", "tools"]
       },
       {
         "index": 1,
         "field": "pdf",
         "observed": 1102,
-        "max_error": 582
+        "max_error": 582,
+        "requires": ["text", "tools", "pdf"]
       }
     ]
   },
@@ -794,13 +890,16 @@
         "field": "total",
         "observed": 41,
         "pair": "pdf",
-        "wire_sha256": "d5430ad40a2fd26c59b888e1b113d48108b7ef53daf28c59f958564289a48a27"
+        "wire_sha256": "d5430ad40a2fd26c59b888e1b113d48108b7ef53daf28c59f958564289a48a27",
+        "local_baseline": 33,
+        "requires": ["text", "tools"]
       },
       {
         "index": 2,
         "field": "pdf",
         "observed": 520,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "pdf"]
       }
     ]
   },
@@ -816,7 +915,9 @@
         "field": "total",
         "observed": 13,
         "pair": "schema",
-        "wire_sha256": "44e3088dce15e9c47f002b4a18d1ea612b96c6cfef5075823a6d4ced3e78d5df"
+        "wire_sha256": "44e3088dce15e9c47f002b4a18d1ea612b96c6cfef5075823a6d4ced3e78d5df",
+        "local_baseline": 16,
+        "requires": ["text", "response_format"]
       }
     ]
   },
@@ -832,7 +933,9 @@
         "field": "total",
         "observed": 77,
         "pair": "schema",
-        "wire_sha256": "44e3088dce15e9c47f002b4a18d1ea612b96c6cfef5075823a6d4ced3e78d5df"
+        "wire_sha256": "44e3088dce15e9c47f002b4a18d1ea612b96c6cfef5075823a6d4ced3e78d5df",
+        "local_baseline": 16,
+        "requires": ["text", "response_format"]
       }
     ]
   },
@@ -847,55 +950,64 @@
         "index": 0,
         "field": "images",
         "observed": 1088,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "images"]
       },
       {
         "index": 2,
         "field": "images",
         "observed": 1088,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "images"]
       },
       {
         "index": 8,
         "field": "audio",
         "observed": 113,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "audio"]
       },
       {
         "index": 9,
         "field": "audio",
         "observed": 113,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "audio"]
       },
       {
         "index": 10,
         "field": "audio",
         "observed": 113,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "audio"]
       },
       {
         "index": 11,
         "field": "audio",
         "observed": 113,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "audio"]
       },
       {
         "index": 12,
         "field": "audio",
         "observed": 113,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "audio"]
       },
       {
         "index": 15,
         "field": "audio",
         "observed": 113,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "audio"]
       },
       {
         "index": 24,
         "field": "pdf",
         "observed": 1092,
-        "max_error": 560
+        "max_error": 560,
+        "requires": ["text", "tools", "pdf"]
       }
     ]
   },
@@ -910,13 +1022,15 @@
         "index": 0,
         "field": "total",
         "observed": 36,
-        "max_error": 2
+        "max_error": 2,
+        "requires": ["text", "images"]
       },
       {
         "index": 10,
         "field": "total",
         "observed": 245,
-        "max_error": 891
+        "max_error": 891,
+        "requires": ["text", "pdf"]
       }
     ]
   },
@@ -931,13 +1045,15 @@
         "index": 0,
         "field": "total",
         "observed": 37,
-        "max_error": 1
+        "max_error": 1,
+        "requires": ["text", "images"]
       },
       {
         "index": 8,
         "field": "total",
         "observed": 52,
-        "max_error": 1084
+        "max_error": 1084,
+        "requires": ["text", "pdf"]
       }
     ]
   },
@@ -952,13 +1068,15 @@
         "index": 0,
         "field": "total",
         "observed": 13,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text"]
       },
       {
         "index": 1,
         "field": "total",
         "observed": 82,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "response_format"]
       }
     ],
     "served": null
@@ -974,7 +1092,8 @@
         "index": 0,
         "field": "total",
         "observed": 144,
-        "max_error": 0
+        "max_error": 0,
+        "requires": ["text", "tools", "response_format"]
       }
     ]
   }

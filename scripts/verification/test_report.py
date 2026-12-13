@@ -102,6 +102,7 @@ class ReleaseCheck(unittest.TestCase):
                     {
                         "recording_sha256": endpoint,
                         "wire_sha256": endpoint,
+                        "model": "example",
                         "endpoint": endpoint,
                         "error": 0,
                         "observed": 4,
@@ -227,6 +228,28 @@ class ReleaseCheck(unittest.TestCase):
         self.enterContext(
             patch("report.operation_cases", return_value=[{"id": "example"}])
         )
+        usage = self.data["closed"]["results"]["usage_recordings"]
+        recordings = [
+            {
+                "file": prefix + "-" + row["recording_sha256"],
+                "sha256": row["recording_sha256"],
+                "expect": {k: row[k] for k in ("model", "endpoint", "observed")},
+            }
+            for prefix in ("router", "direct")
+            for row in usage[prefix + "_inputs"]
+        ]
+        # Distinguish observations from the same model and request kind.
+        for index, item in enumerate(usage["records"]):
+            source = f"usage-{index}"
+            usage["records"][index] = dict(
+                item, source=source, observed=27, local=24, error=-3
+            )
+            recordings.append({
+                "file": source,
+                "url": source,
+                "model": item["model"],
+                "observations": {item["kind"]: 27},
+            })
         files = {
             "models.json": [
                 {
@@ -240,26 +263,21 @@ class ReleaseCheck(unittest.TestCase):
             "hosted_probe_sources.json": {"routes": {"provider": {}}},
             "holdout-baseline.json": {"held": 0},
             "anthropic_chat.json": [{}],
-            "references.json": [
-                {"file": "router-" + k, "sha256": k} for k in ("a", "b")
-            ]
-            + [
-                {"file": "direct-" + k, "sha256": k}
-                for k in (
-                    "embeddings",
-                    "generateContent",
-                    "messages",
-                    "responses",
-                )
-            ],
+            "references.json": recordings,
         }
         examples = []
         for route, count in (("vertex", 9), ("developer", 10), ("messages", 8)):
-            sample = {"index": 0, "field": "total", "observed": count}
+            sample = {"index": 0, "field": "total", "observed": count, "requires": ["text"]}
+            breakdown = dict(
+                text=9, framing=0, tools=0, response_format=0,
+                images=0, pdf=0, audio=0, video=0,
+            )
             if route == "messages":
                 sample["max_error"] = 1
+                sample["requires"].append("pdf")
+                breakdown.update(text=7, pdf=2)
             else:
-                sample.update(pair="same", wire_sha256="body")
+                sample.update(pair="same", wire_sha256="body", local_baseline=9)
             files["references.json"].append({
                 "file": "request-" + route,
                 "sha256": route,
@@ -271,6 +289,7 @@ class ReleaseCheck(unittest.TestCase):
                 "recording_sha256": route, "index": 0, "wire_sha256": "body",
                 "route": route, "model": "model", "field": "total",
                 "quality": "estimate", "local": 9, "observed": count, "error": 9 - count,
+                "local_total": 9, "breakdown": breakdown,
             })
         self.data["closed"]["results"]["usage_recordings"]["complex_inputs"] = examples
         self.enterContext(patch("report.read", side_effect=lambda p: files[p.name]))
@@ -302,7 +321,6 @@ class ReleaseCheck(unittest.TestCase):
             {"local": 1, "error": -3},
             {"processed": None},
             {"raw": 1},
-            {"model": "unknown"},
         ):
             with (
                 patch.dict(row, changed),
@@ -333,6 +351,13 @@ class ReleaseCheck(unittest.TestCase):
             (2, {"field": "images"}),
             (2, {"index": 1}),
             (2, {"local": 9.0}),
+            (2, {"local_total": 10}),
+            (2, {"breakdown": dict(rows[2]["breakdown"], text=7.0)}),
+            (2, {"breakdown": dict(rows[2]["breakdown"], framing=True, text=6)}),
+            (2, {"breakdown": dict(rows[2]["breakdown"], pdf=0, text=9)}),
+            # Dropping the PDF still leaves an error of one token.
+            (2, {"breakdown": dict(rows[2]["breakdown"], pdf=0),
+                 "local": 7, "local_total": 7, "error": -1}),
         ]:
             with self.subTest(change=change), patch.dict(rows[index], change):
                 with self.assertRaises(AssertionError):
@@ -340,6 +365,74 @@ class ReleaseCheck(unittest.TestCase):
         rows.pop()
         with self.assertRaisesRegex(AssertionError, "missing request-"):
             self.check()
+
+    def test_equal_estimates_alone_do_not_validate_gemini_pairs(self):
+        rows = self.data["closed"]["results"]["usage_recordings"]["complex_inputs"]
+        for row in rows[:2]:
+            row["breakdown"]["text"] = 2_000_000
+            row["local"] = row["local_total"] = 2_000_000
+            row["error"] = row["local"] - row["observed"]
+        with self.assertRaisesRegex(AssertionError, "local baseline"):
+            self.check()
+
+    def test_only_the_selected_component_is_scored_for_media(self):
+        from report import ROOT, read
+
+        pins = read(ROOT / "verification/references.json")
+        replay = self.data["closed"]["results"]["usage_recordings"]
+        row = replay["complex_inputs"][0]
+        sample = {"index": 1, "field": "pdf", "requires": ["text", "pdf"],
+                  "observed": 520, "max_error": 0}
+        pin = next(p for p in pins if p["file"] == "request-vertex")
+        pin["samples"].append(sample)
+        breakdown = dict(row["breakdown"], text=24, tools=25, pdf=520)
+        item = dict(row, index=1, field="pdf", local=520, observed=520,
+                    error=0, local_total=569, breakdown=breakdown)
+        replay["complex_inputs"].append(item)
+        self.check()
+        for change in [
+            dict(breakdown, pdf=519, text=25),
+            dict(breakdown, pdf=0, images=520),
+            dict(breakdown, images=-1, text=25),
+        ]:
+            with (
+                self.subTest(change=change),
+                patch.dict(item, breakdown=change),
+                self.assertRaises(AssertionError),
+            ):
+                self.check()
+
+    def test_route_and_embedding_model_are_tied_to_each_recording(self):
+        replay = self.data["closed"]["results"]["usage_recordings"]
+        router = replay["router_inputs"][0]
+        with (
+            patch.dict(router, model="mistral-embed", processed=None),
+            self.assertRaisesRegex(AssertionError, "OpenRouter request replay"),
+        ):
+            self.check()
+        direct = replay["direct_inputs"]
+        # Keep the same endpoint histogram but swap two identities.
+        with (
+            patch.dict(direct[0], endpoint="responses", local_quality="estimate"),
+            patch.dict(direct[3], endpoint="embeddings", local_quality="exact"),
+            self.assertRaisesRegex(AssertionError, "direct request replay"),
+        ):
+            self.check()
+
+    def test_usage_records_cannot_gain_matches_by_changing_error_or_source(self):
+        records = self.data["closed"]["results"]["usage_recordings"]["records"]
+        for change in [
+            {"source": records[1]["source"]},
+            {"error": 0},
+            {"observed": 24, "error": 0},
+            {"local": 24.0},
+        ]:
+            with (
+                self.subTest(change=change),
+                patch.dict(records[0], change),
+                self.assertRaisesRegex(AssertionError, "Nova or Grok"),
+            ):
+                self.check()
 
     def test_embedding_regression_also_fails_the_standalone_closed_lane(self):
         from report import ROOT, read

@@ -278,6 +278,10 @@ The [release checker](../scripts/verification/report.py) ties the default invent
 
 The [Qwen checkpoint comparison](../docs/multimodal.md#qwen-checkpoint-images) uses the original image markers for a single user turn. Eight image-and-question pairs on Qwen3.5-0.8B previously counted as 612 tokens. The expanded prompt and local estimate now agree on 604. Video and hosted processors have separate rules.
 
+### V-078 · A smaller error could hide a missing attachment
+
+In two recorded OpenAI requests the local PDF component costs 1,109 tokens. Removing it from the 1,136-token estimate would bring the total closer to both observed counts, 245 and 52. The [replay](../scripts/verification/recorded_requests.py) now reconciles each breakdown and requires the selected components. The [release tests](../scripts/verification/test_report.py) also reject changed model or endpoint assignments, inconsistent signed differences and equal Gemini pair totals that depart from the reviewed local baseline.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs

@@ -232,14 +232,31 @@ def embedding_processor_pins():
     }
 
 
+def _reconciles(row):
+    return (
+        type(row["error"]) is type(row["local"]) is type(row["observed"]) is int
+        and row["observed"] > 0
+        and row["local"] >= 0
+        and row["error"] == row["local"] - row["observed"]
+    )
+
+
 def check_usage_replay(recorded, recordings):
     """Apply the same replay gate in the worker and to saved release evidence."""
     from recorded_requests import check as check_requests
 
     check_requests(recorded.get("complex_inputs", []), recordings)
     usage = recorded.get("records", [])
+    expected_usage = Counter(
+        (p["url"], p["model"], kind, count)
+        for p in recordings if p["file"].startswith("usage-")
+        for kind, count in p["observations"].items()
+    )
     require(
-        Counter((row["model"].split("-")[0], row["kind"]) for row in usage)
+        all(_reconciles(r) for r in usage)
+        and Counter((r["source"], r["model"], r["kind"], r["observed"]) for r in usage)
+        == expected_usage
+        and Counter((row["model"].split("-")[0], row["kind"]) for row in usage)
         == {
             ("amazon.nova", "single_input"): 4,
             ("amazon.nova", "routed_input"): 1,
@@ -247,7 +264,7 @@ def check_usage_replay(recorded, recordings):
             ("amazon.nova", "reply"): 4,
             ("grok", "reply"): 2,
         },
-        "incomplete Nova or Grok replay",
+        "incomplete Nova or Grok replay or inconsistent counts",
     )
     for prefix, name, endpoints in [
         ("router", "OpenRouter", {"embeddings", "chat/completions"}),
@@ -258,19 +275,21 @@ def check_usage_replay(recorded, recordings):
         ),
     ]:
         rows = recorded.get(prefix + "_inputs", [])
+        # A relabeled embedding could otherwise bypass the postprocessor or
+        # exactness checks while all endpoint and recording counts still agree.
         expected = {
-            p["sha256"] for p in recordings if p["file"].startswith(prefix + "-")
+            p["sha256"]: p["expect"]
+            for p in recordings if p["file"].startswith(prefix + "-")
         }
         require(
             len(rows) == len(expected) > 0
-            and {r["recording_sha256"] for r in rows} == expected
+            and {r["recording_sha256"] for r in rows} == expected.keys()
             and {r["endpoint"] for r in rows} == endpoints
             and len({r["wire_sha256"] for r in rows}) == len(rows)
             and all(
-                type(r["error"]) is type(r["local"]) is type(r["observed"]) is int
-                and r["observed"] > 0
-                and r["local"] >= 0
-                and r["error"] == r["local"] - r["observed"]
+                _reconciles(r)
+                and {k: r[k] for k in ("model", "endpoint", "observed")}
+                == expected[r["recording_sha256"]]
                 for r in rows
             ),
             f"incomplete or inconsistent {name} request replay",

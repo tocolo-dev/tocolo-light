@@ -12,6 +12,9 @@ from urllib.parse import urlsplit
 from common import require
 
 
+COMPONENTS = {"text", "framing", "tools", "response_format", "images", "audio", "pdf", "video"}
+
+
 def body(record):
     # RubyLLM stores bytes or a JSON string. Pydantic AI stores a parsed object.
     data = record["body"]
@@ -145,6 +148,8 @@ def compare(counter, pin, sample, interaction):
         "quality": local["quality"],
         "observed": observed,
         "local": value,
+        "local_total": local["total"],
+        "breakdown": local["breakdown"],
         "error": value - observed,
     }
 
@@ -187,6 +192,20 @@ def check(rows, pins):
             label = f"{pin['file']} interaction {sample['index']}"
             require(row is not None, f"missing {label}")
             observed, local = number(row["observed"]), number(row["local"])
+            parts = row.get("breakdown")
+            total = number(row.get("local_total"))
+            # Losing an overestimated attachment can reduce the absolute error.
+            # Check what was counted independently of the provider comparison.
+            require(
+                isinstance(parts, dict)
+                and parts.keys() == COMPONENTS
+                and total == sum(number(v) for v in parts.values())
+                and sample["requires"]
+                and all(parts.get(k, 0) > 0 for k in sample["requires"])
+                and local == (total if sample["field"] == "total" else parts[sample["field"]])
+                and local > 0,
+                f"inconsistent breakdown for {label}",
+            )
             require(
                 row["model"] == pin["model"]
                 and row["route"] == pin["route"]
@@ -201,6 +220,10 @@ def check(rows, pins):
                 # Matched routes illustrate reporting differences. Neither is
                 # a universal target for a counter opened by model ID alone.
                 require(row["wire_sha256"] == sample["wire_sha256"], label)
+                require(
+                    local == number(sample["local_baseline"]),
+                    f"model-only local baseline changed for {label}",
+                )
                 pairs[sample["pair"]].append(row)
             else:
                 require(

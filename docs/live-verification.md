@@ -140,7 +140,11 @@ After [preparing the cache](../verification/README.md), run `python3 scripts/ver
 | [Gemini attachments](studies/gemini-media.md) | 13 | Compare four images, three PDFs and six audio parts to reported modality counts. In these PDF recordings the service labels page images as `IMAGE`. |
 | [Gemini service comparisons](studies/gemini-media.md#why-a-total-can-still-differ) | 8 | Four pairs have identical recorded request bytes but different reported prompt counts on the Developer API and Vertex AI. Each pair uses one local estimate. |
 
-In `usage_recordings.complex_inputs`, a negative error means the estimate was low. The [replay](../scripts/verification/recorded_requests.py) verifies source digests before parsing and checks the observed value against the pin. The gate rejects an increase above each case's `max_error`. The paired service comparisons instead check request identity, the two saved observations and local consistency. Neither service is the universal reference for a bare model ID. The receipt contains hashes and counts and omits prompt bodies, media, headers and outputs.
+In `usage_recordings.complex_inputs`, a negative error means the estimate was low. The [replay](../scripts/verification/recorded_requests.py) verifies source digests before parsing and checks the observed value against the pin. The receipt retains counts and identifiers. It omits prompt bodies, media, headers and outputs.
+
+Each local breakdown must sum to the total. The fields listed under `requires` must contribute tokens. This matters when an overestimate could look better if the counter dropped an entire PDF. For a single-modality comparison, the gate checks that field against the recording. For a full request, it checks the total. The absolute error must stay within that sample’s `max_error`.
+
+The four Gemini pairs have two different observations per request. They check byte identity across services, both observations and a separate `local_baseline` for the bare model ID. This baseline protects existing behavior. It makes no claim about which service an application uses. Review both services before changing it.
 
 ## Replay a larger public sample
 
