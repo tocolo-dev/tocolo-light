@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import sys
@@ -12,7 +13,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter as Tally
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from itertools import groupby
 from pathlib import Path
 
@@ -65,7 +66,9 @@ def http_json(url, payload=None, headers=None):
     except urllib.error.HTTPError as e:
         e.close()
         raise FailedRequest(e.code) from None
-    except (OSError, ValueError):
+    except (OSError, http.client.HTTPException, ValueError, InvalidOperation, RecursionError):
+        # BadStatusLine can include remote text. Keep transport failures
+        # opaque even on malformed or truncated responses.
         raise FailedRequest("transport or decoding") from None
 
 
@@ -964,10 +967,14 @@ def validated_results(report):
     if report.get("status") not in {"running", "stopped", "partial", "complete"}:
         raise ValueError("invalid live report status")
     provider = report["provider"]
-    if provider not in KEYS or (
-        report.get("status") == "complete" and len(saved) != len(plan_rows)
-    ):
-        raise ValueError("invalid provider or truncated receipt")
+    if provider not in KEYS:
+        raise ValueError("invalid provider")
+    if report["status"] in {"complete", "partial"}:
+        # Both final states are written after reaching the end of the plan.
+        # Stopped processes and journals may only have a prefix.
+        failed = any("error" in row for row in saved)
+        if len(saved) != len(plan_rows) or failed != (report["status"] == "partial"):
+            raise ValueError("inconsistent final receipt status")
     seen = set()
     for old, planned in zip(saved, plan_rows):
         probe = PROBES[old["probe"]]
@@ -1002,7 +1009,10 @@ def validated_results(report):
         if not plain_text(probe) and ("raw_tokens" in old or "raw_quality" in old):
             raise ValueError("unexpected raw count for structured probe")
         pair = (old["model"], old["probe"])
-        if pair in seen or any(old.get(k) != v for k, v in planned.items()):
+        # Compare JSON identities. Python equality treats true as 1, even
+        # inside a nested breakdown or usage limit.
+        received = {key: old[key] for key in planned if key in old}
+        if pair in seen or digest(received) != digest(planned):
             raise ValueError("duplicate or changed probe receipt")
         seen.add(pair)
         if "error" not in old:

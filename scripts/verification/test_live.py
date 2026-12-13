@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import http.client
 import json
 import tempfile
 import unicodedata
@@ -1343,6 +1344,15 @@ class LiveReceipts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             live.http_json("http://example.invalid")
 
+    def test_protocol_failure_does_not_echo_an_untrusted_response_line(self):
+        with patch("urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = http.client.BadStatusLine("private response")
+            with self.assertRaises(live.FailedRequest) as exc:
+                live.http_json("https://example.invalid")
+            self.assertEqual(str(exc.exception), "request failed (transport or decoding)")
+            self.assertEqual(send.call_count, 1)
+
     def test_count_only_protocols(self):
         for name, field in (("anthropic", "input_tokens"), ("gemini", "totalTokens")):
             route = router.Route(
@@ -1438,6 +1448,27 @@ class LiveReceipts(unittest.TestCase):
         original["results"][1] = original["results"][0]
         with self.assertRaisesRegex(ValueError, "duplicate"):
             live.replay(original, None, Local)
+
+    def test_replay_rejects_contradictory_final_status(self):
+        complete = self.run_with(usage(), usage())
+        failed = [dict(complete["results"][0], error=400), complete["results"][1]]
+        for status, rows in (
+            ("complete", failed),
+            ("partial", complete["results"]),
+            ("partial", failed[:1]),
+        ):
+            with self.subTest(status=status, n=len(rows)), self.assertRaisesRegex(
+                ValueError, "receipt status"
+            ):
+                live.validated_results(dict(complete, status=status, results=rows))
+
+    def test_replay_rejects_a_boolean_in_place_of_a_planned_number(self):
+        complete = self.run_with(usage(), usage())
+        row = complete["results"][0]
+        self.assertEqual(row["output_limit"], 1)
+        row["output_limit"] = True
+        with self.assertRaisesRegex(ValueError, "changed probe receipt"):
+            live.validated_results(complete)
 
     def test_replay_checks_plan_coverage_and_successful_usage(self):
         truncated = self.run_with(usage(), usage())
