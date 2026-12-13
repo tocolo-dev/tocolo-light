@@ -1,8 +1,10 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
 use crate::backends::hf_bpe::{
-    AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, normalize_nfc,
+    AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, deserialize_vocab_map,
+    normalize_nfc,
 };
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::borrow::Cow;
 use unicode_categories::UnicodeCategories;
@@ -192,7 +194,7 @@ impl WordPiece {
             norm_owned.iter().map(|(s, fl)| (s.as_str(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-        let mut vocab_items: Vec<(u32, String)> = parsed
+        let mut vocab_items: Vec<(u32, Cow<'_, str>)> = parsed
             .model
             .vocab
             .into_iter()
@@ -808,12 +810,13 @@ fn is_chinese_char(c: char) -> bool {
 }
 
 #[derive(Deserialize)]
-struct RawTokenizer {
+struct RawTokenizer<'a> {
     #[serde(default)]
     added_tokens: Vec<RawAddedToken>,
     normalizer: Option<RawNormalizer>,
     pre_tokenizer: Option<RawPreTokenizer>,
-    model: RawModel,
+    #[serde(borrow)]
+    model: RawModel<'a>,
 }
 
 #[derive(Deserialize)]
@@ -835,12 +838,13 @@ struct RawPreTokenizer {
 }
 
 #[derive(Deserialize)]
-struct RawModel {
+struct RawModel<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     continuing_subword_prefix: Option<String>,
     max_input_chars_per_word: Option<usize>,
-    vocab: std::collections::HashMap<String, u32>,
+    #[serde(borrow, deserialize_with = "deserialize_vocab_map")]
+    vocab: FxHashMap<Cow<'a, str>, u32>,
 }
 
 #[cfg(feature = "parallel")]

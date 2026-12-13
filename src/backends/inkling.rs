@@ -1,6 +1,12 @@
 //! Tinker's H200K ordinary-text encoder. Pair validation and backtracking are
 //! adapted from GitHub's rust-gems BPE algorithm (docs/licenses/rust-gems.txt).
-use crate::{Artifact, Error, backends::bpe};
+use crate::{
+    Artifact, Error,
+    backends::{
+        bpe::{self, MergeCache, RankTable},
+        hf_bpe::MergeTable,
+    },
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
@@ -10,12 +16,12 @@ type Rank = u32;
 type Pair = (Rank, Rank);
 
 pub(crate) struct Encoder {
-    ranks: FxHashMap<Vec<u8>, Rank>,
-    lengths: Vec<usize>,
+    ranks: RankTable,
+    lengths: Vec<u16>,
     max_by_first: [usize; 256],
     prefix: Vec<Option<Rank>>,
     splits: Vec<Pair>,
-    merges: FxHashMap<Pair, Rank>,
+    merges: MergeTable,
     pattern: String,
     pieces: OnceLock<Regex>,
     o200k_fast: bool,
@@ -39,68 +45,91 @@ impl Encoder {
             let compiled = bpe::compile_bounded_fancy_regex(pattern)?;
             let _ = pieces.set(compiled);
         }
-        let mut encoder = Self {
-            ranks: FxHashMap::default(),
-            lengths: Vec::with_capacity(size),
-            max_by_first: [0; 256],
-            prefix: Vec::with_capacity(size),
-            splits: Vec::with_capacity(size),
-            merges: FxHashMap::default(),
-            pattern: pattern.to_owned(),
-            pieces,
-            o200k_fast,
-        };
+
         let data = std::str::from_utf8(bytes).map_err(|_| bad())?;
+        // Decode all vocabulary tokens into one contiguous buffer (zero per-token Vec mallocs).
+        let mut raw_arena = Vec::with_capacity(size.saturating_mul(6));
+        let mut offsets = Vec::with_capacity(size + 1);
+        offsets.push(0usize);
+        let mut lengths = Vec::with_capacity(size);
+        let mut max_by_first = [0usize; 256];
         // The file appends control tokens after its ordinary vocabulary.
         for (i, line) in data.lines().take(size).enumerate() {
             let (token, id) = line.split_once(' ').ok_or_else(bad)?;
             let rank = id.parse::<Rank>().map_err(|_| bad())?;
-            let token = STANDARD.decode(token).map_err(|_| bad())?;
-            if rank as usize != i || token.is_empty() {
+            if rank as usize != i {
                 return Err(bad());
             }
-            let first = token[0] as usize;
-            encoder.max_by_first[first] = encoder.max_by_first[first].max(token.len());
-            encoder.lengths.push(token.len());
-            if encoder.ranks.insert(token, rank).is_some() {
+            let start = raw_arena.len();
+            STANDARD
+                .decode_vec(token, &mut raw_arena)
+                .map_err(|_| bad())?;
+            let len = raw_arena.len() - start;
+            if len == 0 || len > u16::MAX as usize {
                 return Err(bad());
             }
+            let first = raw_arena[start] as usize;
+            max_by_first[first] = max_by_first[first].max(len);
+            lengths.push(len as u16);
+            offsets.push(raw_arena.len());
         }
-        if encoder.ranks.len() != size || !(0..=255u8).all(|b| encoder.ranks.contains_key(&[b][..]))
-        {
+        if lengths.len() != size {
             return Err(bad());
         }
+        let ranks = RankTable::from_entries(
+            size,
+            (0..size).map(|i| (&raw_arena[offsets[i]..offsets[i + 1]], i as Rank)),
+        )?;
+        if !ranks.all_single_bytes() {
+            return Err(bad());
+        }
+
         // Every rank remembers its longest proper prefix and, when reachable
         // through lower-ranked merges, the two tokens that formed it.
-        encoder.prefix.resize(size, None);
-        encoder.splits.extend((0..size as Rank).map(|id| (id, id)));
-        let mut ordered: Vec<_> = encoder.ranks.iter().collect();
-        ordered.sort_unstable_by_key(|(_, id)| **id);
-        for (token, &id) in ordered {
-            for cut in (1..token.len()).rev() {
-                let Some(&left) = encoder.ranks.get(&token[..cut]) else {
+        let mut prefix = vec![None; size];
+        let mut splits: Vec<Pair> = (0..size as Rank).map(|id| (id, id)).collect();
+        let mut merge_map: FxHashMap<Pair, Rank> =
+            FxHashMap::with_capacity_and_hasher(size, Default::default());
+        let mut merge_entries = Vec::with_capacity(size);
+        for id in 0..size as Rank {
+            let tok = &raw_arena[offsets[id as usize]..offsets[id as usize + 1]];
+            // Duplicate check: RankTable keeps the lowest rank for any duplicate byte sequence.
+            if ranks.get(tok) != Some(id) {
+                return Err(bad());
+            }
+            for cut in (1..tok.len()).rev() {
+                let Some(left) = ranks.get(&tok[..cut]) else {
                     continue;
                 };
-                encoder.prefix[id as usize].get_or_insert(left);
-                let Some(&right) = encoder.ranks.get(&token[cut..]) else {
+                prefix[id as usize].get_or_insert(left);
+                let Some(right) = ranks.get(&tok[cut..]) else {
                     continue;
                 };
-                if left < id
-                    && right < id
-                    && Self::valid(&encoder.splits, &encoder.merges, left, right)
-                {
-                    encoder.merges.insert((left, right), id);
-                    encoder.splits[id as usize] = (left, right);
+                if left < id && right < id && Self::valid_map(&splits, &merge_map, left, right) {
+                    merge_map.insert((left, right), id);
+                    merge_entries.push((left, right, id, id));
+                    splits[id as usize] = (left, right);
                     break;
                 }
             }
         }
-        Ok(encoder)
+        let merges = MergeTable::build(merge_entries)?;
+        Ok(Self {
+            ranks,
+            lengths,
+            max_by_first,
+            prefix,
+            splits,
+            merges,
+            pattern: pattern.to_owned(),
+            pieces,
+            o200k_fast,
+        })
     }
 
     // Undo the later merge on either side. If an earlier merge could have
     // crossed this boundary, these two candidates cannot be adjacent.
-    fn valid(
+    fn valid_map(
         splits: &[Pair],
         merges: &FxHashMap<Pair, Rank>,
         mut left: Rank,
@@ -129,11 +158,36 @@ impl Encoder {
         }
     }
 
+    #[inline(always)]
+    fn valid(&self, mut left: Rank, mut right: Rank) -> bool {
+        let mut limit = Rank::MAX;
+        loop {
+            if self
+                .merges
+                .get(left, right)
+                .is_some_and(|(combined, _)| combined < limit)
+            {
+                return false;
+            }
+            let inner_left = self.splits[left as usize].1;
+            let inner_right = self.splits[right as usize].0;
+            if inner_left == left && inner_right == right {
+                return true;
+            }
+            if (left > right && inner_left != left) || inner_right == right {
+                limit = left;
+                left = inner_left;
+            } else {
+                limit = right + 1;
+                right = inner_right;
+            }
+        }
+    }
+
+    #[inline]
     fn longest(&self, bytes: &[u8]) -> Option<Rank> {
         let max = self.max_by_first[*bytes.first()? as usize].min(bytes.len());
-        (1..=max)
-            .rev()
-            .find_map(|n| self.ranks.get(&bytes[..n]).copied())
+        (1..=max).rev().find_map(|n| self.ranks.get(&bytes[..n]))
     }
 
     #[inline]
@@ -141,10 +195,7 @@ impl Encoder {
         self.o200k_fast
     }
 
-    fn piece_count(&self, bytes: &[u8]) -> Result<usize, Error> {
-        if self.ranks.contains_key(bytes) {
-            return Ok(1);
-        }
+    fn piece_count_uncached(&self, bytes: &[u8]) -> Result<usize, Error> {
         if bytes.len() <= 64 {
             let mut stack = [0 as Rank; 64];
             let mut slen = 0usize;
@@ -153,11 +204,8 @@ impl Encoder {
             let mut next = self.longest(bytes);
             while pos < bytes.len() {
                 if let Some(rank) = next {
-                    let end = pos + self.lengths[rank as usize];
-                    if !dead[end]
-                        && (slen == 0
-                            || Self::valid(&self.splits, &self.merges, stack[slen - 1], rank))
-                    {
+                    let end = pos + self.lengths[rank as usize] as usize;
+                    if !dead[end] && (slen == 0 || self.valid(stack[slen - 1], rank)) {
                         stack[slen] = rank;
                         slen += 1;
                         pos = end;
@@ -172,7 +220,7 @@ impl Encoder {
                     }
                     slen -= 1;
                     let last = stack[slen];
-                    pos -= self.lengths[last as usize];
+                    pos -= self.lengths[last as usize] as usize;
                     next = self.prefix[last as usize];
                 }
             }
@@ -184,12 +232,8 @@ impl Encoder {
         let mut next = self.longest(bytes);
         while pos < bytes.len() {
             if let Some(rank) = next {
-                let end = pos + self.lengths[rank as usize];
-                if !dead[end]
-                    && stack
-                        .last()
-                        .is_none_or(|&prev| Self::valid(&self.splits, &self.merges, prev, rank))
-                {
+                let end = pos + self.lengths[rank as usize] as usize;
+                if !dead[end] && stack.last().is_none_or(|&prev| self.valid(prev, rank)) {
                     stack.push(rank);
                     pos = end;
                     next = self.longest(&bytes[pos..]);
@@ -201,7 +245,7 @@ impl Encoder {
                 let last = stack
                     .pop()
                     .ok_or_else(|| Error::Tokenization("invalid H200K segmentation".into()))?;
-                pos -= self.lengths[last as usize];
+                pos -= self.lengths[last as usize] as usize;
                 next = self.prefix[last as usize];
             }
         }
@@ -210,7 +254,9 @@ impl Encoder {
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {
         #[cfg(feature = "parallel")]
-        if self.o200k_fast && text.len() >= 65_536 {
+        if self.o200k_fast
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
             use rayon::prelude::*;
             let splits = bpe::find_safe_bpe_splits(text, 32_768, true);
             if splits.len() >= 3 {
@@ -227,7 +273,8 @@ impl Encoder {
     }
 
     fn count_serial(&self, text: &str) -> Result<u64, Error> {
-        let mut total = 0;
+        let mut total = 0u64;
+        let mut cache = MergeCache::for_len(text.len());
         if self.o200k_fast {
             let bytes = text.as_bytes();
             let o200k_mode = bpe::AsciiFastPath::SplitCase {
@@ -249,14 +296,28 @@ impl Encoder {
                         .filter(|m| m.start() == pos)
                         .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
                 };
-                total += self.piece_count(&bytes[pos..end])? as u64;
+                let piece = &bytes[pos..end];
+                total += if self.ranks.is_single_token_fast(piece) {
+                    1
+                } else if let Some(cache) = &mut cache {
+                    cache.try_count(piece, || self.piece_count_uncached(piece))? as u64
+                } else {
+                    self.piece_count_uncached(piece)? as u64
+                };
                 pos = end.max(text.ceil_char_boundary(pos + 1));
             }
             return Ok(total);
         }
         for part in self.pieces_regex().find_iter(text) {
             let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
-            total += self.piece_count(part.as_str().as_bytes())? as u64;
+            let piece = part.as_str().as_bytes();
+            total += if self.ranks.is_single_token_fast(piece) {
+                1
+            } else if let Some(cache) = &mut cache {
+                cache.try_count(piece, || self.piece_count_uncached(piece))? as u64
+            } else {
+                self.piece_count_uncached(piece)? as u64
+            };
         }
         Ok(total)
     }

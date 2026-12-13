@@ -1,7 +1,9 @@
 //! Pure-Rust Hugging Face Unigram (Viterbi DP) counter for `tokenizer.json`
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken};
+use crate::backends::hf_bpe::{
+    AddedFlags, AddedMatcher, BorrowedStr, PieceSet, PieceSetBuilder, RawAddedToken,
+};
 use crate::backends::hf_metaspace_bpe::{
     NormStep, RawNorm, apply_norm_steps, apply_norm_steps_tracked, parse_norm_steps,
 };
@@ -23,6 +25,9 @@ struct ByteTrie {
     labels: Vec<u8>,
     nodes: Vec<TrieNode>,
     dense: Vec<[u32; 256]>,
+    /// Pre-resolved node reached after consuming `SP_BYTES` (`▁`) from root, avoiding
+    /// 3 trie hops and a stack copy on every leading-space word in Viterbi DP.
+    sp_root: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -30,13 +35,17 @@ struct TrieNode {
     start: u32,
     len: u16,
     terminal: Option<bool>, // Some(true) for the unknown token.
+    /// Minimum child edge byte (stored in the free padding byte; exact edge byte when `len == 1`).
+    first_label: u8,
     score: f64,
 }
+
+const _: () = assert!(std::mem::size_of::<TrieNode>() == 16);
 
 impl ByteTrie {
     const DENSE: u16 = 24;
 
-    fn build(vocab: &[(String, f64)], unk_id: u32) -> Result<Self, Error> {
+    fn build(vocab: &[(Cow<'_, str>, f64)], unk_id: u32) -> Result<Self, Error> {
         // Sorting by original index within equal strings preserves the last
         // vocabulary entry, including whether it is the unknown token.
         let mut sorted: Vec<_> = vocab
@@ -70,6 +79,7 @@ impl ByteTrie {
                 return Err(Error::Artifact("Unigram trie exceeds 4G node limit".into()));
             }
             let len = (labels.len() - start) as u16;
+            let first_label = if len > 0 { labels[start] } else { 0 };
             let start = if len >= Self::DENSE {
                 let mut table = [NONE_NODE; 256];
                 for (i, &byte) in labels[start..].iter().enumerate() {
@@ -84,42 +94,71 @@ impl ByteTrie {
                 start: start as u32,
                 len,
                 terminal,
+                first_label,
                 score,
             });
         }
-        Ok(Self {
+        let mut trie = Self {
             labels,
             nodes,
             dense,
-        })
+            sp_root: None,
+        };
+        trie.sp_root = trie.walk(0, SP_BYTES);
+        Ok(trie)
     }
 
     #[inline(always)]
-    fn common_prefix_search(&self, bytes: &[u8], mut f: impl FnMut(usize, bool, f64)) {
-        let mut node = &self.nodes[0];
+    fn step(&self, node: &TrieNode, byte: u8) -> Option<usize> {
+        let nlen = node.len;
+        if nlen == 0 {
+            return None;
+        }
+        let start = node.start as usize;
+        if nlen == 1 {
+            return (node.first_label == byte).then_some(start);
+        }
+        if nlen >= Self::DENSE {
+            let idx = self.dense[start][byte as usize];
+            return (idx != NONE_NODE).then_some(idx as usize);
+        }
+        if byte < node.first_label {
+            return None;
+        }
+        let labels = &self.labels[start..start + nlen as usize];
+        let pos = labels.iter().position(|&edge| edge >= byte)?;
+        (labels[pos] == byte).then_some(start + pos)
+    }
+
+    fn walk(&self, mut node_idx: usize, bytes: &[u8]) -> Option<usize> {
+        for &b in bytes {
+            node_idx = self.step(&self.nodes[node_idx], b)?;
+        }
+        Some(node_idx)
+    }
+
+    #[inline(always)]
+    fn common_prefix_search_from(
+        &self,
+        start_node: usize,
+        bytes: &[u8],
+        mut f: impl FnMut(usize, bool, f64),
+    ) {
+        let mut node = &self.nodes[start_node];
         for (i, &byte) in bytes.iter().enumerate() {
-            let start = node.start as usize;
-            let child = if node.len >= Self::DENSE {
-                let idx = self.dense[start][byte as usize];
-                if idx == NONE_NODE {
-                    break;
-                }
-                idx as usize
-            } else {
-                let labels = &self.labels[start..start + node.len as usize];
-                let Some(pos) = labels.iter().position(|&edge| edge >= byte) else {
-                    break;
-                };
-                if labels[pos] != byte {
-                    break;
-                }
-                start + pos
+            let Some(child) = self.step(node, byte) else {
+                break;
             };
             node = &self.nodes[child];
             if let Some(unknown) = node.terminal {
                 f(i + 1, unknown, node.score);
             }
         }
+    }
+
+    #[inline(always)]
+    fn common_prefix_search(&self, bytes: &[u8], f: impl FnMut(usize, bool, f64)) {
+        self.common_prefix_search_from(0, bytes, f);
     }
 }
 
@@ -227,10 +266,10 @@ impl HfUnigram {
                 special,
             })
             .collect();
-        let vocab: Vec<_> = sp
+        let vocab: Vec<(Cow<'_, str>, f64)> = sp
             .pieces()
             .iter()
-            .map(|p| (p.piece.clone(), f64::from(p.score)))
+            .map(|p| (Cow::Owned(p.piece.clone()), f64::from(p.score)))
             .collect();
         drop(sp);
         let norm = vec![
@@ -255,7 +294,7 @@ impl HfUnigram {
             .ok_or_else(|| Error::Artifact("unsupported DeBERTa vocabulary".into()))
     }
 
-    fn validate_vocab(vocab: &[(String, f64)], unk_id: Option<u32>) -> Result<f64, Error> {
+    fn validate_vocab(vocab: &[(Cow<'_, str>, f64)], unk_id: Option<u32>) -> Result<f64, Error> {
         if vocab.is_empty() {
             return Err(Error::Artifact("empty Unigram vocabulary".into()));
         }
@@ -286,7 +325,7 @@ impl HfUnigram {
     }
 
     fn build(
-        vocab: &[(String, f64)],
+        vocab: &[(Cow<'_, str>, f64)],
         unk_id: u32,
         min_score: f64,
         added_tokens: &[RawAddedToken],
@@ -418,7 +457,7 @@ impl HfUnigram {
                 let b = piece.as_bytes();
                 ((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
                     && model.viterbi_count_bytes_uncached(b) == 1)
-                    .then_some((*score, piece.as_str()))
+                    .then_some((*score, piece.as_ref()))
             })
             .collect();
         // Sort ascending by log-prob score so highest-probability (most frequent) pieces are
@@ -561,6 +600,52 @@ impl HfUnigram {
                 prepend,
                 split,
             } => {
+                // WhitespaceSplit already excluded spaces. Only a literal
+                // metaspace marker can still split one of these words.
+                let plain = split && replacement == '▁' && !text.contains('▁');
+                let prefix = matches!(prepend, PrependScheme::Always);
+                if plain && text.is_ascii() {
+                    let bytes = text.as_bytes();
+                    let n = bytes.len();
+                    let mut i = 0usize;
+                    while i < n && matches!(bytes[i], b' ' | 0x09..=0x0d) {
+                        i += 1;
+                    }
+                    if i == n {
+                        return 0;
+                    }
+                    let first_start = i;
+                    while i < n && !matches!(bytes[i], b' ' | 0x09..=0x0d) {
+                        i += 1;
+                    }
+                    let first_prefix = prepend.enabled(orig_start + first_start);
+                    let mut cache = MergeCache::for_len(n);
+                    let mut total = self.count_unigram_raw_word_cached(
+                        &bytes[first_start..i],
+                        first_prefix,
+                        first_prefix == prefix,
+                        &mut cache,
+                    );
+                    while i < n {
+                        while i < n && matches!(bytes[i], b' ' | 0x09..=0x0d) {
+                            i += 1;
+                        }
+                        if i == n {
+                            break;
+                        }
+                        let w_start = i;
+                        while i < n && !matches!(bytes[i], b' ' | 0x09..=0x0d) {
+                            i += 1;
+                        }
+                        total += self.count_unigram_raw_word_cached(
+                            &bytes[w_start..i],
+                            prefix,
+                            true,
+                            &mut cache,
+                        );
+                    }
+                    return total;
+                }
                 let mut words = text.split_whitespace();
                 let Some(first) = words.next() else {
                     return 0;
@@ -575,24 +660,24 @@ impl HfUnigram {
                     prepend,
                     split,
                 );
-                // WhitespaceSplit already excluded spaces. Only a literal
-                // metaspace marker can still split one of these words.
-                let plain = split && replacement == '▁' && !text.contains('▁');
-                let prefix = matches!(prepend, PrependScheme::Always);
                 let mut cache = MergeCache::for_len(text.len());
                 for word in words {
-                    let count = || {
-                        if plain {
-                            self.count_unigram_raw_word(word.as_bytes(), prefix)
+                    if plain {
+                        total += self.count_unigram_raw_word_cached(
+                            word.as_bytes(),
+                            prefix,
+                            true,
+                            &mut cache,
+                        );
+                    } else {
+                        total += if let Some(cache) = &mut cache {
+                            cache.count(word.as_bytes(), || {
+                                self.count_metaspace_piece(word, 1, replacement, prepend, split)
+                            })
                         } else {
                             self.count_metaspace_piece(word, 1, replacement, prepend, split)
-                        }
-                    };
-                    total += if let Some(cache) = &mut cache {
-                        cache.count(word.as_bytes(), count)
-                    } else {
-                        count()
-                    };
+                        };
+                    }
                 }
                 total
             }
@@ -611,18 +696,40 @@ impl HfUnigram {
             return 0;
         }
         if split && replacement == '▁' {
-            prepend.count_raw(text, orig_start, |word, prefix| {
-                self.count_unigram_raw_word(word.as_bytes(), prefix)
-            })
-        } else {
-            prepend.count_normalized(text, orig_start, replacement, split, |word| {
-                self.viterbi_count(word)
-            })
+            let bytes = text.as_bytes();
+            let prepend_first =
+                prepend.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
+            let mut cache = MergeCache::for_len(bytes.len());
+            let mut total = 0u64;
+            let mut start = 0usize;
+            for rel in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
+                let i = rel + 1;
+                if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
+                    let p = start == 0 && prepend_first;
+                    total +=
+                        self.count_unigram_raw_word_cached(&bytes[start..i], p, !p, &mut cache);
+                    start = i;
+                }
+            }
+            let p = start == 0 && prepend_first;
+            return total + self.count_unigram_raw_word_cached(&bytes[start..], p, !p, &mut cache);
         }
+        prepend.count_normalized(text, orig_start, replacement, split, |word| {
+            self.viterbi_count(word)
+        })
     }
 
+    /// Count a metaspace-split word, checking L1 `verified_single` BEFORE touching `MergeCache`
+    /// so `MergeCache` stays 100% dedicated to multi-token Viterbi DP misses, and running
+    /// zero-copy `viterbi_count_sp_raw` on leading-space / prepended-space words.
     #[inline(always)]
-    fn count_unigram_raw_word(&self, raw: &[u8], prepend_sp: bool) -> u64 {
+    fn count_unigram_raw_word_cached<'a>(
+        &self,
+        raw: &'a [u8],
+        prepend_sp: bool,
+        allow_cache: bool,
+        cache: &mut Option<MergeCache<'a, u64>>,
+    ) -> u64 {
         if raw.is_empty() {
             return 0;
         }
@@ -650,21 +757,132 @@ impl HfUnigram {
             }
             raw
         } else {
-            return self.viterbi_count_bytes(raw);
+            if raw.len() <= VERIFIED_SINGLE_MAX_BYTES
+                && self
+                    .verified_single
+                    .as_ref()
+                    .is_some_and(|vs| vs.contains(raw))
+            {
+                return 1;
+            }
+            return if allow_cache && let Some(cache) = cache.as_mut() {
+                cache.count(raw, || self.viterbi_count_bytes_uncached(raw))
+            } else {
+                self.viterbi_count_bytes_uncached(raw)
+            };
         };
-        // A real leading space and a synthetic prefix both map to one marker.
-        let total_len = SP_BYTES.len() + rest.len();
-        let mut buf = [0u8; STACK_VITERBI_MAX];
-        let mut owned;
-        let bytes = if total_len <= buf.len() {
-            &mut buf[..total_len]
+        if allow_cache && let Some(cache) = cache.as_mut() {
+            return cache.count(raw, || self.viterbi_count_sp_raw(rest));
+        }
+        self.viterbi_count_sp_raw(rest)
+    }
+
+    /// Zero-copy Viterbi DP for `"▁" + rest`, starting at pre-resolved `trie.sp_root`.
+    fn viterbi_count_sp_raw(&self, rest: &[u8]) -> u64 {
+        #[derive(Clone, Copy)]
+        struct Path {
+            score: f64,
+            tokens: u64,
+        }
+        const EMPTY: Path = Path {
+            score: f64::NEG_INFINITY,
+            tokens: 0,
+        };
+        const UNKNOWN: u64 = 1 << 63;
+        const COMPACT: usize = 16;
+        const TINY: usize = 32;
+        const MASK: usize = MAX_UNIGRAM_PIECE_BYTES - 1;
+
+        let total = 1 + rest.len();
+        let mut compact;
+        let mut small;
+        let mut medium;
+        let mut large;
+        let best: &mut [Path] = if total < COMPACT {
+            compact = [EMPTY; COMPACT];
+            &mut compact
+        } else if total < TINY {
+            small = [EMPTY; TINY];
+            &mut small
+        } else if total <= STACK_VITERBI_MAX {
+            medium = [EMPTY; STACK_VITERBI_MAX + 1];
+            &mut medium
         } else {
-            owned = vec![0; total_len];
-            &mut owned[..]
+            large = vec![EMPTY; (total + 1).min(MAX_UNIGRAM_PIECE_BYTES)];
+            &mut large
         };
-        bytes[..SP_BYTES.len()].copy_from_slice(SP_BYTES);
-        bytes[SP_BYTES.len()..].copy_from_slice(rest);
-        self.viterbi_count_bytes_uncached(bytes)
+        let wrapping = total >= MAX_UNIGRAM_PIECE_BYTES;
+
+        // Position 0: consume `▁` (mapped to coordinate 1) and all `▁ + prefix` pieces via `sp_root`.
+        // Keep `best[0] == EMPTY` so ring-buffer wraparound at `total >= MAX_UNIGRAM_PIECE_BYTES`
+        // never sees a stale `0.0` score from position 0.
+        if let Some(sp_node) = self.trie.sp_root {
+            let sp = &self.trie.nodes[sp_node];
+            if let Some(unknown) = sp.terminal {
+                best[1] = Path {
+                    score: sp.score,
+                    tokens: if unknown { UNKNOWN | 1 } else { 1 },
+                };
+            } else {
+                best[1] = Path {
+                    score: self.unk_score,
+                    tokens: UNKNOWN | 1,
+                };
+            }
+            self.trie
+                .common_prefix_search_from(sp_node, rest, |len, unknown, score| {
+                    let slot = &mut best[(1 + len) & MASK];
+                    if score > slot.score {
+                        *slot = Path {
+                            score,
+                            tokens: if unknown { UNKNOWN | 1 } else { 1 },
+                        };
+                    }
+                });
+        } else {
+            best[1] = Path {
+                score: self.unk_score,
+                tokens: UNKNOWN | 1,
+            };
+        }
+
+        let mut pos = 0usize;
+        while pos < rest.len() {
+            let idx = 1 + pos;
+            let previous = best[idx & MASK];
+            if wrapping {
+                best[idx & MASK] = EMPTY;
+            }
+            let count = previous.tokens & !UNKNOWN;
+            let next_unknown = UNKNOWN | (count + u64::from(previous.tokens & UNKNOWN == 0));
+            let width = match rest[pos] {
+                0..=0x7f => 1,
+                0x80..=0xdf => 2,
+                0xe0..=0xef => 3,
+                _ => 4,
+            };
+            let mut visit = |len: usize, unknown: bool, score: f64| {
+                let slot = &mut best[(idx + len) & MASK];
+                let score = previous.score + score;
+                if score > slot.score {
+                    *slot = Path {
+                        score,
+                        tokens: if unknown { next_unknown } else { count + 1 },
+                    };
+                }
+            };
+            let mut single = false;
+            self.trie
+                .common_prefix_search_from(0, &rest[pos..], |len, unknown, score| {
+                    single |= len == width;
+                    visit(len, unknown, score);
+                });
+            if !single {
+                visit(width, true, self.unk_score);
+            }
+            pos += width;
+        }
+        best[total & MASK].tokens & !UNKNOWN
     }
 
     /// Exact Viterbi dynamic programming matching `tokenizers::models::unigram::Unigram::encode_optimized`.
@@ -814,13 +1032,42 @@ fn parse_unigram_pretok(pt: &RawPreTok) -> Option<UnigramPreTok> {
     }
 }
 
+fn deserialize_unigram_vocab<'de: 'a, 'a, D>(
+    deserializer: D,
+) -> Result<Vec<(Cow<'a, str>, f64)>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct VocabVisitor;
+    impl<'de> serde::de::Visitor<'de> for VocabVisitor {
+        type Value = Vec<(Cow<'de, str>, f64)>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a sequence of [piece, score] pairs")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some((BorrowedStr(s), score)) =
+                seq.next_element::<(BorrowedStr<'de>, f64)>()?
+            {
+                out.push((s, score));
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_seq(VocabVisitor)
+}
+
 #[derive(Deserialize)]
-struct RawTokenizer {
+struct RawTokenizer<'a> {
     #[serde(default)]
     added_tokens: Vec<RawAddedToken>,
     normalizer: Option<RawNorm>,
     pre_tokenizer: Option<RawPreTok>,
-    model: RawModel,
+    #[serde(borrow)]
+    model: RawModel<'a>,
 }
 
 #[derive(Deserialize)]
@@ -836,12 +1083,13 @@ struct RawPreTok {
 }
 
 #[derive(Deserialize)]
-struct RawModel {
+struct RawModel<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     unk_id: Option<u32>,
     byte_fallback: Option<bool>,
-    vocab: Vec<(String, f64)>,
+    #[serde(borrow, deserialize_with = "deserialize_unigram_vocab")]
+    vocab: Vec<(Cow<'a, str>, f64)>,
 }
 
 #[cfg(test)]
@@ -971,6 +1219,20 @@ mod window_tests {
         // The same ring slot will successively hold starts and continuations.
         assert_eq!(u.viterbi_count(&"🚀☁🚀".repeat(2000)), 6000);
         assert_eq!(u.viterbi_count(&"🪐🛸🌔".repeat(800)), 1);
+        // Also exercise ring-buffer wraparound in `viterbi_count_sp_raw` (> 1024-byte leading-space word).
+        let sp_u = tokenizer(vec![
+            ("<unk>".into(), 0.0),
+            ("▁".into(), -1.0),
+            ("▁a".into(), -0.5),
+            ("ab".into(), -0.5),
+            ("a".into(), -2.0),
+            ("b".into(), -2.0),
+        ]);
+        let long_sp = format!(" {}", "ab".repeat(700));
+        assert_eq!(
+            sp_u.count(&long_sp),
+            sp_u.viterbi_count_bytes_uncached(long_sp.replace(' ', "▁").as_bytes())
+        );
     }
 
     #[test]

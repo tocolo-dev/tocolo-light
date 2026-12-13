@@ -16,6 +16,7 @@ use crate::backends::bpe::{
 };
 use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
@@ -967,8 +968,12 @@ impl ByteLevelBpe {
         }
         let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
         let whole_vocab = if ignore_merges {
-            let mut decoded_with_id: Vec<(u32, &String)> =
-                parsed.model.vocab.iter().map(|(k, &id)| (id, k)).collect();
+            let mut decoded_with_id: Vec<(u32, &str)> = parsed
+                .model
+                .vocab
+                .iter()
+                .map(|(k, &id)| (id, k.as_ref()))
+                .collect();
             decoded_with_id.sort_unstable_by_key(|&(id, _)| Reverse(id));
             let mut builder = PieceSetBuilder::with_capacity(
                 decoded_with_id.len(),
@@ -986,10 +991,14 @@ impl ByteLevelBpe {
             (!builder.is_empty()).then(|| builder.finish())
         } else {
             #[cfg(feature = "parallel")]
-            let mut verified_keys: Vec<(u32, &String)> = {
+            let mut verified_keys: Vec<(u32, &str)> = {
                 use rayon::prelude::*;
-                let entries: Vec<(&String, u32)> =
-                    parsed.model.vocab.iter().map(|(k, &id)| (k, id)).collect();
+                let entries: Vec<(&str, u32)> = parsed
+                    .model
+                    .vocab
+                    .iter()
+                    .map(|(k, &id)| (k.as_ref(), id))
+                    .collect();
                 entries
                     .par_iter()
                     .filter_map(|&(key, id)| {
@@ -1007,19 +1016,19 @@ impl ByteLevelBpe {
                     .collect()
             };
             #[cfg(not(feature = "parallel"))]
-            let mut verified_keys: Vec<(u32, &String)> = {
+            let mut verified_keys: Vec<(u32, &str)> = {
                 let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
                 parsed
                     .model
                     .vocab
                     .iter()
                     .filter_map(|(key, &id)| {
-                        let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
+                        let n = decode_gpt2_bytes_stack(key.as_ref(), &u2b, &mut buf)?;
                         if n >= 3
                             && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
                             && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
                         {
-                            Some((id, key))
+                            Some((id, key.as_ref()))
                         } else {
                             None
                         }
@@ -2840,13 +2849,78 @@ fn decode_gpt2_bytes_into(s: &str, u2b: &[u16; 324], out: &mut Vec<u8>) -> bool 
     true
 }
 
+/// Zero-copy `Cow<'de, str>` wrapper that truly borrows unescaped JSON strings
+/// (`serde`'s built-in `Deserialize for Cow<str>` always allocates via `deserialize_string`).
+pub(crate) struct BorrowedStr<'de>(pub(crate) Cow<'de, str>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for BorrowedStr<'a> {
+    #[inline]
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StrVisitor;
+        impl<'de> serde::de::Visitor<'de> for StrVisitor {
+            type Value = BorrowedStr<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string")
+            }
+            #[inline]
+            fn visit_borrowed_str<E: serde::de::Error>(
+                self,
+                v: &'de str,
+            ) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(Cow::Borrowed(v)))
+            }
+            #[inline]
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(Cow::Owned(v.to_owned())))
+            }
+            #[inline]
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(BorrowedStr(Cow::Owned(v)))
+            }
+        }
+        deserializer.deserialize_str(StrVisitor)
+    }
+}
+
+/// Deserialize a Hugging Face `vocab` JSON map directly into `FxHashMap<Cow<'de, str>, u32>`
+/// without SipHash or per-key `String` allocations on unescaped entries.
+pub(crate) fn deserialize_vocab_map<'de: 'a, 'a, D>(
+    deserializer: D,
+) -> Result<FxHashMap<Cow<'a, str>, u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct VocabVisitor;
+    impl<'de> serde::de::Visitor<'de> for VocabVisitor {
+        type Value = FxHashMap<Cow<'de, str>, u32>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a vocabulary map")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = FxHashMap::with_capacity_and_hasher(
+                map.size_hint().unwrap_or(0),
+                Default::default(),
+            );
+            while let Some((BorrowedStr(k), v)) = map.next_entry::<BorrowedStr<'de>, u32>()? {
+                out.insert(k, v);
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_map(VocabVisitor)
+}
+
 #[derive(Deserialize)]
-struct RawTokenizer {
+struct RawTokenizer<'a> {
     #[serde(default)]
     added_tokens: Vec<RawAddedToken>,
     normalizer: Option<RawNormalizer>,
     pre_tokenizer: Option<RawPreTokenizer>,
-    model: RawModel,
+    #[serde(borrow)]
+    model: RawModel<'a>,
 }
 
 #[derive(Deserialize)]
@@ -2915,7 +2989,7 @@ struct RawPattern {
 }
 
 #[derive(Deserialize)]
-struct RawModel {
+struct RawModel<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     dropout: Option<f32>,
@@ -2925,21 +2999,69 @@ struct RawModel {
     unk_token: Option<String>,
     #[serde(default)]
     byte_fallback: bool,
-    vocab: std::collections::HashMap<String, u32>,
-    merges: Vec<RawMerge>,
+    #[serde(borrow, deserialize_with = "deserialize_vocab_map")]
+    vocab: FxHashMap<Cow<'a, str>, u32>,
+    #[serde(borrow)]
+    merges: Vec<RawMerge<'a>>,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(crate) enum RawMerge {
-    Str(String),
-    Pair(String, String),
+/// Zero-copy BPE merge entry parsed directly from either `"a b"` or `["a", "b"]` without
+/// `#[serde(untagged)]` intermediate `Content` buffering.
+pub(crate) enum RawMerge<'de> {
+    Str(Cow<'de, str>),
+    Pair(Cow<'de, str>, Cow<'de, str>),
 }
 
-impl RawMerge {
+impl<'de: 'a, 'a> Deserialize<'de> for RawMerge<'a> {
+    #[inline]
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MergeVisitor;
+        impl<'de> serde::de::Visitor<'de> for MergeVisitor {
+            type Value = RawMerge<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a merge string or two-element string array")
+            }
+            #[inline]
+            fn visit_borrowed_str<E: serde::de::Error>(
+                self,
+                v: &'de str,
+            ) -> Result<Self::Value, E> {
+                Ok(RawMerge::Str(Cow::Borrowed(v)))
+            }
+            #[inline]
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(RawMerge::Str(Cow::Owned(v.to_owned())))
+            }
+            #[inline]
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(RawMerge::Str(Cow::Owned(v)))
+            }
+            #[inline]
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let BorrowedStr(a) = seq
+                    .next_element::<BorrowedStr<'de>>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
+                let BorrowedStr(b) = seq
+                    .next_element::<BorrowedStr<'de>>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(1, &self))?;
+                if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    return Err(serde::de::Error::invalid_length(3, &self));
+                }
+                Ok(RawMerge::Pair(a, b))
+            }
+        }
+        deserializer.deserialize_any(MergeVisitor)
+    }
+}
+
+impl RawMerge<'_> {
+    #[inline]
     pub(crate) fn as_pair(&self) -> Option<(&str, &str)> {
         match self {
-            Self::Pair(a, b) => Some((a.as_str(), b.as_str())),
+            Self::Pair(a, b) => Some((a.as_ref(), b.as_ref())),
             Self::Str(s) => s.split_once(' '),
         }
     }

@@ -61,7 +61,7 @@ impl PrependScheme {
         }
     }
 
-    fn enabled(self, orig_start: usize) -> bool {
+    pub(super) fn enabled(self, orig_start: usize) -> bool {
         match self {
             Self::Always => true,
             Self::First => orig_start == 0,

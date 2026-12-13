@@ -239,7 +239,7 @@ impl<'a, T: Copy> MergeCache<'a, T> {
 }
 
 /// Compact open-addressed table mapping byte slices in a single flat arena to BPE ranks.
-struct RankTable {
+pub(super) struct RankTable {
     arena: Vec<u8>,
     slots: Vec<Slot>,
     mask: usize,
@@ -255,7 +255,7 @@ struct RankTable {
 }
 
 impl RankTable {
-    fn from_entries<'a>(
+    pub(super) fn from_entries<'a>(
         count: usize,
         entries: impl Iterator<Item = (&'a [u8], Rank)>,
     ) -> Result<Self, Error> {
@@ -364,7 +364,12 @@ impl RankTable {
     }
 
     #[inline(always)]
-    fn is_single_token_fast(&self, bytes: &[u8]) -> bool {
+    pub(super) fn all_single_bytes(&self) -> bool {
+        self.all_single_bytes
+    }
+
+    #[inline(always)]
+    pub(super) fn is_single_token_fast(&self, bytes: &[u8]) -> bool {
         let len = bytes.len();
         if len == 1 && self.all_single_bytes {
             return true;
@@ -386,7 +391,7 @@ impl RankTable {
     }
 
     #[inline]
-    fn get(&self, bytes: &[u8]) -> Option<Rank> {
+    pub(super) fn get(&self, bytes: &[u8]) -> Option<Rank> {
         if let [a, b] = bytes
             && let Some(&rank) = self.pairs.get(u16::from_le_bytes([*a, *b]) as usize)
         {

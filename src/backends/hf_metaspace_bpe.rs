@@ -7,6 +7,7 @@
 use crate::Error;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, MergeTable, PieceSet, PieceSetBuilder, RawAddedToken, RawMerge,
+    deserialize_vocab_map,
 };
 use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_into};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
@@ -384,6 +385,10 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
                     if let Some(collapsed) = collapse_multi_spaces(&cur) {
                         cur = Cow::Owned(collapsed);
                     }
+                } else if regex.as_str() == r"\s{2,}|[\n\r\t]" && to == " " && cur.is_ascii() {
+                    if let Some(collapsed) = collapse_deberta_ascii_ws(&cur) {
+                        cur = Cow::Owned(collapsed);
+                    }
                 } else if let Cow::Owned(s) = regex.replace_all(&cur, regex::NoExpand(to.as_str()))
                 {
                     cur = Cow::Owned(s);
@@ -468,6 +473,57 @@ fn collapse_multi_spaces(text: &str) -> Option<String> {
             }
             out.push_str(&text[seg_start..i]);
         }
+    }
+    Some(out)
+}
+
+/// Fast ASCII equivalent of `Regex::new(r"\s{2,}|[\n\r\t]").replace_all(text, " ")` (DeBERTa-v2/v3).
+/// On ASCII, Rust `regex` `\s` matches `b' ' | 0x09..=0x0d`. Single `' '`, `\x0b`, or `\x0c`
+/// outside a `\s{2,}` run is preserved verbatim; any `\n`/`\r`/`\t` or `>= 2` `\s` run becomes `" "`.
+fn collapse_deberta_ascii_ws(text: &str) -> Option<String> {
+    #[inline(always)]
+    fn is_ws(b: u8) -> bool {
+        matches!(b, b' ' | 0x09..=0x0d)
+    }
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut first = None;
+    let mut i = 0usize;
+    while i < n {
+        let b = bytes[i];
+        if is_ws(b) && (matches!(b, b'\n' | b'\r' | b'\t') || (i + 1 < n && is_ws(bytes[i + 1]))) {
+            first = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let start = first?;
+    let mut out = String::with_capacity(n);
+    out.push_str(&text[..start]);
+    let mut copied = start;
+    i = start;
+    while i < n {
+        let b = bytes[i];
+        if is_ws(b) {
+            let run_start = i;
+            let mut j = i + 1;
+            while j < n && is_ws(bytes[j]) {
+                j += 1;
+            }
+            if j - run_start >= 2 || matches!(b, b'\n' | b'\r' | b'\t') {
+                if run_start > copied {
+                    out.push_str(&text[copied..run_start]);
+                }
+                out.push(' ');
+                copied = j;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    if copied < n {
+        out.push_str(&text[copied..]);
     }
     Some(out)
 }
@@ -730,7 +786,7 @@ impl MetaspaceBpe {
             let mut all_valid_utf8_present = true;
             for (b, slot) in ids.iter_mut().enumerate() {
                 let key = format!("<0x{b:02X}>");
-                if let Some(&id) = parsed.model.vocab.get(&key) {
+                if let Some(&id) = parsed.model.vocab.get(key.as_str()) {
                     *slot = id;
                     any_present = true;
                 } else if b != 0xC0 && b != 0xC1 && b < 0xF5 {
@@ -983,17 +1039,16 @@ impl MetaspaceBpe {
         #[cfg(feature = "parallel")]
         let mut verified_with_id: Vec<(u32, &str)> = {
             use rayon::prelude::*;
-            let keys: Vec<(&String, u32)> = parsed
+            let keys: Vec<(&str, u32)> = parsed
                 .model
                 .vocab
                 .iter()
                 .filter(|(k, _)| (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&k.len()))
-                .map(|(k, &id)| (k, id))
+                .map(|(k, &id)| (k.as_ref(), id))
                 .collect();
             keys.par_iter()
                 .filter_map(|&(key, id)| {
-                    (model.count_bpe_chunk_uncached(key, false, false) == 1)
-                        .then_some((id, key.as_str()))
+                    (model.count_bpe_chunk_uncached(key, false, false) == 1).then_some((id, key))
                 })
                 .collect()
         };
@@ -1004,9 +1059,9 @@ impl MetaspaceBpe {
             .iter()
             .filter_map(|(key, &id)| {
                 if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&key.len())
-                    && model.count_bpe_chunk_uncached(key, false, false) == 1
+                    && model.count_bpe_chunk_uncached(key.as_ref(), false, false) == 1
                 {
-                    Some((id, key.as_str()))
+                    Some((id, key.as_ref()))
                 } else {
                     None
                 }
@@ -2606,12 +2661,13 @@ fn parse_norm_steps_bounded(
 }
 
 #[derive(Deserialize)]
-struct RawTokenizer {
+struct RawTokenizer<'a> {
     #[serde(default)]
     added_tokens: Vec<RawAddedToken>,
     normalizer: Option<RawNorm>,
     pre_tokenizer: Option<RawPreTok>,
-    model: RawModel,
+    #[serde(borrow)]
+    model: RawModel<'a>,
 }
 
 #[derive(Deserialize)]
@@ -2650,7 +2706,7 @@ struct RawPreTok {
 }
 
 #[derive(Deserialize)]
-struct RawModel {
+struct RawModel<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     dropout: Option<f32>,
@@ -2660,8 +2716,10 @@ struct RawModel {
     fuse_unk: Option<bool>,
     byte_fallback: Option<bool>,
     ignore_merges: Option<bool>,
-    vocab: std::collections::HashMap<String, u32>,
-    merges: Vec<RawMerge>,
+    #[serde(borrow, deserialize_with = "deserialize_vocab_map")]
+    vocab: FxHashMap<Cow<'a, str>, u32>,
+    #[serde(borrow)]
+    merges: Vec<RawMerge<'a>>,
 }
 
 #[cfg(all(test, feature = "hf-tokenizers"))]
@@ -2939,6 +2997,37 @@ mod unit_tests {
                 .unwrap();
             ref_m.simple_replace_space = false;
             assert_eq!(m.count(&big), ref_m.count(&big), "big scheme={scheme}");
+        }
+    }
+
+    #[test]
+    fn collapse_deberta_ascii_ws_matches_regex_exhaustively() {
+        let re = Regex::new(r"\s{2,}|[\n\r\t]").unwrap();
+        for s in [
+            "",
+            "a b c",
+            "a\x0bb\x0cc",
+            "a\x0b b",
+            "a\x0c\tb",
+            "a\tb\nc\rd",
+            "  a   b\n\n c \r\n\t d  ",
+            "\n",
+            "\t",
+            "\x0b",
+            "\x0b\x0b",
+            " ",
+            "  ",
+        ] {
+            let expected = re.replace_all(s, " ");
+            let got = collapse_deberta_ascii_ws(s)
+                .map(Cow::Owned)
+                .unwrap_or(Cow::Borrowed(s));
+            assert_eq!(got, expected, "input={s:?}");
+            assert_eq!(
+                matches!(got, Cow::Borrowed(_)),
+                matches!(expected, Cow::Borrowed(_)),
+                "borrow mismatch for {s:?}"
+            );
         }
     }
 }

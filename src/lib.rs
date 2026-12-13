@@ -700,8 +700,171 @@ fn validate_hf_json_safety(bytes: &[u8]) -> Result<(Option<String>, bool), Error
         Ok(())
     }
 
-    let parsed: PartialHeader =
-        serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+    struct HeaderSlices<'a> {
+        norm: Option<&'a [u8]>,
+        pretok: Option<&'a [u8]>,
+        model_type: Option<&'a [u8]>,
+    }
+
+    /// Fast byte-level JSON slice extractor for the 3 small header fields (`normalizer`,
+    /// `pre_tokenizer`, and `model.type`), skipping multi-megabyte `vocab` and `merges` payloads
+    /// with `memchr`. Returns `None` on any unusual/escaped/duplicate/malformed syntax so the
+    /// caller falls back to full `serde_json::from_slice::<PartialHeader>`.
+    fn scan_hf_header_slices(bytes: &[u8]) -> Option<HeaderSlices<'_>> {
+        #[inline(always)]
+        fn skip_ws(b: &[u8], mut i: usize) -> usize {
+            while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\r' | b'\n') {
+                i += 1;
+            }
+            i
+        }
+        #[inline(always)]
+        fn skip_string(b: &[u8], mut i: usize) -> Option<usize> {
+            if b.get(i) != Some(&b'"') {
+                return None;
+            }
+            i += 1;
+            while i < b.len() {
+                let rel = memchr::memchr2(b'"', b'\\', &b[i..])?;
+                i += rel;
+                if b[i] == b'"' {
+                    return Some(i + 1);
+                }
+                i += 2; // Skip escaped byte (`\uXXXX` stays inside quotes cleanly).
+            }
+            None
+        }
+        fn skip_value(b: &[u8], start: usize) -> Option<usize> {
+            let mut i = skip_ws(b, start);
+            let first = *b.get(i)?;
+            match first {
+                b'"' => skip_string(b, i),
+                b'{' | b'[' => {
+                    let (open, close) = if first == b'{' {
+                        (b'{', b'}')
+                    } else {
+                        (b'[', b']')
+                    };
+                    let mut depth = 1usize;
+                    i += 1;
+                    while i < b.len() && depth > 0 {
+                        let rel = memchr::memchr3(b'"', open, close, &b[i..])?;
+                        i += rel;
+                        let c = b[i];
+                        if c == b'"' {
+                            i = skip_string(b, i)?;
+                        } else if c == open {
+                            depth += 1;
+                            if depth > 256 {
+                                return None;
+                            }
+                            i += 1;
+                        } else {
+                            depth -= 1;
+                            i += 1;
+                        }
+                    }
+                    (depth == 0).then_some(i)
+                }
+                _ => {
+                    while i < b.len()
+                        && !matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']')
+                    {
+                        i += 1;
+                    }
+                    (i > start).then_some(i)
+                }
+            }
+        }
+        fn scan_object_fields<'a>(
+            b: &'a [u8],
+            mut on_field: impl FnMut(&'a [u8], &'a [u8]) -> bool,
+        ) -> Option<()> {
+            let mut i = skip_ws(b, 0);
+            if b.get(i) != Some(&b'{') {
+                return None;
+            }
+            i = skip_ws(b, i + 1);
+            if b.get(i) == Some(&b'}') {
+                return (skip_ws(b, i + 1) == b.len()).then_some(());
+            }
+            loop {
+                if b.get(i) != Some(&b'"') {
+                    return None;
+                }
+                let k_end = skip_string(b, i)?;
+                let key = &b[i + 1..k_end - 1];
+                if memchr::memchr(b'\\', key).is_some() {
+                    return None;
+                }
+                i = skip_ws(b, k_end);
+                if b.get(i) != Some(&b':') {
+                    return None;
+                }
+                let v_start = skip_ws(b, i + 1);
+                let v_end = skip_value(b, v_start)?;
+                if !on_field(key, &b[v_start..v_end]) {
+                    return None;
+                }
+                i = skip_ws(b, v_end);
+                match b.get(i)? {
+                    b',' => i = skip_ws(b, i + 1),
+                    b'}' => return (skip_ws(b, i + 1) == b.len()).then_some(()),
+                    _ => return None,
+                }
+            }
+        }
+
+        let mut norm: Option<&[u8]> = None;
+        let mut pretok: Option<&[u8]> = None;
+        let mut model: Option<&[u8]> = None;
+        scan_object_fields(bytes, |key, val| match key {
+            b"normalizer" => norm.replace(val).is_none(),
+            b"pre_tokenizer" => pretok.replace(val).is_none(),
+            b"model" => model.replace(val).is_none(),
+            _ => true,
+        })?;
+        let mut model_type: Option<&[u8]> = None;
+        if let Some(m) = model
+            && m != b"null"
+        {
+            scan_object_fields(m, |key, val| {
+                !(key == b"type" && model_type.replace(val).is_some())
+            })?;
+        }
+        Some(HeaderSlices {
+            norm,
+            pretok,
+            model_type,
+        })
+    }
+
+    let parsed: PartialHeader = if let Some(slices) = scan_hf_header_slices(bytes) {
+        let normalizer = match slices.norm {
+            Some(s) => serde_json::from_slice::<Option<serde_json::Value>>(s)
+                .map_err(|e| Error::Artifact(e.to_string()))?,
+            None => None,
+        };
+        let pre_tokenizer = match slices.pretok {
+            Some(s) => serde_json::from_slice::<Option<serde_json::Value>>(s)
+                .map_err(|e| Error::Artifact(e.to_string()))?,
+            None => None,
+        };
+        let model = match slices.model_type {
+            Some(s) => Some(PartialModelHeader {
+                kind: serde_json::from_slice::<Option<String>>(s)
+                    .map_err(|e| Error::Artifact(e.to_string()))?,
+            }),
+            None => None,
+        };
+        PartialHeader {
+            normalizer,
+            pre_tokenizer,
+            model,
+        }
+    } else {
+        serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?
+    };
     if let Some(ref norm) = parsed.normalizer {
         let mut steps = 0usize;
         let mut expansion = 1usize;

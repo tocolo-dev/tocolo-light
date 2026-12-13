@@ -4107,6 +4107,7 @@ fn gemini_response_format_accepts_snake_case_json_schema_alias() {
     assert_ne!(snake, no_schema);
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn gemma4_gemini_request_requires_artifact_without_cache() {
     use serde_json::json;
@@ -4132,6 +4133,7 @@ fn gemma4_gemini_request_requires_artifact_without_cache() {
     }
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn openai_profile_chat_rejects_empty_messages_on_direct_gpt5_and_6() {
     use serde_json::json;
