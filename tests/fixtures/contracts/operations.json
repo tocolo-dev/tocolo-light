@@ -289,7 +289,7 @@
   {
     "id": "claude.parallel",
     "model": "claude-sonnet-5-5",
-    "source": "Same initial 341 as claude.serial. Add 3 + 44 before the breakpoint, then 23 + 3 + 6",
+    "source": "Same initial 341 as claude.serial. Add 3 + 44 before the breakpoint, then 23 + 3 + 6 plus two 30-token result frames",
     "payload": {
       "op": "anthropic_messages_detailed",
       "request": {
@@ -307,7 +307,7 @@
         ]
       }
     },
-    "expected": {"total": 420, "quality": "estimate", "cached_input_tokens": 388, "breakdown": {"text": 12, "framing": 14, "tools": 394}}
+    "expected": {"total": 480, "quality": "estimate", "cached_input_tokens": 388, "breakdown": {"text": 12, "framing": 14, "tools": 454}}
   },
   {
     "id": "nova.video-cap",

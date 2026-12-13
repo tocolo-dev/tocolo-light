@@ -127,6 +127,9 @@ pub(in crate::request) fn count_canonical(
         cap.message_extra_framing.reserve(request.messages.len());
         // Trimming can turn a continuation into a standalone turn.
         cap.additive_messages = !may_prefill && per_turn == 3;
+        // A retained suffix keeps the same call/result links and completed
+        // thoughts. Tool declarations also rule out short dialogue frames.
+        cap.additive_tool_prefix = cap.additive_messages && !request.tools.is_empty();
     }
 
     let non_system_turns = request
@@ -559,6 +562,7 @@ pub(super) fn count_anthropic_single_pass(
         && !request.has_context_controls();
     let mut declared = history::tool_lookup(request.tools.iter().map(|tool| tool.name.as_str()));
     let mut result_tokens = 0;
+    let mut parallel_frame = 0;
     for (idx, msg) in request.messages.iter().enumerate() {
         msg.role()?;
         let frame = if idx == 0 {
@@ -633,6 +637,14 @@ pub(super) fn count_anthropic_single_pass(
                 } else {
                     Vec::new().into_iter()
                 };
+                let reply_frame = std::mem::replace(
+                    &mut parallel_frame,
+                    history::parallel_result_frame(
+                        blocks,
+                        costs.len(),
+                        request.messages.get(idx + 1),
+                    ),
+                );
                 message.tools = std::mem::take(&mut result_tokens);
                 add_tokens(&mut running, message.tools)?;
                 let image_frame = if simple
@@ -675,6 +687,12 @@ pub(super) fn count_anthropic_single_pass(
                         }
                         result_tokens = pair.as_ref().map_or(0, |p| p.result);
                         continue;
+                    }
+                    // Charge each result when reached. A cache marker may be
+                    // inside its text or between two replies.
+                    if reply_frame != 0 && matches!(b, Block::ToolResult { .. }) {
+                        add_tokens(&mut acc.breakdown.tools, reply_frame)?;
+                        add_tokens(acc.running, reply_frame)?;
                     }
                     // A marker on text preceding the image must exclude its frame.
                     if image_frame != 0 && matches!(b, Block::Image { .. }) {

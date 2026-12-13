@@ -180,6 +180,9 @@ pub(crate) struct SectionCapture {
     /// True when each message's exact marginal cost in `total` is
     /// `messages[i].total() + message_extra_framing[i]`.
     pub additive_messages: bool,
+    /// Whole paired tool turns can be dropped from the start of the history
+    /// even when removing individual messages would change the count.
+    pub additive_tool_prefix: bool,
 }
 
 pub(crate) fn estimate_request_bytes(req: &Request) -> usize {

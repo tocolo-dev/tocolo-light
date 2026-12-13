@@ -298,9 +298,61 @@ fn main() -> Result<(), tocolo::Error> {
         );
     });
     println!(
-        "| `trim_request()` (120 turns, {full} → {} tok) | {:.2} ms | estimate-seeded exact search |",
+        "| `trim_request()` (120 turns, {full} → {} tok) | {:.2} ms | drop oldest turns |",
         full / 3,
         d_trim.as_secs_f64() * 1e3
+    );
+
+    // Reuse the counter and declarations, as in an agent counting its current history.
+    let sonnet = Counter::new("claude-sonnet-5-5", Options::default())?;
+    let mut history = Request {
+        tools: (0..128)
+            .map(|i| tocolo::ToolDefinition {
+                name: format!("report_{i}"),
+                description: Some("Read a report.".into()),
+                parameters: Some(serde_json::json!({
+                    "type":"object","properties":{"id":{"type":"string"}}
+                })),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for i in 0..96 {
+        let id = Some(format!("call_{i}"));
+        let call = tocolo::ToolCall {
+            id: id.clone(),
+            name: history.tools[(41 * i) % history.tools.len()].name.clone(),
+            arguments: format!(r#"{{"id":"{i}"}}"#),
+        };
+        let mut reply = Message::text(Role::Tool, "Report received.");
+        reply.tool_call_id = id;
+        history.messages.extend([
+            Message::text(Role::User, "Find the English and Korean reports."),
+            Message {
+                role: Role::Assistant,
+                tool_calls: vec![call],
+                ..Default::default()
+            },
+            reply,
+        ]);
+    }
+    let mut half = history.clone();
+    half.messages.drain(..history.messages.len() / 2);
+    let options = TrimOptions {
+        max_tokens: sonnet.count_request(&half)?.total,
+        ..Default::default()
+    };
+    assert_eq!(sonnet.trim_request(&history, options)?.request, half);
+    let count = bench(3, 30, || {
+        std::hint::black_box(sonnet.count_request(&history).unwrap());
+    });
+    let trim = bench(3, 30, || {
+        std::hint::black_box(sonnet.trim_request(&history, options).unwrap());
+    });
+    println!(
+        "| `claude-sonnet-5-5` (128 tools, 96 calls) | {:.2} µs | warm count, {:.2} µs to trim half the history |",
+        count.as_secs_f64() * 1e6,
+        trim.as_secs_f64() * 1e6
     );
 
     let open_verified = |id: &str, opts: Options| -> Option<Counter> {

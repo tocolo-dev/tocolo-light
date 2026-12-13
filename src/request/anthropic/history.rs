@@ -103,12 +103,7 @@ fn simple_exchange(msg: &AnthropicMessage, next: &AnthropicMessage) -> bool {
                 Block::Text { .. } | Block::Thinking { .. } | Block::RedactedThinking { .. }
             )
         })
-        && match result {
-            ToolResultContent::String(s) => !s.is_empty(),
-            ToolResultContent::Blocks(bs) => {
-                matches!(bs.as_slice(), [Block::Text { text, .. }] if !text.is_empty())
-            }
-        }
+        && result.single_text()
 }
 
 impl AnthropicMessages {
@@ -305,6 +300,15 @@ pub(in crate::request) fn pinned_history(
 }
 
 impl ToolResultContent {
+    fn single_text(&self) -> bool {
+        match self {
+            Self::String(s) => !s.is_empty(),
+            Self::Blocks(bs) => {
+                matches!(bs.as_slice(), [Block::Text { text, .. }] if !text.is_empty())
+            }
+        }
+    }
+
     fn is_text_response(&self) -> bool {
         match self {
             Self::String(s) => !s.is_empty(),
@@ -568,7 +572,7 @@ impl ToolFrames {
 }
 
 // Multiple calls share one assistant message. The measured contribution is
-// the Sonnet 5 call frame on these families. Result wrappers do not transfer.
+// the Sonnet 5 call frame on these families. Results have their own frame.
 // Count each call separately so a cache breakpoint can land between them.
 pub(super) fn parallel_enabled(model: &str) -> bool {
     matches!(
@@ -661,4 +665,50 @@ pub(super) fn native_parallel(
             _ => None,
         }),
     )
+}
+
+// Native parallel calls have already passed the name, argument and ID guards.
+// A canonical message keeps only the first result ID. It cannot establish
+// that the whole batch arrived, so this estimate is native-only.
+pub(super) fn parallel_result_frame(
+    assistant: &[Block],
+    calls: usize,
+    next: Option<&AnthropicMessage>,
+) -> u64 {
+    if calls == 0 {
+        return 0;
+    }
+    let Some(AnthropicMessage {
+        role,
+        content: Content::Blocks(blocks),
+    }) = next
+    else {
+        return 0;
+    };
+    let Some((results, trailing)) = blocks.split_at_checked(calls) else {
+        return 0;
+    };
+    if role != "user" || !trailing.iter().all(|b| matches!(b, Block::Text { .. })) {
+        return 0;
+    }
+    for (call, result) in assistant[assistant.len() - calls..].iter().zip(results) {
+        let (
+            Block::ToolUse { id: Some(id), .. },
+            Block::ToolResult {
+                tool_use_id: Some(reply),
+                content: Some(text),
+                is_error: None | Some(false),
+                ..
+            },
+        ) = (call, result)
+        else {
+            return 0;
+        };
+        if id != reply || !text.single_text() {
+            return 0;
+        }
+    }
+    // Six paired increments left 451 tokens for 15 text results after
+    // subtracting assistant output, visible reply text and the user frame.
+    30
 }

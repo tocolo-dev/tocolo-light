@@ -329,6 +329,45 @@ fn interrupted_thinking_stays_in_the_active_tool_turn() {
 }
 
 #[test]
+fn trimming_whole_tool_turns_matches_recounting_each_retained_history() {
+    use tocolo::{Message, Role, TrimStrategy};
+    for model in ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-sonnet-5-5"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let mut req = serialized_request(&chain(json!({"key":"value"})));
+        let mut answer = Message::text(Role::Assistant, "Found it.");
+        answer.reasoning_content = Some("This answer closes the tool loop.".into());
+        req.messages.push(answer);
+        req.messages.push(Message::text(Role::User, "Next?"));
+        req.messages
+            .insert(0, Message::text(Role::Developer, "Pinned"));
+        // The developer message and final user always stay. The call and
+        // result must travel together, including when we keep the first user.
+        for (strategy, cuts) in [
+            (TrimStrategy::DropOldest, [1..2, 1..3, 1..2]),
+            (TrimStrategy::KeepFirstAndLast, [2..4, 2..3, 1..2]),
+        ] {
+            let mut expected = req.clone();
+            for cut in cuts {
+                expected.messages.drain(cut);
+                let count = c.count_request(&expected).unwrap();
+                let result = c
+                    .trim_request(
+                        &req,
+                        TrimOptions {
+                            max_tokens: count.total,
+                            strategy,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(result.request, expected);
+                assert_eq!(result.count, count);
+            }
+        }
+    }
+}
+
+#[test]
 fn dropping_half_a_pair_recounts_the_survivor() {
     let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
     let body = chain(json!({"key":"value"}));

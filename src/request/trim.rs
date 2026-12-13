@@ -229,13 +229,23 @@ impl Counter {
         };
 
         let n = drop_order.len();
+        // A pinned first user cannot start a call or a thought that depends
+        // on the first surviving message. Keep truncation checks separate
+        // because editing a result can still change the cost of its call.
+        let additive_drops = cap.additive_messages
+            || (cap.additive_tool_prefix
+                && options.preserve_tool_pairs
+                && (options.strategy == TrimStrategy::DropOldest
+                    || groups
+                        .first()
+                        .is_some_and(|g| request.messages[g[0]].role == Role::User)));
         let mut min_candidate = None;
         // A pinned assistant's next message can change as we drop middle
         // groups. In particular, a hidden thought can reappear, so totals
         // need not decrease. Search each kind of link independently. This
         // takes a linear scan and logarithmic recounts, even for long traces.
         if n > 1
-            && !cap.additive_messages
+            && !additive_drops
             && options.strategy == TrimStrategy::KeepFirstAndLast
             && self.model().backend == crate::Backend::Claude
             && let Some(choices) = claude_drop_sets(request, &groups)
@@ -282,7 +292,7 @@ impl Counter {
         // per-message breakdowns + framing during the initial count, so selecting the minimum
         // prefix of `drop_order` takes O(M) integer prefix sums with zero intermediate clones or
         // recounts, building the final trimmed `Request` once.
-        if n > 0 && cap.additive_messages {
+        if n > 0 && additive_drops {
             let claude_dialogue = self.model().backend == crate::Backend::Claude
                 && request.tools.is_empty()
                 && request.response_format.is_none();
