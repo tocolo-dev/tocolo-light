@@ -649,11 +649,19 @@ fn count_pdf(
         // The serving endpoint and file detail can change page processing.
         // Keep the existing planning allowance visible, including on digital
         // documents where all text was successfully extracted.
-        const OPENAI_PDF: &str = "OpenAI PDF pages use a fixed visual allowance. Hosted detail and extraction can change the count.";
-        if counter.model().pdf == Some(crate::PdfRule::OpenAi)
-            && !warnings.iter().any(|w| w == OPENAI_PDF)
+        let allowance = match counter.model().pdf {
+            Some(crate::PdfRule::OpenAi) => Some(
+                "OpenAI PDF pages use a fixed visual allowance. Hosted detail and extraction can change the count.",
+            ),
+            Some(crate::PdfRule::Gemini25) => Some(
+                "Gemini PDF pages use a fixed allowance of 258 tokens per page. Hosted counts can be higher.",
+            ),
+            _ => None,
+        };
+        if let Some(note) = allowance
+            && !warnings.iter().any(|w| w == note)
         {
-            warnings.push(OPENAI_PDF.into());
+            warnings.push(note.into());
         }
         if pdf.scanned_warning {
             warnings.push(

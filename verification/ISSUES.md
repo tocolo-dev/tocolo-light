@@ -329,7 +329,7 @@ Claude citation overhead varies by model and document. The [recorded cases](../d
 
 ### V-071 · Identical Gemini bodies can produce different reported input totals
 
-[Recorded responses](../docs/studies/gemini-media.md#why-a-total-can-still-differ) from the Developer API and Vertex AI diverge on ordinary text, tools, structured output and some media. Keep the SDK-oriented text count. Before adding endpoint-specific behavior, compare identical bodies directly on each service and separate preflight, generation and cache metrics. A gateway cannot establish which settings either direct endpoint used.
+[Recorded responses](../docs/studies/gemini-media.md#why-a-total-can-still-differ) from the Developer API and Vertex AI diverge on ordinary text, tools, structured output and some media. Keep the SDK-oriented text count. Detailed requests flag the fixed legacy PDF allowance. Before adding endpoint-specific behavior, compare identical bodies directly on each service, verify the returned model version after redirects and separate preflight, generation and cache metrics. A gateway cannot establish which settings either direct endpoint used.
 
 ### V-072 · Final usage can include work missing from the input
 

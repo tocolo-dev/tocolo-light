@@ -486,6 +486,39 @@ fn openai_prompts_disclose_the_fixed_pdf_allowance_once() {
 
 #[cfg(feature = "pdf")]
 #[test]
+fn gemini_legacy_pdf_allowance_is_disclosed_once_per_request() {
+    let cache = std::env::var_os("TOCOLO_TEST_CACHE").map(std::path::PathBuf::from);
+    let c = Counter::new(
+        "gemini-2.5-flash",
+        Options {
+            cache: cache.as_deref(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let pdf = include_bytes!("fixtures/two-pages.pdf");
+    let data = inline("application/pdf", &URL_SAFE_NO_PAD.encode(pdf));
+    let req = generation(vec![data.clone(), data]);
+    let count = c.count_request(&req.to_canonical().unwrap()).unwrap();
+    assert_eq!(count.breakdown.pdf, 4 * 258);
+    assert_eq!(count.warnings.len(), 1);
+    assert!(count.warnings[0].contains("258 tokens per page"));
+    // The native adapter requires the pinned SDK tokenizer even without text.
+    if cache.is_some() {
+        let native = c.gemini_request_detailed(&req).unwrap();
+        assert_eq!(native.breakdown, count.breakdown);
+        assert_eq!(native.warnings, count.warnings);
+    }
+    #[cfg(feature = "cli")]
+    {
+        let profile = c.profile_gemini(&req, None).unwrap();
+        assert_eq!(profile.breakdown, count.breakdown);
+        assert!(profile.warnings.contains(&count.warnings[0]));
+    }
+}
+
+#[cfg(feature = "pdf")]
+#[test]
 fn gemini_explicit_pdf_resolution_keeps_native_text_and_cannot_be_dropped() {
     let c = Counter::new("gemini-4-argon", Options::default()).unwrap();
     let pdf = include_bytes!("fixtures/two-pages.pdf");
@@ -493,6 +526,12 @@ fn gemini_explicit_pdf_resolution_keeps_native_text_and_cannot_be_dropped() {
     let default = generation(vec![tool_result(data.clone())]);
     let count = c.gemini_request_detailed(&default).unwrap();
     assert_eq!(count.breakdown.pdf, 2 * 520);
+    assert!(
+        !count
+            .warnings
+            .iter()
+            .any(|w| w.contains("258 tokens per page"))
+    );
     let double = generation(vec![tool_result(data.clone()), tool_result(data.clone())]);
     let both = c.gemini_request_detailed(&double).unwrap();
     assert_eq!(both.breakdown.pdf, 2 * count.breakdown.pdf);
