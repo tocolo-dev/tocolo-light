@@ -549,8 +549,8 @@ fn gemini_resolutions_are_explicit_and_incompatible_overrides_fail() {
 
 #[cfg(feature = "pdf")]
 #[test]
-fn openai_prompts_disclose_the_fixed_pdf_allowance_once() {
-    let c = Counter::new("gpt-5.6-luna", Options::default()).unwrap();
+fn unmeasured_openai_prompts_disclose_the_fixed_pdf_allowance_once() {
+    let c = Counter::new("gpt-4.1-mini", Options::default()).unwrap();
     let bytes = include_bytes!("fixtures/two-pages.pdf");
     let expected = c.pdf_bytes(bytes).unwrap();
     assert!(!expected.scanned_warning);
@@ -750,3 +750,6 @@ fn chat_refusals_count_as_text_and_audio_references_never_count_as_plain_text() 
     assert!(err.contains("audio") && !err.contains("private_ref"));
     assert!(parse(json!({"role":"user","refusal":"no"})).is_err());
 }
+
+#[path = "request_media/documents.rs"]
+mod documents;

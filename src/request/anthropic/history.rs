@@ -387,7 +387,6 @@ pub(super) struct ToolFrames {
     invocation: u64,
     parameter: u64,
     reply: u64,
-    integers: bool,
     media: bool,
 }
 
@@ -396,25 +395,34 @@ impl ToolFrames {
         invocation: 23,
         parameter: 19,
         reply: 5,
-        integers: false,
         media: false,
     };
 
     pub(super) fn for_model(model: &str) -> Option<Self> {
-        match model {
-            "claude-haiku-4-5"
-            | "claude-haiku-4-5-20251001"
-            | "claude-sonnet-4-5"
-            | "claude-sonnet-4-5-20250929" => Some(Self {
+        if super::is_claude_45_or_46(model) {
+            return Some(Self {
                 invocation: 34,
                 parameter: 15,
                 reply: 11,
-                integers: false,
-                media: true,
+                media: matches!(
+                    model,
+                    "claude-haiku-4-5"
+                        | "claude-haiku-4-5-20251001"
+                        | "claude-sonnet-4-5"
+                        | "claude-sonnet-4-5-20250929"
+                ),
+            });
+        }
+        match model {
+            // Compared with Opus 4.8, one complete group has an extra
+            // 24 tokens across empty, one- and two-argument controls.
+            "claude-opus-4-7" => Some(Self {
+                reply: 29,
+                ..Self::SONNET_5
             }),
-            "claude-sonnet-5" => Some(Self::SONNET_5),
+            "claude-opus-4-8" | "claude-sonnet-5" | "claude-opus-5" | "claude-haiku-5-5"
+            | "claude-opus-5-5" => Some(Self::SONNET_5),
             "claude-sonnet-5-5" => Some(Self {
-                integers: true,
                 media: true,
                 ..Self::SONNET_5
             }),
@@ -432,26 +440,41 @@ impl ToolFrames {
         name: &str,
         input: &Value,
     ) -> Result<Option<ToolPair>, Error> {
-        Ok(self.call_cost(counter, name, input)?.map(|call| ToolPair {
-            call,
-            result: self.reply - 3,
-        }))
+        Ok(self
+            .call_cost(counter, counter.text_tokens(name)?, input)?
+            .map(|call| ToolPair {
+                call,
+                result: self.reply - 3,
+            }))
     }
 
-    fn call_cost(self, counter: &Counter, name: &str, input: &Value) -> Result<Option<u64>, Error> {
+    fn call_cost(
+        self,
+        counter: &Counter,
+        name_tokens: u64,
+        input: &Value,
+    ) -> Result<Option<u64>, Error> {
         let Some(args) = input.as_object().filter(|args| args.len() <= 2) else {
             return Ok(None);
         };
         let mut call = self.invocation - 3;
-        add_tokens(&mut call, counter.text_tokens(name)?)?;
+        add_tokens(&mut call, name_tokens)?;
         for (key, value) in args {
-            let n = match value {
-                Value::String(s) => counter.text_tokens(s)?,
-                Value::Number(n) if self.integers && (n.is_i64() || n.is_u64()) => {
-                    counter.text_tokens(&n.to_string())?
+            // Each parameter is inside the invocation. Treating a number
+            // or a Korean word as a new prompt can insert a leading token
+            // per argument. Strings are already decoded on the wire.
+            let rendered;
+            let text = match value {
+                Value::String(s) => s.as_str(),
+                Value::Bool(true) => "true",
+                Value::Bool(false) => "false",
+                Value::Null => "null",
+                _ => {
+                    rendered = super::framing::spaced_json(value)?;
+                    &rendered
                 }
-                _ => return Ok(None),
             };
+            let n = counter.count_interior_slice(text)?;
             add_tokens(&mut call, self.parameter)?;
             add_tokens(&mut call, counter.text_tokens(key)?)?;
             add_tokens(&mut call, n)?;
@@ -460,7 +483,7 @@ impl ToolFrames {
     }
 
     // Match adjacent invocations and text or single-media returns. Parallel,
-    // nested and incomplete histories retain the ordinary serialized estimate.
+    // unmatched and incomplete histories retain the ordinary serialized estimate.
     pub(super) fn native_pair(
         self,
         counter: &Counter,
@@ -527,7 +550,9 @@ impl ToolFrames {
             result.is_text_response() && trailing.iter().all(|b| matches!(b, Block::Text { .. }));
         let media = media_allowed
             && trailing.is_empty()
-            && self.accepts_media(input)
+            && (self.accepts_media(input)
+                || matches!(result,ToolResultContent::Blocks(bs) if matches!(bs.as_slice(),[Block::Document{..}])
+                && input.as_object().is_some_and(|args|args.len()==1 && args.values().all(Value::is_string))))
             && *is_error != Some(true)
             && result.is_media_response();
         if !text && !media {
@@ -574,25 +599,13 @@ impl ToolFrames {
 // Multiple calls share one assistant message. The measured contribution is
 // the Sonnet 5 call frame on these families. Results have their own frame.
 // Count each call separately so a cache breakpoint can land between them.
-pub(super) fn parallel_enabled(model: &str) -> bool {
-    matches!(
-        model,
-        "claude-haiku-4-5"
-            | "claude-haiku-4-5-20251001"
-            | "claude-sonnet-4-5"
-            | "claude-sonnet-4-5-20250929"
-            | "claude-haiku-5-5"
-            | "claude-sonnet-5-5"
-    )
-}
-
 type Invocation<'a> = (&'a str, &'a str, Cow<'a, Value>);
 
 fn parallel_costs<'a>(
     counter: &Counter,
     declared: &mut impl FnMut(&str) -> bool,
     calls: impl ExactSizeIterator<Item = Option<Invocation<'a>>>,
-) -> Result<Vec<u64>, Error> {
+) -> Result<Vec<ToolPair>, Error> {
     if !(2..=4).contains(&calls.len()) {
         return Ok(Vec::new());
     }
@@ -606,10 +619,21 @@ fn parallel_costs<'a>(
             return Ok(Vec::new());
         }
         ids[i] = id;
-        let Some(cost) = ToolFrames::SONNET_5.call_cost(counter, name, &input)? else {
+        let name_tokens = counter.text_tokens(name)?;
+        let Some(call) = ToolFrames::SONNET_5.call_cost(counter, name_tokens, &input)? else {
             return Ok(Vec::new());
         };
-        costs.push(cost);
+        // The reply repeats the function name. Across a complete
+        // 4.5/4.6 batch each argument contributes 15 frame tokens instead of
+        // the 19 already charged on the assistant side. Preserve the
+        // call prefix, applying that correction only on a matched reply.
+        let result = if super::is_claude_45_or_46(&counter.model().id) {
+            let keys = input.as_object().map_or(0, |args| args.len() as u64);
+            17 + name_tokens - 4 * keys
+        } else {
+            22 + name_tokens
+        };
+        costs.push(ToolPair { call, result });
     }
     Ok(costs)
 }
@@ -618,7 +642,7 @@ pub(super) fn canonical_parallel(
     counter: &Counter,
     declared: &mut impl FnMut(&str) -> bool,
     msg: &Message,
-) -> Result<Vec<u64>, Error> {
+) -> Result<Vec<ToolPair>, Error> {
     if msg.tool_calls.len() < 2
         || msg.role != Role::Assistant
         || msg.tool_call_id.is_some()
@@ -644,7 +668,7 @@ pub(super) fn native_parallel(
     counter: &Counter,
     declared: &mut impl FnMut(&str) -> bool,
     blocks: &[Block],
-) -> Result<Vec<u64>, Error> {
+) -> Result<Vec<ToolPair>, Error> {
     if !matches!(blocks, [.., Block::ToolUse { .. }, Block::ToolUse { .. }]) {
         return Ok(Vec::new());
     }
@@ -670,45 +694,56 @@ pub(super) fn native_parallel(
 // Native parallel calls have already passed the name, argument and ID guards.
 // A canonical message keeps only the first result ID. It cannot establish
 // that the whole batch arrived, so this estimate is native-only.
-pub(super) fn parallel_result_frame(
+pub(super) fn parallel_result_frames(
+    model: &str,
     assistant: &[Block],
-    calls: usize,
+    costs: &[ToolPair],
     next: Option<&AnthropicMessage>,
-) -> u64 {
+) -> Option<[u64; 4]> {
+    let calls = costs.len();
     if calls == 0 {
-        return 0;
+        return None;
     }
-    let Some(AnthropicMessage {
+    let AnthropicMessage {
         role,
         content: Content::Blocks(blocks),
-    }) = next
+    } = next?
     else {
-        return 0;
+        return None;
     };
-    let Some((results, trailing)) = blocks.split_at_checked(calls) else {
-        return 0;
-    };
+    let (results, trailing) = blocks.split_at_checked(calls)?;
     if role != "user" || !trailing.iter().all(|b| matches!(b, Block::Text { .. })) {
-        return 0;
+        return None;
     }
-    for (call, result) in assistant[assistant.len() - calls..].iter().zip(results) {
-        let (
-            Block::ToolUse { id: Some(id), .. },
-            Block::ToolResult {
-                tool_use_id: Some(reply),
-                content: Some(text),
-                is_error: None | Some(false),
-                ..
-            },
-        ) = (call, result)
+    let mut frames = [0; 4];
+    let mut seen = [false; 4];
+    let uses = &assistant[assistant.len() - calls..];
+    for (slot, result) in frames.iter_mut().zip(results) {
+        let Block::ToolResult {
+            tool_use_id: Some(reply),
+            content: Some(text),
+            is_error: None | Some(false),
+            ..
+        } = result
         else {
-            return 0;
+            return None;
         };
-        if id != reply || !text.single_text() {
-            return 0;
+        let i = uses
+            .iter()
+            .position(|b| matches!(b,Block::ToolUse{id:Some(id),..} if id==reply))?;
+        if seen[i] || !text.single_text() {
+            return None;
         }
+        seen[i] = true;
+        *slot = costs[i].result;
     }
-    // Six paired increments left 451 tokens for 15 text results after
-    // subtracting assistant output, visible reply text and the user frame.
-    30
+    // One batch header, charged before the first actual reply.
+    frames[0] += if super::is_claude_45_or_46(model) {
+        25
+    } else if model == "claude-opus-4-7" {
+        27
+    } else {
+        3
+    };
+    Some(frames)
 }

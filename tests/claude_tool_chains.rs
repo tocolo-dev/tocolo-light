@@ -69,7 +69,15 @@ fn prefix(body: &Value) -> Value {
 fn completed_tool_increments_use_raw_strings_and_one_result_wrapper() {
     for (model, frame, key_cost) in [
         ("claude-haiku-4-5", 45, 15),
+        ("claude-opus-4-5", 45, 15),
+        ("claude-opus-4-7", 52, 19),
+        ("claude-opus-4-8", 28, 19),
+        ("claude-haiku-5-5", 28, 19),
+        ("claude-opus-5", 28, 19),
         ("claude-sonnet-4-5-20250929", 45, 15),
+        ("claude-sonnet-4-6", 45, 15),
+        ("claude-opus-4-6", 45, 15),
+        ("claude-opus-5-5", 28, 19),
         ("claude-sonnet-5", 28, 19),
         ("claude-sonnet-5-5", 28, 19),
     ] {
@@ -84,7 +92,15 @@ fn completed_tool_increments_use_raw_strings_and_one_result_wrapper() {
             let visible = args
                 .iter()
                 .map(|(k, v)| {
-                    c.text_tokens(k).unwrap() + c.text_tokens(v.as_str().unwrap()).unwrap()
+                    // The Korean string contributes six interior tokens on
+                    // the measured models. A standalone 4.x prompt can add one.
+                    let value = v.as_str().unwrap();
+                    let tokens = if value == "한글\nR&D" {
+                        6
+                    } else {
+                        c.text_tokens(value).unwrap()
+                    };
+                    c.text_tokens(k).unwrap() + tokens
                 })
                 .sum::<u64>();
             let expected = frame
@@ -419,6 +435,108 @@ fn check_setting(c: &Counter, body: &Value, added: u64) {
 }
 
 #[test]
+fn interleaved_thinking_requires_explicit_metadata_manual_thinking_and_tools() {
+    let beta = "interleaved-thinking-2025-05-14";
+    for (model, extra) in [
+        ("claude-haiku-4-5", 148),
+        ("claude-opus-4-5", 148),
+        ("claude-sonnet-4-6", 18),
+        ("claude-opus-4-6", 0),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let mut body = prefix(&chain(json!({})));
+        let paired = |body: &Value, expected: u64| {
+            let without = count(&c, body);
+            let mut test = body.clone();
+            test["betas"] = json!([beta, beta]);
+            let with = count(&c, &test);
+            assert_eq!(with.total, without.total + expected, "{model}");
+            assert_eq!(with.breakdown.framing, without.breakdown.framing + expected);
+            assert_eq!(
+                with.warnings
+                    .iter()
+                    .any(|s| s == "anthropic_interleaved_thinking_overhead_estimated"),
+                expected != 0
+            );
+            assert!(
+                !with
+                    .warnings
+                    .iter()
+                    .any(|s| s == "anthropic_beta_configuration_not_counted")
+            );
+        };
+        paired(&body, 0);
+        body["thinking"] = json!({"type":"enabled", "budget_tokens":2048});
+        paired(&body, extra);
+        body["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"second","input_schema":{"type":"object"}}));
+        paired(&body, extra);
+        body.as_object_mut().unwrap().remove("tools");
+        paired(&body, 0);
+    }
+
+    let c = Counter::new("claude-haiku-4-5", Options::default()).unwrap();
+    let mut body = prefix(&chain(json!({})));
+    body["thinking"] = json!({"type":"enabled", "budget_tokens":2048});
+    let base = count(&c, &body);
+    body["anthropic_beta"] = json!(["some-other-setting"]);
+    let unknown = count(&c, &body);
+    assert_eq!(unknown.total, base.total);
+    assert!(
+        unknown
+            .warnings
+            .iter()
+            .any(|s| s == "anthropic_beta_configuration_not_counted")
+    );
+    body["anthropic_beta"] = json!([beta]);
+    body["cache_control"] = json!({"type":"ephemeral"});
+    let cached = count(&c, &body);
+    assert!(
+        cached
+            .warnings
+            .iter()
+            .any(|s| s == "anthropic_beta_configuration_not_counted")
+    );
+    assert_eq!(cached.cached_input_tokens, Some(cached.total));
+}
+
+#[test]
+fn parameter_values_are_inside_the_invocation() {
+    // Synthetic count_tokens controls changed only the value of one argument.
+    for (model, base, object) in [
+        ("claude-haiku-4-5", 619, 5),
+        ("claude-sonnet-4-6", 620, 5),
+        ("claude-opus-5-5", 421, 8),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let mut body = chain(json!({}));
+        body["tools"][0] = json!({"name":"lookup_item","description":"Return the color of a synthetic tile.","input_schema":{"type":"object","properties":{"value":{}}}});
+        body["messages"][0]["content"] = json!("Compare the sample colors.");
+        body["messages"][1]["content"][0]["name"] = json!("lookup_item");
+        body["messages"][2]["content"][0]["content"] = json!("ok");
+        for (arg, extra) in [
+            (json!("34"), 0),
+            (json!(34), 0),
+            (json!(false), 0),
+            (json!(null), 0),
+            (json!(-755), 1),
+            (json!(3.75), 2),
+            (json!([1, 2]), 5),
+            (json!({"status":"blue"}), object),
+            (json!("한글\nR&D"), 5),
+        ] {
+            body["messages"][1]["content"][0]["input"] = json!({"value":arg});
+            let actual = count(&c, &body);
+            assert_eq!(actual.total, base + extra, "{model} {arg}");
+            let q: AnthropicMessages = serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(actual, c.count_request(&q.to_canonical().unwrap()).unwrap());
+        }
+    }
+}
+
+#[test]
 fn manual_thinking_with_tools_requires_measured_shape_and_budget() {
     let mut base = prefix(&chain(json!({})));
     base["thinking"] = json!({"type":"enabled","budget_tokens":1024});
@@ -427,6 +545,10 @@ fn manual_thinking_with_tools_requires_measured_shape_and_budget() {
         "claude-haiku-4-5-20251001",
         "claude-sonnet-4-5",
         "claude-sonnet-4-5-20250929",
+        "claude-opus-4-5",
+        "claude-opus-4-5-20251101",
+        "claude-opus-4-6",
+        "claude-sonnet-4-6",
     ] {
         let c = Counter::new(model, Options::default()).unwrap();
         check_setting(&c, &base, 29);
@@ -438,7 +560,7 @@ fn manual_thinking_with_tools_requires_measured_shape_and_budget() {
         auto["thinking"]["budget_tokens"] = json!(16384);
         check_setting(&c, &auto, 29);
     }
-    for model in ["claude-opus-4-5", "claude-sonnet-4-6", "claude-sonnet-5-5"] {
+    for model in ["claude-opus-4-7", "claude-sonnet-5-5"] {
         check_setting(&Counter::new(model, Options::default()).unwrap(), &base, 0);
     }
     let c = Counter::new("claude-haiku-4-5", Options::default()).unwrap();
@@ -588,7 +710,10 @@ fn parallel_frames_require_automatic_controls_and_all_calls_to_qualify() {
     for (path, value) in [
         ("/messages/1/content/1/id", json!(" ")),
         ("/messages/1/content/1/name", json!("absent")),
-        ("/messages/1/content/1/input", json!({"bad":[]})),
+        (
+            "/messages/1/content/1/input",
+            json!({"x":[],"y":true,"z":null}),
+        ),
     ] {
         let mut b = parallel.clone();
         *b.pointer_mut(path).unwrap() = value;
@@ -619,10 +744,9 @@ fn parallel_frames_require_automatic_controls_and_all_calls_to_qualify() {
 fn ambiguous_and_unmeasured_invocations_keep_the_serialized_estimate() {
     let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
     for input in [
-        json!({"a":[]}),
-        json!({"a":1.5}),
-        json!({"a":true}),
-        json!({"a":{}}),
+        json!([]),
+        json!(1.5),
+        json!(null),
         json!({"a":"","b":"","c":""}),
     ] {
         check_serialized(&c, chain(input));
@@ -646,11 +770,7 @@ fn ambiguous_and_unmeasured_invocations_keep_the_serialized_estimate() {
     truncated["messages"].as_array_mut().unwrap().pop();
     check_serialized(&c, truncated);
     check_serialized(
-        &Counter::new("claude-sonnet-4-6", Options::default()).unwrap(),
-        chain(json!({})),
-    );
-    check_serialized(
-        &Counter::new("claude-haiku-4-5", Options::default()).unwrap(),
+        &Counter::new("claude-fable-5-2", Options::default()).unwrap(),
         chain(json!({"a":1})),
     );
 
@@ -824,7 +944,7 @@ fn serialized_request(body: &Value) -> tocolo::Request {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn check_empty_media_call(c: &Counter, body: &Value, call: u64, reply: u64) {
+fn check_empty_media_call(c: &Counter, body: &Value, call: u64, reply: u64, document_frame: u64) {
     let current = count(c, body);
     let plain = count(c, &unbound(body));
     let lookup = c.text_tokens("lookup").unwrap();
@@ -842,10 +962,14 @@ fn check_empty_media_call(c: &Counter, body: &Value, call: u64, reply: u64) {
     assert_eq!(current.warnings, plain.warnings);
     let req = serialized_request(body);
     let direct = c.count_request(&req).unwrap();
-    assert_eq!(direct.breakdown, current.breakdown);
+    // Canonical conversion flattens provider document boundaries. All
+    // other components, including the matched media call, must agree.
+    let mut native_content = current.breakdown.clone();
+    native_content.framing -= document_frame;
+    assert_eq!(direct.breakdown, native_content);
     let profile = c.profile_request(&req, None).unwrap();
-    assert_eq!(profile.total, current.total);
-    assert_eq!(profile.breakdown, current.breakdown);
+    assert_eq!(profile.total + document_frame, current.total);
+    assert_eq!(profile.breakdown, native_content);
     assert_eq!(profile.sections[1].breakdown.tools, call + lookup);
     assert_eq!(profile.sections[2].breakdown.tools, reply);
     let mut survivor = req.clone();
@@ -918,7 +1042,7 @@ fn image_tool_results_preserve_pixels_prefix_and_trim_totals() {
         ]),
     );
     body["messages"][1]["content"][0]["cache_control"] = marker.clone();
-    check_empty_media_call(&c, &body, 20, 2);
+    check_empty_media_call(&c, &body, 20, 2, 0);
     let current = count(&c, &body);
     let call = current.cached_input_tokens.unwrap();
     body["messages"][2]["content"][0]["content"][1]["cache_control"] = marker;
@@ -955,10 +1079,10 @@ fn cited_text_tool_results_keep_the_citation_warning() {
             {"type":"document","title":"Report","citations":{"enabled":true},"source":{"type":"text","media_type":"text/plain","data":"The report."}}
         ]),
     );
-    check_empty_media_call(&c, &body, 31, 8);
+    check_empty_media_call(&c, &body, 31, 8, 36 + 11 + 482 + 16);
     assert_eq!(
         count(&c, &body).warnings,
-        ["anthropic_citation_overhead_not_counted"]
+        ["anthropic_citation_overhead_estimated"]
     );
 }
 
@@ -974,14 +1098,14 @@ fn pdf_tool_results_preserve_document_accounting() {
             "type":"base64","media_type":"application/pdf","data":STANDARD.encode(bytes)
         }}]),
     );
-    check_empty_media_call(&c, &body, 20, 2);
+    check_empty_media_call(&c, &body, 20, 2, 27 + 2 * 21);
     assert_eq!(
         count(&c, &body).breakdown.pdf,
         c.pdf_bytes(bytes).unwrap().tokens
     );
     let mut titled = body;
     titled["messages"][2]["content"][0]["content"][0]["title"] = json!("Summary");
-    check_empty_media_call(&c, &titled, 20, 2);
+    check_empty_media_call(&c, &titled, 20, 2, 27 + 2 * 21 + 11);
 
     // Titles and context become separate text parts before the canonical PDF.
     let mut with_context = titled.clone();
@@ -990,9 +1114,12 @@ fn pdf_tool_results_preserve_document_accounting() {
         .as_array_mut()
         .unwrap()
         .insert(0, json!({"type":"text","text":"Read this."}));
-    for body in [with_context, titled] {
-        let plain = count(&c, &unbound(&body));
+    for (body, extra) in [(with_context, 15), (titled, 0)] {
+        let mut plain = count(&c, &unbound(&body));
         assert_eq!(count(&c, &body), plain);
+        let frame = 27 + 2 * 21 + 11 + extra;
+        plain.total -= frame;
+        plain.breakdown.framing -= frame;
         assert_eq!(c.count_request(&serialized_request(&body)).unwrap(), plain);
     }
 }
@@ -1263,9 +1390,14 @@ fn parallel_calls_share_one_message_frame_and_keep_result_text_separate() {
         let invocation =
             20 + name + 19 + c.text_tokens("key").unwrap() + c.text_tokens("A\nB").unwrap();
         let all = invocation + 20 + name;
+        let reply_batch = if model.ends_with("-5-5") {
+            3 + 2 * 22 + 2 * name
+        } else {
+            25 + 2 * 17 - 4 + 2 * name
+        };
         assert_eq!(
             actual.breakdown.tools - baseline.breakdown.tools,
-            all,
+            all + reply_batch,
             "{model}"
         );
         assert_eq!(actual.cached_input_tokens, Some(baseline.total + 3 + all));
@@ -1281,7 +1413,11 @@ fn parallel_calls_share_one_message_frame_and_keep_result_text_separate() {
         );
         let canon = serialized_request(&body);
         let profile = c.profile_request(&canon, None).unwrap();
-        assert_eq!(profile.breakdown, actual.breakdown);
+        // Canonical conversion retains only the first result ID. It
+        // cannot establish a complete batch, even in reversed order.
+        let mut canonical_breakdown = actual.breakdown.clone();
+        canonical_breakdown.tools -= reply_batch;
+        assert_eq!(profile.breakdown, canonical_breakdown);
         assert_eq!(profile.sections[1].breakdown.tools, all);
         assert_eq!(profile.sections[2].breakdown.tools, 0);
         assert_eq!(

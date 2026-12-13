@@ -648,31 +648,8 @@ fn count_pdf(
 ) -> Result<(), Error> {
     #[cfg(feature = "pdf")]
     {
-        let pdf = counter.pdf_bytes_with_detail(data, detail)?;
-        // The serving endpoint and file detail can change page processing.
-        // Keep the existing planning allowance visible, including on digital
-        // documents where all text was successfully extracted.
-        let allowance = match counter.model().pdf {
-            Some(crate::PdfRule::OpenAi) => Some(
-                "OpenAI PDF pages use a fixed visual allowance. Hosted detail and extraction can change the count.",
-            ),
-            Some(crate::PdfRule::Gemini25) => Some(
-                "Gemini PDF pages use a fixed allowance of 258 tokens per page. Hosted counts can be higher.",
-            ),
-            _ => None,
-        };
-        if let Some(note) = allowance
-            && !warnings.iter().any(|w| w == note)
-        {
-            warnings.push(note.into());
-        }
-        if pdf.scanned_warning {
-            warnings.push(
-                "At least one PDF page had no extractable text. Only its visual allowance was counted."
-                    .into(),
-            );
-        }
-        add_tokens(&mut breakdown.pdf, pdf.tokens)
+        let pdf = counter.inspect_pdf(data, detail, |_, _| {})?;
+        record_pdf(counter, pdf, breakdown, warnings)
     }
     #[cfg(not(feature = "pdf"))]
     {
@@ -681,6 +658,48 @@ fn count_pdf(
             "PDF inspection requires the `pdf` feature".into(),
         ))
     }
+}
+
+#[cfg(feature = "pdf")]
+fn record_pdf(
+    counter: &Counter,
+    pdf: crate::PdfCount,
+    breakdown: &mut CountBreakdown,
+    warnings: &mut Vec<String>,
+) -> Result<(), Error> {
+    // The serving endpoint and file detail can change page processing.
+    // Keep the existing planning allowance visible, including on digital
+    // documents where all text was successfully extracted.
+    let allowance = match counter.model().pdf {
+        Some(crate::PdfRule::OpenAi) => Some(
+            "OpenAI PDF pages use a fixed visual allowance of 1,105 tokens per page. This estimate ignores file detail. Hosted rendering and text extraction can differ.",
+        ),
+        Some(crate::PdfRule::Gemini25) => Some(
+            "Gemini PDF pages use a fixed allowance of 258 tokens per page. Hosted counts can be higher.",
+        ),
+        _ => None,
+    };
+    if let Some(note) = allowance
+        && !warnings.iter().any(|w| w == note)
+    {
+        warnings.push(note.into());
+    }
+    add_pdf(pdf, breakdown, warnings)
+}
+
+#[cfg(feature = "pdf")]
+fn add_pdf(
+    pdf: crate::PdfCount,
+    breakdown: &mut CountBreakdown,
+    warnings: &mut Vec<String>,
+) -> Result<(), Error> {
+    if pdf.scanned_warning {
+        warnings.push(
+            "At least one PDF page had no extractable text. Only its visual allowance was counted."
+                .into(),
+        );
+    }
+    add_tokens(&mut breakdown.pdf, pdf.tokens)
 }
 
 pub(crate) fn count_part(

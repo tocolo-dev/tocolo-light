@@ -18,7 +18,7 @@ pub(super) enum ToolFrame {
     Computer,
 }
 
-fn target<'a>(counter: &'a Counter, wire: Option<&str>) -> Option<&'a str> {
+pub(super) fn target<'a>(counter: &'a Counter, wire: Option<&str>) -> Option<&'a str> {
     let id = counter.requested_id();
     (counter.model.provider == "openai" && id == counter.model.id && wire.is_none_or(|s| s == id))
         .then_some(id)
@@ -75,6 +75,27 @@ pub(super) fn responses(
     req: &Request,
 ) -> Option<Frame> {
     let id = target(counter, wire.model.as_deref())?;
+    // The measured PDF estimates use the same two-token response
+    // primer as a direct single user text. Preserve the ordinary fallback
+    // for other request shapes.
+    if super::pdf::patch_model(id)
+        && wire.instructions.is_none()
+        && wire.tools.is_empty()
+        && wire.text.is_none()
+        && wire.template_options.is_empty()
+        && let [message] = req.messages.as_slice()
+        && message.role == Role::User
+        && message
+            .content
+            .iter()
+            .any(|p| matches!(p, ContentPart::PdfBytes { .. }))
+        && message
+            .content
+            .iter()
+            .all(|p| matches!(p, ContentPart::PdfBytes { .. } | ContentPart::Text { .. }))
+    {
+        return Some(Frame::default());
+    }
     if wire.instructions.as_ref().is_some_and(String::is_empty)
         || !req.messages.iter().any(|m| m.role == Role::User)
         || match &wire.input {

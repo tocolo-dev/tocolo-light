@@ -543,12 +543,7 @@ def _rebuild(
             "claude"
             if provider == "anthropic"
             else "openai"
-            # The legacy mini/nano additions cover unresized images only.
-            if (
-                provider == "openai"
-                and vision is not None
-                and model not in ("gpt-5-mini", "gpt-5-nano")
-            )
+            if provider == "openai" and vision is not None
             else "gemini25"
             if model in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
             else None

@@ -89,7 +89,7 @@ pub(super) fn continues_reply(
         )
 }
 
-// Python-style JSON separators for client tool schemas. Let serde perform
+// Python-style JSON separators for schemas and structured tool values. Let serde perform
 // escaping so commas, colons and quotes inside user strings remain intact.
 struct SchemaFormat;
 
@@ -120,6 +120,12 @@ impl serde_json::ser::Formatter for SchemaFormat {
     ) -> std::io::Result<()> {
         writer.write_all(b": ")
     }
+}
+
+pub(super) fn spaced_json(value: &Value) -> Result<String, Error> {
+    let mut json = serde_json::Serializer::with_formatter(Vec::new(), SchemaFormat);
+    serde::Serialize::serialize(value, &mut json).map_err(|e| Error::Invalid(e.to_string()))?;
+    String::from_utf8(json.into_inner()).map_err(|e| Error::Invalid(e.to_string()))
 }
 
 // Generic estimate for unmatched calls and unmeasured tool shapes.
@@ -153,12 +159,7 @@ pub(in crate::request) fn tool_body_tokens(
         add_tokens(&mut tokens, counter.text_tokens(description)?)?;
     }
     if let Some(schema) = schema {
-        let mut json = serde_json::Serializer::with_formatter(Vec::new(), SchemaFormat);
-        serde::Serialize::serialize(schema, &mut json)
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        let schema =
-            String::from_utf8(json.into_inner()).map_err(|e| Error::Invalid(e.to_string()))?;
-        add_tokens(&mut tokens, counter.text_tokens(&schema)?)?;
+        add_tokens(&mut tokens, counter.text_tokens(&spaced_json(schema)?)?)?;
     }
     Ok(tokens)
 }

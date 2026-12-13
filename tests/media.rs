@@ -825,7 +825,7 @@ fn pdf_pages_without_text_warn_even_in_mixed_documents() {
             mixed.visual_allowance + c.text_tokens("a page\n").unwrap()
         );
         if id.starts_with("claude-") {
-            assert_eq!(mixed.visual_allowance, 3136);
+            assert_eq!(mixed.visual_allowance, 3060);
             let body = serde_json::from_value(json!({
                 "messages":[{"role":"user","content":[
                     {"type":"document","source":{"type":"base64","media_type":"application/pdf","data":STANDARD.encode(&first)}},

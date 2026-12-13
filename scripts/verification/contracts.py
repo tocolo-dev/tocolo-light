@@ -496,8 +496,8 @@ def claude_media():
                     "quality": "estimate",
                     "pages": 2,
                     "extracted_text": {"tokens": n},
-                    "visual_allowance": 3136,
-                    "tokens": 3136 + n,
+                    "visual_allowance": 3060,
+                    "tokens": 3060 + n,
                 },
             )
             require(not result.get("scanned_warning"), model)

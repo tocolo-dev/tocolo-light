@@ -23,7 +23,7 @@ This file provides a compact, authoritative map of **Tocolo** so AI agents and h
 | `src/pricing.rs` | Exact-precision `PriceSheet`, `Rates`, `ContextTier`, `Usage`, `CostEstimate` (`Cow<'static, str>`, `total_trillionths()`, batch discounts + long-context tiers) |
 | `src/recount.rs` | Incremental document revisions on one counter. Preserve full count equality, framing, safe joins, clone isolation and bounded retention. |
 | `src/stream.rs` | `StreamCounter` & `OwnedStreamCounter` — incremental output counts and costs. Eager pushes on a long run with no safe split can take quadratic total work. Use buffered feeds and query at intervals. |
-| `src/media.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
+| `src/media.rs`, `src/media/pdf.rs` | Image formulas (`Vision`), native PDFs (`PdfRule` + `scanned_warning`), `Counter::video()` |
 | `src/audio.rs`, `src/audio/` | Audio formulas (`AudioMethod`), opt-in `audio_resampled()`, pure-Rust WAV/FLAC/Ogg/MP3 header probing and Gemini generation AIFF/Vorbis inputs |
 | `src/backends/` | Pure-Rust tokenizer backends + shared `find_parallel_splits`: `bpe.rs` (OpenAI + verified ASCII scanners), `hf_bpe.rs` (native ByteLevel `tokenizer.json`), `hf_metaspace_bpe.rs` (native Metaspace BPE with raw-space indexing), `wordpiece.rs`, `unigram.rs`, `claude/`, `claude_legacy/`, `spm.rs` (pure-Rust SentencePiece + protobuf normalizer reader), `ranked.rs` (Tekken/tiktoken/Kimi/DashScope), `inkling.rs`, `grok.rs`, `gemini4.rs`, `nova.rs` |
 | `src/ffi.rs` & `bindings/include/tocolo.h` | Uniform `tocolo_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |

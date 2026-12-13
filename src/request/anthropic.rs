@@ -9,8 +9,10 @@ use serde_json::Value;
 use std::borrow::Cow;
 
 mod accounting;
+mod documents;
 mod framing;
 mod history;
+use documents::Document;
 
 use accounting::count_anthropic_single_pass;
 pub(super) use accounting::count_canonical;
@@ -56,6 +58,14 @@ pub struct AnthropicMessages {
     // Deprecated beta requests carried output_config.format at the top level.
     output_format: Option<Value>,
     thinking: Option<Value>,
+    // Local SDK metadata. The direct HTTP API carries these names in the
+    // anthropic-beta header, not in the JSON body.
+    #[serde(
+        default,
+        alias = "anthropic_beta",
+        deserialize_with = "de_null_default"
+    )]
+    betas: Vec<String>,
     context_management: Option<ContextManagement>,
     #[serde(default)]
     cache_control: Option<Value>,
@@ -230,26 +240,6 @@ struct MediaSource {
 }
 
 impl MediaSource {
-    fn base64_document_part(&self) -> Result<ContentPart, Error> {
-        let data = self
-            .data
-            .as_deref()
-            .ok_or_else(|| Error::Invalid("missing Anthropic document data".into()))?;
-        let bytes = decode_base64_relaxed(data)?;
-        let mime = strip_mime_params(self.media_type.as_deref().unwrap_or("application/pdf"));
-        if mime == "application/pdf" {
-            Ok(ContentPart::PdfBytes { data: bytes })
-        } else if mime.starts_with("text/") || mime == "application/json" {
-            let text = String::from_utf8(bytes)
-                .map_err(|e| Error::Invalid(format!("non-UTF-8 text document: {e}")))?;
-            Ok(ContentPart::Text { text })
-        } else {
-            Err(Error::Unsupported(format!(
-                "unsupported Anthropic base64 document media_type {mime}"
-            )))
-        }
-    }
-
     fn image_part(&self) -> Result<ContentPart, Error> {
         if self.kind != "base64" {
             return Err(Error::Unsupported(
@@ -425,36 +415,18 @@ fn push_block(
             if let Some(c) = context.as_deref().filter(|s| !s.is_empty()) {
                 parts.push(ContentPart::Text { text: c.to_owned() });
             }
-            match source.kind.as_str() {
-                "text" => {
-                    let text = source.data.as_deref().ok_or_else(|| {
-                        Error::Invalid("missing Anthropic text document data".into())
-                    })?;
-                    parts.push(ContentPart::Text {
-                        text: text.to_owned(),
-                    });
+            match source.document()? {
+                Document::Text(text) => parts.push(ContentPart::Text {
+                    text: text.into_owned(),
+                }),
+                Document::Pdf(data) => parts.push(ContentPart::PdfBytes { data }),
+                Document::Custom(ToolResultContent::String(s)) => {
+                    parts.push(ContentPart::Text { text: s.clone() })
                 }
-                "content" => match &source.content {
-                    Some(ToolResultContent::String(s)) => {
-                        parts.push(ContentPart::Text { text: s.clone() });
+                Document::Custom(ToolResultContent::Blocks(blocks)) => {
+                    for b in blocks {
+                        push_block(b, parts, tool_calls, reasoning, tool_call_id)?;
                     }
-                    Some(ToolResultContent::Blocks(blocks)) => {
-                        for b in blocks {
-                            push_block(b, parts, tool_calls, reasoning, tool_call_id)?;
-                        }
-                    }
-                    None => {
-                        return Err(Error::Invalid(
-                            "missing Anthropic content document blocks".into(),
-                        ));
-                    }
-                },
-                "base64" => parts.push(source.base64_document_part()?),
-                _ => {
-                    return Err(Error::Unsupported(
-                        "only base64, text, and content Anthropic document sources are supported offline"
-                            .into(),
-                    ));
                 }
             }
         }
@@ -552,7 +524,7 @@ impl AnthropicMessages {
         None
     }
 
-    fn validate_context(&self) -> Result<Vec<String>, Error> {
+    fn validate_context(&self, estimate_citations: bool) -> Result<Vec<String>, Error> {
         if self.thread == Some(MessageThread::NeedsHistory) {
             return Err(Error::Unsupported(
                 "Anthropic thread history is stored remotely. Supply the full conversation, system and tools without thread".into(),
@@ -596,7 +568,7 @@ impl AnthropicMessages {
                 ));
             }
         }
-        self.check_controls()
+        self.check_controls(estimate_citations)
     }
 
     fn response_format(&self) -> Result<Option<&Value>, Error> {
@@ -666,11 +638,10 @@ impl AnthropicMessages {
                 && single_text
                 && framing::measured_schema(format).is_some();
         }
-        if !history::strips_prior_thinking(model) {
-            return false;
-        }
         if self.tools.is_empty() {
-            return self.tool_choice.is_none() && self.plain_thinking_history();
+            return history::strips_prior_thinking(model)
+                && self.tool_choice.is_none()
+                && self.plain_thinking_history();
         }
         single_text
             && !self.has_tool_examples()
@@ -682,13 +653,30 @@ impl AnthropicMessages {
             )
     }
 
+    // Paired count_tokens controls changed only the beta header. The
+    // difference appears once and only with manual thinking and tools.
+    fn interleaved_overhead(&self, model: &str, manual: bool) -> Option<u64> {
+        if !is_claude_45_or_46(model) || (self.has_thinking_controls() && !manual) {
+            return None;
+        }
+        Some(if !manual || self.tools.is_empty() {
+            0
+        } else {
+            match model {
+                "claude-sonnet-4-6" => 18,
+                "claude-opus-4-6" => 0,
+                _ => 148,
+            }
+        })
+    }
+
     fn has_tool_examples(&self) -> bool {
         self.tools.iter().any(|t| !t.input_examples.is_empty())
     }
 
     // Keep provider-only controls visible both on the direct route and
     // when the CLI translates an Anthropic payload for another model.
-    fn check_controls(&self) -> Result<Vec<String>, Error> {
+    fn check_controls(&self, estimate_citations: bool) -> Result<Vec<String>, Error> {
         let mut warnings = Vec::new();
         if self
             .tool_choice
@@ -771,7 +759,14 @@ impl AnthropicMessages {
         }
         // https://platform.claude.com/docs/en/build-with-claude/citations#token-costs
         if citations {
-            warnings.push("anthropic_citation_overhead_not_counted".into());
+            warnings.push(
+                if estimate_citations {
+                    "anthropic_citation_overhead_estimated"
+                } else {
+                    "anthropic_citation_overhead_not_counted"
+                }
+                .into(),
+            );
         }
         if history {
             warnings.push("anthropic_thinking_history_estimated".into());
@@ -787,7 +782,7 @@ impl AnthropicMessages {
     }
 
     fn prepare_canonical(&self) -> Result<(Request, Vec<String>), Error> {
-        let warnings = self.validate_context()?;
+        let warnings = self.validate_context(false)?;
         if self.messages.is_empty() {
             return Err(Error::Invalid(
                 "Anthropic Messages requires at least one message".into(),
@@ -842,6 +837,9 @@ impl Counter {
     ) -> Result<RequestCount, Error> {
         let mut count = self.count_request_with_capture(canonical, true, capture)?;
         let mut omitted = Vec::new();
+        if !request.betas.is_empty() {
+            omitted.push("anthropic_beta_configuration_not_counted".into());
+        }
         if request.has_thinking_controls() {
             omitted.push("anthropic_thinking_configuration_not_counted".into());
         }
@@ -880,8 +878,7 @@ impl Counter {
     ) -> Result<crate::RequestProfile, Error> {
         let mut cap = crate::request::SectionCapture::default();
         let (labels, mut count) = if self.model.backend == Backend::Claude {
-            let count =
-                self.anthropic_with_capture(request, request.validate_context()?, Some(&mut cap))?;
+            let count = self.anthropic_with_capture(request, Some(&mut cap))?;
             let mut labels = Request {
                 system: request.system.as_ref().map(|_| Vec::new()),
                 messages: Vec::with_capacity(request.messages.len()),
@@ -927,15 +924,16 @@ impl Counter {
         &self,
         request: &AnthropicMessages,
     ) -> Result<RequestCount, Error> {
-        self.anthropic_with_capture(request, request.validate_context()?, None)
+        self.anthropic_with_capture(request, None)
     }
 
     fn anthropic_with_capture(
         &self,
         request: &AnthropicMessages,
-        controls: Vec<String>,
         mut capture: Option<&mut crate::request::SectionCapture>,
     ) -> Result<RequestCount, Error> {
+        let document_rates = documents::DocumentRates::for_model(&self.model.id);
+        let controls = request.validate_context(document_rates.is_some())?;
         if self.model.backend != Backend::Claude {
             return Err(Error::Unsupported(format!(
                 "Anthropic Messages for {}",
@@ -982,21 +980,23 @@ impl Counter {
                 request,
                 response_format,
                 plain_user.as_deref(),
+                document_rates,
                 capture,
             )?
         };
         // Budget and effort can change the rendered prompt. Do not charge
         // the requested output budget as input tokens.
+        let mut manual = false;
         if request.has_thinking_controls() {
             result.quality = Quality::Estimate;
-            if request.system.is_none()
+            manual = request.system.is_none()
                 && result.cached_input_tokens.is_none()
                 && request.measured_manual_thinking(
                     &self.model.id,
                     plain_user.is_some(),
                     response_format,
-                )
-            {
+                );
+            if manual {
                 add_tokens(&mut result.breakdown.framing, 29)?;
                 result.total = result.breakdown.checked_total()?;
                 result
@@ -1006,6 +1006,29 @@ impl Counter {
                 result
                     .warnings
                     .push("anthropic_thinking_configuration_not_counted".into());
+            }
+        }
+        if !request.betas.is_empty() {
+            result.quality = Quality::Estimate;
+            const INTERLEAVED: &str = "interleaved-thinking-2025-05-14";
+            let mut uncounted = request.betas.iter().any(|s| s != INTERLEAVED);
+            if request.betas.iter().any(|s| s == INTERLEAVED) {
+                match request.interleaved_overhead(&self.model.id, manual) {
+                    Some(0) => {}
+                    Some(tokens) => {
+                        add_tokens(&mut result.breakdown.framing, tokens)?;
+                        result.total = result.breakdown.checked_total()?;
+                        result
+                            .warnings
+                            .push("anthropic_interleaved_thinking_overhead_estimated".into());
+                    }
+                    None => uncounted = true,
+                }
+            }
+            if uncounted {
+                result
+                    .warnings
+                    .push("anthropic_beta_configuration_not_counted".into());
             }
         }
         result.warnings.extend(controls);

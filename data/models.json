@@ -3650,6 +3650,7 @@
     "released": "2025-08-07",
     "backend": "o200k_base",
     "vision": "patch5_mini",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,
@@ -3663,6 +3664,7 @@
     "released": "2025-08-07",
     "backend": "o200k_base",
     "vision": "patch5_nano",
+    "pdf": "openai",
     "limits": {
       "context_window": 400000,
       "max_input_tokens": 272000,

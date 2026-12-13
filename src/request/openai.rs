@@ -1,5 +1,6 @@
 //! OpenAI Chat Completions and Responses API payload adapters.
 mod direct;
+mod pdf;
 
 use crate::request::inline::{audio_format, check_audio, check_image, image_mime};
 use crate::request::templates::SystemForm;
@@ -497,7 +498,14 @@ pub enum ResponsesPart {
         /// Optional original filename used as a format hint for raw base64 payloads.
         #[serde(default)]
         filename: Option<String>,
+        /// Responses PDF detail. Omitted on the wire for model-default processing.
+        #[serde(default, skip_serializing_if = "default_file_detail")]
+        detail: Detail,
     },
+}
+
+fn default_file_detail(detail: &Detail) -> bool {
+    *detail == Detail::Auto
 }
 
 // The public variants predate file_id. Check it before deserialization
@@ -519,7 +527,7 @@ fn input_image_fields<'de, D: serde::Deserializer<'de>>(
     Ok((fields.image_url, fields.detail))
 }
 
-type FileFields = (Option<String>, Option<String>, Option<String>);
+type FileFields = (Option<String>, Option<String>, Option<String>, Detail);
 
 fn input_file_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FileFields, D::Error> {
     #[derive(Deserialize)]
@@ -528,12 +536,17 @@ fn input_file_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FileField
         file_url: Option<String>,
         filename: Option<String>,
         file_id: Option<serde::de::IgnoredAny>,
+        #[serde(default)]
+        detail: Detail,
     }
     let f = Fields::deserialize(d)?;
     if f.file_id.is_some() && (f.file_data.is_some() || f.file_url.is_some()) {
         return Err(serde::de::Error::custom("ambiguous input_file source"));
     }
-    Ok((f.file_data, f.file_url, f.filename))
+    if !matches!(f.detail, Detail::Auto | Detail::Low | Detail::High) {
+        return Err(serde::de::Error::custom("invalid input_file detail"));
+    }
+    Ok((f.file_data, f.file_url, f.filename, f.detail))
 }
 
 /// Structured text output configuration inside [`ResponsesRequest`].
@@ -977,7 +990,7 @@ pub(crate) fn count_canonical(
     request: &Request,
     capture: Option<&mut crate::request::SectionCapture>,
 ) -> Result<RequestCount, Error> {
-    count_with_frame(counter, request, capture, None)
+    count_with_frame(counter, request, capture, None, &[])
 }
 
 fn count_with_frame(
@@ -985,7 +998,9 @@ fn count_with_frame(
     request: &Request,
     mut capture: Option<&mut crate::request::SectionCapture>,
     frame: Option<direct::Frame>,
+    file_details: &[Detail],
 ) -> Result<RequestCount, Error> {
+    let mut file_details = file_details.iter();
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     if counter.model.uses_harmony() {
@@ -1060,7 +1075,13 @@ fn count_with_frame(
             msg_bd.text = counter.text_tokens(&text)?;
         } else {
             for part in &msg.content {
-                count_part(counter, part, &mut msg_bd, &mut warnings)?;
+                if let ContentPart::PdfBytes { data } = part
+                    && let Some(&detail) = file_details.next()
+                {
+                    pdf::count(counter, data, detail, &mut msg_bd, &mut warnings)?;
+                } else {
+                    count_part(counter, part, &mut msg_bd, &mut warnings)?;
+                }
             }
         }
         for call in &msg.tool_calls {
@@ -1208,7 +1229,10 @@ fn video_read_parts(output: &ResponsesToolOutput) -> Result<Vec<ContentPart>, Er
     Ok(parts)
 }
 
-fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Error> {
+fn convert_responses_parts(
+    ps: &[ResponsesPart],
+    mut files: Option<&mut Vec<Detail>>,
+) -> Result<Vec<ContentPart>, Error> {
     let mut parts = Vec::with_capacity(ps.len());
     for p in ps {
         match p {
@@ -1245,6 +1269,7 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
                 file_data,
                 file_url,
                 filename,
+                detail,
             } => {
                 if file_url.is_some() {
                     return Err(Error::Unsupported(
@@ -1252,11 +1277,20 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
                             .into(),
                     ));
                 }
-                parts.push(decode_inline_file(
-                    file_data.as_deref(),
-                    filename.as_deref(),
-                    "input_file",
-                )?);
+                let part =
+                    decode_inline_file(file_data.as_deref(), filename.as_deref(), "input_file")?;
+                // Keep one detail per PDF in canonical traversal order,
+                // including file parts returned by a function.
+                if matches!(&part, ContentPart::PdfBytes { .. })
+                    && let Some(details) = files.as_deref_mut()
+                {
+                    details.push(*detail);
+                } else if *detail != Detail::Auto {
+                    return Err(Error::Unsupported(
+                        "explicit file detail requires a supported native Responses PDF".into(),
+                    ));
+                }
+                parts.push(part);
             }
         }
     }
@@ -1320,7 +1354,7 @@ impl ResponsesRequest {
     /// to retain the corresponding fidelity warnings.
     pub fn to_canonical(&self) -> Result<Request, Error> {
         Ok(self
-            .to_canonical_with_warnings_inner(true, self.model.as_deref())?
+            .to_canonical_with_warnings_inner(true, self.model.as_deref(), None)?
             .0)
     }
 
@@ -1328,6 +1362,7 @@ impl ResponsesRequest {
         &self,
         reject_remote: bool,
         model: Option<&str>,
+        mut files: Option<&mut Vec<Detail>>,
     ) -> Result<(Request, Vec<String>), Error> {
         if reject_remote {
             self.reject_remote_context()?;
@@ -1350,7 +1385,9 @@ impl ResponsesRequest {
                                 ResponsesContent::Text(s) => {
                                     vec![ContentPart::Text { text: s.clone() }]
                                 }
-                                ResponsesContent::Parts(ps) => convert_responses_parts(ps)?,
+                                ResponsesContent::Parts(ps) => {
+                                    convert_responses_parts(ps, files.as_deref_mut())?
+                                }
                             };
                             canonical.messages.push(Message {
                                 role,
@@ -1407,7 +1444,9 @@ impl ResponsesRequest {
                                     ResponsesToolOutput::Text(s) => {
                                         vec![ContentPart::Text { text: s.clone() }]
                                     }
-                                    ResponsesToolOutput::Parts(ps) => convert_responses_parts(ps)?,
+                                    ResponsesToolOutput::Parts(ps) => {
+                                        convert_responses_parts(ps, files.as_deref_mut())?
+                                    }
                                     ResponsesToolOutput::Json(v) => {
                                         vec![ContentPart::Text {
                                             text: v.to_string(),
@@ -1537,7 +1576,7 @@ impl Counter {
         capture: Option<&mut crate::request::SectionCapture>,
     ) -> Result<RequestCount, Error> {
         let count = if let Some(frame) = direct::chat(self, wire, canonical) {
-            count_with_frame(self, canonical, capture, Some(frame))?
+            count_with_frame(self, canonical, capture, Some(frame), &[])?
         } else {
             self.count_structured(canonical, true, capture, wire.system_form())?
         };
@@ -1617,8 +1656,13 @@ impl Counter {
         {
             return Ok((account_for_options(single, &request.template_options), None));
         }
-        let (mut canonical, mut extra_warnings) =
-            request.to_canonical_with_warnings_inner(reject_remote, Some(&self.model.id))?;
+        let mut files = Vec::new();
+        let measured = direct::target(self, request.model.as_deref()).is_some_and(pdf::measured);
+        let (mut canonical, mut extra_warnings) = request.to_canonical_with_warnings_inner(
+            reject_remote,
+            Some(&self.model.id),
+            is_openai_family.then_some(&mut files),
+        )?;
         let mut res = if is_openai_family {
             let frame = if prior_tokens.is_none() {
                 direct::responses(self, request, &canonical)
@@ -1640,7 +1684,8 @@ impl Counter {
                         .into(),
                 ];
             }
-            let mut r = count_with_frame(self, &canonical, capture, frame)?;
+            let details: &[Detail] = if measured { &files } else { &[] };
+            let mut r = count_with_frame(self, &canonical, capture, frame, details)?;
             r.method = format!("openai_responses/{}", self.text_method());
             r
         } else {

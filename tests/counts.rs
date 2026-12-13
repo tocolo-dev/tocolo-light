@@ -209,7 +209,7 @@ fn all_pinned_tokenizers_match_reference() {
 fn files_use_native_media_semantics() {
     let pdf = include_bytes!("fixtures/two-pages.pdf");
     let c = prepare("claude-opus-5-5").pdf_bytes(pdf).unwrap();
-    assert_eq!((c.pages, c.visual_allowance), (2, 3136));
+    assert_eq!((c.pages, c.visual_allowance), (2, 3060));
     assert!(c.extracted_text.as_ref().unwrap().tokens >= 4);
     assert_eq!(
         c.tokens,

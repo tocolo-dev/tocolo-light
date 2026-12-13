@@ -1045,8 +1045,7 @@ fn anthropic_manual_thinking_counts_a_frame_only_for_recorded_profiles() {
             let control = count(req.clone());
             req["thinking"] = json!({"type":"enabled","budget_tokens":2048});
             let estimated = count(req);
-            if key == "tools" && matches!(model, "claude-sonnet-4-5" | "claude-haiku-4-5-20251001")
-            {
+            if key == "tools" && model != "claude-sonnet-5-5" {
                 assert_eq!(estimated.total, control.total + 29, "{model} {key}");
                 assert_eq!(estimated.breakdown.framing, control.breakdown.framing + 29);
                 assert!(

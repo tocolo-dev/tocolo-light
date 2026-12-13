@@ -1,4 +1,5 @@
 //! Count canonical requests or native Messages with cache breakpoints.
+use super::documents::{Document, DocumentRates, sentence_chunks};
 use super::framing::{
     continues_reply, count_response_format, single_image_frame, text_frames, tool_body_tokens,
     tool_prompt_tokens, weighted_tools,
@@ -164,7 +165,7 @@ pub(in crate::request) fn count_canonical(
         Vec::new()
     };
     let frames = history::ToolFrames::for_model(&counter.model().id);
-    let parallel = history::parallel_enabled(&counter.model().id) && !request.tools.is_empty();
+    let parallel = frames.is_some() && !request.tools.is_empty();
     let mut declared = history::tool_lookup(request.tools.iter().map(|tool| tool.name.as_str()));
     let mut result_tokens = 0;
     for (idx, msg) in request.messages.iter().enumerate() {
@@ -202,7 +203,7 @@ pub(in crate::request) fn count_canonical(
             };
             for call in &msg.tool_calls {
                 let tokens = match costs.next() {
-                    Some(cost) => cost,
+                    Some(cost) => cost.call,
                     None => serialized_tool_call(counter, &call.name, &call.arguments)?,
                 };
                 add_tokens(&mut msg_bd.tools, tokens)?;
@@ -273,9 +274,53 @@ struct BlockAcc<'a> {
     running: &'a mut u64,
     last_breakpoint: &'a mut Option<u64>,
     has_content: &'a mut bool,
+    documents: &'a mut Option<DocumentRates>,
 }
 
 impl BlockAcc<'_> {
+    fn add_frame(&mut self, n: u64) -> Result<(), Error> {
+        add_tokens(&mut self.breakdown.framing, n)?;
+        add_tokens(self.running, n)
+    }
+
+    fn add_text(&mut self, counter: &Counter, text: &str) -> Result<(), Error> {
+        *self.has_content |= !text.is_empty();
+        let n = counter.text_tokens(text)?;
+        add_tokens(&mut self.breakdown.text, n)?;
+        add_tokens(self.running, n)
+    }
+
+    fn add_document_pdf(
+        &mut self,
+        counter: &Counter,
+        data: &[u8],
+        cited_page: u64,
+        per_chunk: u64,
+    ) -> Result<(), Error> {
+        #[cfg(feature = "pdf")]
+        {
+            let mut chunks = 0;
+            let pdf = counter.inspect_pdf(data, crate::Detail::Auto, |text, _| {
+                if per_chunk != 0 {
+                    chunks += sentence_chunks(text);
+                }
+            })?;
+            if self.documents.is_some() {
+                self.add_frame((21 + cited_page) * pdf.pages + per_chunk * chunks)?;
+            }
+            *self.has_content = true;
+            add_tokens(self.running, pdf.tokens)?;
+            crate::request::record_pdf(counter, pdf, self.breakdown, self.warnings)
+        }
+        #[cfg(not(feature = "pdf"))]
+        {
+            let _ = (counter, data, cited_page, per_chunk);
+            Err(Error::Unsupported(
+                "PDF inspection requires the pdf feature".into(),
+            ))
+        }
+    }
+
     fn add_part(&mut self, counter: &Counter, part: &ContentPart) -> Result<(), Error> {
         *self.has_content |= !matches!(part, ContentPart::Text {text} if text.is_empty());
         let before = self.breakdown.checked_total()?;
@@ -297,23 +342,13 @@ fn count_block_single_pass(
             text,
             cache_control,
         } => {
-            if !text.is_empty() {
-                *acc.has_content = true;
-            }
-            let t = counter.text_tokens(text)?;
-            add_tokens(&mut acc.breakdown.text, t)?;
-            add_tokens(acc.running, t)?;
+            acc.add_text(counter, text)?;
             if is_cache_control(cache_control) {
                 *acc.last_breakpoint = Some(*acc.running);
             }
         }
         Block::Thinking { thinking, .. } | Block::RedactedThinking { data: thinking, .. } => {
-            if !thinking.is_empty() {
-                *acc.has_content = true;
-            }
-            let t = counter.text_tokens(thinking)?;
-            add_tokens(&mut acc.breakdown.text, t)?;
-            add_tokens(acc.running, t)?;
+            acc.add_text(counter, thinking)?;
         }
         Block::ToolUse {
             name,
@@ -337,9 +372,7 @@ fn count_block_single_pass(
             *acc.has_content = true;
             match content {
                 Some(ToolResultContent::String(s)) => {
-                    let t = counter.text_tokens(s)?;
-                    add_tokens(&mut acc.breakdown.text, t)?;
-                    add_tokens(acc.running, t)?;
+                    acc.add_text(counter, s)?;
                 }
                 Some(ToolResultContent::Blocks(bs)) => {
                     for b in bs {
@@ -366,59 +399,59 @@ fn count_block_single_pass(
             title,
             context,
             cache_control,
-            ..
+            citations,
         } => {
-            if let Some(t) = title.as_deref().filter(|s| !s.is_empty()) {
-                *acc.has_content = true;
-                let n = counter.text_tokens(t)?;
-                add_tokens(&mut acc.breakdown.text, n)?;
-                add_tokens(acc.running, n)?;
-            }
-            if let Some(c) = context.as_deref().filter(|s| !s.is_empty()) {
-                *acc.has_content = true;
-                let n = counter.text_tokens(c)?;
-                add_tokens(&mut acc.breakdown.text, n)?;
-                add_tokens(acc.running, n)?;
-            }
-            match source.kind.as_str() {
-                "text" => {
-                    let text = source.data.as_deref().ok_or_else(|| {
-                        Error::Invalid("missing Anthropic text document data".into())
-                    })?;
-                    if !text.is_empty() {
-                        *acc.has_content = true;
-                    }
-                    let n = counter.text_tokens(text)?;
-                    add_tokens(&mut acc.breakdown.text, n)?;
-                    add_tokens(acc.running, n)?;
+            let title = title.as_deref().filter(|s| !s.is_empty());
+            let context = context.as_deref().filter(|s| !s.is_empty());
+            let document = source.document()?;
+            let cited = citations.as_ref().is_some_and(|c| c.enabled);
+            let mut per_chunk = 0;
+            let mut per_page = 0;
+            if let Some(rates) = acc.documents {
+                // Apply the instruction block at the first cited document.
+                // Breakpoints before it must not include future documents.
+                let mut frame = if matches!(document, Document::Custom(_)) {
+                    rates.custom
+                } else {
+                    rates.file
+                };
+                if title.is_some() {
+                    frame += 11;
                 }
-                "content" => match &source.content {
-                    Some(ToolResultContent::String(s)) => {
-                        if !s.is_empty() {
-                            *acc.has_content = true;
-                        }
-                        let n = counter.text_tokens(s)?;
-                        add_tokens(&mut acc.breakdown.text, n)?;
-                        add_tokens(acc.running, n)?;
-                    }
-                    Some(ToolResultContent::Blocks(blocks)) => {
-                        for b in blocks {
-                            count_block_single_pass(counter, b, acc)?;
-                        }
-                    }
-                    None => {
-                        return Err(Error::Invalid(
-                            "missing Anthropic content document blocks".into(),
-                        ));
-                    }
-                },
-                "base64" => acc.add_part(counter, &source.base64_document_part()?)?,
-                _ => {
-                    return Err(Error::Unsupported(
-                        "only base64, text, and content Anthropic document sources are supported offline"
-                            .into(),
-                    ));
+                if context.is_some() {
+                    frame += rates.context;
                 }
+                if cited {
+                    frame += std::mem::take(&mut rates.citation_instructions);
+                    per_chunk = 16;
+                    per_page = rates.cited_page;
+                }
+                acc.add_frame(frame)?;
+            }
+            for label in [title, context].into_iter().flatten() {
+                acc.add_text(counter, label)?;
+            }
+            match document {
+                Document::Text(text) => {
+                    if acc.documents.is_some() {
+                        acc.add_frame(13)?;
+                    }
+                    if per_chunk != 0 {
+                        acc.add_frame(per_chunk * sentence_chunks(&text))?;
+                    }
+                    acc.add_text(counter, &text)?;
+                }
+                Document::Custom(ToolResultContent::String(s)) => {
+                    acc.add_frame(per_chunk)?;
+                    acc.add_text(counter, s)?;
+                }
+                Document::Custom(ToolResultContent::Blocks(blocks)) => {
+                    for b in blocks {
+                        acc.add_frame(per_chunk)?;
+                        count_block_single_pass(counter, b, acc)?;
+                    }
+                }
+                Document::Pdf(data) => acc.add_document_pdf(counter, &data, per_page, per_chunk)?,
             }
             if is_cache_control(cache_control) {
                 *acc.last_breakpoint = Some(*acc.running);
@@ -436,6 +469,7 @@ pub(super) fn count_anthropic_single_pass(
     request: &AnthropicMessages,
     response_format: Option<&Value>,
     joined: Option<&str>,
+    mut documents: Option<DocumentRates>,
     mut capture: Option<&mut crate::request::SectionCapture>,
 ) -> Result<RequestCount, Error> {
     let mut breakdown = CountBreakdown::default();
@@ -509,6 +543,7 @@ pub(super) fn count_anthropic_single_pass(
                     running: &mut running,
                     last_breakpoint: &mut last_breakpoint,
                     has_content: &mut ignored,
+                    documents: &mut documents,
                 };
                 for b in blocks {
                     count_block_single_pass(counter, b, &mut acc)?;
@@ -555,14 +590,14 @@ pub(super) fn count_anthropic_single_pass(
                 disable_parallel_tool_use: None | Some(false)
             })
         );
-    let parallel = history::parallel_enabled(&counter.model().id)
+    let parallel = frames.is_some()
         && !request.tools.is_empty()
         && automatic
         && !request.has_thinking_controls()
         && !request.has_context_controls();
     let mut declared = history::tool_lookup(request.tools.iter().map(|tool| tool.name.as_str()));
     let mut result_tokens = 0;
-    let mut parallel_frame = 0;
+    let mut parallel_frames = None;
     for (idx, msg) in request.messages.iter().enumerate() {
         msg.role()?;
         let frame = if idx == 0 {
@@ -637,14 +672,17 @@ pub(super) fn count_anthropic_single_pass(
                 } else {
                     Vec::new().into_iter()
                 };
-                let reply_frame = std::mem::replace(
-                    &mut parallel_frame,
-                    history::parallel_result_frame(
+                let mut reply_frames = std::mem::replace(
+                    &mut parallel_frames,
+                    history::parallel_result_frames(
+                        &counter.model.id,
                         blocks,
-                        costs.len(),
+                        costs.as_slice(),
                         request.messages.get(idx + 1),
                     ),
-                );
+                )
+                .into_iter()
+                .flatten();
                 message.tools = std::mem::take(&mut result_tokens);
                 add_tokens(&mut running, message.tools)?;
                 let image_frame = if simple
@@ -669,6 +707,7 @@ pub(super) fn count_anthropic_single_pass(
                     running: &mut running,
                     last_breakpoint: &mut last_breakpoint,
                     has_content: &mut has_content,
+                    documents: &mut documents,
                 };
                 for b in blocks {
                     if strip_thinking
@@ -677,7 +716,10 @@ pub(super) fn count_anthropic_single_pass(
                         continue;
                     }
                     if let Block::ToolUse { cache_control, .. } = b
-                        && let Some(cost) = pair.as_ref().map(|p| p.call).or_else(|| costs.next())
+                        && let Some(cost) = pair
+                            .as_ref()
+                            .map(|p| p.call)
+                            .or_else(|| costs.next().map(|p| p.call))
                     {
                         *acc.has_content = true;
                         add_tokens(&mut acc.breakdown.tools, cost)?;
@@ -690,7 +732,9 @@ pub(super) fn count_anthropic_single_pass(
                     }
                     // Charge each result when reached. A cache marker may be
                     // inside its text or between two replies.
-                    if reply_frame != 0 && matches!(b, Block::ToolResult { .. }) {
+                    if matches!(b, Block::ToolResult { .. })
+                        && let Some(reply_frame) = reply_frames.next()
+                    {
                         add_tokens(&mut acc.breakdown.tools, reply_frame)?;
                         add_tokens(acc.running, reply_frame)?;
                     }

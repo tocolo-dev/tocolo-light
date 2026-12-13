@@ -57,23 +57,45 @@ fn unmatched(body: &Value) -> Value {
 }
 
 #[test]
-fn ordered_text_results_are_charged_once_per_reply() {
+fn complete_text_results_are_charged_once_per_reply_in_any_order() {
     for model in [
         "claude-haiku-4-5",
+        "claude-opus-4-5-20251101",
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-sonnet-5",
+        "claude-opus-5",
         "claude-sonnet-4-5-20250929",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
         "claude-haiku-5-5",
         "claude-sonnet-5-5",
+        "claude-opus-5-5",
     ] {
         let c = Counter::new(model, Options::default()).unwrap();
         for n in 2..=4 {
             let mut b = batch(n);
             let unpaired = count(&c, &unmatched(&b));
             let result = count(&c, &b);
-            assert_eq!(result.total - unpaired.total, n as u64 * 30);
-            assert_eq!(
-                result.breakdown.tools - unpaired.breakdown.tools,
-                n as u64 * 30
-            );
+            let names = n as u64 * c.text_tokens("lookup").unwrap();
+            let expected = if model == "claude-opus-4-7" {
+                27 + 22 * n as u64 + names
+            } else if !model.contains("-4-") || model == "claude-opus-4-8" {
+                3 + 22 * n as u64 + names
+            } else {
+                25 + 17 + 13 * (n - 1) as u64 + names
+            };
+            assert_eq!(result.total - unpaired.total, expected);
+            b["messages"][2]["content"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+            assert_eq!(count(&c, &b), result);
+            b["messages"][2]["content"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+            assert_eq!(result.breakdown.tools - unpaired.breakdown.tools, expected);
             for i in 0..n {
                 let id = format!("longer-arbitrary-id-{i}");
                 b["messages"][1]["content"][1 + i]["id"] = json!(id);
@@ -113,12 +135,6 @@ fn malformed_or_incomplete_results_keep_the_unpaired_count() {
         fallback(&b);
     }
     let mut b = batch(2);
-    b["messages"][2]["content"]
-        .as_array_mut()
-        .unwrap()
-        .reverse();
-    fallback(&b);
-    let mut b = batch(2);
     let reply = b["messages"][2]["content"]
         .as_array_mut()
         .unwrap()
@@ -147,7 +163,7 @@ fn malformed_or_incomplete_results_keep_the_unpaired_count() {
             .extend(patch.as_object().unwrap().clone());
         fallback(&b);
     }
-    let other = Counter::new("claude-sonnet-4-6", Options::default()).unwrap();
+    let other = Counter::new("claude-fable-5-2", Options::default()).unwrap();
     assert_eq!(
         count(&other, &batch(2)),
         count(&other, &unmatched(&batch(2)))
@@ -166,9 +182,9 @@ fn each_cache_marker_covers_only_results_already_seen() {
     b["messages"][1]["content"][2]["cache_control"] = mark.clone();
     assert_eq!(delta(&b), 0);
     b["messages"][2]["content"][0]["cache_control"] = mark.clone();
-    assert_eq!(delta(&b), 30);
+    assert_eq!(delta(&b), 28);
     b["messages"][2]["content"][1]["content"][0]["cache_control"] = mark;
-    assert_eq!(delta(&b), 60);
+    assert_eq!(delta(&b), 53);
     let result = count(&c, &b);
     assert_eq!(result.cached_input_tokens, Some(result.total));
     let mut followed = b.clone();
@@ -176,10 +192,10 @@ fn each_cache_marker_covers_only_results_already_seen() {
         .as_array_mut()
         .unwrap()
         .push(json!({"role":"assistant","content":"The sum is three."}));
-    assert_eq!(delta(&followed), 60);
+    assert_eq!(delta(&followed), 53);
     assert_eq!(
         count(&c, &followed).total - count(&c, &unmatched(&followed)).total,
-        60
+        53
     );
 }
 
@@ -195,14 +211,41 @@ fn canonical_form_cannot_prove_the_second_result_id() {
     assert_eq!(canonical, parse(broken.clone()).to_canonical().unwrap());
     let profile = c.profile_request(&canonical, None).unwrap();
     assert_eq!(profile.total, count(&c, &broken).total);
-    assert_eq!(profile.total + 60, count(&c, &b).total);
+    assert_eq!(profile.total + 57, count(&c, &b).total);
     #[cfg(feature = "cli")]
     {
         let p = c.profile_anthropic(&complete, None).unwrap();
-        assert_eq!(p.sections[2].breakdown.tools, 60);
+        assert_eq!(p.sections[2].breakdown.tools, 57);
         assert_eq!(
             p.sections[1].breakdown.tools,
             profile.sections[1].breakdown.tools
         );
+    }
+}
+
+#[test]
+fn reversed_different_names_use_the_actual_reply_at_the_breakpoint() {
+    let mut b = batch(2);
+    let mut other = b["tools"][0].clone();
+    other["name"] = json!("lookup_station_by_color");
+    b["tools"].as_array_mut().unwrap().push(other);
+    b["messages"][1]["content"][2]["name"] = json!("lookup_station_by_color");
+    b["messages"][2]["content"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    b["messages"][2]["content"][0]["cache_control"] = json!({"type":"ephemeral"});
+    for (id, first, last) in [
+        ("claude-opus-4-6", 25 + 17 + 7 - 4, 17 + 1),
+        ("claude-opus-5-5", 3 + 22 + 9, 22 + 3),
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let result = count(&c, &b);
+        let fallback = count(&c, &unmatched(&b));
+        assert_eq!(
+            result.cached_input_tokens.unwrap() - fallback.cached_input_tokens.unwrap(),
+            first
+        );
+        assert_eq!(result.total - fallback.total, first + last);
     }
 }

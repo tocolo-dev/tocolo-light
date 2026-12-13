@@ -19,7 +19,7 @@ The [catalog](../data/models.json) lists 772 model IDs, including named aliases.
 | Image | 250 |
 | Dedicated video rule | 50 |
 | Audio | 118 |
-| PDF | 89 |
+| PDF | 91 |
 | Embedding | 104 |
 | Reranking | 23 |
 | Single-user prompt | 252 |
