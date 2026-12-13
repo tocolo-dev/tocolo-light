@@ -16,6 +16,25 @@ from public_usage import (
 
 
 class PublicUsageTests(unittest.TestCase):
+    def test_recorded_beta_header_only_matches_a_complete_flag(self):
+        from holdout import INTERLEAVED_BETA, interleaved_header
+
+        flag = INTERLEAVED_BETA
+        for headers in [
+            {"Anthropic-Beta": [flag]},
+            {"anthropic-beta": [f"tools-2024-05-16, {flag} ,other"]},
+            {"ANTHROPIC-BETA": ["other", flag]},
+        ]:
+            self.assertTrue(interleaved_header(headers))
+        for headers in [
+            {},
+            {"other": [flag]},
+            {"anthropic-beta": [flag + "x", "x" + flag]},
+            {"anthropic-beta": [None, {}]},
+        ]:
+            self.assertFalse(interleaved_header(headers))
+
+
     def test_request_controls_keep_combined_settings_separate(self):
         schema = {"type": "json_schema"}
         for body, expected in [

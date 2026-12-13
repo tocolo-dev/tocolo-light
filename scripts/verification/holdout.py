@@ -7,6 +7,7 @@ import json
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
+import live_router
 import recorded_requests
 from common import (
     FIXTURES,
@@ -18,7 +19,6 @@ from common import (
     require,
     sha,
 )
-import live_router
 
 
 def holdout_regressions(rows, baseline, recordings):
@@ -203,9 +203,25 @@ def wire_request(recording, endpoint):
     return body, digest
 
 
+INTERLEAVED_BETA = "interleaved-thinking-2025-05-14"
+
+
+def interleaved_header(headers):
+    """Recognize one measured flag in a ReqLLM header list. Never copy headers."""
+    return any(
+        flag.strip() == INTERLEAVED_BETA
+        for name, values in headers.items()
+        if name.lower() == "anthropic-beta" and isinstance(values, list)
+        for value in values
+        if isinstance(value, str)
+        for flag in value.split(",")
+    )
+
+
 def direct_input(pin, item, pool):
     """Compare uncached native API requests, preserving provider-specific fields."""
     request, wire = request_body(item)
+    metadata = {}
     provider, model = item["model_spec"].split(":", 1)
     response = item["response"]
     body = response["body"]
@@ -256,6 +272,18 @@ def direct_input(pin, item, pool):
                 pin["file"],
             )
             count = counter.anthropic_messages_detailed(request)
+            if interleaved_header(item["request"].get("headers", {})):
+                require(
+                    "betas" not in request and "anthropic_beta" not in request,
+                    pin["file"],
+                )
+                # Keep the original wire digest and the result from the body
+                # alone so a replay can distinguish code and metadata changes.
+                metadata["body_only_local"] = count["total"]
+                metadata["interleaved_beta"] = True
+                count = counter.anthropic_messages_detailed(
+                    {**request, "betas": [INTERLEAVED_BETA]}
+                )
         else:
             require(
                 provider == "openai"
@@ -312,6 +340,7 @@ def direct_input(pin, item, pool):
         "observed": n,
         "local": count["total"],
         "error": count["total"] - n,
+        **metadata,
     }
 
 

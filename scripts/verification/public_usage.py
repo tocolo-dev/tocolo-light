@@ -297,6 +297,8 @@ def replay(checkout, cache, manifest, baseline=None):
                 row = direct_input(pin, item, pool)
             # Both paths already checked this value against the recorded bytes.
             row["controls"] = request_controls(item["request"]["canonical_json"])
+            if row.get("interleaved_beta"):
+                row["controls"] += "+interleaved"
             rows.append(row)
     previous = None
     if baseline is not None:
