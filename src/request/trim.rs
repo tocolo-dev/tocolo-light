@@ -240,7 +240,8 @@ impl Counter {
                         .first()
                         .is_some_and(|g| request.messages[g[0]].role == Role::User)));
         let mut min_candidate = None;
-        // A hidden Claude thought can reappear. Removing an early turn on
+        let mut invalid_min_candidate: Option<(Request, usize, Error)> = None;
+        // A hidden Claude/Gemma4/LFM thought can reappear. Removing an early turn on
         // a checkpoint can also enable a new template with larger overhead.
         // Use a linear scan and logarithmic recounts in each stable group.
         let choices = if n < 2 {
@@ -284,19 +285,30 @@ impl Counter {
             if let Some(result) = best {
                 return Ok(result);
             }
-            // The final drop can also switch to a single-user renderer.
-            let last = probe(n)?;
-            if last.count.total <= input_budget {
-                return Ok(last);
+            // The final drop can also switch to a single-user renderer, which may
+            // reject reserved checkpoint markers (e.g. Devstral `[IMG]`, Aion controls).
+            match probe(n) {
+                Ok(last) => {
+                    if last.count.total <= input_budget {
+                        return Ok(last);
+                    }
+                    min_candidate = Some((last.request, last.count, last.dropped_messages));
+                }
+                Err(err) => {
+                    if !options.truncate_last {
+                        return Err(err);
+                    }
+                    let (cand, dropped) = build_candidate(n);
+                    invalid_min_candidate = Some((cand, dropped, err));
+                }
             }
-            min_candidate = Some((last.request, last.count, last.dropped_messages));
         }
 
         // Fast O(T) additive path (OpenAI, Anthropic, Gemini, generic): we already captured exact
         // per-message breakdowns + framing during the initial count, so selecting the minimum
         // prefix of `drop_order` takes O(M) integer prefix sums with zero intermediate clones or
         // recounts, building the final trimmed `Request` once.
-        if n > 0 && additive_drops && min_candidate.is_none() {
+        if n > 0 && additive_drops && min_candidate.is_none() && invalid_min_candidate.is_none() {
             let claude_dialogue = self.model().backend == crate::Backend::Claude
                 && request.tools.is_empty()
                 && request.response_format.is_none();
@@ -367,114 +379,245 @@ impl Counter {
             }
             if let Some(drop_count) = found_drop {
                 let (cand, dropped_messages) = build_candidate(drop_count);
-                let final_count = subtract_dropped(drop_count, &cand)?;
-                if final_count.total <= input_budget {
-                    return Ok(TrimResult {
-                        request: cand,
-                        count: final_count,
-                        dropped_messages,
-                        truncated_last: false,
-                    });
+                match subtract_dropped(drop_count, &cand) {
+                    Ok(final_count) => {
+                        if final_count.total <= input_budget {
+                            return Ok(TrimResult {
+                                request: cand,
+                                count: final_count,
+                                dropped_messages,
+                                truncated_last: false,
+                            });
+                        }
+                    }
+                    Err(err) if drop_count == n => {
+                        if !options.truncate_last {
+                            return Err(err);
+                        }
+                        invalid_min_candidate = Some((cand, dropped_messages, err));
+                    }
+                    Err(err) => return Err(err),
                 }
             } else {
                 let (cand, dropped_messages) = build_candidate(n);
-                let min_count = subtract_dropped(n, &cand)?;
-                if min_count.total <= input_budget {
-                    return Ok(TrimResult {
-                        request: cand,
-                        count: min_count,
-                        dropped_messages,
-                        truncated_last: false,
-                    });
+                match subtract_dropped(n, &cand) {
+                    Ok(min_count) => {
+                        if min_count.total <= input_budget {
+                            return Ok(TrimResult {
+                                request: cand,
+                                count: min_count,
+                                dropped_messages,
+                                truncated_last: false,
+                            });
+                        }
+                        min_candidate = Some((cand, min_count, dropped_messages));
+                    }
+                    Err(err) => {
+                        if !options.truncate_last {
+                            return Err(err);
+                        }
+                        invalid_min_candidate = Some((cand, dropped_messages, err));
+                    }
                 }
-                min_candidate = Some((cand, min_count, dropped_messages));
             }
         }
-        if n > 0 && min_candidate.is_none() {
-            let start = if n <= 4 {
-                n.div_ceil(2)
-            } else {
-                let mut removed = 0u64;
-                let mut start = n;
-                for (k, &g) in drop_order.iter().enumerate() {
-                    for &idx in &groups[g] {
-                        removed = removed
-                            .saturating_add(self.message_cost_estimate(&request.messages[idx])?);
-                    }
-                    if initial.total.saturating_sub(removed) <= input_budget {
-                        start = k + 1;
-                        break;
-                    }
-                }
-                start
-            };
+        if n > 0 && min_candidate.is_none() && invalid_min_candidate.is_none() {
             let needs_final_split = crate::request::templates::uses_open_weight_template(self);
             let probe = |k: usize| -> Result<(Request, RequestCount, usize), Error> {
                 let (cand, dropped) = build_candidate(k);
                 let count = self.count_request_inner(&cand, !needs_final_split)?;
                 Ok((cand, count, dropped))
             };
-            // Invariant: `lo` is known over budget (0 = the untrimmed request), and `hi`
-            // (when present) is the smallest known fitting drop count with its result.
-            let mut lo = 0usize;
-            let mut hi: Option<(usize, (Request, RequestCount, usize))> = None;
-            let first = probe(start)?;
-            let mut step = 1usize;
-            if first.1.total <= input_budget {
-                hi = Some((start, first));
-                while let Some((h, _)) = hi.as_ref()
-                    && h - lo > 1
-                {
-                    let k = h.saturating_sub(step).max(lo + 1);
-                    let result = probe(k)?;
-                    if result.1.total <= input_budget {
-                        hi = Some((k, result));
-                        step = step.saturating_mul(2);
-                    } else {
+            // Search multi-turn candidates `1..n` before probing `k = n`, because the final
+            // single-user drop can trigger checkpoint reserved-marker rejections (Devstral, Aion).
+            let search_max = n.saturating_sub(1);
+            if search_max > 0 {
+                let start = if search_max <= 4 {
+                    search_max.div_ceil(2)
+                } else {
+                    let mut removed = 0u64;
+                    let mut start = search_max;
+                    for (k, &g) in drop_order[..search_max].iter().enumerate() {
+                        for &idx in &groups[g] {
+                            removed = removed.saturating_add(
+                                self.message_cost_estimate(&request.messages[idx])?,
+                            );
+                        }
+                        if initial.total.saturating_sub(removed) <= input_budget {
+                            start = k + 1;
+                            break;
+                        }
+                    }
+                    start
+                };
+                // Invariant: `lo` is known over budget (0 = the untrimmed request), and `hi`
+                // (when present) is the smallest known fitting drop count with its result.
+                let mut lo = 0usize;
+                let mut hi: Option<(usize, (Request, RequestCount, usize))> = None;
+                let first = probe(start)?;
+                let mut step = 1usize;
+                if first.1.total <= input_budget {
+                    hi = Some((start, first));
+                    while let Some((h, _)) = hi.as_ref()
+                        && h - lo > 1
+                    {
+                        let k = h.saturating_sub(step).max(lo + 1);
+                        let result = probe(k)?;
+                        if result.1.total <= input_budget {
+                            hi = Some((k, result));
+                            step = step.saturating_mul(2);
+                        } else {
+                            lo = k;
+                            break;
+                        }
+                    }
+                } else {
+                    lo = start;
+                    while lo < search_max {
+                        let k = lo.saturating_add(step).min(search_max);
+                        let result = probe(k)?;
+                        if result.1.total <= input_budget {
+                            hi = Some((k, result));
+                            break;
+                        }
                         lo = k;
-                        break;
+                        step = step.saturating_mul(2);
                     }
                 }
-            } else {
-                lo = start;
-                if start == n {
-                    min_candidate = Some(first);
-                }
-                while lo < n {
-                    let k = lo.saturating_add(step).min(n);
-                    let result = probe(k)?;
-                    if result.1.total <= input_budget {
-                        hi = Some((k, result));
-                        break;
+                if let Some((mut h, mut best)) = hi {
+                    while h - lo > 1 {
+                        let mid = lo + (h - lo) / 2;
+                        let result = probe(mid)?;
+                        if result.1.total <= input_budget {
+                            (h, best) = (mid, result);
+                        } else {
+                            lo = mid;
+                        }
                     }
-                    lo = k;
-                    step = step.saturating_mul(2);
-                    if k == n {
-                        min_candidate = Some(result);
-                    }
+                    let final_count = if needs_final_split {
+                        self.count_request(&best.0)?
+                    } else {
+                        best.1
+                    };
+                    return Ok(TrimResult {
+                        request: best.0,
+                        count: final_count,
+                        dropped_messages: best.2,
+                        truncated_last: false,
+                    });
                 }
             }
-            if let Some((mut h, mut best)) = hi {
-                while h - lo > 1 {
-                    let mid = lo + (h - lo) / 2;
-                    let result = probe(mid)?;
-                    if result.1.total <= input_budget {
-                        (h, best) = (mid, result);
-                    } else {
-                        lo = mid;
+            match probe(n) {
+                Ok(last) => {
+                    if last.1.total <= input_budget {
+                        let final_count = if needs_final_split {
+                            self.count_request(&last.0)?
+                        } else {
+                            last.1
+                        };
+                        return Ok(TrimResult {
+                            request: last.0,
+                            count: final_count,
+                            dropped_messages: last.2,
+                            truncated_last: false,
+                        });
+                    }
+                    min_candidate = Some(last);
+                }
+                Err(err) => {
+                    if !options.truncate_last {
+                        return Err(err);
+                    }
+                    let (cand, dropped) = build_candidate(n);
+                    invalid_min_candidate = Some((cand, dropped, err));
+                }
+            }
+        }
+
+        // If dropping all history produced a single-user candidate rejected by a checkpoint's
+        // reserved-marker guard (e.g. Devstral `[IMG]`, Aion control tokens), try recovering via
+        // `truncate_last` by finding the longest valid fitting prefix of the remaining text.
+        if let Some((mut cand, dropped_messages, orig_err)) = invalid_min_candidate {
+            let target_msgs: Vec<usize> = cand
+                .messages
+                .iter()
+                .enumerate()
+                .rev()
+                .filter_map(|(mi, m)| {
+                    (!matches!(m.role, Role::System | Role::Developer)).then_some(mi)
+                })
+                .collect();
+            let mut recovered: Option<RequestCount> = None;
+            for &msg_idx in &target_msgs {
+                let mut part_idx = cand.messages[msg_idx].content.len();
+                while part_idx > 0 {
+                    part_idx -= 1;
+                    let original = match &cand.messages[msg_idx].content[part_idx] {
+                        ContentPart::Text { text } if !text.is_empty() => text.clone(),
+                        _ => continue,
+                    };
+                    let orig_tokens = self.text_tokens(&original)?;
+                    // Test whether clearing this part yields a valid request.
+                    if let ContentPart::Text { text } =
+                        &mut cand.messages[msg_idx].content[part_idx]
+                    {
+                        text.clear();
+                    }
+                    match self.count_request(&cand) {
+                        Ok(zero_count) => {
+                            if zero_count.total <= input_budget {
+                                // Binary-search the longest valid fitting prefix.
+                                let mut lo = 0u64;
+                                let mut hi = orig_tokens;
+                                let mut best = (String::new(), zero_count);
+                                while hi.saturating_sub(lo) > 1 {
+                                    let mid = lo + (hi - lo) / 2;
+                                    let prefix = self.truncate(&original, mid)?.to_owned();
+                                    if let ContentPart::Text { text } =
+                                        &mut cand.messages[msg_idx].content[part_idx]
+                                    {
+                                        *text = prefix.clone();
+                                    }
+                                    match self.count_request(&cand) {
+                                        Ok(c) if c.total <= input_budget => {
+                                            lo = mid;
+                                            best = (prefix, c);
+                                        }
+                                        _ => hi = mid,
+                                    }
+                                }
+                                if let ContentPart::Text { text } =
+                                    &mut cand.messages[msg_idx].content[part_idx]
+                                {
+                                    *text = best.0;
+                                }
+                                return Ok(TrimResult {
+                                    request: cand,
+                                    count: best.1,
+                                    dropped_messages,
+                                    truncated_last: true,
+                                });
+                            }
+                            recovered = Some(zero_count);
+                            break;
+                        }
+                        Err(_) => {
+                            if let ContentPart::Text { text } =
+                                &mut cand.messages[msg_idx].content[part_idx]
+                            {
+                                *text = original;
+                            }
+                        }
                     }
                 }
-                let final_count = if needs_final_split {
-                    self.count_request(&best.0)?
-                } else {
-                    best.1
-                };
-                return Ok(TrimResult {
-                    request: best.0,
-                    count: final_count,
-                    dropped_messages: best.2,
-                    truncated_last: false,
-                });
+                if recovered.is_some() {
+                    break;
+                }
+            }
+            if let Some(count) = recovered {
+                min_candidate = Some((cand, count, dropped_messages));
+            } else {
+                return Err(orig_err);
             }
         }
 

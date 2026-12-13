@@ -290,3 +290,55 @@ fn history_estimates_are_scoped_to_the_checkpoint_and_input_shape() {
     assert_eq!(hosted.quality, Quality::Estimate);
     assert!(!hosted.method.starts_with("request:checkpoint_chat/"));
 }
+
+#[test]
+#[ignore = "requires the Midm Base tokenizer"]
+fn chat_frames_trimming_to_single_non_user_preserves_checkpoint_framing() {
+    use tocolo::{Message, Request, Role};
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let counter = Counter::new(
+        "K-intelligence/Midm-2.0-Base-Instruct",
+        Options {
+            cache: Some(Path::new(&cache)),
+            exact_text: true,
+        },
+    )
+    .unwrap();
+    let single_asst = Request {
+        messages: vec![Message::text(Role::Assistant, "ok")],
+        ..Default::default()
+    };
+    let single_count = counter.count_request(&single_asst).unwrap();
+    assert!(
+        single_count.method.starts_with("request:checkpoint_chat/"),
+        "expected checkpoint_chat framing on single non-User message, got {}",
+        single_count.method
+    );
+    let two_turn = Request {
+        messages: vec![
+            Message::text(Role::User, "Please summarize this paragraph. ".repeat(20)),
+            Message::text(Role::Assistant, "ok"),
+        ],
+        ..Default::default()
+    };
+    let two_count = counter.count_request(&two_turn).unwrap();
+    assert!(two_count.method.starts_with("request:checkpoint_chat/"));
+    assert!(
+        single_count.total <= two_count.total,
+        "single non-User count {} should not exceed two-turn count {}",
+        single_count.total,
+        two_count.total
+    );
+    let trimmed = counter
+        .trim_request(
+            &two_turn,
+            TrimOptions {
+                max_tokens: single_count.total,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(trimmed.dropped_messages, 1);
+    assert_eq!(trimmed.request, single_asst);
+    assert_eq!(trimmed.count.method, single_count.method);
+}

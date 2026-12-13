@@ -593,7 +593,11 @@ fn print_raw_or_json(value: &Value, raw: bool) -> Result<(), Box<dyn std::error:
             println!("{n}");
             return Ok(());
         }
-        if let Some(s) = value.get("total_usd").and_then(|v| v.as_str()) {
+        if let Some(s) = value
+            .get("total_usd")
+            .or_else(|| value.get("total"))
+            .and_then(|v| v.as_str())
+        {
             println!("{s}");
             return Ok(());
         }

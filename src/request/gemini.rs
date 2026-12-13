@@ -201,7 +201,9 @@ fn text_output_schemas<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Val
         .filter_map(|format| {
             let text = format.get_mut("text")?.as_object_mut()?;
             // TextResponseFormat.jsonSchema is serialized under the alias "schema".
-            text.remove("schema").or_else(|| text.remove("jsonSchema"))
+            text.remove("schema")
+                .or_else(|| text.remove("jsonSchema"))
+                .or_else(|| text.remove("json_schema"))
         })
         .filter(|schema| !schema.is_null())
         .collect())
@@ -796,7 +798,7 @@ struct GeminiProfile {
 impl Counter {
     fn missing_gemini_sdk(&self) -> bool {
         self.model.provider == "google"
-            && self.model.backend == Backend::Reference
+            && matches!(self.model.backend, Backend::Reference | Backend::Artifact)
             && self.model.artifact.is_some()
             && matches!(self.engine.as_ref(), crate::Engine::Bpe(_))
     }

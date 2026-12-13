@@ -430,6 +430,9 @@ fn responses_fall_back_when_the_image_geometry_is_uncertain() {
         "q 612 0 0 792 0 0 cm /Missing Do Q",
         "q 612 0 0 792 0 0 cm Q /Test Do",
         "q 1 0 0 1 0 0 cm 612 0 0 792 0 0 cm /Test Do Q",
+        "q 0 0 612 792 re B W n 612 0 0 792 0 0 cm /Test Do Q",
+        "q 0 0 612 792 re 10 10 20 20 re W n 612 0 0 792 0 0 cm /Test Do Q",
+        "q 0 0 612 792 re 10 10 20 20 30 30 c W n 612 0 0 792 0 0 cm /Test Do Q",
     ] {
         let file = input_file(&sample_scan(commands, 612), "high");
         let result = responses_document(&c, json!([{"role":"user","content":[file]}]));

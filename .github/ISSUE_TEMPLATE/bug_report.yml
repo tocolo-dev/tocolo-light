@@ -28,6 +28,8 @@ body:
         - Swift
         - Ruby
         - Go
+        - Java / Kotlin (JVM)
+        - C# / .NET
     validations:
       required: true
   - type: textarea
@@ -41,4 +43,4 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: e.g., Tocolo 2.0.0, macOS 15 arm64, Rust 1.91
+      placeholder: e.g., Tocolo 2.1.0, macOS 15 arm64, Rust 1.91

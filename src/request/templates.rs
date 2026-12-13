@@ -1,6 +1,5 @@
 //! Single-user and multi-turn checkpoint prompt templates.
 mod dialogue;
-pub(super) use dialogue::history_drop_sets;
 
 use crate::request::{
     ContentPart, CountBreakdown, Request, RequestCount, Role, add_tokens, count_part,
@@ -422,6 +421,15 @@ impl Rendered<'_> {
             if self.split {
                 section.text = self.counter.text_tokens(thought)?;
             }
+        } else if !thought.is_empty()
+            && matches!(self.style, TemplateStyle::Ergo | TemplateStyle::LfmChat)
+            && msg.role != Role::Assistant
+            && !self
+                .warnings
+                .iter()
+                .any(|w| w == "non_assistant_reasoning_ignored")
+        {
+            self.warnings.push("non_assistant_reasoning_ignored".into());
         }
         self.parts(&msg.content, &mut section)?;
         for call in &msg.tool_calls {
@@ -531,6 +539,86 @@ impl Rendered<'_> {
     }
 }
 
+fn non_assistant_reasoning(m: &crate::request::Message) -> bool {
+    m.role != Role::Assistant
+        && m.reasoning_content
+            .as_deref()
+            .is_some_and(|r| !r.is_empty())
+}
+
+pub(in crate::request) fn history_drop_sets(
+    counter: &Counter,
+    request: &Request,
+    groups: &[Vec<usize>],
+    order: &[usize],
+) -> Option<Vec<Vec<usize>>> {
+    if let Some(sets) = dialogue::history_drop_sets(counter, request, groups, order) {
+        return Some(sets);
+    }
+    if !counter.model().single_user || !counter.has_hf_engine() {
+        return None;
+    }
+    let repo = counter.model().artifact.as_deref()?;
+    let style = artifact(repo)?.user_template.as_ref()?.style;
+    if !matches!(style, TemplateStyle::Gemma4 | TemplateStyle::LfmChat) {
+        return None;
+    }
+    // Under KeepFirstAndLast, dropping the last surviving User turn restores
+    // reasoning on an earlier Assistant turn (increasing total tokens). On
+    // LfmChat, dropping the last non-plain turn can also switch into the exact
+    // assistant renderer (adding `<think></think>` on LFM3).
+    let last_group = groups.last()?;
+    let kept_has_user = last_group
+        .iter()
+        .any(|&i| request.messages[i].role == Role::User);
+    let mut cuts = vec![1usize, order.len()];
+    if !kept_has_user {
+        let mut last_user_drop = 0usize;
+        for (k, &g) in order.iter().enumerate() {
+            if k + 1 == order.len() {
+                break;
+            }
+            if groups[g]
+                .iter()
+                .any(|&i| request.messages[i].role == Role::User)
+            {
+                last_user_drop = k + 1;
+            }
+        }
+        if last_user_drop > 1 {
+            cuts.push(last_user_drop);
+        }
+    }
+    if style == TemplateStyle::LfmChat && !is_plain_text_template(request) {
+        let mut unblocked = 0usize;
+        for (k, &g) in order.iter().enumerate() {
+            if k + 1 == order.len() {
+                break;
+            }
+            if groups[g].iter().any(|&i| {
+                let m = &request.messages[i];
+                !plain_message(m) || non_assistant_reasoning(m)
+            }) {
+                unblocked = k + 1;
+            }
+        }
+        if unblocked > 1 {
+            cuts.push(unblocked);
+        }
+    }
+    if cuts.len() == 2 {
+        return None;
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    Some(
+        cuts.windows(2)
+            .filter(|p| p[0] < p[1])
+            .map(|p| (p[0]..p[1]).collect())
+            .collect(),
+    )
+}
+
 fn is_plain_text_template(request: &Request) -> bool {
     let system_count = usize::from(request.system.is_some())
         + request
@@ -538,7 +626,10 @@ fn is_plain_text_template(request: &Request) -> bool {
             .iter()
             .filter(|m| matches!(m.role, Role::System | Role::Developer))
             .count();
-    system_count <= 1 && plain_header(request) && request.messages.iter().all(plain_message)
+    system_count <= 1
+        && plain_header(request)
+        && request.messages.iter().all(plain_message)
+        && !request.messages.iter().any(non_assistant_reasoning)
 }
 
 fn text_only(parts: &[ContentPart]) -> bool {
@@ -1272,6 +1363,23 @@ fn count_gemma4(
         rendered.push_str(&trimmed);
         rendered.push_str("<turn|>\n");
     }
+    let mut ignored_non_assistant_reasoning = false;
+    if msg_start == 1 {
+        let first = &request.messages[0];
+        if first
+            .reasoning_content
+            .as_deref()
+            .is_some_and(|r| !r.is_empty())
+        {
+            ignored_non_assistant_reasoning = true;
+        }
+        for call in &first.tool_calls {
+            add_tokens(
+                &mut breakdown.tools,
+                count_open_weight_tool_call(counter, TemplateStyle::Gemma4, call)?,
+            )?;
+        }
+    }
 
     let reasoning_start = gemma_reasoning_start(request);
     let mut previous = None;
@@ -1289,17 +1397,19 @@ fn count_gemma4(
             rendered.push('\n');
         }
         previous = Some(msg.role);
-        if msg.role != Role::Tool
-            && idx >= reasoning_start
-            && let Some(reasoning) = &msg.reasoning_content
+        if let Some(reasoning) = &msg.reasoning_content
             && !reasoning.is_empty()
         {
-            if need_text_split {
-                add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
+            if msg.role != Role::Tool && idx >= reasoning_start {
+                if need_text_split {
+                    add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
+                }
+                rendered.push_str("<|channel>thought\n");
+                rendered.push_str(reasoning);
+                rendered.push_str("\n<channel|>");
+            } else if msg.role != Role::Assistant {
+                ignored_non_assistant_reasoning = true;
             }
-            rendered.push_str("<|channel>thought\n");
-            rendered.push_str(reasoning);
-            rendered.push_str("\n<channel|>");
         }
         let text = gemma_content(
             counter,
@@ -1336,6 +1446,9 @@ fn count_gemma4(
         rendered.push_str("<|channel>thought\n<channel|>");
     }
 
+    if ignored_non_assistant_reasoning {
+        warnings.push("non_assistant_reasoning_ignored".into());
+    }
     let exact_template = counter.text_quality() == Quality::Exact
         && counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
         && is_plain_text_template(request);

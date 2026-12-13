@@ -1456,3 +1456,500 @@ fn security_audit_wave1_to_wave3_dos_and_parser_regressions() {
         "expected PDF decompression budget error, got: {pdf_err}"
     );
 }
+
+/// Produce a valid zlib stream containing `prefix + [pad; pad_len] + suffix` in O(prefix + suffix + pad_len/258).
+fn zlib_with_padded_middle(prefix: &[u8], pad: u8, pad_len: usize, suffix: &[u8]) -> Vec<u8> {
+    struct BitWriter {
+        out: Vec<u8>,
+        cur: u32,
+        bits: u32,
+    }
+    impl BitWriter {
+        fn push_lsb(&mut self, val: u32, n: u32) {
+            self.cur |= val << self.bits;
+            self.bits += n;
+            while self.bits >= 8 {
+                self.out.push((self.cur & 0xff) as u8);
+                self.cur >>= 8;
+                self.bits -= 8;
+            }
+        }
+        fn push_msb(&mut self, val: u32, n: u32) {
+            for i in (0..n).rev() {
+                self.push_lsb((val >> i) & 1, 1);
+            }
+        }
+        fn emit_lit(&mut self, b: u8) {
+            if b <= 143 {
+                self.push_msb(0x30 + u32::from(b), 8);
+            } else {
+                self.push_msb(0x190 + u32::from(b - 144), 9);
+            }
+        }
+        fn finish(mut self) -> Vec<u8> {
+            if self.bits > 0 {
+                self.out.push((self.cur & 0xff) as u8);
+            }
+            self.out
+        }
+    }
+    let mut bw = BitWriter {
+        out: vec![0x78, 0x9c],
+        cur: 0,
+        bits: 0,
+    };
+    bw.push_lsb(1, 1); // BFINAL = 1
+    bw.push_lsb(1, 2); // BTYPE = 01 (fixed Huffman)
+    for &b in prefix {
+        bw.emit_lit(b);
+    }
+    if pad_len > 0 {
+        bw.emit_lit(pad);
+        let mut rem = pad_len - 1;
+        while rem >= 258 {
+            bw.push_msb(0b1100_0101, 8); // len 258
+            bw.push_msb(0, 5); // dist 1
+            rem -= 258;
+        }
+        for _ in 0..rem {
+            bw.emit_lit(pad);
+        }
+    }
+    for &b in suffix {
+        bw.emit_lit(b);
+    }
+    bw.push_msb(0, 7); // end of block
+    let mut out = bw.finish();
+
+    const MOD: u128 = 65521;
+    let mut s1 = 1u128;
+    let mut s2 = 0u128;
+    for &b in prefix {
+        s1 = (s1 + u128::from(b)) % MOD;
+        s2 = (s2 + s1) % MOD;
+    }
+    if pad_len > 0 {
+        let n = pad_len as u128;
+        let pb = u128::from(pad);
+        let tri = (n * (n + 1) / 2) % MOD;
+        s2 = (s2 + (n % MOD) * s1 + tri * pb) % MOD;
+        s1 = (s1 + (n % MOD) * pb) % MOD;
+    }
+    for &b in suffix {
+        s1 = (s1 + u128::from(b)) % MOD;
+        s2 = (s2 + s1) % MOD;
+    }
+    let adler = ((s2 as u32) << 16) | (s1 as u32);
+    out.extend_from_slice(&adler.to_be_bytes());
+    out
+}
+
+#[test]
+fn pdf_tounicode_budget_two_hop_and_valid_large_cmap() {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+
+    // 1. 2-hop indirect `/ToUnicode` bomb (>64 MiB decompressed) must be charged & rejected.
+    {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let bomb_z = zlib_repeated_byte(b' ', 65 * 1024 * 1024);
+        let cmap_stream = doc.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            bomb_z,
+        ));
+        let hop = doc.add_object(Object::Reference(cmap_stream));
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "ToUnicode" => hop,
+        });
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 12 Tf (A) Tj ET".to_vec(),
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            "Contents" => content,
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let err = gpt.pdf_bytes(&bytes).unwrap_err();
+        assert!(
+            err.to_string().contains("decompressed") || err.to_string().contains("64 MiB"),
+            "expected decompressed budget error for 2-hop ToUnicode bomb, got: {err}"
+        );
+    }
+
+    // 2. Valid 35 MiB `/ToUnicode` CMap (>32 MiB = half of 64 MiB budget) must NOT be falsely
+    //    rejected by double-decompression post-subtraction.
+    {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let prefix = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfchar\n<41> <00480065006C006C006F>\nendbfchar\n";
+        let suffix = b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+        let big_cmap = zlib_with_padded_middle(prefix, b' ', 35 * 1024 * 1024, suffix);
+        let cmap_stream = doc.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            big_cmap,
+        ));
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "ToUnicode" => cmap_stream,
+        });
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 12 Tf (A) Tj ET".to_vec(),
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            "Contents" => content,
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let count = gpt.pdf_bytes(&bytes).unwrap();
+        assert_eq!(
+            count.extracted_text.unwrap().tokens,
+            gpt.text_tokens("Hello\n").unwrap()
+        );
+    }
+}
+
+#[test]
+fn pdf_tounicode_bfrange_amplification_and_per_operator_oom_bounds() {
+    use lopdf::{Document, Stream, dictionary};
+    use std::time::Instant;
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+
+    // 1. 20 fonts each with a 65536-entry `bfrange` mapping to 256 UTF-16 code units would
+    //    allocate >700 MiB in a reverse-map-building parser; decode-only interval map stays tiny.
+    {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let wide_target = "4E00".repeat(256);
+        let cmap_body = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfrange\n<0000> <FFFF> <{wide_target}>\nendbfrange\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+        );
+        let mut fonts = dictionary! {};
+        let mut ops = String::from("BT ");
+        for i in 0..20 {
+            let cmap = doc.add_object(Stream::new(dictionary! {}, cmap_body.as_bytes().to_vec()));
+            let font = doc.add_object(dictionary! {
+                "Type" => "Font",
+                "Subtype" => "Type0",
+                "Encoding" => "Identity-H",
+                "ToUnicode" => cmap,
+            });
+            let name = format!("F{i}");
+            fonts.set(name.as_str(), font);
+            ops.push_str(&format!("/{name} 12 Tf <0000> Tj "));
+        }
+        ops.push_str("ET");
+        let content = doc.add_object(Stream::new(dictionary! {}, ops.into_bytes()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => fonts },
+            "Contents" => content,
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let t0 = Instant::now();
+        let count = gpt.pdf_bytes(&bytes).unwrap();
+        assert!(
+            t0.elapsed().as_secs() < 5,
+            "bfrange parse stalled: {:?}",
+            t0.elapsed()
+        );
+        assert!(count.extracted_text.unwrap().tokens > 0);
+    }
+
+    // 2. Single-operator Tj expansion bomb: 1 byte -> 256 * 3-byte UTF-8 chars (768 B/byte),
+    //    repeated 90,000 times (~69 MiB > 64 MiB MAX_PDF_EXTRACTED_BYTES) rejected cleanly.
+    {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let wide_target = "4E00".repeat(256);
+        let cmap_body = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfchar\n<41> <{wide_target}>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+        );
+        let cmap = doc.add_object(Stream::new(dictionary! {}, cmap_body.into_bytes()));
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "ToUnicode" => cmap,
+        });
+        let content_z = zlib_with_padded_middle(b"BT /F1 12 Tf (", b'A', 90_000, b") Tj ET");
+        let content = doc.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            content_z,
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            "Contents" => content,
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let t0 = Instant::now();
+        let err = gpt.pdf_bytes(&bytes).unwrap_err();
+        assert!(
+            t0.elapsed().as_secs() < 5,
+            "single-op Tj bomb stalled: {:?}",
+            t0.elapsed()
+        );
+        assert!(
+            err.to_string().contains("extracted PDF text exceeds"),
+            "expected extracted text size error, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn pdf_shared_contents_array_and_inherited_resources_dos_bounds() {
+    use lopdf::{Document, Object, Stream, dictionary};
+    use std::time::Instant;
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+
+    // 1. 500 pages sharing one indirect `/Contents` array of 1,000 refs to a 0-byte stream
+    //    (= 500,000 total content refs > MAX_PDF_CONTENT_REFS) rejected fast.
+    {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let empty = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let shared_arr = doc.add_object(Object::Array(vec![Object::Reference(empty); 1_000]));
+        let mut kids = Vec::with_capacity(500);
+        for _ in 0..500 {
+            let page = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Contents" => shared_arr,
+            });
+            kids.push(Object::Reference(page));
+        }
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 500 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let t0 = Instant::now();
+        let err = gpt.pdf_bytes(&bytes).unwrap_err();
+        assert!(
+            t0.elapsed().as_secs() < 3,
+            "shared /Contents DoS stalled: {:?}",
+            t0.elapsed()
+        );
+        assert!(
+            err.to_string().contains("content stream references"),
+            "expected content reference cap error, got: {err}"
+        );
+    }
+
+    // 2. 1,000 pages inheriting one root `/Resources` dict with 1,000 `/Font` entries, each
+    //    page only referencing `/F0`, completes in linear time.
+    {
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let mut fonts = dictionary! {};
+        for i in 0..1_000 {
+            let f = doc.add_object(dictionary! {
+                "Type" => "Font",
+                "Subtype" => "Type1",
+                "BaseFont" => "Helvetica",
+            });
+            fonts.set(format!("F{i}"), f);
+        }
+        let shared_res = doc.add_object(dictionary! { "Font" => fonts });
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F0 12 Tf (hi) Tj ET".to_vec(),
+        ));
+        let mut kids = Vec::with_capacity(1_000);
+        for _ in 0..1_000 {
+            let page = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Contents" => content,
+            });
+            kids.push(Object::Reference(page));
+        }
+        doc.objects.insert(
+            pages,
+            dictionary! {
+                "Type" => "Pages",
+                "Resources" => shared_res,
+                "Kids" => kids,
+                "Count" => 1_000,
+            }
+            .into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let t0 = Instant::now();
+        let count = gpt.pdf_bytes(&bytes).unwrap();
+        assert!(
+            t0.elapsed().as_secs() < 5,
+            "inherited /Resources stalled: {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(count.pages, 1_000);
+        assert!(!count.scanned_warning);
+    }
+}
+
+#[test]
+fn pdf_tounicode_decoding_parity_composite_simple_and_fallback() {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    let mut doc = Document::with_version("1.5");
+    let pages = doc.new_object_id();
+
+    // Composite Type0 /Identity-H font with bfchar (including UTF-16 surrogate pair 😀),
+    // single-target bfrange (<0010>..<0012> -> A..C), and array bfrange (<0020>..<0021> -> [X, YZ]).
+    let cmap0 = doc.add_object(Stream::new(
+        dictionary! {},
+        b"/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+1 beginbfchar
+<0001> <D83DDE00>
+endbfchar
+2 beginbfrange
+<0010> <0012> <0041>
+<0020> <0021> [<0058> <0059005A>]
+endbfrange
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+"
+        .to_vec(),
+    ));
+    let font0 = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type0",
+        "Encoding" => "Identity-H",
+        "ToUnicode" => cmap0,
+    });
+
+    // Simple Type1 font with partial /ToUnicode (maps 0x41 -> 'Q') and /Encoding /Differences
+    // mapping 0x42 -> /fi ligature ("fi") as fallback.
+    let cmap1 = doc.add_object(Stream::new(
+        dictionary! {},
+        b"/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+1 begincodespacerange
+<00> <FF>
+endcodespacerange
+1 beginbfchar
+<41> <0051>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+"
+        .to_vec(),
+    ));
+    let font1 = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+        "Encoding" => dictionary! {
+            "Type" => "Encoding",
+            "BaseEncoding" => "WinAnsiEncoding",
+            "Differences" => vec![Object::Integer(0x42), Object::Name(b"fi".to_vec())],
+        },
+        "ToUnicode" => cmap1,
+    });
+
+    // Malformed /ToUnicode falls back cleanly to /Encoding (WinAnsiEncoding).
+    let bad_cmap = doc.add_object(Stream::new(dictionary! {}, b"not a valid cmap".to_vec()));
+    let font2 = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+        "ToUnicode" => bad_cmap,
+    });
+
+    let content = doc.add_object(Stream::new(
+        dictionary! {},
+        b"BT /F0 12 Tf <00010010001200200021> Tj /F1 12 Tf (ABC) Tj /F2 12 Tf (ok) Tj ET".to_vec(),
+    ));
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! {
+            "Font" => dictionary! { "F0" => font0, "F1" => font1, "F2" => font2 }
+        },
+        "Contents" => content,
+    });
+    doc.objects.insert(
+        pages,
+        dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+    );
+    let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    doc.trailer.set("Root", root);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    let count = gpt.pdf_bytes(&bytes).unwrap();
+    // Decoded string: "😀ACXYZ" + "QfiC" + "ok" + "\n" from ET
+    assert_eq!(
+        count.extracted_text.unwrap().tokens,
+        gpt.text_tokens("😀ACXYZQfiCok\n").unwrap()
+    );
+}

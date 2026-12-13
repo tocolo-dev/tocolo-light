@@ -97,6 +97,7 @@ enum Path {
     Box(Rect),
     Start(i64, i64),
     Line(Rect),
+    Complex,
 }
 
 // We can estimate the extent of a single horizontal label. Shaped text,
@@ -204,11 +205,17 @@ impl Layout {
             "B" | "B*" | "b" | "b*" => {
                 self.fills += 1;
                 self.strokes += 1;
+                self.path = Path::Empty;
                 self.complex = true;
             }
             _ => {
-                if !self.complex && self.bounds(op).is_none() {
-                    self.complex = true;
+                if !self.complex {
+                    if self.bounds(op).is_none() {
+                        self.complex = true;
+                        self.path = Path::Complex;
+                    }
+                } else {
+                    self.path = Path::Complex;
                 }
             }
         }

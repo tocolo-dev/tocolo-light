@@ -1124,11 +1124,60 @@ impl ByteLevelBpe {
             if !self.normalization.preserves_unicode(prefix) {
                 return None;
             }
-            if let Some(next) = text[visited..].chars().next()
+            if self.normalization == Normalization::Nfkc {
+                // NFKC can expand spacing scalars (e.g. U+00A8 -> " \u{0308}", U+00B4 -> " \u{0301}")
+                // into leading ASCII spaces, altering lookahead splits like `\s+(?!\S)` across
+                // trailing ASCII whitespace (and likewise digit/contraction lookaheads).
+                let tail = &text[visited..];
+                if !tail.is_empty() {
+                    let ws_len = tail
+                        .bytes()
+                        .take(65)
+                        .take_while(u8::is_ascii_whitespace)
+                        .count();
+                    if ws_len > 64 {
+                        return None;
+                    }
+                    let after_ws = &tail[ws_len..];
+                    let has_custom_regex = self.stages.iter().any(|s| {
+                        matches!(
+                            s,
+                            PreTokStage::Split {
+                                fast_ascii: AsciiFastPath::None,
+                                ..
+                            }
+                        )
+                    });
+                    if has_custom_regex && !after_ws.is_ascii() {
+                        return None;
+                    }
+                    let has_digit_lookahead = self.stages.iter().any(|s| {
+                        matches!(
+                            s,
+                            PreTokStage::RightGroupDecimal { .. }
+                                | PreTokStage::LeadingDecimalMod3
+                                | PreTokStage::LeadingDecimal3
+                        )
+                    });
+                    let digit_len = if has_digit_lookahead {
+                        after_ws
+                            .bytes()
+                            .take(65)
+                            .take_while(u8::is_ascii_digit)
+                            .count()
+                    } else {
+                        0
+                    };
+                    if digit_len > 64 {
+                        return None;
+                    }
+                    if after_ws[digit_len..].chars().take(2).any(|c| !c.is_ascii()) {
+                        return None;
+                    }
+                }
+            } else if let Some(next) = text[visited..].chars().next()
                 && !next.is_ascii()
-                && (self.normalization == Normalization::Nfkc
-                    || (self.normalization == Normalization::RetrievalUnescape
-                        && next == '\u{200c}')
+                && ((self.normalization == Normalization::RetrievalUnescape && next == '\u{200c}')
                     || unicode_normalization_alignments::char::canonical_combining_class(next) != 0
                     || is_nfc_quick(std::iter::once(next)) != IsNormalized::Yes)
             {
@@ -3407,6 +3456,91 @@ mod unit_tests {
                 true
             });
             assert_eq!(got_c, regex_collect(&re_cjk, s), "NonAsciiRun on {s:?}");
+        }
+    }
+
+    #[test]
+    fn nfkc_budget_prefix_hint_does_not_false_reject_before_spacing_diacritics() {
+        // Minimal NFKC ByteLevel BPE where 4 spaces merge to 1 token, 2 spaces merge to 1 token
+        // (no 3-space merge), and " \u{0308}" / " \u{0301}" each merge to 1 token.
+        // Without NFKC, `\s+(?!\S)|\s+` splits "    \u{00A8}" into "   " (2 tokens) + " \u{00A8}"
+        // (3 tokens), whereas NFKC expands U+00A8 -> " \u{0308}", so `\s+(?!\S)` splits into
+        // "    " (1 token) + " \u{0308}" (1 token) = 2 tokens total.
+        let (bytes, _) = gpt2_byte_maps();
+        let sym = |raw: &[u8]| -> String { raw.iter().map(|&b| bytes[usize::from(b)]).collect() };
+        let mut vocab: serde_json::Map<_, _> = bytes
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        let mut merges = Vec::new();
+        let mut next_id = 256u32;
+        let mut add_merge = |left: &[u8], right: &[u8]| {
+            let l = sym(left);
+            let r = sym(right);
+            vocab.insert(format!("{l}{r}"), next_id.into());
+            next_id += 1;
+            merges.push(serde_json::json!([l, r]));
+        };
+        add_merge(b" ", b" ");
+        add_merge(b"  ", b"  ");
+        add_merge(
+            "\u{0308}".as_bytes()[..1].as_ref(),
+            &"\u{0308}".as_bytes()[1..],
+        );
+        add_merge(b" ", "\u{0308}".as_bytes());
+        add_merge(
+            "\u{0301}".as_bytes()[..1].as_ref(),
+            &"\u{0301}".as_bytes()[1..],
+        );
+        add_merge(b" ", "\u{0301}".as_bytes());
+
+        let spec = serde_json::json!({
+            "version": "1.0",
+            "normalizer": {"type": "NFKC"},
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {
+                        "type": "Split",
+                        "pattern": {"Regex": GPT2_BYTELEVEL_PAT_STR},
+                        "behavior": "Isolated",
+                        "invert": false
+                    },
+                    {
+                        "type": "ByteLevel",
+                        "add_prefix_space": false,
+                        "trim_offsets": true,
+                        "use_regex": false
+                    }
+                ]
+            },
+            "model": {
+                "type": "BPE",
+                "vocab": vocab,
+                "merges": merges
+            }
+        });
+        let raw_json = spec.to_string();
+        let bpe = ByteLevelBpe::try_load(raw_json.as_bytes(), None)
+            .unwrap()
+            .unwrap();
+        for text in ["    \u{00A8}", "    \u{00B4}"] {
+            assert_eq!(bpe.count(text), 2, "NFKC count for {text:?}");
+            assert!(
+                bpe.budget_prefix_hint(text, 2).is_none(),
+                "must not return false Exceeded hint before spacing NFKC scalar in {text:?}"
+            );
+        }
+        let counter = crate::Counter::from_tokenizer_bytes(
+            "nfkc-spacing-test",
+            crate::CustomFormat::HuggingFaceJson,
+            raw_json.as_bytes(),
+        )
+        .unwrap();
+        for text in ["    \u{00A8}", "    \u{00B4}"] {
+            assert!(counter.fits(text, 2).unwrap(), "fits failed for {text:?}");
+            assert_eq!(counter.truncate(text, 2).unwrap(), text);
         }
     }
 }

@@ -16,8 +16,12 @@ fn error(e: impl std::fmt::Display) -> JsError {
 /// Copies are verified against the compiled byte count and SHA-256 before decoding.
 #[cfg(all(feature = "wasm-slim", not(feature = "bundled-openai")))]
 #[wasm_bindgen(js_name = installOpenAiTable)]
-pub fn install_openai_table(name: &str, bytes: &[u8]) -> Result<(), JsError> {
-    crate::backends::bpe::install_table(name, bytes).map_err(error)
+pub fn install_openai_table(
+    #[wasm_bindgen(unchecked_param_type = "string")] name: &JsValue,
+    bytes: &[u8],
+) -> Result<(), JsError> {
+    let name = string_arg(name, "name")?;
+    crate::backends::bpe::install_table(&name, bytes).map_err(error)
 }
 
 /// Accept either a JS non-negative safe `number` (`0..=2^53-1`) or a JS `BigInt` (`0..=2^64-1`),
@@ -59,6 +63,9 @@ fn parse_opt_u32(v: JsValue, name: &str) -> Result<Option<u32>, JsError> {
 
 fn parse_u128(v: JsValue, name: &str) -> Result<u128, JsError> {
     if let Some(s) = v.as_string() {
+        if s.contains(char::REPLACEMENT_CHARACTER) && v != s {
+            return Err(JsError::new(&format!("{name} must be well-formed UTF-16")));
+        }
         return s.parse::<u128>().map_err(|_| {
             JsError::new(&format!(
                 "{name} must be a non-negative decimal integer string, safe integer, or u128 BigInt"
@@ -132,6 +139,13 @@ fn string_arg(value: &JsValue, name: &str) -> Result<String, JsError> {
     Ok(text)
 }
 
+fn opt_string_arg(value: &JsValue, name: &str) -> Result<Option<String>, JsError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    string_arg(value, name).map(Some)
+}
+
 fn parse_detail(detail: Option<&str>) -> Result<Detail, JsError> {
     match detail.unwrap_or("auto") {
         "auto" => Ok(Detail::Auto),
@@ -157,9 +171,12 @@ pub fn models_json() -> Result<String, JsError> {
 }
 
 #[wasm_bindgen(js_name = modelInfoJson)]
-pub fn model_info_json(id: &str) -> Result<String, JsError> {
+pub fn model_info_json(
+    #[wasm_bindgen(unchecked_param_type = "string")] id: &JsValue,
+) -> Result<String, JsError> {
+    let id = string_arg(id, "id")?;
     let (info, capabilities) =
-        crate::model_info(id).ok_or_else(|| JsError::new(&format!("unknown model: {id}")))?;
+        crate::model_info(&id).ok_or_else(|| JsError::new(&format!("unknown model: {id}")))?;
     let mut val = serde_json::to_value(info).map_err(error)?;
     if let Some(obj) = val.as_object_mut() {
         obj.insert(
@@ -252,23 +269,29 @@ fn prepare_compare(
 
 #[wasm_bindgen(js_name = compareTextJson)]
 pub fn compare_text_json(
-    models_json: &str,
-    text: &str,
-    options_json: Option<String>,
+    #[wasm_bindgen(unchecked_param_type = "string")] models_json: &JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: JsValue,
 ) -> Result<String, JsError> {
-    let (counters, opts) = prepare_compare(models_json, options_json)?;
-    let cmp = crate::compare_text(&counters, text, opts.as_compare_options()).map_err(error)?;
+    let models_json = string_arg(models_json, "models_json")?;
+    let text = string_arg(text, "text")?;
+    let options_json = opt_string_arg(&options_json, "options_json")?;
+    let (counters, opts) = prepare_compare(&models_json, options_json)?;
+    let cmp = crate::compare_text(&counters, &text, opts.as_compare_options()).map_err(error)?;
     serde_json::to_string(&cmp).map_err(error)
 }
 
 #[wasm_bindgen(js_name = compareRequestJson)]
 pub fn compare_request_json(
-    models_json: &str,
-    request_json: &str,
-    options_json: Option<String>,
+    #[wasm_bindgen(unchecked_param_type = "string")] models_json: &JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string")] request_json: &JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: JsValue,
 ) -> Result<String, JsError> {
-    let request: Request = serde_json::from_str(request_json).map_err(error)?;
-    let (counters, opts) = prepare_compare(models_json, options_json)?;
+    let models_json = string_arg(models_json, "models_json")?;
+    let request_json = string_arg(request_json, "request_json")?;
+    let options_json = opt_string_arg(&options_json, "options_json")?;
+    let request: Request = serde_json::from_str(&request_json).map_err(error)?;
+    let (counters, opts) = prepare_compare(&models_json, options_json)?;
     let cmp =
         crate::compare_request(&counters, &request, opts.as_compare_options()).map_err(error)?;
     serde_json::to_string(&cmp).map_err(error)
@@ -281,11 +304,12 @@ pub struct WasmCounter(Counter);
 impl WasmCounter {
     #[wasm_bindgen(constructor)]
     pub fn new(
-        id: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] id: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] exact: JsValue,
     ) -> Result<WasmCounter, JsError> {
+        let id = string_arg(id, "id")?;
         Counter::new(
-            id,
+            &id,
             Options {
                 cache: None,
                 exact_text: parse_opt_in(exact, "exact")?,
@@ -297,24 +321,28 @@ impl WasmCounter {
 
     #[wasm_bindgen(js_name = fromArtifact)]
     pub fn from_artifact(
-        id: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] id: &JsValue,
         bytes: &[u8],
         #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] exact: JsValue,
     ) -> Result<WasmCounter, JsError> {
-        Counter::from_artifact_bytes(id, bytes, parse_opt_in(exact, "exact")?)
+        let id = string_arg(id, "id")?;
+        Counter::from_artifact_bytes(&id, bytes, parse_opt_in(exact, "exact")?)
             .map(Self)
             .map_err(error)
     }
 
     #[wasm_bindgen(js_name = fromTokenizer)]
     pub fn from_tokenizer(
-        name: &str,
-        format: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] name: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] format: &JsValue,
         bytes: &[u8],
-        pattern: Option<String>,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] pattern: JsValue,
     ) -> Result<WasmCounter, JsError> {
-        let fmt = CustomFormat::parse(format, pattern.as_deref()).map_err(error)?;
-        Counter::from_tokenizer_bytes(name, fmt, bytes)
+        let name = string_arg(name, "name")?;
+        let format = string_arg(format, "format")?;
+        let pattern = opt_string_arg(&pattern, "pattern")?;
+        let fmt = CustomFormat::parse(&format, pattern.as_deref()).map_err(error)?;
+        Counter::from_tokenizer_bytes(&name, fmt, bytes)
             .map(Self)
             .map_err(error)
     }
@@ -326,22 +354,28 @@ impl WasmCounter {
     /// Count an edited raw document, retaining at most one snapshot on this handle.
     /// Passing empty text releases it.
     #[wasm_bindgen(js_name = recountJson)]
-    pub fn recount_json(&self, text: &str) -> Result<String, JsError> {
-        serde_json::to_string(&self.0.recount(text).map_err(error)?).map_err(error)
+    pub fn recount_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+    ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        serde_json::to_string(&self.0.recount(&text).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = textJson)]
     pub fn text_json(
         &self,
-        text: &str,
-        calibration_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] calibration_json: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        let calibration_json = opt_string_arg(&calibration_json, "calibration_json")?;
         let count = match calibration_json.as_deref() {
             Some(raw) => {
                 let cal: Calibration = serde_json::from_str(raw).map_err(error)?;
-                self.0.calibrated_text(text, &cal).map_err(error)?
+                self.0.calibrated_text(&text, &cal).map_err(error)?
             }
-            None => self.0.text(text).map_err(error)?,
+            None => self.0.text(&text).map_err(error)?,
         };
         serde_json::to_string(&count).map_err(error)
     }
@@ -358,13 +392,21 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = textTokens)]
-    pub fn text_tokens(&self, text: &str) -> Result<u64, JsError> {
-        self.0.text_tokens(text).map_err(error)
+    pub fn text_tokens(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+    ) -> Result<u64, JsError> {
+        let text = string_arg(text, "text")?;
+        self.0.text_tokens(&text).map_err(error)
     }
 
     #[wasm_bindgen(js_name = textBatchJson)]
-    pub fn text_batch_json(&self, texts_json: &str) -> Result<String, JsError> {
-        let texts: Vec<String> = serde_json::from_str(texts_json).map_err(error)?;
+    pub fn text_batch_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] texts_json: &JsValue,
+    ) -> Result<String, JsError> {
+        let texts_json = string_arg(texts_json, "texts_json")?;
+        let texts: Vec<String> = serde_json::from_str(&texts_json).map_err(error)?;
         let counts = self.0.text_batch(&texts).map_err(error)?;
         serde_json::to_string(&counts).map_err(error)
     }
@@ -372,7 +414,12 @@ impl WasmCounter {
     /// Binary batch counting over one packed UTF-8 string + cumulative UTF-8 end byte offsets,
     /// returning a native `BigUint64Array` without JSON serialization.
     #[wasm_bindgen(js_name = textBatchPacked)]
-    pub fn text_batch_packed(&self, packed: &str, ends: &[u32]) -> Result<Vec<u64>, JsError> {
+    pub fn text_batch_packed(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] packed: &JsValue,
+        ends: &[u32],
+    ) -> Result<Vec<u64>, JsError> {
+        let packed = string_arg(packed, "packed")?;
         if ends.is_empty() {
             if !packed.is_empty() {
                 return Err(JsError::new("incomplete batch offsets"));
@@ -398,16 +445,18 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = textTokensWithSpecial)]
     pub fn text_tokens_with_special(
         &self,
-        text: &str,
-        special: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] special: JsValue,
     ) -> Result<u64, JsError> {
+        let text = string_arg(text, "text")?;
+        let special = opt_string_arg(&special, "special")?;
         let mode = match special.as_deref().unwrap_or("default") {
             "default" => crate::SpecialTokens::Default,
             "ordinary_only" => crate::SpecialTokens::OrdinaryOnly,
             "allow_all" => crate::SpecialTokens::AllowAll,
             other => return Err(JsError::new(&format!("invalid special mode: {other}"))),
         };
-        self.0.text_tokens_with_special(text, mode).map_err(error)
+        self.0.text_tokens_with_special(&text, mode).map_err(error)
     }
 
     pub fn quality(&self) -> String {
@@ -426,50 +475,53 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = textWithSpecialJson)]
     pub fn text_with_special_json(
         &self,
-        text: &str,
-        special: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] special: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        let special = opt_string_arg(&special, "special")?;
         let mode = match special.as_deref().unwrap_or("default") {
             "default" => crate::SpecialTokens::Default,
             "ordinary_only" => crate::SpecialTokens::OrdinaryOnly,
             "allow_all" => crate::SpecialTokens::AllowAll,
             other => return Err(JsError::new(&format!("invalid special mode: {other}"))),
         };
-        let count = self.0.text_with_special(text, mode).map_err(error)?;
+        let count = self.0.text_with_special(&text, mode).map_err(error)?;
         serde_json::to_string(&count).map_err(error)
     }
 
     #[wasm_bindgen(js_name = estimateSampledJson)]
     pub fn estimate_sampled_json(
         &self,
-        text: &str,
-        options_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        let options_json = opt_string_arg(&options_json, "options_json")?;
         let opts: crate::SampleOptions = options_json
             .as_deref()
             .map(serde_json::from_str)
             .transpose()
             .map_err(error)?
             .unwrap_or_default();
-        let res = self.0.estimate_sampled(text, opts).map_err(error)?;
+        let res = self.0.estimate_sampled(&text, opts).map_err(error)?;
         serde_json::to_string(&res).map_err(error)
     }
 
     #[wasm_bindgen(js_name = checkContextSampledJson)]
     pub fn check_context_sampled_json(
         &self,
-        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
         reserved_output: JsValue,
-        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] limits_json: Option<
-            String,
-        >,
-        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: Option<
-            String,
-        >,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] limits_json: JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] options_json: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] provisional: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
         let reserved_output = parse_opt_u64(reserved_output, "reserved_output", 0)?;
+        let limits_json = opt_string_arg(&limits_json, "limits_json")?;
+        let options_json = opt_string_arg(&options_json, "options_json")?;
         let limits: Option<ModelLimits> = limits_json
             .as_deref()
             .map(serde_json::from_str)
@@ -483,11 +535,11 @@ impl WasmCounter {
             .unwrap_or_default();
         let res = if parse_opt_in(provisional, "provisional")? {
             self.0
-                .check_context_sampled_provisional(text, reserved_output, limits, opts)
+                .check_context_sampled_provisional(&text, reserved_output, limits, opts)
                 .map_err(error)?
         } else {
             self.0
-                .check_context_sampled(text, reserved_output, limits, opts)
+                .check_context_sampled(&text, reserved_output, limits, opts)
                 .map_err(error)?
         };
         serde_json::to_string(&res).map_err(error)
@@ -495,21 +547,23 @@ impl WasmCounter {
 
     pub fn fits(
         &self,
-        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
     ) -> Result<bool, JsError> {
+        let text = string_arg(text, "text")?;
         let budget = parse_u64(budget, "budget")?;
-        self.0.fits(text, budget).map_err(error)
+        self.0.fits(&text, budget).map_err(error)
     }
 
     pub fn truncate(
         &self,
-        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
         let budget = parse_u64(budget, "budget")?;
         self.0
-            .truncate(text, budget)
+            .truncate(&text, budget)
             .map(str::to_owned)
             .map_err(error)
     }
@@ -518,22 +572,24 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = truncateByteLen)]
     pub fn truncate_byte_len(
         &self,
-        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
     ) -> Result<u32, JsError> {
+        let text = string_arg(text, "text")?;
         let budget = parse_u64(budget, "budget")?;
-        let n = self.0.truncate(text, budget).map_err(error)?.len();
+        let n = self.0.truncate(&text, budget).map_err(error)?.len();
         u32::try_from(n).map_err(|_| JsError::new("truncated length exceeds u32"))
     }
 
     #[wasm_bindgen(js_name = chunksJson)]
     pub fn chunks_json(
         &self,
-        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
         let budget = parse_u64(budget, "budget")?;
-        let chunks = self.0.chunks(text, budget).map_err(error)?;
+        let chunks = self.0.chunks(&text, budget).map_err(error)?;
         serde_json::to_string(&chunks).map_err(error)
     }
 
@@ -541,11 +597,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = chunksEndsU32)]
     pub fn chunks_ends_u32(
         &self,
-        text: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] budget: JsValue,
     ) -> Result<Vec<u32>, JsError> {
+        let text = string_arg(text, "text")?;
         let budget = parse_u64(budget, "budget")?;
-        let chunks = self.0.chunks(text, budget).map_err(error)?;
+        let chunks = self.0.chunks(&text, budget).map_err(error)?;
         let mut out = Vec::with_capacity(chunks.len());
         let mut cur = 0usize;
         for ch in chunks {
@@ -556,9 +613,15 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = chunkWithJson)]
-    pub fn chunk_with_json(&self, text: &str, options_json: &str) -> Result<String, JsError> {
-        let opts: ChunkOptions = serde_json::from_str(options_json).map_err(error)?;
-        let chunks = self.0.chunk_with(text, opts).map_err(error)?;
+    pub fn chunk_with_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] options_json: &JsValue,
+    ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        let options_json = string_arg(options_json, "options_json")?;
+        let opts: ChunkOptions = serde_json::from_str(&options_json).map_err(error)?;
+        let chunks = self.0.chunk_with(&text, opts).map_err(error)?;
         serde_json::to_string(&chunks).map_err(error)
     }
 
@@ -568,12 +631,11 @@ impl WasmCounter {
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] input_tokens: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
         reserved_output: JsValue,
-        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] limits_json: Option<
-            String,
-        >,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] limits_json: JsValue,
     ) -> Result<String, JsError> {
         let input_tokens = parse_u64(input_tokens, "input_tokens")?;
         let reserved_output = parse_opt_u64(reserved_output, "reserved_output", 0)?;
+        let limits_json = opt_string_arg(&limits_json, "limits_json")?;
         let limits: Option<ModelLimits> = limits_json
             .as_deref()
             .map(serde_json::from_str)
@@ -590,10 +652,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = costJson)]
     pub fn cost_json(
         &self,
-        usage_json: &str,
-        prices_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] usage_json: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] prices_json: JsValue,
     ) -> Result<String, JsError> {
-        let usage: Usage = serde_json::from_str(usage_json).map_err(error)?;
+        let usage_json = string_arg(usage_json, "usage_json")?;
+        let prices_json = opt_string_arg(&prices_json, "prices_json")?;
+        let usage: Usage = serde_json::from_str(&usage_json).map_err(error)?;
         let sheet: Option<PriceSheet> = prices_json
             .as_deref()
             .map(PriceSheet::from_json)
@@ -610,11 +674,13 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = currencyCostJson)]
     pub fn currency_cost_json(
         &self,
-        usage_json: &str,
-        pricing_json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] usage_json: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] pricing_json: &JsValue,
     ) -> Result<String, JsError> {
-        let usage = serde_json::from_str(usage_json).map_err(error)?;
-        let pricing = serde_json::from_str(pricing_json).map_err(error)?;
+        let usage_json = string_arg(usage_json, "usage_json")?;
+        let pricing_json = string_arg(pricing_json, "pricing_json")?;
+        let usage = serde_json::from_str(&usage_json).map_err(error)?;
+        let pricing = serde_json::from_str(&pricing_json).map_err(error)?;
         let value = self.0.currency_cost(&usage, &pricing).map_err(error)?;
         serde_json::to_string(&value).map_err(error)
     }
@@ -622,12 +688,15 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = planBatchJson)]
     pub fn plan_batch_json(
         &self,
-        tokens_json: &str,
-        planner_json: &str,
-        order: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] tokens_json: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] planner_json: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] order: JsValue,
     ) -> Result<String, JsError> {
-        let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
-        let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
+        let tokens_json = string_arg(tokens_json, "tokens_json")?;
+        let planner_json = string_arg(planner_json, "planner_json")?;
+        let order = opt_string_arg(&order, "order")?;
+        let tokens: Vec<u64> = serde_json::from_str(&tokens_json).map_err(error)?;
+        let planner: BatchPlanner = serde_json::from_str(&planner_json).map_err(error)?;
         let order = parse_batch_order(order.as_deref().unwrap_or("input"))?;
         serde_json::to_string(&planner.plan(&tokens, order).map_err(error)?).map_err(error)
     }
@@ -635,18 +704,22 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = planBatchWithCostsJson)]
     pub fn plan_batch_with_costs_json(
         &self,
-        tokens_json: &str,
-        costs_json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] tokens_json: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] costs_json: &JsValue,
         #[wasm_bindgen(unchecked_param_type = "string | number | bigint")]
         max_cost_trillionths: JsValue,
-        planner_json: &str,
-        order: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] planner_json: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] order: JsValue,
     ) -> Result<String, JsError> {
-        let tokens: Vec<u64> = serde_json::from_str(tokens_json).map_err(error)?;
-        let raw_costs: Vec<WasmU128> = serde_json::from_str(costs_json).map_err(error)?;
+        let tokens_json = string_arg(tokens_json, "tokens_json")?;
+        let costs_json = string_arg(costs_json, "costs_json")?;
+        let planner_json = string_arg(planner_json, "planner_json")?;
+        let order = opt_string_arg(&order, "order")?;
+        let tokens: Vec<u64> = serde_json::from_str(&tokens_json).map_err(error)?;
+        let raw_costs: Vec<WasmU128> = serde_json::from_str(&costs_json).map_err(error)?;
         let costs: Vec<u128> = raw_costs.into_iter().map(|c| c.0).collect();
         let max_cost: u128 = parse_u128(max_cost_trillionths, "max_cost_trillionths")?;
-        let planner: BatchPlanner = serde_json::from_str(planner_json).map_err(error)?;
+        let planner: BatchPlanner = serde_json::from_str(&planner_json).map_err(error)?;
         let order = parse_batch_order(order.as_deref().unwrap_or("input"))?;
         serde_json::to_string(
             &planner
@@ -661,10 +734,11 @@ impl WasmCounter {
         &self,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] width: JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] height: JsValue,
-        detail: Option<String>,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] detail: JsValue,
     ) -> Result<String, JsError> {
         let width = parse_u32(width, "width")?;
         let height = parse_u32(height, "height")?;
+        let detail = opt_string_arg(&detail, "detail")?;
         let detail = parse_detail(detail.as_deref())?;
         serde_json::to_string(&self.0.image(width, height, detail).map_err(error)?).map_err(error)
     }
@@ -674,8 +748,9 @@ impl WasmCounter {
     pub fn image_bytes_json(
         &self,
         bytes: &[u8],
-        detail: Option<String>,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] detail: JsValue,
     ) -> Result<String, JsError> {
+        let detail = opt_string_arg(&detail, "detail")?;
         let detail = parse_detail(detail.as_deref())?;
         serde_json::to_string(&self.0.image_bytes(bytes, detail).map_err(error)?).map_err(error)
     }
@@ -685,12 +760,13 @@ impl WasmCounter {
         &self,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] frames: JsValue,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] sample_rate: JsValue,
-        direction: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] direction: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] allow_resample: JsValue,
     ) -> Result<String, JsError> {
         let frames = parse_u64(frames, "frames")?;
         let sample_rate = parse_u32(sample_rate, "sample_rate")?;
-        let dir = parse_direction(direction)?;
+        let direction = string_arg(direction, "direction")?;
+        let dir = parse_direction(&direction)?;
         serde_json::to_string(
             &self
                 .0
@@ -709,10 +785,11 @@ impl WasmCounter {
     pub fn audio_bytes_json(
         &self,
         bytes: &[u8],
-        direction: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] direction: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "boolean | null")] allow_resample: JsValue,
     ) -> Result<String, JsError> {
-        let dir = parse_direction(direction)?;
+        let direction = string_arg(direction, "direction")?;
+        let dir = parse_direction(&direction)?;
         serde_json::to_string(
             &self
                 .0
@@ -724,8 +801,13 @@ impl WasmCounter {
 
     #[cfg(feature = "wav")]
     #[wasm_bindgen(js_name = wavBytesJson)]
-    pub fn wav_bytes_json(&self, bytes: &[u8], direction: &str) -> Result<String, JsError> {
-        let dir = parse_direction(direction)?;
+    pub fn wav_bytes_json(
+        &self,
+        bytes: &[u8],
+        #[wasm_bindgen(unchecked_param_type = "string")] direction: &JsValue,
+    ) -> Result<String, JsError> {
+        let direction = string_arg(direction, "direction")?;
+        let dir = parse_direction(&direction)?;
         serde_json::to_string(&self.0.wav_bytes(bytes, dir).map_err(error)?).map_err(error)
     }
 
@@ -742,7 +824,7 @@ impl WasmCounter {
         #[wasm_bindgen(unchecked_optional_param_type = "number | null")] fps: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")] width: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")] height: JsValue,
-        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] detail: Option<String>,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] detail: JsValue,
     ) -> Result<String, JsError> {
         let duration_ms = parse_u64(duration_ms, "duration_ms")?;
         // Option<f64> would coerce booleans and numeric strings to a sampling rate.
@@ -756,6 +838,7 @@ impl WasmCounter {
         };
         let width = parse_opt_u32(width, "width")?;
         let height = parse_opt_u32(height, "height")?;
+        let detail = opt_string_arg(&detail, "detail")?;
         let detail = parse_detail(detail.as_deref())?;
         serde_json::to_string(
             &self
@@ -767,14 +850,22 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = anthropicMessagesJson)]
-    pub fn anthropic_messages_json(&self, json: &str) -> Result<String, JsError> {
-        let request = serde_json::from_str(json).map_err(error)?;
+    pub fn anthropic_messages_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
+    ) -> Result<String, JsError> {
+        let json = string_arg(json, "json")?;
+        let request = serde_json::from_str(&json).map_err(error)?;
         serde_json::to_string(&self.0.anthropic_messages(&request).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = anthropicMessagesDetailedJson)]
-    pub fn anthropic_messages_detailed_json(&self, json: &str) -> Result<String, JsError> {
-        let request = serde_json::from_str(json).map_err(error)?;
+    pub fn anthropic_messages_detailed_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
+    ) -> Result<String, JsError> {
+        let json = string_arg(json, "json")?;
+        let request = serde_json::from_str(&json).map_err(error)?;
         serde_json::to_string(
             &self
                 .0
@@ -787,11 +878,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = geminiRequestJson)]
     pub fn gemini_request_json(
         &self,
-        json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
         cached_tokens: JsValue,
     ) -> Result<String, JsError> {
-        let request = serde_json::from_str(json).map_err(error)?;
+        let json = string_arg(json, "json")?;
+        let request = serde_json::from_str(&json).map_err(error)?;
         let count = if cached_tokens.is_undefined() || cached_tokens.is_null() {
             self.0.gemini_request(&request).map_err(error)?
         } else {
@@ -807,11 +899,12 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = geminiRequestDetailedJson)]
     pub fn gemini_request_detailed_json(
         &self,
-        json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
         cached_tokens: JsValue,
     ) -> Result<String, JsError> {
-        let request = serde_json::from_str(json).map_err(error)?;
+        let json = string_arg(json, "json")?;
+        let request = serde_json::from_str(&json).map_err(error)?;
         let count = if cached_tokens.is_undefined() || cached_tokens.is_null() {
             self.0.gemini_request_detailed(&request).map_err(error)?
         } else {
@@ -824,25 +917,34 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = chatJson)]
-    pub fn chat_json(&self, json: &str) -> Result<String, JsError> {
-        let request: ChatRequest = serde_json::from_str(json).map_err(error)?;
+    pub fn chat_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
+    ) -> Result<String, JsError> {
+        let json = string_arg(json, "json")?;
+        let request: ChatRequest = serde_json::from_str(&json).map_err(error)?;
         serde_json::to_string(&self.0.chat(&request).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = chatDetailedJson)]
-    pub fn chat_detailed_json(&self, json: &str) -> Result<String, JsError> {
-        let request: ChatRequest = serde_json::from_str(json).map_err(error)?;
+    pub fn chat_detailed_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
+    ) -> Result<String, JsError> {
+        let json = string_arg(json, "json")?;
+        let request: ChatRequest = serde_json::from_str(&json).map_err(error)?;
         serde_json::to_string(&self.0.chat_detailed(&request).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = openaiResponsesJson)]
     pub fn openai_responses_json(
         &self,
-        json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "number | bigint | null")]
         prior_tokens: JsValue,
     ) -> Result<String, JsError> {
-        let request: ResponsesRequest = serde_json::from_str(json).map_err(error)?;
+        let json = string_arg(json, "json")?;
+        let request: ResponsesRequest = serde_json::from_str(&json).map_err(error)?;
         let count = if prior_tokens.is_undefined() || prior_tokens.is_null() {
             self.0.openai_responses(&request).map_err(error)?
         } else {
@@ -855,18 +957,24 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = requestJson)]
-    pub fn request_json(&self, json: &str) -> Result<String, JsError> {
-        let request: Request = serde_json::from_str(json).map_err(error)?;
+    pub fn request_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] json: &JsValue,
+    ) -> Result<String, JsError> {
+        let json = string_arg(json, "json")?;
+        let request: Request = serde_json::from_str(&json).map_err(error)?;
         serde_json::to_string(&self.0.count_request(&request).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = profileRequestJson)]
     pub fn profile_request_json(
         &self,
-        request_json: &str,
-        prices_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] request_json: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] prices_json: JsValue,
     ) -> Result<String, JsError> {
-        let request: Request = serde_json::from_str(request_json).map_err(error)?;
+        let request_json = string_arg(request_json, "request_json")?;
+        let prices_json = opt_string_arg(&prices_json, "prices_json")?;
+        let request: Request = serde_json::from_str(&request_json).map_err(error)?;
         let prices = prices_json
             .as_deref()
             .map(PriceSheet::from_json)
@@ -882,10 +990,14 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = tokenSpansJson)]
-    pub fn token_spans_json(&self, text: &str) -> Result<String, JsError> {
+    pub fn token_spans_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+    ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
         let spans: Vec<[usize; 2]> = self
             .0
-            .token_spans(text)
+            .token_spans(&text)
             .map_err(error)?
             .into_iter()
             .map(|r| [r.start, r.end])
@@ -895,8 +1007,12 @@ impl WasmCounter {
 
     /// Return flat `[start0, end0, start1, end1, ...]` UTF-8 byte offsets as a native `Uint32Array`.
     #[wasm_bindgen(js_name = tokenSpansU32)]
-    pub fn token_spans_u32(&self, text: &str) -> Result<Vec<u32>, JsError> {
-        let spans = self.0.token_spans(text).map_err(error)?;
+    pub fn token_spans_u32(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+    ) -> Result<Vec<u32>, JsError> {
+        let text = string_arg(text, "text")?;
+        let spans = self.0.token_spans(&text).map_err(error)?;
         let mut out = Vec::with_capacity(spans.len().saturating_mul(2));
         for r in spans {
             out.push(u32::try_from(r.start).map_err(|_| JsError::new("span offset exceeds u32"))?);
@@ -908,15 +1024,17 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = userMessageJson)]
     pub fn user_message_json(
         &self,
-        text: &str,
-        calibration_json: Option<String>,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] calibration_json: JsValue,
     ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        let calibration_json = opt_string_arg(&calibration_json, "calibration_json")?;
         let count = match calibration_json.as_deref() {
             Some(raw) => {
                 let cal: Calibration = serde_json::from_str(raw).map_err(error)?;
-                self.0.calibrated_user_message(text, &cal).map_err(error)?
+                self.0.calibrated_user_message(&text, &cal).map_err(error)?
             }
-            None => self.0.user_message(text).map_err(error)?,
+            None => self.0.user_message(&text).map_err(error)?,
         };
         serde_json::to_string(&count).map_err(error)
     }
@@ -934,25 +1052,37 @@ impl WasmCounter {
     }
 
     #[wasm_bindgen(js_name = speechRequestJson)]
-    pub fn speech_request_json(&self, text: &str, voice: &str) -> Result<String, JsError> {
-        serde_json::to_string(&self.0.speech_request(text, voice).map_err(error)?).map_err(error)
+    pub fn speech_request_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] text: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] voice: &JsValue,
+    ) -> Result<String, JsError> {
+        let text = string_arg(text, "text")?;
+        let voice = string_arg(voice, "voice")?;
+        serde_json::to_string(&self.0.speech_request(&text, &voice).map_err(error)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name = trimRequestJson)]
     pub fn trim_request_json(
         &self,
-        request_json: &str,
-        options_json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] request_json: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] options_json: &JsValue,
     ) -> Result<String, JsError> {
-        let request: Request = serde_json::from_str(request_json).map_err(error)?;
-        let options: TrimOptions = serde_json::from_str(options_json).map_err(error)?;
+        let request_json = string_arg(request_json, "request_json")?;
+        let options_json = string_arg(options_json, "options_json")?;
+        let request: Request = serde_json::from_str(&request_json).map_err(error)?;
+        let options: TrimOptions = serde_json::from_str(&options_json).map_err(error)?;
         serde_json::to_string(&self.0.trim_request(&request, options).map_err(error)?)
             .map_err(error)
     }
 
     #[wasm_bindgen(js_name = countRequestsBatchJson)]
-    pub fn count_requests_batch_json(&self, requests_json: &str) -> Result<String, JsError> {
-        let requests: Vec<Request> = serde_json::from_str(requests_json).map_err(error)?;
+    pub fn count_requests_batch_json(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] requests_json: &JsValue,
+    ) -> Result<String, JsError> {
+        let requests_json = string_arg(requests_json, "requests_json")?;
+        let requests: Vec<Request> = serde_json::from_str(&requests_json).map_err(error)?;
         serde_json::to_string(&self.0.count_requests_batch(&requests).map_err(error)?)
             .map_err(error)
     }
@@ -960,11 +1090,13 @@ impl WasmCounter {
     #[wasm_bindgen(js_name = trimRequestsBatchJson)]
     pub fn trim_requests_batch_json(
         &self,
-        requests_json: &str,
-        options_json: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] requests_json: &JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] options_json: &JsValue,
     ) -> Result<String, JsError> {
-        let requests: Vec<Request> = serde_json::from_str(requests_json).map_err(error)?;
-        let options: TrimOptions = serde_json::from_str(options_json).map_err(error)?;
+        let requests_json = string_arg(requests_json, "requests_json")?;
+        let options_json = string_arg(options_json, "options_json")?;
+        let requests: Vec<Request> = serde_json::from_str(&requests_json).map_err(error)?;
+        let options: TrimOptions = serde_json::from_str(&options_json).map_err(error)?;
         serde_json::to_string(
             &self
                 .0
@@ -988,12 +1120,20 @@ pub struct WasmStreamCounter(OwnedStreamCounter);
 
 #[wasm_bindgen(js_class = StreamCounter)]
 impl WasmStreamCounter {
-    pub fn push(&mut self, delta: &str) -> Result<u64, JsError> {
-        self.0.push(delta).map_err(error)
+    pub fn push(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "string")] delta: &JsValue,
+    ) -> Result<u64, JsError> {
+        let delta = string_arg(delta, "delta")?;
+        self.0.push(&delta).map_err(error)
     }
 
-    pub fn feed(&mut self, delta: &str) -> Result<(), JsError> {
-        self.0.feed(delta).map_err(error)
+    pub fn feed(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "string")] delta: &JsValue,
+    ) -> Result<(), JsError> {
+        let delta = string_arg(delta, "delta")?;
+        self.0.feed(&delta).map_err(error)
     }
 
     #[wasm_bindgen(js_name = pushBytes)]
@@ -1039,7 +1179,11 @@ impl WasmStreamCounter {
     }
 
     #[wasm_bindgen(js_name = costJson)]
-    pub fn cost_json(&self, prices_json: Option<String>) -> Result<String, JsError> {
+    pub fn cost_json(
+        &self,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] prices_json: JsValue,
+    ) -> Result<String, JsError> {
+        let prices_json = opt_string_arg(&prices_json, "prices_json")?;
         let sheet: Option<PriceSheet> = prices_json
             .as_deref()
             .map(PriceSheet::from_json)
@@ -1053,9 +1197,10 @@ impl WasmStreamCounter {
     pub fn cost_with_input_json(
         &self,
         #[wasm_bindgen(unchecked_param_type = "number | bigint")] input_tokens: JsValue,
-        prices_json: Option<String>,
+        #[wasm_bindgen(unchecked_optional_param_type = "string | null")] prices_json: JsValue,
     ) -> Result<String, JsError> {
         let input_tokens = parse_u64(input_tokens, "input_tokens")?;
+        let prices_json = opt_string_arg(&prices_json, "prices_json")?;
         let sheet: Option<PriceSheet> = prices_json
             .as_deref()
             .map(PriceSheet::from_json)

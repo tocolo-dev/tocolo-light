@@ -194,3 +194,49 @@ class PackagedPaths(unittest.TestCase):
                 "resolve": {"root": "example", "nodes": [dep]},
             }
             self.assertIn(b"producer copyright", package_native.licenses(metadata))
+
+    def test_wheel_metadata_emits_project_urls_and_readme(self):
+        pyproject = {
+            "project": {
+                "name": "tocolo-native",
+                "version": package_native.VERSION,
+                "requires-python": ">=3.11",
+                "license": "MIT",
+                "description": "Token counting",
+                "keywords": ["tokenizer", "llm"],
+                "classifiers": ["Typing :: Typed"],
+                "urls": {
+                    "Homepage": "https://example.org/tocolo",
+                    "Repository": "https://github.com/example/tocolo",
+                },
+            }
+        }
+        meta = package_native.wheel_metadata(pyproject, "# Hello\n")
+        self.assertIn("Project-URL: Homepage, https://example.org/tocolo\n", meta)
+        self.assertIn(
+            "Project-URL: Repository, https://github.com/example/tocolo\n", meta
+        )
+        self.assertTrue(meta.endswith("Description-Content-Type: text/markdown\n\n# Hello\n"))
+        del pyproject["project"]["urls"]
+        self.assertNotIn("Project-URL:", package_native.wheel_metadata(pyproject, ""))
+
+    def test_wasm_package_manifest_propagates_repository_and_homepage(self):
+        from scripts import package_wasm
+
+        plain, files = package_wasm.package_manifest("tocolo-wasm", slim=False)
+        self.assertNotIn("repository", plain)
+        self.assertNotIn("homepage", plain)
+        self.assertEqual(
+            files, ["tocolo.js", "tocolo_bg.wasm", "tocolo.d.ts", "tocolo_bg.wasm.d.ts"]
+        )
+        with_repo, _ = package_wasm.package_manifest(
+            "tocolo-wasm-slim",
+            slim=True,
+            repository="https://github.com/example/tocolo",
+            homepage="https://example.org/tocolo",
+        )
+        self.assertEqual(
+            with_repo["repository"],
+            {"type": "git", "url": "https://github.com/example/tocolo"},
+        )
+        self.assertEqual(with_repo["homepage"], "https://example.org/tocolo")

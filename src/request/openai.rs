@@ -1549,6 +1549,9 @@ impl Counter {
         prices: Option<&crate::PriceSheet>,
     ) -> Result<crate::RequestProfile, Error> {
         self.validate_openai_target(request.model.as_deref())?;
+        if request.messages.is_empty() {
+            return Err(Error::Invalid("chat requires at least one message".into()));
+        }
         let canonical = request.to_canonical()?;
         let form = request.system_form();
         let mut cap = crate::request::SectionCapture::default();

@@ -119,12 +119,12 @@ impl Layout {
         request: &Request,
     ) -> Option<Self> {
         let first = request.messages.first()?;
-        // Preserve the single-string renderers and Qwen's joined text path.
+        // Preserve the single-user renderers and Qwen's joined user path,
+        // while keeping single non-User turns on the measured checkpoint frame.
         if request.messages.len() == 1
             && request.system.is_none()
-            && (first.role != Role::User
-                || first.content.len() <= 1
-                || template.style == TemplateStyle::Qwen)
+            && first.role == Role::User
+            && (first.content.len() <= 1 || template.style == TemplateStyle::Qwen)
         {
             return None;
         }

@@ -3,13 +3,30 @@
 import argparse
 import gzip
 import hashlib
+from html import escape
 import json
+import re
 from pathlib import Path
 
 from common import ROOT
 
 
-def stage(site, dest, pkg=None):
+def _rewrite_repo_links(html, repo_url, rev):
+    base = repo_url.rstrip("/")
+
+    def source_link(match):
+        path = match[1]
+        target = base
+        if path:
+            if not (ROOT / path).is_file():
+                raise ValueError(f"missing site source link target: {path}")
+            target = f"{base}/blob/{rev}/{path}"
+        return f'href="{escape(target)}"'
+
+    return re.sub(r'data-repo="([^"]*)"', source_link, html)
+
+
+def stage(site, dest, pkg=None, *, repo_url=None, rev="main"):
     pkg = pkg or site / "pkg"
     if dest.exists() and any(dest.iterdir()):
         raise ValueError("choose an empty site output directory")
@@ -35,6 +52,10 @@ def stage(site, dest, pkg=None):
         return text.replace(old, new)
 
     html = (site / "index.html").read_text()
+    if repo_url:
+        html = _rewrite_repo_links(html, repo_url, rev)
+    elif 'data-repo="LICENSE"' in html:
+        html = replace(html, 'data-repo="LICENSE"', 'href="./LICENSE.txt"')
     html = replace(html, 'href="./pkg/THIRD_PARTY.txt"', 'href="./NOTICE.txt"')
     for name in ("theme.js", "styles.css"):
         html = replace(html, "./" + name, asset(name, (site / name).read_bytes()))
@@ -68,5 +89,12 @@ def stage(site, dest, pkg=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--repo-url", help="Repository base URL for data-repo links")
+    parser.add_argument("--rev", default="main", help="Git ref/SHA for repository blob links")
     args = parser.parse_args()
-    print(json.dumps(stage(ROOT / "site", args.output), indent=2))
+    print(
+        json.dumps(
+            stage(ROOT / "site", args.output, repo_url=args.repo_url, rev=args.rev),
+            indent=2,
+        )
+    )

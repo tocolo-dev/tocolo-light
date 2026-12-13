@@ -8,6 +8,7 @@ build-backend = "setuptools.build_meta"
 name = "tocolo-native"
 version = "2.1.0"
 description = "In-process Rust token counting, budgeting, profiling, and cost estimation"
+readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 keywords = ["tokenizer", "llm", "tokens", "bpe", "ai", "cost-estimation"]

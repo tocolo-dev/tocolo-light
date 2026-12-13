@@ -5,6 +5,11 @@
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::{self as u, UnicodeNormalization};
 
+const _: () = assert!(
+    unicode_general_category::UNICODE_VERSION.0 == 16,
+    "unicode16 requires unicode-general-category tables pinned to Unicode 16"
+);
+
 #[inline]
 fn opaque(ch: char) -> bool {
     u::UNICODE_VERSION.0 > 16 && get_general_category(ch) == GeneralCategory::Unassigned

@@ -1230,6 +1230,13 @@ async function initWasm(epoch = 0) {
       entries.forEach(([name], i) => mod.installOpenAiTable(name, tables[i]));
     } else {
       await mod.default();
+      if (typeof mod.installOpenAiTable === "function") {
+        const names = ["cl100k_base", "o200k_base"];
+        const tables = await Promise.all(
+          names.map((name) => staticBytes(`./pkg/${name}.bin.zst`)),
+        );
+        names.forEach((name, i) => mod.installOpenAiTable(name, tables[i]));
+      }
     }
     wasmMod = mod;
     wasmStatus.textContent = "Running locally";

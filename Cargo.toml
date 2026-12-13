@@ -46,6 +46,7 @@ include = [
     "/README.md",
     "/LICENSE",
     "/NOTICE",
+    "!**/.DS_Store",
 ]
 
 [package.metadata.docs.rs]

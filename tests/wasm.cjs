@@ -530,6 +530,58 @@ for (const rc of contract.remote_context_cases) {
       }
       assert.deepEqual(pairs, JSON.parse(w4.tokenSpansJson(sample)));
     }
+
+    // All string-taking exports reject non-strings and lone UTF-16 surrogates cleanly
+    // with JS Errors instead of trapping in wasm-bindgen glue or silently substituting U+FFFD.
+    for (const invalid of [undefined, null, 42, false, {}, ['text']]) {
+      assert.throws(() => new Counter(invalid, true), /id must be a string/);
+      assert.throws(() => modelInfoJson(invalid), /id must be a string/);
+      assert.throws(() => compareTextJson(invalid, 'hi'), /models_json must be a string/);
+      assert.throws(() => compareTextJson('["gpt-4o"]', invalid), /text must be a string/);
+      assert.throws(() => w4.textTokens(invalid), /text must be a string/);
+      assert.throws(() => w4.textJson(invalid), /text must be a string/);
+      assert.throws(() => w4.recountJson(invalid), /text must be a string/);
+      assert.throws(() => w4.textBatchJson(invalid), /texts_json must be a string/);
+      assert.throws(() => w4.textBatchPacked(invalid, new Uint32Array([])), /packed must be a string/);
+      assert.throws(() => w4.textTokensWithSpecial(invalid), /text must be a string/);
+      assert.throws(() => w4.textWithSpecialJson(invalid), /text must be a string/);
+      assert.throws(() => w4.fits(invalid, 1n), /text must be a string/);
+      assert.throws(() => w4.truncate(invalid, 1n), /text must be a string/);
+      assert.throws(() => w4.truncateByteLen(invalid, 1n), /text must be a string/);
+      assert.throws(() => w4.chunksJson(invalid, 1n), /text must be a string/);
+      assert.throws(() => w4.chunksEndsU32(invalid, 1n), /text must be a string/);
+      assert.throws(() => w4.userMessageJson(invalid), /text must be a string/);
+    }
+    for (const badUtf16 of ['a\ud800', '\udc00']) {
+      assert.throws(() => new Counter(badUtf16, true), /well-formed UTF-16/);
+      assert.throws(() => modelInfoJson(badUtf16), /well-formed UTF-16/);
+      assert.throws(() => w4.textTokens(badUtf16), /well-formed UTF-16/);
+      assert.throws(() => w4.textJson(badUtf16), /well-formed UTF-16/);
+      assert.throws(() => w4.recountJson(badUtf16), /well-formed UTF-16/);
+      assert.throws(() => w4.fits(badUtf16, 1n), /well-formed UTF-16/);
+      assert.throws(() => w4.truncate(badUtf16, 1n), /well-formed UTF-16/);
+      assert.throws(() => w4.userMessageJson(badUtf16), /well-formed UTF-16/);
+    }
+    // Optional string parameters reject non-string non-null values and lone surrogates.
+    assert.throws(() => w4.textJson('hi', 42), /calibration_json must be a string/);
+    assert.throws(() => w4.textWithSpecialJson('hi', '\ud800'), /well-formed UTF-16/);
+    assert.throws(() => w4.costJson('{"input":1}', 42), /prices_json must be a string/);
+    assert.throws(() => w4.costJson('{"input":1}', '\udc00'), /well-formed UTF-16/);
+    assert.throws(() => compareTextJson('["gpt-4o"]', 'hi', 42), /options_json must be a string/);
+    const st = w4.stream();
+    try {
+      for (const invalid of [undefined, null, 42, {}]) {
+        assert.throws(() => st.push(invalid), /delta must be a string/);
+        assert.throws(() => st.feed(invalid), /delta must be a string/);
+      }
+      assert.throws(() => st.push('x\ud800'), /well-formed UTF-16/);
+      assert.throws(() => st.feed('\udc00'), /well-formed UTF-16/);
+      assert.equal(st.push('hello world'), 2n);
+    } finally {
+      st.free();
+    }
+    // Counter handle remains healthy (no WASM trap occurred).
+    assert.equal(w4.textTokens('hello world'), 2n);
   } finally {
     w4.free();
   }

@@ -135,13 +135,49 @@ def licenses(metadata):
     return "\n\n".join(parts).encode("utf-8")
 
 
+def wheel_metadata(pyproject, readme):
+    project = pyproject["project"]
+    keywords = ",".join(project.get("keywords", []))
+    classifiers = "".join(
+        f"Classifier: {c}\n" for c in project.get("classifiers", [])
+    )
+    project_urls = "".join(
+        f"Project-URL: {label}, {url}\n"
+        for label, url in project.get("urls", {}).items()
+    )
+    requires_dist = "".join(
+        f"Requires-Dist: {dep}\n" for dep in project.get("dependencies", [])
+    )
+    license_expr = project.get("license", "MIT")
+    if isinstance(license_expr, dict):
+        license_expr = license_expr.get("text", "MIT")
+    headers = (
+        f"Metadata-Version: 2.4\n"
+        f"Name: {project.get('name', 'tocolo-native')}\n"
+        f"Version: {project['version']}\n"
+        f"Requires-Python: {project['requires-python']}\n"
+        + requires_dist
+        + f"License-Expression: {license_expr}\n"
+        f"License-File: LICENSE\n"
+        f"License-File: THIRD_PARTY.txt\n"
+        f"Summary: {project.get('description', 'In-process Rust token counting, budgeting, profiling, and cost estimation')}\n"
+        + (f"Keywords: {keywords}\n" if keywords else "")
+        + project_urls
+        + classifiers
+        + "Description-Content-Type: text/markdown\n\n"
+    )
+    return headers + readme
+
+
 def wheel(native, notices, *, accelerated, directory):
     pyproject = tomllib.loads(
         (ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8")
     )
     if pyproject["project"]["version"] != VERSION:
         raise ValueError("pyproject.toml version mismatch")
-    readme = (ROOT / "bindings/python/README.md").read_text(encoding="utf-8")
+    readme_spec = pyproject["project"].get("readme", "README.md")
+    readme_rel = readme_spec["file"] if isinstance(readme_spec, dict) else readme_spec
+    readme = (ROOT / "bindings/python" / readme_rel).read_text(encoding="utf-8")
     tag = sysconfig.get_platform().replace("-", "_").replace(".", "_")
     if sys.platform == "darwin":
         # A universal Python interpreter can load a single-architecture dylib locally.
@@ -160,31 +196,7 @@ def wheel(native, notices, *, accelerated, directory):
     library = "_accelerated.abi3.so" if accelerated else LIB
     stem = f"tocolo_native-{VERSION}"
     dist_info = f"{stem}.dist-info"
-    project = pyproject["project"]
-    keywords = ",".join(project.get("keywords", []))
-    classifiers = "".join(
-        f"Classifier: {c}\n" for c in project.get("classifiers", [])
-    )
-    requires_dist = "".join(
-        f"Requires-Dist: {dep}\n" for dep in project.get("dependencies", [])
-    )
-    license_expr = project.get("license", "MIT")
-    if isinstance(license_expr, dict):
-        license_expr = license_expr.get("text", "MIT")
-    metadata_headers = (
-        f"Metadata-Version: 2.4\n"
-        f"Name: {project.get('name', 'tocolo-native')}\n"
-        f"Version: {VERSION}\n"
-        f"Requires-Python: {project['requires-python']}\n"
-        + requires_dist
-        + f"License-Expression: {license_expr}\n"
-        f"License-File: LICENSE\n"
-        f"License-File: THIRD_PARTY.txt\n"
-        f"Summary: {project.get('description', 'In-process Rust token counting, budgeting, profiling, and cost estimation')}\n"
-        + (f"Keywords: {keywords}\n" if keywords else "")
-        + classifiers
-        + "Description-Content-Type: text/markdown\n\n"
-    )
+    metadata_text = wheel_metadata(pyproject, readme)
     files = {
         "tocolo/__init__.py": (
             ROOT / "bindings/python/tocolo/__init__.py"
@@ -201,7 +213,7 @@ def wheel(native, notices, *, accelerated, directory):
         f"tocolo/{library}": native.read_bytes(),
         f"{dist_info}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{dist_info}/licenses/THIRD_PARTY.txt": notices,
-        f"{dist_info}/METADATA": (metadata_headers + readme).encode("utf-8"),
+        f"{dist_info}/METADATA": metadata_text.encode("utf-8"),
         f"{dist_info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: tocolo\nRoot-Is-Purelib: false\nTag: {suffix}\n".encode(),
     }
     record = io.StringIO(newline="")
@@ -289,6 +301,13 @@ def node(native, notices, *, split=False):
         package = json.loads((src / "package.json").read_text(encoding="utf-8"))
         if package["version"] != VERSION:
             raise ValueError("Package version mismatch")
+        cargo_pkg = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
+            "package"
+        ]
+        if "repository" not in package and cargo_pkg.get("repository"):
+            package["repository"] = {"type": "git", "url": cargo_pkg["repository"]}
+        if "homepage" not in package and cargo_pkg.get("homepage"):
+            package["homepage"] = cargo_pkg["homepage"]
         node_bin = shutil.which("node")
         if not node_bin:
             raise RuntimeError("node is required to pack tocolo-native but was not found in PATH")

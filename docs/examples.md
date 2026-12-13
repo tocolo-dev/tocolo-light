@@ -242,7 +242,7 @@ library.open("gpt-4o", true).use { counter ->
 }
 ```
 
-For .NET 10 or 11 applications, use the .NET 10 SDK to pack the [C# binding](../bindings/dotnet/README.md) using `dotnet pack bindings/dotnet/Tocolo/Tocolo.csproj -c Release -o dist`. Add the package to your project from the local feed and set `TOCOLO_LIBRARY` to the native library.
+For .NET 10 or 11 applications, use the .NET 10 SDK to pack the [C# binding](../bindings/dotnet/README.md) using `dotnet pack bindings/dotnet/Tocolo/Tocolo.csproj -c Release --artifacts-path target/dotnet -o dist`. Add the package to your project from the local feed and set `TOCOLO_LIBRARY` to the native library.
 
 ```csharp
 using Tocolo;

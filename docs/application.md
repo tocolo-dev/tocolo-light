@@ -329,13 +329,13 @@ Build from the checkout with the wasm32 standard library and the wasm-bindgen CL
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-bindgen-cli --version 0.2.130
+cargo install --locked wasm-bindgen-cli --version =0.2.130
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown --no-default-features --features wasm
 wasm-bindgen target/wasm32-unknown-unknown/wasm-release/tocolo.wasm --target web --out-dir dist/wasm
 ```
 
 ```js
-import init, { Counter } from "./wasm/tocolo.js";
+import init, { Counter } from "./dist/wasm/tocolo.js";
 await init();
 const counter = new Counter("gpt-4o", true);
 try {
@@ -345,7 +345,7 @@ try {
 }
 ```
 
-`Counter.fromArtifact(id, bytes, exact)` accepts a `Uint8Array` from application storage (verifying the pinned SHA-256), and `Counter.fromTokenizer(name, format, bytes, pattern?)` loads arbitrary local tokenizers (`hf_json`, `tiktoken`, `tekken`, `sentencepiece`). The WASM module also exposes `modelsJson()`, `modelInfoJson(id)`, `artifactsJson()`, `compareTextJson()`, `compareRequestJson()`, `stream()` (`StreamCounter`: `push`, `pushBytes`, `reset`, `tokens`, `totalBytes`, `chunkCount`, `statsJson`, `costJson`, `costWithInputJson`, `finishJson`), `textTokens`, `quality`, `method`, `textJson`, `textWithSpecialJson`, `infoJson`, `textBatchJson`, `tokenSpansJson`, `estimateSampledJson`, `checkContextSampledJson`, `fits`, `truncate`, `chunksJson`, `chunkWithJson`, `checkContextJson`, `costJson`, `planBatchJson`, `planBatchWithCostsJson`, `imageJson`, `imageBytesJson`, `audioJson`, `audioBytesJson`, `videoJson`, `chatJson`, `chatDetailedJson`, `openaiResponsesJson`, `anthropicMessagesJson`, `anthropicMessagesDetailedJson`, `geminiRequestJson`, `geminiRequestDetailedJson`, `userMessageJson`, `speechRequestJson`, `requestJson`, `profileRequestJson`, `trimRequestJson`, `countRequestsBatchJson`, and `trimRequestsBatchJson`. Run `python3 scripts/package_wasm.py` (or `--slim`) to create a distributable browser npm archive with the JavaScript loader, WebAssembly binary, TypeScript declarations and license notices.
+`Counter.fromArtifact(id, bytes, exact)` accepts a `Uint8Array` from application storage (verifying the pinned SHA-256), and `Counter.fromTokenizer(name, format, bytes, pattern?)` loads arbitrary local tokenizers (`hf_json`, `tiktoken`, `tekken`, `sentencepiece`). The WASM module also exposes `installOpenAiTable(name, bytes)` (`wasm-slim` only), `modelsJson()`, `modelInfoJson(id)`, `artifactsJson()`, `compareTextJson()`, `compareRequestJson()`, `stream()` (`StreamCounter`: `push`, `feed`, `pushBytes`, `feedBytes`, `reset`, `tokens`, `totalBytes`, `chunkCount`, `statsJson`, `costJson`, `costWithInputJson`, `finishJson`), `recountJson`, `textTokens`, `textTokensWithSpecial`, `quality`, `method`, `textJson`, `textWithSpecialJson`, `infoJson`, `textBatchJson`, `textBatchPacked`, `tokenSpansJson`, `tokenSpansU32`, `estimateSampledJson`, `checkContextSampledJson`, `fits`, `truncate`, `truncateByteLen`, `chunksJson`, `chunksEndsU32`, `chunkWithJson`, `checkContextJson`, `costJson`, `currencyCostJson`, `planBatchJson`, `planBatchWithCostsJson`, `imageJson`, `imageBytesJson`, `audioJson`, `audioBytesJson`, `wavBytesJson`, `videoJson`, `chatJson`, `chatDetailedJson`, `openaiResponsesJson`, `anthropicMessagesJson`, `anthropicMessagesDetailedJson`, `geminiRequestJson`, `geminiRequestDetailedJson`, `userMessageJson`, `rerankPairJson`, `speechRequestJson`, `requestJson`, `profileRequestJson`, `trimRequestJson`, `countRequestsBatchJson`, and `trimRequestsBatchJson`. Run `python3 scripts/package_wasm.py` (or `--slim`) to create a distributable browser npm archive with the JavaScript loader, WebAssembly binary, TypeScript declarations and license notices.
 
 ## Cargo features
 

@@ -4073,3 +4073,265 @@ fn qwen_checkpoint_images_keep_their_token_boundaries() {
         check(pattern.into_iter().cycle().take(16).collect(), repeated, 8);
     }
 }
+
+#[test]
+fn gemini_response_format_accepts_snake_case_json_schema_alias() {
+    use serde_json::json;
+    use tocolo::GeminiRequest;
+
+    let schema = json!({
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"]
+    });
+    let make = |key: &str| -> GeminiRequest {
+        serde_json::from_value(json!({
+            "contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
+            "generationConfig": {
+                "responseFormat": {
+                    "text": { (key): schema }
+                }
+            }
+        }))
+        .unwrap()
+    };
+    let no_schema: GeminiRequest = serde_json::from_value(json!({
+        "contents": [{"role": "user", "parts": [{"text": "Hello"}]}]
+    }))
+    .unwrap();
+    let canonical = make("schema");
+    let camel = make("jsonSchema");
+    let snake = make("json_schema");
+    assert_eq!(snake, canonical);
+    assert_eq!(camel, canonical);
+    assert_ne!(snake, no_schema);
+}
+
+#[test]
+fn gemma4_gemini_request_requires_artifact_without_cache() {
+    use serde_json::json;
+    use tocolo::{Error, GeminiRequest, Quality};
+
+    let req: GeminiRequest = serde_json::from_value(json!({
+        "contents": [{"role": "user", "parts": [{"text": "Hello"}]}]
+    }))
+    .unwrap();
+    for id in ["google/gemma-4-31B-it", "google/gemma-4-12B-it"] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        assert!(
+            matches!(c.gemini_request_detailed(&req), Err(Error::Artifact(_))),
+            "{id} should require pinned tokenizer for gemini_request_detailed without cache"
+        );
+        let prof = c.profile_gemini(&req, None).unwrap();
+        assert_eq!(prof.quality, Quality::Estimate);
+        assert!(
+            prof.warnings.iter().any(|w| w.contains("proxy tokenizer")),
+            "{id} profile_gemini missing proxy tokenizer warning: {:?}",
+            prof.warnings
+        );
+    }
+}
+
+#[test]
+fn openai_profile_chat_rejects_empty_messages_on_direct_gpt5_and_6() {
+    use serde_json::json;
+    use tocolo::Error;
+
+    let empty: ChatRequest = serde_json::from_value(json!({"messages": []})).unwrap();
+    for id in ["gpt-5", "gpt-5.4", "gpt-6.3-astra"] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        assert!(
+            matches!(c.chat_detailed(&empty), Err(Error::Invalid(_))),
+            "{id} chat_detailed should reject empty messages"
+        );
+        assert!(
+            matches!(c.profile_chat(&empty, None), Err(Error::Invalid(_))),
+            "{id} profile_chat should reject empty messages"
+        );
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn gemma4_and_lfm_keep_first_and_last_trimming_handles_restored_reasoning() {
+    use tocolo::{CounterPool, Message, Request, Role, TrimOptions, TrimStrategy};
+
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    for id in [
+        "google/gemma-4-31B-it",
+        "LiquidAI/LFM2.5-24B-A2B",
+        "LiquidAI/LFM3-1.7B",
+    ] {
+        let c = pool.open(id, true).unwrap();
+        let mut first = Message::text(Role::Assistant, "ok");
+        first.reasoning_content = Some("hidden reasoning chain of thought ".repeat(60));
+        let req = Request {
+            messages: vec![
+                first,
+                Message::text(Role::User, "long middle user turn ".repeat(25)),
+                Message::text(Role::User, "short user"),
+                Message::text(Role::Assistant, "mid"),
+                Message::text(Role::Assistant, "end"),
+            ],
+            ..Default::default()
+        };
+        let mut drop1 = req.clone();
+        drop1.messages.remove(1);
+        let c1 = c.count_request(&drop1).unwrap();
+        let mut drop2 = drop1.clone();
+        drop2.messages.remove(1);
+        let c2 = c.count_request(&drop2).unwrap();
+        // Dropping the last surviving User turn restores message[0]'s hidden reasoning!
+        assert!(
+            c2.total > c1.total,
+            "{id}: expected restored reasoning spike (drop2={} > drop1={})",
+            c2.total,
+            c1.total
+        );
+        let trimmed = c
+            .trim_request(
+                &req,
+                TrimOptions {
+                    max_tokens: c1.total,
+                    strategy: TrimStrategy::KeepFirstAndLast,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            trimmed.dropped_messages, 1,
+            "{id}: KeepFirstAndLast should find k=1 instead of skipping over the reasoning spike"
+        );
+        assert_eq!(trimmed.request, drop1);
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn non_assistant_reasoning_downgrades_quality_and_warns_on_ergo_lfm_gemma4() {
+    use tocolo::{CounterPool, Message, Quality, Request, Role};
+
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    for id in [
+        "Amazon-FMR/Ergo",
+        "LiquidAI/LFM2.5-24B-A2B",
+        "LiquidAI/LFM3-1.7B",
+        "google/gemma-4-31B-it",
+    ] {
+        let c = pool.open(id, true).unwrap();
+        for role in [Role::User, Role::System, Role::Developer] {
+            let mut m = Message::text(role, "Hello");
+            m.reasoning_content = Some("secret thought".into());
+            let mut messages = vec![m];
+            if role != Role::User {
+                messages.push(Message::text(Role::User, "Hi"));
+            }
+            let req = Request {
+                messages,
+                ..Default::default()
+            };
+            let count = c.count_request(&req).unwrap();
+            assert_eq!(
+                count.quality,
+                Quality::Estimate,
+                "{id} {role:?} non-assistant reasoning must downgrade to Estimate"
+            );
+            assert!(
+                count
+                    .warnings
+                    .iter()
+                    .any(|w| w == "non_assistant_reasoning_ignored"),
+                "{id} {role:?} missing non_assistant_reasoning_ignored warning: {:?}",
+                count.warnings
+            );
+        }
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn gemma4_leading_system_tool_calls_counted_and_profiled_without_skew() {
+    use tocolo::{CounterPool, Message, Request, Role, ToolCall};
+
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let c = pool.open("google/gemma-4-31B-it", true).unwrap();
+    let mut sys = Message::text(Role::System, "Be helpful.");
+    sys.tool_calls.push(ToolCall {
+        id: Some("call_1".into()),
+        name: "lookup".into(),
+        arguments: r#"{"query":"tokyo"}"#.into(),
+    });
+    let req = Request {
+        messages: vec![sys, Message::text(Role::User, "Hello")],
+        ..Default::default()
+    };
+    let count = c.count_request(&req).unwrap();
+    assert!(
+        count.breakdown.tools > 0,
+        "leading system tool_calls must be counted"
+    );
+    let prof = c.profile_request(&req, None).unwrap();
+    assert_eq!(prof.total, count.total);
+    assert_eq!(prof.breakdown, count.breakdown);
+    assert_eq!(prof.sections[0].breakdown.tools, count.breakdown.tools);
+    assert_eq!(
+        prof.sections.iter().map(|s| s.tokens).sum::<u64>(),
+        prof.total
+    );
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn devstral_and_aion_multiturn_trim_avoids_single_user_marker_abort_and_recovers() {
+    use tocolo::{CounterPool, Message, Request, Role, TrimOptions};
+
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    for (id, marker) in [
+        ("mistralai/Devstral-Small-2-24B-Instruct-2512", "[IMG]"),
+        ("microsoft/Aion-1.0-Instruct-2.3B", "<|end|>"),
+    ] {
+        let c = pool.open(id, true).unwrap();
+        let req = Request {
+            messages: vec![
+                Message::text(Role::User, "older context ".repeat(30)),
+                Message::text(Role::Assistant, "short reply"),
+                Message::text(Role::User, format!("keep this prefix then {marker}")),
+            ],
+            ..Default::default()
+        };
+        let mut two_turn = req.clone();
+        two_turn.messages.remove(0);
+        let two_count = c.count_request(&two_turn).unwrap();
+        // Budget fits two_turn (k=1 < n=2): binary search must not abort by probing single-user k=2.
+        let fitted = c
+            .trim_request(
+                &req,
+                TrimOptions {
+                    max_tokens: two_count.total,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(fitted.dropped_messages, 1, "{id}");
+        assert_eq!(fitted.request, two_turn, "{id}");
+
+        // Tighter budget forces k=n (single-user with marker): `truncate_last: true` recovers cleanly.
+        let tight_budget = two_count.total.saturating_sub(1);
+        let recovered = c
+            .trim_request(
+                &req,
+                TrimOptions {
+                    max_tokens: tight_budget,
+                    truncate_last: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(recovered.truncated_last, "{id}");
+        assert!(recovered.count.total <= tight_budget, "{id}");
+    }
+}

@@ -32,9 +32,9 @@ internal static partial class Native
     private static uint Load()
     {
         string? path = Environment.GetEnvironmentVariable("TOCOLO_LIBRARY");
-        if (path is null && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LEXCOUNT_LIBRARY")))
+        if (string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LEXCOUNT_LIBRARY")))
             throw new ArgumentException("Replace LEXCOUNT_LIBRARY with TOCOLO_LIBRARY pointing to a Tocolo build.");
-        if (path is not null)
+        if (!string.IsNullOrEmpty(path))
         {
             if (!Path.IsPathFullyQualified(path))
                 throw new ArgumentException("TOCOLO_LIBRARY must be an absolute path.");

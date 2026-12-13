@@ -2683,3 +2683,31 @@ fn batch_jsonl_never_reports_saturated_totals() {
     assert!(v["estimated_cost"].is_null());
     assert_eq!(v["pricing_error"], "total batch cost overflow");
 }
+
+#[test]
+fn raw_cost_with_currency_pricing_prints_bare_scalar_total() {
+    let dir = tempfile::tempdir().unwrap();
+    let pricing = dir.path().join("currency.json");
+    std::fs::write(
+        &pricing,
+        r#"{"kind":"local","currency":"EUR","prices":{"source":"test-tariff","models":{"gpt-4o":{"input":2000000,"output":8000000}}}}"#,
+    )
+    .unwrap();
+    let out = cmd()
+        .args([
+            "--raw",
+            "cost",
+            "gpt-4o",
+            "--input",
+            "1000000",
+            "--output",
+            "500000",
+            "--currency-pricing",
+        ])
+        .arg(&pricing)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.trim(), "6.000000000000");
+}

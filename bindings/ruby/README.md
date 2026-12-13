@@ -24,4 +24,4 @@ Tocolo::Counter.open("gpt-4o", exact_text: true) do |c|
 end
 ```
 
-See the root [README.md](../../README.md) for the complete model catalog, cache provisioning, and API documentation.
+See the root `README.md` and `docs/` in the Tocolo repository for the complete model catalog, cache provisioning, and API documentation.

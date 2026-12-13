@@ -29,7 +29,7 @@ This file provides a compact, authoritative map of **Tocolo** so AI agents and h
 | `src/ffi.rs` & `bindings/include/tocolo.h` | Uniform `tocolo_v2_*` C ABI (`#[cfg(feature = "ffi")]`) |
 | `src/wasm.rs` | `wasm-bindgen` exports (`#[cfg(all(any(feature = "wasm", feature = "wasm-slim"), target_arch = "wasm32"))]`) |
 | `src/main.rs`, `src/cache_cli.rs`, `src/dir_cli.rs` | CLI entrypoint, offline cache (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`), and `.gitignore`-aware parallel `count-dir` (`#[cfg(feature = "cli")]`) |
-| `data/` | `models.json`, `artifacts.json`, `pricing.json`, `pricing_overrides.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json` |
+| `data/` | `models.json`, `artifacts.json`, `chat_frames.json`, `pricing.json`, `pricing_overrides.json`, `text_mappings.json`, `featured_models.json`, `kimi_k2_controls.json`, `openrouter_aliases.json`, `vision_processors.json` |
 | `bindings/` | `include/tocolo.h` (C), `cpp/tocolo.hpp` (C++17), `python/` (PyO3 + `ctypes` + `.pyi` + `tocolo.cache`), `node/` (`koffi` + `.d.ts` + `tocolo-native/cache`), `swift/` (SwiftPM), `ruby/` (`Fiddle` gem), `go/` (cgo module `v2`), `jvm/` (Java and Kotlin), `dotnet/` (C#) |
 | `scripts/` | Production tooling (`build_catalog.py`, `build_site_data.py`, `build_readme_charts.py`, `package_native.py`, `package_wasm.py`, `calibrate.py`, `fetch_tokenizer.py`, `model_inventory.py`, `validate_live.py`) + historical eval scripts in `scripts/eval/` |
 | `docs/` | Core guides (`application.md`, `architecture.md`, `coverage.md`, `models.md`, `verification.md`), translations in `docs/i18n/`, model studies in `docs/studies/`, raw JSON measurements in `docs/evidence/` |

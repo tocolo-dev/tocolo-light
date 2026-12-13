@@ -41,8 +41,25 @@ class StageSite(unittest.TestCase):
                 notices.read_text(encoding="utf-8"),
             )
             self.assertIn('href="./NOTICE.txt"', (dest / "index.html").read_text())
+            self.assertIn('href="./LICENSE.txt"', (dest / "index.html").read_text())
+            self.assertNotIn('data-repo="LICENSE"', (dest / "index.html").read_text())
             with self.assertRaises(ValueError):
                 stage(ROOT / "site", dest, package)
+            linked = root / "linked"
+            stage(
+                ROOT / "site",
+                linked,
+                package,
+                repo_url="https://github.com/example/tocolo/",
+                rev="abc1234",
+            )
+            linked_html = (linked / "index.html").read_text()
+            self.assertNotIn("data-repo=", linked_html)
+            self.assertIn('href="https://github.com/example/tocolo"', linked_html)
+            self.assertIn(
+                'href="https://github.com/example/tocolo/blob/abc1234/LICENSE"',
+                linked_html,
+            )
             engine.write_bytes(b"engine v2")
             changed = stage(ROOT / "site", root / "changed", package)
             self.assertEqual(changed["tables"], assets["tables"])

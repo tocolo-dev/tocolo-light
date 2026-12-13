@@ -3,6 +3,7 @@ use super::{Detail, PdfCount, claude_grid, gemini_grid};
 use crate::{Counter, Error, Quality};
 #[cfg(feature = "fs")]
 use std::path::Path;
+use std::rc::Rc;
 
 // Page tree entries inherit from the nearest ancestor, even when the
 // value is itself an indirect object. Never walk an unbounded parent chain.
@@ -88,29 +89,447 @@ fn claude_page(w: u64, h: u64) -> u64 {
 
 pub(crate) const OPENAI_FALLBACK: u64 = 1105;
 
+mod cmap;
 mod layout;
 pub(crate) use layout::Drawing;
+
+const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
+const MAX_PDF_PAGES: usize = 10_000;
+const MAX_PDF_EXTRACTED_BYTES: usize = cmap::MAX_PDF_EXTRACTED_BYTES;
+const MAX_PDF_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PDF_CONTENT_REFS: usize = 100_000;
+const MAX_SHARED_STREAM_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DEREF_DEPTH: usize = 128;
+const MAX_PAGE_TREE_DEPTH: usize = 64;
+const MAX_TEXT_ARRAY_DEPTH: usize = 32;
+
+const UNICODE_PREDEFINED_CMAPS: &[&[u8]] = &[
+    b"UniGB-UCS2-H",
+    b"UniGB-UCS2-V",
+    b"UniGB-UTF16-H",
+    b"UniGB-UTF16-V",
+    b"UniCNS-UCS2-H",
+    b"UniCNS-UCS2-V",
+    b"UniCNS-UTF16-H",
+    b"UniCNS-UTF16-V",
+    b"UniJIS-UCS2-H",
+    b"UniJIS-UCS2-V",
+    b"UniJIS-UCS2-HW-H",
+    b"UniJIS-UCS2-HW-V",
+    b"UniJIS-UTF16-H",
+    b"UniJIS-UTF16-V",
+    b"UniKS-UCS2-H",
+    b"UniKS-UCS2-V",
+    b"UniKS-UTF16-H",
+    b"UniKS-UTF16-V",
+];
+
+fn decompressed_limit_error() -> Error {
+    Error::Invalid(format!(
+        "PDF decompressed content exceeds maximum supported size of {} MiB",
+        MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
+    ))
+}
+
+fn map_lopdf_error(err: lopdf::Error) -> Error {
+    match err {
+        lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. }) => {
+            decompressed_limit_error()
+        }
+        other => Error::Invalid(other.to_string()),
+    }
+}
+
+enum PageContents<'a> {
+    Empty,
+    Single(lopdf::ObjectId),
+    Array(&'a [lopdf::Object]),
+}
+
+/// Borrow a page's `/Contents` stream reference or array without copying `Vec<ObjectId>` per page.
+fn page_contents<'a>(pdf: &'a lopdf::Document, page_id: lopdf::ObjectId) -> PageContents<'a> {
+    let Ok(page) = pdf.get_dictionary(page_id) else {
+        return PageContents::Empty;
+    };
+    let Ok(mut contents) = page.get(b"Contents") else {
+        return PageContents::Empty;
+    };
+    for _ in 0..MAX_DEREF_DEPTH {
+        match contents {
+            lopdf::Object::Reference(id) => match pdf.objects.get(id) {
+                None | Some(lopdf::Object::Stream(_)) => return PageContents::Single(*id),
+                Some(other) => contents = other,
+            },
+            lopdf::Object::Array(arr) => {
+                if let [lopdf::Object::Reference(id)] = arr.as_slice() {
+                    return PageContents::Single(*id);
+                }
+                return PageContents::Array(arr.as_slice());
+            }
+            _ => return PageContents::Empty,
+        }
+    }
+    PageContents::Empty
+}
+
+/// Resolve the ordered list of `/Font` dictionaries visible to a page or `/Pages` node,
+/// caching by `ObjectId` so thousands of pages inheriting a shared `/Resources` dictionary
+/// share one `Rc<Vec>` instead of cloning all font names on every page.
+fn resolve_node_font_dicts<'a>(
+    pdf: &'a lopdf::Document,
+    node_id: lopdf::ObjectId,
+    cache: &mut rustc_hash::FxHashMap<lopdf::ObjectId, Rc<Vec<&'a lopdf::Dictionary>>>,
+    visiting: &mut rustc_hash::FxHashSet<lopdf::ObjectId>,
+) -> Result<Rc<Vec<&'a lopdf::Dictionary>>, Error> {
+    if let Some(cached) = cache.get(&node_id) {
+        return Ok(Rc::clone(cached));
+    }
+    if !visiting.insert(node_id) {
+        return Err(Error::Invalid("cyclic PDF page parent reference".into()));
+    }
+    if visiting.len() > MAX_PAGE_TREE_DEPTH {
+        visiting.remove(&node_id);
+        return Err(Error::Invalid(
+            "PDF page tree nesting exceeds maximum depth".into(),
+        ));
+    }
+    let result = (|| {
+        let Ok(node) = pdf.get_dictionary(node_id) else {
+            return Ok(Rc::new(Vec::new()));
+        };
+        let own_fonts = node
+            .get_deref(b"Resources", pdf)
+            .ok()
+            .and_then(|o| o.as_dict().ok())
+            .and_then(|res| res.get_deref(b"Font", pdf).ok())
+            .and_then(|o| o.as_dict().ok());
+        let parent_list = match node.get(b"Parent").and_then(lopdf::Object::as_reference) {
+            Ok(parent_id) => Some(resolve_node_font_dicts(pdf, parent_id, cache, visiting)?),
+            Err(_) => None,
+        };
+        let list = match (own_fonts, parent_list) {
+            (None, Some(parent)) => parent,
+            (None, None) => Rc::new(Vec::new()),
+            (Some(own), None) => Rc::new(vec![own]),
+            (Some(own), Some(parent)) => {
+                let mut combined = Vec::with_capacity(1 + parent.len());
+                combined.push(own);
+                for &dict in parent.iter() {
+                    if !std::ptr::eq(dict, own) {
+                        combined.push(dict);
+                    }
+                }
+                Rc::new(combined)
+            }
+        };
+        Ok(list)
+    })();
+    visiting.remove(&node_id);
+    if let Ok(ref list) = result {
+        cache.insert(node_id, Rc::clone(list));
+    }
+    result
+}
+
+enum FontEncoding<'a> {
+    Lopdf(lopdf::Encoding<'a>),
+    ToUnicode {
+        cmap: Rc<cmap::ToUnicodeCMap>,
+        identity_2byte: bool,
+    },
+    SimpleToUnicode {
+        cmap: Rc<cmap::ToUnicodeCMap>,
+        fallback: Option<Box<[String; 256]>>,
+    },
+    SingleByteTable(Box<[String; 256]>),
+    Utf16Be,
+}
+
+fn is_simple_font(font_dict: &lopdf::Dictionary) -> bool {
+    matches!(
+        font_dict.get(b"Subtype").and_then(lopdf::Object::as_name),
+        Ok(b"Type1" | b"MMType1" | b"TrueType" | b"Type3")
+    )
+}
+
+fn has_identity_encoding(pdf: &lopdf::Document, font_dict: &lopdf::Dictionary) -> bool {
+    font_dict
+        .get(b"Subtype")
+        .and_then(lopdf::Object::as_name)
+        .ok()
+        == Some(b"Type0".as_slice())
+        && matches!(
+            font_dict
+                .get_deref(b"Encoding", pdf)
+                .and_then(lopdf::Object::as_name),
+            Ok(b"Identity-H" | b"Identity-V")
+        )
+}
+
+fn build_single_byte_table(enc: &lopdf::Encoding<'_>) -> Box<[String; 256]> {
+    Box::new(std::array::from_fn(|i| {
+        let mut buf = String::new();
+        if enc.write_to_string(&[i as u8], &mut buf).is_ok() {
+            buf
+        } else {
+            String::new()
+        }
+    }))
+}
+
+/// Resolve a font's `/Encoding` entry without touching `/ToUnicode` (so we never
+/// re-decompress or re-parse `/ToUnicode` when building a simple-font or syntax-error fallback).
+fn resolve_encoding_without_tounicode(
+    pdf: &lopdf::Document,
+    font_dict: &lopdf::Dictionary,
+) -> Option<FontEncoding<'static>> {
+    let mut temp = lopdf::Dictionary::new();
+    temp.set("Type", lopdf::Object::Name(b"Font".to_vec()));
+    if let Ok(enc_obj) = font_dict.get(b"Encoding") {
+        // Skip Identity-H / Identity-V, which would ask lopdf to re-read /ToUnicode.
+        if let Ok(lopdf::Object::Name(name)) = pdf.dereference(enc_obj).map(|(_, o)| o) {
+            if matches!(name.as_slice(), b"Identity-H" | b"Identity-V") {
+                return None;
+            }
+            if UNICODE_PREDEFINED_CMAPS.contains(&name.as_slice()) {
+                return Some(FontEncoding::Utf16Be);
+            }
+        }
+        temp.set("Encoding", enc_obj.clone());
+    }
+    let enc = temp.get_font_encoding_with_limit(pdf, 0).ok()?;
+    Some(FontEncoding::SingleByteTable(build_single_byte_table(&enc)))
+}
+
+fn resolve_font_encoding<'a>(
+    pdf: &'a lopdf::Document,
+    font_dict: &'a lopdf::Dictionary,
+    remaining_decompressed: &mut usize,
+    cmap_cache: &mut rustc_hash::FxHashMap<usize, Option<Rc<cmap::ToUnicodeCMap>>>,
+) -> Result<FontEncoding<'a>, Error> {
+    if !font_dict.has_type(b"Font") {
+        let found = String::from_utf8_lossy(font_dict.get_type().unwrap_or(b"None"));
+        return Err(Error::Invalid(format!(
+            "invalid font dictionary type: {found}"
+        )));
+    }
+    // Dereference `/ToUnicode` through arbitrary indirect reference chains (1-hop, 2-hop, ...)
+    // and decompress each unique CMap stream at most once against `remaining_decompressed`.
+    if let Ok(cmap_stream) = font_dict
+        .get_deref(b"ToUnicode", pdf)
+        .and_then(lopdf::Object::as_stream)
+    {
+        let stream_ptr = cmap_stream as *const lopdf::Stream as usize;
+        let parsed = if let Some(cached) = cmap_cache.get(&stream_ptr) {
+            cached.as_ref().map(Rc::clone)
+        } else {
+            let plain = cmap_stream
+                .get_plain_content_with_limit(*remaining_decompressed)
+                .map_err(map_lopdf_error)?;
+            if plain.len() > *remaining_decompressed {
+                return Err(decompressed_limit_error());
+            }
+            *remaining_decompressed = remaining_decompressed.saturating_sub(plain.len());
+            let parsed = cmap::ToUnicodeCMap::parse(&plain).map(Rc::new);
+            cmap_cache.insert(stream_ptr, parsed.as_ref().map(Rc::clone));
+            parsed
+        };
+        if let Some(cmap_rc) = parsed {
+            if is_simple_font(font_dict) {
+                let fallback = if font_dict.has(b"Encoding") {
+                    match resolve_encoding_without_tounicode(pdf, font_dict) {
+                        Some(FontEncoding::SingleByteTable(table)) => Some(table),
+                        _ => {
+                            let mut std_dict = lopdf::Dictionary::new();
+                            std_dict.set("Type", lopdf::Object::Name(b"Font".to_vec()));
+                            std_dict
+                                .get_font_encoding_with_limit(pdf, 0)
+                                .ok()
+                                .map(|enc| build_single_byte_table(&enc))
+                        }
+                    }
+                } else {
+                    None
+                };
+                return Ok(FontEncoding::SimpleToUnicode {
+                    cmap: cmap_rc,
+                    fallback,
+                });
+            }
+            let identity_2byte = has_identity_encoding(pdf, font_dict);
+            return Ok(FontEncoding::ToUnicode {
+                cmap: cmap_rc,
+                identity_2byte,
+            });
+        }
+        // Malformed `/ToUnicode` CMap syntax: fall back to `/Encoding` without re-decompressing.
+        if let Some(enc) = resolve_encoding_without_tounicode(pdf, font_dict) {
+            return Ok(enc);
+        }
+        let mut std_dict = lopdf::Dictionary::new();
+        std_dict.set("Type", lopdf::Object::Name(b"Font".to_vec()));
+        let enc = std_dict
+            .get_font_encoding_with_limit(pdf, 0)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        return Ok(FontEncoding::SingleByteTable(build_single_byte_table(&enc)));
+    }
+    // No `/ToUnicode` stream: `get_font_encoding_with_limit(pdf, 0)` performs zero decompression.
+    let enc = font_dict
+        .get_font_encoding_with_limit(pdf, 0)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(FontEncoding::Lopdf(enc))
+}
+
+fn decode_utf16be_bounded(bytes: &[u8], out: &mut String, max_len: usize) -> Result<(), Error> {
+    let (chunks, remainder) = bytes.as_chunks::<2>();
+    let units = chunks.iter().map(|&pair| u16::from_be_bytes(pair));
+    for decoded in char::decode_utf16(units) {
+        let ch = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+        if out.len().saturating_add(ch.len_utf8()) > max_len {
+            return Err(cmap::extracted_limit_error());
+        }
+        out.push(ch);
+    }
+    if !remainder.is_empty() {
+        let ch = char::REPLACEMENT_CHARACTER;
+        if out.len().saturating_add(ch.len_utf8()) > max_len {
+            return Err(cmap::extracted_limit_error());
+        }
+        out.push(ch);
+    }
+    Ok(())
+}
+
+impl FontEncoding<'_> {
+    fn write_to_string_bounded(
+        &self,
+        bytes: &[u8],
+        out: &mut String,
+        max_len: usize,
+    ) -> Result<(), Error> {
+        match self {
+            Self::ToUnicode {
+                cmap,
+                identity_2byte,
+            } => {
+                if *identity_2byte {
+                    cmap.decode_two_byte(bytes, out, max_len)
+                } else {
+                    cmap.decode_composite(bytes, out, max_len)
+                }
+            }
+            Self::SimpleToUnicode { cmap, fallback } => {
+                cmap.decode_simple(bytes, fallback.as_deref(), out, max_len)
+            }
+            Self::SingleByteTable(table) => {
+                for &b in bytes {
+                    let s = &table[usize::from(b)];
+                    if !s.is_empty() {
+                        if out.len().saturating_add(s.len()) > max_len {
+                            return Err(cmap::extracted_limit_error());
+                        }
+                        out.push_str(s);
+                    }
+                }
+                Ok(())
+            }
+            Self::Utf16Be => decode_utf16be_bounded(bytes, out, max_len),
+            Self::Lopdf(enc) => {
+                if matches!(
+                    enc,
+                    lopdf::Encoding::SimpleEncoding(name)
+                        if UNICODE_PREDEFINED_CMAPS.contains(name)
+                ) {
+                    return decode_utf16be_bounded(bytes, out, max_len);
+                }
+                // One-byte encodings expand at most 3 UTF-8 bytes per input byte.
+                if bytes.len().saturating_mul(3) <= max_len.saturating_sub(out.len()) {
+                    return enc
+                        .write_to_string(bytes, out)
+                        .map_err(|e| Error::Invalid(e.to_string()));
+                }
+                for chunk in bytes.chunks(4096) {
+                    enc.write_to_string(chunk, out)
+                        .map_err(|e| Error::Invalid(e.to_string()))?;
+                    if out.len() > max_len {
+                        return Err(cmap::extracted_limit_error());
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn collect_pdf_text(
+    out: &mut String,
+    encoding: &FontEncoding<'_>,
+    operands: &[lopdf::Object],
+    max_len: usize,
+    depth: usize,
+) -> Result<(), Error> {
+    if depth > MAX_TEXT_ARRAY_DEPTH {
+        return Err(Error::Invalid(
+            "PDF text array nesting exceeds maximum depth".into(),
+        ));
+    }
+    // TJ can advance the cursor next to an already encoded space.
+    // Inspect the next nonempty *decoded* run before adding a gap.
+    let mut gap = false;
+    for operand in operands {
+        match operand {
+            lopdf::Object::String(bytes, _) => {
+                let start = out.len();
+                encoding.write_to_string_bounded(bytes, out, max_len)?;
+                if gap && out.len() > start {
+                    if !out[start..].starts_with(char::is_whitespace) {
+                        if out.len() >= max_len {
+                            return Err(cmap::extracted_limit_error());
+                        }
+                        out.insert(start, ' ');
+                    }
+                    gap = false;
+                }
+            }
+            lopdf::Object::Array(arr) => {
+                collect_pdf_text(out, encoding, arr, max_len, depth + 1)?;
+                if out.len() >= max_len {
+                    return Err(cmap::extracted_limit_error());
+                }
+                out.push(' ');
+                gap = false;
+            }
+            // TJ adjustments use the same units for integer and real
+            // operands. Apply the word-gap heuristic to both forms.
+            value if value.as_float_f64().is_ok_and(|offset| offset < -100.0) => {
+                gap = !out.is_empty() && !out.ends_with(char::is_whitespace);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
 
 impl Counter {
     /// Native PDF contribution under default provider processing from a local file path.
     #[cfg(feature = "fs")]
     pub fn pdf_file(&self, path: impl AsRef<Path>) -> Result<PdfCount, Error> {
         use std::io::Read;
-        const MAX_PDF_FILE_BYTES: u64 = 100 * 1024 * 1024;
+        const MAX_FILE_U64: u64 = MAX_PDF_FILE_BYTES as u64;
         self.model
             .pdf
             .ok_or_else(|| Error::Unsupported(format!("native PDF for {}", self.model.id)))?;
         let file = crate::file_input::input(path.as_ref())?;
         let len = file.metadata()?.len();
-        if len > MAX_PDF_FILE_BYTES {
+        if len > MAX_FILE_U64 {
             return Err(Error::Invalid(format!(
                 "PDF exceeds maximum supported size of {} MiB",
                 MAX_PDF_FILE_BYTES / (1024 * 1024)
             )));
         }
         let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
-        file.take(MAX_PDF_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_PDF_FILE_BYTES {
+        file.take(MAX_FILE_U64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_FILE_U64 {
             return Err(Error::Invalid(format!(
                 "PDF exceeds maximum supported size of {} MiB",
                 MAX_PDF_FILE_BYTES / (1024 * 1024)
@@ -134,10 +553,6 @@ impl Counter {
         inspect_layout: bool,
         mut visit: impl FnMut(&mut String, Drawing),
     ) -> Result<PdfCount, Error> {
-        const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
-        const MAX_PDF_PAGES: usize = 10_000;
-        const MAX_PDF_EXTRACTED_BYTES: usize = 64 * 1024 * 1024;
-        const MAX_PDF_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
         let rule = self
             .model
             .pdf
@@ -159,7 +574,7 @@ impl Counter {
             bytes,
             lopdf::LoadOptions::with_max_decompressed_size(MAX_PDF_DECOMPRESSED_BYTES),
         )
-        .map_err(|e| Error::Invalid(e.to_string()))?;
+        .map_err(map_lopdf_error)?;
         if pdf.is_encrypted() {
             return Err(Error::Invalid("encrypted PDF".into()));
         }
@@ -227,176 +642,155 @@ impl Counter {
                 scanned_warning: false,
             });
         }
+
         let mut extracted = String::new();
         let mut remaining_decompressed = MAX_PDF_DECOMPRESSED_BYTES;
-        let mut stream_ref_counts: rustc_hash::FxHashMap<lopdf::ObjectId, u32> =
-            rustc_hash::FxHashMap::default();
-        let mut page_content_ids: Vec<Vec<lopdf::ObjectId>> = Vec::with_capacity(pages.len());
-        for &(_, page_id) in &pages {
-            let cids = pdf.get_page_contents(page_id);
-            for &cid in &cids {
-                *stream_ref_counts.entry(cid).or_insert(0) += 1;
-            }
-            page_content_ids.push(cids);
-        }
+        let mut total_content_refs = 0usize;
         let mut shared_streams: rustc_hash::FxHashMap<lopdf::ObjectId, Vec<u8>> =
             rustc_hash::FxHashMap::default();
-        let mut font_cache: rustc_hash::FxHashMap<usize, lopdf::Encoding<'_>> =
+        let mut shared_cache_bytes = 0usize;
+        let mut stream_decoded_len: rustc_hash::FxHashMap<lopdf::ObjectId, usize> =
             rustc_hash::FxHashMap::default();
+        let mut page_font_dicts_cache: rustc_hash::FxHashMap<
+            lopdf::ObjectId,
+            Rc<Vec<&lopdf::Dictionary>>,
+        > = rustc_hash::FxHashMap::default();
+        let mut tree_visiting: rustc_hash::FxHashSet<lopdf::ObjectId> =
+            rustc_hash::FxHashSet::default();
+        let mut cmap_cache: rustc_hash::FxHashMap<usize, Option<Rc<cmap::ToUnicodeCMap>>> =
+            rustc_hash::FxHashMap::default();
+        let mut font_cache: rustc_hash::FxHashMap<usize, FontEncoding<'_>> =
+            rustc_hash::FxHashMap::default();
+        let mut joined_buf: Vec<u8> = Vec::new();
         let mut page_text = String::new();
+        let mut missing_text = false;
 
-        fn collect_pdf_text(
-            out: &mut String,
-            encoding: &lopdf::Encoding<'_>,
-            operands: &[lopdf::Object],
-        ) -> Result<(), Error> {
-            // TJ can advance the cursor next to an already encoded space.
-            // Inspect the next nonempty *decoded* run before adding a gap.
-            let mut gap = false;
-            for operand in operands {
-                match operand {
-                    lopdf::Object::String(bytes, _) => {
-                        let start = out.len();
-                        encoding
-                            .write_to_string(bytes, out)
-                            .map_err(|e| Error::Invalid(e.to_string()))?;
-                        if gap && out.len() > start {
-                            if !out[start..].starts_with(char::is_whitespace) {
-                                out.insert(start, ' ');
-                            }
-                            gap = false;
+        for &(_, page_id) in &pages {
+            let mut single_owned: Option<Vec<u8>> = None;
+            let mut single_cached_id: Option<lopdf::ObjectId> = None;
+            joined_buf.clear();
+            let mut page_content_bytes = 0usize;
+
+            match page_contents(&pdf, page_id) {
+                PageContents::Empty => {}
+                PageContents::Single(content_id) => {
+                    total_content_refs += 1;
+                    if total_content_refs > MAX_PDF_CONTENT_REFS {
+                        return Err(Error::Invalid(
+                            "PDF content stream references exceed maximum supported count".into(),
+                        ));
+                    }
+                    if let Some(cached) = shared_streams.get(&content_id) {
+                        page_content_bytes = cached.len();
+                        if page_content_bytes > remaining_decompressed {
+                            return Err(decompressed_limit_error());
+                        }
+                        single_cached_id = Some(content_id);
+                    } else if let Some(&known_len) = stream_decoded_len.get(&content_id)
+                        && known_len > remaining_decompressed
+                    {
+                        return Err(decompressed_limit_error());
+                    } else if let Ok(lopdf::Object::Stream(stream)) = pdf.get_object(content_id) {
+                        let decoded = stream
+                            .decompressed_content_with_limit(remaining_decompressed)
+                            .map_err(map_lopdf_error)?;
+                        page_content_bytes = decoded.len();
+                        if page_content_bytes > remaining_decompressed {
+                            return Err(decompressed_limit_error());
+                        }
+                        stream_decoded_len.insert(content_id, decoded.len());
+                        if shared_cache_bytes.saturating_add(decoded.len())
+                            <= MAX_SHARED_STREAM_CACHE_BYTES
+                        {
+                            shared_cache_bytes += decoded.len();
+                            shared_streams.insert(content_id, decoded);
+                            single_cached_id = Some(content_id);
+                        } else {
+                            single_owned = Some(decoded);
                         }
                     }
-                    lopdf::Object::Array(arr) => {
-                        collect_pdf_text(out, encoding, arr)?;
-                        out.push(' ');
-                        gap = false;
-                    }
-                    // TJ adjustments use the same units for integer and real
-                    // operands. Apply the word-gap heuristic to both forms.
-                    value if value.as_float_f64().is_ok_and(|offset| offset < -100.0) => {
-                        gap = !out.is_empty() && !out.ends_with(char::is_whitespace);
-                    }
-                    _ => {}
                 }
-            }
-            Ok(())
-        }
-
-        let mut missing_text = false;
-        for (&(_, page_id), cids) in pages.iter().zip(&page_content_ids) {
-            // Decompress each page's content stream once and charge every page reference against
-            // `remaining_decompressed` so thousands of pages sharing one huge non-text stream
-            // cannot amplify CPU/RAM 10,000× while avoiding `lopdf`'s O(P² log P) per-page
-            // `get_pages()` rebuild and 2× zlib decompression.
-            let mut single_owned: Option<Vec<u8>> = None;
-            let mut joined_buf: Vec<u8> = Vec::new();
-            let mut page_content_bytes = 0usize;
-            for (ci, &content_id) in cids.iter().enumerate() {
-                let rem_refs = stream_ref_counts.get_mut(&content_id).copied().unwrap_or(1);
-                let decoded_slice: Option<&[u8]> = if let Some(cached) =
-                    shared_streams.get(&content_id)
-                {
-                    let len = cached.len();
-                    page_content_bytes = page_content_bytes.saturating_add(len);
-                    if page_content_bytes > remaining_decompressed {
-                        return Err(Error::Invalid(format!(
-                            "PDF decompressed content exceeds maximum supported size of {} MiB",
-                            MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
-                        )));
-                    }
-                    Some(cached.as_slice())
-                } else {
-                    match pdf.get_object(content_id) {
-                        Ok(lopdf::Object::Stream(stream)) => {
-                            let budget = remaining_decompressed.saturating_sub(page_content_bytes);
-                            let decoded = stream
-                                .decompressed_content_with_limit(budget)
-                                .map_err(|e| Error::Invalid(e.to_string()))?;
-                            page_content_bytes = page_content_bytes.saturating_add(decoded.len());
+                PageContents::Array(arr) => {
+                    let mut appended_any = false;
+                    for item in arr {
+                        total_content_refs += 1;
+                        if total_content_refs > MAX_PDF_CONTENT_REFS {
+                            return Err(Error::Invalid(
+                                "PDF content stream references exceed maximum supported count"
+                                    .into(),
+                            ));
+                        }
+                        let Ok(content_id) = item.as_reference() else {
+                            continue;
+                        };
+                        let sep = usize::from(appended_any);
+                        if let Some(cached) = shared_streams.get(&content_id) {
+                            let add = cached.len().saturating_add(sep);
+                            page_content_bytes = page_content_bytes.saturating_add(add);
                             if page_content_bytes > remaining_decompressed {
-                                return Err(Error::Invalid(format!(
-                                    "PDF decompressed content exceeds maximum supported size of {} MiB",
-                                    MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
-                                )));
+                                return Err(decompressed_limit_error());
                             }
-                            if rem_refs > 1 {
-                                shared_streams.insert(content_id, decoded);
-                                shared_streams.get(&content_id).map(Vec::as_slice)
-                            } else if cids.len() == 1 {
-                                single_owned = Some(decoded);
-                                None
-                            } else {
-                                if ci > 0 {
+                            if appended_any {
+                                joined_buf.push(b'\n');
+                            }
+                            joined_buf.extend_from_slice(cached);
+                            appended_any = true;
+                        } else {
+                            if let Some(&known_len) = stream_decoded_len.get(&content_id)
+                                && page_content_bytes
+                                    .saturating_add(known_len)
+                                    .saturating_add(sep)
+                                    > remaining_decompressed
+                            {
+                                return Err(decompressed_limit_error());
+                            }
+                            if let Ok(lopdf::Object::Stream(stream)) = pdf.get_object(content_id) {
+                                let budget = remaining_decompressed
+                                    .saturating_sub(page_content_bytes)
+                                    .saturating_sub(sep);
+                                let decoded = stream
+                                    .decompressed_content_with_limit(budget)
+                                    .map_err(map_lopdf_error)?;
+                                let add = decoded.len().saturating_add(sep);
+                                page_content_bytes = page_content_bytes.saturating_add(add);
+                                if page_content_bytes > remaining_decompressed {
+                                    return Err(decompressed_limit_error());
+                                }
+                                stream_decoded_len.insert(content_id, decoded.len());
+                                if appended_any {
                                     joined_buf.push(b'\n');
                                 }
                                 joined_buf.extend_from_slice(&decoded);
-                                None
+                                appended_any = true;
+                                if shared_cache_bytes.saturating_add(decoded.len())
+                                    <= MAX_SHARED_STREAM_CACHE_BYTES
+                                {
+                                    shared_cache_bytes += decoded.len();
+                                    shared_streams.insert(content_id, decoded);
+                                }
                             }
                         }
-                        _ => None,
                     }
-                };
-                if let Some(slice) = decoded_slice
-                    && cids.len() > 1
-                {
-                    if ci > 0 {
-                        joined_buf.push(b'\n');
-                    }
-                    joined_buf.extend_from_slice(slice);
                 }
             }
             remaining_decompressed = remaining_decompressed.saturating_sub(page_content_bytes);
 
-            let content_slice: &[u8] = if cids.len() == 1 {
-                if let Some(ref owned) = single_owned {
-                    owned.as_slice()
-                } else {
-                    shared_streams.get(&cids[0]).map_or(&[][..], Vec::as_slice)
-                }
+            let content_slice: &[u8] = if let Some(ref owned) = single_owned {
+                owned.as_slice()
+            } else if let Some(cid) = single_cached_id {
+                shared_streams.get(&cid).map_or(&[][..], Vec::as_slice)
             } else {
                 joined_buf.as_slice()
             };
 
-            let fonts = pdf
-                .get_page_fonts(page_id)
-                .map_err(|e| Error::Invalid(e.to_string()))?;
-            let mut page_encodings: rustc_hash::FxHashMap<&[u8], usize> =
-                rustc_hash::FxHashMap::default();
-            page_encodings.reserve(fonts.len());
-            for (name, font_dict) in &fonts {
-                let ptr = (*font_dict) as *const lopdf::Dictionary as usize;
-                if let std::collections::hash_map::Entry::Vacant(slot) = font_cache.entry(ptr) {
-                    // Charge unique `/ToUnicode` CMap stream bytes against `remaining_decompressed`.
-                    if let Ok(to_uni_ref) = font_dict.get(b"ToUnicode")
-                        && let Ok(lopdf::Object::Stream(cmap_stream)) = match to_uni_ref {
-                            lopdf::Object::Reference(id) => pdf.get_object(*id),
-                            other => Ok(other),
-                        }
-                    {
-                        let cmap_bytes = cmap_stream
-                            .decompressed_content_with_limit(remaining_decompressed.max(1))
-                            .map_err(|e| Error::Invalid(e.to_string()))?
-                            .len();
-                        if cmap_bytes > remaining_decompressed {
-                            return Err(Error::Invalid(format!(
-                                "PDF decompressed content exceeds maximum supported size of {} MiB",
-                                MAX_PDF_DECOMPRESSED_BYTES / (1024 * 1024)
-                            )));
-                        }
-                        remaining_decompressed = remaining_decompressed.saturating_sub(cmap_bytes);
-                    }
-                    let enc = font_dict
-                        .get_font_encoding_with_limit(&pdf, remaining_decompressed.max(1))
-                        .map_err(|e| Error::Invalid(e.to_string()))?;
-                    slot.insert(enc);
-                }
-                page_encodings.insert(name.as_slice(), ptr);
-            }
-
             page_text.clear();
             let mut layout = inspect_layout.then(layout::Layout::default);
-            let mut current_encoding: Option<&lopdf::Encoding<'_>> = None;
+            let mut page_font_dicts: Option<Rc<Vec<&lopdf::Dictionary>>> = None;
+            let mut current_font_ptr: Option<usize> = None;
+            let max_page_len = MAX_PDF_EXTRACTED_BYTES
+                .saturating_sub(extracted.len())
+                .saturating_sub(usize::from(!extracted.is_empty()));
+
             if !content_slice.is_empty() {
                 for op_res in lopdf::content::Content::decode_iter(content_slice) {
                     let operation = op_res.map_err(|e| Error::Invalid(e.to_string()))?;
@@ -405,32 +799,89 @@ impl Counter {
                     }
                     match operation.operator.as_ref() {
                         "Tf" => {
-                            let current_font = operation
+                            let font_name = operation
                                 .operands
                                 .first()
                                 .ok_or_else(|| Error::Invalid("missing font operand".into()))?
                                 .as_name()
                                 .map_err(|e| Error::Invalid(e.to_string()))?;
-                            current_encoding = page_encodings
-                                .get(current_font)
-                                .and_then(|ptr| font_cache.get(ptr));
+                            let font_dicts = match &page_font_dicts {
+                                Some(dicts) => dicts,
+                                None => {
+                                    let resolved = resolve_node_font_dicts(
+                                        &pdf,
+                                        page_id,
+                                        &mut page_font_dicts_cache,
+                                        &mut tree_visiting,
+                                    )?;
+                                    page_font_dicts.insert(resolved)
+                                }
+                            };
+                            let found_dict = font_dicts.iter().find_map(|dict| {
+                                dict.get(font_name)
+                                    .ok()
+                                    .and_then(|val| pdf.dereference(val).ok())
+                                    .and_then(|(_, obj)| obj.as_dict().ok())
+                            });
+                            current_font_ptr = match found_dict {
+                                Some(font_dict) => {
+                                    let ptr = font_dict as *const lopdf::Dictionary as usize;
+                                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                                        font_cache.entry(ptr)
+                                    {
+                                        let enc = resolve_font_encoding(
+                                            &pdf,
+                                            font_dict,
+                                            &mut remaining_decompressed,
+                                            &mut cmap_cache,
+                                        )?;
+                                        slot.insert(enc);
+                                    }
+                                    Some(ptr)
+                                }
+                                None => None,
+                            };
                         }
                         "Tj" | "TJ" => {
-                            if let Some(encoding) = current_encoding {
-                                collect_pdf_text(&mut page_text, encoding, &operation.operands)?;
+                            if let Some(encoding) =
+                                current_font_ptr.and_then(|ptr| font_cache.get(&ptr))
+                            {
+                                collect_pdf_text(
+                                    &mut page_text,
+                                    encoding,
+                                    &operation.operands,
+                                    max_page_len,
+                                    0,
+                                )?;
                             }
                         }
                         "'" => {
-                            if let Some(encoding) = current_encoding {
+                            if let Some(encoding) =
+                                current_font_ptr.and_then(|ptr| font_cache.get(&ptr))
+                            {
                                 if !page_text.is_empty() && !page_text.ends_with('\n') {
+                                    if page_text.len() >= max_page_len {
+                                        return Err(cmap::extracted_limit_error());
+                                    }
                                     page_text.push('\n');
                                 }
-                                collect_pdf_text(&mut page_text, encoding, &operation.operands)?;
+                                collect_pdf_text(
+                                    &mut page_text,
+                                    encoding,
+                                    &operation.operands,
+                                    max_page_len,
+                                    0,
+                                )?;
                             }
                         }
                         "\"" => {
-                            if let Some(encoding) = current_encoding {
+                            if let Some(encoding) =
+                                current_font_ptr.and_then(|ptr| font_cache.get(&ptr))
+                            {
                                 if !page_text.is_empty() && !page_text.ends_with('\n') {
+                                    if page_text.len() >= max_page_len {
+                                        return Err(cmap::extracted_limit_error());
+                                    }
                                     page_text.push('\n');
                                 }
                                 if let Some(string_operand) = operation.operands.get(2) {
@@ -438,30 +889,22 @@ impl Counter {
                                         &mut page_text,
                                         encoding,
                                         std::slice::from_ref(string_operand),
+                                        max_page_len,
+                                        0,
                                     )?;
                                 }
                             }
                         }
                         "T*" | "ET" if !page_text.is_empty() && !page_text.ends_with('\n') => {
+                            if page_text.len() >= max_page_len {
+                                return Err(cmap::extracted_limit_error());
+                            }
                             page_text.push('\n');
                         }
                         _ => {}
                     }
                     if extracted.len().saturating_add(page_text.len()) > MAX_PDF_EXTRACTED_BYTES {
-                        return Err(Error::Invalid(format!(
-                            "extracted PDF text exceeds maximum supported size of {} MiB",
-                            MAX_PDF_EXTRACTED_BYTES / (1024 * 1024)
-                        )));
-                    }
-                }
-            }
-
-            // Release shared content streams once their final page reference has been consumed.
-            for &content_id in cids {
-                if let Some(cnt) = stream_ref_counts.get_mut(&content_id) {
-                    *cnt = cnt.saturating_sub(1);
-                    if *cnt == 0 {
-                        shared_streams.remove(&content_id);
+                        return Err(cmap::extracted_limit_error());
                     }
                 }
             }
@@ -480,10 +923,7 @@ impl Counter {
                 extracted.push('\n');
             }
             if extracted.len().saturating_add(page_text.len()) > MAX_PDF_EXTRACTED_BYTES {
-                return Err(Error::Invalid(format!(
-                    "extracted PDF text exceeds maximum supported size of {} MiB",
-                    MAX_PDF_EXTRACTED_BYTES / (1024 * 1024)
-                )));
+                return Err(cmap::extracted_limit_error());
             }
             extracted.push_str(&page_text);
         }
