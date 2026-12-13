@@ -7,9 +7,7 @@ import json
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
-import yaml
 import recorded_requests
-from tocolo import Counter
 from common import (
     FIXTURES,
     ROOT,
@@ -23,10 +21,42 @@ from common import (
 import live_router
 
 
+def holdout_regressions(rows, baseline, recordings):
+    """The original signed errors preserve history. All six inputs now match."""
+    expected = {
+        digest: (pin["file"], pin["url"], count)
+        for pin in recordings
+        if pin["file"].startswith("anthropic-test_")
+        for digest, count in pin.get("input_tokens_by_request", {}).items()
+    }
+    require(
+        len(rows) == len(expected) > 0
+        and {r["request_sha256"] for r in rows} == expected.keys() == baseline.keys(),
+        "incomplete Messages replay",
+    )
+    for row in rows:
+        observed = row.get("input_tokens")
+        local, error = row.get("local_tokens"), row.get("error")
+        source = row.get("file"), row.get("source"), observed
+        require(
+            type(observed) is type(local) is type(error) is int
+            and observed > 0
+            and local >= 0
+            and error == local - observed
+            and source == expected[row["request_sha256"]],
+            "inconsistent Messages replay",
+        )
+    return [r["request_sha256"] for r in rows if r["error"]]
+
+
 def replay(cache, refs):
+    import yaml
+    from tocolo import Counter
+
     rows = []
     seen = set()
-    for source in read(ROOT / "verification/references.json"):
+    recordings = read(ROOT / "verification/references.json")
+    for source in recordings:
         if not source["file"].startswith("anthropic-test_"):
             continue
         path = refs / source["file"]
@@ -99,14 +129,8 @@ def replay(cache, refs):
                     "error": count["tokens"] - ref,
                 }
             )
-    require(rows, "empty external source holdout")
     baseline = read(FIXTURES / "contracts/holdout-baseline.json")
-    require(seen == set(baseline), "source holdout inventory changed")
-    review = []
-    for row in rows:
-        before = baseline[row["request_sha256"]]
-        if abs(row["error"]) > abs(before) or min(0, row["error"]) < min(0, before):
-            review.append(row["request_sha256"])
+    review = holdout_regressions(rows, baseline, recordings)
     return {
         "status": "review" if review else "passed",
         "regressions": review,
@@ -118,6 +142,8 @@ def replay(cache, refs):
 
 def bedrock_text(path):
     from urllib.parse import unquote
+
+    import yaml
 
     (interaction,) = yaml.safe_load(path.read_bytes())["interactions"]
     request = interaction["request"]

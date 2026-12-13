@@ -11,6 +11,7 @@ from common import (
     check_usage_replay,
     outcome,
 )
+from holdout import holdout_regressions
 from run import findings
 from report import LANES, MUTATIONS, PROCESSOR_CHECKS, PROOF, check_release, release
 
@@ -35,7 +36,8 @@ class ReleaseCheck(unittest.TestCase):
             provisioning={"status": "passed"},
             pins={"hash": {"status": "passed"}},
             references={
-                "routes": {"provider": {"status": "passed", "observations": 1}}
+                "distinct_inputs": 2,
+                "routes": {"provider": {"status": "passed", "observations": 2}},
             },
         )
         for name in ("inventory", "inventory-hf", "contracts", "closed", "performance"):
@@ -88,13 +90,31 @@ class ReleaseCheck(unittest.TestCase):
                 },
             }
         self.data["closed"]["results"] = {
+            "distinct_diagnostic_texts": 2,
             "public_diagnostics": {
-                "provider": {"status": "passed", "summary": {"n": 1}}
+                "provider": {
+                    "status": "passed",
+                    "observed": {"route": "test"},
+                    "baseline_method": "reference",
+                    "p95_regressions": [],
+                    "summary": {"n": 2, "matches": 1, "under_max": 1},
+                    "workloads": {"test": {"n": 2, "matches": 1, "under_max": 1}},
+                },
             },
             "declared_routes": 1,
             "source_holdout": {
                 "status": "passed",
-                "records": [{"request_sha256": "held"}],
+                "regressions": [],
+                "records": [
+                    {
+                        "request_sha256": "held",
+                        "file": "anthropic-test_prefill.yaml",
+                        "source": "public",
+                        "input_tokens": 16,
+                        "local_tokens": 16,
+                        "error": 0,
+                    }
+                ],
             },
             "anthropic_requests": {"status": "passed", "distinct_responses": 1},
             "usage_recordings": {
@@ -250,6 +270,11 @@ class ReleaseCheck(unittest.TestCase):
                 "model": item["model"],
                 "observations": {item["kind"]: 27},
             })
+        recordings.append({
+            "file": "anthropic-test_prefill.yaml",
+            "url": "public",
+            "input_tokens_by_request": {"held": 16},
+        })
         files = {
             "models.json": [
                 {
@@ -260,8 +285,12 @@ class ReleaseCheck(unittest.TestCase):
                 }
             ],
             "artifacts.json": {"origin": {"sha256": "hash"}},
-            "hosted_probe_sources.json": {"routes": {"provider": {}}},
-            "holdout-baseline.json": {"held": 0},
+            "hosted_probe_sources.json": {"routes": {"provider": {"route": "test"}}},
+            "hosted-probe-results.json": {
+                "prompts": ["one", "two"],
+                "models": {"provider": {"method": "reference", "measured": {"n": 2}}},
+            },
+            "holdout-baseline.json": {"held": 3},
             "anthropic_chat.json": [{}],
             "references.json": recordings,
         }
@@ -553,6 +582,70 @@ class ReleaseCheck(unittest.TestCase):
         inv["pins"]["origin"].clear()
         with self.assertRaisesRegex(AssertionError, "pin"):
             self.check()
+
+    def test_messages_worker_flags_the_historical_prefill_error(self):
+        from report import ROOT, read
+
+        rows = self.data["closed"]["results"]["source_holdout"]["records"]
+        baseline = read(ROOT / "tests/fixtures/contracts/holdout-baseline.json")
+        recordings = read(ROOT / "verification/references.json")
+        self.assertEqual(holdout_regressions(rows, baseline, recordings), [])
+        rows[0].update(local_tokens=19, error=3)
+        self.assertEqual(holdout_regressions(rows, baseline, recordings), ["held"])
+
+    def test_messages_replay_rejects_stale_or_inconsistent_counts(self):
+        holdout = self.data["closed"]["results"]["source_holdout"]
+        row = holdout["records"][0]
+        for change in (
+            {"local_tokens": 19, "error": 3},  # The original prefill discrepancy.
+            {"local_tokens": 19},
+            {"input_tokens": 19, "local_tokens": 19},
+            {"local_tokens": 16.0},
+            {"input_tokens": 16.0},
+            {"error": False},
+            {"source": "other"},
+            {"file": "other"},
+        ):
+            with (
+                self.subTest(change=change),
+                patch.dict(row, change),
+                self.assertRaisesRegex(AssertionError, "Messages replay"),
+            ):
+                self.check()
+        holdout["regressions"].append("held")
+        with self.assertRaisesRegex(AssertionError, "Messages replay"):
+            self.check()
+
+    def test_both_diagnostic_passes_can_drop_the_same_input(self):
+        self.data["prepare"]["references"]["routes"]["provider"]["observations"] = 1
+        row = self.data["closed"]["results"]["public_diagnostics"]["provider"]
+        for counts in (row["summary"], row["workloads"]["test"]):
+            counts.update(n=1, matches=0)
+        with self.assertRaisesRegex(AssertionError, "provider replay"):
+            self.check()
+
+    def test_provider_counts_reconcile_with_workloads_and_source(self):
+        closed = self.data["closed"]["results"]
+        row = closed["public_diagnostics"]["provider"]
+        for target, change in (
+            (closed, {"distinct_diagnostic_texts": 1}),
+            (row, {"observed": {"route": "other"}}),
+            (row, {"baseline_method": "other"}),
+            (row, {"p95_regressions": ["test"]}),
+            (row, {"workloads": {}}),
+            (row, {"workloads": None}),
+            (row, {"summary": None}),
+            (row["summary"], {"matches": 3}),
+            (row["summary"], {"matches": True}),
+            (row["workloads"]["test"], {"matches": 0}),
+            (row["workloads"]["test"], {"under_max": 2}),
+        ):
+            with (
+                self.subTest(change=change),
+                patch.dict(target, change),
+                self.assertRaisesRegex(AssertionError, "provider replay"),
+            ):
+                self.check()
 
     def test_incomplete_provider_diagnostics(self):
         closed = self.data["closed"]["results"]

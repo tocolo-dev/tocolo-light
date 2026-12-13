@@ -768,6 +768,7 @@ def execute(report, routes, out):
             run_probes(report, routes, key, stream)
         finally:
             report["summary"] = score(report["results"])
+            report.update(cost_summary(report))
             if report["status"] == "running":
                 report["status"] = "stopped"
             write(out, report)
@@ -793,11 +794,34 @@ def check_observation(row):
         raise FailedRequest("reservation exceeded")
 
 
+def cost_summary(report):
+    """Reconcile attempted calls, including charges for unusable responses."""
+    if report["provider"] != "openrouter":
+        return {}
+    rows = report["results"]
+    charged = unconfirmed = Decimal(0)
+    missing = 0
+    for row in rows:
+        if "cost_usd" in row:
+            charged += router.money(row["cost_usd"])
+        else:
+            missing += 1
+            unconfirmed += router.money(row["reserved_usd"])
+    costs = {
+        "reported_cost_usd": str(charged) if missing < len(rows) else None,
+        "missing_cost_receipts": missing,
+        "unconfirmed_reserve_usd": str(unconfirmed),
+    }
+    # Old receipts and interrupted journals can lack these totals.
+    for field, expected in costs.items():
+        actual = report.get(field, expected)
+        if type(actual) is not type(expected) or actual != expected:
+            raise ValueError(f"inconsistent OpenRouter {field}")
+    return costs
+
+
 def run_probes(report, routes, key, stream):
     provider = report["provider"]
-    charged = Decimal(0)
-    missing = 0
-    unconfirmed = Decimal(0)
     for row in report["plan"]:
         route = routes[row["model"]]
         record = {**row, "observed_at": now()}
@@ -823,19 +847,6 @@ def run_probes(report, routes, key, stream):
         finally:
             if "error" not in record and "live_tokens" not in record:
                 record["error"] = "interrupted"
-            if provider == "openrouter":
-                if "cost_usd" in record:
-                    charged += Decimal(record["cost_usd"])
-                else:
-                    missing += 1
-                    unconfirmed += Decimal(row["reserved_usd"])
-                report.update(
-                    reported_cost_usd=str(charged)
-                    if missing < len(report["results"])
-                    else None,
-                    missing_cost_receipts=missing,
-                    unconfirmed_reserve_usd=str(unconfirmed),
-                )
             stream.write(json.dumps(record) + "\n")
             stream.flush()
     report["status"] = (
@@ -872,6 +883,7 @@ def read_receipt(path):
         if pending is not None:
             saved.append(dict(pending, error="interrupted"))
         report["results"] = saved
+        report.update(cost_summary(report))
     return report
 
 
@@ -922,6 +934,7 @@ def validated_results(report):
                 old.get("upstream"),
             ):
                 raise ValueError("unexpected served model")
+    cost_summary(report)
     return saved
 
 
@@ -993,6 +1006,7 @@ def replay(report, cache, counter_cls, baseline=None):
         "results": rows,
         "unattempted": len(report["plan"]) - len(saved),
         "source_sha256": digest(report),
+        **cost_summary(report),
         "absolute_error_change": dict(changes),
         "summary": summary,
     }
@@ -1126,7 +1140,7 @@ def main():
         }
         if args.baseline:
             summary["hosted_comparison"] = result["hosted_comparison"]
-        print(json.dumps(summary))
+        print(json.dumps(summary | cost_summary(result)))
         return int(bool(result["summary"]["failed"] or result["unattempted"]))
     if args.execute and args.out is None:
         ap.error("use a new --out path for each live run")
@@ -1149,7 +1163,7 @@ def main():
         if args.expect_plan:
             match_plan(args.expect_plan, report)
         execute(report, routes, args.out)
-        print(json.dumps(report["summary"]))
+        print(json.dumps(report["summary"] | cost_summary(report)))
         return int(report["status"] != "complete")
     if args.out:
         write(args.out, report)

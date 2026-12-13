@@ -137,12 +137,19 @@
   {
     "file": "anthropic-test_async_prompt.yaml",
     "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_async_prompt.yaml",
-    "sha256": "425d30e204a26d5db96798059820172814c013e6cdcd824a5481f40f52f70550"
+    "sha256": "425d30e204a26d5db96798059820172814c013e6cdcd824a5481f40f52f70550",
+    "input_tokens_by_request": {
+      "95bb6eb52c7e719760bccfa6b7e3bacc7e719381202bf07b278a798ce8035bb2": 17,
+      "87fed8211673365ff6c5a4887da3930cb3ea24660b9a8c3f17d87f1834e4b526": 32
+    }
   },
   {
     "file": "anthropic-test_opus_46_prompt.yaml",
     "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_opus_46_prompt.yaml",
-    "sha256": "abeb251326935c5e6b52d8a2fd37fe78efb48a61e6a825c31f5472e2e6f4225c"
+    "sha256": "abeb251326935c5e6b52d8a2fd37fe78efb48a61e6a825c31f5472e2e6f4225c",
+    "input_tokens_by_request": {
+      "d3588ac0a25d945ddabbdffc4907889f3589b4279a46cd1b79c9d0fddbf95ad1": 17
+    }
   },
   {
     "file": "anthropic-test_prompt.yaml",
@@ -152,17 +159,26 @@
   {
     "file": "anthropic-test_prompt_with_prefill_and_stop_sequences.yaml",
     "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_prompt_with_prefill_and_stop_sequences.yaml",
-    "sha256": "ba46245539ede2e7d84698d04d189d013a0ebf28ebf18e5a4ff5aba849fe4b17"
+    "sha256": "ba46245539ede2e7d84698d04d189d013a0ebf28ebf18e5a4ff5aba849fe4b17",
+    "input_tokens_by_request": {
+      "2908a67568c5c26b2c584ca2f1ed0370be9c0868e517692203e3394a6f2bd181": 16
+    }
   },
   {
     "file": "anthropic-test_sonnet_46_prompt.yaml",
     "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_sonnet_46_prompt.yaml",
-    "sha256": "f66f1ff31e28600964ed8840da8f198198a47e875d3d146b76ef2f45ac731b59"
+    "sha256": "f66f1ff31e28600964ed8840da8f198198a47e875d3d146b76ef2f45ac731b59",
+    "input_tokens_by_request": {
+      "e31df7a108c759aaeb5e46f6fb8db4a2d68f15913245105e79960acfed60b200": 17
+    }
   },
   {
     "file": "anthropic-test_stream_events_text.yaml",
     "url": "https://raw.githubusercontent.com/simonw/llm-anthropic/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_stream_events_text.yaml",
-    "sha256": "05715fa0fdb8ce992412269841dc9b53f20a461995f54eb0d9ea63de55611c44"
+    "sha256": "05715fa0fdb8ce992412269841dc9b53f20a461995f54eb0d9ea63de55611c44",
+    "input_tokens_by_request": {
+      "ab822661f798e22888cd49232fa0e978d90bfbb2107a38761e29e3de49c47d70": 10
+    }
   },
   {
     "file": "usage-nova-micro-converse.yaml",

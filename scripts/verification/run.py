@@ -74,6 +74,9 @@ def kani_environment(out):
         KANI_HOME=str(out / "kani-home"),
         RUSTUP_HOME=str(out / "kani-rustup"),
         CARGO_TARGET_DIR=str(out / "kani-build"),
+        # Reused proof targets can cache the absolute sysroot of a retired
+        # worktree. Re-query rustc for proofs and mutants, retaining builds.
+        CARGO_CACHE_RUSTC_INFO="0",
     )
 
 

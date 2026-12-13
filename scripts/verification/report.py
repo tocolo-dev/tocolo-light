@@ -19,6 +19,7 @@ from common import (
     read,
     require,
 )
+from holdout import holdout_regressions
 from mutations import MUTATIONS
 from run import LANES, PROOF, findings, source_identity
 
@@ -80,6 +81,59 @@ def check_native_builds(evidence):
             require(digest != default, f"{lane} repeated native build")
         else:
             require(digest == default, f"{lane} native build differs from inventory")
+
+
+def _valid_metrics(stats):
+    if not isinstance(stats, dict):
+        return False
+    n, hits, worst = stats.get("n"), stats.get("matches"), stats.get("under_max")
+    return (
+        type(n) is type(hits) is type(worst) is int
+        and 0 <= hits <= n
+        and n > 0
+        and worst >= 0
+        and (hits < n or worst == 0)
+    )
+
+
+def check_public_diagnostics(references, closed):
+    # Preparation and scoring share an extractor. Compare both with the
+    # frozen usable counts so a dropped prompt cannot disappear from both.
+    sources = read(ROOT / "tests/fixtures/hosted_probe_sources.json")["routes"]
+    baseline = read(ROOT / "docs/evidence/hosted-probe-results.json")
+    prepared = references["routes"]
+    results = closed["public_diagnostics"]
+    prompts = baseline["prompts"]
+    distinct = references["distinct_inputs"], closed["distinct_diagnostic_texts"]
+    require(
+        results.keys() == prepared.keys() == sources.keys()
+        and type(closed["declared_routes"]) is int
+        and len(sources) == closed["declared_routes"] > 0
+        and len(set(prompts)) == len(prompts) > 0
+        and all(type(n) is int and n == len(prompts) for n in distinct),
+        "incomplete provider replay",
+    )
+    for name, row in results.items():
+        previous = baseline["models"][name]
+        summary = row.get("summary")
+        workloads = row.get("workloads")
+        groups = workloads.values() if isinstance(workloads, dict) else ()
+        measured = previous["measured"]["n"]
+        require(
+            row.get("status") == prepared[name].get("status") == "passed"
+            and row.get("observed") == sources[name]
+            and row.get("baseline_method") == previous["method"]
+            and row.get("p95_regressions") == []
+            and _valid_metrics(summary)
+            and type(prepared[name]["observations"]) is int
+            and summary["n"] == prepared[name]["observations"] == measured
+            and measured <= len(prompts)
+            and all(_valid_metrics(group) for group in groups)
+            and summary["n"] == sum(group["n"] for group in groups)
+            and summary["matches"] == sum(group["matches"] for group in groups)
+            and summary["under_max"] == max(group["under_max"] for group in groups),
+            f"inconsistent provider replay for {name}",
+        )
 
 
 def check_release(run, evidence):
@@ -251,34 +305,22 @@ def check_release(run, evidence):
             f"no Rust tests ran for {name}",
         )
     closed = evidence["closed"]["results"]
-    diagnostic_ids = set(
-        read(ROOT / "tests/fixtures/hosted_probe_sources.json")["routes"]
-    )
-    prepared = prepare["references"]["routes"]
-    require(
-        set(closed["public_diagnostics"]) == set(prepared) == diagnostic_ids
-        and len(diagnostic_ids) == closed["declared_routes"] > 0
-        and all(
-            row.get("status") == prepared[name].get("status") == "passed"
-            and row.get("summary", {}).get("n") == prepared[name]["observations"] > 0
-            for name, row in closed["public_diagnostics"].items()
-        ),
-        "incomplete provider replay",
-    )
+    check_public_diagnostics(prepare["references"], closed)
     requests = read(ROOT / "tests/fixtures/anthropic_chat.json")
     holdout = closed["source_holdout"]
-    hashes = [r["request_sha256"] for r in holdout["records"]]
+    recordings = read(ROOT / "verification/references.json")
+    regressions = holdout_regressions(
+        holdout["records"],
+        read(ROOT / "tests/fixtures/contracts/holdout-baseline.json"),
+        recordings,
+    )
     require(
         closed["anthropic_requests"].get("status") == holdout.get("status") == "passed"
         and closed["anthropic_requests"]["distinct_responses"] == len(requests) > 0
-        and len(hashes) == len(set(hashes)) > 0
-        and set(hashes)
-        == set(read(ROOT / "tests/fixtures/contracts/holdout-baseline.json")),
+        and holdout.get("regressions") == regressions == [],
         "incomplete Messages replay",
     )
-    check_usage_replay(
-        closed.get("usage_recordings", {}), read(ROOT / "verification/references.json")
-    )
+    check_usage_replay(closed.get("usage_recordings", {}), recordings)
     cases = {c["id"] for c in operation_cases()}
     contracts = evidence["contracts"]["results"]
     required = cases | {

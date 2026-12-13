@@ -1,6 +1,7 @@
 """Public OpenRouter catalog matching and conservative planning. No network or keys."""
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
@@ -120,6 +121,18 @@ def observation(response, model, canonical, endpoint):
     return observed
 
 
+def _valid_embedding(values):
+    # JSON floats are Decimal on the live path and float in older recordings.
+    if not isinstance(values, list) or not values:
+        return False
+    return all(
+        type(v) is int
+        or (type(v) is float and math.isfinite(v))
+        or (isinstance(v, Decimal) and v.is_finite())
+        for v in values
+    )
+
+
 def _measured(response, usage, model, canonical, endpoint):
     served = response.get("model")
     if not served_matches(model, canonical, endpoint, served, response.get("provider")):
@@ -148,8 +161,8 @@ def _measured(response, usage, model, canonical, endpoint):
             or len(data) != 1
             or not isinstance(data[0], dict)
             or tokens(data[0].get("index")) != 0
-            or not isinstance(data[0].get("embedding"), list)
-            or not data[0]["embedding"]
+            or not _valid_embedding(data[0].get("embedding"))
+            or tokens(usage.get("completion_tokens", 0)) != 0
         ):
             raise FailedRequest("invalid embedding result")
     if "total_tokens" in usage and tokens(usage["total_tokens"]) != (

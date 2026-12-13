@@ -982,7 +982,10 @@ class LiveReceipts(unittest.TestCase):
     def test_hosted_comparison_accounts_for_failed_or_missing_probes(self):
         full = self.run_with(usage(), usage(26))
         early = dict(
-            full, status="stopped", results=[dict(full["results"][0], error=400)]
+            full,
+            status="stopped",
+            results=[dict(full["results"][0], error=400)],
+            reported_cost_usd=full["results"][0]["cost_usd"],
         )
         forward = live.replay(full, None, Local, early)["hosted_comparison"]
         backward = live.replay(early, None, Local, full)["hosted_comparison"]
