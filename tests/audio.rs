@@ -88,10 +88,21 @@ fn realtime_counts_one_contiguous_clip_by_direction() {
         model("gemini-3.8-flash-tts").audio(100, 16000, Input),
         Err(Error::Unsupported(_))
     ));
-    assert!(matches!(
-        model("gemini-3.5-transcribe").audio(100, 16000, Output),
-        Err(Error::Unsupported(_))
-    ));
+    for id in [
+        "gemini-3.5-transcribe",
+        "gemini-3.5-transcribe-preview",
+        "gemini-3.5-transcribe-live",
+        "gemini-3.5-transcribe-live-preview",
+    ] {
+        let transcribe = model(id);
+        assert_eq!(transcribe.model().id, id);
+        let count = transcribe.audio(16001, 16000, Input).unwrap();
+        assert_eq!((count.tokens, count.quality), (26, Quality::Estimate));
+        assert!(matches!(
+            transcribe.audio(100, 16000, Output),
+            Err(Error::Unsupported(_))
+        ));
+    }
     assert!(matches!(
         model("gpt-4o").audio(1, 16000, Output),
         Err(Error::Unsupported(_))
@@ -144,41 +155,53 @@ fn fish_counts_semantic_frames_from_native_pcm() {
     }
 }
 
+fn wav_count(c: &Counter, bytes: &[u8]) -> Result<tocolo::Count, Error> {
+    let count = c.wav_bytes(bytes, Input);
+    #[cfg(feature = "fs")]
+    {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        let disk = c.wav_file(file.path(), Input);
+        assert_eq!(
+            disk.as_ref().map_err(ToString::to_string),
+            count.as_ref().map_err(ToString::to_string)
+        );
+    }
+    count
+}
+
 #[test]
 fn wav_counts_channel_frames_and_rejects_truncation() {
-    let path = std::env::temp_dir().join(format!("tocolo-audio-{}.wav", std::process::id()));
+    let mut bytes = Vec::new();
     let spec = hound::WavSpec {
         channels: 2,
         sample_rate: 16000,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    let mut writer = hound::WavWriter::new(std::io::Cursor::new(&mut bytes), spec).unwrap();
     for _ in 0..3200 {
         writer.write_sample(0_i16).unwrap();
     }
     writer.finalize().unwrap();
     let c = model("gpt-realtime-2");
-    assert_eq!(c.wav_file(&path, Input).unwrap().tokens, 1);
+    assert_eq!(wav_count(&c, &bytes).unwrap().tokens, 1);
+    for id in [
+        "Qwen/Qwen3-ASR-1.7B-hf",
+        "salesforce-sovereign-intelligence/SOV-Transcribe-1",
+        "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
+    ] {
+        assert!(matches!(
+            wav_count(&model(id), &bytes),
+            Err(Error::Invalid(_))
+        ));
+    }
+    bytes.pop();
+    assert!(matches!(wav_count(&c, &bytes), Err(Error::Invalid(_))));
     assert!(matches!(
-        model("Qwen/Qwen3-ASR-1.7B-hf").wav_file(&path, Input),
+        wav_count(&c, b"invalid header"),
         Err(Error::Invalid(_))
     ));
-    assert!(matches!(
-        model("salesforce-sovereign-intelligence/SOV-Transcribe-1").wav_file(&path, Input),
-        Err(Error::Invalid(_))
-    ));
-    assert!(matches!(
-        model("nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B").wav_file(&path, Input),
-        Err(Error::Invalid(_))
-    ));
-    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_len(file.metadata().unwrap().len() - 1).unwrap();
-    drop(file);
-    assert!(matches!(c.wav_file(&path, Input), Err(Error::Invalid(_))));
-    std::fs::write(&path, b"invalid header").unwrap();
-    assert!(matches!(c.wav_file(&path, Input), Err(Error::Invalid(_))));
-    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -226,19 +249,12 @@ fn gemini_developer_and_qwen_follow_model_specific_directions() {
 
 #[test]
 fn wav_with_streamed_sizes_uses_complete_pcm_frames_to_eof() {
-    let path = std::env::temp_dir().join(format!("tocolo-streamed-{}.wav", std::process::id()));
     let mut bytes = b"RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x01\0\xc0\x5d\0\0\x80\xbb\0\0\x02\0\x10\0data\xff\xff\xff\xff".to_vec();
     bytes.resize(bytes.len() + 88_800 * 2, 0);
-    std::fs::write(&path, &bytes).unwrap();
     let model = model("gemini-2.5-flash");
-    assert_eq!(model.wav_file(&path, Input).unwrap().tokens, 119);
+    assert_eq!(wav_count(&model, &bytes).unwrap().tokens, 119);
     bytes.pop();
-    std::fs::write(&path, &bytes).unwrap();
-    assert!(matches!(
-        model.wav_file(&path, Input),
-        Err(Error::Invalid(_))
-    ));
-    std::fs::remove_file(path).unwrap();
+    assert!(matches!(wav_count(&model, &bytes), Err(Error::Invalid(_))));
 }
 
 #[test]
@@ -952,6 +968,235 @@ fn wave2_audio_container_hardening() {
     );
 }
 
+fn ogg_page(flags: u8, serial: u32, granule: i64, body: &[u8]) -> Vec<u8> {
+    let mut page = vec![0u8; 27];
+    page[..4].copy_from_slice(b"OggS");
+    page[5] = flags;
+    page[6..14].copy_from_slice(&granule.to_le_bytes());
+    page[14..18].copy_from_slice(&serial.to_le_bytes());
+    page[26] = u8::try_from(body.len().div_ceil(255)).unwrap();
+    page.extend(body.chunks(255).map(|s| s.len() as u8));
+    page.extend_from_slice(body);
+    page
+}
+
+fn opus_count(bytes: &[u8]) -> Result<tocolo::Count, Error> {
+    let c = model("gemini-3.8-flash");
+    let count = c.audio_bytes(bytes, Input, false);
+    #[cfg(feature = "fs")]
+    {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        let disk = c.audio_file(file.path(), Input, false);
+        assert_eq!(
+            disk.as_ref().map_err(ToString::to_string),
+            count.as_ref().map_err(ToString::to_string)
+        );
+    }
+    count
+}
+
+#[test]
+fn opus_uses_each_chains_pre_skip_and_highest_granule() {
+    let mut head = *b"OpusHead\x01\x01\x38\x01\x80\xbb\0\0\0\0\0";
+    let mut clip = ogg_page(0, 1, 0, &head);
+    // All 255 lacing entries are needed. The fake page in the payload is inert.
+    let mut payload = ogg_page(4, 1, i64::MAX, &[]);
+    payload.resize(255 * 255, 0);
+    clip.extend(ogg_page(0, 1, 48_312, &payload));
+    clip.extend(ogg_page(0, 1, -1, &[]));
+    clip.extend(ogg_page(2, 99, -2, &[0; 19]));
+    clip.extend(ogg_page(4, 1, 24_000, &[]));
+    head[10..12].copy_from_slice(&100u16.to_le_bytes());
+    clip.extend(ogg_page(2, 2, 0, &head));
+    clip.extend(ogg_page(4, 2, 48_100, b"audio"));
+    assert_eq!(opus_count(&clip).unwrap().tokens, 50);
+
+    // An empty chain contributes zero even when pre-skip exceeds its granule.
+    clip.extend(ogg_page(2, 3, 0, &head));
+    assert_eq!(opus_count(&clip).unwrap().tokens, 50);
+    clip.extend(ogg_page(4, 3, -2, &[]));
+    assert!(
+        matches!(opus_count(&clip), Err(Error::Invalid(s)) if s == "invalid negative OGG granule position")
+    );
+}
+
+#[test]
+fn opus_preserves_container_and_page_errors() {
+    let head = b"OpusHead\x01\x01\0\0\x80\xbb\0\0\0\0\0";
+    let mut clip = ogg_page(2, 7, 0, head);
+    assert!(
+        matches!(opus_count(&clip[..46]), Err(Error::Invalid(s)) if s == "truncated or invalid OGG container")
+    );
+    assert!(matches!(
+        opus_count(&ogg_page(2, 7, 0, &[0; 19])),
+        Err(Error::Unsupported(_))
+    ));
+    let another = ogg_page(4, 7, 0, &[0; 256]);
+    for (end, message) in [
+        (26, "truncated or corrupt OGG page header"),
+        (28, "truncated OGG segment table"),
+        (another.len() - 1, "truncated OGG page payload"),
+    ] {
+        let partial = [&clip[..], &another[..end]].concat();
+        assert!(matches!(opus_count(&partial), Err(Error::Invalid(s)) if s == message));
+    }
+    let overflowing = ogg_page(2, 7, i64::MAX, head).repeat(3);
+    assert!(
+        matches!(opus_count(&overflowing), Err(Error::Invalid(s)) if s == "OGG/Opus sample count overflows u64")
+    );
+
+    // These two public entry points historically describe a bad first page differently.
+    clip[4] = 1;
+    let c = model("gemini-3.8-flash");
+    assert!(
+        matches!(c.audio_bytes(&clip, Input, false), Err(Error::Invalid(s)) if s == "truncated or invalid OGG container")
+    );
+    #[cfg(feature = "fs")]
+    {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), clip).unwrap();
+        assert!(
+            matches!(c.audio_file(file.path(), Input, false), Err(Error::Invalid(s)) if s == "truncated or corrupt OGG page header")
+        );
+    }
+}
+
+// Synthetic MPEG frames with independently computed stream and header CRC-16/ARC.
+// The two Info variants reproduce the timelines of the observed Lavc recordings.
+fn lavc_mp3(header: [u8; 4]) -> Vec<u8> {
+    let (frame_len, count, xing, encoder, padding, checksums) = match header {
+        [0xff, 0xe3, 0x48, 0xc0] => (288, 65, 13, b"Lavc61.3.", 960, 0xd59f_bd7bu32),
+        [0xff, 0xfb, 0x50, 0x00] => (208, 124, 36, b"Lavc57.10", 1344, 0x3a87_2308),
+        [0xff, 0xfa, 0x94, 0xc0] => (384, 100, 23, b"Lavc57.10", 1344, 0x59bd_c7b1),
+        _ => unreachable!(),
+    };
+    let mut frame = vec![0u8; frame_len];
+    frame[..4].copy_from_slice(&header);
+    let mut bytes = frame.repeat(count + 1);
+    let size = (bytes.len() as u32).to_be_bytes();
+    let marker = if header[1] == 0xfa { b"Xing" } else { b"Info" };
+    bytes[xing..xing + 4].copy_from_slice(marker);
+    bytes[xing + 7] = 15;
+    bytes[xing + 8..xing + 12].copy_from_slice(&(count as u32).to_be_bytes());
+    bytes[xing + 12..xing + 16].copy_from_slice(&size);
+    let tag = &mut bytes[xing + 120..xing + 156];
+    tag[..9].copy_from_slice(encoder);
+    tag[21..24].copy_from_slice(&((576u32 << 12) | padding).to_be_bytes()[1..]);
+    tag[28..32].copy_from_slice(&size);
+    tag[32..36].copy_from_slice(&checksums.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn gemini_resolution_uses_lavc_delay_and_padding_only_for_input() {
+    for (header, adjusted, coded, legacy) in [
+        ([0xff, 0xe3, 0x48, 0xc0], 113, 117, 150),
+        ([0xff, 0xfb, 0x50, 0x00], 80, 81, 104),
+        ([0xff, 0xfa, 0x94, 0xc0], 59, 60, 77),
+    ] {
+        let mut clip = b"ID3\x03\0\0\0\0\0\x04TEST".to_vec();
+        clip.extend(lavc_mp3(header));
+        clip.extend_from_slice(b"TAG");
+        clip.extend_from_slice(&[0; 125]);
+        #[cfg(feature = "fs")]
+        let file = tempfile::NamedTempFile::new().unwrap();
+        #[cfg(feature = "fs")]
+        std::fs::write(file.path(), &clip).unwrap();
+        for (id, direction, expected) in [
+            ("gemini-3-flash-preview", Input, adjusted),
+            ("gemini-3.8-flash", Input, adjusted),
+            ("gemini-4-argon", Input, adjusted),
+            ("gemini-2.5-flash", Input, legacy),
+            ("gemini-3.1-flash-live-preview", Input, coded),
+            ("gemini-3.1-flash-live-preview", Output, coded),
+        ] {
+            let c = model(id);
+            let count = c.audio_bytes(&clip, direction, false).unwrap();
+            assert_eq!(
+                (count.tokens, count.quality),
+                (expected, Quality::Estimate),
+                "{id} {direction}"
+            );
+            #[cfg(feature = "fs")]
+            assert_eq!(c.audio_file(file.path(), direction, false).unwrap(), count);
+        }
+    }
+}
+
+#[test]
+fn gemini_resolution_ignores_incomplete_or_stale_lavc_tags() {
+    let c = model("gemini-3.8-flash");
+    let clip = lavc_mp3([0xff, 0xe3, 0x48, 0xc0]);
+    let check = |bytes: &[u8], expected, case| {
+        let count = c.audio_bytes(bytes, Input, false).unwrap();
+        assert_eq!(count.tokens, expected, "{case}");
+        #[cfg(feature = "fs")]
+        {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), bytes).unwrap();
+            assert_eq!(
+                c.audio_file(file.path(), Input, false).unwrap(),
+                count,
+                "{case}"
+            );
+        }
+    };
+    // This mono MPEG-2.5 frame has its Info marker at 13 and encoder tag at 133.
+    // Recompute the header CRC so each rejection tests the specified field.
+    let reseal = |bytes: &mut [u8]| {
+        bytes[167..169].fill(0);
+        let mut crc = 0u16;
+        for &byte in &bytes[..190] {
+            for bit in 0..8 {
+                let feedback = (crc ^ u16::from(byte >> bit)) & 1;
+                crc = (crc >> 1) ^ (feedback * 0xa001);
+            }
+        }
+        bytes[167..169].copy_from_slice(&crc.to_be_bytes());
+    };
+    let mut valid = clip.clone();
+    reseal(&mut valid);
+    assert_eq!(valid, clip);
+    for (case, offset, value) in [
+        ("short metadata frame", 2, &[0x28][..]),
+        ("missing fields", 20, &[1]),
+        ("unknown flag", 20, &[31]),
+        ("stale Xing length", 28, &[0x41]),
+        ("stale encoder length", 164, &[0x41]),
+        ("other encoder", 133, b"LAME3.100"),
+        ("invalid version", 137, b"x"),
+        ("reserved delay", 154, &[0xff, 0xf3, 0xc0]),
+        ("reserved padding", 154, &[0x24, 0x0f, 0xff]),
+        ("no adjustment", 154, &[0, 0, 0]),
+        ("invalid first audio frame", 288, &[0]),
+        ("different sample rate", 290, &[0x44]),
+    ] {
+        let mut bytes = clip.clone();
+        bytes[offset..offset + value.len()].copy_from_slice(value);
+        reseal(&mut bytes);
+        check(&bytes, 117, case);
+    }
+    let mut stale = clip.clone();
+    stale[167] ^= 1;
+    check(&stale, 117, "bad header checksum");
+    for end in [25, 156, 168, 189, 288, 575, clip.len() - 1] {
+        check(&clip[..end], 117, "truncated input");
+    }
+    // Two frames contain 1,152 samples. Neither a larger trim nor a trim of
+    // exactly 1,152 may turn them into an empty clip.
+    let mut short = clip[..3 * 288].to_vec();
+    short[24] = 2;
+    short[25..29].copy_from_slice(&864u32.to_be_bytes());
+    short[161..165].copy_from_slice(&864u32.to_be_bytes());
+    short[165..167].copy_from_slice(&0xa7c2u16.to_be_bytes());
+    for padding in [960u16, 576] {
+        short[155..157].copy_from_slice(&padding.to_be_bytes());
+        reseal(&mut short);
+        check(&short, 4, "impossible trim");
+    }
+}
+
 #[cfg(feature = "fs")]
 #[test]
 fn headerless_vbr_uses_the_same_bounded_frame_samples_from_disk_and_bytes() {
@@ -1010,4 +1255,194 @@ fn headerless_vbr_uses_the_same_bounded_frame_samples_from_disk_and_bytes() {
             "{bytes:?} versus {expected:?}"
         );
     }
+}
+
+// Header-only fixtures for 320 sample frames at 8 kHz. The counters do not
+// inspect PCM samples or decompress packets.
+fn aiff_clip() -> Vec<u8> {
+    let mut b = b"FORM\0\0\0\0AIFFCOMM\0\0\0\x12".to_vec();
+    b.extend_from_slice(&2u16.to_be_bytes());
+    b.extend_from_slice(&320u32.to_be_bytes());
+    b.extend_from_slice(&16u16.to_be_bytes());
+    b.extend_from_slice(&[0x40, 0x0b, 0xfa, 0, 0, 0, 0, 0, 0, 0]);
+    b.extend_from_slice(b"ANNO\0\0\0\x01x\0SSND");
+    b.extend_from_slice(&1290u32.to_be_bytes());
+    b.extend_from_slice(&2u32.to_be_bytes()); // offset
+    b.extend_from_slice(&0u32.to_be_bytes()); // unblocked
+    b.resize(b.len() + 1282, 0);
+    let size = (b.len() - 8) as u32;
+    b[4..8].copy_from_slice(&size.to_be_bytes());
+    b
+}
+
+fn vorbis_clip() -> Vec<u8> {
+    let mut id = [0; 30];
+    id[..7].copy_from_slice(b"\x01vorbis");
+    id[11] = 1;
+    id[12..16].copy_from_slice(&8000u32.to_le_bytes());
+    id[28..].copy_from_slice(&[0xa9, 1]);
+    let mut b = ogg_page(2, 7, 0, &id);
+    let mut comment = [0; 16];
+    comment[..7].copy_from_slice(b"\x03vorbis");
+    comment[15] = 1;
+    let mut setup = [0; 255];
+    setup[..7].copy_from_slice(b"\x05vorbis");
+    for (i, mut page) in [
+        ogg_page(0, 7, 0, &comment),
+        ogg_page(0, 7, -1, &setup),
+        ogg_page(1, 7, 0, &[1]),
+        ogg_page(0, 7, 0, &[0]),
+        ogg_page(4, 7, 320, &[0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        page[18..22].copy_from_slice(&(i as u32 + 1).to_le_bytes());
+        b.extend(page);
+    }
+    b
+}
+
+#[test]
+fn gemini_inline_audio_respects_declared_codec_and_endpoint() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use serde_json::json;
+    use tocolo::GeminiRequest;
+
+    let c = model("gemini-3.8-flash");
+    let part = |mime: &str, bytes: &[u8]| json!({"inlineData":{"mimeType":mime, "data":URL_SAFE_NO_PAD.encode(bytes)}});
+    let request = |mime: &str, bytes: &[u8]| {
+        serde_json::from_value::<GeminiRequest>(
+            json!({"contents":[{"role":"user","parts":[part(mime, bytes)]}]}),
+        )
+        .unwrap()
+    };
+    let aiff = aiff_clip();
+    let vorbis = vorbis_clip();
+    let mut opus = ogg_page(2, 1, 0, b"OpusHead\x01\x01\0\0\x80\xbb\0\0\0\0\0");
+    opus.extend(ogg_page(4, 1, 1920, b"audio"));
+    let expected = c.audio(320, 8000, Input).unwrap().tokens;
+    for (mime, bytes) in [
+        ("audio/aiff", &aiff),
+        ("Audio/X-AIFF", &aiff),
+        ("audio/ogg", &vorbis),
+        ("audio/ogg", &opus),
+        ("audio/opus", &opus),
+    ] {
+        let req = request(mime, bytes);
+        let result = c.gemini_request_detailed(&req).unwrap();
+        assert_eq!(result.breakdown.audio, expected);
+        assert_eq!(result.total, expected);
+    }
+    for (mime, bytes) in [
+        ("audio/aiff", &opus),
+        ("audio/ogg", &aiff),
+        ("audio/opus", &vorbis),
+    ] {
+        assert!(matches!(
+            request(mime, bytes).to_canonical(),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let embedding: GeminiRequest =
+        serde_json::from_value(json!({"content":{"parts":[part("audio/aiff", &aiff)]}})).unwrap();
+    assert!(matches!(
+        embedding.to_canonical(),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn gemini_generation_accepts_aiff_and_vorbis_only_on_supported_inputs() {
+    for b in [aiff_clip(), vorbis_clip()] {
+        #[cfg(feature = "fs")]
+        let file = tempfile::NamedTempFile::new().unwrap();
+        #[cfg(feature = "fs")]
+        std::fs::write(file.path(), &b).unwrap();
+        for id in ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-argon"] {
+            let c = model(id);
+            let expected = c.audio(320, 8000, Input).unwrap();
+            assert_eq!(c.audio_bytes(&b, Input, false).unwrap(), expected);
+            #[cfg(feature = "fs")]
+            assert_eq!(c.audio_file(file.path(), Input, false).unwrap(), expected);
+        }
+        for id in [
+            "gpt-realtime-2.1",
+            "gemini-3.1-flash-live-preview",
+            "gemini-embedding-2",
+        ] {
+            let c = model(id);
+            assert!(matches!(
+                c.audio_bytes(&b, Input, false),
+                Err(Error::Unsupported(_))
+            ));
+            #[cfg(feature = "fs")]
+            assert!(matches!(
+                c.audio_file(file.path(), Input, false),
+                Err(Error::Unsupported(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn gemini_rejects_inconsistent_aiff_and_vorbis_clocks() {
+    let c = model("gemini-3.8-flash");
+    let reject = |b: &[u8]| {
+        let err = c.audio_bytes(b, Input, false).unwrap_err();
+        assert!(matches!(err, Error::Invalid(_) | Error::Unsupported(_)));
+        #[cfg(feature = "fs")]
+        {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), b).unwrap();
+            assert_eq!(
+                c.audio_file(file.path(), Input, false)
+                    .unwrap_err()
+                    .to_string(),
+                err.to_string()
+            );
+        }
+    };
+    let aiff = aiff_clip();
+    reject(&aiff[..aiff.len() - 1]);
+    // AIFC, empty channels, wrong frame count, negative or fractional sample
+    // rate, a bad sound offset and a nonzero block size.
+    for (i, v) in [
+        (11, b'C'),
+        (21, 0),
+        (25, 0),
+        (28, 0xc0),
+        (37, 1),
+        (59, 3),
+        (63, 1),
+    ] {
+        let mut bad = aiff.clone();
+        bad[i] = v;
+        reject(&bad);
+    }
+    let ogg = vorbis_clip();
+    reject(&ogg[..58]);
+    reject(&ogg[..ogg.len() - 1]);
+    let end = ogg.len() - 29;
+    for (offset, data) in [
+        (5, &[0][..]),   // missing BOS
+        (35, &[1]),      // unknown codec version
+        (39, &[0]),      // channels
+        (40, &[0; 4]),   // rate
+        (56, &[0x9a]),   // reversed block sizes
+        (57, &[0]),      // framing
+        (86, &[1]),      // comment signature
+        (390, &[0]),     // missing continuation
+        (end - 1, &[1]), // invalid first audio packet marker
+        (end + 5, &[0]), // missing EOS
+        (end + 6, &i64::MAX.to_le_bytes()),
+        (end + 14, &[8]),  // foreign stream
+        (end + 18, &[10]), // sequence gap
+    ] {
+        let mut bad = ogg.clone();
+        bad[offset..offset + data.len()].copy_from_slice(data);
+        reject(&bad);
+    }
+    reject(&ogg.repeat(2));
 }

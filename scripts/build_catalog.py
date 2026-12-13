@@ -295,6 +295,50 @@ def add_pinned(current, featured, pins):
     return models
 
 
+def _gemini_media(models):
+    """Reviewed generateContent profiles. Leave live, speech and embedding routes alone."""
+    # https://ai.google.dev/gemini-api/docs/media-resolution
+    # Keep rolling aliases on their existing profile until the target is known.
+    modern = {
+        "gemini-3-pro-preview",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-pro-preview-customtools",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+        "gemini-3.8-flash",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+    }
+    images = {"gemini-3.1-flash-image", "gemini-3.1-flash-lite-image"}
+    audio32 = {"gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-flash-lite-latest"}
+    for name, model in models.items():
+        if not name.startswith("gemini-") or name.startswith("gemini-live-") or model["task"] not in ("generation", "reasoning"):
+            continue
+        if name in modern:
+            model.update(
+                vision="gemini_resolution",
+                video="gemini_resolution",
+                pdf="gemini_resolution",
+                audio={"input": "rate25"},
+            )
+        elif name == "gemini-3-pro-image":
+            model["vision"] = "gemini_pro_image"
+        elif name in images:
+            model["vision"] = "gemini_image"
+        else:
+            model.setdefault("vision", "gemini_tiled")
+            if "-image" not in name:
+                model.setdefault("pdf", "gemini25")
+            if name in audio32:
+                model["audio"] = {"input": "rate32"}
+
+
 def _write_models(models):
     (ROOT / "data/models.json").write_text(
         json.dumps(sorted(models.values(), key=lambda m: m["id"]), indent=2) + "\n",
@@ -665,42 +709,9 @@ def _rebuild(
     if "amazon.nova-2-lite-v1:0" in models:
         models["amazon.nova-2-lite-v1:0"].update(vision="nova2_flat", video="nova2_lite")
 
-    # Reviewed standard audio-understanding routes. Live, TTS, embedding and
-    # Decisions use separate modalities and metering.
-    # https://ai.google.dev/gemini-api/docs/audio
-    for name in (
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro",
-        "gemini-3-flash-preview",
-        "gemini-3.1-flash-lite",
-        "gemini-3.1-pro-preview",
-        "gemini-3.1-pro-preview-customtools",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.6-flash",
-        "gemini-3.7-flash",
-        "gemini-3.8-flash",
-        "gemini-4-argon",
-        "gemini-4-carbon",
-        "gemini-4-hydrogen",
-        "gemini-4-neon",
-        "gemini-flash-lite-latest",
-    ):
-        if name in models:
-            models[name]["audio"] = {"input": "rate32"}
-
-    # Reviewed multimodal image & PDF rules for Gemini, Gemma 4, Qwen VL/Omni, and Llama 4.
+    _gemini_media(models)
     for name, model in models.items():
-        if (
-            name.startswith("gemini-")
-            and not name.startswith("gemini-live-")
-            and model["task"] in ("generation", "reasoning")
-        ):
-            model.setdefault("vision", "gemini_tiled")
-            if "-image" not in name:
-                model.setdefault("pdf", "gemini25")
-        elif name.startswith(("gemma-4-", "google/gemma-4-")):
+        if name.startswith(("gemma-4-", "google/gemma-4-")):
             model.setdefault("vision", "gemma4")
         # Only reviewed, vision-capable routes. Checkpoint and hosted defaults differ.
         elif name in (

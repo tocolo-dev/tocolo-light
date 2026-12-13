@@ -253,7 +253,7 @@ fn nemotron_retrieval_uses_the_default_pixtral_grid() {
 #[test]
 #[ignore = "requires pinned Nemotron 3.5 embedding tokenizers"]
 fn nemotron_embedding_matches_the_bare_user_template() {
-    use tocolo::{ContentPart, CounterPool, Detail, Error, Message, Request, Role};
+    use tocolo::{ContentPart, CounterPool, Detail, Error, Message, Request, Role, TrimOptions};
 
     let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
     let image = ContentPart::ImageDimensions {
@@ -265,14 +265,15 @@ fn nemotron_embedding_matches_the_bare_user_template() {
         let c = pool
             .open(&format!("nvidia/Nemotron-3.5-Embed-{size}B-BF16"), true)
             .unwrap();
-        let count = |content| {
+        let request = |content| {
             let mut msg = Message::text(Role::User, "");
             msg.content = content;
-            c.count_request(&Request {
+            Request {
                 messages: vec![msg],
                 ..Default::default()
-            })
+            }
         };
+        let count = |content| c.count_request(&request(content));
         // Full Transformers 5.23.0 apply_chat_template token counts. A literal
         // image marker in user text never consumes a real image slot.
         assert_eq!(c.text_tokens("[IMG]").unwrap(), 1);
@@ -288,6 +289,35 @@ fn nemotron_embedding_matches_the_bare_user_template() {
             assert_eq!(got.breakdown.images, 20);
             assert_eq!(got.total, expected);
             assert_eq!(count(vec![input, image.clone()]).unwrap().total, expected);
+        }
+        // An empty caption still contributes a separator. Removing it can
+        // be the only way to fit the image at the exact budget.
+        for caption in ["cat", "cat dog fish", "안녕", ""] {
+            let text = ContentPart::Text {
+                text: caption.into(),
+            };
+            for content in [vec![text.clone(), image.clone()], vec![image.clone(), text]] {
+                let input = request(content);
+                let trim = |max_tokens| {
+                    c.trim_request(
+                        &input,
+                        TrimOptions {
+                            max_tokens,
+                            truncate_last: true,
+                            ..Default::default()
+                        },
+                    )
+                };
+                let trimmed = trim(20).unwrap();
+                assert!(trimmed.truncated_last);
+                assert_eq!(trimmed.count.total, 20);
+                assert_eq!(trimmed.request, request(vec![image.clone()]));
+                assert_eq!(c.count_request(&trimmed.request).unwrap(), trimmed.count);
+                assert!(trim(19).is_err());
+                if caption == "cat" {
+                    assert_eq!(trim(21).unwrap().request, input);
+                }
+            }
         }
         assert!(matches!(
             count(vec![image.clone(), image.clone()]),

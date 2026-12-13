@@ -1,6 +1,6 @@
 /// <reference lib="esnext.disposable" />
 export type AudioDirection = 'input' | 'output';
-export type Detail = 'auto' | 'high' | 'low' | 'original';
+export type Detail = 'auto' | 'low' | 'medium' | 'high' | 'original';
 export type Quality = 'exact' | 'formula' | 'estimate';
 export type CountUnit = 'tokens' | 'audio_tokens' | 'encoder_positions' | 'codec_frames' | 'placeholders';
 export interface Calibration {model:string;method:string;observed_tokens:number;proxy_tokens:number}
@@ -103,7 +103,7 @@ export interface AudioCapability {
   output?: AudioDirectionCapability | null;
 }
 export type VideoRule =
-  | 'astra_read' | 'nova_lite_pro' | 'nova2_lite' | 'gemini_embedding'
+  | 'astra_read' | 'nova_lite_pro' | 'nova2_lite' | 'gemini_embedding' | 'gemini_resolution'
   | 'qwen_hosted' | 'qwen_vl_embedding' | 'voyage_multimodal' | 'minimax_m3'
   | 'nemotron_omni' | 'nemotron_nano_vl_v2';
 export interface ModelCapabilities {
@@ -119,7 +119,7 @@ export interface ModelCapabilities {
 }
 export interface Model { id: string; provider: string; task: string; backend: string; artifact: string | null; released: string | null; limits?: Limits; vision: string | null; video?: VideoRule | null; pdf: string | null; audio?: { input?: string | null; output?: string | null }; single_user?: boolean; capabilities?: ModelCapabilities }
 export interface ModelInfo extends Model { capabilities: ModelCapabilities }
-export interface ChatMessage { role: string; content: string | Record<string, unknown>[] | null; name?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
+export interface ChatMessage { role: string; content?: string | Record<string, unknown>[] | null; refusal?: string | null; name?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Record<string, unknown>[]; function_call?: Record<string, unknown>; tool_call_id?: string }
 export interface ChatRequest { model?: string; messages: ChatMessage[]; tools?: Record<string, unknown>[]; functions?: Record<string, unknown>[]; response_format?: Record<string, unknown>; [key: string]: unknown }
 export interface ArtifactInfo {
   url?: string | null;

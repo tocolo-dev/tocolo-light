@@ -2,6 +2,7 @@ use crate::{Count, CountUnit, Counter, Error, Quality, VideoRule, Vision};
 use serde::{Deserialize, Serialize};
 #[cfg(all(feature = "fs", any(feature = "image", feature = "pdf")))]
 use std::path::Path;
+use std::time::Duration;
 
 /// Image detail / resolution setting for multimodal vision sizing formulas.
 #[non_exhaustive]
@@ -13,9 +14,11 @@ pub enum Detail {
     Auto,
     /// Low-resolution / reduced-token mode.
     Low,
+    /// Gemini 3 and 4 medium resolution.
+    Medium,
     /// High-resolution tiled or high-budget patch mode.
     High,
-    /// Native / original-resolution detail tier (supported on select OpenAI & Gemma 4 models).
+    /// Highest image tier (original resolution or Gemini per-part ultra high).
     Original,
 }
 
@@ -72,11 +75,17 @@ fn tiled(w: u64, h: u64, detail: Detail, base: u64, tile: u64) -> Result<u64, Er
             "original detail on a tiled model".into(),
         )),
         _ => {
-            let scale = (2048.0 / w.max(h) as f64)
-                .min(768.0 / w.min(h) as f64)
-                .min(1.0);
-            let resized = |n: u64| ((n as f64 * scale).floor() as u64).max(1);
-            Ok(base + tile * patches(resized(w), resized(h), 512))
+            // Floor the scaled pixels exactly. Rounding a ratio first can
+            // lose a full tile row at a 512k + 1 pixel boundary.
+            let (long, short) = (w.max(h), w.min(h));
+            let tiles = if long <= 2048 && short <= 768 {
+                patches(long, short, 512)
+            } else if 768 * long >= 2048 * short {
+                patches(2048, (2048 * short / long).max(1), 512)
+            } else {
+                patches(768 * long / short, 768, 512)
+            };
+            Ok(base + tile * tiles)
         }
     }
 }
@@ -88,8 +97,10 @@ fn legacy_openai_patches(w: u64, h: u64, detail: Detail, hundredths: u64) -> Res
     let edge = match detail {
         Detail::Low => 512,
         Detail::High | Detail::Auto => 2048,
-        Detail::Original => {
-            return Err(Error::Unsupported("original detail on this model".into()));
+        Detail::Original | Detail::Medium => {
+            return Err(Error::Unsupported(
+                "unsupported image detail on this model".into(),
+            ));
         }
     };
     let count = patches(w, h, 32);
@@ -115,18 +126,23 @@ fn openai_patches(w: u64, h: u64, kind: Vision, detail: Detail) -> Result<u64, E
         (Patch6, High) => (65535, 2500),
         _ => (2048, 2500),
     };
-    let scale = (edge as f64 / w.max(h) as f64).min(1.);
-    let fit = |n: u64| ((n as f64 * scale).round() as u64).max(1);
-    let (w, h) = (fit(w), fit(h));
+    // The edge fit rounds a half pixel up. Inputs are u32 and the
+    // largest edge is 65,535, so the numerator fits comfortably in u64.
+    let long = w.max(h);
+    let (w, h) = if long > edge {
+        let fit = |n: u64| ((n * edge + long / 2) / long).max(1);
+        (fit(w), fit(h))
+    } else {
+        (w, h)
+    };
     let mut count = patches(w, h, 32);
     if budget > 0 && count > budget {
-        let shrink = (1024. * budget as f64 / (w * h) as f64).sqrt();
-        let adjust = |n: u64| {
-            let p = n as f64 * shrink / 32.;
-            p.floor() / p
-        };
-        let factor = shrink * adjust(w).min(adjust(h));
-        let resized = |n: u64| ((n as f64 * factor).floor() as u64).max(1);
+        // At the target area the width in patches is sqrt(budget * w/h).
+        // Snap both axes down to whole patches, then use the tighter scale
+        // on both. Integer square roots preserve exact 50×50 and 100×100 grids.
+        let cols = (budget * w / h).isqrt();
+        let rows = (budget * h / w).isqrt();
+        let resized = |n: u64| (n * 32 * cols / w).min(n * 32 * rows / h).max(1);
         count = patches(resized(w), resized(h), 32);
     }
     if count > 30000 {
@@ -198,7 +214,7 @@ fn gemma4_image(w: u64, h: u64, detail: Detail) -> u64 {
     let budget = match detail {
         Detail::Low => 70,
         Detail::Auto => 280,
-        Detail::High => 560,
+        Detail::High | Detail::Medium => 560,
         Detail::Original => 1120,
     };
     let scale = ((budget * 48 * 48) as f64 / (w * h) as f64).sqrt();
@@ -212,6 +228,42 @@ fn gemma4_image(w: u64, h: u64, detail: Detail) -> u64 {
         cols * rows
     };
     grid + 2
+}
+
+// The published media-resolution values are budgets. Public recordings
+// fit a whole-cell grid with no extra boundary tokens. See the Gemini study.
+// Dimensions are positive u32 pixel sizes or thousandths of a PDF point.
+fn gemini_grid(w: u64, h: u64, budget: u64) -> u64 {
+    let cols = (budget * w / h).isqrt();
+    let rows = (budget * h / w).isqrt();
+    if cols == 0 || rows == 0 {
+        budget
+    } else {
+        cols * rows
+    }
+}
+
+#[cfg(feature = "pdf")]
+fn gemini_page(pdf: &lopdf::Document, id: lopdf::ObjectId, budget: u64) -> Option<u64> {
+    // MediaBox can be inherited. Limit traversal on malformed parent chains
+    // and use the full allowance if the geometry cannot be recovered.
+    let mut page = pdf.get_object(id).ok()?.as_dict().ok()?;
+    for _ in 0..32 {
+        if let Ok(rect) = page.get_deref(b"MediaBox", pdf) {
+            let [x0, y0, x1, y1] = rect.as_array().ok()?.as_slice() else {
+                return None;
+            };
+            let side = |a: &lopdf::Object, b: &lopdf::Object| {
+                let a = pdf.dereference(a).ok()?.1.as_float_f64().ok()?;
+                let b = pdf.dereference(b).ok()?.1.as_float_f64().ok()?;
+                let n = ((b - a).abs() * 1000.).round();
+                (1.0..=f64::from(u32::MAX)).contains(&n).then_some(n as u64)
+            };
+            return Some(gemini_grid(side(x0, x1)?, side(y0, y1)?, budget));
+        }
+        page = page.get_deref(b"Parent", pdf).ok()?.as_dict().ok()?;
+    }
+    None
 }
 
 // Phi-3 and 3.5 resize in landscape orientation, then restore the original
@@ -423,21 +475,22 @@ fn nemotron_frame(w: u64, h: u64) -> Result<u64, Error> {
 
 // Processors disagree on whether a final partial frame is included.
 // Use exact integer arithmetic for common decimal FPS, including 29.97.
-fn sampled_frames(duration_ms: u64, fps: f64, whole_only: bool) -> Result<u64, Error> {
+fn sampled_frames(duration: Duration, fps: f64, whole_only: bool) -> Result<u64, Error> {
     let overflow = || Error::Invalid("video frame count overflows u64".into());
-    if duration_ms == 0 {
+    if duration.is_zero() {
         return Ok(0);
     }
     let scaled = fps * 1000.;
     let rate = if fps.fract() == 0. && fps <= u64::MAX as f64 {
-        Some((fps as u128, 1000))
+        Some((fps as u128, 1_000_000_000))
     } else if (1.0..=1e15).contains(&scaled) && (scaled - scaled.round()).abs() <= 1e-12 * scaled {
-        Some((scaled.round() as u128, 1_000_000))
+        Some((scaled.round() as u128, 1_000_000_000_000))
     } else {
         None
     };
     if let Some((numerator, divisor)) = rate {
-        let value = u128::from(duration_ms)
+        let value = duration
+            .as_nanos()
             .checked_mul(numerator)
             .ok_or_else(overflow)?;
         let rounded = if whole_only {
@@ -447,7 +500,7 @@ fn sampled_frames(duration_ms: u64, fps: f64, whole_only: bool) -> Result<u64, E
         };
         return u64::try_from(rounded).map_err(|_| overflow());
     }
-    let raw = (duration_ms as f64) * fps / 1000.;
+    let raw = duration.as_secs_f64() * fps;
     let nearest = raw.round();
     let frames = if (raw - nearest).abs() <= 1e-12 * nearest.max(1.) {
         nearest
@@ -523,6 +576,13 @@ impl Counter {
             .vision
             .ok_or_else(|| Error::Unsupported(format!("image sizing for {}", self.model.id)))?;
         use Vision::*;
+        if detail == Detail::Medium
+            && !matches!(rule, GeminiResolution | GeminiImage | GeminiProImage)
+        {
+            return Err(Error::Unsupported(
+                "medium detail requires Gemini 3 or 4".into(),
+            ));
+        }
         let tokens = match rule {
             CohereCommandA => cohere_command_a(w, h, detail)?,
             Glm4v | Glm5Flash | NemotronOmni => {
@@ -632,6 +692,20 @@ impl Counter {
                 }
                 258
             }
+            GeminiProImage => 560,
+            GeminiResolution | GeminiImage => {
+                let budget = match detail {
+                    Detail::Low => 280,
+                    Detail::Medium => 560,
+                    Detail::Auto | Detail::High => 1120,
+                    Detail::Original => 2240,
+                };
+                if rule == GeminiImage {
+                    budget
+                } else {
+                    gemini_grid(w, h, budget)
+                }
+            }
             GeminiTiled => {
                 if detail == Detail::Low || (w <= 384 && h <= 384) {
                     258
@@ -712,6 +786,7 @@ impl Counter {
         // An implementation shared by sibling models is only a formula on
         // the documented routes. Hosted defaults can differ from checkpoints.
         let quality = match rule {
+            GeminiResolution | GeminiImage | GeminiProImage => Quality::Estimate,
             NemotronOmni if self.model.backend == crate::Backend::Artifact => Quality::Formula,
             Glm4v | Glm5Flash | NemotronOmni | KananaOmni | CohereEmbed | CohereCommandA
             | QwenHosted32 | Qwen4Max | MiniMaxM3 | MimoV26 | PatchO4Mini | Patch5Mini
@@ -789,6 +864,15 @@ impl Counter {
     /// Native PDF contribution under default provider processing from encoded bytes.
     #[cfg(feature = "pdf")]
     pub fn pdf_bytes(&self, bytes: &[u8]) -> Result<PdfCount, Error> {
+        self.pdf_bytes_with_detail(bytes, Detail::Auto)
+    }
+
+    #[cfg(feature = "pdf")]
+    pub(crate) fn pdf_bytes_with_detail(
+        &self,
+        bytes: &[u8],
+        detail: Detail,
+    ) -> Result<PdfCount, Error> {
         const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
         const MAX_PDF_PAGES: usize = 10_000;
         const MAX_PDF_EXTRACTED_BYTES: usize = 64 * 1024 * 1024;
@@ -797,6 +881,13 @@ impl Counter {
             .model
             .pdf
             .ok_or_else(|| Error::Unsupported(format!("native PDF for {}", self.model.id)))?;
+        if detail != Detail::Auto
+            && (rule != crate::PdfRule::GeminiResolution || detail == Detail::Original)
+        {
+            return Err(Error::Unsupported(
+                "unsupported PDF media resolution".into(),
+            ));
+        }
         if bytes.len() > MAX_PDF_FILE_BYTES {
             return Err(Error::Invalid(format!(
                 "PDF exceeds maximum supported size of {} MiB",
@@ -835,17 +926,38 @@ impl Counter {
                 "Gemini Embedding 2 accepts up to six PDF pages".into(),
             ));
         }
-        if matches!(
-            rule,
-            crate::PdfRule::Gemini25 | crate::PdfRule::GeminiEmbedding
-        ) {
-            let visual = 258 * pages.len() as u64;
+        use crate::PdfRule;
+        // With an explicit Gemini 3/4 resolution the native text also
+        // contributes. At the default, only visit page geometry.
+        let visual = match rule {
+            PdfRule::GeminiResolution => {
+                let budget = match detail {
+                    Detail::Low => 280,
+                    Detail::High => 1120,
+                    _ => 560,
+                };
+                pages
+                    .iter()
+                    .map(|&(_, id)| gemini_page(&pdf, id, budget).unwrap_or(budget))
+                    .sum()
+            }
+            PdfRule::Gemini25 | PdfRule::GeminiEmbedding => 258 * pages.len() as u64,
+            PdfRule::OpenAi => 1105 * pages.len() as u64,
+            PdfRule::Claude => 1568 * pages.len() as u64,
+        };
+        if matches!(rule, PdfRule::Gemini25 | PdfRule::GeminiEmbedding)
+            || (rule == PdfRule::GeminiResolution && detail == Detail::Auto)
+        {
             return Ok(PdfCount {
                 tokens: visual,
                 pages: pages.len() as u64,
                 extracted_text: None,
                 visual_allowance: visual,
-                quality: Quality::Formula,
+                quality: if rule == PdfRule::GeminiResolution {
+                    Quality::Estimate
+                } else {
+                    Quality::Formula
+                },
                 scanned_warning: false,
             });
         }
@@ -872,21 +984,32 @@ impl Counter {
             encoding: &lopdf::Encoding<'_>,
             operands: &[lopdf::Object],
         ) -> Result<(), Error> {
+            // TJ can advance the cursor next to an already encoded space.
+            // Inspect the next nonempty *decoded* run before adding a gap.
+            let mut gap = false;
             for operand in operands {
                 match operand {
                     lopdf::Object::String(bytes, _) => {
+                        let start = out.len();
                         encoding
                             .write_to_string(bytes, out)
                             .map_err(|e| Error::Invalid(e.to_string()))?;
+                        if gap && out.len() > start {
+                            if !out[start..].starts_with(char::is_whitespace) {
+                                out.insert(start, ' ');
+                            }
+                            gap = false;
+                        }
                     }
                     lopdf::Object::Array(arr) => {
                         collect_pdf_text(out, encoding, arr)?;
                         out.push(' ');
+                        gap = false;
                     }
                     // TJ adjustments use the same units for integer and real
                     // operands. Apply the word-gap heuristic to both forms.
                     value if value.as_float_f64().is_ok_and(|offset| offset < -100.0) => {
-                        out.push(' ');
+                        gap = !out.is_empty() && !out.ends_with(char::is_whitespace);
                     }
                     _ => {}
                 }
@@ -1091,11 +1214,6 @@ impl Counter {
             extracted.push_str(&page_text);
         }
         let text = self.text(&extracted)?;
-        let per_page_visual = match rule {
-            crate::PdfRule::OpenAi => 1105,
-            _ => 1568,
-        };
-        let visual = per_page_visual * pages.len() as u64;
         let scanned_warning = missing_text || text.tokens == 0;
         Ok(PdfCount {
             tokens: text.tokens + visual,
@@ -1126,6 +1244,23 @@ impl Counter {
         height: Option<u32>,
         detail: Detail,
     ) -> Result<Count, Error> {
+        self.video_duration(
+            Duration::from_millis(duration_ms),
+            fps,
+            width,
+            height,
+            detail,
+        )
+    }
+
+    pub(crate) fn video_duration(
+        &self,
+        duration: Duration,
+        fps: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+        detail: Detail,
+    ) -> Result<Count, Error> {
         let fps = fps.unwrap_or(if self.model.video == Some(VideoRule::QwenHosted) {
             2.0
         } else {
@@ -1141,6 +1276,38 @@ impl Counter {
         }
         if width == Some(0) || height == Some(0) {
             return Err(Error::Invalid("video dimensions must be positive".into()));
+        }
+        if self.model.video == Some(VideoRule::GeminiResolution) {
+            let budget = match detail {
+                Detail::High => 280,
+                Detail::Auto | Detail::Low | Detail::Medium => 70,
+                Detail::Original => {
+                    return Err(Error::Unsupported(
+                        "Gemini ultra high resolution is image-only".into(),
+                    ));
+                }
+            };
+            let per_frame = match (width, height) {
+                (Some(w), Some(h)) => gemini_grid(w.into(), h.into(), budget),
+                _ => budget,
+            };
+            // Clips just over a second long in the recorded sample used
+            // one frame. Do not infer a soundtrack from the duration.
+            let frames = sampled_frames(duration, fps, true)?.max(u64::from(!duration.is_zero()));
+            let tokens = per_frame
+                .checked_mul(frames)
+                .ok_or_else(|| Error::Invalid("video token count overflows u64".into()))?;
+            return Ok(Count {
+                tokens,
+                quality: Quality::Estimate,
+                unit: CountUnit::Tokens,
+                method: format!("video:gemini_static_{per_frame}tok@{fps}fps"),
+            });
+        }
+        if detail == Detail::Medium {
+            return Err(Error::Unsupported(
+                "medium detail requires Gemini 3 or 4".into(),
+            ));
         }
         // These still-image routes have no sampled video operation.
         if self.model.vision == Some(Vision::CohereCommandA) {
@@ -1172,7 +1339,7 @@ impl Counter {
                     "Nova controls video sampling. Omit FPS and use auto detail".into(),
                 ));
             }
-            let seconds = duration_ms.div_ceil(1000);
+            let seconds = duration.as_secs() + u64::from(duration.subsec_nanos() != 0);
             if rule == VideoRule::Nova2Lite && seconds > 960 {
                 return Err(Error::Unsupported(
                     "AWS publishes conflicting Nova 2 Lite sampling rules beyond 16 minutes".into(),
@@ -1194,7 +1361,7 @@ impl Counter {
                     | VideoRule::MiniMaxM3
             )
         );
-        let frames = sampled_frames(duration_ms, fps, whole_frames)?;
+        let frames = sampled_frames(duration, fps, whole_frames)?;
         if let Some(
             rule @ (VideoRule::GeminiEmbedding
             | VideoRule::NemotronOmni
@@ -1251,7 +1418,7 @@ impl Counter {
                 }
                 _ => {
                     let (w, h) = dimensions()?;
-                    if duration_ms == 0 {
+                    if duration.is_zero() {
                         0
                     } else {
                         paired_video_tokens(rule, w, h, frames)?

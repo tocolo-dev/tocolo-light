@@ -71,6 +71,7 @@ enum CliDetail {
     #[default]
     Auto,
     Low,
+    Medium,
     High,
     Original,
 }
@@ -80,6 +81,7 @@ impl From<CliDetail> for Detail {
         match value {
             CliDetail::Auto => Self::Auto,
             CliDetail::Low => Self::Low,
+            CliDetail::Medium => Self::Medium,
             CliDetail::High => Self::High,
             CliDetail::Original => Self::Original,
         }
@@ -1228,6 +1230,7 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
     }
     if value.get("system").is_some_and(|s| s.is_string())
         || !value["thread"].is_null()
+        || value["context_management"].is_object()
         || !value["mcp_servers"].is_null()
         || !value["output_config"].is_null()
         || !value["output_format"].is_null()
@@ -1314,13 +1317,19 @@ fn prepare_auto_payload(counter: &Counter, value: &mut Value) -> Result<bool, to
     let has = |keys: &[&str]| keys.iter().any(|key| !value[*key].is_null());
     if multiple_inputs
         || (raw || gemini || responses) && has(&["system", "thread"])
-        || raw && has(&["tools"])
+        || raw && has(&["tools", "tool_choice"])
+        || (raw || gemini || responses) && has(&["response_format", "functions"])
+        || !responses && !raw && !value["text"].is_null()
         || !gemini
             && has(&[
                 "systemInstruction",
                 "system_instruction",
                 "cachedContent",
                 "cached_content",
+                "generationConfig",
+                "generation_config",
+                "toolConfig",
+                "tool_config",
             ])
         || !responses
             && has(&[
@@ -1394,7 +1403,7 @@ fn profile_payload(
             .map_err(|e| tocolo::Error::Invalid(e.to_string()))?;
         return counter.profile_responses(&req, prices);
     }
-    match parse_messages(counter, value)? {
+    match parse_messages(counter, value, false)? {
         MessagePayload::Canonical(req) => counter.profile_request(&req, prices),
         MessagePayload::Chat(req) => counter.profile_chat(&req, prices),
         MessagePayload::Anthropic(req) => counter.profile_anthropic(&req, prices),
@@ -1407,37 +1416,59 @@ enum MessagePayload {
     Anthropic(tocolo::AnthropicMessages),
 }
 
+// A list of text parts can be valid in both formats. OpenAI Chat may join
+// adjacent text or frame a prior assistant differently. Keep the previous
+// single-user list cue for other providers and leave canonical tools alone.
+fn chat_text_lists(counter: &Counter, value: &Value) -> bool {
+    if !value["tools"].is_null() && !value["tools"].as_array().is_some_and(Vec::is_empty) {
+        return false;
+    }
+    let Some(messages) = value["messages"].as_array() else {
+        return false;
+    };
+    if matches!(messages.as_slice(), [m] if m["role"] == "user"
+        && matches!(m["content"].as_array().map(Vec::as_slice), Some([p]) if p["type"] == "text"))
+    {
+        return true;
+    }
+    counter.model().provider == "openai"
+        && !messages.is_empty()
+        && messages.iter().all(|m| {
+            matches!(m["role"].as_str(), Some("user" | "assistant"))
+                && m["tool_calls"].as_array().is_none_or(Vec::is_empty)
+                && m["content"].as_array().is_some_and(|parts| {
+                    !parts.is_empty() && parts.iter().all(|p| p["type"] == "text")
+                })
+        })
+}
+
 // Profile and JSONL must choose the same adapter. Once a provider-specific
 // field is present, retrying a permissive parser can silently drop it.
-fn parse_messages(counter: &Counter, value: Value) -> Result<MessagePayload, tocolo::Error> {
+fn parse_messages(
+    counter: &Counter,
+    value: Value,
+    chat_endpoint: bool,
+) -> Result<MessagePayload, tocolo::Error> {
+    let chat = has_chat_or_canonical_fields(&value);
     let anthropic = has_anthropic_specific_markers(&value)
         || (counter.model().backend == tocolo::Backend::Claude
             && (!value["thinking"].is_null() || !value["tool_choice"].is_null())
-            && !is_canonical_request_shape(&value));
-    // A model-bearing Chat body can otherwise look exactly like canonical
-    // text parts. Preserve list shape for Gemma system prompts and single
-    // user templates that distinguish a string from a list of text blocks.
-    let single_text_list = matches!(value["messages"].as_array().map(Vec::as_slice), Some([msg])
-        if msg["role"] == "user"
-            && matches!(msg["content"].as_array().map(Vec::as_slice), Some([p]) if p["type"] == "text"))
-        && (value["tools"].is_null() || value["tools"].as_array().is_some_and(Vec::is_empty));
-    let explicit_chat = !value["model"].is_null()
+            && !chat);
+    let explicit_chat = (chat_endpoint || !value["model"].is_null())
         && value["system"].is_null()
-        && (single_text_list
+        && (chat_text_lists(counter, &value)
             || matches!(
                 value["messages"][0]["role"].as_str(),
                 Some("system" | "developer")
             ));
     if !anthropic
         && !explicit_chat
-        && !has_legacy_chat_fields(&value)
         && let Ok(req) = parse_canonical(&value)
         && (!req.messages.is_empty() || req.system.is_some())
     {
         return Ok(MessagePayload::Canonical(req));
     }
     let has_system = !value["system"].is_null();
-    let chat = is_canonical_request_shape(&value);
     if (anthropic || has_system) && chat {
         return Err(tocolo::Error::Invalid(
             "mixed Anthropic and OpenAI message fields".into(),
@@ -1531,21 +1562,17 @@ fn count_embedding_input(counter: &Counter, input: &Value) -> Result<u64, tocolo
     })
 }
 
-// Canonical messages accept an array of text parts just like Chat. Serde
-// would silently skip these legacy fields if we tried Request first.
-fn has_legacy_chat_fields(payload: &Value) -> bool {
-    !payload["functions"].is_null()
-        || payload["messages"]
-            .as_array()
-            .is_some_and(|messages| messages.iter().any(|m| !m["function_call"].is_null()))
-}
-
-fn has_openai_chat_markers(payload: &Value) -> bool {
-    if payload
-        .get("tools")
-        .and_then(|v| v.as_array())
-        .is_some_and(|arr| arr.iter().any(|t| t.get("function").is_some()))
-        || has_legacy_chat_fields(payload)
+// The target model need not be the source format. In particular, a
+// Chat-compatible API can serve a Claude model. Strict canonical parsing
+// rejects Chat-only fields, but a permissive Messages parser can lose them.
+fn has_chat_or_canonical_fields(payload: &Value) -> bool {
+    if !payload["functions"].is_null()
+        || !payload["response_format"].is_null()
+        || payload["tools"].as_array().is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|t| t.get("function").is_some() || t.get("parameters").is_some())
+        })
         || tocolo::ChatRequest::has_chat_only_template_options(payload)
         || matches!(
             payload["tool_choice"].as_str(),
@@ -1562,34 +1589,31 @@ fn has_openai_chat_markers(payload: &Value) -> bool {
                 matches!(
                     m.get("role").and_then(|r| r.as_str()),
                     Some("developer" | "tool" | "system" | "function")
-                ) || !m["tool_calls"].is_null()
+                ) || !m["function_call"].is_null()
+                    || !m["tool_calls"].is_null()
                     || !m["tool_call_id"].is_null()
                     || !m["name"].is_null()
                     || !m["reasoning_content"].is_null()
                     || !m["reasoning"].is_null()
+                    || !m["refusal"].is_null()
+                    || !m["audio"].is_null()
+                    || m["content"].as_array().is_some_and(|parts| {
+                        parts.iter().any(|p| {
+                            matches!(
+                                p["type"].as_str(),
+                                Some("image_url" | "input_audio" | "file" | "refusal")
+                            )
+                        })
+                    })
             })
         })
-}
-
-fn is_canonical_request_shape(payload: &Value) -> bool {
-    if !payload["response_format"].is_null() {
-        return true;
-    }
-    if payload
-        .get("tools")
-        .and_then(|v| v.as_array())
-        .is_some_and(|arr| arr.iter().any(|t| t.get("parameters").is_some()))
-    {
-        return true;
-    }
-    has_openai_chat_markers(payload)
 }
 
 #[derive(Clone, Copy)]
 struct JsonlRowCount {
     total: u64,
     audio: u64,
-    cached: u64,
+    cached: Option<u64>,
     warned: bool,
 }
 
@@ -1598,7 +1622,7 @@ impl JsonlRowCount {
         Self {
             total: rc.total,
             audio: rc.breakdown.audio,
-            cached: rc.cached_input_tokens.unwrap_or(0),
+            cached: rc.cached_input_tokens,
             warned: !rc.warnings.is_empty(),
         }
     }
@@ -1607,7 +1631,7 @@ impl JsonlRowCount {
         Self {
             total,
             audio: 0,
-            cached: 0,
+            cached: None,
             warned: false,
         }
     }
@@ -1618,43 +1642,60 @@ fn count_jsonl_payload(
     mut value: Value,
     override_model: bool,
 ) -> Result<JsonlRowCount, tocolo::Error> {
-    // Detect `/v1/embeddings` envelope before moving the nested body out.
-    let is_embeddings_row = value
-        .get("url")
-        .and_then(|v| v.as_str())
-        .is_some_and(|u| u.ends_with("/embeddings"))
-        || counter.model().task == "embedding";
+    // Preserve the endpoint before moving the nested body out.
+    let url = value["url"].as_str().unwrap_or_default().trim();
+    // A full gateway URL is not interchangeable with a direct Batch API
+    // endpoint. Require a relative path plus an explicit model alias for
+    // gateways instead of inferring routing from an arbitrary hostname.
+    if !override_model
+        && counter.model().provider == "openai"
+        && (url.contains("://") || url.starts_with("//"))
+        && !url.starts_with("https://api.openai.com/")
+    {
+        return Err(tocolo::Error::Unsupported(
+            "use a relative batch endpoint path and an explicit gateway model ID".into(),
+        ));
+    }
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let is_embeddings_row = url.ends_with("/embeddings") || counter.model().task == "embedding";
+    let chat_endpoint = url.ends_with("/chat/completions");
 
     // Support OpenAI (`body`), Anthropic (`params`), and Gemini (`request`) Batch API envelopes
     // by moving the nested object out without deep-cloning large payloads.
     let mut payload = if let Some(obj) = value.as_object_mut() {
         let mut envelopes = ["body", "params", "request"]
             .into_iter()
-            .filter(|&k| obj.get(k).is_some_and(Value::is_object));
+            .filter(|&k| obj.get(k).is_some_and(|v| !v.is_null()));
         let key = envelopes.next();
-        if key.is_some()
-            && (envelopes.next().is_some()
-                || [
-                    "messages",
-                    "input",
-                    "contents",
-                    "content",
-                    "text",
-                    "system",
-                    "thread",
-                    "instructions",
-                ]
-                .iter()
-                .any(|k| obj.contains_key(*k)))
+        if key.is_some() && (envelopes.next().is_some() || tocolo::request::has_batch_context(obj))
         {
             return Err(tocolo::Error::Invalid(
                 "expected one JSONL request body per row".into(),
             ));
         }
         match key.and_then(|k| obj.remove(k)) {
-            Some(inner) => {
+            Some(mut inner) => {
+                if !inner.is_object() {
+                    return Err(tocolo::Error::Invalid(
+                        "expected a JSON object inside the batch envelope".into(),
+                    ));
+                }
                 if !override_model {
                     validate_payload_model(counter, &value)?;
+                }
+                // Alias resolution checks model identity. The original ID
+                // also determines which request framing has direct evidence.
+                if let Some(outer) = value.get_mut("model").filter(|v| !v.is_null()) {
+                    if inner["model"].is_null() {
+                        inner["model"] = outer.take();
+                    } else if !override_model
+                        && counter.model().provider == "openai"
+                        && &inner["model"] != outer
+                    {
+                        return Err(tocolo::Error::Invalid(
+                            "conflicting inner and outer batch model IDs".into(),
+                        ));
+                    }
                 }
                 inner
             }
@@ -1695,7 +1736,7 @@ fn count_jsonl_payload(
             &counter.openai_responses(&req)?,
         ));
     }
-    let rc = match parse_messages(counter, payload)? {
+    let rc = match parse_messages(counter, payload, chat_endpoint)? {
         MessagePayload::Canonical(req) => counter.count_request(&req)?,
         MessagePayload::Chat(req) => counter.chat_detailed(&req)?,
         MessagePayload::Anthropic(req) => counter.count_anthropic_for_target(&req)?,
@@ -1782,7 +1823,7 @@ fn run_batch_jsonl(
     let mut failed_items = 0u64;
     let mut errors: Vec<String> = Vec::new();
     let mut total_input = 0u64;
-    let mut cacheable_input = 0u64;
+    let mut cacheable_input = None;
     let mut warning_items = 0u64;
     let mut warning_lines = Vec::new();
     let mut min_tokens = u64::MAX;
@@ -1857,12 +1898,15 @@ fn run_batch_jsonl(
             // A provider breakpoint is eligible for caching, but cannot
             // establish a hit or a write. Only explicit usage can do that.
             let cache_read_tokens = if counter.model().backend == tocolo::Backend::Claude {
-                cacheable_input = cacheable_input
-                    .checked_add(row.cached)
-                    .ok_or("cacheable input tokens overflow")?;
+                if let Some(tokens) = row.cached {
+                    let total = cacheable_input.get_or_insert(0u64);
+                    *total = total
+                        .checked_add(tokens)
+                        .ok_or("cacheable input tokens overflow")?;
+                }
                 0
             } else {
-                row.cached
+                row.cached.unwrap_or(0)
             };
             if pricing_error.is_none() {
                 let options = tocolo::CompareOptions {
@@ -1965,7 +2009,7 @@ fn run_batch_jsonl(
             obj.insert("warning_items".into(), Value::from(warning_items));
             obj.insert("warning_lines".into(), serde_json::to_value(warning_lines)?);
         }
-        if cacheable_input > 0 {
+        if let Some(cacheable_input) = cacheable_input {
             obj.insert(
                 "cacheable_input_tokens".into(),
                 Value::from(cacheable_input),

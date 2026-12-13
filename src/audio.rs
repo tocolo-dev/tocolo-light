@@ -1,10 +1,12 @@
 use crate::{Count, CountUnit, Counter, Error, Quality};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-#[cfg(any(feature = "wav", feature = "fs"))]
 use std::io::{Read, Seek, SeekFrom};
 #[cfg(feature = "fs")]
 use std::path::Path;
+
+mod aiff;
+mod vorbis;
 
 /// Direction of an audio clip relative to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -706,8 +708,23 @@ impl Counter {
             .ok_or_else(|| Error::Unsupported(format!("{direction} audio for {}", self.model.id)))
     }
 
-    /// Inspect encoded audio bytes (WAV, FLAC, OGG/Opus, or MP3) from headers without
-    /// decoding PCM samples.
+    // Only this input route has evidence for using the gapless playback clock.
+    // Gemini 2.5 counts the coded samples of the same indexed MP3 instead.
+    fn use_lavc_gapless(&self, direction: AudioDirection) -> bool {
+        direction == AudioDirection::Input
+            && self.model.vision == Some(crate::Vision::GeminiResolution)
+    }
+
+    fn gemini_generation_input(&self, direction: AudioDirection) -> bool {
+        direction == AudioDirection::Input
+            && matches!(
+                self.model.vision,
+                Some(crate::Vision::GeminiResolution | crate::Vision::GeminiTiled)
+            )
+    }
+
+    /// Count WAV, FLAC, Ogg Opus or MP3 bytes from headers. Gemini generation
+    /// inputs also accept uncompressed AIFF and single-stream Ogg Vorbis.
     pub fn audio_bytes(
         &self,
         bytes: &[u8],
@@ -756,18 +773,23 @@ impl Counter {
         if let Some((frames, rate, channels)) = probe_flac(bytes)? {
             return finish(frames, rate, channels, false);
         }
-        if let Some((frames, rate, channels)) = probe_ogg_opus(bytes)? {
+        let gemini = self.gemini_generation_input(direction);
+        if gemini && bytes.starts_with(b"FORM") {
+            let (frames, rate, channels) =
+                aiff::probe(std::io::Cursor::new(bytes), bytes.len() as u64)?;
             return finish(frames, rate, channels, false);
         }
-        if let Some((frames, rate, channels)) = probe_mp3(bytes)? {
+        if let Some((frames, rate, channels)) = probe_ogg(bytes, gemini)? {
+            return finish(frames, rate, channels, false);
+        }
+        if let Some((frames, rate, channels)) = probe_mp3(bytes, self.use_lavc_gapless(direction))?
+        {
             return finish(frames, rate, channels, true);
         }
-        Err(Error::Unsupported(
-            "unrecognized audio container (supported: WAV, FLAC, OGG/Opus, MP3)".into(),
-        ))
+        Err(unknown_audio_container(gemini))
     }
 
-    /// Probe a local WAV, FLAC, OGG/Opus, or MP3 file header and count audio tokens.
+    /// Count a local audio file using the same formats as [`Counter::audio_bytes`].
     ///
     /// Inspects WAV and FLAC headers directly via streaming file I/O (`O(1)` memory) without
     /// loading multi-hundred-megabyte audio payloads into RAM.
@@ -824,10 +846,15 @@ impl Counter {
                 false,
             );
         }
-        if read_len >= 4 && &magic[..4] == b"OggS" {
-            // Pass unbuffered `file` directly so seeking past page payloads does not discard
-            // 8 KiB BufReader prefetch buffers on every page.
-            let (frames, sample_rate, channels) = probe_ogg_opus_reader(file, size)?;
+        let gemini = self.gemini_generation_input(direction);
+        let is_aiff = gemini && magic.starts_with(b"FORM");
+        if read_len >= 4 && (is_aiff || magic.starts_with(b"OggS")) {
+            // Seeking over audio payloads should not trigger buffered prefetch.
+            let (frames, sample_rate, channels) = if is_aiff {
+                aiff::probe(file, size)?
+            } else {
+                probe_ogg_reader(file, size, gemini)?
+            };
             return self.finish_audio_probe(
                 frames,
                 sample_rate,
@@ -837,7 +864,9 @@ impl Counter {
                 false,
             );
         }
-        if let Some((frames, sample_rate, channels)) = probe_mp3_reader(file, size)? {
+        if let Some((frames, sample_rate, channels)) =
+            probe_mp3_reader(file, size, self.use_lavc_gapless(direction))?
+        {
             return self.finish_audio_probe(
                 frames,
                 sample_rate,
@@ -847,9 +876,7 @@ impl Counter {
                 true,
             );
         }
-        Err(Error::Unsupported(
-            "unrecognized audio container (expected WAV, FLAC, OGG/Opus, or MP3)".into(),
-        ))
+        Err(unknown_audio_container(gemini))
     }
 
     fn finish_audio_probe(
@@ -944,7 +971,6 @@ impl Counter {
     }
 }
 
-#[cfg(any(feature = "wav", feature = "fs"))]
 fn map_eof(err: std::io::Error, msg: impl Into<String>) -> Error {
     if err.kind() == std::io::ErrorKind::UnexpectedEof {
         Error::Invalid(msg.into())
@@ -1216,120 +1242,37 @@ fn probe_flac_reader(mut reader: impl Read + Seek, size: u64) -> Result<(u64, u3
     Ok((total_samples, sr, channels))
 }
 
-/// Pure-Rust OGG/Opus header probe: parses OpusHead pre-skip/channels and walks Ogg pages for the final granule (48 kHz).
-fn probe_ogg_opus(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
-    if bytes.len() < 4 || &bytes[..4] != b"OggS" {
-        return Ok(None);
-    }
-    if bytes.len() < 47 || bytes[4] != 0 {
-        return Err(Error::Invalid("truncated or invalid OGG container".into()));
-    }
-    let seg_count = bytes[26] as usize;
-    let payload_start = 27 + seg_count;
-    if bytes.len() < payload_start {
-        return Err(Error::Invalid("truncated OGG segment table".into()));
-    }
-    let page0_body_len: usize = bytes[27..payload_start].iter().map(|&b| b as usize).sum();
-    if bytes.len() < payload_start + page0_body_len {
-        return Err(Error::Invalid("truncated OGG page payload".into()));
-    }
-    if page0_body_len < 19 || &bytes[payload_start..payload_start + 8] != b"OpusHead" {
-        return Err(Error::Unsupported(
-            "only Opus streams inside OGG containers are supported".into(),
-        ));
-    }
-    if (bytes[payload_start + 8] & 0xF0) != 0 {
-        return Err(Error::Invalid("unsupported OpusHead major version".into()));
-    }
-    let mut channels = u16::from(bytes[payload_start + 9]);
-    if channels == 0 {
-        return Err(Error::Invalid("OpusHead channel count is zero".into()));
-    }
-    let pre_skip = u16::from_le_bytes([bytes[payload_start + 10], bytes[payload_start + 11]]);
-    let opus_serial = &bytes[14..18];
-
-    // Walk framed Ogg pages sequentially so payload/tag bytes containing `OggS\0` cannot spoof
-    // granule positions, supporting chained Opus streams and rejecting truncated/corrupt pages.
-    let mut total_frames = 0u64;
-    let mut cur_serial = opus_serial;
-    let mut cur_pre_skip = u64::from(pre_skip);
-    let mut cur_granule = 0u64;
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        if pos + 27 > bytes.len() || &bytes[pos..pos + 4] != b"OggS" || bytes[pos + 4] != 0 {
-            return Err(Error::Invalid(
-                "truncated or corrupt OGG page header".into(),
-            ));
-        }
-        let header_type = bytes[pos + 5];
-        let segs = bytes[pos + 26] as usize;
-        let Some(body_start) = (pos + 27).checked_add(segs) else {
-            return Err(Error::Invalid("OGG segment table overflow".into()));
-        };
-        if body_start > bytes.len() {
-            return Err(Error::Invalid("truncated OGG segment table".into()));
-        }
-        let body_len: usize = bytes[pos + 27..body_start]
-            .iter()
-            .map(|&b| b as usize)
-            .sum();
-        let Some(next_pos) = body_start.checked_add(body_len) else {
-            return Err(Error::Invalid("OGG page body overflow".into()));
-        };
-        if next_pos > bytes.len() {
-            return Err(Error::Invalid("truncated OGG page payload".into()));
-        }
-        let page_serial = &bytes[pos + 14..pos + 18];
-        // Handle chained Opus streams starting with a new BOS OpusHead page.
-        if pos > 0
-            && (header_type & 0x02) != 0
-            && body_len >= 19
-            && &bytes[body_start..body_start + 8] == b"OpusHead"
-        {
-            if (bytes[body_start + 8] & 0xF0) != 0 {
-                return Err(Error::Invalid("unsupported OpusHead major version".into()));
-            }
-            let ch = u16::from(bytes[body_start + 9]);
-            if ch == 0 {
-                return Err(Error::Invalid("OpusHead channel count is zero".into()));
-            }
-            if ch != 1 {
-                channels = ch;
-            }
-            total_frames = total_frames
-                .checked_add(cur_granule.saturating_sub(cur_pre_skip))
-                .ok_or_else(|| Error::Invalid("OGG/Opus sample count overflows u64".into()))?;
-            cur_serial = page_serial;
-            cur_pre_skip = u64::from(u16::from_le_bytes([
-                bytes[body_start + 10],
-                bytes[body_start + 11],
-            ]));
-            cur_granule = 0;
-        }
-        if page_serial == cur_serial {
-            let g_signed = i64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
-            if g_signed < -1 {
-                return Err(Error::Invalid(
-                    "invalid negative OGG granule position".into(),
-                ));
-            }
-            if g_signed >= 0 {
-                cur_granule = cur_granule.max(g_signed as u64);
-            }
-        }
-        pos = next_pos;
-    }
-    let frames = total_frames
-        .checked_add(cur_granule.saturating_sub(cur_pre_skip))
-        .ok_or_else(|| Error::Invalid("OGG/Opus sample count overflows u64".into()))?;
-    Ok(Some((frames, 48_000, channels)))
+fn unknown_audio_container(gemini: bool) -> Error {
+    let formats = if gemini {
+        "WAV, FLAC, Ogg Opus, Ogg Vorbis, MP3 or uncompressed AIFF"
+    } else {
+        "WAV, FLAC, Ogg Opus or MP3"
+    };
+    Error::Unsupported(format!("unrecognized audio container (expected {formats})"))
 }
 
-/// O(1)-RAM streaming OGG/Opus reader for `audio_file` that seeks over page payloads.
-#[cfg(feature = "fs")]
-fn probe_ogg_opus_reader(
+fn probe_ogg(bytes: &[u8], allow_vorbis: bool) -> Result<Option<(u64, u32, u16)>, Error> {
+    if !bytes.starts_with(b"OggS") {
+        return Ok(None);
+    }
+    // Preserve the buffer API's container error for a bad first-page version.
+    if bytes.get(4) != Some(&0) {
+        return Err(Error::Invalid("truncated or invalid OGG container".into()));
+    }
+    probe_ogg_reader(
+        std::io::Cursor::new(bytes),
+        bytes.len() as u64,
+        allow_vorbis,
+    )
+    .map(Some)
+}
+
+/// Walk Ogg pages in constant space for files and buffers. Read only each
+/// header, lacing table and short codec identifiers, then skip the payload.
+fn probe_ogg_reader(
     mut reader: impl Read + Seek,
     size: u64,
+    allow_vorbis: bool,
 ) -> Result<(u64, u32, u16), Error> {
     if size < 47 {
         return Err(Error::Invalid("truncated or invalid OGG container".into()));
@@ -1341,6 +1284,7 @@ fn probe_ogg_opus_reader(
     let mut cur_granule = 0u64;
     let mut pos = 0u64;
     let mut seg_buf = [0u8; 255];
+    let mut vorbis: Option<vorbis::Stream> = None;
 
     while pos < size {
         if size - pos < 27 {
@@ -1375,49 +1319,56 @@ fn probe_ogg_opus_reader(
         if next_pos > size {
             return Err(Error::Invalid("truncated OGG page payload".into()));
         }
+        if let Some(stream) = &mut vorbis {
+            stream.page(&mut reader, &hdr, &seg_buf[..segs], next_pos == size)?;
+            pos = next_pos;
+            continue;
+        }
         let page_serial: [u8; 4] = hdr[14..18].try_into().unwrap();
-        let is_bos = pos == 0 || (header_type & 0x02) != 0;
-        let mut consumed = 0u64;
-        if is_bos {
-            if body_len >= 19 {
-                let mut head = [0u8; 19];
-                reader
-                    .read_exact(&mut head)
-                    .map_err(|e| map_eof(e, "truncated OGG page payload"))?;
-                consumed = 19;
-                if &head[..8] == b"OpusHead" {
-                    if (head[8] & 0xF0) != 0 {
-                        return Err(Error::Invalid("unsupported OpusHead major version".into()));
-                    }
-                    let ch = u16::from(head[9]);
-                    if ch == 0 {
-                        return Err(Error::Invalid("OpusHead channel count is zero".into()));
-                    }
-                    if pos == 0 {
-                        channels = ch;
-                    } else {
-                        if ch != 1 {
-                            channels = ch;
-                        }
-                        total_frames = total_frames
-                            .checked_add(cur_granule.saturating_sub(cur_pre_skip))
-                            .ok_or_else(|| {
-                                Error::Invalid("OGG/Opus sample count overflows u64".into())
-                            })?;
-                    }
-                    cur_serial = page_serial;
-                    cur_pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
-                    cur_granule = 0;
-                } else if pos == 0 {
-                    return Err(Error::Unsupported(
-                        "only Opus streams inside OGG containers are supported".into(),
+        let mut skip = body_len;
+        if (pos == 0 || header_type & 0x02 != 0) && body_len >= 19 {
+            let mut head = [0u8; 30];
+            reader
+                .read_exact(&mut head[..19])
+                .map_err(|e| map_eof(e, "truncated OGG page payload"))?;
+            if allow_vorbis && pos == 0 && &head[..7] == b"\x01vorbis" {
+                if body_len != 30 {
+                    return Err(Error::Invalid(
+                        "invalid Vorbis identification length".into(),
                     ));
                 }
-            } else if pos == 0 {
-                return Err(Error::Unsupported(
-                    "only Opus streams inside OGG containers are supported".into(),
-                ));
+                reader
+                    .read_exact(&mut head[19..])
+                    .map_err(|e| map_eof(e, "truncated OGG page payload"))?;
+                vorbis = Some(vorbis::Stream::start(&hdr, &head)?);
+                pos = next_pos;
+                continue;
             }
+            skip -= 19;
+            if &head[..8] == b"OpusHead" {
+                if head[8] & 0xf0 != 0 {
+                    return Err(Error::Invalid("unsupported OpusHead major version".into()));
+                }
+                let ch = u16::from(head[9]);
+                if ch == 0 {
+                    return Err(Error::Invalid("OpusHead channel count is zero".into()));
+                }
+                // Keep a non-mono channel count if any link was non-mono.
+                if pos == 0 || ch != 1 {
+                    channels = ch;
+                }
+                total_frames = total_frames
+                    .checked_add(cur_granule.saturating_sub(cur_pre_skip))
+                    .ok_or_else(|| Error::Invalid("OGG/Opus sample count overflows u64".into()))?;
+                cur_serial = page_serial;
+                cur_pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
+                cur_granule = 0;
+            }
+        }
+        if channels == 0 {
+            return Err(Error::Unsupported(
+                "unsupported codec in Ogg container".into(),
+            ));
         }
         if page_serial == cur_serial {
             let g_signed = i64::from_le_bytes(hdr[6..14].try_into().unwrap());
@@ -1430,11 +1381,13 @@ fn probe_ogg_opus_reader(
                 cur_granule = cur_granule.max(g_signed as u64);
             }
         }
-        let skip = body_len - consumed;
         if skip > 0 {
             reader.seek(SeekFrom::Current(skip as i64))?;
         }
         pos = next_pos;
+    }
+    if let Some(stream) = vorbis {
+        return stream.finish();
     }
     let frames = total_frames
         .checked_add(cur_granule.saturating_sub(cur_pre_skip))
@@ -1530,7 +1483,11 @@ enum Mp3VbrHeader {
     /// Xing/Info metadata frame without a frame count field (`flags & 0x01 == 0`).
     MetaNoCount,
     /// Xing/Info/VBRI header carrying an explicit frame count.
-    Frames(u32),
+    Frames {
+        count: u32,
+        // Marker offset only for Xing/Info with all four standard fields.
+        full_xing: Option<usize>,
+    },
 }
 
 fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader {
@@ -1549,20 +1506,73 @@ fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader
     {
         let flags = u32::from_be_bytes(bytes[xing_pos + 4..xing_pos + 8].try_into().unwrap());
         if (flags & 0x01) != 0 && xing_pos + 12 <= frame_end {
-            return Mp3VbrHeader::Frames(u32::from_be_bytes(
-                bytes[xing_pos + 8..xing_pos + 12].try_into().unwrap(),
-            ));
+            return Mp3VbrHeader::Frames {
+                count: u32::from_be_bytes(bytes[xing_pos + 8..xing_pos + 12].try_into().unwrap()),
+                full_xing: (flags == 0x0f).then_some(xing_pos),
+            };
         }
         return Mp3VbrHeader::MetaNoCount;
     }
     // Check Fraunhofer VBRI header at fixed offset +36 from frame start.
     let vbri_pos = pos + 36;
     if vbri_pos + 18 <= frame_end && &bytes[vbri_pos..vbri_pos + 4] == b"VBRI" {
-        return Mp3VbrHeader::Frames(u32::from_be_bytes(
-            bytes[vbri_pos + 14..vbri_pos + 18].try_into().unwrap(),
-        ));
+        return Mp3VbrHeader::Frames {
+            count: u32::from_be_bytes(bytes[vbri_pos + 14..vbri_pos + 18].try_into().unwrap()),
+            full_xing: None,
+        };
     }
     Mp3VbrHeader::None
+}
+
+/// A full Xing header occupies 120 bytes before the 36-byte encoder tag.
+/// An absent or stale tag leaves the existing indexed duration untouched.
+fn lavc_playback_samples(
+    window: &[u8],
+    hdr: Mp3FrameHeader,
+    xing: usize,
+    total_audio_bytes: u64,
+    coded: u64,
+) -> Option<u64> {
+    let frame = window.get(..hdr.frame_len)?;
+    let info = frame.get(xing..xing + 156)?;
+    let tag = &info[120..];
+    let size = u32::try_from(total_audio_bytes).ok()?.to_be_bytes();
+    if !tag.starts_with(b"Lavc")
+        || !tag[4].is_ascii_digit()
+        || info[12..16] != size
+        || tag[28..32] != size
+    {
+        return None;
+    }
+    let next = parse_mp3_frame_header(window, hdr.frame_len)?;
+    if next.version != hdr.version
+        || next.sr_idx != hdr.sr_idx
+        || hdr.frame_len + next.frame_len > window.len()
+    {
+        return None;
+    }
+
+    // Lavc writes CRC-16/ARC over exactly 190 bytes from the first MPEG
+    // header. For shorter side information the CRC field lies inside that
+    // prefix and must be treated as zero, as it was when the tag was written.
+    let mut crc = 0u16;
+    for (i, &byte) in frame.get(..190)?.iter().enumerate() {
+        if !(xing + 154..xing + 156).contains(&i) {
+            crc ^= u16::from(byte);
+        }
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ if crc & 1 != 0 { 0xa001 } else { 0 };
+        }
+    }
+    if tag[34..36] != crc.to_be_bytes() {
+        return None;
+    }
+    let delay = u64::from(tag[21]) << 4 | u64::from(tag[22] >> 4);
+    let padding = u64::from(tag[22] & 0x0f) << 8 | u64::from(tag[23]);
+    if delay == 0xfff || padding == 0xfff {
+        return None;
+    }
+    coded.checked_sub(delay + padding).filter(|&n| n > 0)
 }
 
 /// Walk unindexed clips up to 1 MiB after removing ID3 tags. For longer
@@ -1570,6 +1580,7 @@ fn mp3_vbr_header(bytes: &[u8], pos: usize, hdr: Mp3FrameHeader) -> Mp3VbrHeader
 /// equal byte strata across the rest, using the same offsets on disk and in memory.
 fn probe_mp3_window<'a>(
     total_audio_bytes: u64,
+    gapless: bool,
     mut read: impl FnMut(u64, usize) -> Result<Cow<'a, [u8]>, Error>,
 ) -> Result<Option<(u64, u32, u16)>, Error> {
     if total_audio_bytes < 4 {
@@ -1613,19 +1624,24 @@ fn probe_mp3_window<'a>(
     };
     let mut audio_start = pos;
     match mp3_vbr_header(window, pos, hdr) {
-        Mp3VbrHeader::Frames(0) => {
+        Mp3VbrHeader::Frames { count: 0, .. } => {
             let next_pos = pos.saturating_add(hdr.frame_len);
             if parse_mp3_frame_header(window, next_pos).is_none() {
                 return Ok(Some((0, hdr.sample_rate, hdr.channels)));
             }
             audio_start = next_pos;
         }
-        Mp3VbrHeader::Frames(num_frames) => {
-            return Ok(Some((
-                u64::from(num_frames) * hdr.samples_per_frame,
-                hdr.sample_rate,
-                hdr.channels,
-            )));
+        Mp3VbrHeader::Frames { count, full_xing } => {
+            let coded = u64::from(count) * hdr.samples_per_frame;
+            let samples = if gapless
+                && pos == 0
+                && let Some(xing) = full_xing
+            {
+                lavc_playback_samples(window, hdr, xing, total_audio_bytes, coded).unwrap_or(coded)
+            } else {
+                coded
+            };
+            return Ok(Some((samples, hdr.sample_rate, hdr.channels)));
         }
         Mp3VbrHeader::MetaNoCount => {
             // Skip metadata-only Xing/Info frame so it does not skew sampled bitrate or frame count.
@@ -1717,7 +1733,7 @@ fn probe_mp3_window<'a>(
 }
 
 /// Pure-Rust MP3 header probe: skips stacked ID3v2 tags, validates MPEG Layer III framing + Xing/Info/VBRI VBR or CBR duration.
-fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
+fn probe_mp3(bytes: &[u8], gapless: bool) -> Result<Option<(u64, u32, u16)>, Error> {
     // Never misidentify JPEG images (SOI `FF D8 FF`, e.g. APP2 ICC profiles `FF E2`) as raw MP3.
     if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         return Ok(None);
@@ -1752,7 +1768,7 @@ fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
     if slice.len() >= 128 && &slice[slice.len() - 128..slice.len() - 125] == b"TAG" {
         total_audio_bytes -= 128;
     }
-    probe_mp3_window(total_audio_bytes, |pos, len| {
+    probe_mp3_window(total_audio_bytes, gapless, |pos, len| {
         let start = pos as usize;
         Ok(Cow::Borrowed(&slice[start..start + len]))
     })
@@ -1763,6 +1779,7 @@ fn probe_mp3(bytes: &[u8]) -> Result<Option<(u64, u32, u16)>, Error> {
 fn probe_mp3_reader(
     mut reader: impl Read + Seek,
     size: u64,
+    gapless: bool,
 ) -> Result<Option<(u64, u32, u16)>, Error> {
     if size < 4 {
         return Ok(None);
@@ -1812,7 +1829,7 @@ fn probe_mp3_reader(
         }
     }
     let total_audio_bytes = remaining - if has_id3v1 { 128 } else { 0 };
-    probe_mp3_window(total_audio_bytes, |pos, len| {
+    probe_mp3_window(total_audio_bytes, gapless, |pos, len| {
         reader.seek(SeekFrom::Start(offset + pos))?;
         let mut region = vec![0; len];
         reader.read_exact(&mut region)?;

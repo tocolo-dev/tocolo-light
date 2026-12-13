@@ -1,4 +1,4 @@
-"""Replay public text recordings without contacting providers."""
+"""Replay public request recordings without contacting providers."""
 
 import base64
 import gzip
@@ -8,6 +8,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 import yaml
+import recorded_requests
 from tocolo import Counter
 from common import (
     FIXTURES,
@@ -421,11 +422,15 @@ def replay_usage(cache, refs):
     records = []
     inputs = []
     direct = []
+    requests = []
     checkpoints = embedding_checkpoints(cache)
     seen = set()
     references = read(ROOT / "verification/references.json")
     with CounterPool(str(cache)) as pool:
         for pin in references:
+            if pin["file"].startswith("request-"):
+                requests.extend(recorded_requests.replay(pool, pin, refs / pin["file"]))
+                continue
             if not pin["file"].startswith(("usage-", "router-", "direct-")):
                 continue
             path = refs / pin["file"]
@@ -457,6 +462,11 @@ def replay_usage(cache, refs):
                         error=local["tokens"] - observed,
                     )
                 )
-    rows = {"records": records, "router_inputs": inputs, "direct_inputs": direct}
+    rows = {
+        "records": records,
+        "router_inputs": inputs,
+        "direct_inputs": direct,
+        "complex_inputs": requests,
+    }
     # Preserve all signed differences even if this lane is the only one run.
     return {**rows, **outcome(lambda: check_usage_replay(rows, references))}

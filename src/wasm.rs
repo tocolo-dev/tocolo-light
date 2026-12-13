@@ -136,6 +136,7 @@ fn parse_detail(detail: Option<&str>) -> Result<Detail, JsError> {
     match detail.unwrap_or("auto") {
         "auto" => Ok(Detail::Auto),
         "low" => Ok(Detail::Low),
+        "medium" => Ok(Detail::Medium),
         "high" => Ok(Detail::High),
         "original" => Ok(Detail::Original),
         other => Err(JsError::new(&format!("invalid detail: {other}"))),

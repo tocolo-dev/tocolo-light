@@ -10,6 +10,25 @@ from run import PR_MODELS
 
 
 class BindingSurface(unittest.TestCase):
+    def test_media_types_cover_the_runtime(self):
+        node = (ROOT / "bindings/node/index.d.ts").read_text()
+        python = (ROOT / "bindings/python/tocolo/types.py").read_text()
+        rust = (ROOT / "src/media.rs").read_text()
+
+        def union(name):
+            values = node.split(f"export type {name} =", 1)[1].split(";", 1)[0]
+            return set(re.findall(r"""['"](\w+)['"]""", values))
+
+        video = {m["video"] for m in read(ROOT / "data/models.json") if m.get("video")}
+        self.assertEqual(union("VideoRule"), video)
+        detail = rust.split("pub enum Detail {", 1)[1].split("\n}", 1)[0]
+        variants = re.findall(r"^    ([A-Z]\w+),", detail, re.MULTILINE)
+        expected = {name.lower() for name in variants}
+        self.assertTrue(expected)
+        self.assertEqual(union("Detail"), expected)
+        literals = python.split("Detail: TypeAlias = Literal[", 1)[1].split("]", 1)[0]
+        self.assertEqual(set(re.findall(r"""['"](\w+)['"]""", literals)), expected)
+
     def test_package_rejects_stale_pin_metadata_even_with_matching_digest(self):
         runtime = {
             "sha256": "0" * 64,

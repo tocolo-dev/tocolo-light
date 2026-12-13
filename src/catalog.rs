@@ -36,6 +36,8 @@ pub enum VideoRule {
     NemotronNanoVlV2,
     /// Google Cloud Gemini Embedding 2 with audio extraction off.
     GeminiEmbedding,
+    /// Gemini 3 and 4 visual frame budget for static video processing.
+    GeminiResolution,
     /// DashScope Qwen3.5+ paired frames and a shared clip budget.
     QwenHosted,
     /// Qwen3-VL embedding helper defaults (one FPS, up to 64 frames).
@@ -110,8 +112,14 @@ pub enum Vision {
     Mistral1540,
     /// Gemini Embedding 2 fixed per-image budget.
     GeminiEmbedding,
-    /// Gemini 2.0/2.5/3/4 768px tiled vision sizing (258 tokens/tile).
+    /// Gemini 2.x and unresolved aliases using 768px tiles.
     GeminiTiled,
+    /// Gemini 3 and 4 image input using a resolution-dependent grid.
+    GeminiResolution,
+    /// Gemini 3.1 Flash image-generation input allowance.
+    GeminiImage,
+    /// Gemini 3 Pro Image fixed 560-token image input.
+    GeminiProImage,
     /// Fara1.5 nested Qwen processor settings with a 32px merged grid.
     Fara15,
     /// Florence-2 fixed visual sequence in the encoder.
@@ -181,8 +189,10 @@ impl Vision {
 pub enum PdfRule {
     /// Claude selectable text plus standard-tier per-page visual allowance.
     Claude,
-    /// Gemini 2.0/2.5/3/4 flat 258 tokens per page.
+    /// Gemini 2.x and unresolved aliases, 258 tokens per page.
     Gemini25,
+    /// Estimated default page grid on Gemini 3 and 4.
+    GeminiResolution,
     /// Gemini Embedding 2 flat 258 tokens per page.
     GeminiEmbedding,
     /// OpenAI selectable text plus per-page image allowance.

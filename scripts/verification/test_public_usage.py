@@ -56,6 +56,108 @@ class PublicUsageTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(request_controls(body), expected)
 
+    def test_tool_choice_records_only_the_mode(self):
+        for choice, expected in [
+            (None, "tools"),
+            ("auto", "tools+tool_choice_auto"),
+            ({"type": "none"}, "tools+tool_choice_none"),
+            ("required", "tools+tool_choice_required"),
+            ({"type": "any"}, "tools+tool_choice_required"),
+            ({"type": "tool", "name": "private"}, "tools+forced_tool"),
+            ({"type": "function", "name": "private"}, "tools+forced_tool"),
+            (
+                {"type": "function", "function": {"name": "private"}},
+                "tools+forced_tool",
+            ),
+            ({"type": "private"}, "tools+tool_choice"),
+            ("private", "tools+tool_choice"),
+        ]:
+            body = {"tools": [{"name": "private"}], "tool_choice": choice}
+            with self.subTest(choice=choice):
+                self.assertEqual(request_controls(body), expected)
+
+    def test_part_metadata_and_video_history(self):
+        image = {"inlineData": {}, "mediaResolution": {"level": "private"}}
+        nested = {"inline_data": {}, "media_resolution": {"level": "private"}}
+        reply = {"functionResponse": {"name": "private", "parts": [nested]}}
+        video = {"type": "video_read_call_output"}
+        for body, expected in [
+            ({"contents": [{"parts": [image]}]}, "media+media_resolution"),
+            (
+                {
+                    "generationConfig": {"mediaResolution": "private"},
+                    "contents": [{"parts": [reply]}],
+                },
+                "media+media_resolution+tool_history",
+            ),
+            ({"contents": [{"parts": [{"thought": True}]}]}, "thinking_history"),
+            ({"contents": [{"parts": [{"thought": False}]}]}, "other"),
+            (
+                {"messages": [{"role": "assistant", "reasoning": "private"}]},
+                "thinking_history",
+            ),
+            ({"input": [{"type": "input_video_reference"}]}, "media"),
+            (
+                {"input": [{**video, "output": {"frames": [{}]}}]},
+                "media+tool_history",
+            ),
+            (
+                {"input": [{**video, "output": {"audio": {}}}]},
+                "media+tool_history",
+            ),
+            ({"input": [{**video, "output": "private"}]}, "tool_history"),
+            (
+                {"input": [{"type": "function_call", "arguments": image}]},
+                "tool_history",
+            ),
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(request_controls(body), expected)
+
+    def test_history_is_detected_only_in_provider_content_slots(self):
+        attachment = {"inline_data": {"mime_type": "audio/wav", "data": "private"}}
+        response = {"functionResponse": {"name": "read", "parts": [attachment]}}
+        image = {"type": "image", "source": {"data": "private"}}
+        fake = {"type": "tool_result", "content": [image]}
+        for body, expected in [
+            ({"messages": [{"content": [fake]}]}, "media+tool_history"),
+            (
+                {
+                    "contents": [
+                        {"parts": [{"functionCall": {"name": "read"}, "thoughtSignature": "private"}]},
+                        {"parts": [response]},
+                    ],
+                    "generation_config": {"thinking_config": {}},
+                },
+                "thinking_config+media+signature+tool_history",
+            ),
+            (
+                {
+                    "input": [
+                        {"type": "function_call", "arguments": fake},
+                        {"type": "function_call_output", "output": [{"type": "input_file"}]},
+                    ],
+                    "reasoning": {"effort": "private"},
+                    "context_management": [{}],
+                },
+                "reasoning+context_management+media+tool_history",
+            ),
+            ({"contents": [{"parts": [{"function_call": {"args": response}}]}]}, "tool_history"),
+            ({"tools": [{"input_schema": fake}]}, "tools"),
+            ({"messages": [{"content": [{"type": "thinking"}]}]}, "thinking_history"),
+            ({"messages": [{"role": "assistant", "tool_calls": [fake]}]}, "tool_history"),
+            ({"messages": [{"role": "tool", "content": "private"}]}, "tool_history"),
+            ({"input": ["private"], "reasoning_effort": "private"}, "reasoning"),
+            ({"previous_response_id": "private"}, "remote_context"),
+            ({"cached_content": "private", "generation_config": {"media_resolution": "low"}},
+             "remote_context+media_resolution"),
+            ({"generationConfig": {"audioTranscriptionConfig": {}}}, "transcription_config"),
+            ({"generationConfig": {"audioTranscriptionConfig": None}}, "other"),
+            ({"input": "private", "generationConfig": {"thinkingConfig": None}}, "other"),
+        ]:
+            with self.subTest(expected=expected):
+                self.assertEqual(request_controls(body), expected)
+
     def test_tail_and_exact_claims_are_separate_from_coincidental_matches(self):
         rows = [
             dict(
@@ -73,6 +175,8 @@ class PublicUsageTests(unittest.TestCase):
         self.assertEqual(stats["wire_bodies"], 1)
         self.assertEqual(stats["p95_absolute_error"], 10)
         self.assertEqual(stats["within_one"], 17)
+        self.assertEqual(stats["total_absolute_error"], 42)
+        self.assertEqual(stats["signed_error"], 20)
         self.assertEqual(stats["under_by_10_or_more"], 1)
         self.assertEqual(stats["over_by_10_or_more"], 2)
         self.assertEqual(stats["matches"], 15)
@@ -142,3 +246,11 @@ class PublicUsageTests(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, "baseline"),
             ):
                 compare([a, b], bad)
+        for bad in (
+            dict(b, local=-1, error=-9),
+            dict(b, local=True, error=-7),
+            dict(b, observed=8.0),
+            dict(b, error=-2.0),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(AssertionError, "baseline"):
+                compare([a, b], [a, bad])

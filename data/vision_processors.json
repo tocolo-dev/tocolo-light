@@ -47,6 +47,47 @@
       { "model": "gemini-embedding-2", "width": 1024, "height": 1024, "detail": "auto", "tokens": 258 }
     ]
   },
+  "gemini_image": {
+    "reference_source": "Gemini 3.1 Flash image-generation inputs. Two public image components support a fixed default allowance. See docs/studies/gemini-media.md.",
+    "processor_revision": "gemini_media_2026_12",
+    "grid_px": null,
+    "rounding": "fixed",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gemini-3.1-flash-image", "width": 96, "height": 92, "detail": "auto", "tokens": 1120 },
+      { "model": "gemini-3.1-flash-lite-image", "width": 96, "height": 92, "detail": "auto", "tokens": 1120 }
+    ]
+  },
+  "gemini_pro_image": {
+    "reference_source": "https://ai.google.dev/gemini-api/docs/models/gemini-3-pro-image",
+    "processor_revision": "gemini_pro_image_input_2026_12",
+    "grid_px": null,
+    "rounding": "fixed",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gemini-3-pro-image", "width": 96, "height": 92, "detail": "auto", "tokens": 560 },
+      { "model": "gemini-3-pro-image", "width": 2048, "height": 1024, "detail": "auto", "tokens": 560 }
+    ]
+  },
+  "gemini_resolution": {
+    "reference_source": "Gemini 3 and 4 media-resolution budgets and estimated aspect-ratio grid. See docs/studies/gemini-media.md.",
+    "processor_revision": "gemini_media_2026_12",
+    "grid_px": null,
+    "rounding": "floor",
+    "max_aspect_ratio": null,
+    "marker_tokens": 0,
+    "golden_cases": [
+      { "model": "gemini-3-flash-preview", "width": 96, "height": 92, "detail": "auto", "tokens": 1088 },
+      { "model": "gemini-3.8-flash", "width": 1280, "height": 800, "detail": "auto", "tokens": 1092 },
+      { "model": "gemini-4-argon", "width": 128, "height": 128, "detail": "auto", "tokens": 1089 },
+      { "model": "gemini-4-hydrogen", "width": 1280, "height": 800, "detail": "high", "tokens": 1092 },
+      { "model": "gemini-4-hydrogen", "width": 1280, "height": 800, "detail": "low", "tokens": 273 },
+      { "model": "gemini-4-hydrogen", "width": 1280, "height": 800, "detail": "medium", "tokens": 522 },
+      { "model": "gemini-4-hydrogen", "width": 1280, "height": 800, "detail": "original", "tokens": 2183 }
+    ]
+  },
   "gemini_tiled": {
     "reference_source": "Google Gemini API docs (<=384px or low: 258; else 768px tiles x 258)",
     "processor_revision": "gemini_docs_2026",

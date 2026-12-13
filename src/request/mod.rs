@@ -2,6 +2,7 @@
 pub(crate) mod anthropic;
 mod embedding;
 pub(crate) mod gemini;
+mod inline;
 pub mod openai;
 pub(crate) mod profile;
 mod rerank;
@@ -16,7 +17,7 @@ pub use templates::{TemplateStyle, UserTemplate};
 pub use trim::{TrimOptions, TrimResult, TrimStrategy};
 
 use crate::{AudioDirection, Backend, Counter, Detail, Error, Quality};
-use base64::Engine as _;
+use inline::{decode_base64_relaxed, decode_data_uri, strip_mime_params};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -505,62 +506,88 @@ impl RequestCount {
     }
 }
 
+// Every typed request consumes its own fields before Serde flattens extras.
+// If an input from another adapter remains, ignoring it loses context. Keep
+// unrelated transport options forward compatible.
+fn input_field(key: &str) -> bool {
+    matches!(
+        key,
+        "messages"
+            | "input"
+            | "content"
+            | "contents"
+            | "text"
+            | "system"
+            | "thread"
+            | "instructions"
+            | "previous_response_id"
+            | "conversation"
+            | "prompt"
+            | "response_format"
+            | "functions"
+            | "tools"
+            | "systemInstruction"
+            | "system_instruction"
+            | "cachedContent"
+            | "cached_content"
+            | "generationConfig"
+            | "generation_config"
+            | "toolConfig"
+            | "tool_config"
+            | "output_config"
+            | "output_format"
+            | "mcp_servers"
+    )
+}
+
+fn check_wire_field<E: serde::de::Error>(key: &str) -> Result<(), E> {
+    if input_field(key) || matches!(key, "body" | "request" | "params") {
+        return Err(E::custom(format!(
+            "input field {key:?} belongs to a different request format"
+        )));
+    }
+    Ok(())
+}
+
+fn extra_request_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    use std::collections::BTreeMap;
+    let extras = BTreeMap::<String, Option<serde::de::IgnoredAny>>::deserialize(d)?;
+    for (key, value) in &extras {
+        if value.is_some() {
+            check_wire_field(key)?;
+        }
+    }
+    Ok(!extras.is_empty())
+}
+
+#[cfg(feature = "cli")]
+#[doc(hidden)]
+pub fn has_batch_context(fields: &serde_json::Map<String, Value>) -> bool {
+    fields.iter().any(|(key, value)| {
+        !value.is_null()
+            && (input_field(key)
+                || matches!(
+                    key.as_str(),
+                    "tool_choice"
+                        | "context_management"
+                        | "cache_control"
+                        | "thinking"
+                        | "reasoning"
+                        | "documents"
+                        | "function_call"
+                        | "parallel_tool_calls"
+                        | "chat_template"
+                        | "chat_template_kwargs"
+                ))
+    })
+}
+
 pub(crate) fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     T: Default + Deserialize<'de>,
     D: serde::Deserializer<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-pub(crate) fn strip_mime_params(mime: &str) -> String {
-    mime.split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase()
-}
-
-pub(crate) fn decode_base64_relaxed(raw: &str) -> Result<Vec<u8>, Error> {
-    const MAX_BASE64_INPUT_BYTES: usize = 140 * 1024 * 1024;
-    let trimmed = raw.trim();
-    if trimmed.len() > MAX_BASE64_INPUT_BYTES {
-        return Err(Error::Invalid(format!(
-            "base64 payload exceeds maximum supported size of {} MiB",
-            MAX_BASE64_INPUT_BYTES / (1024 * 1024)
-        )));
-    }
-    if trimmed.bytes().any(|b| b.is_ascii_whitespace()) {
-        let compact: Vec<u8> = trimmed
-            .bytes()
-            .filter(|b| !b.is_ascii_whitespace())
-            .collect();
-        base64::engine::general_purpose::STANDARD
-            .decode(&compact)
-            .map_err(|e| Error::Invalid(format!("invalid base64: {e}")))
-    } else {
-        base64::engine::general_purpose::STANDARD
-            .decode(trimmed)
-            .map_err(|e| Error::Invalid(format!("invalid base64: {e}")))
-    }
-}
-
-pub(crate) fn decode_data_uri(uri: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
-    if uri.len() < 5 || !uri.as_bytes()[..5].eq_ignore_ascii_case(b"data:") {
-        return Ok(None);
-    }
-    let rest = &uri[5..];
-    let Some((header, payload)) = rest.split_once(',') else {
-        return Err(Error::Invalid("malformed data URI".into()));
-    };
-    if header.len() < 7 || !header.as_bytes()[header.len() - 7..].eq_ignore_ascii_case(b";base64") {
-        return Err(Error::Unsupported(
-            "only base64-encoded data URIs are supported offline".into(),
-        ));
-    }
-    let mime = strip_mime_params(&header[..header.len() - 7]);
-    let bytes = decode_base64_relaxed(payload)?;
-    Ok(Some((mime, bytes)))
 }
 
 fn add_image_tokens(breakdown: &mut CountBreakdown, image: crate::Count) -> Result<(), Error> {
@@ -609,13 +636,48 @@ fn add_audio_tokens(
     add_tokens(&mut breakdown.audio, audio.tokens)
 }
 
+fn count_pdf(
+    counter: &Counter,
+    data: &[u8],
+    detail: Detail,
+    breakdown: &mut CountBreakdown,
+    warnings: &mut Vec<String>,
+) -> Result<(), Error> {
+    #[cfg(feature = "pdf")]
+    {
+        let pdf = counter.pdf_bytes_with_detail(data, detail)?;
+        // The serving endpoint and file detail can change page processing.
+        // Keep the existing planning allowance visible, including on digital
+        // documents where all text was successfully extracted.
+        const OPENAI_PDF: &str = "OpenAI PDF pages use a fixed visual allowance. Hosted detail and extraction can change the count.";
+        if counter.model().pdf == Some(crate::PdfRule::OpenAi)
+            && !warnings.iter().any(|w| w == OPENAI_PDF)
+        {
+            warnings.push(OPENAI_PDF.into());
+        }
+        if pdf.scanned_warning {
+            warnings.push(
+                "At least one PDF page had no extractable text. Only its visual allowance was counted."
+                    .into(),
+            );
+        }
+        add_tokens(&mut breakdown.pdf, pdf.tokens)
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (data, counter, detail, breakdown, warnings);
+        Err(Error::Unsupported(
+            "PDF inspection requires the `pdf` feature".into(),
+        ))
+    }
+}
+
 pub(crate) fn count_part(
     counter: &Counter,
     part: &ContentPart,
     breakdown: &mut CountBreakdown,
     warnings: &mut Vec<String>,
 ) -> Result<(), Error> {
-    let _ = &warnings;
     match part {
         ContentPart::Text { text } => {
             add_tokens(&mut breakdown.text, counter.text_tokens(text)?)?;
@@ -675,24 +737,7 @@ pub(crate) fn count_part(
             )?;
         }
         ContentPart::PdfBytes { data } => {
-            #[cfg(feature = "pdf")]
-            {
-                let pdf = counter.pdf_bytes(data)?;
-                if pdf.scanned_warning {
-                    warnings.push(
-                        "At least one PDF page had no extractable text. Only its visual allowance was counted."
-                            .into(),
-                    );
-                }
-                add_tokens(&mut breakdown.pdf, pdf.tokens)?;
-            }
-            #[cfg(not(feature = "pdf"))]
-            {
-                let _ = data;
-                return Err(Error::Unsupported(
-                    "PDF inspection requires the `pdf` feature".into(),
-                ));
-            }
+            count_pdf(counter, data, Detail::Auto, breakdown, warnings)?
         }
         ContentPart::Video {
             duration_ms,
@@ -862,9 +907,13 @@ impl Counter {
         if self.model().backend == Backend::Claude {
             return anthropic::count_canonical(self, request, need_text_split, capture);
         }
-        if let Some(result) =
-            templates::count_open_weight_canonical(self, request, need_text_split, system_form)
-        {
+        if let Some(result) = templates::count_open_weight_canonical(
+            self,
+            request,
+            need_text_split,
+            system_form,
+            capture.as_deref_mut(),
+        ) {
             return result;
         }
         if self.model().provider == "google" {

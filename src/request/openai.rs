@@ -1,4 +1,7 @@
 //! OpenAI Chat Completions and Responses API payload adapters.
+mod direct;
+
+use crate::request::inline::{audio_format, check_audio, check_image, image_mime};
 use crate::request::templates::SystemForm;
 use crate::request::{
     ContentPart, CountBreakdown, Message, Request, RequestCount, Role, ToolCall, ToolDefinition,
@@ -15,6 +18,11 @@ fn template_options<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, Value>, D::Error> {
     let mut options = BTreeMap::<String, Value>::deserialize(d)?;
+    for (key, value) in &options {
+        if !value.is_null() {
+            super::check_wire_field(key)?;
+        }
+    }
     options.retain(|key, value| is_template_option(key, value));
     Ok(options)
 }
@@ -25,7 +33,7 @@ fn is_template_option(key: &str, value: &Value) -> bool {
             !value.is_null() && !value.as_object().is_some_and(|map| map.is_empty())
         }
         "documents" => !value.is_null() && !value.as_array().is_some_and(Vec::is_empty),
-        "chat_template" | "thinking" | "reasoning" => !value.is_null(),
+        "chat_template" | "thinking" | "reasoning" | "context_management" => !value.is_null(),
         "tool_choice" | "function_call" => !value.is_null() && value != "auto",
         "parallel_tool_calls" => value == false,
         // Jinja's default filter distinguishes explicit null from undefined.
@@ -90,26 +98,72 @@ pub struct ChatRequest {
 
 /// One message in an OpenAI [`ChatRequest`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "WireChatMessage")]
 pub struct ChatMessage {
     /// Message role (`system`, `developer`, `user`, `assistant`, `tool`, or legacy `function`).
     pub role: String,
     /// Optional string or multimodal content array.
-    #[serde(default)]
     pub content: Option<ChatContent>,
     /// Optional participant or tool name.
     pub name: Option<String>,
     /// Tool calls invoked by an assistant message.
-    #[serde(default, deserialize_with = "de_null_default")]
     pub tool_calls: Vec<OpenAiToolCall>,
     /// Legacy OpenAI Chat Completions `function_call` invocation.
-    #[serde(default)]
     pub function_call: Option<OpenAiFunctionCall>,
     /// Matching call ID for a `tool` role reply.
     pub tool_call_id: Option<String>,
     /// Optional assistant trace. Accept the `reasoning` spelling used by
     /// some Chat APIs. Supplying both keys is ambiguous and is rejected.
-    #[serde(alias = "reasoning")]
     pub reasoning_content: Option<String>,
+}
+
+// Validate provider-only fields in the original parse. This avoids a second
+// JSON tree (including any large inline attachments) or a new required field
+// on the public Rust struct.
+#[derive(Deserialize)]
+struct WireChatMessage {
+    role: String,
+    content: Option<ChatContent>,
+    name: Option<String>,
+    #[serde(default, deserialize_with = "de_null_default")]
+    tool_calls: Vec<OpenAiToolCall>,
+    function_call: Option<OpenAiFunctionCall>,
+    tool_call_id: Option<String>,
+    #[serde(alias = "reasoning")]
+    reasoning_content: Option<String>,
+    audio: Option<serde::de::IgnoredAny>,
+    refusal: Option<String>,
+}
+
+impl TryFrom<WireChatMessage> for ChatMessage {
+    type Error = &'static str;
+
+    fn try_from(mut wire: WireChatMessage) -> Result<Self, Self::Error> {
+        if wire.audio.is_some() {
+            return Err("prior Chat audio is stored remotely and cannot be counted offline");
+        }
+        if let Some(refusal) = wire.refusal {
+            if wire.role != "assistant" {
+                return Err("only an assistant message can carry a refusal");
+            }
+            let mut parts = match wire.content {
+                Some(ChatContent::Text(text)) => vec![ChatPart::Text { text }],
+                Some(ChatContent::Parts(parts)) => parts,
+                None => Vec::new(),
+            };
+            parts.push(ChatPart::Refusal { refusal });
+            wire.content = Some(ChatContent::Parts(parts));
+        }
+        Ok(Self {
+            role: wire.role,
+            content: wire.content,
+            name: wire.name,
+            tool_calls: wire.tool_calls,
+            function_call: wire.function_call,
+            tool_call_id: wire.tool_call_id,
+            reasoning_content: wire.reasoning_content,
+        })
+    }
 }
 
 /// Content field of a [`ChatMessage`] (plain text or multimodal parts).
@@ -405,6 +459,7 @@ pub enum ResponsesPart {
         refusal: String,
     },
     /// Inline base64 image part.
+    #[serde(deserialize_with = "input_image_fields")]
     InputImage {
         /// Base64 `data:` URI.
         image_url: Option<String>,
@@ -432,6 +487,7 @@ pub enum ResponsesPart {
         video_id: Option<String>,
     },
     /// Inline base64 file part (PDF, text, image, or audio).
+    #[serde(deserialize_with = "input_file_fields")]
     InputFile {
         /// Base64 `data:` URI or raw base64 document payload.
         file_data: Option<String>,
@@ -442,6 +498,42 @@ pub enum ResponsesPart {
         #[serde(default)]
         filename: Option<String>,
     },
+}
+
+// The public variants predate file_id. Check it before deserialization
+// discards unknown fields, so an inline payload cannot hide a remote input.
+fn input_image_fields<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<(Option<String>, Detail), D::Error> {
+    #[derive(Deserialize)]
+    struct Fields {
+        image_url: Option<String>,
+        #[serde(default)]
+        detail: Detail,
+        file_id: Option<serde::de::IgnoredAny>,
+    }
+    let fields = Fields::deserialize(d)?;
+    if fields.file_id.is_some() && fields.image_url.is_some() {
+        return Err(serde::de::Error::custom("ambiguous input_image source"));
+    }
+    Ok((fields.image_url, fields.detail))
+}
+
+type FileFields = (Option<String>, Option<String>, Option<String>);
+
+fn input_file_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FileFields, D::Error> {
+    #[derive(Deserialize)]
+    struct Fields {
+        file_data: Option<String>,
+        file_url: Option<String>,
+        filename: Option<String>,
+        file_id: Option<serde::de::IgnoredAny>,
+    }
+    let f = Fields::deserialize(d)?;
+    if f.file_id.is_some() && (f.file_data.is_some() || f.file_url.is_some()) {
+        return Err(serde::de::Error::custom("ambiguous input_file source"));
+    }
+    Ok((f.file_data, f.file_url, f.filename))
 }
 
 /// Structured text output configuration inside [`ResponsesRequest`].
@@ -479,28 +571,21 @@ fn decode_inline_file(
         ));
     }
     match decode_data_uri(trimmed)? {
-        Some((mime, b)) if mime.starts_with("text/") => {
+        Some((mime, b)) if mime.starts_with("text/") || mime == "application/json" => {
             let text = String::from_utf8(b)
                 .map_err(|e| Error::Invalid(format!("non-UTF-8 text file_data: {e}")))?;
             Ok(ContentPart::Text { text })
         }
-        Some((mime, b)) if mime.starts_with("image/") => Ok(ContentPart::ImageBytes {
-            data: b,
-            detail: Detail::Auto,
-        }),
-        Some((mime, b))
-            if matches!(
-                mime.as_str(),
-                "audio/wav"
-                    | "audio/x-wav"
-                    | "audio/mp3"
-                    | "audio/mpeg"
-                    | "audio/flac"
-                    | "audio/ogg"
-                    | "audio/opus"
-            ) =>
-        {
-            Ok(ContentPart::AudioBytes { data: b })
+        Some((mime, data)) if mime.starts_with("image/") => {
+            check_image(&mime, &data)?;
+            Ok(ContentPart::ImageBytes {
+                data,
+                detail: Detail::Auto,
+            })
+        }
+        Some((mime, data)) if mime.starts_with("audio/") => {
+            check_audio(&mime[6..], &data)?;
+            Ok(ContentPart::AudioBytes { data })
         }
         Some((mime, b)) if mime == "application/pdf" || mime.is_empty() => {
             Ok(ContentPart::PdfBytes { data: b })
@@ -516,12 +601,7 @@ fn decode_inline_file(
             if b.starts_with(b"%PDF-") || ext.as_deref() == Some("pdf") {
                 return Ok(ContentPart::PdfBytes { data: b });
             }
-            let is_image_magic = b.starts_with(b"\x89PNG\r\n\x1a\n")
-                || b.starts_with(&[0xff, 0xd8, 0xff])
-                || b.starts_with(b"GIF87a")
-                || b.starts_with(b"GIF89a")
-                || (b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP");
-            if is_image_magic
+            if image_mime(&b).is_some()
                 || matches!(
                     ext.as_deref(),
                     Some("png" | "jpg" | "jpeg" | "gif" | "webp")
@@ -532,12 +612,7 @@ fn decode_inline_file(
                     detail: Detail::Auto,
                 });
             }
-            let is_audio_magic = (b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE")
-                || b.starts_with(b"fLaC")
-                || b.starts_with(b"OggS")
-                || b.starts_with(b"ID3")
-                || crate::audio::is_raw_mp3_bytes(&b);
-            if is_audio_magic
+            if audio_format(&b).is_some()
                 || matches!(
                     ext.as_deref(),
                     Some("wav" | "mp3" | "flac" | "ogg" | "opus")
@@ -582,10 +657,11 @@ impl ChatRequest {
     #[cfg(feature = "cli")]
     #[doc(hidden)]
     pub fn has_chat_only_template_options(payload: &Value) -> bool {
-        // Anthropic Messages also accepts thinking and an object-valued tool choice.
+        // Anthropic Messages also accepts thinking, context management and
+        // an object-valued tool choice.
         payload.as_object().is_some_and(|fields| {
             fields.iter().any(|(key, value)| {
-                key != "thinking"
+                !matches!(key.as_str(), "thinking" | "context_management")
                     && !(key == "tool_choice" && value.is_object())
                     && is_template_option(key, value)
             })
@@ -630,32 +706,23 @@ fn chat_to_canonical(request: &ChatRequest) -> Result<Request, Error> {
                             });
                         }
                         ChatPart::ImageUrl { image_url } => {
-                            let Some((_mime, bytes)) = decode_data_uri(&image_url.url)? else {
-                                return Err(Error::Unsupported(
-                                    "remote image URLs cannot be fetched offline; supply a base64 data URI".into(),
-                                ));
-                            };
                             content.push(ContentPart::ImageBytes {
-                                data: bytes,
+                                data: inline_media(Some(&image_url.url), "image/")?,
                                 detail: image_url.detail,
                             });
                         }
                         ChatPart::InputAudio { input_audio } => {
                             let bytes = decode_base64_relaxed(&input_audio.data)?;
                             let fmt = input_audio.format.trim().to_ascii_lowercase();
-                            if matches!(
-                                fmt.as_str(),
-                                "wav" | "mp3" | "mpeg" | "flac" | "ogg" | "opus"
-                            ) {
-                                content.push(ContentPart::AudioBytes { data: bytes });
-                            } else {
-                                return Err(Error::Unsupported(format!(
-                                    "unsupported inline audio format {}",
-                                    input_audio.format
-                                )));
-                            }
+                            check_audio(&fmt, &bytes)?;
+                            content.push(ContentPart::AudioBytes { data: bytes });
                         }
                         ChatPart::File { file } => {
+                            if file.file_id.is_some() {
+                                return Err(Error::Unsupported(
+                                    "remote chat files cannot be counted offline".into(),
+                                ));
+                            }
                             content.push(decode_inline_file(
                                 file.file_data.as_deref(),
                                 file.filename.as_deref(),
@@ -908,15 +975,26 @@ fn count_schema_property(counter: &Counter, name: &str, prop: &Value) -> Result<
 pub(crate) fn count_canonical(
     counter: &Counter,
     request: &Request,
+    capture: Option<&mut crate::request::SectionCapture>,
+) -> Result<RequestCount, Error> {
+    count_with_frame(counter, request, capture, None)
+}
+
+fn count_with_frame(
+    counter: &Counter,
+    request: &Request,
     mut capture: Option<&mut crate::request::SectionCapture>,
+    frame: Option<direct::Frame>,
 ) -> Result<RequestCount, Error> {
     let mut breakdown = CountBreakdown::default();
     let mut warnings = Vec::new();
     if counter.model.uses_harmony() {
         warnings.push("harmony_framing_not_modeled".into());
     }
-    // Assistant reply primer (OpenAI Cookbook Chat Completions framing).
-    add_tokens(&mut breakdown.framing, 3)?;
+    // The direct estimates use a two-token primer and six tokens for
+    // assistant text. Keep the Cookbook framing for all other shapes.
+    let tool_frame = frame.as_ref().and_then(|f| f.tool.as_ref());
+    add_tokens(&mut breakdown.framing, if frame.is_some() { 2 } else { 3 })?;
     let mut role_cache = [None::<u64>; 5];
     let mut role_tokens = |role: Role| -> Result<u64, Error> {
         let idx = match role {
@@ -952,27 +1030,55 @@ pub(crate) fn count_canonical(
         }
     }
     for msg in &request.messages {
-        let msg_frame = 3u64.saturating_add(role_tokens(msg.role)?);
+        let mut msg_frame = 3u64.saturating_add(role_tokens(msg.role)?);
+        if frame.is_some() && msg.role == Role::Assistant && msg.tool_calls.is_empty() {
+            add_tokens(&mut msg_frame, 2)?;
+        }
         add_tokens(&mut breakdown.framing, msg_frame)?;
         let mut msg_bd = CountBreakdown::default();
         if let Some(name) = &msg.name {
             add_tokens(&mut msg_bd.framing, 1)?;
             add_tokens(&mut msg_bd.framing, counter.text_tokens(name)?)?;
         }
-        if let Some(id) = &msg.tool_call_id {
+        if let Some(id) = &msg.tool_call_id
+            && frame.is_none()
+        {
             add_tokens(&mut msg_bd.framing, 1)?;
             add_tokens(&mut msg_bd.framing, counter.text_tokens(id)?)?;
         }
-        for part in &msg.content {
-            count_part(counter, part, &mut msg_bd, &mut warnings)?;
+        if frame.is_some()
+            && msg.content.len() > 1
+            && let Some(text) = msg
+                .content
+                .iter()
+                .map(|p| match p {
+                    ContentPart::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Option<String>>()
+        {
+            msg_bd.text = counter.text_tokens(&text)?;
+        } else {
+            for part in &msg.content {
+                count_part(counter, part, &mut msg_bd, &mut warnings)?;
+            }
         }
         for call in &msg.tool_calls {
-            add_tokens(&mut msg_bd.tools, 4)?;
-            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.name)?)?;
-            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.arguments)?)?;
-            if let Some(id) = &call.id {
-                add_tokens(&mut msg_bd.tools, counter.text_tokens(id)?)?;
+            if let Some(direct::ToolFrame::Function { chat, .. }) = tool_frame {
+                // Each adjacent call/result pair already has two four-token
+                // message frames. Both ends carry the qualified function name.
+                let qualified = counter.text_tokens(&format!("functions.{}", call.name))?;
+                add_tokens(&mut msg_bd.tools, if *chat { 9 } else { 10 })?;
+                add_tokens(&mut msg_bd.tools, qualified)?;
+                add_tokens(&mut msg_bd.tools, qualified)?;
+            } else {
+                add_tokens(&mut msg_bd.tools, 4)?;
+                add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.name)?)?;
+                if let Some(id) = &call.id {
+                    add_tokens(&mut msg_bd.tools, counter.text_tokens(id)?)?;
+                }
             }
+            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.arguments)?)?;
         }
         if let Some(reasoning) = &msg.reasoning_content {
             add_tokens(&mut msg_bd.text, counter.text_tokens(reasoning)?)?;
@@ -984,17 +1090,40 @@ pub(crate) fn count_canonical(
         }
     }
     if !request.tools.is_empty() {
-        let (tool_tok, weights) = count_tool_definitions_with_weights(counter, &request.tools)?;
+        let (tool_tok, weights) = match tool_frame {
+            Some(direct::ToolFrame::Function {
+                declaration: Some(declaration),
+                chat,
+            }) => {
+                let body = counter.text_tokens(declaration)?;
+                let mut tokens = body;
+                add_tokens(&mut tokens, if *chat { 91 } else { 9 })?;
+                (tokens, vec![body])
+            }
+            Some(direct::ToolFrame::Computer) => {
+                // The computer section is appended after all client functions.
+                let (_, functions) = request.tools.split_last().expect("nonempty tools");
+                let (mut tokens, mut weights) =
+                    count_tool_definitions_with_weights(counter, functions)?;
+                add_tokens(&mut tokens, 811)?;
+                weights.push(811);
+                (tokens, weights)
+            }
+            _ => count_tool_definitions_with_weights(counter, &request.tools)?,
+        };
         add_tokens(&mut breakdown.tools, tool_tok)?;
         if let Some(cap) = capture {
             cap.tool_weights = Some(weights);
         }
     }
     if let Some(schema) = &request.response_format {
-        add_tokens(
-            &mut breakdown.response_format,
-            crate::request::memoized_schema_tokens(counter, schema)?,
-        )?;
+        if let Some((name, body)) = frame.as_ref().and_then(|f| f.schema.as_ref()) {
+            breakdown.response_format = 6;
+            add_tokens(&mut breakdown.response_format, counter.text_tokens(name)?)?;
+            add_tokens(&mut breakdown.response_format, counter.text_tokens(body)?)?;
+        } else {
+            breakdown.response_format = crate::request::memoized_schema_tokens(counter, schema)?;
+        }
     }
     let method = match counter.model().id.as_str() {
         "gpt-4o" | "gpt-4o-mini" | "gpt-4o-2024-08-06" => {
@@ -1018,8 +1147,13 @@ fn inline_media(url: Option<&str>, family: &str) -> Result<Vec<u8>, Error> {
             "supply an inline {family} data URL for offline counting"
         ))
     })?;
-    if !mime.starts_with(family) || bytes.is_empty() {
-        return Err(Error::Invalid(format!("invalid inline {family} data")));
+    if family == "image/" {
+        check_image(&mime, &bytes)?;
+    } else {
+        let format = mime
+            .strip_prefix("audio/")
+            .ok_or_else(|| Error::Invalid("expected an inline audio media type".into()))?;
+        check_audio(format, &bytes)?;
     }
     Ok(bytes)
 }
@@ -1087,16 +1221,8 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
                 });
             }
             ResponsesPart::InputImage { image_url, detail } => {
-                let url = image_url.as_deref().ok_or_else(|| {
-                    Error::Unsupported("input_image requires an inline data URI offline".into())
-                })?;
-                let Some((_mime, bytes)) = decode_data_uri(url)? else {
-                    return Err(Error::Unsupported(
-                        "remote image URLs cannot be fetched offline".into(),
-                    ));
-                };
                 parts.push(ContentPart::ImageBytes {
-                    data: bytes,
+                    data: inline_media(image_url.as_deref(), "image/")?,
                     detail: *detail,
                 });
             }
@@ -1120,7 +1246,7 @@ fn convert_responses_parts(ps: &[ResponsesPart]) -> Result<Vec<ContentPart>, Err
                 file_url,
                 filename,
             } => {
-                if file_data.is_none() && file_url.is_some() {
+                if file_url.is_some() {
                     return Err(Error::Unsupported(
                         "remote file URLs cannot be fetched offline; supply inline file_data"
                             .into(),
@@ -1146,23 +1272,6 @@ fn has_remote_value(v: Option<&Value>) -> bool {
 }
 
 impl ResponsesRequest {
-    // Direct Responses only. See docs/studies/route-framing.md for the
-    // observed input_text requests and the two equivalent string forms.
-    fn uses_six_token_frame(&self, id: &str) -> bool {
-        matches!(
-            id,
-            "gpt-5" | "gpt-5-mini" | "gpt-5-nano" | "gpt-5.4" | "gpt-5.6-luna" | "o3" | "o3-pro"
-        ) && self.model.as_deref().is_none_or(|model| model == id)
-            && self.text.is_none()
-            && self.template_options.iter().all(|(key, value)| {
-                key == "reasoning"
-                    && matches!(
-                        value.get("effort").and_then(Value::as_str),
-                        Some("none" | "low")
-                    )
-            })
-    }
-
     fn system_form(&self) -> SystemForm {
         if self.instructions.is_none()
             && let ResponsesInput::Items(items) = &self.input
@@ -1390,8 +1499,7 @@ impl Counter {
         let canonical = request.to_canonical()?;
         let form = request.system_form();
         let mut cap = crate::request::SectionCapture::default();
-        let count = self.count_structured(&canonical, true, Some(&mut cap), form)?;
-        let count = account_for_options(count, &request.template_options);
+        let count = self.count_chat_adapter(request, &canonical, Some(&mut cap))?;
         self.profile_from_count(&canonical, prices, count, cap, form)
     }
 
@@ -1419,9 +1527,21 @@ impl Counter {
         if request.messages.is_empty() {
             return Err(Error::Invalid("chat requires at least one message".into()));
         }
-        let count =
-            self.count_structured(&request.to_canonical()?, true, None, request.system_form())?;
-        Ok(account_for_options(count, &request.template_options))
+        self.count_chat_adapter(request, &request.to_canonical()?, None)
+    }
+
+    fn count_chat_adapter(
+        &self,
+        wire: &ChatRequest,
+        canonical: &Request,
+        capture: Option<&mut crate::request::SectionCapture>,
+    ) -> Result<RequestCount, Error> {
+        let count = if let Some(frame) = direct::chat(self, wire, canonical) {
+            count_with_frame(self, canonical, capture, Some(frame))?
+        } else {
+            self.count_structured(canonical, true, capture, wire.system_form())?
+        };
+        Ok(account_for_options(count, &wire.template_options))
     }
 
     /// Count an OpenAI-compatible Chat Completions request.
@@ -1497,18 +1617,30 @@ impl Counter {
         {
             return Ok((account_for_options(single, &request.template_options), None));
         }
-        let (canonical, extra_warnings) =
+        let (mut canonical, mut extra_warnings) =
             request.to_canonical_with_warnings_inner(reject_remote, Some(&self.model.id))?;
         let mut res = if is_openai_family {
-            let mut r = count_canonical(self, &canonical, capture)?;
-            if plain_input
-                && single_user_text.is_some_and(|text| !text.is_empty())
-                && self.model.provider == "openai"
-                && request.uses_six_token_frame(self.requested_id())
-            {
-                r.breakdown.framing = 6;
-                r.total = r.breakdown.checked_total()?;
+            let frame = if prior_tokens.is_none() {
+                direct::responses(self, request, &canonical)
+            } else {
+                None
+            };
+            if matches!(
+                frame.as_ref().and_then(|f| f.tool.as_ref()),
+                Some(direct::ToolFrame::Computer)
+            ) {
+                // Keep a section for the sole built-in tool in the profile.
+                // The public canonical adapter still exposes only functions.
+                canonical.tools.push(ToolDefinition {
+                    name: "computer".into(),
+                    ..ToolDefinition::default()
+                });
+                extra_warnings = vec![
+                    "Estimated the computer tool declaration. Future actions and screenshots are unknown."
+                        .into(),
+                ];
             }
+            let mut r = count_with_frame(self, &canonical, capture, frame)?;
             r.method = format!("openai_responses/{}", self.text_method());
             r
         } else {

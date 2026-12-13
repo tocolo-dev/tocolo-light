@@ -1,0 +1,55 @@
+# Direct OpenAI request estimates
+
+Use the original Responses or Chat payload with a direct model ID. Converting it to a canonical request loses details needed to choose the frame. The [adapter](../../src/request/openai/direct.rs) limits each rule by model, endpoint, options and input shape. Gateway names, dated aliases, prior counts and unsupported combinations keep their existing estimates.
+
+For plain Responses text, the same estimate covers direct GPT-5 and GPT-6 reasoning models using the ordinary or measured o200k backends. It excludes Codex and healthcare variants. The rule accepts omitted reasoning or effort `none`, `low` or `medium`, with optional context `all_turns`. Chat, output formats and tools have narrower coverage. Some family members and setting combinations have no direct measurement.
+
+## Where a token goes
+
+The ordinary Chat estimate adds three tokens to start a reply and four per message. In the supported recordings, two tokens start the reply. Each user or system message adds four, as does a separate instructions field. An assistant text message adds six. The change saves one token on a user turn and adds one on a user–assistant–user history. Adjacent text parts in one message may form a single token across the join. Distinct messages stay separate. The [direct Astra and Sol recordings](../evidence/dubias-route-results.json) independently give ten framing tokens on all 23 usable instructions-plus-user requests with low reasoning effort.
+
+For [serial calls](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_function_calling_openai_gpt-5_6-luna_can_use_tools_in_multi-turn_conversations.yml), an ID links a call to its adjacent result. The estimate counts the arguments, the result and two copies of the qualified name such as `functions.ping`, plus 18 tokens on Responses or 17 on Chat. This includes both message frames. Changing only the ID leaves the total unchanged. A single supported function uses a TypeScript declaration plus nine tokens on Responses or 91 on Chat. Simple Responses parameters can include described string arrays. A closed strict function with missing parameter descriptions keeps its prior declaration estimate on both the initial request and subsequent calls. Parallel calls, references and complex parameters stay outside this rule.
+
+For a [strict output object](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_with_schema_with_openai_gpt-5_6-luna_accepts_a_json_schema_and_returns_structured_output.yml), add six tokens, the name and compact JSON containing the types, properties and any string enums. Each property must be required exactly once. The required list approximates property order when parsing sorted the keys. The 21 matching requests used only five distinct formats.
+
+On `gpt-5.6-luna`, one non-strict function and a strict output object can share the initial message frame. Two RubyLLM recordings have instructions and a single user message. The [input-count endpoint](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_count_tokens_with_openai_gpt-5_6-luna_counts_instructions_tools_and_structured_output.yml) returned 82 and a [different generation](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/evaluation_uses_evaluator_tools_to_obtain_evidence_before_assessing_the_answer.yml) reported 144 input tokens. Adding the existing declaration costs to one frame matched both. These observations cover one SDK and one model. The combination stays disabled for other options and for history.
+
+A bare [computer declaration](https://github.com/pydantic/pydantic-ai/tree/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/harness/computer_use/cassettes/test_openai_live) adds an estimated 811 tokens on `gpt-5.4-mini` and `gpt-5.5` with a single user string. All 13 examples set reasoning context to `all_turns`. The estimate also accepts an omitted setting. A single future compaction threshold does not supply any earlier context. The declaration can accompany up to two ordinary flat client functions with closed schemas. Each keeps its own declaration cost. In three mixed examples the input error went from 2,430 tokens in total to two, with signed differences of −1, +1 and 0. A second built-in, tool discovery or an action history falls outside this rule. Future actions and screenshots remain unknown.
+
+## Offline replay
+
+The development sample used 173 selected requests from [Pydantic AI](https://github.com/pydantic/pydantic-ai/tree/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests) and [RubyLLM](https://github.com/crmne/ruby_llm/tree/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes). They include 149 Responses, 20 Chat and four input-count requests, with 157 distinct normalized bodies. The Pydantic archive was partial. Only complete recordings with verified file hashes were used. The comparison starts at `b0eecee`. It covers selected text, tool and schema shapes, including some excluded from the final rule. It measures agreement on development data.
+
+| Input | Requests | Matches before → after | Sum of absolute errors in tokens |
+| --- | ---: | ---: | ---: |
+| Text, instructions or history | 65 | 15 → 61 | 96 → 4 |
+| Functions with or without history | 71 | 1 → 57 | 1,820 → 224 |
+| Output format only | 22 | 0 → 21 | 687 → 7 |
+| Functions and format together | 2 | 0 → 2 | 50 → 0 |
+| Computer | 13 | 0 → 13 | 10,530 → 0 |
+| Total | 173 | 16 → 154 | 13,183 → 235 |
+
+In 21 request pairs, the second added a call and its result. Nineteen pairs kept the same settings. The incremental count matched on 15 pairs, up from zero. Six kept the older accounting because they used references or multiple tools with parallel calls disabled. Four changed Chat totals remained one token high and a Responses total was ten high.
+
+On a separate [ReqLLM replay](https://github.com/agentjido/req_llm/tree/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai), matches on 112 buffered direct Responses requests rose from 61 to 67. Another 38 streamed requests went from 15 to 23 matches. Fourteen pairs have the same request after removing streaming options. These panels are not independent. The replay was reserved for evaluating these changes. Earlier single-user estimates used some of these recordings. These estimates can drift with the serving template. Use the recorded provider usage for billing.
+
+An explicitly [strict function](https://developers.openai.com/api/docs/guides/function-calling#strict-mode) must require each property. Responses functions with a described but optional field under `strict: true` keep the general estimate. Tocolo does not validate the entire JSON Schema dialect.
+
+### Separating input from hosted work
+
+A broader replay included 805 recorded requests and 587 comparable totals. Of the 482 comparable direct requests, 165 moved closer to observed usage and none moved farther away. All 105 comparable gateway totals stayed unchanged. This wider replay includes development requests. We grouped the responses after inspecting them for hosted work.
+
+| Direct requests | Cases | Matches before → after | Sum of absolute errors in tokens |
+| --- | ---: | ---: | ---: |
+| No executable hosted tool declared | 458 | 114 → 269 | 25,924 → 9,839 |
+| Hosted tool available, no confirmed execution | 3 | 0 → 0 | 5,079 → 5,079 |
+| Hosted work or continuation visible in response | 21 | 0 → 0 | 247,425 → 247,425 |
+| All comparable direct requests | 482 | 114 → 269 | 278,428 → 262,343 |
+
+The final row includes outputs with evidence of search, code execution or other hosted work. Those recordings do not isolate the initial prompt. Assigning all their subsequent usage to the original tool declarations would inflate the estimate even when no tool ran. For planning, keep a separate reserve for work the service may perform. A [compaction setting](https://developers.openai.com/api/docs/guides/compaction) cannot predict what the service will retain.
+
+### PDF uncertainty
+
+Seven requests in the first row account for 7,156 of the remaining 9,839 tokens of absolute error. They reuse two single-page PDFs. In Pydantic AI recordings for `gpt-6.1-terra`, replacing the same PNG with the same PDF changed [Chat](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_file_format_support/test_probe%5Bopenai_chat-user_prompt%5D.yaml) from 36 to 245 tokens and [Responses](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_file_format_support/test_probe%5Bopenai_responses-user_prompt%5D.yaml) from 37 to 52. Tocolo changed from 38 to 1,136 in both cases. A substitution measures the difference between attachments. It cannot isolate the visual allowance for a page.
+
+[OpenAI's file guide](https://developers.openai.com/api/docs/guides/file-inputs) describes model-dependent automatic detail on Responses. Tocolo still budgets 1,105 visual tokens per page plus locally extracted text, including when the request specifies a detail level. Detailed requests warn about this assumption. The [pinned replay](../live-verification.md#complex-request-regressions) keeps both substitutions visible while we seek more documents and explicit detail controls.

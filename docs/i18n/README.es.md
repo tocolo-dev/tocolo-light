@@ -4,7 +4,7 @@
 
 Tocolo (pronunciado «toko-lo», de *Token Counting Locally*) cuenta o estima los tokens en tu equipo. Antes de enviar una solicitud a un LLM, puedes comprobar si cabe en la ventana de contexto y estimar su coste. También puedes dividir documentos para generar embeddings. La biblioteca de Rust, la CLI y las interfaces para otros lenguajes comparten el mismo motor. El recuento funciona sin conexión, sin claves de API y sin los pesos del modelo.
 
-El [catálogo](../models.md) incluye **770 identificadores de modelo**, contando los alias. Para texto sin formato, 42 permiten un recuento exacto con las codificaciones incluidas y otros 476 al instalar el tokenizador correspondiente. Para los 252 restantes, Tocolo ofrece una estimación. [Cómo medimos la cobertura](../coverage.md)
+El [catálogo](../models.md) incluye **772 identificadores de modelo**, contando los alias. Para texto sin formato, 42 permiten un recuento exacto con las codificaciones incluidas y otros 476 al instalar el tokenizador correspondiente. Para los 254 restantes, Tocolo ofrece una estimación. [Cómo medimos la cobertura](../coverage.md)
 
 ## Prueba en la raíz del repositorio · resultado esperado `2`
 

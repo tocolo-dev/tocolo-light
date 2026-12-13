@@ -409,6 +409,40 @@ fn transferred_image_rules_stay_estimates() {
 }
 
 #[test]
+fn openai_resize_preserves_exact_grid_boundaries_in_both_orientations() {
+    use tocolo::{Detail::*, Error};
+    // Local sizing rules, computed separately with rational scales. Moving a
+    // single pixel across a boundary can add an entire row or column.
+    for (id, detail, w, h, expected) in [
+        ("gpt-4o", High, 37_632, 75_312, 1105),
+        ("gpt-4o", High, 37_632, 75_313, 1445),
+        ("gpt-5.4", Auto, 1659, 1659, 3000),
+        ("gpt-5.4", Original, 8800, 1220, 5866),
+        ("gpt-5.4", Original, 8800, 1221, 6092),
+        ("gpt-5.5", Auto, 3311, 3311, 12000),
+        ("gpt-5.5", Auto, 4356, 5625, 11933),
+        ("gpt-5.5", Auto, 10400, 4771, 11739),
+        ("gpt-6-astra", High, u32::MAX, 1, 2458),
+        ("gpt-6-astra", Original, 6400, 4800, 36000),
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        for (w, h) in [(w, h), (h, w)] {
+            assert_eq!(
+                c.image(w, h, detail).unwrap().tokens,
+                expected,
+                "{id} {w}×{h}"
+            );
+        }
+    }
+    // At the edge cap, 3289 scales to 448.5. Rounding to 449 requires
+    // 15 rows of 2048 patches, beyond the 30,000-patch ceiling.
+    let c = Counter::new("gpt-6-astra", Options::default()).unwrap();
+    for (w, h) in [(6400, 4801), (480590, 3289), (3289, 480590)] {
+        assert!(matches!(c.image(w, h, Original), Err(Error::Invalid(_))));
+    }
+}
+
+#[test]
 fn deprecated_openai_images_support_only_unresized_patch_counts() {
     use tocolo::{Detail::*, Error, Quality};
 
@@ -815,10 +849,9 @@ fn pdf_pages_without_text_warn_even_in_mixed_documents() {
 #[test]
 fn pdf_text_spacing_does_not_depend_on_numeric_spelling() {
     let counter = Counter::new("gpt-4o", Options::default()).unwrap();
-    let tokens = |offset: &str| {
+    let array = |operands: &str| {
         let mut pdf = lopdf::Document::load_mem(include_bytes!("fixtures/two-pages.pdf")).unwrap();
-        let text =
-            format!("BT /F1 12 Tf [(foo) {offset} (bar) {offset} (foo) {offset} (bar)] TJ ET");
+        let text = format!("BT /F1 12 Tf [{operands}] TJ ET");
         pdf.change_page_content(pdf.get_pages()[&1], text.into_bytes())
             .unwrap();
         let mut bytes = Vec::new();
@@ -830,10 +863,30 @@ fn pdf_text_spacing_does_not_depend_on_numeric_spelling() {
             .unwrap()
             .tokens
     };
+    let tokens = |offset: &str| {
+        array(&format!(
+            "(foo) {offset} (bar) {offset} (foo) {offset} (bar)"
+        ))
+    };
     let spaced = tokens("-220");
     assert_ne!(spaced, tokens("0"));
     assert_eq!(spaced, tokens("-220.0"));
     assert_eq!(spaced, tokens("-220.5"));
+    assert_eq!(spaced, array("(foo bar foo bar)"));
+    for explicit in [
+        "(foo ) -220 (bar ) -220.5 (foo ) -220 (bar)",
+        "(foo) -220 ( bar) -220.5 ( foo) -220 ( bar)",
+        "(foo) -220 () ( bar) -220 -220 (foo ) -220 (bar)",
+    ] {
+        assert_eq!(spaced, array(explicit), "{explicit}");
+    }
+    // Literal double spaces are user text, even around a large adjustment.
+    let literal = array("(foo  bar  foo  bar)");
+    assert_ne!(spaced, literal);
+    assert_eq!(
+        literal,
+        array("(foo ) -220 ( bar ) -220 ( foo ) -220 ( bar)")
+    );
 }
 
 #[test]
@@ -1402,4 +1455,95 @@ fn explicit_inputs_must_resolve_to_regular_files() {
             .unwrap()
             .tokens
     );
+}
+
+#[test]
+fn gemini_generation_uses_separate_image_page_video_and_audio_budgets() {
+    use tocolo::{AudioDirection, Detail, Quality};
+    for id in [
+        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-4-argon",
+        "gemini-4-hydrogen",
+    ] {
+        let c = Counter::new(id, Options::default()).unwrap();
+        for (w, h, expected) in [
+            (96, 92, 1088),
+            (597, 566, 1088),
+            (128, 128, 1089),
+            (400, 301, 1102),
+            (1280, 800, 1092),
+            (1, u32::MAX, 1120),
+        ] {
+            let count = c.image(w, h, Detail::Auto).unwrap();
+            assert_eq!(
+                (count.tokens, count.quality),
+                (expected, Quality::Estimate),
+                "{id} {w}×{h}"
+            );
+            assert_eq!(count.tokens, c.image(h, w, Detail::Auto).unwrap().tokens);
+        }
+        assert_eq!(
+            c.audio(16000, 16000, AudioDirection::Input).unwrap().tokens,
+            25
+        );
+        let pdf = c
+            .pdf_bytes(include_bytes!("fixtures/two-pages.pdf"))
+            .unwrap();
+        assert_eq!(
+            (pdf.tokens, pdf.visual_allowance, pdf.pages),
+            (1040, 1040, 2)
+        );
+        assert_eq!(pdf.quality, Quality::Estimate);
+        assert!(pdf.extracted_text.is_none());
+        let video = |ms, w, h| {
+            c.video(ms, None, Some(w), Some(h), Detail::Auto)
+                .unwrap()
+                .tokens
+        };
+        assert_eq!(video(0, 160, 90), 0);
+        assert_eq!(video(1, 160, 90), 66);
+        assert_eq!(video(1334, 160, 90), 66);
+        assert_eq!(video(1334, 176, 144), 63);
+        assert_eq!(video(4000, 256, 144), 264);
+        assert_eq!(
+            c.video(1000, None, None, None, Detail::Auto)
+                .unwrap()
+                .tokens,
+            70
+        );
+        assert_eq!(
+            c.video(1000, None, None, None, Detail::High)
+                .unwrap()
+                .tokens,
+            280
+        );
+        assert!(c.video(1000, None, None, None, Detail::Original).is_err());
+        assert!(
+            c.video(u64::MAX, Some(1000.0), None, None, Detail::Auto)
+                .is_err()
+        );
+    }
+    // An image-output model reports a fixed input charge on the same asset.
+    for id in ["gemini-3.1-flash-image", "gemini-3.1-flash-lite-image"] {
+        let count = Counter::new(id, Options::default())
+            .unwrap()
+            .image(96, 92, Detail::Auto)
+            .unwrap();
+        assert_eq!((count.tokens, count.quality), (1120, Quality::Estimate));
+    }
+    let old = Counter::new("gemini-2.5-flash", Options::default()).unwrap();
+    assert_eq!(
+        old.audio(16000, 16000, AudioDirection::Input)
+            .unwrap()
+            .tokens,
+        32
+    );
+    assert_eq!(
+        old.pdf_bytes(include_bytes!("fixtures/two-pages.pdf"))
+            .unwrap()
+            .tokens,
+        516
+    );
+    assert_eq!(old.image(96, 92, Detail::Auto).unwrap().tokens, 258);
 }

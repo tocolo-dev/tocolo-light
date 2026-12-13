@@ -770,10 +770,10 @@ fn cache_breakpoints_alone_do_not_discount_quoted_input() {
         .to_string(),
     )
     .unwrap();
-    let run = |command: &str| {
+    let run = |command: &str, model: &str| {
         let mut c = cmd();
         c.args([command, model]);
-        if command != "anthropic-messages" {
+        if command != "anthropic-messages" && model == "claude-sonnet-4-6" {
             c.arg("--price-sheet").arg(&sheet);
         }
         if command == "batch-jsonl" {
@@ -788,9 +788,9 @@ fn cache_breakpoints_alone_do_not_discount_quoted_input() {
     for marker in [json!({"type":"ephemeral"}), json!({})] {
         let row = json!({"messages":[{"role":"user","content":"hi"}],"cache_control": marker});
         std::fs::write(&path, row.to_string()).unwrap();
-        let count = run("anthropic-messages");
-        let profile = run("profile");
-        let batch = run("batch-jsonl");
+        let count = run("anthropic-messages", model);
+        let profile = run("profile", model);
+        let batch = run("batch-jsonl", model);
         let total = count["total"].as_u64().unwrap();
         assert!(total > 7);
         assert_eq!(
@@ -822,6 +822,19 @@ fn cache_breakpoints_alone_do_not_discount_quoted_input() {
             );
         }
     }
+    let zero = json!({
+        "system":[{"type":"text","text":" ","cache_control":{"type":"ephemeral"}}],
+        "messages":[{"role":"user","content":"hello"}]
+    });
+    std::fs::write(&path, zero.to_string()).unwrap();
+    let batch = run("batch-jsonl", "claude-sonnet-5-5");
+    assert_eq!(batch["cacheable_input_tokens"], 0);
+    assert!(
+        batch["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("cache reads")
+    );
 }
 
 #[test]
@@ -849,6 +862,14 @@ fn claude_profiles_preserve_forced_tool_choice_and_thinking_warnings() {
         assert_eq!(run("batch-jsonl")["total_input_tokens"], native["total"]);
         profile
     };
+    let edits = probe(json!({
+        "messages":messages,
+        "context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]}
+    }));
+    assert_eq!(
+        edits["warnings"],
+        json!(["anthropic_context_management_not_counted"])
+    );
     let forced = probe(json!({
         "messages":messages,
         "tools":[{"name":"x","input_schema":{"type":"object"}}],
@@ -946,6 +967,7 @@ fn profile_preserves_tools_and_output_schema() {
 
 #[test]
 fn chat_fields_survive_profile_and_batch_autodetection() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("requests.jsonl");
@@ -1005,7 +1027,42 @@ fn chat_fields_survive_profile_and_batch_autodetection() {
     reasoning["reasoning_content"] = json!("one two three four five six seven");
     let mut call = assistant.clone();
     call["function_call"] = json!({"name":"lookup","arguments":"{}"});
+    let split = json!({"role":"user","content":[
+        {"type":"text","text":"hel"}, {"type":"text","text":"lo"}
+    ]});
+    let photo = STANDARD.encode(include_bytes!("fixtures/square.png"));
+    let pdf = STANDARD.encode(include_bytes!("fixtures/two-pages.pdf"));
     for (model, request) in [
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[user,{"role":"assistant","content":"ok","refusal":"I cannot help with this request."},user]}),
+        ),
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[user,{"role":"assistant","content":[{"type":"refusal","refusal":"No."}]},user]}),
+        ),
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[{"role":"user","content":[
+                {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{photo}")}},
+                {"type":"text","text":"hello"}
+            ]}]}),
+        ),
+        (
+            "claude-sonnet-4-6",
+            json!({"messages":[{"role":"user","content":[
+                {"type":"file","file":{"filename":"two-pages.pdf","file_data":format!("data:application/pdf;base64,{pdf}")}},
+                {"type":"text","text":"hello"}
+            ]}]}),
+        ),
+        (
+            "gpt-6.1-terra",
+            json!({"model":"gpt-6.1-terra","messages":[split]}),
+        ),
+        (
+            "gpt-5.6-luna",
+            json!({"model":"gpt-5.6-luna","messages":[user,assistant,user]}),
+        ),
         (
             "gpt-4o",
             json!({"messages":[user],"functions":[{"name":"lookup","description":"Find a city"}]}),
@@ -1043,6 +1100,59 @@ fn chat_fields_survive_profile_and_batch_autodetection() {
         }
         assert_eq!(batch["total_input_tokens"], chat["total"]);
         assert_eq!(batch["estimated_cost"], profile["estimated_cost"]);
+        let envelope = json!({"url":"/v1/chat/completions","body":request});
+        let out = run("batch-jsonl", model, &envelope);
+        assert!(out.status.success(), "{model} {out:?}");
+        let nested: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(nested["total_input_tokens"], chat["total"]);
+    }
+    let prior_audio =
+        json!({"messages":[user,{"role":"assistant","content":"ok","audio":{"id":"remote"}},user]});
+    for command in ["chat", "profile", "batch-jsonl"] {
+        assert!(
+            !run(command, "claude-sonnet-4-6", &prior_audio)
+                .status
+                .success()
+        );
+    }
+    // The batch endpoint can identify Chat even if the only model ID is
+    // the CLI argument. A bare list without either cue stays canonical.
+    let body = json!({"messages":[split]});
+    let envelope = json!({"url":"/v1/chat/completions","body":body});
+    let result = |operation: &str, input: &Value| {
+        let out = run(operation, "gpt-6.1-terra", input);
+        assert!(out.status.success(), "{operation} {out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(
+        result("batch-jsonl", &envelope)["total_input_tokens"],
+        result("chat", &body)["total"]
+    );
+    assert_eq!(result("profile", &body)["breakdown"]["text"], 2);
+    for (explicit, request) in [
+        (
+            "responses",
+            json!({"input":"Hi","response_format":{"type":"json_object"}}),
+        ),
+        (
+            "responses",
+            json!({"input":"Hi","functions":[{"name":"ping"}]}),
+        ),
+        (
+            "chat",
+            json!({"messages":[user],"text":{"format":{"type":"json_object"}}}),
+        ),
+        (
+            "chat",
+            json!({"messages":[user],"previous_response_id":"remote"}),
+        ),
+    ] {
+        for command in [explicit, "profile", "batch-jsonl"] {
+            assert!(
+                !run(command, "gpt-5.4", &request).status.success(),
+                "{command} accepted {request}"
+            );
+        }
     }
     for request in [
         json!({"messages":[user],"input":"extra input"}),
@@ -1064,6 +1174,11 @@ fn chat_fields_survive_profile_and_batch_autodetection() {
     for request in [
         json!({"params":{"messages":[user]},"body":{"input":"lost"}}),
         json!({"request":{"messages":[user]},"input":"lost"}),
+        json!({"body":{"input":"Hi"},"previous_response_id":"remote"}),
+        json!({"body":{"input":"Hi"},"conversation":{"id":"remote"}}),
+        json!({"params":{"messages":[user]},"tools":[{"name":"ping"}]}),
+        json!({"request":{"contents":[{"parts":[{"text":"hi"}]}]},"generationConfig":{"responseSchema":{}}}),
+        json!({"body":false,"input":"lost"}),
         json!({"text":"hi","system":"lost"}),
     ] {
         assert!(!run("batch-jsonl", "gpt-4o", &request).status.success());
@@ -1083,6 +1198,56 @@ fn chat_fields_survive_profile_and_batch_autodetection() {
             );
         }
     }
+}
+
+#[test]
+fn batch_preserves_route_when_model_is_outside_the_body() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gateway.jsonl");
+    let run = |request: Value, override_model: bool| {
+        std::fs::write(&path, request.to_string()).unwrap();
+        let mut c = cmd();
+        c.args(["batch-jsonl", "gpt-5.4"]);
+        if override_model {
+            c.arg("--override-model");
+        }
+        let out = c.arg(&path).output().unwrap();
+        out.status.success().then(|| {
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["total_input_tokens"]
+                .as_u64()
+                .unwrap()
+        })
+    };
+    let body = json!({"messages":[{"role":"user","content":"Hi"}],
+        "tools":[{"type":"function","function":{"name":"ping","description":"Ping the server.",
+        "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}}]});
+    let alias = "openrouter/openai/gpt-5.4";
+    let path = "/v1/chat/completions";
+    let mut row = json!({"custom_id":"row","url":path,"body":body});
+    assert_eq!(run(row.clone(), false), Some(116));
+    row["model"] = json!(alias);
+    assert_eq!(run(row.clone(), false), Some(32));
+    assert_eq!(run(row.clone(), true), Some(116));
+    row["body"]["model"] = json!(alias);
+    assert_eq!(run(row.clone(), false), Some(32));
+    row["model"] = json!("gpt-5.4");
+    assert_eq!(run(row.clone(), false), None);
+    row["model"] = Value::Null;
+    assert_eq!(run(row, false), Some(32));
+    for url in [
+        "https://openrouter.ai/api/v1/chat/completions",
+        "//proxy.example/v1/chat/completions",
+    ] {
+        assert_eq!(run(json!({"url":url,"body":body}), false), None);
+    }
+    assert_eq!(
+        run(
+            json!({"url":format!("https://api.openai.com{path}"),"body":body}),
+            false
+        ),
+        Some(116)
+    );
 }
 
 #[test]

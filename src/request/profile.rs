@@ -294,8 +294,9 @@ impl Counter {
             });
         }
 
-        let captured_msgs = if cap.additive_messages && cap.messages.len() == request.messages.len()
-        {
+        // Turn-dependent framing prevents subtraction during trimming, but
+        // the original message attribution is still valid for this profile.
+        let captured_msgs = if cap.messages.len() == request.messages.len() {
             Some(std::mem::take(&mut cap.messages))
         } else {
             None
@@ -369,9 +370,7 @@ impl Counter {
                     let ct = if is_gemini {
                         crate::request::gemini::count_tool_call_tokens(self, call)?
                     } else if is_claude {
-                        12u64
-                            .saturating_add(self.text_tokens(&call.name)?)
-                            .saturating_add(self.text_tokens(&call.arguments)?)
+                        super::anthropic::serialized_tool_call(self, &call.name, &call.arguments)?
                     } else if uses_ow_template && let Some(style) = template_style {
                         crate::request::templates::count_open_weight_tool_call(self, style, call)?
                     } else if is_openai {

@@ -79,6 +79,79 @@ def gemini_schema(config):
     return False
 
 
+def objects(items):
+    if isinstance(items, list):
+        yield from (item for item in items if isinstance(item, dict))
+
+
+def history_controls(body):
+    """Inspect only provider content slots. Arguments and schemas can mimic messages."""
+    flags = set()
+    calls = {
+        "tool_use", "tool_result", "function_call", "function_call_output",
+        "video_read_call", "video_read_call_output",
+    }
+    media = {
+        "image", "image_url", "input_image", "document", "file", "input_file",
+        "audio", "input_audio", "video", "input_video", "video_url",
+        "input_video_reference",
+    }
+
+    def inspect(part, *, nested=False):
+        kind = part.get("type")
+        if isinstance(kind, str) and kind in media:
+            flags.add("media")
+        if any(
+            part.get(k) is not None
+            for k in ("inlineData", "inline_data", "fileData", "file_data")
+        ):
+            flags.add("media")
+        if part.get("mediaResolution") or part.get("media_resolution"):
+            flags.add("media_resolution")
+        if nested:
+            return
+        if isinstance(kind, str) and kind in calls:
+            flags.add("tool_history")
+        if kind == "video_read_call_output":
+            output = part.get("output")
+            if isinstance(output, dict) and (
+                output.get("frames") or output.get("audio") is not None
+            ):
+                flags.add("media")
+        if (
+            kind in ("thinking", "redacted_thinking", "reasoning")
+            or part.get("thought") is True
+        ):
+            flags.add("thinking_history")
+        if part.get("thoughtSignature") or part.get("thought_signature"):
+            flags.add("signature")
+        if part.get("functionCall") or part.get("function_call"):
+            flags.add("tool_history")
+        reply = part.get("functionResponse") or part.get("function_response")
+        if isinstance(reply, dict):
+            flags.add("tool_history")
+            for item in objects(reply.get("parts")):
+                inspect(item, nested=True)
+        if kind in ("tool_result", "function_call_output"):
+            for item in objects(part.get("content" if kind == "tool_result" else "output")):
+                inspect(item, nested=True)
+
+    for key in ("contents", "messages", "input", "system"):
+        for message in objects(body.get(key)):
+            inspect(message)
+            if message.get("tool_calls") or message.get("role") in ("function", "tool"):
+                flags.add("tool_history")
+            if any(
+                message.get(k)
+                for k in ("reasoning_details", "reasoning_content", "reasoning")
+            ):
+                flags.add("thinking_history")
+            for field in ("parts", "content"):
+                for part in objects(message.get(field)):
+                    inspect(part)
+    return flags
+
+
 def request_controls(body):
     """Classify verified wire fields without retaining the user's text or schemas."""
     labels = []
@@ -92,6 +165,18 @@ def request_controls(body):
             labels.append("tools")
         if any(isinstance(t, dict) and t.get("input_examples") for t in tools):
             labels.append("input_examples")
+    choice = body.get("tool_choice")
+    if choice is not None:
+        # Keep a closed vocabulary. Never include a function name or raw mode.
+        mode = choice.get("type") if isinstance(choice, dict) else choice
+        if mode in ("tool", "function"):
+            labels.append("forced_tool")
+        elif mode in ("any", "required"):
+            labels.append("tool_choice_required")
+        elif mode in ("auto", "none"):
+            labels.append(f"tool_choice_{mode}")
+        else:
+            labels.append("tool_choice")
     config = body.get("generationConfig") or body.get("generation_config") or {}
     formats = (
         body.get("output_format"),
@@ -106,6 +191,20 @@ def request_controls(body):
     mode = (body.get("thinking") or {}).get("type")
     if mode in ("enabled", "adaptive", "disabled"):
         labels.append(f"thinking_{mode}")
+    if config.get("thinkingConfig") is not None or config.get("thinking_config") is not None:
+        labels.append("thinking_config")
+    if body.get("reasoning") is not None or body.get("reasoning_effort") is not None:
+        labels.append("reasoning")
+    if body.get("context_management"):
+        labels.append("context_management")
+    if any(body.get(key) for key in ("previous_response_id", "conversation", "cachedContent", "cached_content")):
+        labels.append("remote_context")
+    if config.get("audioTranscriptionConfig") is not None or config.get("audio_transcription_config") is not None:
+        labels.append("transcription_config")
+    history = history_controls(body)
+    if config.get("mediaResolution") or config.get("media_resolution"):
+        history.add("media_resolution")
+    labels.extend(sorted(history))
     return "+".join(labels) or "other"
 
 
@@ -139,6 +238,8 @@ def summarize(rows, previous=None, *, by_controls=False):
             "over_by_10_or_more": sum(x >= 10 for x in errors),
             "min_error": min(errors),
             "max_error": max(errors),
+            "total_absolute_error": sum(absolute),
+            "signed_error": sum(errors),
             "mean_absolute_error": sum(absolute) / len(errors),
             # Nearest-rank percentile. For fewer than 20 cases this is the maximum.
             "p95_absolute_error": absolute[(95 * len(errors) - 1) // 100],
@@ -170,8 +271,12 @@ def compare(rows, baseline):
                 before[k] == row[k]
                 for k in ("provider", "endpoint", "model", "observed", "wire_sha256")
             )
-            and type(before["error"]) is type(before["local"]) is int
-            and before["error"] == before["local"] - row["observed"],
+            and all(
+                type(r["error"]) is type(r["local"]) is type(r["observed"]) is int
+                and min(r["local"], r["observed"]) >= 0
+                and r["error"] == r["local"] - r["observed"]
+                for r in (before, row)
+            ),
             "baseline uses different models or has inconsistent measurements",
         )
     return {key: r["error"] for key, r in prior.items()}

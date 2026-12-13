@@ -38,13 +38,14 @@ class ReleaseCheck(unittest.TestCase):
                 "routes": {"provider": {"status": "passed", "observations": 1}}
             },
         )
-        for name in ("inventory", "inventory-hf"):
+        for name in ("inventory", "inventory-hf", "contracts", "closed", "performance"):
             self.data[name]["library_sha256"] = (
-                "a" if name == "inventory" else "b"
+                "b" if name == "inventory-hf" else "a"
             ) * 64
             self.data[name]["features"] = "cli,ffi,parallel" + (
                 ",hf-tokenizers" if name == "inventory-hf" else ""
             )
+        for name in ("inventory", "inventory-hf"):
             self.data[name]["results"] = {
                 "catalog": {"status": "passed"},
                 "manifest": {"status": "passed"},
@@ -252,6 +253,26 @@ class ReleaseCheck(unittest.TestCase):
                 )
             ],
         }
+        examples = []
+        for route, count in (("vertex", 9), ("developer", 10), ("messages", 8)):
+            sample = {"index": 0, "field": "total", "observed": count}
+            if route == "messages":
+                sample["max_error"] = 1
+            else:
+                sample.update(pair="same", wire_sha256="body")
+            files["references.json"].append({
+                "file": "request-" + route,
+                "sha256": route,
+                "route": route,
+                "model": "model",
+                "samples": [sample],
+            })
+            examples.append({
+                "recording_sha256": route, "index": 0, "wire_sha256": "body",
+                "route": route, "model": "model", "field": "total",
+                "quality": "estimate", "local": 9, "observed": count, "error": 9 - count,
+            })
+        self.data["closed"]["results"]["usage_recordings"]["complex_inputs"] = examples
         self.enterContext(patch("report.read", side_effect=lambda p: files[p.name]))
 
     def check(self):
@@ -299,6 +320,25 @@ class ReleaseCheck(unittest.TestCase):
                 self.check()
         rows.pop()
         with self.assertRaisesRegex(AssertionError, "direct request replay"):
+            self.check()
+
+    def test_complex_replay_requires_complete_comparable_evidence(self):
+        rows = self.data["closed"]["results"]["usage_recordings"]["complex_inputs"]
+        for index, change in [
+            (0, {"wire_sha256": "other"}),
+            (1, {"local": 10, "error": 0}),
+            (1, {"quality": "exact"}),
+            (2, {"observed": 9, "error": 0}),
+            (2, {"local": 10, "error": 2}),
+            (2, {"field": "images"}),
+            (2, {"index": 1}),
+            (2, {"local": 9.0}),
+        ]:
+            with self.subTest(change=change), patch.dict(rows[index], change):
+                with self.assertRaises(AssertionError):
+                    self.check()
+        rows.pop()
+        with self.assertRaisesRegex(AssertionError, "missing request-"):
             self.check()
 
     def test_embedding_regression_also_fails_the_standalone_closed_lane(self):
@@ -358,6 +398,41 @@ class ReleaseCheck(unittest.TestCase):
         ]
         with self.assertRaisesRegex(AssertionError, "repeated native build"):
             self.check()
+
+    def test_native_checks_use_the_inventory_build(self):
+        hf = self.data["inventory-hf"]
+        for lane in ("contracts", "closed", "performance"):
+            for field, value in [
+                ("features", hf["features"]),
+                ("library_sha256", hf["library_sha256"]),
+                ("library_sha256", "c" * 64),
+                ("features", None),
+                ("library_sha256", None),
+            ]:
+                with (
+                    self.subTest(lane=lane, field=field, value=value),
+                    patch.dict(self.data[lane]),
+                ):
+                    if value is None:
+                        del self.data[lane][field]
+                    else:
+                        self.data[lane][field] = value
+                    with self.assertRaisesRegex(AssertionError, lane):
+                        self.check()
+
+    def test_native_inventory_requires_a_digest_and_the_right_features(self):
+        for lane in ("inventory", "inventory-hf"):
+            for invalid in (
+                {"features": "cli"},
+                {"library_sha256": None},
+                {"library_sha256": "invalid"},
+            ):
+                with (
+                    self.subTest(lane=lane, invalid=invalid),
+                    patch.dict(self.data[lane], invalid),
+                    self.assertRaisesRegex(AssertionError, lane),
+                ):
+                    self.check()
 
     def test_exact_config_cannot_opt_out_of_comparison(self):
         group = self.data["inventory"]["results"]["configs"][0]

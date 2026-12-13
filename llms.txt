@@ -16,6 +16,7 @@ Use [`Counter::recount`](src/recount.rs) on successive complete raw documents. O
 ## Primary Documentation
 
 - [Korean examples](docs/i18n/korean.md) explain Unicode normalization, retrieval and query–document inputs.
+- [Claude tool history](docs/studies/claude-tool-history.md), [OpenAI Chat and Responses](docs/studies/openai-requests.md) and [Gemini media](docs/studies/gemini-media.md) describe model-specific request estimates and known omissions.
 - [Microsoft and NVIDIA profiles](docs/studies/microsoft-and-nvidia.md) describe tokenizers and processor scopes for text, retrieval, vision and speech.
 
 - [README.md](README.md): Project overview, Rust and Python quickstarts, [binding and CLI examples](docs/examples.md), and [Python benchmark comparisons](docs/benchmarks.md) (also in [zh-CN](docs/i18n/README.zh-CN.md), [ja](docs/i18n/README.ja.md), [es](docs/i18n/README.es.md), [fr](docs/i18n/README.fr.md), [ko](docs/i18n/README.ko.md)).

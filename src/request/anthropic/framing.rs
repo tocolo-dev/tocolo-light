@@ -122,6 +122,18 @@ impl serde_json::ser::Formatter for SchemaFormat {
     }
 }
 
+// Generic estimate for unmatched calls and unmeasured tool shapes.
+pub(in crate::request) fn serialized_tool_call(
+    counter: &Counter,
+    name: &str,
+    arguments: &str,
+) -> Result<u64, Error> {
+    let mut tokens = 12;
+    add_tokens(&mut tokens, counter.text_tokens(name)?)?;
+    add_tokens(&mut tokens, counter.text_tokens(arguments)?)?;
+    Ok(tokens)
+}
+
 pub(in crate::request) fn tool_body_tokens(
     counter: &Counter,
     name: &str,
@@ -227,25 +239,76 @@ pub(super) fn tool_prompt_tokens(
     Ok((automatic, selection))
 }
 
+// Bound the extra indentation before allocating a pretty-printed schema.
+// At most 4,096 values and 32 levels add less than 550 KiB over compact
+// JSON, even for arrays of tiny entries nested inside a long prefix.
+fn within_pretty_limits(value: &Value, levels: u8, remaining: &mut usize) -> bool {
+    if levels == 0 || *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    match value {
+        Value::Object(map) => map
+            .values()
+            .all(|v| within_pretty_limits(v, levels - 1, remaining)),
+        Value::Array(list) => list
+            .iter()
+            .all(|v| within_pretty_limits(v, levels - 1, remaining)),
+        _ => true,
+    }
+}
+
+// Only the standard two-field wrapper with an object schema has receipts.
+// Keep extensions in the ordinary compact count instead of discarding them.
+pub(super) fn measured_schema(format: &Value) -> Option<&Value> {
+    if format.as_object()?.len() != 2 || format.get("type")?.as_str()? != "json_schema" {
+        return None;
+    }
+    let schema = format.get("schema")?;
+    let mut remaining = 4096;
+    (schema.get("type")?.as_str()? == "object" && within_pretty_limits(schema, 32, &mut remaining))
+        .then_some(schema)
+}
+
 pub(super) fn count_response_format(
     counter: &Counter,
     format: Option<&Value>,
     warnings: &mut Vec<String>,
 ) -> Result<u64, Error> {
-    let Some(schema) = format else {
+    let Some(format) = format else {
         return Ok(0);
     };
-    let mut tokens = crate::request::memoized_schema_tokens(counter, schema)?;
-    // The provider supplies a private instruction prompt once, independent of
-    // the visible schema. This rounded estimate is specific to the Anthropic
-    // JSON-schema wrapper. See docs/studies/claude-messages.md.
-    if schema.get("type").and_then(Value::as_str) == Some("json_schema")
-        && schema.get("schema").is_some_and(Value::is_object)
+    if format.get("type").and_then(Value::as_str) != Some("json_schema")
+        || !format.get("schema").is_some_and(Value::is_object)
     {
-        add_tokens(&mut tokens, 140)?;
-        warnings.push("anthropic_structured_output_instructions_estimated".into());
-    } else {
         warnings.push("anthropic_structured_output_instructions_not_counted".into());
+        return crate::request::memoized_schema_tokens(counter, format);
     }
+    warnings.push("anthropic_structured_output_instructions_estimated".into());
+    // The visible schema and a private instruction prompt are charged once.
+    // See docs/studies/claude-tool-history.md for the measured profiles.
+    let overhead = match counter.model().id.as_str() {
+        m if super::is_claude_45_or_46(m) => Some(81),
+        "claude-opus-5" | "claude-opus-5-5" | "claude-sonnet-5-5" => Some(120),
+        _ => None,
+    };
+    if let Some(frame) = overhead
+        && let Some(schema) = measured_schema(format)
+    {
+        let mut tokens = crate::request::memoized_count_serde(
+            counter,
+            "anthropic_pretty_schema",
+            schema,
+            || {
+                let text = serde_json::to_string_pretty(schema)
+                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                counter.text_tokens(&text)
+            },
+        )?;
+        add_tokens(&mut tokens, frame)?;
+        return Ok(tokens);
+    }
+    let mut tokens = crate::request::memoized_schema_tokens(counter, format)?;
+    add_tokens(&mut tokens, 140)?;
     Ok(tokens)
 }

@@ -34,6 +34,7 @@ def fetch_reference(refs, pin):
                 "120",
                 "--retry",
                 "2",
+                *(["--max-filesize", "1000000"] if name.startswith("request-") else []),
                 "-o",
                 str(staged),
                 "--",

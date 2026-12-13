@@ -246,6 +246,38 @@ The [recording index](../docs/evidence/responses-single.json) covers 38 requests
 
 [Media tests](../tests/media.rs) check a page with text-positioning commands and no visible text, both alone and alongside a page with text. For PDF profiles that extract text locally, a page without extractable text now raises the scan warning. A blank page and an unreadable font can trigger it too.
 
+### V-067 · Image resize thresholds depended on floating-point rounding
+
+The [independent size checks](../scripts/verification/resolution.py) use rational scale factors and search for the last whole grid cell. A 1,659 × 1,659 image on GPT-5.4 should yield 3,000 tokens. The previous result was 2,882. Tests also cover original-detail rejections near the patch cap.
+
+### V-068 · Inline media handling lost resolution and rejected valid encodings
+
+[Adapter tests](../tests/request_media.rs) cover URL-safe ProtoJSON, media in function results, nanosecond offsets and explicit PDF resolution. They reject conflicting local and remote sources, known MIME mismatches and unsupported dynamic video reads. [Gemini media estimates](../docs/studies/gemini-media.md) describe unmeasured components.
+
+### V-069 · Dropping history could expose a hidden charge
+
+Keeping the first Claude turn and removing middle turns can change whether prior thinking is hidden or a call is paired with its reply. [Exhaustive comparisons](../tests/claude_tool_chains.rs) check every user/assistant sequence in a five-turn suffix, a changing tool pair and a pinned system message. Trimming searches each type of adjacency and completed tool-loop state separately. Appending text after a text result no longer changes the estimated prefix through its preceding call. A marked zero-token prefix remains visible in batch reports.
+
+### V-070 · Profile and batch could choose different paths from direct Chat
+
+An explicit OpenAI Chat model or Chat Completions batch URL now selects the provider adapter for text arrays. [CLI tests](../tests/cli.rs) include a token crossing adjacent text fragments and different framing for assistant turns. Canonical input without a provider hint retains its original path. The CLI preserves routed model IDs outside a nested batch body. A one-function Chat request with the gateway ID outside the body used to count 116 tokens instead of 32. Mixed contexts and misplaced schemas are rejected at the native wire boundary.
+
+### V-074 · A split prompt hid media tokens in profiles
+
+The text of a system prompt could be counted per fragment while the rendered request joined those fragments. A large enough difference displaced subsequent media charges and could understate per-section audio costs. The [shared renderer](../src/request/templates.rs) now captures contiguous text and media once for both results. [Regression cases](../tests/requests.rs) compare split and whole prompts and preserve the separator after an intervening empty text part.
+
+### V-075 · Empty captions could keep an image over budget
+
+An empty Nemotron caption still costs a separator token. [Trimming](../src/request/trim.rs) now also checks the image without the emptied caption. [Both model sizes](../tests/model_additions.rs) must keep the image at its exact budget, reject one token less and retain a caption that fits.
+
+### V-076 · Verification results could combine different native builds
+
+The [release checker](../scripts/verification/report.py) ties the default inventory, contracts, closed-model and performance results to the same library digest, with a separate Hugging Face build. [Report tests](../scripts/verification/test_report.py) reject mismatched builds, missing requests and altered comparisons.
+
+### V-077 · A synthetic space changed Qwen image prompts
+
+The [Qwen checkpoint comparison](../docs/multimodal.md#qwen-checkpoint-images) uses the original image markers for a single user turn. Eight image-and-question pairs on Qwen3.5-0.8B previously counted as 612 tokens. The expanded prompt and local estimate now agree on 604. Video and hosted processors have separate rules.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -287,9 +319,21 @@ The [gateway comparison](../docs/live-verification.md#examples-from-real-recordi
 
 ### V-064 · Requests with tools, thinking or output schemas still need matched controls
 
-In the December 12 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample), 74 of 393 totals remain low by at least ten tokens, down from 101. Claude accounts for 33 and Gemini for 27. All six Gemini schema cases were high by at least ten tokens and used just two distinct bodies. The sample includes development examples and repeated prompts. For each affected revision, compare the same prompt with one option changed. Reserve unseen prompts for validation and use reported usage for billing.
+In the December 12 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample), 68 of 393 totals remain low by at least ten tokens, down from 74 in `b0eecee`. Claude and Gemini account for 27 each. All six Gemini schema cases were high by at least ten tokens and used just two distinct bodies. The sample includes development examples and repeated prompts. For each affected revision, compare the same prompt with one option changed. Reserve unseen prompts for validation and use reported usage for billing.
 
 Claude citation overhead varies by model and document. The [recorded cases](../docs/studies/claude-messages.md#images-and-pdfs) include errors of several hundred tokens. Keep the omission warning. Seek paired inputs with and without citations and distinct documents, including scans and multipage PDFs, before using a numerical correction.
+
+### V-071 · Identical Gemini bodies can produce different reported input totals
+
+[Recorded responses](../docs/studies/gemini-media.md#why-a-total-can-still-differ) from the Developer API and Vertex AI diverge on ordinary text, tools, structured output and some media. Keep the SDK-oriented text count. Before adding endpoint-specific behavior, compare identical bodies directly on each service and separate preflight, generation and cache metrics. A gateway cannot establish which settings either direct endpoint used.
+
+### V-072 · Final usage can include work missing from the input
+
+A [broader Responses and Chat comparison](../docs/studies/openai-requests.md#separating-input-from-hosted-work) found 21 direct requests with visible evidence of hosted work or continuation. Those cases account for 247,425 tokens of accumulated error. Keep these separate from preflight calibration. For [reasoning history](../docs/studies/claude-tool-history.md#thinking), investigate whether previous usage and a verified retention policy can improve forecasts. Do not infer retained context from the size of a signature.
+
+### V-073 · PDF page estimates can dominate the OpenAI request error
+
+The [recorded comparison](../docs/studies/openai-requests.md#pdf-uncertainty) uses two PDFs. The same replacement of a PNG with a PDF increased reported Chat input by 209 tokens and Responses input by 15. The local change was 1,098. Preserve the warning until independent examples cover multiple page sizes, scans, selectable text and explicit low and high detail. Replay the PNG controls alongside the PDFs.
 
 ## Improvements to consider
 

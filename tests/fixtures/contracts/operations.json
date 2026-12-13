@@ -1,5 +1,315 @@
 [
   {
+    "id": "gpt54.whole-grid",
+    "model": "gpt-5.4",
+    "source": "50 × 50 patches at 1.2 tokens per patch",
+    "payload": {"op": "image", "width": 1659, "height": 1659, "detail": "auto"},
+    "expected": {"tokens": 3000, "unit": "tokens", "quality": "formula"}
+  },
+  {
+    "id": "gemini.medium",
+    "model": "gemini-4-argon",
+    "source": "29 × 18 cells at the 560-token medium budget",
+    "payload": {"op": "image", "width": 1280, "height": 800, "detail": "medium"},
+    "expected": {"tokens": 522, "quality": "estimate", "unit": "tokens"}
+  },
+  {
+    "id": "gemini.returned-media",
+    "model": "gemini-3-flash-preview",
+    "source": "One 23 × 23 tool image plus the pinned tokenizer on the function name and URL-safe Korean text",
+    "payload": {
+      "op": "gemini_request_detailed",
+      "request": {
+        "generationConfig": {
+          "mediaResolution": "MEDIA_RESOLUTION_MEDIUM"
+        },
+        "contents": [
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "read",
+                  "response": {},
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "image/png",
+                        "data": "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAEklEQVR4nGNgGAWjYBSMAuwAAAQgAAGGsz1EAAAAAElFTkSuQmCC"
+                      }
+                    },
+                    {
+                      "inline_data": {
+                        "mime_type": "text/plain",
+                        "data": "7ZWc6riA8J-Mjw"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {"total": 533, "quality": "estimate", "breakdown": {"images": 529, "tools": 4}},
+    "warning": "gemini_tool_framing_not_counted"
+  },
+  {
+    "id": "gemini.static-clip",
+    "model": "gemini-4-argon",
+    "source": "Five static frames at two fps and high detail with no dimensions or audio provided",
+    "payload": {
+      "op": "gemini_request_detailed",
+      "request": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "inlineData": {
+                  "mimeType": "video/mp4",
+                  "data": "AAAA"
+                },
+                "videoMetadata": {
+                  "startOffset": "0.5s",
+                  "endOffset": "3s",
+                  "fps": 2
+                },
+                "mediaResolution": {
+                  "level": "MEDIA_RESOLUTION_HIGH"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {"total": 1400, "quality": "estimate", "breakdown": {"video": 1400}},
+    "warning": "static visual"
+  },
+  {
+    "id": "gemini.sub-millisecond",
+    "model": "gemini-4-argon",
+    "source": "Just under two seconds at one FPS gives one whole visual sample",
+    "payload": {
+      "op": "gemini_request_detailed",
+      "request": {
+        "contents": [{"parts": [{
+          "inlineData": {"mimeType": "video/mp4", "data": "AAAA"},
+          "videoMetadata": {"startOffset": "2s", "endOffset": "3.999999999s"}
+        }]}]
+      }
+    },
+    "expected": {"total": 70, "quality": "estimate", "breakdown": {"video": 70}},
+    "warning": "static visual"
+  },
+  {
+    "id": "gemini.transcribe",
+    "model": "gemini-3.5-transcribe-preview",
+    "source": "fixtures/silence.wav, 16 frames at 16 kHz rounded up at 25 tokens per second",
+    "payload": {
+      "op": "gemini_request_detailed",
+      "request": {
+        "contents": [{"role": "user", "parts": [{"inlineData": {
+          "mimeType": "audio/wav",
+          "data": "UklGRkQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }}]}],
+        "generationConfig": {"audioTranscriptionConfig": {"languageCodes": ["ko-KR"]}}
+      }
+    },
+    "expected": {"total": 1, "quality": "estimate", "breakdown": {"audio": 1}},
+    "warning": "gemini_audio_transcription_config_not_counted"
+  },
+  {
+    "id": "gemini.invalid-clip",
+    "model": "gemini-4-argon",
+    "source": "Negative length is invalid even if both timestamps round to the same millisecond",
+    "payload": {
+      "op": "gemini_request",
+      "request": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "inlineData": {
+                  "mimeType": "video/mp4",
+                  "data": "AAAA"
+                },
+                "videoMetadata": {
+                  "startOffset": "0.0002s",
+                  "endOffset": "0.0001s"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "error": "endOffset must be >="
+  },
+  {
+    "id": "responses.image-mismatch",
+    "model": "gpt-4o",
+    "source": "A PNG file labeled as a JPEG must be rejected before counting",
+    "payload": {
+      "op": "openai_responses",
+      "request": {
+        "input": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "input_image",
+                "image_url": "data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAEklEQVR4nGNgGAWjYBSMAuwAAAQgAAGGsz1EAAAAAElFTkSuQmCC"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "error": "media type does not match"
+  },
+  {
+    "id": "responses.join",
+    "model": "gpt-5.6-luna",
+    "source": "One o200k string formed by two adjacent parts and a six-token frame",
+    "payload": {
+      "op": "openai_responses",
+      "request": {
+        "input": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "What?"
+              },
+              {
+                "type": "input_text",
+                "text": "<file>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {"total": 10, "quality": "estimate", "breakdown": {"text": 4, "framing": 6}}
+  },
+  {
+    "id": "responses.call",
+    "model": "gpt-5.6-luna",
+    "source": "docs/studies/openai-requests.md, 34 initial tokens and 26 for the matched call and result",
+    "payload": {
+      "op": "openai_responses",
+      "request": {
+        "input": [
+          {
+            "role": "user",
+            "content": "Hi"
+          },
+          {
+            "type": "function_call",
+            "name": "ping",
+            "arguments": "{}",
+            "call_id": "call_aH0zpYgYneTz25SR42XPq7Ve"
+          },
+          {
+            "type": "function_call_output",
+            "output": "OK",
+            "call_id": "call_aH0zpYgYneTz25SR42XPq7Ve"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "ping",
+            "description": "Ping the server.",
+            "strict": false,
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    "expected": {"total": 60, "quality": "estimate", "breakdown": {"text": 2, "framing": 14, "tools": 44}}
+  },
+  {
+    "id": "claude.serial",
+    "model": "claude-sonnet-5-5",
+    "source": "docs/studies/claude-tool-history.md, 341 initial tokens and 55 for one call and result",
+    "payload": {
+      "op": "anthropic_messages_detailed",
+      "request": {
+        "tools": [
+          {
+            "name": "lookup",
+            "description": "Look up a record.",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Please look it up."
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "name": "lookup",
+                "id": "call1",
+                "input": {
+                  "page": 3
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call1",
+                "content": "Done."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {"total": 396, "quality": "estimate", "breakdown": {"text": 9, "framing": 14, "tools": 373}}
+  },
+  {
+    "id": "claude.parallel",
+    "model": "claude-sonnet-5-5",
+    "source": "Same initial 341 as claude.serial. Add 3 + 44 before the breakpoint, then 23 + 3 + 6",
+    "payload": {
+      "op": "anthropic_messages_detailed",
+      "request": {
+        "tools": [{"name": "lookup", "description": "Look up a record.", "input_schema": {"type": "object"}}],
+        "messages": [
+          {"role": "user", "content": "Please look it up."},
+          {"role": "assistant", "content": [
+            {"type": "tool_use", "name": "lookup", "id": "call1", "input": {"query": "data"}, "cache_control": {"type": "ephemeral"}},
+            {"type": "tool_use", "name": "lookup", "id": "call2", "input": {}}
+          ]},
+          {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "call1", "content": "Done."},
+            {"type": "tool_result", "tool_use_id": "call2", "content": "Done."}
+          ]}
+        ]
+      }
+    },
+    "expected": {"total": 420, "quality": "estimate", "cached_input_tokens": 388, "breakdown": {"text": 12, "framing": 14, "tools": 394}}
+  },
+  {
     "id": "nova.video-cap",
     "model": "amazon.nova-pro-v1:0",
     "source": "https://docs.aws.amazon.com/nova/latest/userguide/modalities-video.html",

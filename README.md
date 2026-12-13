@@ -4,7 +4,7 @@
 
 Tocolo (pronounced *toko-lo*, short for *Token Counting Locally*) counts and estimates tokens on your machine. Check whether an LLM request fits, split documents for embeddings or estimate cost before you send anything. The Rust library, CLI and language bindings share one engine. Counting needs no network, API key or model weights.
 
-The [catalog](docs/models.md) covers **770 model identifiers**, including aliases. For raw text, 42 use a bundled exact encoding, 476 more have an exact tokenizer you can install, and 252 use estimates. [How coverage is measured](docs/coverage.md)
+The [catalog](docs/models.md) covers **772 model identifiers**, including aliases. For raw text, 42 use a bundled exact encoding, 476 more have an exact tokenizer you can install, and 254 use estimates. [How coverage is measured](docs/coverage.md)
 
 ## Try it from the repository root · prints `2`
 

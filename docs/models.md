@@ -1,6 +1,6 @@
 # Model inventory
 
-The [catalog](../data/models.json) lists 770 model IDs, including named aliases. The [artifact manifest](../data/artifacts.json) has 468 pins with 221 distinct SHA-256 digests. [Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)
+The [catalog](../data/models.json) lists 772 model IDs, including named aliases. The [artifact manifest](../data/artifacts.json) has 468 pins with 221 distinct SHA-256 digests. [Resolve a model ID](application.md#resolve-a-model-id) · [How to interpret counts](coverage.md)
 
 [By provider](#text) · [Audio](#audio) · [Embeddings](#embeddings) · [Rerankers](#rerankers) · [Single-user prompts](#single-user-prompts)
 
@@ -12,13 +12,13 @@ The [catalog](../data/models.json) lists 770 model IDs, including named aliases.
 | SDK or checkpoint reference | 92 |
 | Inferred tokenizer or configuration | 100 |
 | Measured o200k_base estimate | 8 |
-| Generic estimate | 32 |
+| Generic estimate | 34 |
 
 | Additional capabilities (can overlap) | IDs |
 | --- | ---: |
 | Image | 250 |
-| Dedicated video rule | 36 |
-| Audio | 115 |
+| Dedicated video rule | 50 |
+| Audio | 118 |
 | PDF | 89 |
 | Embedding | 104 |
 | Reranking | 23 |
@@ -49,30 +49,33 @@ Rules apply to a single contiguous clip. [Units, sources and limits](studies/spe
 | `gemini-2.5-flash-lite` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-2.5-flash-preview-tts` | — | 25 tokens/s |
 | `gemini-2.5-pro` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3-flash-preview` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3.1-flash-lite` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3-flash-preview` | 25 tokens/s | — |
+| `gemini-3-pro-preview` | 25 tokens/s | — |
+| `gemini-3.1-flash-lite` | 25 tokens/s | — |
 | `gemini-3.1-flash-live-preview` | 25 tokens/s | 25 tokens/s |
 | `gemini-3.1-flash-tts-preview` | — | 25 tokens/s |
-| `gemini-3.1-pro-preview` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3.1-pro-preview-customtools` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3.5-flash` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3.5-flash-lite` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.1-pro-preview` | 25 tokens/s | — |
+| `gemini-3.1-pro-preview-customtools` | 25 tokens/s | — |
+| `gemini-3.5-flash` | 25 tokens/s | — |
+| `gemini-3.5-flash-lite` | 25 tokens/s | — |
 | `gemini-3.5-live-translate-preview` | 25 tokens/s | 25 tokens/s |
 | `gemini-3.5-transcribe` | 25 tokens/s | — |
 | `gemini-3.5-transcribe-live` | 25 tokens/s | — |
-| `gemini-3.6-flash` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3.7-flash` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-3.8-flash` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-3.5-transcribe-live-preview` | 25 tokens/s | — |
+| `gemini-3.5-transcribe-preview` | 25 tokens/s | — |
+| `gemini-3.6-flash` | 25 tokens/s | — |
+| `gemini-3.7-flash` | 25 tokens/s | — |
+| `gemini-3.8-flash` | 25 tokens/s | — |
 | `gemini-3.8-flash-lite-tts` | — | 25 tokens/s |
 | `gemini-3.8-flash-tts` | — | 25 tokens/s |
 | `gemini-3.8-live` | 25 tokens/s | 25 tokens/s |
 | `gemini-3.8-live-extended-thinking` | 25 tokens/s | 25 tokens/s |
-| `gemini-4-argon` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-4-carbon` | Gemini Developer API, 32 tokens/s | — |
-| `gemini-4-hydrogen` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-4-argon` | 25 tokens/s | — |
+| `gemini-4-carbon` | 25 tokens/s | — |
+| `gemini-4-hydrogen` | 25 tokens/s | — |
 | `gemini-4-live` | 25 tokens/s | 25 tokens/s |
 | `gemini-4-live-translate` | 25 tokens/s | 25 tokens/s |
-| `gemini-4-neon` | Gemini Developer API, 32 tokens/s | — |
+| `gemini-4-neon` | 25 tokens/s | — |
 | `gemini-embedding-2` | 25 tokens/s, up to 180 s | — |
 | `gemini-flash-latest` | Gemini Developer API, 32 tokens/s | — |
 | `gemini-flash-lite-latest` | Gemini Developer API, 32 tokens/s | — |
@@ -578,7 +581,7 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | [dragonkue](#dragonkue) | 4 | 0 |
 | [facebook](#facebook) | 1 | 0 |
 | [fishaudio](#fishaudio) | 2 | 0 |
-| [google](#google) | 62 | 12 |
+| [google](#google) | 64 | 14 |
 | [gradium](#gradium) | 1 | 0 |
 | [hindsight-ai](#hindsight-ai) | 1 | 0 |
 | [HuggingFaceTB](#huggingfacetb) | 1 | 0 |
@@ -983,6 +986,8 @@ The cohort column marks the 152 IDs that used the generic estimator in 1.1.0. In
 | `gemini-3.5-live-translate-preview` | speech_translation | Generic estimate | — | — | — | — |
 | `gemini-3.5-transcribe` | speech_recognition | Generic estimate | — | — | — | — |
 | `gemini-3.5-transcribe-live` | speech_recognition | Generic estimate | — | — | — | — |
+| `gemini-3.5-transcribe-live-preview` | speech_recognition | Generic estimate | — | — | — | — |
+| `gemini-3.5-transcribe-preview` | speech_recognition | Generic estimate | — | — | — | — |
 | `gemini-3.6-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.6-flash.html) | `google/gemma_pytorch` | Yes | — | 48/50 |
 | `gemini-3.7-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.7-flash.html) | `google/gemma_pytorch` | Yes | — | 48/50 |
 | `gemini-3.8-flash` | reasoning | [Inferred family tokenizer](https://github.com/tokenwaster/llm-testing-public/blob/0edab2520244ef34e1572959d0b3c1be335a46a4/reports/models/gemini-3.8-flash.html) | `google/gemma_pytorch` | Yes | — | 48/50 |

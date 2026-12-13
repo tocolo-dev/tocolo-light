@@ -38,7 +38,7 @@ The original 152 generic IDs were evaluated on 137 shared prompts across three s
 
 Check [embedding inputs and limits](models.md#embeddings) for image, video, audio and PDF support by model. Counting separate frames gives an estimate for some image-capable models. It does not establish native video support. [Processor sources and assumptions](multimodal.md) · [Video reads](application.md#choosing-a-video-rule)
 
-OpenAI PDF estimates add 1,105 visual tokens per page to locally extracted text. Claude uses 1,568 per page plus text. Check the scanned-document warning before relying on either estimate. Gemini page rules use 258 tokens per page, with OCR off on the embedding route. [Gemini request replays](studies/speech-and-frontier.md#gemini-embedding-2)
+[OpenAI PDF estimates](studies/openai-requests.md#pdf-uncertainty) add a fixed 1,105 visual tokens per page to locally extracted text. Hosted page detail can differ. Claude uses 1,568 per page plus text. Check the scanned-document warning before relying on either estimate. [Gemini generation](studies/gemini-media.md) varies by model, resolution and page geometry. [Gemini Embedding 2](studies/speech-and-frontier.md#gemini-embedding-2) uses 258 tokens per page with OCR off.
 
 The [bundled price sheet](../data/pricing.json) lists rates and context tiers where available. [Accounting rules and sources](architecture.md#evidence-and-catalog-maintenance)
 
@@ -72,7 +72,7 @@ Rust exposes `Counter::user_message`, Node and TypeScript expose `userMessage`, 
 
 ## Count speech locally
 
-Use the model ID, the number of PCM frames in one clip, its sample rate in Hz and the direction relative to the model (with optional resampling via `audio_resampled`). You can also pass raw bytes or a local WAV, FLAC, OGG/Opus, or MP3 file (`audio_bytes`/`audio_file`, `wav_bytes`/`wav_file`). Audio counting requires no tokenizer download.
+Use the model ID, the number of PCM frames in one clip, its sample rate in Hz and the direction relative to the model (with optional resampling via `audio_resampled`). You can also pass raw bytes or a local WAV, FLAC, OGG/Opus, or MP3 file (`audio_bytes`/`audio_file`, `wav_bytes`/`wav_file`). [Gemini generation inputs](studies/gemini-media.md#build-a-request) with a tiled or resolution processor also support uncompressed AIFF and single-stream Ogg Vorbis. Audio counting requires no tokenizer download.
 
 ```python
 from tocolo import Counter

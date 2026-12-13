@@ -127,6 +127,20 @@ Check the dedicated `video` capability first. Most generation models with only a
 - [MiMo V2.6](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/tree/c8cea722e6b03e0358b9e0ae3684b6d9c6fa01e8) uses 32px cells and 24 kHz audio patches. [GLM-4.6V](https://huggingface.co/zai-org/GLM-4.6V/tree/4e2d47eb0b41c5280d8294b17cef9e94fdcfff46) first [upscales the shorter side to at least 28 pixels](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/glm46v/image_processing_glm46v.py#L57-L60) and duplicates stills before temporal merging. [GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/processor_config.json) sets 16–8,000 image cells. Related hosted routes are estimates.
 - [OpenAI image rules](https://developers.openai.com/api/docs/guides/images-vision) on newly mapped Pro, Codex and GPT-6 variants transfer a related published grid. [PDF inputs](https://developers.openai.com/api/docs/guides/pdf-files) use selectable text plus a fixed 1,105-token estimate per page. Neither calculation certifies a provider's rasterization or billing. See [Astra video reads](application.md#gpt-63-astra-video-reads).
 
+### OpenAI documents
+
+Tocolo counts locally extracted text and a fixed visual allowance of 1,105 tokens per PDF page. [Responses file detail](https://developers.openai.com/api/docs/guides/file-inputs) can change the hosted image processing. The local estimate uses the same allowance at every detail level. [Recorded examples](studies/openai-requests.md#pdf-uncertainty) show how far Chat and Responses can differ on the same attachment.
+
+### Qwen checkpoint images
+
+For one user turn with text and still images, the pinned Qwen3.5, Qwen3.8 and Qwen SEA-LION ChatML checkpoints with a 32-pixel grid keep each image between its two vision markers. The [renderer](../src/request/templates.rs) counts one placeholder per image, then substitutes the visual count including both markers. This preserves text boundaries without constructing thousands of image pads. Leading and trailing whitespace is trimmed on the whole turn.
+
+In [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B/tree/2fc06364715b967f1860aea9cf38778875588b17), a 256 × 256 image uses 66 tokens. The complete default user prompt uses 78, or 79 with the digit `7` after the image. Eight repetitions of the image and `1. What does this photo show?` use 604. [Cached tests](../tests/requests.rs) exercise five distinct template versions. The local check used Transformers 5.23.0 with the pinned Jinja templates and fully expanded 32-pixel grids on 267 inputs per checkpoint. All 3,204 totals across 12 identifiers agreed. Several checkpoints share the same assets. Keep these counts as estimates for applications. Hosted aliases, video, tool history and system instructions use other paths.
+
+### Gemini images, documents and clips
+
+Use [the Gemini request adapter](studies/gemini-media.md#build-a-request) for per-part resolution, media inside a function result or a timed clip. A 1,280 × 800 image on `gemini-4-argon` uses an estimated 522 visual tokens at medium resolution. PDF estimates depend on page geometry. Explicit resolution also includes local text extraction. For video, supply a clip end time and budget any audio separately. Use `video` with known frame dimensions for a tighter visual estimate. For audio, the tiled and resolution processors accept uncompressed AIFF and single-stream Ogg Vorbis alongside WAV, FLAC, Ogg Opus and MP3. Pass independently measured sample counts for AAC and M4A. Older Gemini and embedding models have separate rules.
+
 ### Claude images and documents
 
 Use `image(width, height)` to count visual patches. Claude selects the [resolution tier](https://platform.claude.com/docs/en/build-with-claude/vision) automatically. The native Messages adapter accepts inline PNG, JPEG, GIF and WebP images and checks a declared MIME type against the header. It does not fetch URLs or validate every pixel.

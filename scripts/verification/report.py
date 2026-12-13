@@ -24,6 +24,8 @@ from run import LANES, PROOF, findings, source_identity
 
 
 PROCESSOR_CHECKS = {
+    "gemini.processor": ("images", "videos", "audio", "pdfs", "requests", "rejections"),
+    "openai.processor": ("images", "rejections"),
     "claude.processor": ("images", "pdfs", "requests", "rejections"),
     "qwen.processor": ("images", "requests", "rejections"),
     "openembed.processor": ("images", "requests", "rejections"),
@@ -60,6 +62,26 @@ def advertised_operations(row):
     return ops | {"audio." + k for k in row.get("audio", {})}
 
 
+def check_native_builds(evidence):
+    """Only inventory-hf uses a separate library with Hugging Face tokenizers."""
+    default = evidence["inventory"].get("library_sha256")
+    for lane in ("inventory", "inventory-hf", "contracts", "closed", "performance"):
+        receipt = evidence[lane]
+        hf = lane == "inventory-hf"
+        features = "cli,ffi,parallel" + (",hf-tokenizers" if hf else "")
+        digest = receipt.get("library_sha256")
+        require(
+            receipt.get("features") == features
+            and isinstance(digest, str)
+            and re.fullmatch(r"[a-f0-9]{64}", digest),
+            f"{lane} missing or invalid native build",
+        )
+        if hf:
+            require(digest != default, f"{lane} repeated native build")
+        else:
+            require(digest == default, f"{lane} native build differs from inventory")
+
+
 def check_release(run, evidence):
     """Reject stale, partial and inconsistent local results before a release."""
     missing = set(LANES) - set(run["lanes"])
@@ -85,6 +107,7 @@ def check_release(run, evidence):
             f"{lane} has unresolved findings or empty evidence",
         )
 
+    check_native_builds(evidence)
     catalog = read(ROOT / "data/models.json")
     models = {row["id"] for row in catalog}
     korean = korean_artifacts(catalog)
@@ -102,20 +125,7 @@ def check_release(run, evidence):
     for repo, pin in pins.items():
         groups[tuple(pin.get(k) for k in PIN_FIELDS)].add(repo)
     for name in ("inventory", "inventory-hf"):
-        receipt = evidence[name]
-        features = "cli,ffi,parallel" + (
-            ",hf-tokenizers" if name == "inventory-hf" else ""
-        )
-        require(
-            receipt.get("features") == features
-            and re.fullmatch(r"[a-f0-9]{64}", receipt.get("library_sha256", ""))
-            and (
-                name == "inventory"
-                or receipt["library_sha256"] != evidence["inventory"]["library_sha256"]
-            ),
-            f"{name} missing or repeated native build",
-        )
-        inv = receipt["results"]
+        inv = evidence[name]["results"]
         for label in ("catalog", "manifest"):
             require(
                 inv.get(label, {}).get("status") == "passed",
@@ -537,6 +547,24 @@ def release(path):
                         f"On the embedding subset with a pinned checkpoint, its default single-input postprocessor matched {hits}/{len(processed)}. "
                         "This is a separate diagnostic on one shared text. Raw counts exclude automatic markers.",
                     ]
+                )
+        examples = closed.get("usage_recordings", {}).get("complex_inputs", [])
+        if examples:
+            lines.extend(
+                [
+                    "",
+                    "Selected public request regressions. The total rows include matched Gemini bodies on different services. Media rows compare one component only.",
+                    "",
+                    "| Route | Compared field | Matches | Local minus recorded |",
+                    "| --- | --- | ---: | ---: |",
+                ]
+            )
+            groups = defaultdict(list)
+            for row in examples:
+                groups[row["route"], row["field"]].append(row["error"])
+            for (route, field), errors in sorted(groups.items()):
+                lines.append(
+                    f"| `{route}` | `{field}` | {errors.count(0)}/{len(errors)} | {min(errors)} to {max(errors)} |"
                 )
         holdout = closed.get("source_holdout", {}).get("records", [])
         if holdout:

@@ -47,6 +47,8 @@ The GLM counter requires the pinned GLM‑5.3 tokenizer and reports an estimate.
 
 ### Direct single-user Responses
 
+For instructions, multi-turn inputs, calls and response formats, see the [direct API comparison](openai-requests.md).
+
 In the [ReqLLM recordings](https://github.com/agentjido/req_llm/tree/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai), 38 direct Responses requests to `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5.4`, `gpt-5.6-luna`, `o3` and `o3-pro` used six tokens in addition to the raw `o200k_base` count. They cover 12 distinct user strings of 3–691 tokens and include five streamed responses. Four of the same strings on GPT-4 used seven extra tokens. The [recording index](../evidence/responses-single.json) gives the served names, prompt hashes, reference counts and file selections for all 124 single-part observations, including the controls.
 
 The observed input was one user message with one `input_text` part. The [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) also accepts a string for user text. Tocolo estimates six extra tokens on the seven direct IDs for nonempty single-user text in these equivalent forms, including message content supplied as a string. The captures used no explicit reasoning setting or an effort of `none` or `low`. Use the original Responses payload. Chat Completions, gateway names, other aliases, prior state, tools, output formats and multi-part inputs keep their own accounting.

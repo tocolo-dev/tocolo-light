@@ -4,8 +4,8 @@ use super::framing::{
     tool_prompt_tokens, weighted_tools,
 };
 use super::{
-    AnthropicMessages, AnthropicTool, Block, Content, ToolResultContent, is_cache_control,
-    join_text,
+    AnthropicMessages, AnthropicTool, Block, Content, ToolResultContent, history, is_cache_control,
+    join_text, serialized_tool_call,
 };
 use crate::request::{
     ContentPart, CountBreakdown, Request, RequestCount, Role, add_tokens, count_part,
@@ -154,6 +154,16 @@ pub(in crate::request) fn count_canonical(
             cap.system = Some(sys_bd);
         }
     }
+    let strip_prior = history::strips_prior_thinking(&counter.model().id);
+    let closed = if strip_prior {
+        history::completed_canonical(&request.messages)
+    } else {
+        Vec::new()
+    };
+    let frames = history::ToolFrames::for_model(&counter.model().id);
+    let parallel = history::parallel_enabled(&counter.model().id) && !request.tools.is_empty();
+    let mut declared = history::tool_lookup(request.tools.iter().map(|tool| tool.name.as_str()));
+    let mut result_tokens = 0;
     for (idx, msg) in request.messages.iter().enumerate() {
         let has_reasoning = msg
             .reasoning_content
@@ -175,12 +185,29 @@ pub(in crate::request) fn count_canonical(
                 count_part(counter, part, &mut msg_bd, &mut warnings)?;
             }
         }
-        for call in &msg.tool_calls {
-            add_tokens(&mut msg_bd.tools, 12)?;
-            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.name)?)?;
-            add_tokens(&mut msg_bd.tools, counter.text_tokens(&call.arguments)?)?;
+        msg_bd.tools = std::mem::take(&mut result_tokens);
+        if let Some(frames) = frames
+            && let Some(pair) = frames.canonical_pair(counter, request, idx, &mut declared)?
+        {
+            add_tokens(&mut msg_bd.tools, pair.call)?;
+            result_tokens = pair.result;
+        } else {
+            let mut costs = if parallel {
+                history::canonical_parallel(counter, &mut declared, msg)?.into_iter()
+            } else {
+                Vec::new().into_iter()
+            };
+            for call in &msg.tool_calls {
+                let tokens = match costs.next() {
+                    Some(cost) => cost,
+                    None => serialized_tool_call(counter, &call.name, &call.arguments)?,
+                };
+                add_tokens(&mut msg_bd.tools, tokens)?;
+            }
         }
-        if let Some(reasoning) = &msg.reasoning_content {
+        if let Some(reasoning) = &msg.reasoning_content
+            && closed.get(idx) != Some(&true)
+        {
             add_tokens(&mut msg_bd.text, counter.text_tokens(reasoning)?)?;
         }
         crate::request::add_breakdown(&mut breakdown, &msg_bd)?;
@@ -192,6 +219,13 @@ pub(in crate::request) fn count_canonical(
             } else {
                 0
             };
+            // Removing an intervening message can create or break a pair,
+            // or change whether the previous assistant turn has completed.
+            if (frames.is_some() && !request.tools.is_empty() && !msg.tool_calls.is_empty())
+                || (strip_prior && has_reasoning)
+            {
+                cap.additive_messages = false;
+            }
             cap.messages.push(msg_bd);
             cap.message_extra_framing.push(extra_frame);
         }
@@ -236,7 +270,6 @@ struct BlockAcc<'a> {
     running: &'a mut u64,
     last_breakpoint: &'a mut Option<u64>,
     has_content: &'a mut bool,
-    in_system: bool,
 }
 
 impl BlockAcc<'_> {
@@ -272,11 +305,6 @@ fn count_block_single_pass(
             }
         }
         Block::Thinking { thinking, .. } | Block::RedactedThinking { data: thinking, .. } => {
-            if acc.in_system {
-                return Err(Error::Invalid(
-                    "Anthropic system prompt does not support tool_use or thinking blocks".into(),
-                ));
-            }
             if !thinking.is_empty() {
                 *acc.has_content = true;
             }
@@ -290,15 +318,8 @@ fn count_block_single_pass(
             cache_control,
             ..
         } => {
-            if acc.in_system {
-                return Err(Error::Invalid(
-                    "Anthropic system prompt does not support tool_use or thinking blocks".into(),
-                ));
-            }
             *acc.has_content = true;
-            let mut t = 12u64;
-            add_tokens(&mut t, counter.text_tokens(name)?)?;
-            add_tokens(&mut t, counter.text_tokens(&input.to_string())?)?;
+            let t = serialized_tool_call(counter, name, &input.to_string())?;
             add_tokens(&mut acc.breakdown.tools, t)?;
             add_tokens(acc.running, t)?;
             if is_cache_control(cache_control) {
@@ -420,8 +441,9 @@ pub(super) fn count_anthropic_single_pass(
     // A marked prefix can legitimately have zero tokens.
     let mut last_breakpoint = None;
     let mut selection = 0;
+    let has_examples = request.has_tool_examples();
     if !request.tools.is_empty() {
-        if request.has_tool_examples() {
+        if has_examples {
             warnings.push("anthropic_tool_examples_format_estimated".into());
         }
         let (prompt, extra) =
@@ -470,25 +492,29 @@ pub(super) fn count_anthropic_single_pass(
 
     if let Some(sys) = &request.system {
         let mut ignored = false;
+        let mut system = CountBreakdown::default();
         match sys {
             Content::String(s) => {
                 let n = counter.text_tokens(s)?;
-                add_tokens(&mut breakdown.text, n)?;
+                system.text = n;
                 add_tokens(&mut running, n)?;
             }
             Content::Blocks(blocks) => {
                 let mut acc = BlockAcc {
-                    breakdown: &mut breakdown,
+                    breakdown: &mut system,
                     warnings: &mut warnings,
                     running: &mut running,
                     last_breakpoint: &mut last_breakpoint,
                     has_content: &mut ignored,
-                    in_system: true,
                 };
                 for b in blocks {
                     count_block_single_pass(counter, b, &mut acc)?;
                 }
             }
+        }
+        crate::request::add_breakdown(&mut breakdown, &system)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.system = Some(system);
         }
     }
 
@@ -511,13 +537,30 @@ pub(super) fn count_anthropic_single_pass(
             m.role == role.as_str() && (joined.is_some() || m.content.single_text().is_some())
         },
     );
+    let closed = if history::strips_prior_thinking(&counter.model().id)
+        && request.context_management.is_none()
+    {
+        request.completed_turns()
+    } else {
+        Vec::new()
+    };
+    let frames = history::ToolFrames::for_model(&counter.model().id);
+    let automatic = !has_examples
+        && matches!(
+            request.tool_choice,
+            None | Some(super::ToolChoice::Auto {
+                disable_parallel_tool_use: None | Some(false)
+            })
+        );
+    let parallel = history::parallel_enabled(&counter.model().id)
+        && !request.tools.is_empty()
+        && automatic
+        && !request.has_thinking_controls()
+        && !request.has_context_controls();
+    let mut declared = history::tool_lookup(request.tools.iter().map(|tool| tool.name.as_str()));
+    let mut result_tokens = 0;
     for (idx, msg) in request.messages.iter().enumerate() {
-        if !matches!(msg.role.as_str(), "user" | "assistant") {
-            return Err(Error::Invalid(format!(
-                "unsupported Anthropic role {}",
-                msg.role
-            )));
-        }
+        msg.role()?;
         let frame = if idx == 0 {
             base
         } else if idx + 1 == request.messages.len()
@@ -563,23 +606,42 @@ pub(super) fn count_anthropic_single_pass(
             }
             continue;
         }
+        let mut message = CountBreakdown::default();
         match &msg.content {
             Content::String(s) => {
                 if !s.is_empty() {
                     has_content = true;
                 }
                 let n = counter.text_tokens(s)?;
-                add_tokens(&mut breakdown.text, n)?;
+                message.text = n;
                 add_tokens(&mut running, n)?;
             }
             Content::Blocks(blocks) => {
+                let strip_thinking = closed.get(idx) == Some(&true);
+                let pair = match frames {
+                    Some(frames) => frames.native_pair(
+                        counter,
+                        request,
+                        idx,
+                        automatic && response_format.is_none(),
+                        &mut declared,
+                    )?,
+                    None => None,
+                };
+                let mut costs = if parallel && msg.role == "assistant" {
+                    history::native_parallel(counter, &mut declared, blocks)?.into_iter()
+                } else {
+                    Vec::new().into_iter()
+                };
+                message.tools = std::mem::take(&mut result_tokens);
+                add_tokens(&mut running, message.tools)?;
                 let image_frame = if simple
                     && request.system.is_none()
                     && request.messages.len() == 1
                     && msg.role == "user"
                     && request.tool_choice.is_none()
                     && !request.has_thinking_controls()
-                    && !request.has_output_setting("task_budget")
+                    && !request.has_context_controls()
                 {
                     single_image_frame(
                         blocks,
@@ -590,17 +652,33 @@ pub(super) fn count_anthropic_single_pass(
                     0
                 };
                 let mut acc = BlockAcc {
-                    breakdown: &mut breakdown,
+                    breakdown: &mut message,
                     warnings: &mut warnings,
                     running: &mut running,
                     last_breakpoint: &mut last_breakpoint,
                     has_content: &mut has_content,
-                    in_system: false,
                 };
                 for b in blocks {
+                    if strip_thinking
+                        && matches!(b, Block::Thinking { .. } | Block::RedactedThinking { .. })
+                    {
+                        continue;
+                    }
+                    if let Block::ToolUse { cache_control, .. } = b
+                        && let Some(cost) = pair.as_ref().map(|p| p.call).or_else(|| costs.next())
+                    {
+                        *acc.has_content = true;
+                        add_tokens(&mut acc.breakdown.tools, cost)?;
+                        add_tokens(acc.running, cost)?;
+                        if is_cache_control(cache_control) {
+                            *acc.last_breakpoint = Some(*acc.running);
+                        }
+                        result_tokens = pair.as_ref().map_or(0, |p| p.result);
+                        continue;
+                    }
                     // A marker on text preceding the image must exclude its frame.
                     if image_frame != 0 && matches!(b, Block::Image { .. }) {
-                        add_tokens(&mut acc.breakdown.framing, image_frame)?;
+                        add_tokens(&mut breakdown.framing, image_frame)?;
                         add_tokens(acc.running, image_frame)?;
                     }
                     count_block_single_pass(counter, b, &mut acc)?;
@@ -609,6 +687,10 @@ pub(super) fn count_anthropic_single_pass(
         }
         if !has_content {
             return Err(Error::Invalid("empty Claude message".into()));
+        }
+        crate::request::add_breakdown(&mut breakdown, &message)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            cap.messages.push(message);
         }
     }
 

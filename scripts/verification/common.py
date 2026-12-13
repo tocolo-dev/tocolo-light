@@ -234,6 +234,9 @@ def embedding_processor_pins():
 
 def check_usage_replay(recorded, recordings):
     """Apply the same replay gate in the worker and to saved release evidence."""
+    from recorded_requests import check as check_requests
+
+    check_requests(recorded.get("complex_inputs", []), recordings)
     usage = recorded.get("records", [])
     require(
         Counter((row["model"].split("-")[0], row["kind"]) for row in usage)

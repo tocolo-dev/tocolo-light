@@ -498,5 +498,484 @@
     "url": "https://raw.githubusercontent.com/agentjido/req_llm/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openai/text_embedding_ada_002/embed_basic.json",
     "sha256": "c3ef83b61668a79a741a1de0e54baea2f6a4ee26e6e7788bec42ba63735631ae",
     "served": "text-embedding-ada-002-v2"
+  },
+  {
+    "file": "request-claude-serial.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_following_a_skill_anthropic_claude-haiku-4-5_loads_a_skill_and_its_reference_file_and_follows_them.yml",
+    "sha256": "83760f813f8a8950db1fb16ad04f7496879937bb6bb50e85cf46580cf2db8374",
+    "route": "messages",
+    "model": "claude-haiku-4-5-20251001",
+    "samples": [
+      {
+        "index": 2,
+        "field": "total",
+        "observed": 1110,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-claude-parallel.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_function_calling_anthropic_claude-haiku-4-5_can_use_parallel_tool_calls.yml",
+    "sha256": "f1a32f01a3f8f97a45f11b88aba70e85675d18d85744795dc1778865965f3b92",
+    "route": "messages",
+    "model": "claude-haiku-4-5-20251001",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 893,
+        "max_error": 59
+      }
+    ]
+  },
+  {
+    "file": "request-claude-thinking.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_with_extended_thinking_anthropic_claude-haiku-4-5_preserves_thinking_signatures_between_turns_when_provided.yml",
+    "sha256": "6b488f4af43117aee479b844c4d26d7be3fd77fa7cb998afcc7b31cfbae8561c",
+    "route": "messages",
+    "model": "claude-haiku-4-5-20251001",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 67,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-claude-pdf.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_anthropic_claude-haiku-4-5_reads_pdfs_returned_from_tools.yml",
+    "sha256": "f14a3df1a04ef1aac67b68adbba0ae1d71a30639e36e605e41731a4575578b10",
+    "route": "messages",
+    "model": "claude-haiku-4-5-20251001",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 3330,
+        "max_error": 18
+      }
+    ]
+  },
+  {
+    "file": "request-claude-schema.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_with_schema_with_anthropic_claude-haiku-4-5_accepts_a_json_schema_and_returns_structured_output.yml",
+    "sha256": "9f88667ad0186b4ecfda7b5e05e6cfbc0025a423732bed06dd0433ba37ba890f",
+    "route": "messages",
+    "model": "claude-haiku-4-5-20251001",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 181,
+        "max_error": 1
+      }
+    ]
+  },
+  {
+    "file": "request-claude-cache.yaml",
+    "url": "https://raw.githubusercontent.com/pydantic/pydantic-ai/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/anthropic/cassettes/test_cache_diagnostics/test_cache_diagnostics_hit_then_tools_changed.yaml",
+    "sha256": "a2f4ef8da8fb90c1a1a31d0dc3fea6ddaab65fb9bf6adb2381947cff0669bb4d",
+    "route": "messages",
+    "model": "claude-sonnet-5-5",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 6346,
+        "max_error": 1
+      }
+    ]
+  },
+  {
+    "file": "request-openai-function.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_function_calling_openai_gpt-5_6-luna_can_use_tools.yml",
+    "sha256": "38792014c9fc4aca385ea2dfeb7c91de307afc6d4476518bc952454c73f7a443",
+    "route": "responses",
+    "model": "gpt-5.6-luna",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 87,
+        "max_error": 0
+      },
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 149,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-openai-empty.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_function_calling_openai_gpt-5_6-luna_can_use_tools_without_parameters.yml",
+    "sha256": "5e8d645b0881db2936d06ce5fba7e3f1fb53843ac1b9a051d13a68d82d650aa5",
+    "route": "responses",
+    "model": "gpt-5.6-luna",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 56,
+        "max_error": 0
+      },
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 88,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-openai-multipart.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_tool_attachments_openai_gpt-5_6-luna_returns_text_and_attachments_from_tools.yml",
+    "sha256": "587b05748e3dd39fab73a1a8652c495a5d66bbddd243ef20d34c9feeefc1383b",
+    "route": "responses",
+    "model": "gpt-5.6-luna",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 57,
+        "max_error": 0
+      },
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 133,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-openai-schema.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/opentelemetry_traces_structured_output_from_an_agent.yml",
+    "sha256": "6ac9de02944b81effe3cd9acde3f0b951df3d89c4ef97bb0c868fead0b6f49c4",
+    "route": "responses",
+    "model": "gpt-5.4-nano",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 33,
+        "max_error": 0
+      }
+    ],
+    "served": "gpt-5.4-nano-2026-03-17"
+  },
+  {
+    "file": "request-openai-computer.yaml",
+    "url": "https://raw.githubusercontent.com/pydantic/pydantic-ai/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/harness/computer_use/cassettes/test_openai_live/test_gpt_calls_the_computer_when_tool_choice_names_it%5Bonly-the-computer%5D.yaml",
+    "sha256": "ecf5dd3a672b88a164bc8fbafca18e1b2c44def1b7d584240342aa03c037e339",
+    "route": "responses",
+    "model": "gpt-5.4-mini",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 844,
+        "max_error": 1
+      }
+    ],
+    "served": "gpt-5.4-mini-2026-03-17"
+  },
+  {
+    "file": "request-gemini-developer-plain.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_gemini_gemini-2_5-flash_can_have_a_basic_conversation.yml",
+    "sha256": "6f03e562f2a2b23d2e35c9267b387a37e105de46736f8719afea4c7c05d91f5b",
+    "route": "developer",
+    "model": "gemini-2.5-flash",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 10,
+        "pair": "plain",
+        "wire_sha256": "8a3ed9a33528fd01957ea2d5e77bce267cad8481eedbed97aa8fbfd08bde20bb"
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-vertex-plain.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_basic_chat_functionality_vertexai_gemini-2_5-flash_can_have_a_basic_conversation.yml",
+    "sha256": "be52240aa7bb564778244e0612f36de8f48cb6823480161276887387970dcebd",
+    "route": "vertex",
+    "model": "gemini-2.5-flash",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 9,
+        "pair": "plain",
+        "wire_sha256": "8a3ed9a33528fd01957ea2d5e77bce267cad8481eedbed97aa8fbfd08bde20bb"
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-developer-image.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_gemini_gemini-3-flash-preview_describes_images_returned_from_tools.yml",
+    "sha256": "715bbcf02764531bc02fb773ade7d5d6d9cb6129953c5f753ac9b02a4447bef9",
+    "route": "developer",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 51,
+        "pair": "image",
+        "wire_sha256": "23e900f8a37a7186274fd65bb7eaa8abc68af4d50f3acb4f8cea396b0032b9fd"
+      },
+      {
+        "index": 1,
+        "field": "images",
+        "observed": 1089,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-vertex-image.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_vertexai_gemini-3-flash-preview_describes_images_returned_from_tools.yml",
+    "sha256": "d291d15e21f60bbbe3a040e58cdb104320a92a3266a73b6ad40f457963476a12",
+    "route": "vertex",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 40,
+        "pair": "image",
+        "wire_sha256": "23e900f8a37a7186274fd65bb7eaa8abc68af4d50f3acb4f8cea396b0032b9fd"
+      },
+      {
+        "index": 2,
+        "field": "images",
+        "observed": 1089,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-developer-pdf.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_gemini_gemini-3-flash-preview_reads_pdfs_returned_from_tools.yml",
+    "sha256": "62f138e346b25b1432e94637c45db90d233835016515463517c25bddc2ff01ca",
+    "route": "developer",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 52,
+        "pair": "pdf",
+        "wire_sha256": "d5430ad40a2fd26c59b888e1b113d48108b7ef53daf28c59f958564289a48a27"
+      },
+      {
+        "index": 1,
+        "field": "pdf",
+        "observed": 1102,
+        "max_error": 582
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-vertex-pdf.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_vertexai_gemini-3-flash-preview_reads_pdfs_returned_from_tools.yml",
+    "sha256": "c58d644a9b5a98b2714895a969e58fc7ce56ebdf6dae13cae8ae6bb4c0cb0116",
+    "route": "vertex",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 41,
+        "pair": "pdf",
+        "wire_sha256": "d5430ad40a2fd26c59b888e1b113d48108b7ef53daf28c59f958564289a48a27"
+      },
+      {
+        "index": 2,
+        "field": "pdf",
+        "observed": 520,
+        "max_error": 0
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-developer-schema.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_with_schema_with_gemini_gemini-3-flash-preview_accepts_a_json_schema_and_returns_structured_output.yml",
+    "sha256": "93a8a75f15775b39e6632ef73f5e9b08c293e18c0d6b7003ab165e38b52c8c44",
+    "route": "developer",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 13,
+        "pair": "schema",
+        "wire_sha256": "44e3088dce15e9c47f002b4a18d1ea612b96c6cfef5075823a6d4ced3e78d5df"
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-vertex-schema.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_with_schema_with_vertexai_gemini-3-flash-preview_accepts_a_json_schema_and_returns_structured_output.yml",
+    "sha256": "19e15c64328ae6995e5fb73ebb69695f590875f627492ced12a2ff3c2f4314e8",
+    "route": "vertex",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 77,
+        "pair": "schema",
+        "wire_sha256": "44e3088dce15e9c47f002b4a18d1ea612b96c6cfef5075823a6d4ced3e78d5df"
+      }
+    ]
+  },
+  {
+    "file": "request-gemini-formats.yaml",
+    "url": "https://raw.githubusercontent.com/pydantic/pydantic-ai/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_file_format_support/test_probe%5Bgoogle_gemini3-tool_return%5D.yaml",
+    "sha256": "11e79e821b6ef9f8e69aa18252348880e22de9104cddf0f1ebe77a6e898da79b",
+    "route": "developer",
+    "model": "gemini-3-flash-preview",
+    "samples": [
+      {
+        "index": 0,
+        "field": "images",
+        "observed": 1088,
+        "max_error": 0
+      },
+      {
+        "index": 2,
+        "field": "images",
+        "observed": 1088,
+        "max_error": 0
+      },
+      {
+        "index": 8,
+        "field": "audio",
+        "observed": 113,
+        "max_error": 0
+      },
+      {
+        "index": 9,
+        "field": "audio",
+        "observed": 113,
+        "max_error": 0
+      },
+      {
+        "index": 10,
+        "field": "audio",
+        "observed": 113,
+        "max_error": 0
+      },
+      {
+        "index": 11,
+        "field": "audio",
+        "observed": 113,
+        "max_error": 0
+      },
+      {
+        "index": 12,
+        "field": "audio",
+        "observed": 113,
+        "max_error": 0
+      },
+      {
+        "index": 15,
+        "field": "audio",
+        "observed": 113,
+        "max_error": 0
+      },
+      {
+        "index": 24,
+        "field": "pdf",
+        "observed": 1092,
+        "max_error": 560
+      }
+    ]
+  },
+  {
+    "file": "request-openai-chat-files.yaml",
+    "url": "https://raw.githubusercontent.com/pydantic/pydantic-ai/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_file_format_support/test_probe%5Bopenai_chat-user_prompt%5D.yaml",
+    "sha256": "01fafb5a1b58d74cebd304ea953f9fd5998f9b796b3d96b6b9ba857eca8e5891",
+    "route": "chat",
+    "model": "gpt-6.1-terra",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 36,
+        "max_error": 2
+      },
+      {
+        "index": 10,
+        "field": "total",
+        "observed": 245,
+        "max_error": 891
+      }
+    ]
+  },
+  {
+    "file": "request-openai-response-files.yaml",
+    "url": "https://raw.githubusercontent.com/pydantic/pydantic-ai/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_file_format_support/test_probe%5Bopenai_responses-user_prompt%5D.yaml",
+    "sha256": "098fc7e7cfb91c7d4994d7d3e75f4473f0b05a2f41f9cbceeb27622dc2f0a8b5",
+    "route": "responses",
+    "model": "gpt-6.1-terra",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 37,
+        "max_error": 1
+      },
+      {
+        "index": 8,
+        "field": "total",
+        "observed": 52,
+        "max_error": 1084
+      }
+    ]
+  },
+  {
+    "file": "request-openai-combined-preflight.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_count_tokens_with_openai_gpt-5_6-luna_counts_instructions_tools_and_structured_output.yml",
+    "sha256": "403aefd0b5e4814086dd5855d0c1127e2eece2f656ec777cf266151bfcdf2d9c",
+    "route": "input_tokens",
+    "model": "gpt-5.6-luna",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 13,
+        "max_error": 0
+      },
+      {
+        "index": 1,
+        "field": "total",
+        "observed": 82,
+        "max_error": 0
+      }
+    ],
+    "served": null
+  },
+  {
+    "file": "request-openai-combined.yml",
+    "url": "https://raw.githubusercontent.com/crmne/ruby_llm/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/evaluation_uses_evaluator_tools_to_obtain_evidence_before_assessing_the_answer.yml",
+    "sha256": "a981a9694389b84109de9ad9e79db698b0ff4248b8dc0306e892d19ca7978098",
+    "route": "responses",
+    "model": "gpt-5.6-luna",
+    "samples": [
+      {
+        "index": 0,
+        "field": "total",
+        "observed": 144,
+        "max_error": 0
+      }
+    ]
   }
 ]

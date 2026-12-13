@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
+import recorded_requests
 import run
 import worker
 from common import expect, quickstart
@@ -93,6 +95,91 @@ class VerificationInputs(unittest.TestCase):
         ):
             contracts.processor_config(self.root, self.pin["file"])
         parse.assert_not_called()
+
+    def test_gemini_media_is_one_reconciled_component(self):
+        usage = {
+            "promptTokenCount": 576,
+            "promptTokensDetails": [
+                {"modality": "TEXT", "tokenCount": 56},
+                {"modality": "IMAGE", "tokenCount": 520},
+            ],
+            "totalTokenCount": 600,
+            "candidatesTokenCount": 21,
+            "thoughtsTokenCount": 3,
+        }
+        self.assertEqual(recorded_requests.gemini(usage, "pdf"), 520)
+        self.assertEqual(recorded_requests.gemini(usage, "total"), 576)
+        for override in (
+            {"cachedContentTokenCount": 1},
+            {"toolUsePromptTokenCount": 1},
+            {"promptTokenCount": 577},
+            {"promptTokensDetails": []},
+            {"thoughtsTokenCount": 3.0},
+            {"totalTokenCount": 621},
+        ):
+            with self.subTest(override=override), self.assertRaises(AssertionError):
+                recorded_requests.gemini(usage | override, "pdf")
+
+    def test_openai_preflight_and_generation_receipts_are_not_interchangeable(self):
+        base = "https://api.openai.com/v1/"
+        preflight = urlsplit(base + "responses/input_tokens")
+        chat = urlsplit(base + "chat/completions")
+        count = {"object": "response.input_tokens", "input_tokens": 82}
+        usage = {"prompt_tokens": 36, "completion_tokens": 4, "total_tokens": 40}
+        reply = {"object": "chat.completion", "usage": usage}
+        compare = recorded_requests.openai
+        self.assertEqual(compare("input_tokens", preflight, count, "total"), 82)
+        self.assertEqual(compare("chat", chat, reply, "total"), 36)
+        for route, endpoint, body in [
+            ("responses", preflight, count),
+            ("input_tokens", chat, count),
+            ("chat", preflight, reply),
+            ("chat", chat._replace(netloc="other.example"), reply),
+            ("chat", chat, reply | {"usage": usage | {"total_tokens": 41}}),
+            ("input_tokens", preflight, count | {"input_tokens": True}),
+        ]:
+            with self.subTest(route=route), self.assertRaises(AssertionError):
+                compare(route, endpoint, body, "total")
+
+    def test_messages_replay_counts_cache_creation_once_and_requires_direct_host(self):
+        counter = Mock()
+        counter.anthropic_messages_detailed.return_value = {"total": 76, "quality": "estimate"}
+        data = {"model": "example", "messages": [{"role": "user", "content": "hello"}]}
+        usage = {
+            "input_tokens": 4,
+            "cache_read_input_tokens": 52,
+            "cache_creation_input_tokens": 19,
+            "cache_creation": {"ephemeral_5m_input_tokens": 19},
+        }
+        request = {
+            "uri": "https://api.anthropic.com/v1/messages",
+            "method": "POST",
+            "body": {"content": data},
+        }
+        response = {"model": "example", "type": "message", "usage": usage}
+        pair = {
+            "request": request,
+            "response": {"status": 200, "body": {"content": response}},
+        }
+        args = (
+            counter,
+            self.pin | {"model": "example", "route": "messages"},
+            {"field": "total", "index": 0},
+            pair,
+        )
+        row = recorded_requests.compare(*args)
+        self.assertEqual((row["observed"], row["error"]), (75, 1))
+        self.assertNotIn("hello", str(row))
+        for obj, override in [
+            (request, {"uri": "https://gateway.invalid/v1/messages"}),
+            (response, {"model": "other"}),
+            (data, {"stream": True}),
+            (usage, {"server_tool_use": {"web_search_requests": 1}}),
+            (usage, {"cache_read_input_tokens": -2}),
+        ]:
+            with patch.dict(obj, override), self.assertRaises(AssertionError):
+                recorded_requests.compare(*args)
+        counter.anthropic_messages_detailed.assert_called_once_with(data)
 
     def test_resize_parses_only_the_bytes_it_verified(self):
         source = b"def smart_resize(n): return max(1, n)"

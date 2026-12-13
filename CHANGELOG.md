@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Improved [direct Chat and Responses](docs/studies/openai-requests.md) estimates for text, functions, schemas and computer declarations. Fixed image grid thresholds, CLI routing of multipart text and preservation of gateway aliases in batch envelopes. Mixed input formats now fail before context can be lost.
+- Counted [Claude tool histories](docs/studies/claude-tool-history.md) and completed reasoning more accurately. Corrected trimming when dropping messages brings earlier reasoning back into context. Native profiles decode attachments once.
+- Added [Gemini resolution estimates](docs/studies/gemini-media.md), per-part overrides, tool-result media and both Gemini 3.5 Transcribe preview IDs. Gemini accepts URL-safe ProtoJSON bytes. Its tiled and resolution processors also read uncompressed AIFF and single-stream Ogg Vorbis. Timed video counts preserve nanosecond offsets.
+- Fixed profile attribution for adjacent text and media on Qwen, GLM, DeepSeek, Ergo and LFM. [Qwen checkpoint images](docs/multimodal.md#qwen-checkpoint-images) keep the correct text boundaries. Nemotron embedding requests can retain an image when removing the entire caption is the only way to fit.
+- Added [offline request regressions](docs/live-verification.md#complex-request-regressions), independent media arithmetic checks and cross-language fixtures for request breakdowns, cache prefixes and unsupported inputs. Detailed OpenAI PDF counts warn about the fixed page allowance.
 - Updated [Claude Messages estimates](docs/studies/claude-messages.md) for split text, tools, thinking, structured output and single images. Fixed history trimming and cache prefixes. Remote thread continuations and deferred tools now return an error. The detailed result warns about omitted citation costs.
 - Fixed rare image resize ties and PDF counts on pages with no selectable text. A mixed document now flags pages with no extractable text.
 

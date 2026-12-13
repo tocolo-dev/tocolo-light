@@ -129,6 +129,19 @@ These are diagnostics on selected prompts. They do not establish an accuracy rat
 
 The offline `closed` lane also parses real recorded [Nova Pro](https://github.com/agentjido/req_llm/blob/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/amazon_nova_pro_v1/basic.json) and [Grok 4.3](https://github.com/agentjido/req_llm/blob/cfae953f36c471f39cd9aee1038d3dce086ae973/test/support/fixtures/openrouter/x_ai_grok_4_3/basic.json) usage. On the same visible three-token input, the recorded totals were 3 and 133. Local generic chat framing gave 10 on both. The Grok request included a reasoning setting. Two observations cannot establish a constant correction.
 
+## Complex request regressions
+
+After [preparing the cache](../verification/README.md), run `python3 scripts/verification/run.py closed`. This replays saved responses offline. The [recording list](../verification/references.json) pins the source file, interaction, route, model and comparison field for each case from [RubyLLM](https://github.com/crmne/ruby_llm/tree/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes) and [Pydantic AI](https://github.com/pydantic/pydantic-ai/tree/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests). The 42 comparisons from 24 files include development examples and known misses. Use them to catch regressions. The sample was deliberately selected for these cases, so its match rate cannot predict overall accuracy.
+
+| What to compare | Cases | How to read the result |
+| --- | ---: | --- |
+| [OpenAI](studies/openai-requests.md) | 15 | Eleven Responses and two Chat generations use reported input usage. Two `responses/input_tokens` preflights use the returned count directly. |
+| [Claude Messages](studies/claude-tool-history.md) | 6 | Count normal, newly cached and cache-read input once each. For example, 4 + 19 + 6,323 gives 6,346 input tokens. |
+| [Gemini attachments](studies/gemini-media.md) | 13 | Compare four images, three PDFs and six audio parts to reported modality counts. In these PDF recordings the service labels page images as `IMAGE`. |
+| [Gemini service comparisons](studies/gemini-media.md#why-a-total-can-still-differ) | 8 | Four pairs have identical recorded request bytes but different reported prompt counts on the Developer API and Vertex AI. Each pair uses one local estimate. |
+
+In `usage_recordings.complex_inputs`, a negative error means the estimate was low. The [replay](../scripts/verification/recorded_requests.py) verifies source digests before parsing and checks the observed value against the pin. The gate rejects an increase above each case's `max_error`. The paired service comparisons instead check request identity, the two saved observations and local consistency. Neither service is the universal reference for a bare model ID. The receipt contains hashes and counts and omits prompt bodies, media, headers and outputs.
+
 ## Replay a larger public sample
 
 The [Claude analysis](studies/claude-messages.md#evidence-and-limits) separates measured request changes from the remaining uncertainty around tools, schemas and media. The six direct Messages rows above overlap the larger sample below.
@@ -144,9 +157,11 @@ The [manifest](../verification/public-usage.json) selects recorded request bodie
 
 Use a fresh `--out` and pass the earlier file to `--baseline` to compare absolute errors on the same requests. Report improvements, regressions and unchanged rows separately. Hold out other inputs before fitting changes. The script works offline and never replays the prompts over a network.
 
-Start with `exact_mismatches`. A zero error on an estimate contributes to `matches` but does not establish exactness. Inspect `under_by_10_or_more`, `over_by_10_or_more` and the nearest-rank 95th percentile of absolute error. A small group can have a single outlier as its 95th percentile.
+Start with `exact_mismatches`. A zero error on an estimate contributes to `matches` but does not establish exactness. Use `total_absolute_error` for accumulated misses and `signed_error` for net bias (local minus recorded). Positive and negative misses can cancel. Inspect `under_by_10_or_more`, `over_by_10_or_more` and the nearest-rank 95th percentile of absolute error. A small group can have a single outlier as its 95th percentile.
 
-Use `by_controls` to separate tool requests, Gemini function declarations, output schemas and explicit Anthropic thinking modes. A request with multiple controls appears once under their combined label. The `other` group can still include history or system messages. Compare `cases` with `wire_bodies` to see when the same bytes went to different models. Different serialized bodies can still share a prompt.
+Use `by_controls` to distinguish declarations, actual call and result history, prior reasoning, signatures, remote context, media and output schemas. A request with multiple controls appears once under their combined label. The `other` group can still include history or system messages. Compare `cases` with `wire_bodies` to see when the same bytes went to different models. Different serialized bodies can still share a prompt.
+
+At `b0eecee`, 172 of the 393 totals matched and 235 were within one token. After the [Claude](studies/claude-tool-history.md) and [OpenAI](studies/openai-requests.md) request changes, 178 matched and 241 were within one. Total absolute error fell from 5,029 to 4,745 tokens across 16 improvements and no regressions. All 11 exact claims matched. The [Gemini comparison](studies/gemini-media.md#why-a-total-can-still-differ) explains why a local SDK comparison can pass while archived prompt usage still differs.
 
 ## Direct provider checks
 

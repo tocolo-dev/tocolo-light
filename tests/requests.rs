@@ -816,7 +816,9 @@ fn anthropic_legacy_and_current_response_formats_count_the_same_schema_once() {
     assert_eq!(result.quality, Quality::Estimate);
     assert_eq!(
         result.breakdown.response_format,
-        c.text_tokens(&format.to_string()).unwrap() + 140
+        c.text_tokens(&serde_json::to_string_pretty(&format["schema"]).unwrap())
+            .unwrap()
+            + 81
     );
     assert_eq!(result.total, result.breakdown.total());
     assert_eq!(
@@ -938,6 +940,17 @@ fn anthropic_distinguishes_omitted_task_budget_from_prior_thinking() {
     let configured = count(&data);
     assert_eq!(configured.total, plain.total);
     assert_eq!(configured.warnings, ["anthropic_task_budget_not_counted"]);
+    let mut managed = data.clone();
+    managed["context_management"] = json!({"edits":[{"type":"clear_tool_uses_20250919"}]});
+    let result = count(&managed);
+    assert_eq!(result.total, plain.total);
+    assert_eq!(
+        result.warnings,
+        [
+            "anthropic_task_budget_not_counted",
+            "anthropic_context_management_not_counted",
+        ]
+    );
     data["messages"] = json!([
         {"role":"user","content":"Help."},
         {"role":"assistant","content":[
@@ -957,7 +970,7 @@ fn anthropic_distinguishes_omitted_task_budget_from_prior_thinking() {
 }
 
 #[test]
-fn anthropic_manual_thinking_counts_a_frame_only_for_plain_recorded_profiles() {
+fn anthropic_manual_thinking_counts_a_frame_only_for_recorded_profiles() {
     use serde_json::{Value, json};
     use tocolo::{AnthropicMessages, Quality};
 
@@ -1032,6 +1045,18 @@ fn anthropic_manual_thinking_counts_a_frame_only_for_plain_recorded_profiles() {
             let control = count(req.clone());
             req["thinking"] = json!({"type":"enabled","budget_tokens":2048});
             let estimated = count(req);
+            if key == "tools" && matches!(model, "claude-sonnet-4-5" | "claude-haiku-4-5-20251001")
+            {
+                assert_eq!(estimated.total, control.total + 29, "{model} {key}");
+                assert_eq!(estimated.breakdown.framing, control.breakdown.framing + 29);
+                assert!(
+                    estimated
+                        .warnings
+                        .iter()
+                        .any(|w| w == "anthropic_manual_thinking_overhead_estimated")
+                );
+                continue;
+            }
             assert_eq!(estimated.total, control.total, "{model} {key}");
             assert!(
                 estimated
@@ -3057,6 +3082,43 @@ fn canonical_embeddings_account_for_one_input_without_chat_framing() {
 }
 
 #[test]
+fn provider_adapters_reject_context_from_a_second_wire_format() {
+    use serde_json::json;
+    use tocolo::{AnthropicMessages, GeminiRequest};
+    let anthropic = json!({"messages":[{"role":"user","content":"Hello"}],
+        "model":"claude-sonnet-5-5","max_tokens":128,"temperature":0.1,
+        "metadata":{"user_id":"example"},"instructions":null});
+    let gemini = json!({"contents":[{"parts":[{"text":"Hello"}]}],
+        "safetySettings":[],"labels":{"application":"example"},"messages":null});
+    assert!(serde_json::from_value::<AnthropicMessages>(anthropic.clone()).is_ok());
+    assert!(serde_json::from_value::<GeminiRequest>(gemini.clone()).is_ok());
+    for key in [
+        "input",
+        "response_format",
+        "previous_response_id",
+        "functions",
+        "instructions",
+        "body",
+    ] {
+        let mut a = anthropic.clone();
+        let mut g = gemini.clone();
+        a[key] = json!({"foreign":"content"});
+        g[key] = a[key].clone();
+        assert!(
+            serde_json::from_value::<AnthropicMessages>(a).is_err(),
+            "{key}"
+        );
+        assert!(serde_json::from_value::<GeminiRequest>(g).is_err(), "{key}");
+    }
+    let mut a = anthropic;
+    a["cachedContent"] = json!("context");
+    assert!(serde_json::from_value::<AnthropicMessages>(a).is_err());
+    let mut g = gemini;
+    g["messages"] = json!([{"role":"user","content":"lost"}]);
+    assert!(serde_json::from_value::<GeminiRequest>(g).is_err());
+}
+
+#[test]
 fn gemini_embedding_rest_adapter_distinguishes_generation_and_task_options() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
@@ -3669,10 +3731,12 @@ fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
             .iter()
             .any(|w| w == "chat_template_options_not_modeled")
     );
+    for id in ["gpt-5.5", "gpt-5.6-sol"] {
+        let other = Counter::new(id, Options::default()).unwrap();
+        assert_eq!(other.openai_responses(&plain).unwrap().total, 9, "{id}");
+    }
     for id in [
         "gpt-4o",
-        "gpt-5.5",
-        "gpt-5.6-sol",
         "o4-mini",
         "gpt-5-2099-01-01",
         "openrouter/openai/gpt-5",
@@ -3693,10 +3757,10 @@ fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
         ),
         (
             json!({"input":[{"role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]}]}),
-            7,
+            6,
         ),
-        (json!({"input":[item,item]}), 11),
-        (json!({"input":[item],"instructions":"System"}), 11),
+        (json!({"input":[item,item]}), 10),
+        (json!({"input":[item],"instructions":"System"}), 10),
         (
             json!({"input":[item],"tools":[{"type":"function","name":"f"}]}),
             7,
@@ -3706,6 +3770,14 @@ fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
             7,
         ),
         (json!({"input":[item],"reasoning":{"effort":"high"}}), 7),
+        (
+            json!({"input":[item],"context_management":[{"type":"compaction"}]}),
+            6,
+        ),
+        (
+            json!({"input":[item,item],"context_management":[{"type":"compaction"}]}),
+            11,
+        ),
         (json!({"input":[item],"thinking":{"type":"disabled"}}), 7),
     ] {
         let req = request(body);
@@ -3821,5 +3893,99 @@ fn anthropic_document_citations_warn_once_without_charging_a_guessed_overhead() 
         let translated = target.count_anthropic_for_target(&single).unwrap();
         assert_eq!(translated.quality, Quality::Estimate);
         assert!(translated.warnings.iter().any(|w| w == warning));
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn rendered_text_runs_preserve_media_and_profile_sections() {
+    use tocolo::{ContentPart, CounterPool, Detail, Message, Request};
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let text = |s: &str| ContentPart::Text { text: s.into() };
+    let system = "Reply in English. Translate each caption into English.";
+    let image = ContentPart::ImageDimensions {
+        width: 224,
+        height: 224,
+        detail: Detail::Auto,
+    };
+    let audio = ContentPart::AudioFrames {
+        frames: 16_000,
+        sample_rate: 16_000,
+    };
+    for (model, media) in [
+        ("Qwen/Qwen3.5-0.8B", image.clone()),
+        ("zai-org/GLM-5.3-Flash", image),
+        ("qwen3.8-omni-flash", audio),
+    ] {
+        let c = pool.open(model, false).unwrap();
+        let mut req = Request {
+            system: Some(vec![text(system)]),
+            messages: vec![Message {
+                content: vec![text("translate"), media.clone(), text("this")],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let whole = c.profile_request(&req, None).unwrap();
+        req.messages[0].content.insert(2, text(""));
+        assert_eq!(c.count_request(&req).unwrap().total, whole.total, "{model}");
+        req.system = Some(system.chars().map(|ch| text(&ch.to_string())).collect());
+        req.messages[0].content = vec![text("trans"), text("late"), media, text("th"), text("is")];
+        let split = c.profile_request(&req, None).unwrap();
+        assert_eq!(split.breakdown, whole.breakdown, "{model}");
+        assert_eq!(split.sections, whole.sections, "{model}");
+    }
+}
+
+#[cfg(feature = "fs")]
+#[test]
+#[ignore = "set TOCOLO_TEST_CACHE to the full artifact cache"]
+fn qwen_checkpoint_images_keep_their_token_boundaries() {
+    use tocolo::{ContentPart, CounterPool, Detail, Message, Quality, Request};
+
+    let pool = CounterPool::new(std::env::var_os("TOCOLO_TEST_CACHE").unwrap());
+    let image = ContentPart::ImageDimensions {
+        width: 256,
+        height: 256,
+        detail: Detail::Auto,
+    };
+    let text = |s: &str| ContentPart::Text { text: s.into() };
+    // One model per pinned template. Totals from Transformers 5.23.0 with
+    // 64 image pads per image and both vision delimiters, no extra BOS.
+    for (id, image_only, repeated) in [
+        ("Qwen/Qwen3.5-0.8B", 78, 604),
+        ("Qwen/Qwen3.5-27B", 76, 602),
+        ("Qwen/Qwen3.8-27B", 118, 644),
+        ("aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus", 76, 602),
+        ("aisingapore/Qwen-SEA-LION-v5-9B", 76, 602),
+    ] {
+        let c = pool.open(id, true).unwrap();
+        let check = |content, expected: u64, images: u64| {
+            let req = Request {
+                messages: vec![Message {
+                    content,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let count = c.count_request(&req).unwrap();
+            assert_eq!(count.quality, Quality::Estimate);
+            assert_eq!(count.total, expected, "{id}");
+            assert_eq!(count.breakdown.images, images * 66);
+            let profile = c.profile_request(&req, None).unwrap();
+            assert_eq!(profile.breakdown, count.breakdown);
+            assert_eq!(profile.sections[0].breakdown.images, images * 66);
+        };
+        check(vec![image.clone()], image_only, 1);
+        check(vec![text("\n"), image.clone(), text("\n")], image_only, 1);
+        check(vec![image.clone(), text("7")], image_only + 1, 1);
+        check(
+            vec![text("hel"), image.clone(), text("lo")],
+            image_only + 2,
+            1,
+        );
+        let pattern = [image.clone(), text("1. What does this photo show?")];
+        check(pattern.into_iter().cycle().take(16).collect(), repeated, 8);
     }
 }

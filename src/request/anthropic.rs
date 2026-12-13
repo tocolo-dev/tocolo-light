@@ -10,10 +10,26 @@ use std::borrow::Cow;
 
 mod accounting;
 mod framing;
+mod history;
 
 use accounting::count_anthropic_single_pass;
 pub(super) use accounting::count_canonical;
-pub(super) use framing::{claude_base_overhead, tool_body_tokens};
+pub(super) use framing::{claude_base_overhead, serialized_tool_call, tool_body_tokens};
+pub(super) use history::pinned_history;
+
+fn is_claude_45_or_46(model: &str) -> bool {
+    matches!(
+        model,
+        "claude-haiku-4-5"
+            | "claude-haiku-4-5-20251001"
+            | "claude-sonnet-4-5"
+            | "claude-sonnet-4-5-20250929"
+            | "claude-opus-4-5"
+            | "claude-opus-4-5-20251101"
+            | "claude-sonnet-4-6"
+            | "claude-opus-4-6"
+    )
+}
 
 fn is_cache_control(v: &Option<Value>) -> bool {
     v.as_ref()
@@ -40,9 +56,21 @@ pub struct AnthropicMessages {
     // Deprecated beta requests carried output_config.format at the top level.
     output_format: Option<Value>,
     thinking: Option<Value>,
+    context_management: Option<ContextManagement>,
     #[serde(default)]
     cache_control: Option<Value>,
+    #[serde(flatten, deserialize_with = "check_extra_fields")]
+    _extras: (),
 }
+
+fn check_extra_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    super::extra_request_fields(d).map(drop)
+}
+
+// Context edits are applied by the service. Only retain that the caller
+// requested them, never the edit payload or provider-specific metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct ContextManagement {}
 
 // Discard server identifiers during deserialization. Only a create request
 // carries all of the history needed for an offline count.
@@ -105,6 +133,18 @@ struct AnthropicMessage {
     content: Content,
 }
 
+impl AnthropicMessage {
+    fn role(&self) -> Result<Role, Error> {
+        match self.role.as_str() {
+            "user" => Ok(Role::User),
+            "assistant" => Ok(Role::Assistant),
+            other => Err(Error::Invalid(format!(
+                "unsupported Anthropic role {other}"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 enum Content {
@@ -143,6 +183,8 @@ enum Block {
         tool_use_id: Option<String>,
         #[serde(default)]
         content: Option<ToolResultContent>,
+        #[serde(default)]
+        is_error: Option<bool>,
         #[serde(default)]
         cache_control: Option<Value>,
     },
@@ -336,21 +378,10 @@ fn push_block(
 ) -> Result<(), Error> {
     match block {
         Block::Text { text, .. } => parts.push(ContentPart::Text { text: text.clone() }),
-        Block::Thinking { thinking, .. } => {
-            if reasoning.is_none() {
-                *reasoning = Some(thinking.clone());
-            } else {
-                parts.push(ContentPart::Text {
-                    text: thinking.clone(),
-                });
-            }
-        }
-        Block::RedactedThinking { data, .. } => {
-            if reasoning.is_none() {
-                *reasoning = Some(data.clone());
-            } else {
-                parts.push(ContentPart::Text { text: data.clone() });
-            }
+        Block::Thinking { thinking, .. } | Block::RedactedThinking { data: thinking, .. } => {
+            // Canonical messages have one reasoning field. Additional private
+            // blocks must not become visible text when prior reasoning is stripped.
+            reasoning.get_or_insert_with(String::new).push_str(thinking);
         }
         Block::ToolUse {
             id, name, input, ..
@@ -483,7 +514,7 @@ impl AnthropicMessages {
             .as_ref()
             .is_some_and(|s| s.single_text().is_none())
             || self.has_thinking_controls()
-            || self.has_output_setting("task_budget")
+            || self.has_context_controls()
             || self.tool_choice.is_some()
         {
             return None;
@@ -598,31 +629,56 @@ impl AnthropicMessages {
             || self.has_output_setting("effort")
     }
 
+    fn has_context_controls(&self) -> bool {
+        self.has_output_setting("task_budget") || self.context_management.is_some()
+    }
+
     // A controlled Sonnet 4.5 pair differed by 29 input tokens. The same
-    // difference recurs on plain manual-mode 4.5/4.6 recordings across
-    // budgets. Do not apply it to adaptive thinking or compound requests.
-    // See docs/studies/claude-messages.md for the evidence and exclusions.
-    fn plain_manual_thinking(&self, model: &str) -> bool {
-        self.thinking_type() == Some("enabled")
-            && self
+    // difference recurs across budgets. For the additional 4.5 cases see
+    // docs/studies/claude-tool-history.md.
+    fn measured_manual_thinking(
+        &self,
+        model: &str,
+        plain_user: bool,
+        response_format: Option<&Value>,
+    ) -> bool {
+        if !is_claude_45_or_46(model)
+            || self.thinking_type() != Some("enabled")
+            || self
                 .thinking
                 .as_ref()
                 .and_then(|t| t.get("budget_tokens"))
                 .and_then(Value::as_u64)
-                .is_some_and(|budget| budget >= 1024)
-            && !self.has_output_setting("effort")
-            && !self.has_output_setting("task_budget")
-            && self.tool_choice.is_none()
+                .is_none_or(|budget| budget < 1024)
+            || self.has_output_setting("effort")
+            || self.has_context_controls()
+        {
+            return false;
+        }
+        if plain_user {
+            return self.tool_choice.is_none();
+        }
+        let single_text = matches!(self.messages.as_slice(), [m]
+            if m.role == "user" && m.content.single_text().is_some());
+        if let Some(format) = response_format {
+            return self.tools.is_empty()
+                && self.tool_choice.is_none()
+                && single_text
+                && framing::measured_schema(format).is_some();
+        }
+        if !history::strips_prior_thinking(model) {
+            return false;
+        }
+        if self.tools.is_empty() {
+            return self.tool_choice.is_none() && self.plain_thinking_history();
+        }
+        single_text
+            && !self.has_tool_examples()
             && matches!(
-                model,
-                "claude-haiku-4-5"
-                    | "claude-haiku-4-5-20251001"
-                    | "claude-sonnet-4-5"
-                    | "claude-sonnet-4-5-20250929"
-                    | "claude-opus-4-5"
-                    | "claude-opus-4-5-20251101"
-                    | "claude-sonnet-4-6"
-                    | "claude-opus-4-6"
+                self.tool_choice,
+                None | Some(ToolChoice::Auto {
+                    disable_parallel_tool_use: None | Some(false)
+                })
             )
     }
 
@@ -644,14 +700,29 @@ impl AnthropicMessages {
         if self.has_output_setting("task_budget") {
             warnings.push("anthropic_task_budget_not_counted".into());
         }
+        if self.context_management.is_some() {
+            warnings.push("anthropic_context_management_not_counted".into());
+        }
 
         fn inspect(
             blocks: &[Block],
+            system: bool,
             citations: &mut bool,
             history: &mut bool,
         ) -> Result<(), Error> {
             for block in blocks {
                 let nested = match block {
+                    Block::Thinking { .. }
+                    | Block::RedactedThinking { .. }
+                    | Block::ToolUse { .. }
+                    | Block::ToolResult { .. }
+                        if system =>
+                    {
+                        return Err(Error::Invalid(
+                            "Anthropic system prompts cannot contain tool or thinking blocks"
+                                .into(),
+                        ));
+                    }
                     // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#what-cannot-be-cached
                     Block::Text {
                         text,
@@ -683,20 +754,19 @@ impl AnthropicMessages {
                     _ => continue,
                 };
                 if let Some(ToolResultContent::Blocks(children)) = nested {
-                    inspect(children, citations, history)?;
+                    inspect(children, system, citations, history)?;
                 }
             }
             Ok(())
         }
         let mut citations = false;
         let mut history = false;
-        for content in self
-            .system
-            .iter()
-            .chain(self.messages.iter().map(|m| &m.content))
-        {
-            if let Content::Blocks(blocks) = content {
-                inspect(blocks, &mut citations, &mut history)?;
+        if let Some(Content::Blocks(blocks)) = &self.system {
+            inspect(blocks, true, &mut citations, &mut history)?;
+        }
+        for message in &self.messages {
+            if let Content::Blocks(blocks) = &message.content {
+                inspect(blocks, false, &mut citations, &mut history)?;
             }
         }
         // https://platform.claude.com/docs/en/build-with-claude/citations#token-costs
@@ -724,29 +794,12 @@ impl AnthropicMessages {
             ));
         }
         let system = match &self.system {
-            Some(sys) => {
-                let parsed = content_to_parts(sys)?;
-                if !parsed.calls.is_empty() || parsed.reasoning.is_some() {
-                    return Err(Error::Invalid(
-                        "Anthropic system prompt does not support tool_use or thinking blocks"
-                            .into(),
-                    ));
-                }
-                Some(parsed.parts)
-            }
+            Some(sys) => Some(content_to_parts(sys)?.parts),
             None => None,
         };
         let mut messages = Vec::with_capacity(self.messages.len());
         for m in &self.messages {
-            let role = match m.role.as_str() {
-                "user" => Role::User,
-                "assistant" => Role::Assistant,
-                other => {
-                    return Err(Error::Invalid(format!(
-                        "unsupported Anthropic role {other}"
-                    )));
-                }
-            };
+            let role = m.role()?;
             let parsed = content_to_parts(&m.content)?;
             messages.push(Message {
                 role,
@@ -816,8 +869,8 @@ impl Counter {
         self.anthropic_as_canonical(request, &canonical, controls, None)
     }
 
-    // Keep tool choice, provider-only warnings and prefix accounting while
-    // using the canonical form to attribute the sections.
+    // Native counting captures each section. Keep only the labels it needs,
+    // so a profile never decodes and retains a second copy of each attachment.
     #[cfg(feature = "cli")]
     #[doc(hidden)]
     pub fn profile_anthropic(
@@ -825,12 +878,35 @@ impl Counter {
         request: &AnthropicMessages,
         prices: Option<&crate::PriceSheet>,
     ) -> Result<crate::RequestProfile, Error> {
-        let (canonical, controls) = request.prepare_canonical()?;
         let mut cap = crate::request::SectionCapture::default();
-        let mut count = if self.model.backend == Backend::Claude {
-            self.anthropic_with_capture(request, controls, Some(&mut cap))?
+        let (labels, mut count) = if self.model.backend == Backend::Claude {
+            let count =
+                self.anthropic_with_capture(request, request.validate_context()?, Some(&mut cap))?;
+            let mut labels = Request {
+                system: request.system.as_ref().map(|_| Vec::new()),
+                messages: Vec::with_capacity(request.messages.len()),
+                tools: request
+                    .tools
+                    .iter()
+                    .map(|tool| ToolDefinition {
+                        name: tool.name.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                response_format: request.response_format()?.map(|_| Value::Null),
+            };
+            for m in &request.messages {
+                labels.messages.push(Message {
+                    role: m.role()?,
+                    ..Default::default()
+                });
+            }
+            (labels, count)
         } else {
-            self.anthropic_as_canonical(request, &canonical, controls, Some(&mut cap))?
+            let (canonical, controls) = request.prepare_canonical()?;
+            let count =
+                self.anthropic_as_canonical(request, &canonical, controls, Some(&mut cap))?;
+            (canonical, count)
         };
         if count.cached_input_tokens.is_some() {
             count.warnings.push(
@@ -838,7 +914,7 @@ impl Counter {
             );
         }
         self.profile_from_count(
-            &canonical,
+            &labels,
             prices,
             count,
             cap,
@@ -913,10 +989,13 @@ impl Counter {
         // the requested output budget as input tokens.
         if request.has_thinking_controls() {
             result.quality = Quality::Estimate;
-            if plain_user.is_some()
-                && request.system.is_none()
+            if request.system.is_none()
                 && result.cached_input_tokens.is_none()
-                && request.plain_manual_thinking(&self.model.id)
+                && request.measured_manual_thinking(
+                    &self.model.id,
+                    plain_user.is_some(),
+                    response_format,
+                )
             {
                 add_tokens(&mut result.breakdown.framing, 29)?;
                 result.total = result.breakdown.checked_total()?;

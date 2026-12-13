@@ -1,6 +1,6 @@
 // Compile and run against both entry points in the installed package.
 import {
-  Counter, type Count, type Rates, type RequestCount, type BilledBatch, type CurrencyCost,
+  Counter, type Count, type Rates, type RequestCount, type BilledBatch, type CurrencyCost, type ChatRequest,
 } from 'tocolo-native';
 import { pruneCache, type CachePruneReport } from 'tocolo-native/cache';
 
@@ -19,6 +19,15 @@ const numeric: number = counter.textTokens('hello world');
 const changed: Count = counter.recount('hello world');
 const single: Count = counter.count({ op: 'text', text: '東京' });
 const request: RequestCount = counter.openaiResponses({ input: 'a' }, { priorTokens: 1 });
+const history: ChatRequest = {
+  messages: [
+    { role: 'user', content: 'Read the record.' },
+    { role: 'assistant', tool_calls: [{ id: 'a', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'a', content: 'Restricted' },
+    { role: 'assistant', refusal: 'Cannot do that.' },
+  ],
+};
+const chat = counter.chatDetailed(history);
 const trimmed: RequestCount = counter.trimRequest({
   messages: [{ role: 'user', content: [{ type: 'text', text: 'a' }] }],
 }, { maxTokens: 12 }).count;
@@ -39,7 +48,8 @@ const exactCost: string = wire[0].cost_trillionths_usd;
 if (!report.dry_run || numeric !== 2 || changed.tokens !== numeric || single.quality !== 'exact' ||
     request.total <= 1 || trimmed.breakdown.text !== 1 || video.tokens <= 0 || completed.tokens !== 1 ||
     quote !== converted.total || !exactAmount || exactCost !== limit.toString() ||
-    batches[0].cost_trillionths_usd !== exactCost) {
+    batches[0].cost_trillionths_usd !== exactCost || chat.total !== counter.chat(history).tokens ||
+    chat.breakdown.text <= 5 || chat.breakdown.tools <= 0) {
   throw new Error('The installed TypeScript consumer returned inconsistent results');
 }
 

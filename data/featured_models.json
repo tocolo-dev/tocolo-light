@@ -1414,6 +1414,24 @@
     },
     "source": "https://ai.google.dev/gemini-api/docs/pricing"
   },
+  "gemini-3.5-transcribe-live-preview": {
+    "provider": "google",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25"
+    },
+    "source": "https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-transcribe"
+  },
+  "gemini-3.5-transcribe-preview": {
+    "provider": "google",
+    "task": "speech_recognition",
+    "backend": "proxy",
+    "audio": {
+      "input": "rate25"
+    },
+    "source": "https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-transcribe"
+  },
   "gemini-3.8-flash-lite-tts": {
     "provider": "google",
     "task": "speech_synthesis",

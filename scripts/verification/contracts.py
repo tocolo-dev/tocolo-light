@@ -26,6 +26,7 @@ from common import (
     sha,
 )
 from oracles import budget_relations, corpus, korean_texts
+from resolution import gemini_media, openai_media
 
 BGE = "BAAI/bge-large-en-v1.5"
 PINS = read(ROOT / "data/artifacts.json")
@@ -757,6 +758,8 @@ def run(cache, refs):
         ("wordpiece.whole-words", lambda: bge(cache)),
         ("sampling.hard-admission", admission),
         ("gemini.sdk", lambda: gemini(cache)),
+        ("gemini.processor", lambda: gemini_media(cache)),
+        ("openai.processor", openai_media),
         ("claude.processor", claude_media),
         ("qwen.processor", lambda: qwen(cache, refs)),
         ("openembed.processor", lambda: open_embed(cache, refs)),

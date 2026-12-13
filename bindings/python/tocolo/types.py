@@ -4,7 +4,7 @@ from os import PathLike
 from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
 
 Path: TypeAlias = str | PathLike[str]
-Detail: TypeAlias = Literal["auto", "high", "low", "original"]
+Detail: TypeAlias = Literal["auto", "low", "medium", "high", "original"]
 Direction: TypeAlias = Literal["input", "output"]
 Quality: TypeAlias = Literal["exact", "estimate", "formula"]
 CountUnit: TypeAlias = Literal[
