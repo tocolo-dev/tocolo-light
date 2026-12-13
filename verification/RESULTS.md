@@ -1,4 +1,6 @@
-# Lexcount release verification, December 11, 2026
+# Historical release verification, December 11, 2026
+
+This is the archived Lexcount run for the earlier 455-ID catalog. For current Tocolo results, [run the verification suite](README.md) and read the report for the commit you intend to ship.
 
 **Historical decision for this candidate only.** The release was held. The candidate's Ruby gem installs on its declared Ruby 4 target, then fails on import because Fiddle is missing. Supplying Fiddle 1.1.8 separately lets the identical gem pass every shared contract. The subsequent integration corrected the gem metadata and clean install. The evidence below describes the original failure. [Issue and reproduction](ISSUES.md)
 

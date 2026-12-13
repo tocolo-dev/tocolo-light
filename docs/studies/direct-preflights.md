@@ -6,7 +6,7 @@ These measurements use synthetic requests on December 13, 2026. The [direct chec
 
 ## What a preflight can establish
 
-We paired eleven [Claude](https://platform.claude.com/docs/en/build-with-claude/token-counting) and [Gemini](https://ai.google.dev/api/tokens) count requests with short generations. The model and input stayed fixed. The generation calls added output limits. Counts below are **input** tokens.
+In the first pass we paired eleven [Claude](https://platform.claude.com/docs/en/build-with-claude/token-counting) and [Gemini](https://ai.google.dev/api/tokens) count requests with short generations. The model and input stayed fixed. The generation calls added output limits. Counts below are **input** tokens.
 
 | Model and input | Local estimate | Count endpoint | Generation usage |
 | --- | ---: | ---: | ---: |
@@ -24,7 +24,20 @@ We paired eleven [Claude](https://platform.claude.com/docs/en/build-with-claude/
 
 In the last row Google's Developer API reported six text tokens both times. The attachment went from 560 `DOCUMENT` tokens to 520 `IMAGE` tokens. Adding 40 per page to match that preflight would make the generation estimate worse. The tool miss has a different cause to investigate. Both endpoints agreed on 42. See [the SDK and service comparison](gemini-media.md#why-a-total-can-still-differ).
 
-The [OpenAI count endpoint](https://developers.openai.com/api/docs/guides/token-counting) supplied Responses preflights. We have no paired generation result for those inputs. Use reported usage for billing and keep [server-side work](openai-requests.md#separating-input-from-hosted-work) separate from initial input.
+Across both passes, 18 of 34 Gemini pairs differed between operations. The sample includes 19 Flash and 15 Hydrogen pairs selected to stress tools, schemas and attachments. All 25 Claude pairs agreed between operations. Five usable GPT-6.1 Terra pairs also agreed, including three PDFs, one bitmap and a text control. One more Terra generation had no usable receipt and is excluded. These small, deliberately difficult samples cannot establish a general disagreement rate.
+
+| Additional input | Local at measurement | Count endpoint | Generation input | Generation minus count |
+| --- | ---: | ---: | ---: | ---: |
+| Gemini 3.8 Flash, one-second WAV and prompt | 29 | 37 | 30 | −7 |
+| Gemini 3.8 Flash, high-detail PDF | 1,070 | 1,125 | 1,069 | −56 |
+| Gemini 4 Hydrogen, output schema | 18 | 144 | 225 | +81 |
+| Gemini 4 Hydrogen, Korean schema prompt | 21 | 159 | 201 | +42 |
+| GPT-6.1 Terra, bitmap | 22 | 21 | 21 | 0 |
+| GPT-6.1 Terra, scanned PDF | 1,488 | 1,488 | 1,488 | 0 |
+
+The WAV contributed 32 audio tokens in the count and 25 in generation. Both operations added five text tokens. On Hydrogen, the difference between Google’s totals explains only part of Tocolo’s miss. Prefer the reported generation input for evaluating context budgets. Compare billing separately, including cached tokens and [work performed after submission](openai-requests.md#separating-input-from-hosted-work). Other [Responses PDF layouts](#openai-responses-pdfs) below were checked only against the count endpoint.
+
+Changes of provider, gateway or [header](claude-tool-history.md#request-headers) can also change the effective prompt. Treat those as separate routes. A local miss when both operations agree, such as the 14 versus 42 tool example above, remains a Tocolo error.
 
 ## A fresh panel of complex requests
 
@@ -65,7 +78,7 @@ The new requests tested one service, one model alias and one date. No generation
 - The [document rules](../../src/request/anthropic/documents.rs) apply a versioned envelope, optional title and context, then a text or page charge. The first cited document carries the instruction cost. A marker before it excludes that cost.
 - Ordinary text and extracted PDF text use approximate Unicode sentence boundaries. A custom block stays one chunk. Text-only custom chunks on the older profiles use interior tokenization to avoid repeating the start-of-prompt adjustment. The host can split sentences differently.
 - To isolate citations on **past answers**, 32 additional controls on Haiku 4.5 and Sonnet 5.5 changed only the references or source length. A first reference on a text block added 17 or 19 tokens. Subsequent referenced blocks added roughly 16 or 18. Two references on one block cost four more than one. Lengthening the quoted excerpt did not change the increment.
-- The native estimate uses 16 or 18 per referenced answer block, plus four for a second location. It covers one or two character or custom block locations after an enabled document. It does not count quoted text again. Other shapes trigger `anthropic_citation_history_not_fully_counted`. These rules estimate the frame without validating the document offsets.
+- The native estimate uses 16 or 18 per referenced answer block, plus four per additional character or custom block location after an enabled document. The measurements cover one and two locations. The rule extends to larger lists and retains supported locations if others are unknown. It does not count quoted text again. Other shapes trigger `anthropic_citation_history_not_fully_counted`. These rules estimate the frame without validating the document offsets.
 
 [Document tests](../../tests/request_media/documents.rs) check the frame, prefix and total. [Tool tests](../../tests/claude_parallel_results.rs) exercise call order, disjoint IDs and argument counts. See [Claude Messages](claude-messages.md) for the limits of text extraction.
 

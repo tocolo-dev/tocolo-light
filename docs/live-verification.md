@@ -187,13 +187,15 @@ Use these when you need a first-party count before generation. The endpoints rec
 | Provider | Example model | Environment variable for execution | Endpoint |
 | --- | --- | --- | --- |
 | `anthropic` | `claude-sonnet-4-6` | `ANTHROPIC_API_KEY` | [Messages count](https://platform.claude.com/docs/en/build-with-claude/token-counting) |
-| `openai` | `gpt-5-mini` | `OPENAI_API_KEY` | [Responses input tokens](https://developers.openai.com/api/docs/guides/token-counting) |
+| `openai` | `gpt-6.1-terra` | `OPENAI_API_KEY` | [Responses input tokens](https://developers.openai.com/api/docs/guides/token-counting) |
 | `gemini` | `gemini-3.8-flash` | `GEMINI_API_KEY` | [Gemini Developer API countTokens](https://ai.google.dev/api/tokens) |
+
+An input count can succeed when generation is unavailable. In a December 13 check, the count endpoint returned ten tokens for GPT-5 mini while Responses returned HTTP 404 with `model_not_found`. With the same credentials and prompt, GPT-6.1 Terra returned ten for both. [Paired results and limits](studies/direct-preflights.md#what-a-preflight-can-establish)
 
 First generate a plan. Review the requested models, input hashes, token reserve and number of calls. Direct endpoints have no quoted price in the planner. A zero USD projection says nothing about account quotas or charges.
 
 ```sh
-python3 scripts/validate_live.py --provider openai --models gpt-5-mini \
+python3 scripts/validate_live.py --provider openai --models gpt-6.1-terra \
   --suite documents --budget-tokens 50000 --cache target/verification/assets \
   --out target/live/docs-plan.json
 ```

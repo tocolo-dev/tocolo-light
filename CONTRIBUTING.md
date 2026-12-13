@@ -14,6 +14,7 @@ Thank you for contributing to **Tocolo**! Please read [AGENTS.md](AGENTS.md) and
 
 - **Rust**: `1.91+` (`rust-version = "1.91"`) with `clippy`, `rustfmt`, and `wasm32-unknown-unknown`
 - **Python**: `3.11+` (for packaging scripts and Python native binding tests)
+- For managed checks use [a JDK and Kotlin](bindings/jvm/README.md) and the [.NET 10 SDK](bindings/dotnet/README.md). Exercise both Java bridges and test against the matching native library.
 - **Node.js**: `22+` (for Node/TS and WASM tests), plus optional `clang++` (C++17), `swift` (SwiftPM), `ruby` (with the `fiddle` gem), and `go` (cgo) for native binding checks
 
 ## Development Setup

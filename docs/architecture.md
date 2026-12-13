@@ -28,6 +28,8 @@ For a second application, first isolate the needed logic in a private module wit
 
 ### Maintaining native clients
 
+[Java and Kotlin](../bindings/jvm/README.md) share a Java API with two bridges to the C ABI. Use the JNA build on Java 17–21 or the Foreign Function and Memory build on Java 22 and later. The [C# adapter](../bindings/dotnet/README.md) targets .NET 10. Both managed packages load a separate native library.
+
 Ship each adapter with the matching Tocolo native library. Go and Swift resolve new entry points at link time. Dynamic adapters can still count plain text with an older compatible library, but a new operation such as `rerank_pair` may be unavailable. Keep the WebAssembly binary and its generated JavaScript together from the same build.
 
 The [C header](../bindings/include/tocolo.h) defines the shared native interface. The checked-in Python ctypes, Node Koffi and Ruby Fiddle declarations come from Clang's view of this header. Run `python3 scripts/generate_abi.py --check` from a checkout to verify them. Python uses the generated argument and result types for native calls. Its public methods handle lifetimes, exceptions, calibration and batching. The [UniFFI experiment](studies/binding-comparison.md) compares two ways of passing strings from Python and Swift to the same Rust library.

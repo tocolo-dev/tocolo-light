@@ -48,7 +48,7 @@ The December 11 dependency audit flagged `serde_json` 1.0.154 in both lockfiles.
 
 ### V-011 · A fresh Cargo resolution changed exact Qwen counts
 
-With Unicode 18 normalization, `e\u{05c8}\u{0301}` changed from four tokens to three. The pinned Hugging Face reference yields IDs `[68, 147, 230, 53839]`. Of 2,448 probes selected for Unicode changes, 514 Qwen counts changed. This intentionally biased diagnostic set cannot measure production prevalence. The manifest now pins normalization, category and segmentation data. A [standalone consumer](../verification/bindings/consumer.rs) and the locked test both exercise the witness. Check dependency resolution with applications requiring newer Unicode crates. An exact pin can conflict with another compatible-version requirement.
+With Unicode 18 normalization, `e\u{05c8}\u{0301}` changed from four tokens to three. The pinned Hugging Face reference yields IDs `[68, 147, 230, 53839]`. Of 2,448 probes selected for Unicode changes, 514 Qwen counts changed. This intentionally biased diagnostic set cannot measure production prevalence. Hugging Face tokenizers use the corresponding alignment and BERT tables. The release lockfile records the tested versions. See V-089 for downstream resolution.
 
 ### V-012 · Sparse embedding samples missed all tokens
 
@@ -318,6 +318,16 @@ A three-turn Midm conversation used 538 tokens in the pinned renderer. Its isola
 
 Removing a named turn can switch the counting method. An earlier system message can also become the initial instruction. On a Qwen3.8 example the first drop brought 41 tokens down to 36, then the second raised the count to 71. The [trimmer](../src/request/trim.rs) searches each range with stable framing and recounts the last turn. [Regression cases](../tests/user_message/dialogue.rs) cover both transitions.
 
+### V-088 · Independent additions could erase known input costs
+
+On the previous candidate, a second Chat function reduced a Terra estimate from 117 to 46 tokens. Two extra turns reduced a GPT-5.5 Responses computer request from 818 to 18. A thirteenth string argument on Sonnet 5.5 reduced 636 to 443. All three switched formulas for content already present. The same examples now produce 117 → 129, 818 → 830 and 636 → 658. These are local consistency checks. Adding characters to a string can still merge tokens, and a new turn can change which prior reasoning a server retains.
+
+The [OpenAI tests](../tests/openai_inputs.rs), [Claude tests](../tests/claude_parallel_results.rs) and [citation tests](../tests/request_media/documents.rs) cross the former thresholds. Check costs by component, including prefixes and warnings.
+
+### V-089 · Compatible Unicode dependencies could prevent a Rust install
+
+A downstream crate requiring unicode-normalization 0.1.26 or unicode-segmentation 1.14.0 could not resolve the exact requirements. The [consumer test](../scripts/verification/fresh_consumer.py) checks each constraint separately and runs a fresh build. [Normalization](../src/backends/unicode16.rs) treats characters unassigned in the reference category table as boundaries when NFC data is newer. It delegates composition to the dependency. On a category update, compare the packed Claude data and the full checkpoint inventory before accepting a new reference. On a segmentation update also check word and grapheme boundaries. The [Unicode stability policy](https://www.unicode.org/policies/stability_policy.html) covers normalization of previously assigned characters. It gives no general guarantee that segmentation stays fixed.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -395,5 +405,5 @@ The [figure controls](../docs/studies/direct-preflights.md#figures-on-a-page) al
 - **Use dated, grouped evidence for provider accuracy.** The 50 diagnostic prompts are shared across many routes. Record their deduplicated text count and provider-observed errors alongside route/fixture executions. The observed maximum undercount can matter more to budgeting callers than a mean.
 - **Make evidence expiration explicit for hosted estimates.** The latest public SDK and processor can be checked cheaply. A dated provider recording answers a different question. Record a new evidence date and cohort when a current model alias moves, keeping the previous release's measurements available for comparison.
 - **Keep measurement units in binding contracts.** The catalog now distinguishes audio tokens, encoder positions, codec frames and placeholders. Exercise units wherever applications use a count for admission or cost. The inventory compares advertised audio units with actual results for every supported direction.
-- **Verify platform-specific install results.** The release workflow now checks eight matching receipts. Before publishing, inspect the first dry run on native Windows, macOS and Linux runners, including the repaired manylinux wheel.
+- **Verify platform-specific install results.** The release workflow requires a matching receipt for each native archive. Before publishing, inspect a dry run on Windows, macOS and both Linux architectures, including the repaired manylinux wheels.
 - **Track the cost of verification itself.** The first two full local runs spent roughly six minutes apiece in the Rust matrix. Use the monthly history to identify duplication before adding another mandatory lane. Record human maintenance time separately from machine time.
