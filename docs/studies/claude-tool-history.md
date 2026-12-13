@@ -1,6 +1,6 @@
 # Claude client tool history and completed thinking
 
-This study extends the [Messages estimates](claude-messages.md). All comparisons use recorded public input usage, including cache reads and writes. The model's internal formatting is private. The estimates apply only to the profiles and message shapes below.
+This study extends the [Messages estimates](claude-messages.md). The historical comparison uses recorded public input usage, including cache reads and writes. Separate [preflight tests](direct-preflights.md) vary the input without generating a reply. The model's internal formatting is private. The estimates apply only to the profiles and message shapes below.
 
 ## A call followed by a text result
 
@@ -10,12 +10,13 @@ Count the visible assistant and result text, tool name, argument keys and decode
 
 | Model | Assistant call | Result | Combined |
 | --- | ---: | ---: | ---: |
-| Haiku 4.5, Sonnet 4.5 | 34 + 15n | 11 | 45 + 15n |
-| Sonnet 5, Sonnet 5.5 | 23 + 19n | 5 | 28 + 19n |
+| Haiku, Sonnet and Opus 4.5, Sonnet and Opus 4.6 | 34 + 15n | 11 | 45 + 15n |
+| Opus 4.7 | 23 + 19n | 29 | 52 + 19n |
+| Opus 4.8, Sonnet and Opus 5, Haiku, Sonnet and Opus 5.5 | 23 + 19n | 5 | 28 + 19n |
 
 Each side includes its existing three-token message frame. The split estimates the prefix through a marked call. Actual cache hits depend on provider state. In [two Haiku calls](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_following_a_skill_anthropic_claude-haiku-4-5_loads_a_skill_and_its_reference_file_and_follows_them.yml), the function and first argument recur with one key added. After subtracting visible tokens, the output overhead grows from 49 to 64, and combined overhead grows from 59 to 76. All 11 Sonnet 5.5 increments matched both columns. Sonnet 5 has just four one-key examples. Its split is less certain.
 
-The [implementation](../../src/request/anthropic/history.rs) requires an adjacent single call and nonempty response with matching IDs and a declared name. Extra text after a single text result is charged separately. Appending it leaves an earlier marked call prefix unchanged. The 41 paired text requests cover nine empty objects, 23 one-key and nine two-key objects. Two more [Sonnet 5.5 calls](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/harness/planning/cassettes/test_planning/TestEndToEnd.test_tool_loop_reads_the_previous_request_from_cache_on_the_wire%5Banthropic%5D.yaml) support integer arguments on that profile. Unmatched IDs and nested or larger argument objects keep the serialized estimate for a single call.
+The [implementation](../../src/request/anthropic/history.rs) requires an adjacent single call and nonempty response with matching IDs and a declared name. Extra text after a single text result is charged separately. Appending it leaves an earlier marked call prefix unchanged. The 41 paired text requests cover nine empty objects, 23 one-key and nine two-key objects. Two more [Sonnet 5.5 calls](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/harness/planning/cassettes/test_planning/TestEndToEnd.test_tool_loop_reads_the_previous_request_from_cache_on_the_wire%5Banthropic%5D.yaml) support integer arguments on that profile. Separate serial and parallel probes on Haiku 4.5 and Sonnet 5.5 kept the increment per argument through 12 top-level keys. This extends the earlier two-key comparison on related models. The estimator counts parameter values inside an invocation, avoiding spurious prompt-start tokens on numbers and Korean text. Nested JSON gets spaced separators. Unmatched IDs, non-object inputs and larger objects keep the serialized estimate for a single call.
 
 ## A tool returning one attachment
 
@@ -25,13 +26,17 @@ With PDF spacing held fixed, this change reduced summed absolute error from 1,93
 
 Outside those 13 requests, two Sonnet 4.5 Bedrock Invoke recordings replayed as Messages reduced the shortfall from 47 to 21 tokens for [an image](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_bedrock_claude-sonnet-4-5_describes_images_returned_from_tools.yml) and 44 to 18 for [a PDF](https://github.com/crmne/ruby_llm/blob/a450bbe4496420904f192004f2b533cc6a93cf0f/spec/fixtures/vcr_cassettes/chat_multimodal_tool_attachments_bedrock_claude-sonnet-4-5_reads_pdfs_returned_from_tools.yml), both repeating the Haiku tasks.
 
-Two of the 13 direct requests used citations. The nine cited requests in the wider comparison lack an otherwise identical request with citations disabled. The provider's [citation overhead](https://platform.claude.com/docs/en/build-with-claude/citations#token-costs) remains uncertain. Native counts retain `anthropic_citation_overhead_not_counted` and can fall short by hundreds of tokens.
+Two of the 13 direct requests used citations. The nine cited requests in the wider comparison lacked an otherwise identical request with citations disabled. The [separate document study](direct-preflights.md#claude-documents) measures this effect.
 
 ## Parallel calls
 
-A single assistant message can request several tools. Eight recorded assistant responses with the same prefix as the subsequent input support an estimate of 20 tokens per call, plus 19 per argument and the tokens in names, keys and decoded string values. That is the call portion of the Sonnet 5 frame with one shared message boundary. The estimate applies to two through four calls with distinct nonblank IDs, declared names and at most two string arguments each. The original Messages payload must use automatic selection and contain only optional leading text followed by the calls. Thinking controls, context controls, disabled parallelism and input examples disqualify this case.
+A single assistant message can request several tools. Eight recorded assistant responses with the same prefix as the subsequent input support an estimate of 20 tokens per call, plus 19 per argument and the tokens in names, keys and decoded string values. That is the call portion of the Sonnet 5 frame with one shared message boundary. The estimate applies to two through four calls with distinct nonblank IDs, declared names and up to 12 top-level arguments per call. The original Messages payload must use automatic selection and contain only optional leading text followed by the calls. Thinking controls, context controls, disabled parallelism and input examples disqualify this case.
 
-On the measured Haiku and Sonnet 4.5 and 5.5 profiles, summed absolute error for the assistant output fell from 374 to 9 tokens across the eight responses. On those same exchanges, error for **growth in the next input** fell from 940 to 563. The result text is counted, but the provider's extra wrappers remain uncertain. The six primary comparisons cover five distinct tool lists. Two additional cases share files with earlier controls. These small samples informed the rule.
+In the original assistant-only comparison, summed absolute error for the assistant output fell from 374 to 9 tokens across the eight responses. On those same exchanges, error for **growth in the next input** fell from 940 to 563. That comparison counted the result text and omitted extra wrappers. The six primary comparisons cover five distinct tool lists. Two additional cases share files with earlier controls. These small samples informed the rule.
+
+On a complete native batch the adapter now matches each reply by ID, even after reordering. Each call and reply includes the name once. Older 4.5 and 4.6 profiles add 25 once and 17 per result, with a four-token reduction per argument across each complete pair. If that exceeds the 17-token reply frame, the remainder reduces the call. All sections remain nonnegative. Opus 4.7 uses 27 once and 22 per result. The other measured profiles use three once and 22 per result.
+
+Missing IDs, duplicate replies, errors, nontext results and partial batches skip the matched reply rule. [Tests](../../tests/claude_parallel_results.rs) check both the combined total and prefix behavior.
 
 The estimate for the assistant message is independent of which result arrives first. A cache marker on the first call includes only that call. Canonical conversion drops tool choice and can merge multiple results under one ID. Use the original Messages body for forced tool selection or when measuring a cacheable prefix.
 
@@ -42,6 +47,18 @@ Following Anthropic's [context rules](https://platform.claude.com/docs/en/build-
 Some later models replay hidden reasoning through opaque signatures or return only a summary of it. In eight Sonnet 5 histories the prior response's reported thinking usage explained all but 48 of 3,802 missing tokens. In six Sonnet 5.5 cases the gap matched reported thinking minus the visible summary. In other recordings, a setting that discards a mismatched block left totals within one token without this adjustment. A signature alone supplies neither the earlier usage nor the retention decision. Avoid counting its encoded length as ordinary text.
 
 The existing 29-token manual-thinking estimate also applies once to two Haiku and Sonnet 4.5 cases. One is plain alternating text dialogue with completed reasoning, including [redacted blocks](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_anthropic/test_anthropic_model_thinking_part_redacted.yaml). The other is a [single user text turn with client tools](https://github.com/simonw/llm-anthropic/blob/30d4d939c4b48b45115c2c1a95332d1d0688277c/tests/cassettes/test_anthropic/test_fixed_version_tool_chain_with_thinking_display_regression.yaml), automatic selection and no tool examples or parallel restrictions. Both require enabled thinking with at least 1,024 budgeted tokens, no system prompt, cache marker, output format, effort or task budget. Output budgets never count as input.
+
+### Request headers
+
+On eligible manual-thinking requests with tools, changing the `anthropic-beta` header alone affected the count. For local counting pass `"betas": ["interleaved-thinking-2025-05-14"]` alongside the Messages fields when the original request used it. This list is local metadata. In direct HTTP requests the flag goes in the header. The interleaved adjustment is separate from the manual-thinking estimate.
+
+| Model in paired controls | Header off | Header on | Increment |
+| --- | ---: | ---: | ---: |
+| Haiku 4.5, Opus 4.5 | 597 | 745 | 148 |
+| Sonnet 4.6 | 597 | 615 | 18 |
+| Opus 4.6 | 597 | 597 | 0 |
+
+Sonnet 4.5 uses the same estimate as Haiku 4.5. Other beta settings can trigger `anthropic_beta_configuration_not_counted`. The [direct suite](../live-verification.md#direct-provider-checks) includes controls with the flag present and manual thinking off.
 
 ## Structured output
 
@@ -56,6 +73,8 @@ The analysis excluded ReqLLM and earlier first-turn control files before compari
 Against the revised tool history estimate, the schema change reduced summed absolute error from 553 to 66 on 55 nonparallel Messages requests outside the reserved files. One [parallel call](https://github.com/pydantic/pydantic-ai/blob/93406bbfbc651682f646f9eda4818216b43b5381/tests/models/anthropic/cassettes/test_output/test_mixed_tools_native_output.yaml) illustrates how errors can cancel. The first request improved from 13 tokens high to one low. Before adjusting parallel calls, its follow-up went from 95 low to 109 low. The assistant correction now puts the follow-up 61 low. The recorded input grew by 160 tokens and the estimate grew by 100.
 
 ## Offline comparisons
+
+The following figures describe the earlier comparison. Replaying the 659 direct requests with the later document and tool estimates lowered absolute error from 19,861 to 10,386 tokens. Fifty requests improved and three worsened. Matches rose from 344 to 362 and totals within one from 465 to 494. The largest unresolved class includes prior reasoning the client cannot recover from an opaque signature.
 
 The table gives **sums of absolute errors in tokens** against the earlier implementation at `b0eecee`. Groups overlap. The 21 development increments and 20 additional increments share no source files, parsed requests, initial tasks, tool lists or final call signatures. The 41 increments span 36 files and 22 final call signatures. Four additional increments share files with earlier first-turn controls but use different interactions. The remaining 16 include [n8n](https://github.com/n8n-io/n8n/blob/35d1c49731eb2f5cba84ca72cdb9266f4d5c64f7/packages/%40n8n/agents/src/__tests__/integration/cassettes/structured-output/returns-structuredoutput-after-resume-generate.json) and [Pydantic AI](https://github.com/pydantic/pydantic-ai/blob/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/anthropic/cassettes/test_output/test_strict_false_tool_native_output.yaml). All ReqLLM cases and earlier first-turn controls were reserved for evaluation.
 

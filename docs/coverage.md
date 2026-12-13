@@ -24,7 +24,7 @@ For Thinking Machines, use `thinkingmachines/Inkling-2-Small` with Hugging Face 
 
 Gemini 4 Argon, Carbon and Hydrogen also support estimates for a single text-only Vertex user message. [Accuracy by route, including Neon](studies/gemini4-and-qwen.md#reconstructed-gemini-4-vocabulary)
 
-[Live validation](live-verification.md) can compare fresh OpenRouter usage or provider count responses with local estimates. Keep these opt-in measurements separate from archived evidence.
+[Live validation](live-verification.md) can compare OpenRouter usage or direct provider counts with local estimates. See [the paired preflights](studies/direct-preflights.md) for an example where the generation receipt and the count endpoint assigned different token costs to the same PDF.
 
 A replay of 33 OpenRouter routes compares the change in input tokens when switching between the same prose, code and mixed-text samples. [Shared request results](studies/proxy-coverage.md#shared-openrouter-requests)
 
@@ -38,7 +38,7 @@ The original 152 generic IDs were evaluated on 137 shared prompts across three s
 
 Check [embedding inputs and limits](models.md#embeddings) for image, video, audio and PDF support by model. Counting separate frames gives an estimate for some image-capable models. It does not establish native video support. [Processor sources and assumptions](multimodal.md) · [Video reads](application.md#choosing-a-video-rule)
 
-[OpenAI PDF estimates](studies/openai-requests.md#pdf-uncertainty) add a fixed 1,105 visual tokens per page to locally extracted text. Hosted page detail can differ. Claude uses 1,568 per page plus text. Check the scanned-document warning before relying on either estimate. [Gemini generation](studies/gemini-media.md) varies by model, resolution and page geometry. [Gemini Embedding 2](studies/speech-and-frontier.md#gemini-embedding-2) uses 258 tokens per page with OCR off.
+[OpenAI Responses](studies/openai-requests.md#pdf-uncertainty) estimates PDF tokens from selectable text, file detail and recognizable page layouts. Chat and standalone PDFs retain the fixed page allowance. [Claude Messages](studies/claude-messages.md#images-and-pdfs) estimates visual patches from page geometry and adds the extracted text. Check for missing text, estimated citations and other warnings. [Gemini generation](studies/gemini-media.md) varies by model, resolution and page geometry. [Gemini Embedding 2](studies/speech-and-frontier.md#gemini-embedding-2) uses 258 tokens per page with OCR off.
 
 The [bundled price sheet](../data/pricing.json) lists rates and context tiers where available. [Accounting rules and sources](architecture.md#evidence-and-catalog-maintenance)
 

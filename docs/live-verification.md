@@ -1,6 +1,6 @@
 # Check Tocolo against provider usage
 
-Use the [offline suite](../verification/README.md) on every change. Run [live probes](../scripts/validate_live.py) separately when you want new evidence about a hosted model. A tokenizer file can stay identical while a host changes its chat template, tool formatting or routing. The probes use fixed synthetic text. They never send application traffic or read prompts from your repository.
+Use the [offline suite](../verification/README.md) on every change. Run [live probes](../scripts/validate_live.py) separately when you want new evidence about a hosted model. A tokenizer file can stay identical while a host changes its chat template, tool formatting or routing. The probes use fixed synthetic text and, in selected direct suites, generated images and PDFs. They never send application traffic or read prompts from your repository.
 
 ## Start with a plan
 
@@ -98,6 +98,12 @@ Replay needs no account or network. If a process was interrupted, keep its adjac
 - **Raw delta error** compares how much two plain user inputs change the raw local count and hosted input usage. It is computed only for the same reported upstream and served model. Matching deltas with a consistent offset suggest looking at framing first. Context-dependent framing can also change a delta.
 - Check `quality` and `method`. Both fields describe local behavior. Even a verified local chat template can differ from the one a gateway serves. Embeddings are checked as one item, without chat markup. A gateway observation is evidence for that route only.
 
+Read `by_quality` before interpreting a match rate. A request with exact raw text may still need an estimate for messages, attachments or tools. `by_observed_length` separates totals below 500 tokens, where a single missed token exceeds 0.2%, from longer requests.
+
+- `within_one` counts absolute errors of zero or one. `within_0_2_percent` requires a positive reference and tests `500 × absolute error ≤ observed tokens` before rounding. Divide by `positive_observations`.
+- `median_absolute_relative_error` weights each positive observation equally. `wape` divides **all** absolute errors by the sum of observed tokens. Both are fractions. A WAPE of 0.01 means 1%. Neither measure limits the size of a single miss.
+- For context limits inspect `max_under` and `under_p95`. The latter is the nearest-rank 95th percentile of the shortfall across all observations, with zero shortfall for matches and overcounts. Future inputs can exceed both.
+
 ### Detect changes at the provider
 
 Save a separate receipt on each run. Once you have two, add `--baseline` to replay the newer one. This step is offline.
@@ -165,12 +171,47 @@ Start with `exact_mismatches`. A zero error on an estimate contributes to `match
 
 Use `by_controls` to distinguish declarations, actual call and result history, prior reasoning, signatures, remote context, media and output schemas. A request with multiple controls appears once under their combined label. The `other` group can still include history or system messages. Compare `cases` with `wire_bodies` to see when the same bytes went to different models. Different serialized bodies can still share a prompt.
 
-At `b0eecee`, 172 of the 393 totals matched and 235 were within one token. After the [Claude](studies/claude-tool-history.md) and [OpenAI](studies/openai-requests.md) request changes, 178 matched and 241 were within one. Total absolute error fell from 5,029 to 4,745 tokens across 16 improvements and no regressions. All 11 exact claims matched. The [Gemini comparison](studies/gemini-media.md#why-a-total-can-still-differ) explains why a local SDK comparison can pass while archived prompt usage still differs.
+At `bb2cf39`, 178 of the 393 totals matched and 241 were within one token. Replaying the archived [Claude tool histories and headers](studies/claude-tool-history.md) on December 13, 2026 raised those counts to 189 and 259. Total absolute error fell from 4,745 to 3,179 tokens. Nineteen requests improved and none worsened. This is a regression set with repeated prompts.
+
+| Local request quality | Requests | Matches | Within one | Within 0.2% | Sum of absolute errors / observed tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exact | 11 | 11 | 11 | 11 | 0 / 52 |
+| Estimate | 382 | 178 | 248 | 185 | 3,179 / 36,172 |
+
+The 11 exact claims cover nine embedding inputs and two routed chats. The [Gemini comparison](studies/gemini-media.md#why-a-total-can-still-differ) explains how an SDK check can pass while recorded usage differs.
 
 ## Direct provider checks
 
-Select `--provider anthropic --models claude-sonnet-4-6` or `--provider gemini --models gemini-3.8-flash` instead of OpenRouter. The same dry-run and replay workflow uses the [Claude count endpoint](https://platform.claude.com/docs/en/build-with-claude/token-counting) or [Gemini count endpoint](https://ai.google.dev/gemini-api/docs/tokens). Live calls require `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` respectively. The zero generation-cost projection excludes provider quotas or other charges. Count endpoints and actual inference receipts answer different questions.
+Use these when you need a first-party count before generation. The endpoints receive only fixed [synthetic probes](../scripts/verification/direct_inputs.py). No account is required to plan or replay a run.
 
-On these two endpoints, `served` repeats the requested ID. Neither count response confirms a deployment version. Google [redirects some older model names](https://ai.google.dev/gemini-api/docs/deprecations), so choose a current ID. Replay checks the direct provider and the complete preflight body, including Gemini’s nested model field. It rejects raw-text counts on structured probes. The live checker also rejects responses that contain an error alongside a count. A preflight alone cannot establish [generation usage on a particular Google service](studies/gemini-media.md#why-a-total-can-still-differ).
+| Provider | Example model | Environment variable for execution | Endpoint |
+| --- | --- | --- | --- |
+| `anthropic` | `claude-sonnet-4-6` | `ANTHROPIC_API_KEY` | [Messages count](https://platform.claude.com/docs/en/build-with-claude/token-counting) |
+| `openai` | `gpt-5-mini` | `OPENAI_API_KEY` | [Responses input tokens](https://developers.openai.com/api/docs/guides/token-counting) |
+| `gemini` | `gemini-3.8-flash` | `GEMINI_API_KEY` | [Gemini Developer API countTokens](https://ai.google.dev/api/tokens) |
 
-For ongoing checks, start with a small mixed-provider sample when model versions change. Rotate the remaining smoke probes in partitions before a release. Recheck suspicious rows on the same upstream and reserve new held-out inputs before adjusting an estimator. Keep live runs outside release gates and pull-request jobs.
+First generate a plan. Review the requested models, input hashes, token reserve and number of calls. Direct endpoints have no quoted price in the planner. A zero USD projection says nothing about account quotas or charges.
+
+```sh
+python3 scripts/validate_live.py --provider openai --models gpt-5-mini \
+  --suite documents --budget-tokens 50000 --cache target/verification/assets \
+  --out target/live/docs-plan.json
+```
+
+To send the requests, supply the corresponding key through your environment or secret manager. Repeat the command with `--execute --expect-plan target/live/docs-plan.json` and **replace** the output path with `--out target/live/docs-run.json`. Keep credentials out of commands, receipts and version control. The [same replay command](#read-and-replay-the-evidence) works with the new receipt.
+
+| Direct suite | Providers | Requests per model | What changes |
+| --- | --- | ---: | --- |
+| `documents` | All three | 5 | Text alone, a bitmap, the same pixels as a scanned PDF, a selectable layer over that scan and a text PDF |
+| `pdf-detail` | OpenAI | 4 | Low and high detail on the same PDF in user input and a function result |
+| `citations` | Anthropic | 10 | Citations off and on for text, custom chunks and a searchable PDF, plus four variants of references in an earlier answer |
+| `tool-history` | Anthropic, OpenAI | 4 | A declared tool, one call, parallel calls, reversed replies |
+| `interleaved` | Anthropic | 4 | Manual thinking off and on, each with and without the interleaved thinking header |
+
+The text suites also work on direct endpoints. Keep each comparison group intact. A route must fit its required probes before selection. Use a model that accepts the relevant controls. A rejected call stays in the receipt and contributes no count.
+
+The direct responses do not identify a deployment revision. In these receipts `served` repeats the requested ID. Google [redirects some older names](https://ai.google.dev/gemini-api/docs/deprecations). See [preflight and generation differences](studies/direct-preflights.md) before comparing across surfaces.
+
+Replay verifies the provider and complete preflight body, including Gemini’s nested model. When the Gemini response includes known modality counts that sum to the total, the receipt keeps those counts. For Anthropic, `betas` records the measured flag. The flag travels in the HTTP header and contributes to `probe_sha256`. The two requests in a header-only pair have the same `request_sha256`, which fingerprints the body.
+
+For recurring checks, reserve new prompts before tuning an estimate. Rotate small batches when versions change and investigate large undercounts on the same upstream. Use actual generation usage to check a billing assumption.

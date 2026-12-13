@@ -4,6 +4,12 @@ The original December 11 run identified a missing Ruby dependency. The gem now d
 
 [Run the offline checks](../verification/README.md) to verify the checkout, packages, processor fixtures and archived provider counts. To measure changes on a hosted route, [plan a live comparison](live-verification.md) with explicit spending limits.
 
+## Interpreting accuracy
+
+Check the unit, reference and local quality together. Exact raw text refers to an encoding or checkpoint. A native request can also include estimated wrappers, schemas and media. A sampled estimate has a third reference, the full local count for the same input. The [measurement guide](live-verification.md#read-and-replay-the-evidence) explains one-token and relative tolerances. The [preflight study](studies/direct-preflights.md) shows how a provider's own count can differ from generation usage.
+
+For public diagnostics the offline release suite records the observed count for each named prompt. Preparation commits to the observation set with a digest. The final checker verifies that digest and recomputes the signed errors, size of misses, relative metrics, workload groups and changes from the pinned baseline. Keep the two releases on the same prompts for a paired comparison.
+
 ## Release archive identity
 
 Run [Release Artifacts](../.github/workflows/release.yml) manually with `publish` off for a dry run. This checks the packages without creating a draft or uploading to a registry. Pushing a matching version tag still creates a draft. Registry uploads require both the dispatch input and the repository setting.

@@ -282,6 +282,34 @@ The [Qwen checkpoint comparison](../docs/multimodal.md#qwen-checkpoint-images) u
 
 In two recorded OpenAI requests the local PDF component costs 1,109 tokens. Removing it from the 1,136-token estimate would bring the total closer to both observed counts, 245 and 52. The [replay](../scripts/verification/recorded_requests.py) now reconciles each breakdown and requires the selected components. The [release tests](../scripts/verification/test_report.py) also reject changed model or endpoint assignments, inconsistent signed differences and equal Gemini pair totals that depart from the reviewed local baseline.
 
+### V-079 · Some BPE splitters dropped bytes between regex matches
+
+Long runs outside the matched alternatives were segmented incorrectly for DeepSeek and Flint. The [splitter](../src/backends/bpe.rs) now distinguishes isolated splits from match-only scans. Comparisons against the pinned Hugging Face tokenizers include mixed scripts, controls and long numeric runs. The [accelerated counter](../src/backends/hf_bpe.rs) only uses its numeric shortcut for eligible split rules.
+
+### V-080 · Template history could carry an incorrect exact label
+
+The [template checks](../tests/user_message.rs) cover LFM's treatment of old and current reasoning and Ergo's handling of a later system message. Ambiguous message boundaries keep estimate quality. Use `reasoning_content` consistently in [application inputs](../docs/application.md).
+
+### V-081 · A media selection could disappear during conversion
+
+The [Gemini adapter](../src/request/gemini/media.rs) rejects uncounted page, audio and spreadsheet selections. [Request tests](../tests/request_media.rs) distinguish supported and unsupported video layers. Empty media alone cannot qualify an embedding input just because a template adds tokens.
+
+### V-082 · A recorded body could hide a thinking header
+
+Some otherwise identical Claude requests carry [an interleaved thinking flag](../docs/studies/claude-tool-history.md#request-headers). The replay keeps the measured flag separate from the JSON body. A changed or missing flag invalidates a matching direct receipt. Other beta settings produce a warning.
+
+### V-083 · A reply or citation could be absent from the context budget
+
+[Parallel tools](../tests/claude_parallel_results.rs) pair unique IDs across reordered replies. [Document tests](../tests/request_media/documents.rs) cover citation instructions, source boundaries and references on earlier answers. A cache marker counts only the preceding controls. Unmeasured shapes remain estimates.
+
+### V-084 · An edited summary could hide an accuracy regression
+
+Preparation binds each name to its observed count. The [report checker](../scripts/verification/report.py) rebuilds error summaries from saved local and observed pairs and a pinned baseline. [Tests](../scripts/verification/test_report.py) cover changed counts, groups and metrics.
+
+### V-085 · A nested test module was missing from the Rust package
+
+The source checkout built while the packaged test suite failed to find `tests/request_media/documents.rs`. The package now includes Rust tests recursively. The [consumer check](../scripts/verification/run.py) compiles and runs tests from the built crate.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -323,13 +351,15 @@ The [gateway comparison](../docs/live-verification.md#examples-from-real-recordi
 
 ### V-064 · Requests with tools, thinking or output schemas still need matched controls
 
-In the December 12 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample), 68 of 393 totals remain low by at least ten tokens, down from 74 in `b0eecee`. Claude and Gemini account for 27 each. All six Gemini schema cases were high by at least ten tokens and used just two distinct bodies. The sample includes development examples and repeated prompts. For each affected revision, compare the same prompt with one option changed. Reserve unseen prompts for validation and use reported usage for billing.
+The December 13 [offline replay](../docs/live-verification.md#replay-a-larger-public-sample) has 49 of 393 totals low by at least ten tokens, down from 68 on `bb2cf39`. Claude accounts for eight and Gemini for 27. The sample includes repeated prompts. The [preflight comparison](../docs/studies/direct-preflights.md) also found errors on strict tools and prior reasoning. Compare the same prompt with one setting changed, then reserve new inputs before measuring improvement.
 
-Claude citation overhead varies by model and document. The [recorded cases](../docs/studies/claude-messages.md#images-and-pdfs) include errors of several hundred tokens. Keep the omission warning. Seek paired inputs with and without citations and distinct documents, including scans and multipage PDFs, before using a numerical correction.
+For [Claude citations](../docs/studies/direct-preflights.md#claude-documents), the nine archived examples now miss by 29 tokens in aggregate, down from 7,721. The estimate needs further checks on scanned files, page references, dense custom blocks and punctuation across languages. Web search citations require provider state.
 
 ### V-071 · Identical Gemini bodies can produce different reported input totals
 
 [Recorded responses](../docs/studies/gemini-media.md#why-a-total-can-still-differ) from the Developer API and Vertex AI diverge on ordinary text, tools, structured output and some media. Keep the SDK-oriented text count. Detailed requests flag the fixed legacy PDF allowance. Before adding endpoint-specific behavior, compare identical bodies directly on each service, verify the returned model version after redirects and separate preflight, generation and cache metrics. A gateway cannot establish which settings either direct endpoint used.
+
+The same Developer API model also classified one PDF differently at [preflight and generation](../docs/studies/direct-preflights.md#what-a-preflight-can-establish). Store the returned modality breakdown when it reconciles with the total. Keep any service-specific experiments outside the default SDK estimate until both services can be checked in the same window.
 
 ### V-072 · Final usage can include work missing from the input
 
@@ -337,9 +367,11 @@ A [broader Responses and Chat comparison](../docs/studies/openai-requests.md#sep
 
 ### V-073 · PDF page estimates can dominate the OpenAI request error
 
-The [recorded comparison](../docs/studies/openai-requests.md#pdf-uncertainty) uses two PDFs. The same replacement of a PNG with a PDF increased reported Chat input by 209 tokens and Responses input by 15. The local change was 1,098. Preserve the warning until independent examples cover multiple page sizes, scans, selectable text and explicit low and high detail. Replay the PNG controls alongside the PDFs.
+The [Responses comparison](../docs/studies/openai-requests.md#pdf-uncertainty) now includes separate detail and layout estimates. Chat and uncertain pages still fall back to a fixed allowance. Keep testing multi-column files, diagrams, crop transformations and mixed returned attachments. Compare against the appropriate endpoint and include image controls.
 
 ## Improvements to consider
+
+- **Recheck time-limited rates.** Google [lists a price change](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) for Gemini 3.8 Flash on January 1, 2027. Refresh the price snapshot at the effective date and keep historical comparisons tied to the original table.
 
 - **Expand typed calls beyond operation parity.** The current matrix exercises every JSON operation. More direct wrapper tests should target optional arguments, large integer costs and concurrent disposal.
 - **Review Korean framing separately.** The [Korean study](../docs/studies/korean-tokenizers.md) covers an original 20 checkpoints and four further Kanana profiles. A.X default user turns and explicit KURE-v3 query and passage prefixes have replay fixtures. Verify KURE-v2 query expansion, further chat templates and model-specific media separately.

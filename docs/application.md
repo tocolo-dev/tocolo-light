@@ -130,6 +130,10 @@ The Gemini adapter counts selected strings from tool declarations, calls and res
 
 For direct OpenAI requests, preserve the original endpoint, model identifier and request shape. Adjacent text parts can share a token. A Chat assistant refusal contributes text. An audio ID refers to remote state which the adapter cannot fetch. Future hosted tool runs can add substantial usage beyond the local estimate.
 
+Use the original provider request when you have it. In particular, converting to canonical form can discard document boundaries, parallel reply IDs and citation controls. For OpenAI Responses PDFs, pass `input_file.detail` in the native payload. Explicit low or high detail cannot be represented by a canonical PDF. Rust callers constructing `ResponsesPart::InputFile` literals must include `detail: Detail::Auto` for the default. JSON callers can omit it.
+
+When replicating an Anthropic SDK call, include a local `betas` list if the actual call sets that header. See [the measured thinking flag](studies/claude-tool-history.md#thinking). For LFM or Ergo templates, use `reasoning_content` for the assistant trace on both sides of the comparison. The OpenAI-compatible adapter accepts `reasoning` as an alias and doesn't interpret a message-level `thinking` field. A checkpoint can distinguish those spellings. If the spelling or a custom template matters, count the fully rendered string with the checkpoint tokenizer.
+
 For Claude, use the original Messages payload with a top-level `system` field. Supply the full history locally. A [stored conversation](https://platform.claude.com/docs/en/build-with-claude/message-threads) can reference earlier input the counter cannot see. Tocolo accepts thread creation and rejects continuations and [deferred tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). An explicit cache marker on an empty text or thinking block is invalid.
 
 The Anthropic adapter accepts client tools with an omitted type or `"type":"custom"`. Estimates include one [tool system prompt](https://platform.claude.com/docs/en/about-claude/pricing#tool-use) per nonempty tool list. For [forced tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), count the original Messages payload. Canonical requests assume automatic tool choice and omit tool input examples. A model missing from the published table uses a 313-token estimate and reports `anthropic_tool_prompt_unpublished`. The remaining schema and turn costs are estimates. For [server tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) and [MCP servers](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector), the provider controls part of the input. Tocolo rejects those declarations to avoid understating the request. Use recorded provider usage for these requests.
@@ -176,6 +180,8 @@ WordPiece can encode an entire long word as one unknown token even if a fragment
 For effective inputs up to 1 MiB, a zero estimate triggers a full count. The same applies when the windows average at most one observed token, the interval includes zero and relative uncertainty reaches 100%. This catches short islands of text among whitespace. Larger inputs can still have a zero estimate despite containing tokens. Check `exact_fallback` to see whether the counter processed the entire input. Even a full pass on an estimated model retains estimate quality.
 
 `lower_bound_95` and `upper_bound_95` describe a nominal sampling interval. Repetition or a dense attachment can make the observed error larger than the target. Sampling cannot measure the gap between a local estimate and a hosted provider.
+
+Treat `max_relative_error` as a stopping target. In a local check of ten counters on 24 mixed-language, code and data files, 39 of 240 default samples were within 0.2% of the full local count. Setting `max_relative_error = 0.002` moved that to 40 of 240. Every run at that setting exhausted its sample budget before reaching the requested half-width. If a difference that small matters, use the full counter.
 
 For documents with short bursts of code or dense data, try more locations with shorter windows. This keeps the same initial 32 KiB sampling budget and the same 1 MiB maximum as the defaults. More windows require more surrounding context and file reads. Compare the results against full counts on representative inputs.
 
@@ -313,7 +319,7 @@ This reproduces the published example at uncached Standard rates before interfra
 
 For a completed client read, pass a Responses `video_read_call_output` with increasing `timestamp_seconds`, inline frame data URLs and optional inline WAV audio. A failed read can supply a text explanation. For a continuation with `previous_response_id`, supply the known prior count. Returned frames appear in `breakdown.images`, and `breakdown.audio` measures context. A bare `input_video_reference` or remote file cannot tell an offline counter which segments will be read. Tocolo neither opens video containers nor reproduces interframe compression. M4A decoding and full stateless video transcript replay are outside this adapter.
 
-Astra text uses a labeled `o200k_base` proxy. Image and PDF estimates transfer the 6-series patch grid. The video example checks one image size, and strict text mode rejects this model.
+Astra text uses a labeled `o200k_base` proxy. Strict text mode rejects this model. The video example checks one image size. Images use the 6-series patch grid. For [Responses PDFs](multimodal.md#openai-documents), automatic detail follows the measured high-detail path. See the [native preflight comparison](studies/direct-preflights.md) before using a count close to the model's limit.
 
 ## WebAssembly
 

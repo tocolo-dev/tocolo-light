@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Improved [Claude document, citation and parallel tool estimates](docs/studies/claude-messages.md). Detailed results flag unsupported citation histories. Fixed mixed-layout PDF extraction and image accounting after tool results in OpenAI requests.
+- Rust callers constructing `ResponsesPart::InputFile` must now set `detail`. Use `Detail::Auto` for the previous default. JSON callers can omit the field. [Native requests](docs/application.md) preserve explicit PDF detail.
+- Corrected video accounting for Qwen checkpoints and embedding inputs, validation of Gemini metadata and template handling for LFM and Ergo. Fixed BPE handling of unmatched text. Accelerated some digit-heavy workloads, history trims and Python counter operations.
+- Added [direct count-only probes](docs/live-verification.md) and [paired results](docs/studies/direct-preflights.md). Verification reports now separate full local tokenization, hosted request estimates and sampled counts. The crate archive includes nested Rust test modules.
+
 - Improved [direct Chat and Responses](docs/studies/openai-requests.md) estimates for text, functions, schemas and computer declarations. Fixed image grid thresholds, CLI routing of multipart text and preservation of gateway aliases in batch envelopes. Mixed input formats now fail before context can be lost.
 - Counted [Claude tool histories](docs/studies/claude-tool-history.md) and completed reasoning more accurately. Corrected trimming when dropping messages brings earlier reasoning back into context. Native profiles decode attachments once.
 - Added [Gemini resolution estimates](docs/studies/gemini-media.md), per-part overrides, tool-result media and both Gemini 3.5 Transcribe preview IDs. Gemini accepts URL-safe ProtoJSON bytes. Its tiled and resolution processors also read uncompressed AIFF and single-stream Ogg Vorbis. Timed video counts preserve nanosecond offsets.
