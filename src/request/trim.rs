@@ -240,16 +240,20 @@ impl Counter {
                         .first()
                         .is_some_and(|g| request.messages[g[0]].role == Role::User)));
         let mut min_candidate = None;
-        // A pinned assistant's next message can change as we drop middle
-        // groups. In particular, a hidden thought can reappear, so totals
-        // need not decrease. Search each kind of link independently. This
-        // takes a linear scan and logarithmic recounts, even for long traces.
-        if n > 1
-            && !additive_drops
+        // A hidden Claude thought can reappear. Removing an early turn on
+        // a checkpoint can also enable a new template with larger overhead.
+        // Use a linear scan and logarithmic recounts in each stable group.
+        let choices = if n < 2 {
+            None
+        } else if !additive_drops
             && options.strategy == TrimStrategy::KeepFirstAndLast
             && self.model().backend == crate::Backend::Claude
-            && let Some(choices) = claude_drop_sets(request, &groups)
         {
+            claude_drop_sets(request, &groups).map(Iterator::collect)
+        } else {
+            super::templates::history_drop_sets(self, request, &groups, &drop_order)
+        };
+        if let Some(choices) = choices {
             let probe = |k| -> Result<TrimResult, Error> {
                 let (request, dropped_messages) = build_candidate(k);
                 let count = self.count_request(&request)?;
@@ -280,7 +284,7 @@ impl Counter {
             if let Some(result) = best {
                 return Ok(result);
             }
-            // Only the final drop removes the pinned group.
+            // The final drop can also switch to a single-user renderer.
             let last = probe(n)?;
             if last.count.total <= input_budget {
                 return Ok(last);
@@ -292,7 +296,7 @@ impl Counter {
         // per-message breakdowns + framing during the initial count, so selecting the minimum
         // prefix of `drop_order` takes O(M) integer prefix sums with zero intermediate clones or
         // recounts, building the final trimmed `Request` once.
-        if n > 0 && additive_drops {
+        if n > 0 && additive_drops && min_candidate.is_none() {
             let claude_dialogue = self.model().backend == crate::Backend::Claude
                 && request.tools.is_empty()
                 && request.response_format.is_none();

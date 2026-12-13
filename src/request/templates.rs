@@ -1,4 +1,7 @@
 //! Single-user and multi-turn checkpoint prompt templates.
+mod dialogue;
+pub(super) use dialogue::history_drop_sets;
+
 use crate::request::{
     ContentPart, CountBreakdown, Request, RequestCount, Role, add_tokens, count_part,
 };
@@ -243,6 +246,9 @@ pub(super) fn count_open_weight_canonical(
             template,
             need_text_split,
         ));
+    }
+    if let Some(layout) = dialogue::Layout::select(counter, repo, template, request) {
+        return Some(layout.count(counter, request, need_text_split, capture));
     }
     // A hosted route can share the Qwen4 ranks and use a different frame.
     let ranked_scalar = template.style == TemplateStyle::Qwen4
@@ -526,25 +532,31 @@ impl Rendered<'_> {
 }
 
 fn is_plain_text_template(request: &Request) -> bool {
-    let text_only =
-        |parts: &[ContentPart]| parts.iter().all(|p| matches!(p, ContentPart::Text { .. }));
     let system_count = usize::from(request.system.is_some())
         + request
             .messages
             .iter()
             .filter(|m| matches!(m.role, Role::System | Role::Developer))
             .count();
-    system_count <= 1
-        && request.system.as_deref().is_none_or(text_only)
+    system_count <= 1 && plain_header(request) && request.messages.iter().all(plain_message)
+}
+
+fn text_only(parts: &[ContentPart]) -> bool {
+    parts.iter().all(|p| matches!(p, ContentPart::Text { .. }))
+}
+
+fn plain_header(request: &Request) -> bool {
+    request.system.as_deref().is_none_or(text_only)
         && request.tools.is_empty()
         && request.response_format.is_none()
-        && request.messages.iter().all(|m| {
-            m.tool_calls.is_empty()
-                && m.role != Role::Tool
-                && m.name.is_none()
-                && m.tool_call_id.is_none()
-                && text_only(&m.content)
-        })
+}
+
+fn plain_message(m: &crate::request::Message) -> bool {
+    m.tool_calls.is_empty()
+        && m.role != Role::Tool
+        && m.name.is_none()
+        && m.tool_call_id.is_none()
+        && text_only(&m.content)
 }
 
 pub(super) fn single_user_parts(request: &Request) -> Option<&[ContentPart]> {

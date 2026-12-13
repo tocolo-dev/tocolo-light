@@ -16,6 +16,9 @@ fn scalar_chat() -> ScalarChat {
     serde_json::from_str(include_str!("fixtures/scalar_chat.json")).unwrap()
 }
 
+#[path = "user_message/dialogue.rs"]
+mod dialogue;
+
 #[test]
 fn scalar_vectors_match_the_live_catalog() {
     use tocolo::TemplateStyle::{Ax4, AxK, Delimited, Kanana};

@@ -1,0 +1,237 @@
+{
+  "messages": [
+    [
+      {
+        "role": "user",
+        "content": "도서관은 몇 시에 열어요?"
+      },
+      {
+        "role": "assistant",
+        "content": "오전 9시에 문을 엽니다."
+      },
+      {
+        "role": "user",
+        "content": "And on Saturdays?"
+      }
+    ],
+    [
+      {
+        "role": "system",
+        "content": "Keep answers short."
+      },
+      {
+        "role": "user",
+        "content": "도서관은 몇 시에 열어요?"
+      },
+      {
+        "role": "assistant",
+        "content": "오전 9시에 문을 엽니다."
+      },
+      {
+        "role": "user",
+        "content": "And on Saturdays?"
+      }
+    ],
+    [
+      {
+        "role": "user",
+        "content": "도서관은 몇 시에 열어요?"
+      },
+      {
+        "role": "assistant",
+        "content": "오전 9시에 문을 엽니다."
+      },
+      {
+        "role": "developer",
+        "content": "Keep answers short."
+      },
+      {
+        "role": "user",
+        "content": "And on Saturdays?"
+      }
+    ],
+    [
+      {
+        "role": "user",
+        "content": "도서관은 몇 시에 열어요?"
+      },
+      {
+        "role": "assistant",
+        "content": "오전 9시에 문을 엽니다.",
+        "reasoning_content": "Check today's hours."
+      },
+      {
+        "role": "user",
+        "content": "And on Saturdays?"
+      }
+    ],
+    [
+      {
+        "role": "user",
+        "content": "도서관은 몇 시에 열어요?"
+      },
+      {
+        "role": "assistant",
+        "content": "오전 9시에 문을 엽니다."
+      },
+      {
+        "role": "system",
+        "content": "Reply in the user's language."
+      },
+      {
+        "role": "user",
+        "content": "And on Saturdays?"
+      }
+    ],
+    [
+      {
+        "role": "system",
+        "content": "Reply in the user's language."
+      },
+      {
+        "role": "developer",
+        "content": "Keep answers short."
+      },
+      {
+        "role": "user",
+        "content": "도서관은 몇 시에 열어요?"
+      },
+      {
+        "role": "assistant",
+        "content": "오전 9시에 문을 엽니다."
+      },
+      {
+        "role": "user",
+        "content": "And on Saturdays?"
+      }
+    ]
+  ],
+  "counts": {
+    "CohereLabs/North-Mini-Code-1.0": [148, 157, 148, 154, 159, 159],
+    "CohereLabs/command-a-plus-05-2026-bf16": [146, 155, 146, 146, 157, 157],
+    "K-intelligence/Midm-2.0-Base-Instruct": [538, 542, 539, 538, 550, 546],
+    "K-intelligence/Midm-2.0-Mini-Instruct": [538, 542, 539, 538, 550, 546],
+    "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct": [54, 58, 66, 54, 69, 74],
+    "LGAI-EXAONE/EXAONE-3.5-32B-Instruct": [54, 58, 66, 54, 69, 74],
+    "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct": [54, 58, 66, 54, 69, 74],
+    "LGAI-EXAONE/EXAONE-4.0-1.2B": [47, 55, null, 47, 59, null],
+    "LGAI-EXAONE/EXAONE-4.0-32B": [47, 55, null, 47, 59, null],
+    "LGAI-EXAONE/EXAONE-4.0.1-32B": [47, 55, null, 47, 59, null],
+    "LGAI-EXAONE/EXAONE-4.5-33B": [40, 48, null, 40, 50, null],
+    "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B": [40, 48, null, 40, 50, null],
+    "LGAI-EXAONE/K-EXAONE-236B-A23B": [40, 48, null, 40, 50, null],
+    "Motif-Technologies/Motif-2-12.7B-Instruct": [38, 46, 39, 38, null, 49],
+    "Motif-Technologies/Motif-2-12.7B-Reasoning": [132, 136, 133, 132, null, 139],
+    "Motif-Technologies/Motif-3": [32, 39, 32, 38, 40, 40],
+    "Nanbeige/Nanbeige4.3-33B": [80, 68, null, null, null, null],
+    "Nanbeige/Nanbeige4.3-3B": [80, 68, null, null, null, null],
+    "Qwen/Qwen3.5-0.8B": [44, 53, null, 44, null, null],
+    "Qwen/Qwen3.5-27B": [42, 51, null, 42, null, null],
+    "Qwen/Qwen3.5-2B": [44, 53, null, 44, null, null],
+    "Qwen/Qwen3.5-35B-A3B": [42, 51, null, 42, null, null],
+    "Qwen/Qwen3.5-397B-A17B": [42, 51, null, 42, null, null],
+    "Qwen/Qwen3.5-4B": [42, 51, null, 42, null, null],
+    "Qwen/Qwen3.5-9B": [42, 51, null, 42, null, null],
+    "Qwen/Qwen3.8-2.4T-A95B": [88, 93, null, 94, null, null],
+    "Qwen/Qwen3.8-27B": [88, 93, null, 94, null, null],
+    "Qwen/Qwen3.8-Flash-Next": [88, 93, null, 94, null, null],
+    "abacusai/Smaug-Nemotron-3.5": [55, 59, 64, 55, 67, 71],
+    "abacusai/Smaug-Nemotron-3.5-NVFP4": [55, 59, 64, 55, 67, 71],
+    "aisingapore/Gemma-SEA-LION-v5-E2B": [51, 55, null, 51, 64, null],
+    "aisingapore/Nemotron-SEA-LION-v5-E4B": [51, 55, null, 51, 64, null],
+    "aisingapore/Qwen-SEA-LION-v5-27B": [88, 93, null, 94, null, null],
+    "aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus": [46, 55, null, 52, null, null],
+    "aisingapore/Qwen-SEA-LION-v5-9B": [46, 55, null, 52, null, null],
+    "allenai/Olmo-3-7B-Instruct": [76, 57, 76, 76, null, 60],
+    "allenai/Olmo-3-7B-Think": [115, 75, 115, 115, null, 78],
+    "allenai/Olmo-3.1-32B-Instruct": [106, 57, 106, 106, null, 60],
+    "allenai/Olmo-3.1-32B-Think": [96, 75, 96, 96, null, 78],
+    "ibm-granite/granite-4.0-micro": [70, 57, 70, 70, 82, 60],
+    "ibm-granite/granite-4.2-30b": [57, 61, 66, 58, 69, 73],
+    "ibm-granite/granite-4.2-3b": [57, 61, 66, 58, 69, 73],
+    "ibm-granite/granite-4.2-8b": [57, 61, 66, 58, 69, 73],
+    "inclusionAI/Ling-3.0-flash-Fin": [59, 64, 59, 64, 70, 67],
+    "inclusionAI/Ling-3.0-tiny": [59, 64, 59, 64, 70, 67],
+    "inclusionAI/LingSante-3.1-air-VL": [59, 64, 67, 64, 70, 75],
+    "inclusionAI/Ring-2.6-1T": [65, 72, 65, 65, 79, 75],
+    "kakaocorp/kanana-2-1.3b-instruct": [41, 50, null, 41, null, null],
+    "kakaocorp/kanana-2-30b-a3b-instruct-2601": [37, 46, 37, 37, 48, 48],
+    "kakaocorp/kanana-2-30b-a3b-thinking-2601": [39, 48, 39, 39, 50, 50],
+    "kakaocorp/kanana-2-3b-instruct": [41, 50, null, 41, null, null],
+    "kakaocorp/kanana-2-o-1.3b": [41, 50, null, 41, null, null],
+    "microsoft/Aion-1.0-Instruct-2.3B": [68, 73, 68, 68, 76, 75],
+    "microsoft/MAI-DS-R1": [35, 39, 35, 35, 42, 42],
+    "microsoft/NextCoder-7B": [66, 54, 66, 66, 78, 57],
+    "microsoft/Phi-3-medium-128k-instruct": [51, 51, 51, 51, 51, 51],
+    "microsoft/Phi-3-medium-4k-instruct": [51, 51, 51, 51, 51, 51],
+    "microsoft/Phi-3-mini-128k-instruct": [51, 57, 51, 51, 62, 62],
+    "microsoft/Phi-3-mini-4k-instruct": [51, 57, 51, 51, 62, 62],
+    "microsoft/Phi-3.5-MoE-instruct": [51, 57, 51, 51, 62, 62],
+    "microsoft/Phi-3.5-mini-instruct": [51, 57, 51, 51, 62, 62],
+    "microsoft/Phi-4-mini-instruct": [32, 38, 42, 32, 40, 50],
+    "microsoft/Phi-4-mini-reasoning": [47, 51, 57, 47, null, 63],
+    "microsoft/Phi-4-reasoning": [264, 264, 264, 264, 264, 264],
+    "microsoft/Phi-4-reasoning-plus": [264, 264, 264, 264, 264, 264],
+    "microsoft/Phi-mini-MoE-instruct": [51, 57, null, 51, 62, null],
+    "microsoft/Phi-tiny-MoE-instruct": [51, 57, null, 51, 62, null],
+    "microsoft/bitnet-b1.58-2B-4T": [36, 43, null, 36, null, null],
+    "microsoft/phi-4": [45, 53, 45, 45, 56, 56],
+    "mistralai/Devstral-Small-2-24B-Instruct-2512": [421, 38, null, 421, null, null],
+    "mistralai/Mistral-Nemo-Instruct-2407": [32, 36, null, 32, null, null],
+    "mistralai/Shieldstral-1.0-3B": [32, 38, null, 39, null, null],
+    "naver-hyperclovax/HyperCLOVAX-SEED-Omni-8B": [42, 51, 42, 42, 54, 54],
+    "naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B": [39, 48, 48, 39, 51, 60],
+    "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B": [50, 54, 59, 50, 62, 66],
+    "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B": [42, 51, 42, 42, 54, 54],
+    "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF": [49, 53, 58, 49, 61, 65],
+    "nvidia/Llama-3.1-Nemotron-Nano-8B-v1": [49, 53, null, 49, null, null],
+    "nvidia/Llama-3_1-Nemotron-Ultra-253B-v1": [53, 53, 62, 53, 65, 65],
+    "nvidia/Llama-3_3-Nemotron-Super-49B-v1": [49, 53, 58, 49, 61, 65],
+    "nvidia/Llama3-ChatQA-1.5-8B": [83, 83, null, 83, null, null],
+    "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16": [55, 59, 64, 56, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16": [55, 59, 64, 56, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16": [55, 59, 64, 56, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8": [55, 59, 64, 56, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16": [55, 59, 64, 55, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16": [55, 59, 64, 55, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16": [44, 53, 53, 44, 57, 66],
+    "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16": [44, 53, 53, 44, 57, 66],
+    "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": [55, 59, 64, 55, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": [55, 59, 64, 55, 67, 71],
+    "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4": [55, 59, 64, 55, 67, 71],
+    "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16": [55, 59, 64, 55, 67, 71],
+    "nvidia/NVIDIA-Nemotron-Nano-9B-v2": [46, 50, 46, 46, 46, 53],
+    "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16": [55, 59, 64, 56, 67, 71],
+    "nvidia/Nemotron-Cascade-2-30B-A3B": [72, 59, 81, 73, 84, 71],
+    "nvidia/Nemotron-Content-Safety-Reasoning-4B": [44, 49, null, 44, null, null],
+    "nvidia/Nemotron-Labs-Diffusion-3B": [55, 59, 64, 56, 67, 71],
+    "nvidia/Nemotron-Labs-Diffusion-8B": [55, 59, 64, 56, 67, 71],
+    "nvidia/Nemotron-Mini-4B-Instruct": [49, 54, 49, 49, null, 58],
+    "nvidia/Nemotron-Orchestrator-8B": [45, 54, 45, 45, 57, 57],
+    "nvidia/audio-flamingo-3-hf": [56, 54, 65, 56, 68, 66],
+    "nvidia/audio-flamingo-next-hf": [142, 54, 151, 142, 154, 66],
+    "openbmb/MiniCPM5-15B-A2.5B": [50, 59, 50, null, 62, 62],
+    "openbmb/MiniCPM5-1B": [44, 53, 44, 44, 56, 56],
+    "openbmb/MiniCPM5-2B": [48, 57, 48, null, 60, 60],
+    "ricursiveAI/Ripple-65B-Preview": [48, 57, 48, null, 60, 60],
+    "sarvamai/sarvam-105b": [93, 102, 93, 93, 106, 106],
+    "sarvamai/sarvam-105b-1711-bf16": [93, 102, 93, 99, 106, 106],
+    "sarvamai/sarvam-30b": [93, 102, 93, 93, 106, 106],
+    "skt/A.X-4.0": [32, 39, 32, 32, 42, 42],
+    "skt/A.X-4.0-Light": [32, 39, 32, 32, 42, 42],
+    "skt/A.X-K1": [38, 47, 38, 38, 50, 50],
+    "skt/A.X-K2": [39, 48, 39, 39, 51, 51],
+    "stepfun-ai/Step-5-Preview": [51, 60, 51, 56, 63, 63],
+    "swiss-ai/Apertus-70B-Instruct-2509": [91, 53, null, 91, null, null],
+    "swiss-ai/Apertus-8B-Instruct-2509": [91, 53, null, 91, null, null],
+    "tencent/Hy4": [60, 64, 68, 60, 71, 75],
+    "tencent/Hy4-flash": [60, 64, 68, 60, 71, 75],
+    "tokyotech-llm/Qwen3-Swallow-30B-A3B-RL-v0.2": [45, 54, 45, 45, 57, 57],
+    "tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2": [45, 54, 45, 45, 57, 57],
+    "tokyotech-llm/Qwen3-Swallow-8B-RL-v0.2": [45, 54, 45, 45, 57, 57],
+    "trillionlabs/Tri-21B-Think": [60, 46, 60, 60, 72, 49],
+    "trillionlabs/TxGravity-30B-A5B-Open": [48, 46, 48, 53, 48, 49],
+    "upstage/Solar-Open-100B": [95, 103, 95, 95, 106, 106],
+    "upstage/Solar-Open2-250B": [40, 53, 40, 40, 56, 56]
+  }
+}
