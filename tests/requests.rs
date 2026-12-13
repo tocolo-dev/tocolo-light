@@ -3655,6 +3655,38 @@ fn anthropic_only_estimates_client_defined_tools() {
 }
 
 #[test]
+fn chat_does_not_discard_a_message_level_thinking_field() {
+    use serde_json::json;
+
+    for mut message in [
+        json!({"thinking":"New trace"}),
+        json!({"thinking":{"text":"New trace"}}),
+        json!({"thinking":["New trace"]}),
+        json!({"thinking":false}),
+        json!({"thinking":"New trace","reasoning_content":"Other"}),
+    ] {
+        message["role"] = json!("assistant");
+        message["content"] = json!("Okay");
+        let error = serde_json::from_value::<ChatRequest>(
+            json!({"messages":[{"role":"user","content":"Hi"},message]}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("message-level thinking"));
+        assert!(!error.contains("New trace"));
+    }
+
+    // A null placeholder carries no trace. Top-level options are handled separately.
+    let reply = json!({"role":"assistant","content":"Okay","thinking":null});
+    let req: ChatRequest = serde_json::from_value(json!({
+        "messages":[reply], "thinking":{"type":"disabled"}
+    }))
+    .unwrap();
+    assert!(req.messages[0].reasoning_content.is_none());
+    assert!(req.template_options.contains_key("thinking"));
+}
+
+#[test]
 fn chat_trace_has_one_unambiguous_string_spelling() {
     use serde_json::json;
 

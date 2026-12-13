@@ -1181,6 +1181,36 @@
     }
   },
   {
+    "id": "chat.lfm.trace",
+    "model": "LiquidAI/LFM3-1.7B",
+    "source": "Pinned LiquidAI template and tokenizer, see tests/user_message.rs",
+    "payload": {
+      "op": "chat_detailed",
+      "request": {
+        "messages": [
+          {"role": "user", "content": "Hi"},
+          {"role": "assistant", "content": "Okay", "reasoning_content": "New trace"}
+        ]
+      }
+    },
+    "expected": {"total": 21, "quality": "exact"}
+  },
+  {
+    "id": "chat.lfm.unmapped_trace",
+    "model": "LiquidAI/LFM3-1.7B",
+    "source": "The template sees a trace that Chat cannot map across checkpoints",
+    "payload": {
+      "op": "chat_detailed",
+      "request": {
+        "messages": [
+          {"role": "user", "content": "Hi"},
+          {"role": "assistant", "content": "Okay", "thinking": "New trace"}
+        ]
+      }
+    },
+    "error": "message-level thinking"
+  },
+  {
     "id": "chat.simple",
     "model": "gpt-4o",
     "source": "OpenAI cookbook GPT-4o model rule, 3 message + 1 role + 1 visible + 3 priming",

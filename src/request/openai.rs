@@ -132,6 +132,7 @@ struct WireChatMessage {
     tool_call_id: Option<String>,
     #[serde(alias = "reasoning")]
     reasoning_content: Option<String>,
+    thinking: Option<serde::de::IgnoredAny>,
     audio: Option<serde::de::IgnoredAny>,
     refusal: Option<String>,
 }
@@ -140,6 +141,14 @@ impl TryFrom<WireChatMessage> for ChatMessage {
     type Error = &'static str;
 
     fn try_from(mut wire: WireChatMessage) -> Result<Self, Self::Error> {
+        // LiquidAI can render this as a trace but other checkpoints ignore
+        // it. Silently dropping it or treating it as a global alias can both
+        // change a prompt that would otherwise have exact quality.
+        if wire.thinking.is_some() {
+            return Err(
+                "message-level thinking is ambiguous in Chat. Use reasoning_content for an assistant trace or count the rendered prompt",
+            );
+        }
         if wire.audio.is_some() {
             return Err("prior Chat audio is stored remotely and cannot be counted offline");
         }
