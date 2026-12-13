@@ -204,6 +204,7 @@ To send the requests, supply the corresponding key through your environment or s
 | --- | --- | ---: | --- |
 | `documents` | All three | 5 | Text alone, a bitmap, the same pixels as a scanned PDF, a selectable layer over that scan and a text PDF |
 | `pdf-detail` | OpenAI | 4 | Low and high detail on the same PDF in user input and a function result |
+| `pdf-layout` | OpenAI | 6 | [Partial raster, near and far captions, one mark and a diagram at both detail levels](studies/direct-preflights.md#figures-on-a-page) |
 | `citations` | Anthropic | 10 | Citations off and on for text, custom chunks and a searchable PDF, plus four variants of references in an earlier answer |
 | `tool-history` | Anthropic, OpenAI | 4 | A declared tool, one call, parallel calls, reversed replies |
 | `interleaved` | Anthropic | 4 | Manual thinking off and on, each with and without the interleaved thinking header |

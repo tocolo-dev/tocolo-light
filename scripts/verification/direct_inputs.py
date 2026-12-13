@@ -9,6 +9,14 @@ INTERLEAVED = "interleaved-thinking-2025-05-14"
 SUITES = {
     "documents": ("no_file", "bitmap", "pdf_scan", "pdf_searchable", "pdf_text"),
     "pdf-detail": ("user_low", "user_high", "returned_low", "returned_high"),
+    "pdf-layout": (
+        "figure_only",
+        "caption_near",
+        "caption_far",
+        "single_bar",
+        "diagram_high",
+        "diagram_low",
+    ),
     "citations": (
         "text_off",
         "text_on",
@@ -27,6 +35,7 @@ SUITES = {
 PROVIDERS = {
     "documents": ("anthropic", "openai", "gemini"),
     "pdf-detail": ("openai",),
+    "pdf-layout": ("openai",),
     "citations": ("anthropic",),
     "tool-history": ("anthropic", "openai"),
     "interleaved": ("anthropic",),
@@ -84,11 +93,23 @@ def _pdf(kind):
             b"<</Length %d %s>>\nstream\n" % (len(data), spec) + data + b"\nendstream"
         )
 
-    scan = kind != "pdf_text"
+    if kind in ("single_bar", "diagram"):
+        content = b"q 0.4 g 36 40 120 280 re f "
+        if kind == "diagram":
+            content += b"232 40 120 390 re f "
+        content += b"1 w 36 40 m 352 40 l S Q"
+    elif kind in ("figure_only", "caption_near", "caption_far"):
+        content = b"q 144 0 0 192 66 66 cm /PageScan Do Q\n"
+        if kind != "figure_only":
+            y = 270 if kind == "caption_near" else 520
+            content += b"BT /F1 12 Tf 66 %d Td (Lab notes) Tj ET" % y
+    else:
+        scan = kind != "pdf_text"
+        content = b"q 432 0 0 576 0 0 cm /PageScan Do Q\n" if scan else b""
+        if kind != "pdf_scan":
+            content += b"BT /F1 42 Tf %d Tr 66 144 Td (HI) Tj ET" % (3 if scan else 0)
+    scan = b"/PageScan Do" in content
     image = b"/XObject <</PageScan 6 0 R>>" if scan else b""
-    content = b"q 432 0 0 576 0 0 cm /PageScan Do Q\n" if scan else b""
-    if kind != "pdf_scan":
-        content += b"BT /F1 42 Tf %d Tr 66 144 Td (HI) Tj ET" % (3 if scan else 0)
     objects = [
         b"<</Type /Catalog /Pages 2 0 R>>",
         b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
@@ -327,6 +348,12 @@ def request(provider, model, probe):
         return _documents(provider, model, name)
     if suite == "pdf-detail":
         return _detail(model, name)
+    if suite == "pdf-layout":
+        file = "diagram" if name.startswith("diagram_") else name
+        body = _documents(provider, model, file)
+        part = body["input"][0]["content"][-1]
+        part["detail"] = "low" if name == "diagram_low" else "high"
+        return body
     if suite == "citations":
         return _citations(model, name)
     return _history(provider, model, name)

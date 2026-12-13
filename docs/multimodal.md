@@ -129,7 +129,7 @@ Check the dedicated `video` capability first. Most generation models with only a
 
 ### OpenAI documents
 
-Pass the original `input_file` through the Responses adapter to preserve [PDF detail](https://developers.openai.com/api/docs/guides/file-inputs#pdf-detail-levels). Use `low`, `high` or `auto` (the default). The adapter applies each file's setting in user messages and function results. On [measured profiles](studies/direct-preflights.md#openai-responses-pdfs) it estimates selectable text, page framing and scans separately. A single page-sized raster can be recognized without decompressing the bitmap.
+Pass the original `input_file` through the Responses adapter to preserve [PDF detail](https://developers.openai.com/api/docs/guides/file-inputs#pdf-detail-levels). Use `low`, `high` or `auto` (the default). The adapter applies each file's setting in user messages and function results. On [measured profiles](studies/direct-preflights.md#openai-responses-pdfs) it estimates selectable text, page framing and scans separately. The adapter recognizes a page-sized scan without decompressing the bitmap. On measured patch-based models it can also estimate a [smaller figure and its caption](studies/direct-preflights.md#figures-on-a-page). The distance between the image and text can affect the charge.
 
 Standalone counts, Chat, unmeasured profiles and uncertain layouts use a fallback of 1,105 visual tokens per page plus local text. A complex page can fall back without changing the estimate for a neighboring scan. Check the warnings. Neither path performs OCR. [Recorded examples](studies/openai-requests.md#pdf-uncertainty) show how far Chat and Responses can differ on the same attachment.
 

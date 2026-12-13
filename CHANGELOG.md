@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
-- Improved [Claude document, citation and parallel tool estimates](docs/studies/claude-messages.md). Detailed results flag unsupported citation histories. Fixed mixed-layout PDF extraction and image accounting after tool results in OpenAI requests.
+- Improved [Claude document, citation and parallel tool estimates](docs/studies/claude-messages.md). Detailed results flag unsupported citation histories. Fixed mixed-layout PDF extraction and image accounting after tool results in OpenAI requests. Responses can estimate [partial images and diagrams](docs/studies/direct-preflights.md#figures-on-a-page).
 - Rust callers constructing `ResponsesPart::InputFile` must now set `detail`. Use `Detail::Auto` for the previous default. JSON callers can omit the field. [Native requests](docs/application.md) preserve explicit PDF detail.
 - Corrected video accounting for Qwen checkpoints and embedding inputs, validation of Gemini metadata and template handling for LFM and Ergo. Fixed BPE handling of unmatched text. Accelerated some digit-heavy workloads, history trims and Python counter operations.
 - Added [direct count-only probes](docs/live-verification.md) and [paired results](docs/studies/direct-preflights.md). Verification reports now separate full local tokenization, hosted request estimates and sampled counts. The crate archive includes nested Rust test modules.

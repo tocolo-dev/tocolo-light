@@ -369,6 +369,8 @@ A [broader Responses and Chat comparison](../docs/studies/openai-requests.md#sep
 
 The [Responses comparison](../docs/studies/openai-requests.md#pdf-uncertainty) now includes separate detail and layout estimates. Chat and uncertain pages still fall back to a fixed allowance. Keep testing multi-column files, diagrams, crop transformations and mixed returned attachments. Compare against the appropriate endpoint and include image controls.
 
+The [figure controls](../docs/studies/direct-preflights.md#figures-on-a-page) also cover partial scans and simple charts. The current layout reader can still miss a patch row when a caption changes the content bounds. The [regressions](../tests/request_media/documents.rs) keep uncertain pages on a separate fallback and count text from those pages when determining whether the file is empty.
+
 ## Improvements to consider
 
 - **Recheck time-limited rates.** Google [lists a price change](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) for Gemini 3.8 Flash on January 1, 2027. Refresh the price snapshot at the effective date and keep historical comparisons tied to the original table.

@@ -1,5 +1,6 @@
 """No network or real keys. Exercise selection, cost, receipt and replay boundaries."""
 
+import base64
 import hashlib
 import json
 import tempfile
@@ -219,6 +220,26 @@ class NativeCounts(unittest.TestCase):
                 {"name": "bitmap", "native": "pdf-detail"},
                 "count",
             )
+
+    def test_pdf_layout_changes_one_control_at_a_time(self):
+        parts = [
+            live.direct_inputs.request("openai", "gpt-5-mini", live.PROBES[name])[
+                "input"
+            ][0]["content"][-1]
+            for name in live.SUITES["pdf-layout"]
+        ]
+        image, near, far, bar, high, low = parts
+        self.assertEqual(low, {**high, "detail": "low"})
+        self.assertTrue(all(p["detail"] == "high" for p in parts[:-1]))
+        self.assertEqual(len({p["file_data"] for p in parts}), 5)
+
+        def pdf(part):
+            return base64.b64decode(part["file_data"].split(",")[1], validate=True)
+
+        self.assertEqual(pdf(near).replace(b"270 Td", b"520 Td"), pdf(far))
+        self.assertNotIn(b"(Lab notes)", pdf(image))
+        self.assertEqual(pdf(bar).count(b" re f"), 1)
+        self.assertEqual(pdf(high).count(b" re f"), 2)
 
     def test_header_only_changes_are_visible_in_plans_and_replay(self):
         report = self.collect("anthropic", "interleaved")
@@ -1444,7 +1465,9 @@ class LiveReceipts(unittest.TestCase):
 
     def test_replay_matches_provider_input_without_consulting_current_prices(self):
         original = self.run_with(usage(), usage())
-        with patch.object(live, "request_bodies", side_effect=AssertionError("live prices")):
+        with patch.object(
+            live, "request_bodies", side_effect=AssertionError("live prices")
+        ):
             self.assertEqual(
                 live.replay(original, None, Local)["summary"], original["summary"]
             )

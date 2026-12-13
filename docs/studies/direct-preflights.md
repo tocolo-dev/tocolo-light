@@ -59,3 +59,24 @@ Two Claude replies carried references to specific source blocks. The first pass 
 For [measured Responses profiles](../../src/request/openai/pdf.rs), the estimate adds a file frame, extracted text, 13 tokens per page with text and a separate allowance for recognized scans. With no selectable text, the empty-text adjustment occurs once per file. A text layer on a scan and the same text on another page produced the same increment. In aligned text, two or three ASCII spaces behaved like one. Wider gaps retained a separate token in the tested examples.
 
 The parser checks page geometry and drawing instructions without rendering or decompressing image data. It uses a fallback on uncertain layouts. Chat, standalone PDFs and unmeasured models keep the separate page allowance. OCR, fonts, vector graphics, unusual page transforms and service changes can all move the result. See [the archived comparison](openai-requests.md#pdf-uncertainty) for the errors that remain.
+
+### Figures on a page
+
+An image can fill only part of a PDF page. In a high-detail GPT-6.3 Astra preflight a 360-point square at the corner counted as 859 tokens. Centering it on the same page cost 922. The difference is consistent with padding that stops at the page edges. With a different image, moving the caption from just above the picture to the top of the sheet changed the input from 507 to 1,602 tokens.
+
+The [layout reader](../../src/media/pdf/layout.rs) estimates the bounds of a single axis-aligned bitmap or a simple diagram made from filled rectangles and straight strokes. It adds about ten points on each side, clips the result to the visible page and applies the file's detail grid. It can also include the extent of one short ASCII label. Glyph widths, ascenders and stroke widths are approximations. Complex transforms, multiple images and ambiguous figures can still fall back to the fixed allowance. A page on that fallback can contribute text to the document.
+
+The first implementation used 24 placement and drawing controls. We then froze predictions for ten new A4 files on each of GPT-5 mini and GPT-6.1 Terra. Fourteen of 20 preflights matched. The same caption placement missed by 45 tokens on both models. Four drawings with just one rectangle and one stroke fell back to a page allowance and missed by 1,080 each. Treating that simple mark as decoration brought the replay to 18 of 20 matches. The caption misses remain.
+
+A final [`pdf-layout` suite](../../scripts/verification/direct_inputs.py) used a third page size and GPT-5.5. The six predictions below were recorded before contacting the Responses count endpoint. They all matched. These are small synthetic controls, and generation usage was not checked.
+
+| Input | PDF detail | Local total | Preflight |
+| --- | --- | ---: | ---: |
+| Figure alone | High | 355 | 355 |
+| Caption near the figure | High | 373 | 373 |
+| Same caption farther away | High | 699 | 699 |
+| One rectangle and a line | High | 35 | 35 |
+| Two rectangles and a line | High | 883 | 883 |
+| Same diagram | Low | 30 | 30 |
+
+To review the request hashes and predicted counts offline, run the [direct plan](../live-verification.md#direct-provider-checks) with `--models gpt-5.5 --suite pdf-layout`. The [generator](../../scripts/verification/direct_inputs.py) contains the fixed contents.
