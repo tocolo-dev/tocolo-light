@@ -1133,7 +1133,7 @@ impl ByteLevelBpe {
                     let ws_len = tail
                         .bytes()
                         .take(65)
-                        .take_while(u8::is_ascii_whitespace)
+                        .take_while(|b| b.is_ascii_whitespace() || *b == 0x0b)
                         .count();
                     if ws_len > 64 {
                         return None;

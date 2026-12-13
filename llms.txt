@@ -65,10 +65,12 @@ Install from a checkout with `cargo install --path . --locked --features cli,par
 
 Global flags: `--cache <DIR>` (or `TOCOLO_CACHE` env var / OS default cache dir), `--exact-text`, `-q`/`--raw` (bare scalar output).
 
-- Text, spans & budgeting: `text`, `estimate`, `token-spans`, `text-batch` (`--recount`), `fits`, `truncate`, `chunk`, `count-dir`
+Key subcommand flags: `text-batch --recount` (incremental recounting across successive documents) and `cost --currency-pricing <FILE>` (explicit local tariffs and caller-supplied exchange rates).
+
+- Text, spans & budgeting: `text`, `estimate`, `token-spans`, `text-batch`, `fits`, `truncate`, `chunk`, `count-dir`
 - Requests & profiling: `request`, `profile`, `chat`, `responses`, `anthropic-messages`, `gemini-request`, `user-message`, `rerank-pair`, `trim-request`, `batch-jsonl`, `compare`
 - Multimodal: `image`, `dimensions`, `audio`, `wav`, `audio-file`, `speech-request`, `pdf`, `video`
-- Planning & catalog: `context`, `cost` (`--currency-pricing`), `models`, `info`
+- Planning & catalog: `context`, `cost`, `models`, `info`
 - Offline cache: `cache` (`status`, `install`, `install-provider`, `verify`, `prune`, `bundle`, `import`)
 
 ## Verification Commands

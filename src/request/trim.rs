@@ -534,9 +534,61 @@ impl Counter {
             }
         }
 
+        let cleanup_emptied_parts =
+            |cand: &mut Request, target_msgs: &[usize], mut count: RequestCount| -> RequestCount {
+                // Remove all emptied text parts from messages with other content in a single
+                // verification pass instead of recounting the whole request once per message.
+                let mut saved = Vec::new();
+                for &mi in target_msgs {
+                    let msg = &mut cand.messages[mi];
+                    if !msg.content.iter().any(empty_text) {
+                        continue;
+                    }
+                    if msg.content.iter().any(|part| !empty_text(part))
+                        || tool_message(msg)
+                        || msg
+                            .reasoning_content
+                            .as_deref()
+                            .is_some_and(|r| !r.is_empty())
+                    {
+                        let positions: Vec<_> = msg.content.iter().map(empty_text).collect();
+                        saved.push((mi, positions));
+                        msg.content.retain(|part| !empty_text(part));
+                    }
+                }
+                if saved.is_empty() {
+                    return count;
+                }
+                let recounted = self.count_request(cand);
+                if count.total > input_budget {
+                    // The last attempt may still leave us over budget.
+                    // Report the size after trimming and skip rollback.
+                    return recounted.unwrap_or(count);
+                }
+                if let Ok(fit) = recounted
+                    && fit.total <= input_budget
+                {
+                    return fit;
+                }
+                // Removing a separator can change template merges.
+                // Restore the known fit before trying one message at a time.
+                for (mi, positions) in &saved {
+                    restore_empty_text(&mut cand.messages[*mi], positions);
+                }
+                for (mi, positions) in saved {
+                    cand.messages[mi].content.retain(|part| !empty_text(part));
+                    match self.count_request(cand) {
+                        Ok(fit) if fit.total <= input_budget => count = fit,
+                        _ => restore_empty_text(&mut cand.messages[mi], &positions),
+                    }
+                }
+                count
+            };
+
         // If dropping all history produced a single-user candidate rejected by a checkpoint's
         // reserved-marker guard (e.g. Devstral `[IMG]`, Aion control tokens), try recovering via
-        // `truncate_last` by finding the longest valid fitting prefix of the remaining text.
+        // `truncate_last` by clearing trailing text parts until valid, then binary-searching
+        // the longest valid fitting prefix of the blocking part.
         if let Some((mut cand, dropped_messages, orig_err)) = invalid_min_candidate {
             let target_msgs: Vec<usize> = cand
                 .messages
@@ -548,7 +600,7 @@ impl Counter {
                 })
                 .collect();
             let mut recovered: Option<RequestCount> = None;
-            for &msg_idx in &target_msgs {
+            'recover: for &msg_idx in &target_msgs {
                 let mut part_idx = cand.messages[msg_idx].content.len();
                 while part_idx > 0 {
                     part_idx -= 1;
@@ -557,61 +609,52 @@ impl Counter {
                         _ => continue,
                     };
                     let orig_tokens = self.text_tokens(&original)?;
-                    // Test whether clearing this part yields a valid request.
+                    // Keep trailing text parts cleared as we walk backwards so multiple parts
+                    // containing reserved markers can all be removed before checking validity.
                     if let ContentPart::Text { text } =
                         &mut cand.messages[msg_idx].content[part_idx]
                     {
                         text.clear();
                     }
-                    match self.count_request(&cand) {
-                        Ok(zero_count) => {
-                            if zero_count.total <= input_budget {
-                                // Binary-search the longest valid fitting prefix.
-                                let mut lo = 0u64;
-                                let mut hi = orig_tokens;
-                                let mut best = (String::new(), zero_count);
-                                while hi.saturating_sub(lo) > 1 {
-                                    let mid = lo + (hi - lo) / 2;
-                                    let prefix = self.truncate(&original, mid)?.to_owned();
-                                    if let ContentPart::Text { text } =
-                                        &mut cand.messages[msg_idx].content[part_idx]
-                                    {
-                                        *text = prefix.clone();
-                                    }
-                                    match self.count_request(&cand) {
-                                        Ok(c) if c.total <= input_budget => {
-                                            lo = mid;
-                                            best = (prefix, c);
-                                        }
-                                        _ => hi = mid,
-                                    }
-                                }
+                    if let Ok(zero_count) = self.count_request(&cand) {
+                        if zero_count.total <= input_budget {
+                            // Binary-search the longest valid fitting prefix.
+                            let mut lo = 0u64;
+                            let mut hi = orig_tokens;
+                            let mut best = (String::new(), zero_count);
+                            while hi.saturating_sub(lo) > 1 {
+                                let mid = lo + (hi - lo) / 2;
+                                let prefix = self.truncate(&original, mid)?.to_owned();
                                 if let ContentPart::Text { text } =
                                     &mut cand.messages[msg_idx].content[part_idx]
                                 {
-                                    *text = best.0;
+                                    *text = prefix.clone();
                                 }
-                                return Ok(TrimResult {
-                                    request: cand,
-                                    count: best.1,
-                                    dropped_messages,
-                                    truncated_last: true,
-                                });
+                                match self.count_request(&cand) {
+                                    Ok(c) if c.total <= input_budget => {
+                                        lo = mid;
+                                        best = (prefix, c);
+                                    }
+                                    _ => hi = mid,
+                                }
                             }
-                            recovered = Some(zero_count);
-                            break;
-                        }
-                        Err(_) => {
                             if let ContentPart::Text { text } =
                                 &mut cand.messages[msg_idx].content[part_idx]
                             {
-                                *text = original;
+                                *text = best.0;
                             }
+                            let final_count =
+                                cleanup_emptied_parts(&mut cand, &target_msgs, best.1);
+                            return Ok(TrimResult {
+                                request: cand,
+                                count: final_count,
+                                dropped_messages,
+                                truncated_last: true,
+                            });
                         }
+                        recovered = Some(zero_count);
+                        break 'recover;
                     }
-                }
-                if recovered.is_some() {
-                    break;
                 }
             }
             if let Some(count) = recovered {
@@ -642,56 +685,6 @@ impl Counter {
                     (!matches!(m.role, Role::System | Role::Developer)).then_some(mi)
                 })
                 .collect();
-            let cleanup_emptied_parts =
-                |cand: &mut Request, mut count: RequestCount| -> RequestCount {
-                    // Remove all emptied text parts from messages with other content in a single
-                    // verification pass instead of recounting the whole request once per message.
-                    let mut saved = Vec::new();
-                    for &mi in &target_msgs {
-                        let msg = &mut cand.messages[mi];
-                        if !msg.content.iter().any(empty_text) {
-                            continue;
-                        }
-                        if msg.content.iter().any(|part| !empty_text(part))
-                            || tool_message(msg)
-                            || msg
-                                .reasoning_content
-                                .as_deref()
-                                .is_some_and(|r| !r.is_empty())
-                        {
-                            let positions: Vec<_> = msg.content.iter().map(empty_text).collect();
-                            saved.push((mi, positions));
-                            msg.content.retain(|part| !empty_text(part));
-                        }
-                    }
-                    if saved.is_empty() {
-                        return count;
-                    }
-                    let recounted = self.count_request(cand);
-                    if count.total > input_budget {
-                        // The last attempt may still leave us over budget.
-                        // Report the size after trimming and skip rollback.
-                        return recounted.unwrap_or(count);
-                    }
-                    if let Ok(fit) = recounted
-                        && fit.total <= input_budget
-                    {
-                        return fit;
-                    }
-                    // Removing a separator can change template merges.
-                    // Restore the known fit before trying one message at a time.
-                    for (mi, positions) in &saved {
-                        restore_empty_text(&mut cand.messages[*mi], positions);
-                    }
-                    for (mi, positions) in saved {
-                        cand.messages[mi].content.retain(|part| !empty_text(part));
-                        match self.count_request(cand) {
-                            Ok(fit) if fit.total <= input_budget => count = fit,
-                            _ => restore_empty_text(&mut cand.messages[mi], &positions),
-                        }
-                    }
-                    count
-                };
             // O(T) additive fast path for `truncate_last`: avoid O(P · T) full `count_request`
             // calls when emptying multiple trailing text parts in a tool-result or multi-part group.
             if cap.additive_messages && count.total > input_budget {
@@ -779,7 +772,8 @@ impl Counter {
                     && let Ok(next_count) = self.count_request(&fast_cand)
                     && next_count.total <= input_budget
                 {
-                    let final_count = cleanup_emptied_parts(&mut fast_cand, next_count);
+                    let final_count =
+                        cleanup_emptied_parts(&mut fast_cand, &target_msgs, next_count);
                     return Ok(TrimResult {
                         request: fast_cand,
                         count: final_count,
@@ -811,7 +805,8 @@ impl Counter {
                             Ok(next_count) => {
                                 count = next_count;
                                 if count.total <= input_budget {
-                                    let final_count = cleanup_emptied_parts(&mut cand, count);
+                                    let final_count =
+                                        cleanup_emptied_parts(&mut cand, &target_msgs, count);
                                     return Ok(TrimResult {
                                         request: cand,
                                         count: final_count,
@@ -863,7 +858,8 @@ impl Counter {
                             Ok(next_count) => {
                                 count = next_count;
                                 if count.total <= input_budget {
-                                    let final_count = cleanup_emptied_parts(&mut cand, count);
+                                    let final_count =
+                                        cleanup_emptied_parts(&mut cand, &target_msgs, count);
                                     return Ok(TrimResult {
                                         request: cand,
                                         count: final_count,
@@ -893,7 +889,7 @@ impl Counter {
             }
             // Some templates keep a separator for an empty text part next
             // to an image. A final recount without that part may fit.
-            count = cleanup_emptied_parts(&mut cand, count);
+            count = cleanup_emptied_parts(&mut cand, &target_msgs, count);
             if count.total <= input_budget {
                 return Ok(TrimResult {
                     request: cand,

@@ -539,13 +539,6 @@ impl Rendered<'_> {
     }
 }
 
-fn non_assistant_reasoning(m: &crate::request::Message) -> bool {
-    m.role != Role::Assistant
-        && m.reasoning_content
-            .as_deref()
-            .is_some_and(|r| !r.is_empty())
-}
-
 pub(in crate::request) fn history_drop_sets(
     counter: &Counter,
     request: &Request,
@@ -595,10 +588,10 @@ pub(in crate::request) fn history_drop_sets(
             if k + 1 == order.len() {
                 break;
             }
-            if groups[g].iter().any(|&i| {
-                let m = &request.messages[i];
-                !plain_message(m) || non_assistant_reasoning(m)
-            }) {
+            if groups[g]
+                .iter()
+                .any(|&i| !plain_message(&request.messages[i]))
+            {
                 unblocked = k + 1;
             }
         }
@@ -626,10 +619,7 @@ fn is_plain_text_template(request: &Request) -> bool {
             .iter()
             .filter(|m| matches!(m.role, Role::System | Role::Developer))
             .count();
-    system_count <= 1
-        && plain_header(request)
-        && request.messages.iter().all(plain_message)
-        && !request.messages.iter().any(non_assistant_reasoning)
+    system_count <= 1 && plain_header(request) && request.messages.iter().all(plain_message)
 }
 
 fn text_only(parts: &[ContentPart]) -> bool {
@@ -946,6 +936,7 @@ fn count_ergo(mut prompt: Rendered<'_>, request: &Request) -> Result<RequestCoun
     let quality = if is_plain_text_template(request)
         && counter.text_quality() == Quality::Exact
         && counter.model().backend == crate::Backend::Artifact
+        && prompt.warnings.is_empty()
     {
         Quality::Exact
     } else {
@@ -994,6 +985,19 @@ fn count_chatml_family(
     }
     for (i, msg) in request.messages.iter().enumerate() {
         if i == 0 && msg.role == Role::System && empty_system(&msg.content) {
+            if msg
+                .reasoning_content
+                .as_deref()
+                .is_some_and(|r| !r.is_empty())
+                && !prompt
+                    .warnings
+                    .iter()
+                    .any(|w| w == "non_assistant_reasoning_ignored")
+            {
+                prompt
+                    .warnings
+                    .push("non_assistant_reasoning_ignored".into());
+            }
             prompt.record_message(CountBreakdown::default())?;
             continue;
         }
@@ -1451,7 +1455,9 @@ fn count_gemma4(
     }
     let exact_template = counter.text_quality() == Quality::Exact
         && counter.model().artifact.as_deref() == Some(counter.model().id.as_str())
-        && is_plain_text_template(request);
+        && is_plain_text_template(request)
+        && !ignored_non_assistant_reasoning
+        && warnings.is_empty();
     finalize_rendered(
         counter,
         request,

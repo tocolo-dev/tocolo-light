@@ -1947,9 +1947,101 @@ end
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
     let count = gpt.pdf_bytes(&bytes).unwrap();
-    // Decoded string: "😀ACXYZ" + "QfiC" + "ok" + "\n" from ET
+    // Decoded string: "😀ACXYZ" + "Q\u{FB01}C" + "ok" + "\n" from ET
     assert_eq!(
         count.extracted_text.unwrap().tokens,
-        gpt.text_tokens("😀ACXYZQfiCok\n").unwrap()
+        gpt.text_tokens("😀ACXYZQ\u{FB01}Cok\n").unwrap()
     );
+
+    // Corrupt FlateDecode `/ToUnicode` falls back to `/Encoding` instead of hard-failing,
+    // and a 2-hop indirect single-element `/Contents` array resolves cleanly.
+    {
+        let mut doc2 = Document::with_version("1.5");
+        let pages2 = doc2.new_object_id();
+        let corrupt_cmap = doc2.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            vec![0xde, 0xad, 0xbe, 0xef],
+        ));
+        let font = doc2.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+            "ToUnicode" => corrupt_cmap,
+        });
+        let stream = doc2.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 12 Tf (fallback ok) Tj ET".to_vec(),
+        ));
+        let hop = doc2.add_object(Object::Reference(stream));
+        let page = doc2.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages2,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            "Contents" => vec![Object::Reference(hop)],
+        });
+        doc2.objects.insert(
+            pages2,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc2.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages2 });
+        doc2.trailer.set("Root", root);
+        let mut bytes2 = Vec::new();
+        doc2.save_to(&mut bytes2).unwrap();
+        let count2 = gpt.pdf_bytes(&bytes2).unwrap();
+        assert_eq!(
+            count2.extracted_text.unwrap().tokens,
+            gpt.text_tokens("fallback ok\n").unwrap()
+        );
+    }
+
+    // Adversarial 1,024-entry codespace range CMap on a 1 MiB text stream decodes quickly.
+    {
+        use std::time::Instant;
+        let mut doc3 = Document::with_version("1.5");
+        let pages3 = doc3.new_object_id();
+        let mut cmap_s = String::from(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1024 begincodespacerange\n",
+        );
+        for i in 0..1024u16 {
+            cmap_s.push_str(&format!("<{i:04X}> <{i:04X}>\n"));
+        }
+        cmap_s.push_str(
+            "endcodespacerange\n1 beginbfchar\n<0001> <0041>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n",
+        );
+        let cmap3 = doc3.add_object(Stream::new(dictionary! {}, cmap_s.into_bytes()));
+        let font3 = doc3.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type0",
+            "ToUnicode" => cmap3,
+        });
+        let content_z = zlib_with_padded_middle(b"BT /F1 12 Tf (", b'A', 1_000_000, b") Tj ET");
+        let content3 = doc3.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            content_z,
+        ));
+        let page3 = doc3.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages3,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font3 } },
+            "Contents" => content3,
+        });
+        doc3.objects.insert(
+            pages3,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page3.into()], "Count" => 1 }.into(),
+        );
+        let root3 = doc3.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages3 });
+        doc3.trailer.set("Root", root3);
+        let mut bytes3 = Vec::new();
+        doc3.save_to(&mut bytes3).unwrap();
+        let t0 = Instant::now();
+        let _ = gpt.pdf_bytes(&bytes3).unwrap();
+        assert!(
+            t0.elapsed().as_secs() < 5,
+            "adversarial codespace range CMap stalled: {:?}",
+            t0.elapsed()
+        );
+    }
 }

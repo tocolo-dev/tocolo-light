@@ -4248,6 +4248,79 @@ fn non_assistant_reasoning_downgrades_quality_and_warns_on_ergo_lfm_gemma4() {
             );
         }
     }
+
+    // LfmChat: ignored non-assistant reasoning must not disable `lfm_assistant` rendering
+    // (token count must match the same request without the ignored reasoning), and an empty
+    // leading System turn with reasoning_content must still warn and downgrade.
+    let lfm3 = pool.open("LiquidAI/LFM3-1.7B", true).unwrap();
+    let plain_lfm = Request {
+        messages: vec![
+            Message::text(Role::User, "Hi"),
+            Message::text(Role::Assistant, "Okay"),
+            Message::text(Role::User, "Next"),
+        ],
+        ..Default::default()
+    };
+    let mut with_user_reasoning = plain_lfm.clone();
+    with_user_reasoning.messages[0].reasoning_content = Some("ignored user thought".into());
+    let base_lfm = lfm3.count_request(&plain_lfm).unwrap();
+    let ignored_lfm = lfm3.count_request(&with_user_reasoning).unwrap();
+    assert_eq!(base_lfm.quality, Quality::Exact);
+    assert_eq!(ignored_lfm.total, base_lfm.total);
+    assert_eq!(ignored_lfm.quality, Quality::Estimate);
+    assert!(
+        ignored_lfm
+            .warnings
+            .iter()
+            .any(|w| w == "non_assistant_reasoning_ignored")
+    );
+    let mut empty_sys = Message::text(Role::System, "");
+    empty_sys.reasoning_content = Some("ignored sys thought".into());
+    let empty_sys_count = lfm3
+        .count_request(&Request {
+            messages: vec![empty_sys, Message::text(Role::User, "Hi")],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(empty_sys_count.quality, Quality::Estimate);
+    assert!(
+        empty_sys_count
+            .warnings
+            .iter()
+            .any(|w| w == "non_assistant_reasoning_ignored")
+    );
+
+    // Gemma 4: late System after the last User actually renders reasoning_content in the
+    // upstream Jinja template (staying Exact with no warning), whereas a System before the
+    // last User has its reasoning ignored and downgrades to Estimate with warning.
+    let gemma4 = pool.open("google/gemma-4-31B-it", true).unwrap();
+    let mut late_sys = Message::text(Role::System, "Yes");
+    late_sys.reasoning_content = Some("rendered late system thought".into());
+    let late_count = gemma4
+        .count_request(&Request {
+            messages: vec![Message::text(Role::User, "Hi"), late_sys.clone()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(late_count.quality, Quality::Exact);
+    assert!(late_count.warnings.is_empty(), "{:?}", late_count.warnings);
+    let mid_ignored = gemma4
+        .count_request(&Request {
+            messages: vec![
+                Message::text(Role::User, "First"),
+                late_sys,
+                Message::text(Role::User, "Second"),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(mid_ignored.quality, Quality::Estimate);
+    assert!(
+        mid_ignored
+            .warnings
+            .iter()
+            .any(|w| w == "non_assistant_reasoning_ignored")
+    );
 }
 
 #[cfg(feature = "fs")]
@@ -4333,5 +4406,85 @@ fn devstral_and_aion_multiturn_trim_avoids_single_user_marker_abort_and_recovers
             .unwrap();
         assert!(recovered.truncated_last, "{id}");
         assert!(recovered.count.total <= tight_budget, "{id}");
+
+        // Leading-marker single-user content recovers cleanly by truncating down to empty text.
+        let leading_marker = Request {
+            messages: vec![
+                Message::text(Role::User, "older context ".repeat(30)),
+                Message::text(Role::Assistant, "short reply"),
+                Message::text(Role::User, format!("{marker} trailing text")),
+            ],
+            ..Default::default()
+        };
+        let mut two_turn_lm = leading_marker.clone();
+        two_turn_lm.messages.remove(0);
+        let lm_budget = c
+            .count_request(&two_turn_lm)
+            .unwrap()
+            .total
+            .saturating_sub(1);
+        let lm_recovered = c
+            .trim_request(
+                &leading_marker,
+                TrimOptions {
+                    max_tokens: lm_budget,
+                    truncate_last: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(lm_recovered.truncated_last, "{id}");
+        assert!(lm_recovered.count.total <= lm_budget, "{id}");
+
+        // Multi-part final User message where Part 0 holds the marker and Part 1 is long:
+        // emptying Part 1 during `truncate_last` must not abort when `cleanup_emptied_parts`
+        // tests dropping the empty Part 1 (which would trigger the 1-part marker guard).
+        let multi_part = Request {
+            messages: vec![
+                Message::text(Role::User, "older context ".repeat(30)),
+                Message::text(Role::Assistant, "short reply"),
+                Message {
+                    role: Role::User,
+                    content: vec![
+                        tocolo::ContentPart::Text {
+                            text: format!("safe prefix then {marker}"),
+                        },
+                        tocolo::ContentPart::Text {
+                            text: "long trailing suffix ".repeat(40),
+                        },
+                    ],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let single_mp_empty_p1 = Request {
+            messages: vec![Message {
+                role: Role::User,
+                content: vec![
+                    tocolo::ContentPart::Text {
+                        text: format!("safe prefix then {marker}"),
+                    },
+                    tocolo::ContentPart::Text {
+                        text: String::new(),
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mp_budget = c.count_request(&single_mp_empty_p1).unwrap().total;
+        let mp_recovered = c
+            .trim_request(
+                &multi_part,
+                TrimOptions {
+                    max_tokens: mp_budget,
+                    truncate_last: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(mp_recovered.truncated_last, "{id}");
+        assert!(mp_recovered.count.total <= mp_budget, "{id}");
     }
 }

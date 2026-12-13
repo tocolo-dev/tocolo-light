@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 
 /// Maximum UTF-16 code units per ToUnicode target string (ISO 32000-1, 9.10.3: 512 bytes).
 const MAX_TARGET_UTF16_UNITS: usize = 256;
-/// Cap retained codespace ranges so per-byte lookup remains O(1) on adversarial CMaps.
-const MAX_CODESPACE_RANGES: usize = 1024;
+/// Cap retained multi-byte codespace ranges per length so per-byte lookup stays bounded
+/// even on adversarial CMaps (1-byte ranges are stored in a 256-bit bitset).
+const MAX_MULTI_CODESPACE_RANGES: usize = 64;
 /// Maximum extracted UTF-8 text budget shared with `pdf.rs`.
 pub(super) const MAX_PDF_EXTRACTED_BYTES: usize = 64 * 1024 * 1024;
 
@@ -42,7 +43,9 @@ struct RangeEntry {
 /// into disjoint intervals in O(N log N) time with O(log N) forward lookup.
 pub(super) struct ToUnicodeCMap {
     bf_ranges: [BTreeMap<u32, RangeEntry>; 4],
-    codespace_ranges: Vec<(u32, u32, u8)>,
+    has_codespace: bool,
+    codespace_1byte: [u64; 4],
+    codespace_multi: [Vec<(u32, u32)>; 3],
     pool: Vec<u16>,
     array_entries: Vec<(u32, u16)>,
 }
@@ -51,7 +54,9 @@ impl ToUnicodeCMap {
     fn new() -> Self {
         Self {
             bf_ranges: [(); 4].map(|_| BTreeMap::new()),
-            codespace_ranges: Vec::new(),
+            has_codespace: false,
+            codespace_1byte: [0; 4],
+            codespace_multi: [(); 3].map(|_| Vec::new()),
             pool: Vec::new(),
             array_entries: Vec::new(),
         }
@@ -80,11 +85,20 @@ impl ToUnicodeCMap {
                                 if lo_len != hi_len || hi < lo {
                                     return None;
                                 }
-                                let entry = (lo, hi, lo_len);
-                                if cmap.codespace_ranges.len() < MAX_CODESPACE_RANGES
-                                    && !cmap.codespace_ranges.contains(&entry)
-                                {
-                                    cmap.codespace_ranges.push(entry);
+                                cmap.has_codespace = true;
+                                if lo_len == 1 {
+                                    for b in (lo as u8)..=(hi as u8) {
+                                        cmap.codespace_1byte[usize::from(b >> 6)] |=
+                                            1u64 << (b & 63);
+                                    }
+                                } else {
+                                    let bucket = &mut cmap.codespace_multi[usize::from(lo_len - 2)];
+                                    let entry = (lo, hi);
+                                    if bucket.len() < MAX_MULTI_CODESPACE_RANGES
+                                        && !bucket.contains(&entry)
+                                    {
+                                        bucket.push(entry);
+                                    }
                                 }
                             }
                             _ => return None,
@@ -218,14 +232,22 @@ impl ToUnicodeCMap {
 
     #[inline]
     fn in_codespace(&self, code: u32, code_len: u8) -> bool {
-        self.codespace_ranges.iter().any(|&(low, high, len)| {
-            len == code_len
-                && (0..len).all(|i| {
-                    let shift = 8 * i;
-                    let byte = (code >> shift) as u8;
-                    (low >> shift) as u8 <= byte && byte <= (high >> shift) as u8
-                })
-        })
+        match code_len {
+            1 => {
+                let b = code as u8;
+                (self.codespace_1byte[usize::from(b >> 6)] & (1u64 << (b & 63))) != 0
+            }
+            2..=4 => self.codespace_multi[usize::from(code_len - 2)]
+                .iter()
+                .any(|&(low, high)| {
+                    (0..code_len).all(|i| {
+                        let shift = 8 * i;
+                        let byte = (code >> shift) as u8;
+                        (low >> shift) as u8 <= byte && byte <= (high >> shift) as u8
+                    })
+                }),
+            _ => false,
+        }
     }
 
     fn emit_entry(
@@ -289,7 +311,7 @@ impl ToUnicodeCMap {
             }
             bytes_in_code += 1;
             code = (code << 8) | u32::from(byte);
-            if self.codespace_ranges.is_empty() {
+            if !self.has_codespace {
                 if let Some(entry) = self.lookup(code, bytes_in_code) {
                     self.emit_entry(code, entry, out, max_len)?;
                     code = 0;

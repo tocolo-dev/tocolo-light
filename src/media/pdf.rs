@@ -161,8 +161,9 @@ fn page_contents<'a>(pdf: &'a lopdf::Document, page_id: lopdf::ObjectId) -> Page
                 Some(other) => contents = other,
             },
             lopdf::Object::Array(arr) => {
-                if let [lopdf::Object::Reference(id)] = arr.as_slice() {
-                    return PageContents::Single(*id);
+                if let [item @ lopdf::Object::Reference(_)] = arr.as_slice() {
+                    contents = item;
+                    continue;
                 }
                 return PageContents::Array(arr.as_slice());
             }
@@ -301,6 +302,33 @@ fn resolve_encoding_without_tounicode(
     Some(FontEncoding::SingleByteTable(build_single_byte_table(&enc)))
 }
 
+fn resolve_content_stream_id<'a>(
+    pdf: &'a lopdf::Document,
+    mut obj: &'a lopdf::Object,
+) -> Option<lopdf::ObjectId> {
+    for _ in 0..MAX_DEREF_DEPTH {
+        let lopdf::Object::Reference(id) = obj else {
+            return None;
+        };
+        match pdf.objects.get(id) {
+            Some(lopdf::Object::Stream(_)) => return Some(*id),
+            Some(next @ lopdf::Object::Reference(_)) => obj = next,
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn standard_single_byte_encoding(pdf: &lopdf::Document) -> FontEncoding<'static> {
+    let mut std_dict = lopdf::Dictionary::new();
+    std_dict.set("Type", lopdf::Object::Name(b"Font".to_vec()));
+    let table = std_dict
+        .get_font_encoding_with_limit(pdf, 0)
+        .map(|enc| build_single_byte_table(&enc))
+        .unwrap_or_else(|_| Box::new(std::array::from_fn(|_| String::new())));
+    FontEncoding::SingleByteTable(table)
+}
+
 fn resolve_font_encoding<'a>(
     pdf: &'a lopdf::Document,
     font_dict: &'a lopdf::Dictionary,
@@ -323,9 +351,19 @@ fn resolve_font_encoding<'a>(
         let parsed = if let Some(cached) = cmap_cache.get(&stream_ptr) {
             cached.as_ref().map(Rc::clone)
         } else {
-            let plain = cmap_stream
-                .get_plain_content_with_limit(*remaining_decompressed)
-                .map_err(map_lopdf_error)?;
+            let plain = match cmap_stream.get_plain_content_with_limit(*remaining_decompressed) {
+                Ok(plain) => plain,
+                Err(lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded {
+                    ..
+                })) => return Err(decompressed_limit_error()),
+                Err(_) => {
+                    // Non-limit decompression errors (e.g. corrupt/unsupported filter) fall back
+                    // to `/Encoding` (matching lopdf) without retrying decompression.
+                    cmap_cache.insert(stream_ptr, None);
+                    return Ok(resolve_encoding_without_tounicode(pdf, font_dict)
+                        .unwrap_or_else(|| standard_single_byte_encoding(pdf)));
+                }
+            };
             if plain.len() > *remaining_decompressed {
                 return Err(decompressed_limit_error());
             }
@@ -363,15 +401,8 @@ fn resolve_font_encoding<'a>(
             });
         }
         // Malformed `/ToUnicode` CMap syntax: fall back to `/Encoding` without re-decompressing.
-        if let Some(enc) = resolve_encoding_without_tounicode(pdf, font_dict) {
-            return Ok(enc);
-        }
-        let mut std_dict = lopdf::Dictionary::new();
-        std_dict.set("Type", lopdf::Object::Name(b"Font".to_vec()));
-        let enc = std_dict
-            .get_font_encoding_with_limit(pdf, 0)
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        return Ok(FontEncoding::SingleByteTable(build_single_byte_table(&enc)));
+        return Ok(resolve_encoding_without_tounicode(pdf, font_dict)
+            .unwrap_or_else(|| standard_single_byte_encoding(pdf)));
     }
     // No `/ToUnicode` stream: `get_font_encoding_with_limit(pdf, 0)` performs zero decompression.
     let enc = font_dict
@@ -720,7 +751,7 @@ impl Counter {
                                     .into(),
                             ));
                         }
-                        let Ok(content_id) = item.as_reference() else {
+                        let Some(content_id) = resolve_content_stream_id(&pdf, item) else {
                             continue;
                         };
                         let sep = usize::from(appended_any);
