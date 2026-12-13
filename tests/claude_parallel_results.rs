@@ -73,7 +73,7 @@ fn complete_text_results_are_charged_once_per_reply_in_any_order() {
         "claude-opus-5-5",
     ] {
         let c = Counter::new(model, Options::default()).unwrap();
-        for n in 2..=4 {
+        for n in [2, 3, 4, 5, 16] {
             let mut b = batch(n);
             let unpaired = count(&c, &unmatched(&b));
             let result = count(&c, &b);
@@ -118,7 +118,7 @@ fn complete_text_results_are_charged_once_per_reply_in_any_order() {
 fn wider_objects_charge_each_parameter_once_with_nonnegative_prefixes() {
     for (model, frame) in [("claude-haiku-4-5", 15), ("claude-sonnet-5-5", 19)] {
         let c = Counter::new(model, Options::default()).unwrap();
-        for width in 1..=3 {
+        for width in [1, 2, 5] {
             let mut b = batch(width);
             let calls = &mut b["messages"][1]["content"];
             for call in &mut calls.as_array_mut().unwrap()[1..] {
@@ -126,7 +126,7 @@ fn wider_objects_charge_each_parameter_once_with_nonnegative_prefixes() {
             }
             calls[width]["cache_control"] = json!({"type":"ephemeral"});
             let mut previous = count(&c, &b);
-            for i in 0..12 {
+            for i in 0..14 {
                 let key = format!("field{i}");
                 for call in &mut b["messages"][1]["content"].as_array_mut().unwrap()[1..] {
                     call["input"][&key] = json!("blue");
@@ -159,13 +159,16 @@ fn wider_objects_charge_each_parameter_once_with_nonnegative_prefixes() {
 fn malformed_or_incomplete_results_keep_the_unpaired_count() {
     let c = Counter::new("claude-haiku-4-5", Options::default()).unwrap();
     let fallback = |b: &Value| assert_eq!(count(&c, b), count(&c, &unmatched(b)));
+    let mut multiple = batch(5);
+    multiple["messages"][2]["content"][1]["content"] =
+        json!([{"type":"text","text":"A"},{"type":"text","text":"B"}]);
+    assert!(count(&c, &multiple).total > count(&c, &unmatched(&multiple)).total);
     for patch in [
         json!({"is_error":true}),
         json!({"tool_use_id":null}),
         json!({"tool_use_id":"ref-0"}),
         json!({"content":""}),
         json!({"content":[]}),
-        json!({"content":[{"type":"text","text":"A"},{"type":"text","text":"B"}]}),
         json!({"content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"Text"}}]}),
     ] {
         let mut b = batch(2);
@@ -191,7 +194,6 @@ fn malformed_or_incomplete_results_keep_the_unpaired_count() {
     b["messages"][1]["content"][2]["id"] = json!("ref-0");
     b["messages"][2]["content"][1]["tool_use_id"] = json!("ref-0");
     fallback(&b);
-    fallback(&batch(5));
     for patch in [
         json!({"tool_choice":{"type":"any"}}),
         json!({"tool_choice":{"type":"auto","disable_parallel_tool_use":true}}),

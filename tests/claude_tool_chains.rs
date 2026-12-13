@@ -665,10 +665,6 @@ fn breakpoints_separate_invocation_result_and_result_text() {
     assert_eq!(count(&c, &body).total, first + 2 * (total - first));
 }
 
-fn wide_input() -> Value {
-    (0..13).map(|i| (format!("field{i}"), json!(i))).collect()
-}
-
 fn check_serialized(c: &Counter, b: Value) -> u64 {
     let expected = b["messages"][1]["content"]
         .as_array()
@@ -714,7 +710,7 @@ fn parallel_frames_require_automatic_controls_and_all_calls_to_qualify() {
     for (path, value) in [
         ("/messages/1/content/1/id", json!(" ")),
         ("/messages/1/content/1/name", json!("absent")),
-        ("/messages/1/content/1/input", wide_input()),
+        ("/messages/1/content/1/input", json!([])),
     ] {
         let mut b = parallel.clone();
         *b.pointer_mut(path).unwrap() = value;
@@ -730,21 +726,18 @@ fn parallel_frames_require_automatic_controls_and_all_calls_to_qualify() {
             .as_array_mut()
             .unwrap()
             .push(invocation);
-        if i <= 4 {
-            let base = count(&c, &prefix(&parallel)).breakdown.tools;
-            assert_eq!(
-                count(&c, &parallel).breakdown.tools - base,
-                i * (20 + c.text_tokens("lookup").unwrap())
-            );
-        }
+        let base = count(&c, &prefix(&parallel)).breakdown.tools;
+        assert_eq!(
+            count(&c, &parallel).breakdown.tools - base,
+            i * (20 + c.text_tokens("lookup").unwrap())
+        );
     }
-    check_serialized(&c, parallel);
 }
 
 #[test]
 fn ambiguous_and_unmeasured_invocations_keep_the_serialized_estimate() {
     let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
-    for input in [json!([]), json!(1.5), json!(null), wide_input()] {
+    for input in [json!([]), json!(1.5), json!(null)] {
         check_serialized(&c, chain(input));
     }
     for (path, value) in [
@@ -1111,21 +1104,15 @@ fn pdf_tool_results_preserve_document_accounting() {
         .unwrap()
         .insert(0, json!({"type":"text","text":"Read this."}));
     for (body, extra) in [(with_context, 15), (titled, 0)] {
-        let mut plain = count(&c, &unbound(&body));
-        assert_eq!(count(&c, &body), plain);
-        let frame = 27 + 2 * 21 + 11 + extra;
-        plain.total -= frame;
-        plain.breakdown.framing -= frame;
-        assert_eq!(c.count_request(&serialized_request(&body)).unwrap(), plain);
+        check_empty_media_call(&c, &body, 20, 2, 27 + 2 * 21 + 11 + extra);
     }
 }
 
 #[cfg(feature = "image")]
 #[test]
-fn only_one_media_result_from_an_empty_invocation_qualifies() {
+fn media_pairing_is_independent_of_arguments_and_caption_counts() {
     let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
     let image = image_block();
-    let doc = json!({"type":"document","source":{"type":"text","data":"Document text"}});
     let base = media_chain(json!({}), json!([image]));
     let caption = json!({"type":"text","text":"Caption"});
     let mut outside = chain(json!({}));
@@ -1138,11 +1125,12 @@ fn only_one_media_result_from_an_empty_invocation_qualifies() {
         media_chain(json!({"key":1}), json!([image])),
         media_chain(json!({}), json!([image, image])),
         media_chain(json!({}), json!([caption, caption, image])),
-        outside,
     ] {
-        let plain = count(&c, &unbound(&body));
-        assert_eq!(count(&c, &body), plain);
-        assert_eq!(c.count_request(&serialized_request(&body)).unwrap(), plain);
+        let actual = count(&c, &body);
+        let mut text = body.clone();
+        text["messages"][2]["content"][0]["content"] = json!("OK");
+        assert_eq!(actual.breakdown.tools, count(&c, &text).breakdown.tools);
+        assert_eq!(c.count_request(&serialized_request(&body)).unwrap(), actual);
     }
     // These provider-only flags and nesting boundaries disappear in conversion.
     let mut failed = base.clone();
@@ -1152,7 +1140,7 @@ fn only_one_media_result_from_an_empty_invocation_qualifies() {
     for body in [
         failed,
         examples,
-        media_chain(json!({}), json!([image, doc])),
+        outside,
         media_chain(
             json!({}),
             json!([{"type":"document","source":{"type":"content","content":[image]}}]),
@@ -1179,7 +1167,7 @@ fn only_one_media_result_from_an_empty_invocation_qualifies() {
     let mut forced = base.clone();
     forced["tool_choice"] = json!({"type":"any"});
     assert_eq!(count(&haiku, &forced), count(&haiku, &unbound(&forced)));
-    let unsupported = Counter::new("claude-sonnet-5", Options::default()).unwrap();
+    let unsupported = Counter::new("claude-fable-5-2", Options::default()).unwrap();
     assert_eq!(
         count(&unsupported, &base),
         count(&unsupported, &unbound(&base))

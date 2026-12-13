@@ -4,6 +4,7 @@ use crate::request::{ContentPart, Message, Request, Role, add_tokens};
 use crate::{Counter, Error};
 use serde_json::Value;
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 // These model families discard earlier reasoning when a fresh user turn
 // starts. A tool result continues the interrupted turn instead.
@@ -197,24 +198,22 @@ pub(super) fn completed_canonical(messages: &[Message]) -> Vec<bool> {
     )
 }
 
-// One inline attachment, optionally with a text block on each side.
-// The canonical form flattens the return and any accompanying user text.
-fn single_attachment<T>(
-    mut parts: &[T],
+// Captions, titles and context may be separate text blocks. The attachment
+// cost is accounted for by the media processor, independent of this link.
+fn has_media<T>(
+    parts: &[T],
     is_text: impl Fn(&T) -> bool,
     is_attachment: impl Fn(&T) -> bool,
 ) -> bool {
-    if let [first, rest @ ..] = parts
-        && is_text(first)
-    {
-        parts = rest;
+    let mut found = false;
+    for part in parts {
+        if is_attachment(part) {
+            found = true;
+        } else if !is_text(part) {
+            return false;
+        }
     }
-    if let [rest @ .., last] = parts
-        && is_text(last)
-    {
-        parts = rest;
-    }
-    matches!(parts, [part] if is_attachment(part))
+    found
 }
 
 // The only ways a new neighbor can change the cost of a retained assistant
@@ -244,7 +243,7 @@ fn link(msg: &Message, next: &Message) -> Link {
     }
     if has_text(next) && text_only(next) {
         Link::TextResult
-    } else if single_attachment(
+    } else if has_media(
         &next.content,
         |p| matches!(p, ContentPart::Text { .. }),
         |p| {
@@ -324,31 +323,12 @@ impl ToolResultContent {
         let Self::Blocks(blocks) = self else {
             return false;
         };
-        single_attachment(
+        has_media(
             blocks,
             |b| matches!(b, Block::Text { .. }),
             |b| match b {
                 Block::Image { .. } => true,
-                Block::Document {
-                    source,
-                    title,
-                    context,
-                    ..
-                } => {
-                    // Canonical conversion puts each nonempty title and context
-                    // before the PDF as a separate text part.
-                    let preceding = usize::from(matches!(blocks.first(), Some(Block::Text { .. })))
-                        + usize::from(title.as_deref().is_some_and(|s| !s.is_empty()))
-                        + usize::from(context.as_deref().is_some_and(|s| !s.is_empty()));
-                    if preceding > 1
-                        && source.kind == "base64"
-                        && source
-                            .media_type
-                            .as_deref()
-                            .is_none_or(|mime| super::strip_mime_params(mime) == "application/pdf")
-                    {
-                        return false;
-                    }
+                Block::Document { source, .. } => {
                     matches!(source.kind.as_str(), "text" | "base64")
                         && source.data.as_deref().is_some_and(|s| !s.is_empty())
                 }
@@ -375,7 +355,7 @@ pub(super) fn tool_lookup<'a>(
             return names.clone().any(|item| item == name);
         }
         index
-            .get_or_insert_with(|| names.clone().collect::<std::collections::HashSet<_>>())
+            .get_or_insert_with(|| names.clone().collect::<HashSet<_>>())
             .contains(name)
     }
 }
@@ -387,7 +367,6 @@ pub(super) struct ToolFrames {
     invocation: u64,
     parameter: u64,
     reply: u64,
-    media: bool,
 }
 
 impl ToolFrames {
@@ -395,7 +374,6 @@ impl ToolFrames {
         invocation: 23,
         parameter: 19,
         reply: 5,
-        media: false,
     };
 
     pub(super) fn for_model(model: &str) -> Option<Self> {
@@ -404,13 +382,6 @@ impl ToolFrames {
                 invocation: 34,
                 parameter: 15,
                 reply: 11,
-                media: matches!(
-                    model,
-                    "claude-haiku-4-5"
-                        | "claude-haiku-4-5-20251001"
-                        | "claude-sonnet-4-5"
-                        | "claude-sonnet-4-5-20250929"
-                ),
             });
         }
         match model {
@@ -421,17 +392,9 @@ impl ToolFrames {
                 ..Self::SONNET_5
             }),
             "claude-opus-4-8" | "claude-sonnet-5" | "claude-opus-5" | "claude-haiku-5-5"
-            | "claude-opus-5-5" => Some(Self::SONNET_5),
-            "claude-sonnet-5-5" => Some(Self {
-                media: true,
-                ..Self::SONNET_5
-            }),
+            | "claude-opus-5-5" | "claude-sonnet-5-5" => Some(Self::SONNET_5),
             _ => None,
         }
-    }
-
-    fn accepts_media(self, input: &Value) -> bool {
-        self.media && input.as_object().is_some_and(|args| args.is_empty())
     }
 
     fn pair_cost(
@@ -454,9 +417,9 @@ impl ToolFrames {
         name_tokens: u64,
         input: &Value,
     ) -> Result<Option<u64>, Error> {
-        // Paired preflights vary object width through twelve keys.
-        // Larger and non-object inputs retain the serialized estimate.
-        let Some(args) = input.as_object().filter(|args| args.len() <= 12) else {
+        // The measured parameter increment is local to a field. The width
+        // of the measurement panel is not a limit on the input object.
+        let Some(args) = input.as_object() else {
             return Ok(None);
         };
         let mut call = self.invocation - 3;
@@ -484,7 +447,7 @@ impl ToolFrames {
         Ok(Some(call))
     }
 
-    // Match adjacent invocations and text or single-media returns. Parallel,
+    // Match adjacent invocations and their text or media returns. Parallel,
     // unmatched and incomplete histories retain the ordinary serialized estimate.
     pub(super) fn native_pair(
         self,
@@ -546,18 +509,11 @@ impl ToolFrames {
         {
             return Ok(None);
         }
-        // Text after one ordinary result is counted separately. It cannot
-        // change a cache breakpoint in the preceding assistant message.
-        let text =
-            result.is_text_response() && trailing.iter().all(|b| matches!(b, Block::Text { .. }));
-        let media = media_allowed
-            && trailing.is_empty()
-            && (self.accepts_media(input)
-                || matches!(result,ToolResultContent::Blocks(bs) if matches!(bs.as_slice(),[Block::Document{..}])
-                && input.as_object().is_some_and(|args|args.len()==1 && args.values().all(Value::is_string))))
-            && *is_error != Some(true)
-            && result.is_media_response();
-        if !text && !media {
+        // The tool return and trailing text have their own content costs.
+        let media = media_allowed && *is_error != Some(true) && result.is_media_response();
+        if !(media || result.is_text_response())
+            || !trailing.iter().all(|b| matches!(b, Block::Text { .. }))
+        {
             return Ok(None);
         }
         self.pair_cost(counter, name, input)
@@ -590,8 +546,7 @@ impl ToolFrames {
         };
         match link(msg, next) {
             Link::TextResult => {}
-            Link::MediaResult
-                if self.accepts_media(&input) && request.response_format.is_none() => {}
+            Link::MediaResult if request.response_format.is_none() => {}
             _ => return Ok(None),
         }
         self.pair_cost(counter, &call.name, &input)
@@ -608,19 +563,18 @@ fn parallel_costs<'a>(
     declared: &mut impl FnMut(&str) -> bool,
     calls: impl ExactSizeIterator<Item = Option<Invocation<'a>>>,
 ) -> Result<Vec<ToolPair>, Error> {
-    if !(2..=4).contains(&calls.len()) {
+    if calls.len() < 2 {
         return Ok(Vec::new());
     }
-    let mut ids = [""; 4];
+    let mut ids = HashSet::with_capacity(calls.len());
     let mut costs = Vec::with_capacity(calls.len());
-    for (i, call) in calls.enumerate() {
+    for call in calls {
         let Some((id, name, input)) = call else {
             return Ok(Vec::new());
         };
-        if id.trim().is_empty() || ids[..i].contains(&id) || !declared(name) {
+        if id.trim().is_empty() || !ids.insert(id) || !declared(name) {
             return Ok(Vec::new());
         }
-        ids[i] = id;
         let name_tokens = counter.text_tokens(name)?;
         let Some(mut call) = ToolFrames::SONNET_5.call_cost(counter, name_tokens, &input)? else {
             return Ok(Vec::new());
@@ -706,7 +660,7 @@ pub(super) fn parallel_result_frames(
     assistant: &[Block],
     costs: &[ToolPair],
     next: Option<&AnthropicMessage>,
-) -> Option<[u64; 4]> {
+) -> Option<Vec<u64>> {
     let calls = costs.len();
     if calls == 0 {
         return None;
@@ -722,10 +676,18 @@ pub(super) fn parallel_result_frames(
     if role != "user" || !trailing.iter().all(|b| matches!(b, Block::Text { .. })) {
         return None;
     }
-    let mut frames = [0; 4];
-    let mut seen = [false; 4];
-    let uses = &assistant[assistant.len() - calls..];
-    for (slot, result) in frames.iter_mut().zip(results) {
+    // Each successful removal consumes one distinct invocation. This
+    // accepts reordered replies and rejects missing, duplicate or unknown
+    // IDs without rescanning the entire batch for each result.
+    let mut remaining = HashMap::with_capacity(calls);
+    for (block, cost) in assistant[assistant.len() - calls..].iter().zip(costs) {
+        let Block::ToolUse { id: Some(id), .. } = block else {
+            return None;
+        };
+        remaining.insert(id, cost.result);
+    }
+    let mut frames = Vec::with_capacity(calls);
+    for result in results {
         let Block::ToolResult {
             tool_use_id: Some(reply),
             content: Some(text),
@@ -735,14 +697,10 @@ pub(super) fn parallel_result_frames(
         else {
             return None;
         };
-        let i = uses
-            .iter()
-            .position(|b| matches!(b,Block::ToolUse{id:Some(id),..} if id==reply))?;
-        if seen[i] || !text.single_text() {
+        if !text.is_text_response() {
             return None;
         }
-        seen[i] = true;
-        *slot = costs[i].result;
+        frames.push(remaining.remove(reply)?);
     }
     // One batch header, charged before the first actual reply.
     frames[0] += if super::is_claude_45_or_46(model) {

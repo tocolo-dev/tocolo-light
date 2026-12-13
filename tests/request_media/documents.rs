@@ -103,6 +103,7 @@ fn cited_replies_charge_markers_at_the_marked_block_without_copying_the_quote() 
             (json!([]), json!([two]), 0, first),
             (json!([one]), json!([two]), first, 2 * first),
             (json!([one, two]), json!([]), first + 4, first + 4),
+            (json!([one, two, one]), json!([]), first + 8, first + 8),
         ] {
             let mut request = body.clone();
             request["messages"][1]["content"][0]["citations"] = a;
@@ -128,10 +129,13 @@ fn cited_replies_charge_markers_at_the_marked_block_without_copying_the_quote() 
         let marked = count(&request);
         request.pointer_mut(refs).unwrap()[0]["cited_text"] = json!("quote ".repeat(1000));
         assert_eq!(count(&request), marked);
-        for unknown in [json!([{"type":"page_location"}]), json!([one, two, one])] {
+        for (unknown, extra) in [
+            (json!([{"type":"page_location"}]), 0),
+            (json!([one, {"type":"page_location"}]), first),
+        ] {
             *request.pointer_mut(refs).unwrap() = unknown;
             let unsupported = count(&request);
-            assert_eq!(unsupported.total, base.total);
+            assert_eq!(unsupported.total, base.total + extra);
             assert!(
                 unsupported
                     .warnings

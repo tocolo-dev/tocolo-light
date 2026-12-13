@@ -771,7 +771,7 @@ pub(super) fn count_anthropic_single_pass(
                     // already have consumed the instruction frame.
                     if msg.role == "assistant"
                         && let Block::Text { citations, .. } = b
-                        && super::documents::measured_locations(citations)
+                        && !citations.is_empty()
                         && acc
                             .documents
                             .as_ref()
@@ -782,7 +782,10 @@ pub(super) fn count_anthropic_single_pass(
                         } else {
                             18
                         };
-                        acc.add_frame(first + 4 * u64::from(citations.len() == 2))?;
+                        let locations = super::documents::supported_locations(citations);
+                        if locations > 0 {
+                            acc.add_frame(first + 4 * (locations as u64 - 1))?;
+                        }
                     }
                     // A marker on text preceding the image must exclude its frame.
                     if image_frame != 0 && matches!(b, Block::Image { .. }) {

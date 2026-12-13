@@ -21,8 +21,11 @@ enum LocationKind {
     Other,
 }
 
-pub(super) fn measured_locations(locations: &[Location]) -> bool {
-    matches!(locations.len(), 1 | 2) && locations.iter().all(|l| l.kind != LocationKind::Other)
+pub(super) fn supported_locations(locations: &[Location]) -> usize {
+    locations
+        .iter()
+        .filter(|l| l.kind != LocationKind::Other)
+        .count()
 }
 
 pub(super) enum Document<'a> {

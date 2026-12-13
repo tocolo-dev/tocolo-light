@@ -737,7 +737,7 @@ impl AnthropicMessages {
                             controls.references = true;
                             controls.unmeasured |= !assistant
                                 || !controls.citations
-                                || !documents::measured_locations(citations);
+                                || documents::supported_locations(citations) != citations.len();
                         }
                         continue;
                     }
