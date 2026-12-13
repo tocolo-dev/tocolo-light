@@ -95,43 +95,84 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     h ^ (h >> 33)
 }
 
+/// Fast non-cryptographic 64-bit hash for short inline `1..=8`-byte BPE pieces.
+#[inline(always)]
+fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = (packed ^ seed).wrapping_mul(K);
+    h = (h ^ len).wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^ (h >> 33)
+}
+
+/// Pack a `1..=8`-byte piece losslessly into a little-endian `u64` (zero-padded in high bytes).
+#[inline(always)]
+fn pack_inline_8(bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    debug_assert!((1..=8).contains(&len));
+    if let Some(exact) = bytes.first_chunk::<8>() {
+        u64::from_le_bytes(*exact)
+    } else if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        u64::from(u32::from_le_bytes(*first))
+            | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
+    } else if len >= 2 {
+        u64::from(bytes[0])
+            | (u64::from(bytes[1]) << 8)
+            | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
+    } else {
+        u64::from(bytes[0])
+    }
+}
+
+/// 16-byte cache-line-aligned slot (4 slots per 64-byte cache line, zero straddling).
+/// Tokens of `1..=8` bytes are stored inline in `key_or_offset` to avoid any arena lookup;
+/// tokens `> 8` bytes store their byte offset in `RankTable::arena`.
 #[derive(Clone, Copy)]
-#[repr(C)]
+#[repr(C, align(16))]
 struct Slot {
-    offset: u32,
+    key_or_offset: u64,
     rank: u32,
-    len: u16,
-    tag: u16,
+    /// Low 16 bits = `len: u16`, high 16 bits = `tag: u16`.
+    len_tag: u32,
 }
 
 impl Slot {
     const EMPTY: Self = Self {
-        offset: 0,
+        key_or_offset: 0,
         rank: u32::MAX,
-        len: 0,
-        tag: 0,
+        len_tag: 0,
     };
 }
 
-const HOT_SHORT_SIZE: usize = 4096;
+#[inline(always)]
+fn pack_slot_len_tag(len: usize, hash: u64) -> u32 {
+    (len as u32) | (((hash >> 48) as u32) << 16)
+}
+
+pub(crate) const HOT_SHORT_SIZE: usize = 8192;
+
+/// Pack a `1..=7` byte piece losslessly into a non-zero `u64` (`len` in low byte, bytes above).
+#[inline(always)]
+pub(crate) fn pack_short_1_to_7(bytes: &[u8]) -> u64 {
+    debug_assert!((1..=7).contains(&bytes.len()));
+    let len = bytes.len();
+    let word = if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        u64::from(u32::from_le_bytes(*first))
+            | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
+    } else if len >= 2 {
+        u64::from(bytes[0])
+            | (u64::from(bytes[1]) << 8)
+            | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
+    } else {
+        u64::from(bytes[0])
+    };
+    (word << 8) | len as u64
+}
 
 /// Pack a `2..=7` byte piece losslessly into a non-zero `u64` (`len` in low byte, bytes above).
 #[inline(always)]
 pub(crate) fn pack_short_7(bytes: &[u8]) -> u64 {
-    // Read both ends without going outside the slice. For 4..=7 bytes
-    // the overlapping bytes land in identical bit positions.
     debug_assert!((2..=7).contains(&bytes.len()));
-    let len = bytes.len();
-    let word =
-        if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
-            u64::from(u32::from_le_bytes(*first))
-                | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
-        } else {
-            u64::from(bytes[0])
-                | (u64::from(bytes[1]) << 8)
-                | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
-        };
-    (word << 8) | len as u64
+    pack_short_1_to_7(bytes)
 }
 
 #[inline(always)]
@@ -142,7 +183,7 @@ pub(crate) fn hot_short_index(packed: u64) -> usize {
     (h >> (64 - HOT_SHORT_SIZE.ilog2())) as usize
 }
 
-const MERGE_CACHE_LEN: usize = 128;
+const MERGE_CACHE_LEN: usize = 512;
 const PAIR_KEYS: usize = 1 << 16;
 
 /// Reuse expensive piece counts only within the current scan. Each entry
@@ -224,7 +265,7 @@ impl RankTable {
         let mask = cap - 1;
         let seed = random_hash_seed();
         let mut slots = vec![Slot::EMPTY; cap];
-        let mut arena = Vec::with_capacity(count.saturating_mul(7).min(64 * 1024 * 1024));
+        let mut arena = Vec::with_capacity(count.saturating_mul(2).min(64 * 1024 * 1024));
         let pair_count = if count >= PAIR_KEYS { PAIR_KEYS } else { 0 };
         let mut pairs = vec![Rank::MAX; pair_count].into_boxed_slice();
         let mut seen_single = [false; 256];
@@ -252,27 +293,31 @@ impl RankTable {
                 max_token_bytes = max_token_bytes.max(2);
                 continue;
             }
-            if bytes.len() == 1 {
+            let len = bytes.len();
+            if len == 1 {
                 seen_single[bytes[0] as usize] = true;
-            } else if (3..=7).contains(&bytes.len()) && rank < 8192 {
+            } else if (3..=7).contains(&len) && rank < 16_384 {
                 hot_candidates.push((rank, pack_short_7(bytes)));
             }
-            let offset = u32::try_from(arena.len())
-                .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
-            let len = bytes.len() as u16;
-            max_token_bytes = max_token_bytes.max(len);
-            arena.extend_from_slice(bytes);
+            max_token_bytes = max_token_bytes.max(len as u16);
 
-            let h = hash_bytes(bytes, seed);
-            let tag = (h >> 48) as u16;
+            let (key_or_offset, h) = if (1..=8).contains(&len) {
+                let packed = pack_inline_8(bytes);
+                (packed, hash_inline_8(packed, len as u64, seed))
+            } else {
+                let offset = u32::try_from(arena.len())
+                    .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
+                arena.extend_from_slice(bytes);
+                (u64::from(offset), hash_bytes(bytes, seed))
+            };
+            let len_tag = pack_slot_len_tag(len, h);
             let mut idx = (h as usize) & mask;
             loop {
                 if slots[idx].rank == u32::MAX {
                     slots[idx] = Slot {
-                        offset,
+                        key_or_offset,
                         rank,
-                        len,
-                        tag,
+                        len_tag,
                     };
                     break;
                 }
@@ -301,6 +346,23 @@ impl RankTable {
     }
 
     #[inline(always)]
+    fn get_inline_8(&self, packed: u64, len: usize) -> Option<Rank> {
+        let h = hash_inline_8(packed, len as u64, self.seed);
+        let len_tag = pack_slot_len_tag(len, h);
+        let mut idx = (h as usize) & self.mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.rank == u32::MAX {
+                return None;
+            }
+            if slot.key_or_offset == packed && slot.len_tag == len_tag {
+                return Some(slot.rank);
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    #[inline(always)]
     fn is_single_token_fast(&self, bytes: &[u8]) -> bool {
         let len = bytes.len();
         if len == 1 && self.all_single_bytes {
@@ -309,11 +371,15 @@ impl RankTable {
         if len == 2 {
             return self.get(bytes).is_some();
         }
-        if (3..=7).contains(&len) {
-            let packed = pack_short_7(bytes);
-            if self.hot_short[hot_short_index(packed)] == packed {
-                return true;
+        if (3..=8).contains(&len) {
+            let packed = pack_inline_8(bytes);
+            if len <= 7 {
+                let hot_key = (packed << 8) | len as u64;
+                if self.hot_short[hot_short_index(hot_key)] == hot_key {
+                    return true;
+                }
             }
+            return self.get_inline_8(packed, len).is_some();
         }
         self.get(bytes).is_some()
     }
@@ -329,17 +395,19 @@ impl RankTable {
         if len > self.max_token_bytes as usize {
             return None;
         }
+        if (1..=8).contains(&len) {
+            return self.get_inline_8(pack_inline_8(bytes), len);
+        }
         let h = hash_bytes(bytes, self.seed);
-        let tag = (h >> 48) as u16;
-        let len16 = len as u16;
+        let len_tag = pack_slot_len_tag(len, h);
         let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
             if slot.rank == u32::MAX {
                 return None;
             }
-            if slot.tag == tag && slot.len == len16 {
-                let start = slot.offset as usize;
+            if slot.len_tag == len_tag {
+                let start = slot.key_or_offset as usize;
                 if &self.arena[start..start + len] == bytes {
                     return Some(slot.rank);
                 }
@@ -349,7 +417,7 @@ impl RankTable {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DigitMode {
     Single,
     UpTo3,
@@ -1173,9 +1241,63 @@ impl CoreBPE {
                     3
                 }
             }
-            4..=63 => self.merge_parts_into(piece, &mut [(0, Rank::MAX); 64]) - 1,
+            4..=15 => self.merge_parts_u8::<16>(piece) - 1,
+            16..=63 => self.merge_parts_u8::<64>(piece) - 1,
             _ => self.merge_parts_vec(piece).len() - 1,
         }
+    }
+
+    /// Compact `(u8, Rank)` stack-allocated leftmost BPE merge (8 bytes/entry vs 16).
+    #[inline(always)]
+    fn merge_parts_u8<const N: usize>(&self, piece: &[u8]) -> usize {
+        debug_assert!(!piece.is_empty() && piece.len() < N);
+        let mut parts = [(0u8, Rank::MAX); N];
+        let mut len = piece.len() + 1;
+        let mut min_rank = (Rank::MAX, usize::MAX);
+        let pairs = self.table.pairs.first_chunk::<PAIR_KEYS>();
+        for (i, bytes) in piece.windows(2).enumerate() {
+            let rank = if let Some(pairs) = pairs {
+                pairs[u16::from_le_bytes([bytes[0], bytes[1]]) as usize]
+            } else {
+                self.table.get(bytes).unwrap_or(Rank::MAX)
+            };
+            if rank < min_rank.0 {
+                min_rank = (rank, i);
+            }
+            parts[i] = (i as u8, rank);
+        }
+        parts[piece.len() - 1] = ((piece.len() - 1) as u8, Rank::MAX);
+        parts[piece.len()] = (piece.len() as u8, Rank::MAX);
+
+        while min_rank.0 != Rank::MAX {
+            let i = min_rank.1;
+            if i > 0 {
+                parts[i - 1].1 = if i + 2 < len {
+                    self.table
+                        .get(&piece[parts[i - 1].0 as usize..parts[i + 2].0 as usize])
+                        .unwrap_or(Rank::MAX)
+                } else {
+                    Rank::MAX
+                };
+            }
+            parts[i].1 = if i + 3 < len {
+                self.table
+                    .get(&piece[parts[i].0 as usize..parts[i + 3].0 as usize])
+                    .unwrap_or(Rank::MAX)
+            } else {
+                Rank::MAX
+            };
+            parts.copy_within(i + 2..len, i + 1);
+            len -= 1;
+
+            min_rank = (Rank::MAX, usize::MAX);
+            for (j, &(_, rank)) in parts[..len - 1].iter().enumerate() {
+                if rank < min_rank.0 {
+                    min_rank = (rank, j);
+                }
+            }
+        }
+        len
     }
 
     /// Inline and heap-backed buffers follow exactly the same leftmost merge order.

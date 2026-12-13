@@ -8,9 +8,10 @@
 //! line anchors for OpenEmbed. The optional Rust reference uses fancy-regex.
 use crate::Error;
 use crate::backends::bpe::{
-    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, MAX_REGEX_BACKTRACK_ERRORS,
-    MergeCache, compile_bounded_fancy_regex, gpt2_bytelevel_ascii_next_safe, hot_short_index,
-    is_uni_number, leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_7,
+    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, HOT_SHORT_SIZE,
+    MAX_REGEX_BACKTRACK_ERRORS, MergeCache, compile_bounded_fancy_regex,
+    gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
+    leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_1_to_7,
     random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -20,8 +21,8 @@ use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
 const EMPTY_KEY: u64 = u64::MAX;
-const EMPTY_OFFSET: u32 = u32::MAX;
 const SMALL_PIECE_MAX_BYTES: usize = 64;
+const ASCII_PAIR_KEYS: usize = 128 * 128;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$))|\G\p{Nd}{510}";
 const ERNIE_DIGITS_PREFIX_PAT: &str = r"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)";
@@ -112,40 +113,51 @@ fn hash_pair(key: u64, seed: u64) -> usize {
     (h ^ (h >> 33)) as usize
 }
 
-/// Compact byte-arena membership set for fast verified single-token whole-piece checks.
+/// Fast 64-bit integer hash for inline `1..=7`-byte packed piece keys.
+#[inline(always)]
+fn hash_packed_short(packed: u64, seed: u64) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = (packed ^ seed).wrapping_mul(K);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^ (h >> 29)
+}
+
+/// Pack low 32 bits of an arena `PieceSet` slot: `[marker=8 (4b) | tag (12b) | len (16b)]`.
+/// Disjoint from `0` (empty) and `1..=7` (inline `1..=7`-byte piece).
+#[inline(always)]
+fn pack_arena_lo(len: usize, hash: u64) -> u32 {
+    8u32 | ((((hash >> 52) as u32) & 0x0FFF) << 4) | ((len as u32) << 16)
+}
+
+/// Compact membership set for fast verified single-token whole-piece checks.
+///
+/// Each 8-byte `u64` slot stores:
+/// - `0`: empty slot
+/// - `(slot & 0x0F) in 1..=7`: inline `1..=7`-byte piece (`pack_short_1_to_7`, zero arena access!)
+/// - `(slot & 0x0F) == 8`: arena entry for `len >= 8` (`low 32b = marker|tag12|len16`, `high 32b = arena offset`)
 pub(crate) struct PieceSet {
     arena: Vec<u8>,
-    slots: Vec<PieceSlot>,
+    slots: Vec<u64>,
     mask: usize,
     seed: u64,
     max_len: usize,
-    /// L1-resident 32 KB direct-mapped cache for frequent `2..=7` byte pieces.
-    hot_short: Box<[u64; 4096]>,
+    has_empty: bool,
+    /// L1-resident direct-mapped cache for frequent `2..=7` byte pieces.
+    hot_short: Box<[u64; HOT_SHORT_SIZE]>,
 }
 
-/// 8-byte open-addressed slot packing `len: u16` (low 16 bits) + `tag: u16` (high 16 bits)
-/// so 99.9985% of probe collisions are rejected without dereferencing `arena`.
-#[derive(Clone, Copy)]
-struct PieceSlot {
-    offset: u32,
-    len_tag: u32,
-}
-
-#[inline(always)]
-fn pack_len_tag(len: usize, hash: u64) -> u32 {
-    (len as u32) | (((hash >> 48) as u32) << 16)
-}
-
-/// Streaming builder for [`PieceSet`] that inserts borrowed byte slices directly into the flat
-/// arena without allocating intermediate `Vec<u8>`s per vocabulary entry.
+/// Streaming builder for [`PieceSet`] that stores `1..=7`-byte pieces inline in the slot table
+/// and appends only `>= 8`-byte pieces to the flat byte arena.
 pub(crate) struct PieceSetBuilder {
     arena: Vec<u8>,
-    slots: Vec<PieceSlot>,
+    slots: Vec<u64>,
     mask: usize,
     seed: u64,
     count: usize,
     max_len: usize,
-    hot_short: Box<[u64; 4096]>,
+    has_empty: bool,
+    hot_short: Box<[u64; HOT_SHORT_SIZE]>,
 }
 
 impl PieceSetBuilder {
@@ -158,19 +170,14 @@ impl PieceSetBuilder {
             .and_then(|n| n.max(16).checked_next_power_of_two())
             .ok_or_else(|| Error::Artifact("tokenizer vocabulary exceeds table capacity".into()))?;
         Ok(Self {
-            arena: Vec::with_capacity(expected_arena_bytes.min(64 * 1024 * 1024)),
-            slots: vec![
-                PieceSlot {
-                    offset: EMPTY_OFFSET,
-                    len_tag: 0,
-                };
-                cap
-            ],
+            arena: Vec::with_capacity((expected_arena_bytes / 3).min(64 * 1024 * 1024)),
+            slots: vec![0u64; cap],
             mask: cap - 1,
             seed: random_hash_seed(),
             count: 0,
             max_len: 0,
-            hot_short: Box::new([0u64; 4096]),
+            has_empty: false,
+            hot_short: Box::new([0u64; HOT_SHORT_SIZE]),
         })
     }
 
@@ -180,25 +187,23 @@ impl PieceSetBuilder {
                 Error::Artifact("tokenizer vocabulary exceeds table capacity".into())
             })?;
         let new_mask = new_cap - 1;
-        let mut new_slots = vec![
-            PieceSlot {
-                offset: EMPTY_OFFSET,
-                len_tag: 0,
-            };
-            new_cap
-        ];
-        for slot in &self.slots {
-            if slot.offset == EMPTY_OFFSET {
+        let mut new_slots = vec![0u64; new_cap];
+        for &slot in &self.slots {
+            if slot == 0 {
                 continue;
             }
-            let start = slot.offset as usize;
-            let len = (slot.len_tag & 0xFFFF) as usize;
-            let h = hash_bytes(&self.arena[start..start + len], self.seed);
+            let h = if (slot & 0x0F) <= 7 {
+                hash_packed_short(slot, self.seed)
+            } else {
+                let start = (slot >> 32) as usize;
+                let len = ((slot >> 16) & 0xFFFF) as usize;
+                hash_bytes(&self.arena[start..start + len], self.seed)
+            };
             let mut idx = (h as usize) & new_mask;
-            while new_slots[idx].offset != EMPTY_OFFSET {
+            while new_slots[idx] != 0 {
                 idx = (idx + 1) & new_mask;
             }
-            new_slots[idx] = *slot;
+            new_slots[idx] = slot;
         }
         self.slots = new_slots;
         self.mask = new_mask;
@@ -206,7 +211,15 @@ impl PieceSetBuilder {
     }
 
     pub(crate) fn insert(&mut self, piece: &[u8]) -> Result<(), Error> {
-        if piece.len() > u16::MAX as usize {
+        let len = piece.len();
+        if len == 0 {
+            if !self.has_empty {
+                self.has_empty = true;
+                self.count += 1;
+            }
+            return Ok(());
+        }
+        if len > u16::MAX as usize {
             return Err(Error::Artifact(
                 "tokenizer piece exceeds 65535-byte table limit".into(),
             ));
@@ -214,19 +227,32 @@ impl PieceSetBuilder {
         if (self.count + 1).saturating_mul(2) > self.slots.len() {
             self.grow()?;
         }
-        self.max_len = self.max_len.max(piece.len());
-        if (2..=7).contains(&piece.len()) {
-            let packed = pack_short_7(piece);
-            self.hot_short[hot_short_index(packed)] = packed;
+        self.max_len = self.max_len.max(len);
+        if len <= 7 {
+            let packed = pack_short_1_to_7(piece);
+            if len >= 2 {
+                self.hot_short[hot_short_index(packed)] = packed;
+            }
+            let h = hash_packed_short(packed, self.seed);
+            let mut idx = (h as usize) & self.mask;
+            while self.slots[idx] != 0 {
+                if self.slots[idx] == packed {
+                    return Ok(());
+                }
+                idx = (idx + 1) & self.mask;
+            }
+            self.slots[idx] = packed;
+            self.count += 1;
+            return Ok(());
         }
         let h = hash_bytes(piece, self.seed);
-        let len_tag = pack_len_tag(piece.len(), h);
+        let target_lo = pack_arena_lo(len, h);
         let mut idx = (h as usize) & self.mask;
-        while self.slots[idx].offset != EMPTY_OFFSET {
+        while self.slots[idx] != 0 {
             let slot = self.slots[idx];
-            if slot.len_tag == len_tag {
-                let start = slot.offset as usize;
-                if &self.arena[start..start + piece.len()] == piece {
+            if (slot as u32) == target_lo {
+                let start = (slot >> 32) as usize;
+                if &self.arena[start..start + len] == piece {
                     return Ok(());
                 }
             }
@@ -235,7 +261,7 @@ impl PieceSetBuilder {
         let offset = u32::try_from(self.arena.len())
             .map_err(|_| Error::Artifact("tokenizer vocab exceeds 4 GiB".into()))?;
         self.arena.extend_from_slice(piece);
-        self.slots[idx] = PieceSlot { offset, len_tag };
+        self.slots[idx] = u64::from(target_lo) | (u64::from(offset) << 32);
         self.count += 1;
         Ok(())
     }
@@ -251,6 +277,7 @@ impl PieceSetBuilder {
             mask: self.mask,
             seed: self.seed,
             max_len: self.max_len,
+            has_empty: self.has_empty,
             hot_short: self.hot_short,
         }
     }
@@ -265,25 +292,39 @@ impl PieceSet {
     #[inline(always)]
     pub(crate) fn contains(&self, bytes: &[u8]) -> bool {
         let len = bytes.len();
+        if len == 0 {
+            return self.has_empty;
+        }
         if len > self.max_len {
             return false;
         }
-        if (2..=7).contains(&len) {
-            let packed = pack_short_7(bytes);
-            if self.hot_short[hot_short_index(packed)] == packed {
+        if len <= 7 {
+            let packed = pack_short_1_to_7(bytes);
+            if len >= 2 && self.hot_short[hot_short_index(packed)] == packed {
                 return true;
+            }
+            let mut idx = (hash_packed_short(packed, self.seed) as usize) & self.mask;
+            loop {
+                let slot = self.slots[idx];
+                if slot == packed {
+                    return true;
+                }
+                if slot == 0 {
+                    return false;
+                }
+                idx = (idx + 1) & self.mask;
             }
         }
         let h = hash_bytes(bytes, self.seed);
-        let target = pack_len_tag(len, h);
+        let target_lo = pack_arena_lo(len, h);
         let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
-            if slot.offset == EMPTY_OFFSET {
+            if slot == 0 {
                 return false;
             }
-            if slot.len_tag == target {
-                let start = slot.offset as usize;
+            if (slot as u32) == target_lo {
+                let start = (slot >> 32) as usize;
                 if &self.arena[start..start + len] == bytes {
                     return true;
                 }
@@ -291,6 +332,7 @@ impl PieceSet {
             idx = (idx + 1) & self.mask;
         }
     }
+
 }
 
 #[inline(always)]
@@ -320,10 +362,49 @@ pub(crate) struct AddedFlags {
     pub(crate) rstrip: bool,
 }
 
+enum AddedPrefilter {
+    None,
+    /// Used when `literals.len() > 64` (exceeding `aho-corasick`'s Teddy bucket limit) and every
+    /// added token shares a `>= 2`-byte literal prefix (e.g. `<|` on Llama-3.3's 256 tokens).
+    CommonPrefix(memchr::memmem::Finder<'static>),
+}
+
+impl AddedPrefilter {
+    fn build(literals: &[&str]) -> Self {
+        if literals.len() <= 64 || !literals.iter().all(|s| s.len() >= 2) {
+            return Self::None;
+        }
+        let first_bytes = literals[0].as_bytes();
+        let mut prefix_len = first_bytes.len();
+        for lit in &literals[1..] {
+            let b = lit.as_bytes();
+            let mut k = 0;
+            let limit = prefix_len.min(b.len());
+            while k < limit && first_bytes[k] == b[k] {
+                k += 1;
+            }
+            prefix_len = k;
+            if prefix_len < 2 {
+                return Self::None;
+            }
+        }
+        Self::CommonPrefix(memchr::memmem::Finder::new(&first_bytes[..prefix_len]).into_owned())
+    }
+
+    #[inline(always)]
+    fn first_candidate(&self, haystack: &[u8]) -> Option<usize> {
+        match self {
+            Self::None => Some(0),
+            Self::CommonPrefix(finder) => finder.find(haystack),
+        }
+    }
+}
+
 pub(crate) struct AddedMatcher {
     ac: AhoCorasick,
     flags: Vec<AddedFlags>,
     has_any_flags: bool,
+    prefilter: AddedPrefilter,
 }
 
 impl AddedMatcher {
@@ -339,6 +420,7 @@ impl AddedMatcher {
             flags.push(f);
             has_any_flags |= f.single_word || f.lstrip || f.rstrip;
         }
+        let prefilter = AddedPrefilter::build(&literals);
         let ac = AhoCorasick::builder()
             .match_kind(MatchKind::LeftmostLongest)
             .build(literals)
@@ -347,17 +429,25 @@ impl AddedMatcher {
             ac,
             flags,
             has_any_flags,
+            prefilter,
         }))
     }
 
     /// Visit `(is_added_token, start_byte, end_byte)` slices covering `text` in order,
     /// matching Hugging Face `AddedVocabulary::find_matches`.
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
+        let bytes = text.as_bytes();
+        let Some(first_hit) = self.prefilter.first_candidate(bytes) else {
+            if !text.is_empty() {
+                f(false, 0, text.len());
+            }
+            return;
+        };
         let mut cursor = 0usize;
         if !self.has_any_flags {
-            for m in self.ac.find_iter(text.as_bytes()) {
-                let start = m.start();
-                let stop = m.end();
+            for m in self.ac.find_iter(&bytes[first_hit..]) {
+                let start = first_hit + m.start();
+                let stop = first_hit + m.end();
                 if start > cursor && !f(false, cursor, start) {
                     return;
                 }
@@ -371,7 +461,6 @@ impl AddedMatcher {
             }
             return;
         }
-        let bytes = text.as_bytes();
         for m in self.ac.find_iter(bytes) {
             let mut start = m.start();
             let mut stop = m.end();
@@ -439,8 +528,7 @@ fn is_already_nfc(text: &str) -> bool {
         IsNormalized::Yes => true,
         IsNormalized::No => false,
         IsNormalized::Maybe => {
-            let (_, body, _) = super::nfc_window(text);
-            body.nfc().map(|(ch, _)| ch).eq(body.chars())
+            super::all_nfc_segments(text, |span| span.nfc().map(|(ch, _)| ch).eq(span.chars()))
         }
     }
 }
@@ -611,6 +699,8 @@ pub(crate) struct ByteLevelBpe {
     sparse_bytes: bool,
     ignore_merges: bool,
     merges: MergeTable,
+    /// L2-resident 128 KiB direct lookup for ASCII byte pairs `(b0, b1)` -> `(rank, merged_id)`.
+    ascii_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]>,
     whole_vocab: Option<PieceSet>,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
@@ -845,6 +935,29 @@ impl ByteLevelBpe {
         }
 
         let merges = MergeTable::build(merge_entries)?;
+        let mut ascii_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
+            vec![(u32::MAX, 0u32); ASCII_PAIR_KEYS]
+                .into_boxed_slice()
+                .try_into()
+                .expect("fixed ASCII pair table length");
+        {
+            let pairs_ref: &mut [(u32, u32); ASCII_PAIR_KEYS] = &mut ascii_pairs;
+            for b0 in 0..128usize {
+                let id0 = byte_ids[b0];
+                if id0 == u32::MAX {
+                    continue;
+                }
+                let row = b0 << 7;
+                for b1 in 0..128usize {
+                    let id1 = byte_ids[b1];
+                    if id1 != u32::MAX
+                        && let Some(entry) = merges.get(id0, id1)
+                    {
+                        pairs_ref[row | b1] = entry;
+                    }
+                }
+            }
+        }
         let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
         let whole_vocab = if ignore_merges {
             let mut decoded_with_id: Vec<(u32, &String)> =
@@ -877,7 +990,7 @@ impl ByteLevelBpe {
                         let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
                         if n >= 3
                             && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
-                            && merge_small_count(&byte_ids, &merges, &buf[..n]) == 1
+                            && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
                         {
                             Some((id, key))
                         } else {
@@ -897,7 +1010,7 @@ impl ByteLevelBpe {
                         let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
                         if n >= 3
                             && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
-                            && merge_small_count(&byte_ids, &merges, &buf[..n]) == 1
+                            && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
                         {
                             Some((id, key))
                         } else {
@@ -969,6 +1082,7 @@ impl ByteLevelBpe {
             sparse_bytes,
             ignore_merges,
             merges,
+            ascii_pairs,
             whole_vocab,
             added_raw,
             added_normalized,
@@ -1214,11 +1328,19 @@ impl ByteLevelBpe {
 
     // The verified whole-token set excludes pairs unless ignore_merges is enabled.
     #[inline(always)]
+    fn has_pair_merge(&self, b0: u8, b1: u8) -> bool {
+        if (b0 | b1) < 128 {
+            return self.ascii_pairs[((b0 as usize) << 7) | (b1 as usize)].0 != u32::MAX;
+        }
+        let a = self.byte_ids[b0 as usize];
+        let b = self.byte_ids[b1 as usize];
+        self.merges.get(a, b).is_some()
+    }
+
+    #[inline(always)]
     fn merges_pair(&self, bytes: &[u8]) -> bool {
         debug_assert_eq!(bytes.len(), 2);
-        let a = self.byte_ids[bytes[0] as usize];
-        let b = self.byte_ids[bytes[1] as usize];
-        self.merges.get(a, b).is_some()
+        self.has_pair_merge(bytes[0], bytes[1])
             || (self.ignore_merges && self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)))
     }
 
@@ -1256,7 +1378,15 @@ impl ByteLevelBpe {
                 ends[i] = (i + 1) as u8;
             }
             for i in 0..n - 1 {
-                if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
+                let b0 = bytes[i];
+                let b1 = bytes[i + 1];
+                if (b0 | b1) < 128 {
+                    let (rank, mid) = self.ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+                    if rank != u32::MAX {
+                        ranks[i] = rank;
+                        mids[i] = mid;
+                    }
+                } else if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
                     ranks[i] = rank;
                     mids[i] = mid;
                 }
@@ -1422,6 +1552,41 @@ impl ByteLevelBpe {
     }
 
     fn count_normalized(&self, text: &str, normalizer: Normalization, allow_parallel: bool) -> u64 {
+        // On large single-threaded NFC inputs, split along proven newline/inline seams into
+        // ~64 KiB chunks so pure-ASCII chunks stay zero-copy and non-NFC chunks allocate <= 64 KiB.
+        const NFC_SERIAL_CHUNK: usize = 65_536;
+        if normalizer == Normalization::Nfc && text.len() > NFC_SERIAL_CHUNK && self.can_nl_split()
+        {
+            let bytes = text.as_bytes();
+            let mut total = 0u64;
+            let mut start = 0usize;
+            while start < bytes.len() {
+                let target = start + NFC_SERIAL_CHUNK;
+                let end = if target < bytes.len() {
+                    crate::backends::bpe::find_bpe_cut(
+                        bytes,
+                        target,
+                        (target + NFC_SERIAL_CHUNK).min(bytes.len()),
+                        self.added_inline_safe,
+                    )
+                    .unwrap_or(bytes.len())
+                } else {
+                    bytes.len()
+                };
+                total += self.count_normalized_chunk(&text[start..end], normalizer, allow_parallel);
+                start = end;
+            }
+            return total;
+        }
+        self.count_normalized_chunk(text, normalizer, allow_parallel)
+    }
+
+    fn count_normalized_chunk(
+        &self,
+        text: &str,
+        normalizer: Normalization,
+        allow_parallel: bool,
+    ) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
             if seg.is_empty() {
                 return 0;
@@ -1753,6 +1918,17 @@ impl ByteLevelBpe {
         if self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)) {
             return 1;
         }
+        // After whole_vocab misses on a 3-byte piece (non-sparse vocab), no 3-byte merge to 1
+        // token exists, so if either adjacent byte pair merges the final count is 2, else 3.
+        if n == 3 && !self.sparse_bytes && self.whole_vocab.is_some() {
+            return if self.has_pair_merge(bytes[0], bytes[1])
+                || self.has_pair_merge(bytes[1], bytes[2])
+            {
+                2
+            } else {
+                3
+            };
+        }
         let merge = || {
             if n <= SMALL_PIECE_MAX_BYTES {
                 self.merge_small(bytes)
@@ -1770,7 +1946,7 @@ impl ByteLevelBpe {
     /// Exact Hugging Face `Word::merge_all` semantics on stack storage (zero heap allocations).
     #[inline]
     fn merge_small(&self, bytes: &[u8]) -> usize {
-        merge_small_count(&self.byte_ids, &self.merges, bytes)
+        merge_small_count(&self.byte_ids, &self.merges, &self.ascii_pairs, bytes)
     }
 
     /// Heap-based fallback for pieces > 64 bytes, matching `tokenizers::models::bpe::Word::merge_all`.
@@ -2462,16 +2638,41 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
 }
 
 #[inline]
-fn merge_small_count(byte_ids: &[u32; 256], merges: &MergeTable, bytes: &[u8]) -> usize {
-    let mut ids = [0u32; SMALL_PIECE_MAX_BYTES];
+fn merge_small_count(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    bytes: &[u8],
+) -> usize {
+    if bytes.len() <= 16 {
+        merge_small_count_n::<16>(byte_ids, merges, ascii_pairs, bytes)
+    } else {
+        merge_small_count_n::<SMALL_PIECE_MAX_BYTES>(byte_ids, merges, ascii_pairs, bytes)
+    }
+}
+
+#[inline(always)]
+fn merge_small_count_n<const N: usize>(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    bytes: &[u8],
+) -> usize {
+    let mut ids = [0u32; N];
     let mut len = bytes.len();
     for i in 0..len {
         ids[i] = byte_ids[bytes[i] as usize];
     }
-    let mut ranks = [u32::MAX; SMALL_PIECE_MAX_BYTES];
-    let mut merged_ids = [0u32; SMALL_PIECE_MAX_BYTES];
+    let mut ranks = [u32::MAX; N];
+    let mut merged_ids = [0u32; N];
     for i in 0..len - 1 {
-        if let Some((rank, mid)) = merges.get(ids[i], ids[i + 1]) {
+        let b0 = bytes[i];
+        let b1 = bytes[i + 1];
+        if (b0 | b1) < 128 {
+            let (rank, mid) = ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+            ranks[i] = rank;
+            merged_ids[i] = mid;
+        } else if let Some((rank, mid)) = merges.get(ids[i], ids[i + 1]) {
             ranks[i] = rank;
             merged_ids[i] = mid;
         }

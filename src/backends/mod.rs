@@ -71,34 +71,83 @@ fn sparse_nfc<T: PartialEq>(text: &str, yes: T, maybe: T, quick: impl Fn(&str) -
     }
 }
 
-// Rewriting the entire prompt for one decomposed accent is expensive.
-// Complete ASCII blocks end at UTF-8 boundaries. Keep the last leading
-// ASCII byte because it can compose with a mark at the very next byte.
-// A trailing ASCII starter cannot compose with the preceding scalar.
-fn nfc_window(text: &str) -> (&str, &str, &str) {
-    let (blocks, tail) = text.as_bytes().as_chunks::<NFC_BLOCK>();
-    let first = blocks.iter().take_while(|b| b.is_ascii()).count();
-    let lo = (first * NFC_BLOCK).saturating_sub(1);
-    let hi = if tail.is_ascii() {
-        blocks
-            .iter()
-            .rposition(|b| !b.is_ascii())
-            .map_or(text.len(), |i| (i + 1) * NFC_BLOCK)
+// Rewriting or verifying an entire prompt for isolated decomposed accents is
+// expensive. Complete 128-byte ASCII blocks end at UTF-8 boundaries and reset
+// the combining class. Emit interior ASCII runs verbatim, keeping only the
+// final ASCII byte before a non-ASCII block because it can compose with a
+// combining mark at the next byte.
+fn visit_nfc_segments<'a>(
+    text: &'a str,
+    mut visit: impl FnMut(bool, &'a str) -> bool,
+) -> bool {
+    let (blocks, tail_bytes) = text.as_bytes().as_chunks::<NFC_BLOCK>();
+    let mut non_ascii_start: Option<usize> = None;
+    let mut ascii_run_start: Option<usize> = None;
+
+    for (index, block) in blocks.iter().enumerate() {
+        let offset = index * NFC_BLOCK;
+        if block.is_ascii() {
+            if let Some(start) = non_ascii_start.take()
+                && !visit(false, &text[start..offset])
+            {
+                return false;
+            }
+            if ascii_run_start.is_none() {
+                ascii_run_start = Some(offset);
+            }
+        } else if let Some(a_start) = ascii_run_start.take() {
+            let copy_end = offset - 1;
+            if copy_end > a_start && !visit(true, &text[a_start..copy_end]) {
+                return false;
+            }
+            non_ascii_start = Some(copy_end);
+        } else if non_ascii_start.is_none() {
+            non_ascii_start = Some(offset);
+        }
+    }
+
+    let tail_offset = blocks.len() * NFC_BLOCK;
+    if tail_bytes.is_ascii() {
+        // Every byte in `tail_bytes` is `< 0x80`, so `tail_offset` is a valid UTF-8 char boundary.
+        let tail = &text[tail_offset..];
+        if let Some(start) = non_ascii_start {
+            visit(false, &text[start..tail_offset]) && (tail.is_empty() || visit(true, tail))
+        } else if let Some(a_start) = ascii_run_start {
+            visit(true, &text[a_start..])
+        } else {
+            tail.is_empty() || visit(true, tail)
+        }
     } else {
-        text.len()
-    };
-    (&text[..lo], &text[lo..hi], &text[hi..])
+        let start = if let Some(a_start) = ascii_run_start {
+            let copy_end = tail_offset - 1;
+            if copy_end > a_start && !visit(true, &text[a_start..copy_end]) {
+                return false;
+            }
+            copy_end
+        } else {
+            non_ascii_start.unwrap_or(tail_offset)
+        };
+        visit(false, &text[start..])
+    }
+}
+
+fn all_nfc_segments<'a>(text: &'a str, mut check: impl FnMut(&'a str) -> bool) -> bool {
+    visit_nfc_segments(text, |is_ascii, span| is_ascii || check(span))
 }
 
 fn collect_nfc<'a, I: Iterator<Item = char>>(
     text: &'a str,
-    normalize: impl FnOnce(&'a str) -> I,
+    mut normalize: impl FnMut(&'a str) -> I,
 ) -> String {
-    let (prefix, body, suffix) = nfc_window(text);
     let mut out = String::with_capacity(text.len());
-    out.push_str(prefix);
-    out.extend(normalize(body));
-    out.push_str(suffix);
+    visit_nfc_segments(text, |is_ascii, span| {
+        if is_ascii {
+            out.push_str(span);
+        } else {
+            out.extend(normalize(span));
+        }
+        true
+    });
     out
 }
 
@@ -179,6 +228,19 @@ fn nfc_window_rewrites_match_whole_text() {
                 text.nfc().collect::<String>()
             );
             assert_eq!(collect_nfc(&text, hf), hf(&text).collect::<String>());
+            // Also test multiple interior ASCII runs separating decomposed marks.
+            let multi = format!(
+                "{}e{mark}{}a{mark}{}e{mark}{}",
+                "x".repeat(n),
+                "y".repeat(3 * NFC_BLOCK + (n % 17)),
+                "z".repeat(2 * NFC_BLOCK),
+                "w".repeat(n % 64)
+            );
+            assert_eq!(
+                collect_nfc(&multi, |s| s.nfc()),
+                multi.nfc().collect::<String>()
+            );
+            assert_eq!(collect_nfc(&multi, hf), hf(&multi).collect::<String>());
         }
     }
 }
