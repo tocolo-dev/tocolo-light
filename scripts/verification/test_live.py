@@ -137,6 +137,117 @@ class RouterPlan(unittest.TestCase):
             ):
                 live.to_anthropic_payload({**probe, **extra}, "model")
 
+    def test_converters_reject_controls_the_probe_format_cannot_represent(self):
+        probe = live.PROBES["single_user_english"]
+        message = probe["messages"][0]
+        for provider, endpoint in (
+            ("anthropic", "count"),
+            ("gemini", "count"),
+            ("openrouter", router.CHAT),
+            ("openrouter", router.EMBED),
+        ):
+            for extra in (
+                {"generationConfig": {"responseSchema": {"type": "OBJECT"}}},
+                {"tool_choice": "none"},
+                {"messages": [{**message, "name": "observer"}]},
+                {"messages": [{**message, "role": "tool"}]},
+                {"messages": [{**message, "content": [{"text": "extra"}]}]},
+            ):
+                with (
+                    self.subTest(provider=provider, endpoint=endpoint, extra=extra),
+                    self.assertRaisesRegex(ValueError, "unmapped"),
+                ):
+                    live.payload(provider, "model", {**probe, **extra}, endpoint)
+
+    def test_embedding_payload_never_silently_keeps_only_the_first_message(self):
+        for name in ("system_plus_multiturn", "single_tool_schema"):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(ValueError, "embedding"),
+            ):
+                live.payload("openrouter", "model", live.PROBES[name], router.EMBED)
+
+    def test_count_replay_checks_preflight_envelope_and_provider(self):
+        class Counter(Local):
+            anthropic_messages_detailed = Local.chat_detailed
+            gemini_request_detailed = Local.chat_detailed
+
+        for service, name in (
+            ("gemini", "gemini-3.8-flash"),
+            ("anthropic", "claude-sonnet-4-6"),
+        ):
+            info = {
+                "id": name,
+                "provider": "google" if service == "gemini" else service,
+                "task": "generation",
+            }
+            args = SimpleNamespace(
+                provider=service,
+                models=name,
+                suite="full",
+                budget_usd=Decimal(0),
+                budget_tokens=10_000,
+                cache=None,
+            )
+            report, _ = live.plan(args, Counter, {name: info}.__getitem__)
+            report["status"] = "complete"
+            report["results"] = [
+                dict(row, served=name, upstream=service, live_tokens=8)
+                for row in report["plan"]
+            ]
+            self.assertEqual(len(live.validated_results(report)), 4)
+            with self.subTest(service=service):
+                row = report["results"][0]
+                row["upstream"] = "unknown"
+                with self.assertRaisesRegex(ValueError, "count provider"):
+                    live.validated_results(report)
+                row["upstream"] = service
+                # Simulate a converter change outside the nested generation
+                # body. The original plan and payload digest still match.
+                with (
+                    patch.object(live, "count_body", return_value={"contents": []}),
+                    self.assertRaisesRegex(ValueError, "count request"),
+                ):
+                    live.validated_results(report)
+
+    def test_raw_counts_cannot_turn_a_structured_probe_into_an_anchor(self):
+        report, _ = plan(suite="full")
+        report["status"] = "complete"
+        report["results"] = [
+            dict(
+                row,
+                served=row["model"],
+                upstream="example",
+                live_tokens=7,
+                completion_tokens=1,
+                cost_usd="0",
+            )
+            for row in report["plan"]
+        ]
+        self.assertEqual(len(live.validated_results(report)), 4)
+        structured = [row for row in report["results"] if "raw_tokens" not in row]
+        self.assertEqual(len(structured), 2)
+        for row in structured:
+            with self.subTest(probe=row["probe"]):
+                row["raw_tokens"] = 16
+                with self.assertRaisesRegex(ValueError, "raw count"):
+                    live.validated_results(report)
+                del row["raw_tokens"]
+
+    def test_count_providers_reject_error_objects_even_with_positive_counts(self):
+        route = router.Route(
+            "model", "model", "count", "direct", True, (0, 0, 0), "model"
+        )
+        for name, field in (("anthropic", "input_tokens"), ("gemini", "totalTokens")):
+            response = {field: 10, "error": {"message": "private"}}
+            with self.subTest(provider=name):
+                with (
+                    patch.object(live, "http_json", return_value=response),
+                    self.assertRaisesRegex(live.FailedRequest, "provider error") as exc,
+                ):
+                    live.call(name, route, live.PROBES["single_tool_schema"], "secret")
+                self.assertNotIn("private", str(exc.exception))
+
     def test_execution_requires_the_full_flag(self):
         with (
             patch(

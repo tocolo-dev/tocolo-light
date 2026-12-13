@@ -168,7 +168,29 @@ def _require_api_key(env_name: str) -> str:
     return key
 
 
+def check_text_probe(probe, target):
+    # A dropped control would disappear from both the estimate and the wire
+    # hash. Require a deliberate mapping before extending these fixed probes.
+    if (
+        probe.keys() - {"name", "messages", "system", "tools"}
+        or ("system" in probe and not isinstance(probe["system"], str))
+        or not probe.get("messages")
+        or any(
+            message.keys() != {"role", "content"}
+            or message["role"] not in ("user", "assistant")
+            or not isinstance(message["content"], str)
+            for message in probe["messages"]
+        )
+        or any(
+            tool.keys() - {"name", "description", "parameters"}
+            for tool in probe.get("tools", ())
+        )
+    ):
+        raise ValueError(f"unmapped {target} probe field")
+
+
 def to_openai_chat(probe: dict, model: str) -> dict:
+    check_text_probe(probe, "Chat")
     msgs = []
     if "system" in probe:
         msgs.append({"role": "system", "content": probe["system"]})
@@ -180,12 +202,7 @@ def to_openai_chat(probe: dict, model: str) -> dict:
 
 
 def to_anthropic_payload(probe: dict, model: str) -> dict:
-    # A dropped control would disappear from both the estimate and the wire hash.
-    if probe.keys() - {"name", "messages", "system", "tools"} or any(
-        tool.keys() - {"name", "description", "parameters"}
-        for tool in probe.get("tools", ())
-    ):
-        raise ValueError("unmapped Anthropic probe field")
+    check_text_probe(probe, "Anthropic")
     req = {"model": model, "messages": probe["messages"]}
     if "system" in probe:
         req["system"] = probe["system"]
@@ -219,6 +236,7 @@ def _uppercase_gemini_schema(schema: dict) -> dict:
 
 
 def to_gemini_payload(probe: dict) -> dict:
+    check_text_probe(probe, "Gemini")
     contents = []
     for m in probe["messages"]:
         role = "model" if m["role"] == "assistant" else "user"
@@ -290,7 +308,10 @@ SUITES = {
 
 def plain_text(probe):
     return (
-        len(probe["messages"]) == 1 and "system" not in probe and "tools" not in probe
+        len(probe["messages"]) == 1
+        and probe["messages"][0]["role"] == "user"
+        and "system" not in probe
+        and "tools" not in probe
     )
 
 
@@ -300,17 +321,24 @@ def payload(provider, model, probe, endpoint):
     if provider == "gemini":
         return to_gemini_payload(probe)
     if endpoint == router.EMBED:
+        check_text_probe(probe, "embedding")
+        if not plain_text(probe):
+            raise ValueError("embedding probes require one plain user input")
         return {"model": model, "input": probe["messages"][0]["content"]}
     return to_openai_chat(probe, model)
+
+
+def count_body(provider, model, body):
+    if provider == "gemini":
+        return {"generateContentRequest": {"model": "models/" + model, **body}}
+    return body
 
 
 def wire_body(provider, route, probe):
     body = payload(provider, route.remote, probe, route.endpoint)
     if provider == "openrouter":
         return route.body(body)
-    if provider == "gemini":
-        return {"generateContentRequest": {"model": "models/" + route.remote, **body}}
-    return body
+    return count_body(provider, route.remote, body)
 
 
 def estimate(counter, provider, local, probe, endpoint):
@@ -642,30 +670,31 @@ def call(provider, route, probe, key):
             wire,
             {"x-api-key": key, "anthropic-version": "2023-06-01"},
         )
-        return {
-            "live_tokens": router.tokens(response.get("input_tokens")),
-            "upstream": provider,
-            "served": model,
-        }
-    if provider == "gemini":
+        field = "input_tokens"
+    elif provider == "gemini":
         slug = urllib.parse.quote(model, safe="")
         response = http_json(
             f"https://generativelanguage.googleapis.com/v1beta/models/{slug}:countTokens",
             wire,
             {"x-goog-api-key": key},
         )
-        return {
-            "live_tokens": router.tokens(response.get("totalTokens")),
-            "upstream": provider,
-            "served": model,
-        }
+        field = "totalTokens"
+    else:
+        response = http_json(
+            f"{router.API}/{route.endpoint}",
+            wire,
+            {"Authorization": f"Bearer {key}"},
+        )
+        return router.observation(response, model, route.canonical, route.endpoint)
 
-    response = http_json(
-        f"{router.API}/{route.endpoint}",
-        wire,
-        {"Authorization": f"Bearer {key}"},
-    )
-    return router.observation(response, model, route.canonical, route.endpoint)
+    if not isinstance(response, dict) or "error" in response:
+        raise FailedRequest("provider error")
+    # Neither direct count endpoint reports the served revision.
+    return {
+        "live_tokens": router.tokens(response.get(field)),
+        "upstream": provider,
+        "served": model,
+    }
 
 
 def score(rows):
@@ -864,9 +893,21 @@ def validated_results(report):
     seen = set()
     for old, planned in zip(saved, plan_rows):
         probe = PROBES[old["probe"]]
-        encoded = encode_body(payload(provider, old["model"], probe, old["endpoint"]))
-        if hashlib.sha256(encoded).hexdigest() != old["probe_sha256"]:
+        body = payload(provider, old["model"], probe, old["endpoint"])
+        if hashlib.sha256(encode_body(body)).hexdigest() != old["probe_sha256"]:
             raise ValueError(f"probe changed: {old['probe']}")
+        # Direct count requests have no price-dependent routing fields.
+        # Also check the outer request, which selects the model for Gemini.
+        if provider != "openrouter":
+            wire = encode_body(count_body(provider, old["model"], body))
+            if old["endpoint"] != "count" or (
+                hashlib.sha256(wire).hexdigest() != planned["request_sha256"]
+            ):
+                raise ValueError("direct count request changed")
+            if "error" not in old and old.get("upstream") != provider:
+                raise ValueError("unexpected count provider")
+        if not plain_text(probe) and ("raw_tokens" in old or "raw_quality" in old):
+            raise ValueError("unexpected raw count for structured probe")
         pair = (old["model"], old["probe"])
         if pair in seen or any(old.get(k) != v for k, v in planned.items()):
             raise ValueError("duplicate or changed probe receipt")
