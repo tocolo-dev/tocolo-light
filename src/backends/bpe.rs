@@ -28,12 +28,12 @@ pub(crate) const O200K_BASE_PAT_STR: &str = concat!(
 );
 
 const CL100K_BASE_PAT_STR: &str = r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s";
-const TEKKEN_V7_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+pub(super) const TEKKEN_V7_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const TEKKEN_LARGE4_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const KIMI_PAT_STR: &str = r"[\p{Han}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const QWEN_7B_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
-const QWEN_4_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
-const LLAMA3_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+pub(super) const QWEN_4_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+pub(super) const LLAMA3_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(crate) const DEEPSEEK_STAGE2_PAT_STR: &str = r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"##;
 /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 embed literal CR/LF bytes inside their JSON regex.
 pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
@@ -45,6 +45,7 @@ pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
     "\r\n",
     r##"]+|\s+(?!\S)|\s+"##
 );
+pub(crate) const FLINT_STAGE2_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(crate) const GPT2_BYTELEVEL_PAT_STR: &str =
     r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
 
@@ -371,8 +372,8 @@ pub(crate) enum AsciiFastPath {
         eof_ws_first: bool,
         include_marks: bool,
     },
-    /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 stage-2 pattern.
-    DeepSeekStage2,
+    /// These splits can leave unmatched runs between words or symbols.
+    Gapped(GapPattern),
     /// Standard GPT-2 ByteLevel `use_regex=true` pattern (Cohere Aya/Command-A, Whisper, Granite).
     Gpt2ByteLevel,
 }
@@ -451,8 +452,9 @@ impl CoreBPE {
                 include_marks: true,
             },
             DEEPSEEK_STAGE2_PAT_STR | DEEPSEEK_STAGE2_LITERAL_PAT_STR => {
-                AsciiFastPath::DeepSeekStage2
+                AsciiFastPath::Gapped(GapPattern::DeepSeek)
             }
+            FLINT_STAGE2_PAT_STR => AsciiFastPath::Gapped(GapPattern::Flint),
             GPT2_BYTELEVEL_PAT_STR => AsciiFastPath::Gpt2ByteLevel,
             _ => AsciiFastPath::None,
         }
@@ -627,8 +629,14 @@ impl CoreBPE {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 });
             }
-            AsciiFastPath::DeepSeekStage2 => {
-                return self.count_scanned(text, deepseek_stage2_ascii_next_safe);
+            AsciiFastPath::Gapped(pattern) => {
+                let mut total = 0;
+                let mut cache = MergeCache::for_len(text.len());
+                pattern.visit(text, false, |start, end| {
+                    total += self.count_piece_cached(&text.as_bytes()[start..end], cache.as_mut());
+                    true
+                });
+                return total;
             }
             AsciiFastPath::Gpt2ByteLevel => {
                 return self.count_scanned(text, gpt2_bytelevel_ascii_next_safe);
@@ -752,7 +760,7 @@ impl CoreBPE {
     }
 
     /// Only these pretokenizers partition the entire string into nonempty
-    /// pieces. Custom regexes and DeepSeek's second stage can skip bytes.
+    /// pieces. Custom regexes and gapped splits can skip bytes.
     #[inline]
     pub(crate) fn covers_all_bytes(&self) -> bool {
         matches!(
@@ -1031,8 +1039,8 @@ impl CoreBPE {
                 |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
                 f,
             ),
-            AsciiFastPath::DeepSeekStage2 => {
-                self.for_each_scanned(text, deepseek_stage2_ascii_next_safe, f)
+            AsciiFastPath::Gapped(pattern) => {
+                pattern.visit(text, false, f);
             }
             AsciiFastPath::Gpt2ByteLevel => {
                 self.for_each_scanned(text, gpt2_bytelevel_ascii_next_safe, f)
@@ -1560,7 +1568,7 @@ fn scan_ascii_piece(mode: AsciiFastPath, text: &str, pos: usize) -> Option<usize
             eof_ws_first,
             ..
         } => leading_contraction_ascii_next_safe(s, pos, digits, eof_ws_first),
-        AsciiFastPath::DeepSeekStage2 => deepseek_stage2_ascii_next_safe(s, pos),
+        AsciiFastPath::Gapped(_) => None,
         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(s, pos),
         AsciiFastPath::None => None,
     };
@@ -1717,8 +1725,61 @@ pub(crate) fn leading_contraction_ascii_next_safe(
     scan_ws_safe(s, pos, eof_ws_first)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GapPattern {
+    DeepSeek,
+    Flint,
+}
+
+impl GapPattern {
+    #[inline]
+    fn next(self, text: &str, pos: usize) -> Option<usize> {
+        match self {
+            Self::DeepSeek => deepseek_stage2_ascii_next_safe(text.as_bytes(), pos)
+                .or_else(|| deepseek_stage2_utf8_next(text, pos)),
+            Self::Flint => {
+                let (c, next) = next_char_at(text, pos)?;
+                match_split_case_prefix(text, pos, c, next, true)
+                    .or_else(|| punct_or_space(text, pos, c, next))
+            }
+        }
+    }
+
+    /// Hugging Face Isolated splits preserve an unmatched run as one piece.
+    /// Match-only patterns skip it. Scan forward once to avoid exhausting
+    /// the regex backtracking budget while searching for the next match.
+    pub(crate) fn visit(
+        self,
+        text: &str,
+        isolated_gaps: bool,
+        mut emit: impl FnMut(usize, usize) -> bool,
+    ) -> bool {
+        let bytes = text.as_bytes();
+        if !bytes.is_empty() && bytes.iter().all(u8::is_ascii_digit) {
+            return !isolated_gaps || emit(0, bytes.len());
+        }
+        let mut pos = 0;
+        let mut gap_start = 0;
+        while pos < bytes.len() {
+            let Some(end) = self.next(text, pos) else {
+                pos = text.ceil_char_boundary(pos + 1);
+                continue;
+            };
+            if isolated_gaps && gap_start < pos && !emit(gap_start, pos) {
+                return false;
+            }
+            if !emit(pos, end) {
+                return false;
+            }
+            pos = end;
+            gap_start = end;
+        }
+        !isolated_gaps || gap_start == pos || emit(gap_start, pos)
+    }
+}
+
 #[inline(always)]
-pub(crate) fn deepseek_stage2_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+fn deepseek_stage2_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
     if b0 >= 0x80 {
@@ -1778,7 +1839,7 @@ pub(crate) fn deepseek_stage2_ascii_next_safe(s: &[u8], pos: usize) -> Option<us
         return scan_ws_safe(s, pos, false);
     }
 
-    // Unmatched ASCII byte (e.g. lone digit or C0 control): fall back to regex for exact gap behavior.
+    // Unmatched ASCII byte, e.g. a lone digit or a C0 control.
     None
 }
 
@@ -2026,7 +2087,7 @@ pub(crate) fn scan_utf8_fast_path(mode: AsciiFastPath, text: &str, pos: usize) -
             eof_ws_first,
             include_marks,
         } => leading_contraction_utf8_next(text, pos, digits, eof_ws_first, include_marks),
-        AsciiFastPath::DeepSeekStage2 => deepseek_stage2_utf8_next(text, pos),
+        AsciiFastPath::Gapped(pattern) => pattern.next(text, pos),
         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_utf8_next(text, pos),
         AsciiFastPath::None => None,
     }
@@ -2182,14 +2243,14 @@ fn match_split_case_word(text: &str, alpha_start: usize, contractions: bool) -> 
     None
 }
 
-fn split_case_utf8_next(
+#[inline]
+fn match_split_case_prefix(
     text: &str,
     pos: usize,
+    c0: char,
+    next0: usize,
     contractions: bool,
-    digits: DigitMode,
-    slash_after_punct: bool,
 ) -> Option<usize> {
-    let (c0, next0) = next_char_at(text, pos)?;
     let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_number(c0);
     if can_prefix {
         // When `c0` is a combining mark (`\p{M}`), it belongs to both `[^\r\n\p{L}\p{N}]` and `L`.
@@ -2208,6 +2269,20 @@ fn split_case_utf8_next(
         return Some(end);
     }
 
+    None
+}
+
+fn split_case_utf8_next(
+    text: &str,
+    pos: usize,
+    contractions: bool,
+    digits: DigitMode,
+    slash_after_punct: bool,
+) -> Option<usize> {
+    let (c0, next0) = next_char_at(text, pos)?;
+    if let Some(end) = match_split_case_prefix(text, pos, c0, next0, contractions) {
+        return Some(end);
+    }
     if is_uni_number(c0) {
         return scan_digits_utf8(text, pos, digits);
     }
@@ -2346,6 +2421,11 @@ fn deepseek_stage2_utf8_next(text: &str, pos: usize) -> Option<usize> {
         }
         return Some(cur);
     }
+    punct_or_space(text, pos, c0, next0)
+}
+
+#[inline]
+fn punct_or_space(text: &str, pos: usize, c0: char, next0: usize) -> Option<usize> {
     // Branch 3: ` ?[\p{P}\p{S}]+[\r\n]*`
     let punct_start = if c0 == ' ' { next0 } else { pos };
     if let Some((cp, mut cur)) = next_char_at(text, punct_start)
@@ -2496,6 +2576,40 @@ mod tests {
     }
 
     #[test]
+    fn split_keeps_long_gaps_intact_and_marks_the_next_prefix() {
+        for pattern in [GapPattern::DeepSeek, GapPattern::Flint] {
+            let gap = "\u{200b}".repeat(32_768);
+            // The last unmatched scalar before a letter or mark belongs to the
+            // next word. Punctuation cannot absorb that prefix.
+            for suffix in ["한글", "\u{301}x", "!", ""] {
+                let text = format!("{gap}{suffix}");
+                let gap_end = gap.len() - if matches!(suffix, "!" | "") { 0 } else { 3 };
+                for isolated in [true, false] {
+                    let mut parts = Vec::new();
+                    assert!(pattern.visit(&text, isolated, |a, b| {
+                        parts.push(a..b);
+                        true
+                    }));
+                    let mut expected = Vec::new();
+                    if isolated {
+                        expected.push(0..gap_end);
+                    }
+                    if !suffix.is_empty() {
+                        expected.push(gap_end..text.len());
+                    }
+                    assert_eq!(parts, expected);
+                }
+            }
+            let mut seen = 0;
+            assert!(!pattern.visit("abc\0\0!x", true, |_, _| {
+                seen += 1;
+                seen < 2
+            }));
+            assert_eq!(seen, 2);
+        }
+    }
+
+    #[test]
     fn all_ascii_scanners_match_fancy_regex_exhaustively() {
         let patterns: &[(&str, &str)] = &[
             ("o200k", O200K_BASE_PAT_STR),
@@ -2507,6 +2621,7 @@ mod tests {
             ("qwen_7b", QWEN_7B_PAT_STR),
             ("qwen_4", QWEN_4_PAT_STR),
             ("deepseek_stage2", DEEPSEEK_STAGE2_PAT_STR),
+            ("flint_stage2", FLINT_STAGE2_PAT_STR),
             ("deepseek_stage2_literal", DEEPSEEK_STAGE2_LITERAL_PAT_STR),
             ("gpt2_bytelevel", GPT2_BYTELEVEL_PAT_STR),
         ];
@@ -2523,6 +2638,14 @@ mod tests {
             for (name, re, fp) in &compiled {
                 let expected: Vec<&str> = re.find_iter(s).map(|m| m.unwrap().as_str()).collect();
                 let mut actual = Vec::new();
+                if let AsciiFastPath::Gapped(pattern) = fp {
+                    assert!(pattern.visit(s, false, |start, end| {
+                        actual.push(&s[start..end]);
+                        true
+                    }));
+                    assert_eq!(actual, expected, "{name} mismatch on {s:?}");
+                    continue;
+                }
                 let mut pos = 0;
                 while pos < s.len() {
                     if let Some(end) = scan_ascii_piece(*fp, s, pos) {

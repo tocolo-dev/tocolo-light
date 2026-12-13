@@ -9,10 +9,9 @@
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, MAX_REGEX_BACKTRACK_ERRORS,
-    MergeCache, compile_bounded_fancy_regex, deepseek_stage2_ascii_next_safe,
-    gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
-    leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_7, random_hash_seed,
-    scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
+    MergeCache, compile_bounded_fancy_regex, gpt2_bytelevel_ascii_next_safe, hot_short_index,
+    is_uni_number, leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_7,
+    random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, MatchKind};
 use fancy_regex::Regex;
@@ -1507,13 +1506,17 @@ impl ByteLevelBpe {
                 } => self.count_scanned(text, lazy, *fast_ascii, *isolated_gaps, |s, p| {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 }),
-                AsciiFastPath::DeepSeekStage2 => self.count_scanned(
-                    text,
-                    lazy,
-                    *fast_ascii,
-                    *isolated_gaps,
-                    deepseek_stage2_ascii_next_safe,
-                ),
+                AsciiFastPath::Gapped(pattern) => {
+                    let mut total = 0;
+                    let mut cache = MergeCache::for_len(text.len());
+                    pattern.visit(text, *isolated_gaps, |start, end| {
+                        total += self
+                            .count_piece_cached(&text.as_bytes()[start..end], cache.as_mut())
+                            as u64;
+                        true
+                    });
+                    total
+                }
                 AsciiFastPath::Gpt2ByteLevel => self.count_scanned(
                     text,
                     lazy,
@@ -1554,6 +1557,16 @@ impl ByteLevelBpe {
                 ..
             }
         );
+        let single_digits = matches!(
+            fast_ascii,
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::Single,
+                ..
+            } | AsciiFastPath::SplitCase {
+                digits: DigitMode::Single,
+                ..
+            }
+        );
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0u64;
@@ -1567,8 +1580,18 @@ impl ByteLevelBpe {
             }
             .or_else(|| scan(bytes, pos))
             .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
-            if let Some(end) = scanned {
-                total += self.count_piece_cached(&bytes[pos..end], cache.as_mut()) as u64;
+            if let Some(mut end) = scanned {
+                // Single-number patterns isolate each ASCII digit as one
+                // byte. Added tokens and sparse vocabularies have already
+                // been handled before this loop.
+                if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                    total += (end - pos) as u64;
+                } else {
+                    total += self.count_piece_cached(&bytes[pos..end], cache.as_mut()) as u64;
+                }
                 pos = end;
             } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
                 let next = text.ceil_char_boundary(pos + 1);
@@ -2050,11 +2073,8 @@ fn visit_stages(
             };
             let bytes = text.as_bytes();
             let mut pos = 0usize;
-            if *fast_ascii == AsciiFastPath::DeepSeekStage2
-                && !bytes.is_empty()
-                && bytes.iter().all(u8::is_ascii_digit)
-            {
-                return !(*isolated_gaps && !emit(0, bytes.len()));
+            if let AsciiFastPath::Gapped(pattern) = *fast_ascii {
+                return pattern.visit(text, *isolated_gaps, emit);
             }
             if *fast_ascii != AsciiFastPath::None {
                 let right_group3 = matches!(
@@ -2090,11 +2110,8 @@ fn visit_stages(
                             eof_ws_first,
                             ..
                         } => leading_contraction_ascii_next_safe(bytes, pos, digits, eof_ws_first),
-                        AsciiFastPath::DeepSeekStage2 => {
-                            deepseek_stage2_ascii_next_safe(bytes, pos)
-                        }
                         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(bytes, pos),
-                        AsciiFastPath::None => None,
+                        AsciiFastPath::None | AsciiFastPath::Gapped(_) => None,
                     })
                     .or_else(|| scan_utf8_fast_path(*fast_ascii, text, pos));
                     if let Some(end) = scanned {
@@ -2691,6 +2708,49 @@ mod unit_tests {
     use super::*;
 
     #[test]
+    fn long_gaps_merge_as_one_piece_in_single_and_chained_splits() {
+        use crate::backends::bpe::{DEEPSEEK_STAGE2_LITERAL_PAT_STR, FLINT_STAGE2_PAT_STR};
+        let (bytes, _) = gpt2_byte_maps();
+        let mut vocab: serde_json::Map<_, _> = bytes
+            .into_iter()
+            .enumerate()
+            .map(|(id, c)| (c.to_string(), id.into()))
+            .collect();
+        // One merge for a pair of NUL bytes. Isolated gaps keep the entire
+        // run, even when finding the next match would hit the regex limit.
+        let nul = bytes[0].to_string();
+        vocab.insert(nul.repeat(2), 256.into());
+        let text = "\0".repeat(65_536);
+        for pattern in [DEEPSEEK_STAGE2_LITERAL_PAT_STR, FLINT_STAGE2_PAT_STR] {
+            let mut spec = serde_json::json!({
+                "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+                    {"type":"Split","pattern":{"Regex":pattern},"behavior":"Isolated"},
+                    {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+                ]},
+                "model":{"type":"BPE","vocab":vocab,"merges":[[nul,nul]]}
+            });
+            for chained in [false, true] {
+                if chained {
+                    let digits = serde_json::json!({
+                        "type":"Split","pattern":{"Regex":DIGITS_UP_TO_3_PAT},"behavior":"Isolated"
+                    });
+                    spec["pre_tokenizer"]["pretokenizers"]
+                        .as_array_mut()
+                        .unwrap()
+                        .insert(0, digits);
+                }
+                let bpe = ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(bpe.count(&text), 32_768);
+                let spans = bpe.token_spans(&text).unwrap();
+                assert_eq!(spans.len(), 32_768);
+                assert!(spans.iter().all(|span| span.len() == 2));
+            }
+        }
+    }
+
+    #[test]
     fn checkpoint_split_does_not_change_the_serialized_tokenizer() {
         let (bytes, _) = gpt2_byte_maps();
         let mut vocab: serde_json::Map<_, _> = bytes
@@ -2991,6 +3051,36 @@ mod unit_tests {
             ]},
             "model":{"type":"BPE","vocab":vocab,"merges":[["a","b"],["a","."],["Ċ","Ċ"]]}
         })
+    }
+
+    #[test]
+    fn digit_runs_respect_split_rules_and_added_tokens() {
+        use crate::backends::bpe::{LLAMA3_PAT_STR, QWEN_4_PAT_STR, TEKKEN_V7_PAT_STR};
+        let mut spec = literal_bpe();
+        spec["normalizer"] = serde_json::Value::Null;
+        spec["added_tokens"][0]["content"] = "234".into();
+        spec["model"]["vocab"]["12"] = 262.into();
+        spec["model"]["merges"] = serde_json::json!([["1", "2"]]);
+        for (pattern, pair_tokens) in [
+            (QWEN_4_PAT_STR, 2),
+            (TEKKEN_V7_PAT_STR, 2),
+            (LLAMA3_PAT_STR, 1),
+        ] {
+            spec["pre_tokenizer"]["pretokenizers"] = serde_json::json!([
+                {"type":"Split","pattern":{"Regex":pattern},"behavior":"Isolated"},
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}
+            ]);
+            let bpe = ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(bpe.count("12"), pair_tokens);
+            assert_eq!(bpe.count("12345"), 3); // "1", "234", "5"
+            let text = "12".repeat(4096) + "한234１２";
+            assert_eq!(
+                bpe.count(&text),
+                bpe.token_spans(&text).unwrap().len() as u64
+            );
+        }
     }
 
     #[test]
