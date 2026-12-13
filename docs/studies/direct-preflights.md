@@ -41,6 +41,23 @@ WAPE is the sum of absolute errors divided by the sum of reference counts. Only 
 
 Two Claude replies carried references to specific source blocks. The first pass missed 32 and 36 tokens. The [follow-up](#claude-documents) corrected both. That is a retrospective result. The table preserves the original scores. An earlier 56-request panel used to diagnose wide calls and mixed PDFs is excluded.
 
+## Gemini Developer preflight experiment
+
+We tested how closely a local estimate could predict `countTokens` for `gemini-3.8-flash` on the Developer API. Tocolo still returns its SDK-oriented estimate. **The experimental adjustments below are outside the library.**
+
+We used 56 synthetic requests to explore the rules. Counting one extra token per content turn, no extra system frame and no charge for the tested response schemas explained the text results. For function declarations and replies, we counted a structured representation inspired by the [Gemma 4 template](https://huggingface.co/google/gemma-4-E4B-it/blob/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c/chat_template.jinja). For media we kept the image grid and used the [nominal 560 tokens per default PDF page](https://ai.google.dev/gemini-api/docs/document-processing#tokens-and-billing). The experiment matched 55 totals. It missed a one-second WAV by seven tokens.
+
+We froze those rules and saved predictions for 16 independently written requests about a fictional sound museum before submitting them. The cases used English and Korean, one to five turns, and the default media resolution. All 16 requests returned counts. Each error column sums absolute differences in input tokens.
+
+| Input | Cases | Provider total | Library error | Experimental error |
+| --- | ---: | ---: | ---: | ---: |
+| Text, system and history | 6 | 274 | 16 | 0 |
+| Typed and JSON response schemas | 2 | 81 | 11 | 0 |
+| Function declarations and a prior result | 4 | 490 | 286 | 0 |
+| PDFs, an image and mixed attachments | 4 | 5,099 | 202 | 0 |
+
+The new requests tested one service, one model alias and one date. No generation accompanied this second set. The [paired PDF example](#what-a-preflight-can-establish) shows why the same 560-token rule can overstate generation usage. The experiment provides no calibration for Vertex AI, Interactions, cached content, large histories or managed tools.
+
 ## Claude documents
 
 [Enabling citations](https://platform.claude.com/docs/en/build-with-claude/citations#token-costs) changed the request by 515 tokens in both Sonnet 4.6 examples. It added an estimated 483 tokens once and 16 per chunk for the two chunks in each file. Changing the number of documents, pages and boundaries separated these effects.

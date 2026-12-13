@@ -288,7 +288,7 @@ Long runs outside the matched alternatives were segmented incorrectly for DeepSe
 
 ### V-080 · Template history could carry an incorrect exact label
 
-The [template checks](../tests/user_message.rs) cover LFM's treatment of old and current reasoning and Ergo's handling of a later system message. Ambiguous message boundaries keep estimate quality. Use `reasoning_content` consistently in [application inputs](../docs/application.md).
+The [template checks](../tests/user_message.rs) cover LFM's treatment of old and current reasoning and Ergo's handling of a later system message. Ambiguous message boundaries keep estimate quality. A message-level `thinking` trace previously gave 19 and 17 tokens on LFM3 and LFM2.5 where both pinned templates gave 21. The [Chat adapter](../src/request/openai.rs) now rejects that ambiguous field. Use `reasoning_content` consistently in [application inputs](../docs/application.md#structured-requests).
 
 ### V-081 · A media selection could disappear during conversion
 
@@ -325,7 +325,7 @@ TOCOLO_LIBRARY="$LIB" python3 scripts/eval/score_nova.py --fetch \
 
 ### V-018 · Sampled intervals still miss some periodic and localized changes
 
-The V-017 stress corpus is deliberately adversarial and the intervals covered 88.1% of non-fallback cases. Windows whose normalization loses source offsets now contribute to the same boundary allowance used for engines without spans. A localized high-density block can still fall entirely between windows. Use the hard context check for admission. Evaluate window placement, coverage, width and extra reads together before changing defaults.
+The V-017 stress corpus is deliberately adversarial and the intervals covered 88.1% of non-fallback cases. Windows whose normalization loses source offsets now contribute to the same boundary allowance used for engines without spans. A localized high-density block can still fall entirely between windows. Shorter 512-byte windows with 64 to 2,048 strata improved coverage on 1,120 synthetic burst cases from 827 to 1,040. They also increased the 95th percentile relative error on 448 ordinary cases from 2.42% to 3.09% and roughly doubled file reads. Retain the defaults and use the hard context check for admission. Evaluate window placement, coverage, width and extra reads together before changing defaults.
 
 ### V-019 · Nova replies include unexplained tokens
 
@@ -360,6 +360,8 @@ For [Claude citations](../docs/studies/direct-preflights.md#claude-documents), t
 [Recorded responses](../docs/studies/gemini-media.md#why-a-total-can-still-differ) from the Developer API and Vertex AI diverge on ordinary text, tools, structured output and some media. Keep the SDK-oriented text count. Detailed requests flag the fixed legacy PDF allowance. Before adding endpoint-specific behavior, compare identical bodies directly on each service, verify the returned model version after redirects and separate preflight, generation and cache metrics. A gateway cannot establish which settings either direct endpoint used.
 
 The same Developer API model also classified one PDF differently at [preflight and generation](../docs/studies/direct-preflights.md#what-a-preflight-can-establish). Store the returned modality breakdown when it reconciles with the total. Keep any service-specific experiments outside the default SDK estimate until both services can be checked in the same window.
+
+A [Gemini 3.8 Flash experiment](../docs/studies/direct-preflights.md#gemini-developer-preflight-experiment) matched all 16 new Developer preflights. Keep the SDK estimate as the default. Before choosing an interface, distinguish the serving platform and the operation being predicted. Check paired generation on new requests and test the same settings against Vertex AI.
 
 ### V-072 · Final usage can include work missing from the input
 
