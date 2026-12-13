@@ -651,6 +651,31 @@ fn unpadded_file_len(file: &mut File, mut end: u64) -> std::io::Result<u64> {
     Ok(0)
 }
 
+// File metadata and a caller-defined sampling budget can select a full
+// count even when a contiguous buffer of that size cannot be allocated.
+#[cfg(feature = "fs")]
+fn read_for_full_count(reader: impl std::io::Read, n: u64) -> Result<String, Error> {
+    use std::io::Read;
+    let capacity =
+        usize::try_from(n).map_err(|_| Error::Invalid("file exceeds addressable size".into()))?;
+    let mut text = String::new();
+    text.try_reserve_exact(capacity)
+        .map_err(|_| Error::Invalid("cannot allocate full-count file buffer".into()))?;
+    reader.take(n).read_to_string(&mut text)?;
+    Ok(text)
+}
+
+#[cfg(all(test, feature = "fs"))]
+#[test]
+fn full_count_checks_size_and_limits_reads_to_the_snapshot() {
+    assert!(matches!(
+        read_for_full_count(std::io::empty(), u64::MAX),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(read_for_full_count(&b"abcdef"[..], 3).unwrap(), "abc");
+    assert_eq!(read_for_full_count(&b"abc"[..], 6).unwrap(), "abc");
+}
+
 fn requires_full_count(n: u64, options: SampleOptions, min_strata: usize) -> bool {
     let budget = ((n as f64) * options.max_sample_fraction).floor() as u64;
     (min_strata as u64).saturating_mul(options.window_bytes as u64) >= budget
@@ -775,10 +800,9 @@ impl Counter {
         };
 
         let full_count = |mut file: File| -> Result<SampledCount, Error> {
-            use std::io::{Read, Seek, SeekFrom};
+            use std::io::{Seek, SeekFrom};
             file.seek(SeekFrom::Start(0))?;
-            let mut text = String::with_capacity(usize::try_from(n).unwrap_or(0));
-            file.take(n).read_to_string(&mut text)?;
+            let text = read_for_full_count(file, n)?;
             if (text.len() as u64) < n {
                 return self.estimate_sampled(&text, options);
             }

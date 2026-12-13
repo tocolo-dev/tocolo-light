@@ -1,10 +1,10 @@
 """Stress sampled intervals against full local counts, including periodic UTF-8."""
 
 import argparse
-from pathlib import Path
 import random
 import statistics
 import tempfile
+from pathlib import Path
 
 from accuracy import agreement, breakdown
 from common import ROOT, require, write
