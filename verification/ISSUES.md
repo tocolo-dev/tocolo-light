@@ -310,6 +310,14 @@ Preparation binds each name to its observed count. The [report checker](../scrip
 
 The source checkout built while the packaged test suite failed to find `tests/request_media/documents.rs`. The package now includes Rust tests recursively. The [consumer check](../scripts/verification/run.py) compiles and runs tests from the built crate.
 
+### V-086 · A generic history charge missed default checkpoint prompts
+
+A three-turn Midm conversation used 538 tokens in the pinned renderer. Its isolated messages and a generic chat allowance accounted for only 37. The [measured history estimates](../docs/studies/user-messages.md#text-history-estimates) use the default or caller-supplied prompt and retain an estimate label. The [regression suite](../tests/user_message/dialogue.rs) checks template and tokenizer digests, rendered counts, ignored inputs and profile totals.
+
+### V-087 · A history could fit after one drop and overflow after two
+
+Removing a named turn can switch the counting method. An earlier system message can also become the initial instruction. On a Qwen3.8 example the first drop brought 41 tokens down to 36, then the second raised the count to 71. The [trimmer](../src/request/trim.rs) searches each range with stable framing and recounts the last turn. [Regression cases](../tests/user_message/dialogue.rs) cover both transitions.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs

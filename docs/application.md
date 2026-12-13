@@ -36,6 +36,8 @@ with CounterPool("./tokenizers") as pool:
 
 Use `text_batch` for integer counts in input order. Call `text` once on a representative input to check the counter's method and quality. Single text, raw batch and media buffers preserve embedded NULs.
 
+`exact_text` applies to raw text. Check the returned quality and warnings again for each structured request. For example, a [checkpoint chat history](studies/user-messages.md#text-history-estimates) can include hundreds of default prompt tokens or omit an instruction under its default template. Use `chat_detailed` to see those warnings.
+
 ### Resolve a model ID
 
 Use `models()` to list the catalog. To inspect one entry, call `model_info(id)` in Python or Rust, or `modelInfo(id)` in Node.

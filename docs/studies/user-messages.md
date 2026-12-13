@@ -44,6 +44,27 @@ python3 scripts/eval/verify_user_messages.py --checkpoint ibm-granite/granite-4.
   --cache ./tokenizers --sources ./sources --fetch --output ./granite-check.json
 ```
 
+## Text history estimates
+
+For example, the [library-hours conversation](../../tests/fixtures/history_chat.json) needs **538 tokens** on `K-intelligence/Midm-2.0-Base-Instruct`. The message bodies use 22. The default prompt and generation markers add 500 and the three turn headers add 16. Counting only the bodies or charging the same overhead on every checkpoint misses most of the budget.
+
+With a pinned tokenizer, `count_request` and `chat_detailed` can use [measured framing](../../data/chat_frames.json) for text histories on 126 checkpoint IDs. The IDs share 91 template digests and 69 tokenizer files. These counts return **Estimate** and `checkpoint_chat_framing_estimated`. Keep the exact single-user operation for one plain user string. Hosted aliases can wrap the same vocabulary in different instructions.
+
+- A supplied system instruction may replace a long default. The default templates on Phi-3 Medium, Phi-4 Reasoning and Llama3 ChatQA 1.5 can discard that instruction. Check for `checkpoint_system_ignored`. The analogous warnings for developer text and prior assistant reasoning are `checkpoint_developer_ignored` and `checkpoint_prior_reasoning_ignored`.
+- Tocolo joins adjacent text parts in this estimate and reports `chat_template_content_shape_unverified` on multi-part bodies. A renderer can stringify the list, insert separators or reject it. Use scalar strings where possible.
+- Named messages, tools, media, schema options and unmeasured role combinations take their existing adapter or fallback path. The estimate does not validate a conversation against the checkpoint’s input rules.
+
+[The calibration script](../../scripts/eval/measure_chat_frames.py) measures a default generation prompt with five short probes, then checks the resulting role charges on longer conversations. A newline after punctuation or a leading space can change the encoding. The [runtime](../../src/request/templates/dialogue.rs) counts those boundaries with the message where needed. Optional fields qualify only when changing their content and position gives consistent results. The [tests](../../tests/user_message/dialogue.rs) compare 642 counts against separately rendered inputs, including 163 on 31 checkpoints from the [Korean study](korean-tokenizers.md). These are regression cases shared across IDs.
+
+Use the same pinned sources and environment as above. With the full tokenizer cache, run both checks offline.
+
+```sh
+python3 scripts/eval/measure_chat_frames.py --cache ./tokenizers --sources ./sources
+TOCOLO_TEST_CACHE=./tokenizers cargo test --release --locked --test user_message -- --include-ignored dialogue::
+```
+
+When a pin changes, stage new measurements with `--output-dir ./target/chat-review`. Inspect the diff in both generated files before updating the table and fixtures.
+
 ## Independent absolute request counts
 
 Cloudflare publishes two identical, text-only user inputs across each of three Qwen routes. The table shows reported input usage and the corresponding local result. Each pair is ordered by the thermodynamics question followed by the recursion question. [Qwen 3.7 Max examples](https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-max/) · [Qwen 3.7 Plus examples](https://developers.cloudflare.com/ai/models/alibaba/qwen3.7-plus/) · [Qwen 3.8 Max examples](https://developers.cloudflare.com/ai/models/alibaba/qwen3.8-max/)

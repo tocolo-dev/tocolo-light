@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Measured [text history estimates](docs/studies/user-messages.md#text-history-estimates) for 126 checkpoint IDs. Detailed counts flag ignored instructions. The trimmer checks whether dropping a turn changes the template.
 - Improved [Claude document, citation and parallel tool estimates](docs/studies/claude-messages.md). Detailed results flag unsupported citation histories. Fixed mixed-layout PDF extraction and image accounting after tool results in OpenAI requests. Responses can estimate [partial images and diagrams](docs/studies/direct-preflights.md#figures-on-a-page).
 - Rust callers constructing `ResponsesPart::InputFile` must now set `detail`. Use `Detail::Auto` for the previous default. JSON callers can omit the field. [Native requests](docs/application.md) preserve explicit PDF detail.
 - Chat now rejects a non-null message-level `thinking` field that could silently disappear from an exact count. Use `reasoning_content` for an assistant trace. See [structured requests](docs/application.md#structured-requests).
