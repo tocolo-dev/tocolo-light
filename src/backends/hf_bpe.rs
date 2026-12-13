@@ -1901,6 +1901,22 @@ fn visit_stages(
                 matches!(cp, 0x4E00..=0x9FA5 | 0x3040..=0x309F | 0x30A0..=0x30FF)
             }
             let bytes = text.as_bytes();
+            // The CJK split leaves ASCII digit groups intact. Both terminal
+            // gapped patterns see the whole group as a single unmatched run.
+            if let [
+                PreTokStage::Split {
+                    fast_ascii: AsciiFastPath::Gapped(_),
+                    isolated_gaps,
+                    ..
+                },
+            ] = rest
+                && bytes.iter().all(u8::is_ascii_digit)
+            {
+                return !*isolated_gaps || f(base, base + bytes.len());
+            }
+            if bytes.is_ascii() {
+                return emit(0, bytes.len());
+            }
             let mut pos = 0usize;
             let mut gap_start = 0usize;
             while pos < bytes.len() {
@@ -1930,37 +1946,43 @@ fn visit_stages(
             // Count each decimal run once, then emit right-aligned chunks. Looking
             // ahead with a regex at every candidate exhausts the backtrack limit
             // even on long *non-digit* gaps and invents extra split points.
-            let mut chars = text.char_indices().peekable();
+            let mut chars = text.char_indices();
             let mut gap_start = 0;
-            while let Some((start, c)) = chars.next() {
-                if !is_decimal_digit(c) {
-                    continue;
-                }
+            'runs: while let Some((start, _)) = chars.find(|&(_, c)| is_decimal_digit(c)) {
+                // Consume the first non-digit for the boundary check. Its
+                // bytes stay in the gap emitted before the next valid run.
                 let mut count = 1;
-                while chars.next_if(|&(_, c)| is_decimal_digit(c)).is_some() {
-                    count += 1;
-                }
-                if *require_word_boundary
-                    && chars.peek().is_some_and(|&(_, c)| is_onig_word_char(c))
-                {
-                    continue;
-                }
+                let end = loop {
+                    match chars.next() {
+                        Some((_, c)) if is_decimal_digit(c) => count += 1,
+                        Some((_, c)) if *require_word_boundary && is_onig_word_char(c) => {
+                            continue 'runs;
+                        }
+                        Some((pos, _)) => break pos,
+                        None => break text.len(),
+                    }
+                };
                 if !emit(gap_start, start) {
                     return false;
                 }
-                let end = chars.peek().map_or(text.len(), |&(pos, _)| pos);
+                // Only ASCII decimal runs have one byte per scalar.
+                // For them the group boundaries are already byte offsets.
+                let ascii = end - start == count;
+                let mut digits = text[start..end].chars();
                 let mut chunk_start = start;
                 let mut remaining = (count - 1) % group + 1;
-                for (offset, c) in text[start..end].char_indices() {
-                    remaining -= 1;
-                    if remaining == 0 {
-                        let next = start + offset + c.len_utf8();
-                        if !emit(chunk_start, next) {
-                            return false;
-                        }
-                        chunk_start = next;
-                        remaining = *group;
+                while chunk_start < end {
+                    let next = if ascii {
+                        chunk_start + remaining
+                    } else {
+                        digits.nth(remaining - 1);
+                        end - digits.as_str().len()
+                    };
+                    if !emit(chunk_start, next) {
+                        return false;
                     }
+                    chunk_start = next;
+                    remaining = *group;
                 }
                 gap_start = end;
             }
@@ -3273,6 +3295,39 @@ mod unit_tests {
     }
 
     #[test]
+    fn cjk_and_gapped_splits_preserve_digit_groups_or_skip_them() {
+        use crate::backends::bpe::{DEEPSEEK_STAGE2_LITERAL_PAT_STR, FLINT_STAGE2_PAT_STR};
+        for pattern in [DEEPSEEK_STAGE2_LITERAL_PAT_STR, FLINT_STAGE2_PAT_STR] {
+            for isolated_gaps in [true, false] {
+                let stages = [
+                    PreTokStage::DigitsUpTo3,
+                    PreTokStage::NonAsciiRun,
+                    PreTokStage::Split {
+                        fast_ascii: CoreBPE::detect_fast_path(pattern),
+                        pattern: pattern.into(),
+                        regex: OnceLock::new(),
+                        isolated_gaps,
+                    },
+                ];
+                let mut got = Vec::new();
+                assert!(visit_stages(&stages, "A1234東56", 7, &mut |s, e| {
+                    got.push(s..e);
+                    true
+                }));
+                if isolated_gaps {
+                    assert_eq!(got, [7..8, 8..11, 11..12, 12..15, 15..17]);
+                } else {
+                    assert_eq!(got, [7..8, 12..15]);
+                }
+                assert_eq!(
+                    visit_stages(&stages, "123", 0, &mut |_, _| false),
+                    !isolated_gaps
+                );
+            }
+        }
+    }
+
+    #[test]
     fn cohere_decimal_split_preserves_long_gaps_and_word_boundaries() {
         let spec = serde_json::from_value(serde_json::json!({
             "type":"Sequence","pretokenizers":[
@@ -3297,6 +3352,8 @@ mod unit_tests {
             "x1234a 12345!٤𝟝６7",
             &["x1234a ", "12", "345", "!", "٤", "𝟝６7"],
         );
+        check("123a456!7890", &["123a", "456", "!", "7", "890"]);
+        check("1234!12?3456_", &["1", "234", "!", "12", "?3456_"]);
         for suffix in ["_", "⁀", "²", "Ⅶ", "\u{301}", "한"] {
             let s = format!("x1234{suffix}");
             check(&s, &[&s]);
