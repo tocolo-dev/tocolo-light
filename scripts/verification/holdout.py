@@ -19,6 +19,7 @@ from common import (
     require,
     sha,
 )
+from direct_inputs import INTERLEAVED as INTERLEAVED_BETA
 
 
 def holdout_regressions(rows, baseline, recordings):
@@ -201,9 +202,6 @@ def wire_request(recording, endpoint):
         "inconsistent gateway route",
     )
     return body, digest
-
-
-INTERLEAVED_BETA = "interleaved-thinking-2025-05-14"
 
 
 def interleaved_header(headers):

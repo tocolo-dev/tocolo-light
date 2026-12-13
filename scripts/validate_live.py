@@ -17,8 +17,10 @@ from itertools import groupby
 from pathlib import Path
 
 if __package__:
+    from .verification import accuracy, direct_inputs
     from .verification import live_router as router
 else:
+    from verification import accuracy, direct_inputs
     from verification import live_router as router
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +28,7 @@ LIVE = ROOT / "target/live"
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _MAX_API_KEY_BYTES = 8192
 KEYS = {
+    "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
@@ -201,6 +204,16 @@ def to_openai_chat(probe: dict, model: str) -> dict:
     return req
 
 
+def to_openai_responses(probe, model):
+    check_text_probe(probe, "Responses")
+    req = {"model": model, "input": probe["messages"]}
+    if "system" in probe:
+        req["instructions"] = probe["system"]
+    if "tools" in probe:
+        req["tools"] = [{"type": "function", **tool} for tool in probe["tools"]]
+    return req
+
+
 def to_anthropic_payload(probe: dict, model: str) -> dict:
     check_text_probe(probe, "Anthropic")
     req = {"model": model, "messages": probe["messages"]}
@@ -298,7 +311,9 @@ KOREAN = [
     )
 ]
 PROBES = {p["name"]: p for p in DEFAULT_PROBES + EXTENDED + KOREAN}
+PROBES.update(direct_inputs.PROBES)
 SUITES = {
+    **direct_inputs.SUITES,
     "smoke": ("single_user_english", "unicode_and_code"),
     "full": tuple(p["name"] for p in DEFAULT_PROBES),
     "extended": tuple(p["name"] for p in DEFAULT_PROBES + EXTENDED),
@@ -308,7 +323,8 @@ SUITES = {
 
 def plain_text(probe):
     return (
-        len(probe["messages"]) == 1
+        "native" not in probe
+        and len(probe["messages"]) == 1
         and probe["messages"][0]["role"] == "user"
         and "system" not in probe
         and "tools" not in probe
@@ -316,6 +332,12 @@ def plain_text(probe):
 
 
 def payload(provider, model, probe, endpoint):
+    if "native" in probe:
+        if endpoint != "count":
+            raise ValueError("native probes require a direct count endpoint")
+        return direct_inputs.request(provider, model, probe)
+    if provider == "openai":
+        return to_openai_responses(probe, model)
     if provider == "anthropic":
         return to_anthropic_payload(probe, model)
     if provider == "gemini":
@@ -329,21 +351,28 @@ def payload(provider, model, probe, endpoint):
 
 
 def count_body(provider, model, body):
+    if provider == "anthropic" and "betas" in body:
+        if body["betas"] != [direct_inputs.INTERLEAVED]:
+            raise ValueError("unexpected count header")
+        return {k: v for k, v in body.items() if k != "betas"}
     if provider == "gemini":
         return {"generateContentRequest": {"model": "models/" + model, **body}}
     return body
 
 
-def wire_body(provider, route, probe):
+def request_bodies(provider, route, probe):
+    """Build the provider input and HTTP body together, including for plan review."""
     body = payload(provider, route.remote, probe, route.endpoint)
     if provider == "openrouter":
-        return route.body(body)
-    return count_body(provider, route.remote, body)
+        return body, route.body(body)
+    return body, count_body(provider, route.remote, body)
 
 
 def estimate(counter, provider, local, probe, endpoint):
     request = payload(provider, local, probe, endpoint)
-    if provider == "anthropic":
+    if provider == "openai":
+        result = counter.openai_responses(request)
+    elif provider == "anthropic":
         result = counter.anthropic_messages_detailed(request)
     elif provider == "gemini":
         result = counter.gemini_request_detailed(request)
@@ -390,7 +419,7 @@ def direct_routes(provider, specs, lookup):
         if provider == "gemini":
             remote = remote.removeprefix("google/").removeprefix("models/")
         else:
-            remote = remote.removeprefix("anthropic/")
+            remote = remote.removeprefix(f"{provider}/")
         if not remote or "/" in remote or remote in seen:
             raise ValueError("invalid or duplicate provider model")
         seen.add(remote)
@@ -399,7 +428,7 @@ def direct_routes(provider, specs, lookup):
             raise ValueError(
                 "use remote=local with a canonical local model ID for aliases"
             )
-        if info["provider"] != ("google" if provider == "gemini" else "anthropic"):
+        if info["provider"] != ("google" if provider == "gemini" else provider):
             raise ValueError(f"wrong provider for {remote}")
         if info["task"] not in ("reasoning", "generation"):
             raise ValueError(f"expected a generation model for {remote}")
@@ -442,9 +471,8 @@ def group(route, provider, suite, cache, counter_cls):
             local = estimate(counter, provider, route.local, probe, route.endpoint)
             # Store a price-independent fingerprint of the provider input for
             # later replays, and one of the full HTTP body for plan review.
-            encoded = encode_body(
-                payload(provider, route.remote, probe, route.endpoint)
-            )
+            body, wire = request_bodies(provider, route, probe)
+            encoded = encode_body(body)
             if not route.fits(local):
                 continue
             quote = route.quote(local["local_tokens"], len(encoded))
@@ -456,10 +484,9 @@ def group(route, provider, suite, cache, counter_cls):
                     "match": route.match,
                     "endpoint": route.endpoint,
                     "probe": name,
+                    **({"betas": body["betas"]} if "betas" in body else {}),
                     "probe_sha256": hashlib.sha256(encoded).hexdigest(),
-                    "request_sha256": hashlib.sha256(
-                        encode_body(wire_body(provider, route, probe))
-                    ).hexdigest(),
+                    "request_sha256": hashlib.sha256(encode_body(wire)).hexdigest(),
                     **local,
                     **quote,
                 }
@@ -479,6 +506,8 @@ def sums(rows):
 
 
 def plan(args, counter_cls, lookup, pool_cls=None):
+    if args.suite in direct_inputs.SUITES:
+        direct_inputs.check(args.provider, args.suite)
     auto = args.models == "auto"
     specs = None if auto else specs_from(args.models)
     report = {
@@ -528,7 +557,9 @@ def plan(args, counter_cls, lookup, pool_cls=None):
         )
     else:
         routes = list(direct_routes(args.provider, specs, lookup))
-    required = set(SUITES["korean" if args.suite == "korean" else "smoke"])
+    required = set(
+        SUITES["smoke" if args.suite in ("full", "extended") else args.suite]
+    )
 
     def prepare(route, factory):
         if auto and int(digest(route.remote), 16) % args.shards != args.shard - 1:
@@ -663,12 +694,25 @@ def match_plan(path, current):
 
 def call(provider, route, probe, key):
     model = route.remote
-    wire = wire_body(provider, route, probe)
-    if provider == "anthropic":
+    body, wire = request_bodies(provider, route, probe)
+    if provider == "openai":
         response = http_json(
-            "https://api.anthropic.com/v1/messages/count_tokens",
+            "https://api.openai.com/v1/responses/input_tokens",
             wire,
-            {"x-api-key": key, "anthropic-version": "2023-06-01"},
+            {"Authorization": f"Bearer {key}"},
+        )
+        if (
+            not isinstance(response, dict)
+            or response.get("object") != "response.input_tokens"
+        ):
+            raise FailedRequest("unexpected input count response")
+        field = "input_tokens"
+    elif provider == "anthropic":
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        if body.get("betas"):
+            headers["anthropic-beta"] = direct_inputs.INTERLEAVED
+        response = http_json(
+            "https://api.anthropic.com/v1/messages/count_tokens", wire, headers
         )
         field = "input_tokens"
     elif provider == "gemini":
@@ -689,18 +733,38 @@ def call(provider, route, probe, key):
 
     if not isinstance(response, dict) or "error" in response:
         raise FailedRequest("provider error")
-    # Neither direct count endpoint reports the served revision.
-    return {
+    # Direct count endpoints do not report the served revision.
+    result = {
         "live_tokens": router.tokens(response.get(field)),
         "upstream": provider,
         "served": model,
     }
+    if provider == "gemini":
+        # Keep numeric evidence of how the preflight classified a PDF.
+        # Unknown or partial details must never override the reported total.
+        details = response.get("promptTokensDetails")
+        if isinstance(details, list) and details:
+            counts = {}
+            for item in details:
+                if not isinstance(item, dict):
+                    break
+                kind, n = item.get("modality"), item.get("tokenCount")
+                if kind not in MODALITIES or type(n) is not int or n < 0:
+                    break
+                counts[kind] = counts.get(kind, 0) + n
+            else:
+                if sum(counts.values()) == result["live_tokens"]:
+                    result["modalities"] = counts
+    return result
+
+
+MODALITIES = ("TEXT", "IMAGE", "AUDIO", "VIDEO", "DOCUMENT")
 
 
 def score(rows):
     """Compare like-for-like request totals and raw-text deltas separately."""
     pairs = {}
-    errors = []
+    counts = []
     deltas = []
     by_endpoint = {}
     for row in rows:
@@ -710,11 +774,18 @@ def score(rows):
             continue
         diff = row["local_tokens"] - row["live_tokens"]
         row["diff"] = diff
-        errors.append(diff)
-        by_endpoint.setdefault(row["endpoint"], []).append(diff)
+        pair = (row["local_tokens"], row["live_tokens"])
+        counts.append((row["quality"], *pair))
+        by_endpoint.setdefault(row["endpoint"], []).append(pair)
         if "raw_tokens" not in row or not router.known_upstream(row.get("upstream")):
             continue
-        key = row["model"], row["local_model"], row["served"], row["upstream"]
+        key = (
+            row["model"],
+            row["local_model"],
+            row["served"],
+            row["upstream"],
+            row["endpoint"],
+        )
         anchor = pairs.setdefault(key, row)
         if anchor is not row:
             delta = (row["raw_tokens"] - anchor["raw_tokens"]) - (
@@ -723,21 +794,16 @@ def score(rows):
             row.update(anchor=anchor["probe"], raw_delta_error=delta)
             deltas.append(delta)
 
-    def metrics(diffs):
-        return {
-            "cases": len(diffs),
-            "matches": diffs.count(0),
-            "under": sum(x < 0 for x in diffs),
-            "max_under": max((max(-x, 0) for x in diffs), default=None),
-            "max_abs": max(map(abs, diffs), default=None),
-            "mean_abs": sum(map(abs, diffs)) / len(diffs) if diffs else None,
-        }
-
     return {
-        "requests": metrics(errors),
-        "by_endpoint": {name: metrics(values) for name, values in by_endpoint.items()},
-        "raw_deltas": metrics(deltas),
-        "failed": len(rows) - len(errors),
+        "requests": accuracy.agreement(
+            (local, observed) for _, local, observed in counts
+        ),
+        "by_endpoint": {
+            name: accuracy.agreement(values) for name, values in by_endpoint.items()
+        },
+        **accuracy.breakdown(counts),
+        "raw_deltas": accuracy.differences(deltas),
+        "failed": len(rows) - len(counts),
     }
 
 
@@ -912,12 +978,27 @@ def validated_results(report):
         # Also check the outer request, which selects the model for Gemini.
         if provider != "openrouter":
             wire = encode_body(count_body(provider, old["model"], body))
-            if old["endpoint"] != "count" or (
-                hashlib.sha256(wire).hexdigest() != planned["request_sha256"]
+            if (
+                old["endpoint"] != "count"
+                or old.get("betas") != body.get("betas")
+                or planned.get("betas") != body.get("betas")
+                or hashlib.sha256(wire).hexdigest() != planned["request_sha256"]
             ):
                 raise ValueError("direct count request changed")
             if "error" not in old and old.get("upstream") != provider:
                 raise ValueError("unexpected count provider")
+        if "modalities" in old:
+            details = old["modalities"]
+            if (
+                provider != "gemini"
+                or not isinstance(details, dict)
+                or any(
+                    k not in MODALITIES or type(n) is not int or n < 0
+                    for k, n in details.items()
+                )
+                or sum(details.values()) != old.get("live_tokens")
+            ):
+                raise ValueError("inconsistent count modalities")
         if not plain_text(probe) and ("raw_tokens" in old or "raw_quality" in old):
             raise ValueError("unexpected raw count for structured probe")
         pair = (old["model"], old["probe"])
@@ -1078,7 +1159,7 @@ def main():
     ap.add_argument(
         "--budget-usd",
         default="0.25",
-        help="reserve cap, also limits the allowed key cap",
+        help="OpenRouter reserve and key cap. Direct count endpoints have no quoted price",
     )
     ap.add_argument(
         "--budget-tokens",

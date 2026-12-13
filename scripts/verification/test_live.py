@@ -1,5 +1,6 @@
 """No network or real keys. Exercise selection, cost, receipt and replay boundaries."""
 
+import hashlib
 import json
 import tempfile
 import unicodedata
@@ -9,6 +10,7 @@ from decimal import Decimal
 from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 from scripts import validate_live as live
@@ -68,6 +70,12 @@ class Local:
         return {"total": 11, "quality": "estimate", "method": "embedding"}
 
 
+class DirectCounter(Local):
+    anthropic_messages_detailed = Local.chat_detailed
+    gemini_request_detailed = Local.chat_detailed
+    openai_responses = Local.chat_detailed
+
+
 def plan(
     models="auto",
     budget="1",
@@ -120,7 +128,185 @@ def usage(count=20, cost="0.00003", provider="example"):
     }
 
 
+class NativeCounts(unittest.TestCase):
+    services: ClassVar = {
+        "openai": (
+            "gpt-5-mini",
+            "https://api.openai.com/v1/responses/input_tokens",
+            {"object": "response.input_tokens", "input_tokens": 21},
+            {"Authorization": "Bearer example-key"},
+        ),
+        "anthropic": (
+            "claude-sonnet-4-6",
+            "https://api.anthropic.com/v1/messages/count_tokens",
+            {"input_tokens": 21},
+            {"x-api-key": "example-key", "anthropic-version": "2023-06-01"},
+        ),
+        "gemini": (
+            "gemini-3.8-flash",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:countTokens",
+            {"totalTokens": 21},
+            {"x-goog-api-key": "example-key"},
+        ),
+    }
+
+    def collect(self, service, suite, response=None):
+        name, url, default, headers = self.services[service]
+        info = {
+            "id": name,
+            "provider": "google" if service == "gemini" else service,
+            "task": "generation",
+        }
+        args = SimpleNamespace(
+            provider=service,
+            models=name,
+            suite=suite,
+            budget_usd=Decimal(0),
+            budget_tokens=100_000,
+            cache=None,
+        )
+        with patch.object(
+            live, "http_json", return_value=default if response is None else response
+        ) as post:
+            report, routes = live.plan(args, DirectCounter, {name: info}.__getitem__)
+            post.assert_not_called()
+            journal = StringIO()
+            live.run_probes(report, routes, "example-key", journal)
+            self.assertNotIn("example-key", journal.getvalue())
+            self.assertNotIn("example-key", json.dumps(report))
+            self.assertNotIn("base64,", journal.getvalue())
+            rows = live.validated_results(report)
+            self.assertEqual(len(rows), len(live.SUITES[suite]))
+            for row, call in zip(rows, post.call_args_list, strict=True):
+                address, wire, actual = call.args
+                self.assertEqual(address, url)
+                expected = dict(headers)
+                if row["probe"].endswith("_beta"):
+                    expected["anthropic-beta"] = "interleaved-thinking-2025-05-14"
+                self.assertEqual(actual, expected)
+                self.assertNotIn("betas", wire)
+                self.assertNotIn("raw_tokens", row)
+                self.assertEqual(row["live_tokens"], 21)
+                self.assertEqual(row["endpoint"], "count")
+                self.assertEqual(
+                    row["request_sha256"],
+                    hashlib.sha256(live.encode_body(wire)).hexdigest(),
+                )
+            offline = live.replay(report, None, DirectCounter)
+            self.assertEqual(offline["summary"]["raw_deltas"]["cases"], 0)
+            self.assertEqual(post.call_count, len(rows))
+        return report
+
+    def test_native_suites_only_reach_their_count_endpoints(self):
+        for suite, services in live.direct_inputs.PROVIDERS.items():
+            for provider in live.KEYS:
+                with self.subTest(provider=provider, suite=suite):
+                    if provider in services:
+                        self.collect(provider, suite)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "direct provider"):
+                            live.plan(
+                                SimpleNamespace(provider=provider, suite=suite),
+                                None,
+                                None,
+                            )
+        with self.assertRaisesRegex(ValueError, "direct count"):
+            live.payload("openai", "gpt-5-mini", live.PROBES["bitmap"], router.CHAT)
+        with self.assertRaisesRegex(ValueError, "unrecognized"):
+            live.payload(
+                "openai",
+                "gpt-5-mini",
+                {"name": "bitmap", "native": "pdf-detail"},
+                "count",
+            )
+
+    def test_header_only_changes_are_visible_in_plans_and_replay(self):
+        report = self.collect("anthropic", "interleaved")
+        ordinary, flag, manual, both = report["plan"]
+        for base, beta in [(ordinary, flag), (manual, both)]:
+            self.assertEqual(base["request_sha256"], beta["request_sha256"])
+            self.assertNotEqual(base["probe_sha256"], beta["probe_sha256"])
+            self.assertEqual(beta["betas"], ["interleaved-thinking-2025-05-14"])
+        for key in ("plan", "results"):
+            del report[key][-1]["betas"]
+        report["plan_sha256"] = live.plan_digest(report)
+        with self.assertRaisesRegex(ValueError, "direct count request"):
+            live.validated_results(report)
+
+    def test_responses_protocol_rejects_wrong_envelopes_and_missing_counts(self):
+        for response in (
+            {"input_tokens": 21},
+            {"object": "response", "input_tokens": 21},
+            {"object": "response.input_tokens"},
+            {"object": "response.input_tokens", "input_tokens": True},
+            {"object": "response.input_tokens", "input_tokens": 0},
+            {"object": "response.input_tokens", "input_tokens": 21, "error": "bad"},
+        ):
+            with self.subTest(response=response), self.assertRaises(live.FailedRequest):
+                self.collect("openai", "documents", response)
+
+    def test_only_complete_known_gemini_modality_counts_are_retained(self):
+        details = [
+            {"modality": "DOCUMENT", "tokenCount": 16, "extra": "drop me"},
+            {"modality": "TEXT", "tokenCount": 5},
+        ]
+        for data in [
+            details,
+            details[:1],
+            [{"modality": "other", "tokenCount": 21}],
+            [{"modality": "TEXT", "tokenCount": False}],
+            [None],
+        ]:
+            report = self.collect(
+                "gemini", "documents", {"totalTokens": 21, "promptTokensDetails": data}
+            )
+            row = report["results"][-1]
+            self.assertNotIn("drop me", json.dumps(report))
+            if data == details:
+                self.assertEqual(row["modalities"], {"DOCUMENT": 16, "TEXT": 5})
+                row["modalities"]["TEXT"] = 6
+                with self.assertRaisesRegex(ValueError, "modalities"):
+                    live.validated_results(report)
+            else:
+                self.assertNotIn("modalities", row)
+
+
 class RouterPlan(unittest.TestCase):
+    def test_raw_deltas_do_not_mix_endpoints_or_quality_groups(self):
+        rows = [
+            {
+                "model": "m",
+                "local_model": "m",
+                "served": "m",
+                "upstream": "a",
+                "probe": f"p{i}",
+                "quality": quality,
+                "raw_tokens": i + 8,
+                "local_tokens": n - 1,
+                "live_tokens": n,
+                "endpoint": endpoint,
+            }
+            for i, (endpoint, n, quality) in enumerate(
+                [
+                    ("input", 499, "estimate"),
+                    ("other", 500, "exact"),
+                    ("input", 501, "estimate"),
+                ]
+            )
+        ]
+        summary = live.score(rows)
+        self.assertEqual(summary["by_quality"]["exact"]["matches"], 0)
+        self.assertEqual(summary["by_quality"]["estimate"]["within_one"], 2)
+        self.assertEqual(summary["requests"]["within_0_2_percent"], 2)
+        self.assertEqual(
+            summary["by_observed_length"]["under_500"]["within_0_2_percent"], 0
+        )
+        self.assertEqual(summary["raw_deltas"]["cases"], 1)
+        self.assertEqual(rows[-1]["anchor"], "p0")
+        self.assertNotIn("anchor", rows[1])
+        self.assertNotIn("wape", summary["raw_deltas"])
+        self.assertEqual(live.score(rows), summary)
+
     def test_anthropic_converter_rejects_unmapped_controls(self):
         probe = live.PROBES["single_tool_schema"]
         tool = probe["tools"][0]
@@ -168,11 +354,8 @@ class RouterPlan(unittest.TestCase):
                 live.payload("openrouter", "model", live.PROBES[name], router.EMBED)
 
     def test_count_replay_checks_preflight_envelope_and_provider(self):
-        class Counter(Local):
-            anthropic_messages_detailed = Local.chat_detailed
-            gemini_request_detailed = Local.chat_detailed
-
         for service, name in (
+            ("openai", "gpt-5-mini"),
             ("gemini", "gemini-3.8-flash"),
             ("anthropic", "claude-sonnet-4-6"),
         ):
@@ -189,7 +372,7 @@ class RouterPlan(unittest.TestCase):
                 budget_tokens=10_000,
                 cache=None,
             )
-            report, _ = live.plan(args, Counter, {name: info}.__getitem__)
+            report, _ = live.plan(args, DirectCounter, {name: info}.__getitem__)
             report["status"] = "complete"
             report["results"] = [
                 dict(row, served=name, upstream=service, live_tokens=8)
@@ -367,7 +550,7 @@ class RouterPlan(unittest.TestCase):
             rows = [r for r in report["plan"] if r["model"] == name]
             self.assertEqual(len({r["request_sha256"] for r in rows}), 4)
             payloads = [
-                live.wire_body("openrouter", route, live.PROBES[r["probe"]])
+                live.request_bodies("openrouter", route, live.PROBES[r["probe"]])[1]
                 for r in rows
             ]
             nfc, nfd, compact, chat = [
@@ -576,7 +759,9 @@ class RouterPlan(unittest.TestCase):
         self.assertEqual(len({r["request_sha256"] for r in rows}), len(rows))
         self.assertEqual({r["match"] for r in rows}, {"explicit"})
         route = routes[pro]
-        payload = live.wire_body("openrouter", route, live.PROBES[rows[0]["probe"]])
+        payload = live.request_bodies(
+            "openrouter", route, live.PROBES[rows[0]["probe"]]
+        )[1]
         self.assertEqual(payload["model"], pro)
         for served in (base, routes[base].canonical):
             response = dict(usage(provider="OpenAI"), model=served)
@@ -1259,7 +1444,7 @@ class LiveReceipts(unittest.TestCase):
 
     def test_replay_matches_provider_input_without_consulting_current_prices(self):
         original = self.run_with(usage(), usage())
-        with patch.object(live, "wire_body", side_effect=AssertionError("live prices")):
+        with patch.object(live, "request_bodies", side_effect=AssertionError("live prices")):
             self.assertEqual(
                 live.replay(original, None, Local)["summary"], original["summary"]
             )
@@ -1271,6 +1456,7 @@ class LiveReceipts(unittest.TestCase):
 
     def test_provider_resource_names(self):
         for provider, prefix, name in (
+            ("openai", "openai/", "gpt-5-mini"),
             ("gemini", "models/", "gemini-2.5-pro"),
             ("anthropic", "anthropic/", "claude-sonnet-4-6"),
         ):
