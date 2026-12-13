@@ -49,3 +49,13 @@ fn downstream_wordpiece_keeps_bert_categories() {
         ],
     );
 }
+
+#[test]
+fn downstream_claude_preserves_reference_boundaries() {
+    // Local regression witnesses for the two Claude tokenizers.
+    for model in ["claude-sonnet-4-6", "claude-sonnet-5-5"] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        assert_eq!(c.text_tokens("e\u{05c8}\u{0301}").unwrap(), 4);
+        assert_eq!(c.text_tokens("가").unwrap(), c.text_tokens("가").unwrap());
+    }
+}

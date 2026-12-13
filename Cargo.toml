@@ -117,20 +117,20 @@ regex = "1"
 fancy-regex = "0.19"
 tokenizers = { version = "0.23.2", optional = true, default-features = false, features = ["fancy-regex"] }
 lopdf = { optional = true, version = "0.48", default-features = false }
-# Counts depend on Unicode data even for downstream users with a fresh lockfile.
-# Claude tables use Unicode 16. Validate changes against packed data and NFC witnesses.
-unicode-general-category = "=1.1.0"
-unicode-normalization = "=0.1.24"
+# The release lockfile records the reviewed tables. Keep compatible ranges for
+# downstream consumers and exercise the Unicode witnesses with a fresh lock.
+unicode-general-category = "1.1.0"
+unicode-normalization = "0.1.24"
 # Match the normalization and BERT category tables in HF tokenizers 0.22 and 0.23.
-unicode-normalization-alignments = "=0.1.12"
-unicode_categories = "=0.1.1"
+unicode-normalization-alignments = "0.1.12"
+unicode_categories = "0.1.1"
 rustc-hash = "2"
 memchr = "2"
 ruzstd = "0.9.1"
 sentencepiece = { optional = true, version = "0.14.0", features = ["static"] }
 emojis = "0.9.1"
 # Reviewed separately for grapheme and word boundaries (Unicode 17).
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "1.13.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }

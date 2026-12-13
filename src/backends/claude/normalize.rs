@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use crate::backends::unicode16::nfc;
+#[cfg(test)]
 use unicode_normalization::UnicodeNormalization;
 
 use super::constants::SHIFT;
@@ -51,14 +53,14 @@ pub(crate) fn normalize(text: &str) -> Cow<'_, str> {
             output.push_str(&text[copied..start]);
             dirty = Some(start);
         } else if safe && let Some(start) = dirty.take() {
-            rewrite_into(text[start..offset].nfc(), &mut output);
+            rewrite_into(nfc(&text[start..offset]), &mut output);
             copied = offset;
         }
         previous_offset = offset;
         previous = ch;
     }
     if let Some(start) = dirty {
-        rewrite_into(text[start..].nfc(), &mut output);
+        rewrite_into(nfc(&text[start..]), &mut output);
     } else if output.capacity() != 0 {
         output.push_str(&text[copied..]);
     } else {

@@ -14,13 +14,14 @@ pub(crate) mod nova;
 pub(crate) mod ranked;
 #[cfg(feature = "portable-spm")]
 pub(crate) mod spm;
+mod unicode16;
 pub(crate) mod unigram;
 pub(crate) mod wordpiece;
 
 fn quick_nfc(text: &str) -> unicode_normalization::IsNormalized {
-    use unicode_normalization::{IsNormalized, is_nfc_quick};
+    use unicode_normalization::IsNormalized;
     sparse_nfc(text, IsNormalized::Yes, IsNormalized::Maybe, |s| {
-        is_nfc_quick(s.chars())
+        unicode16::quick(s.chars())
     })
 }
 
@@ -106,10 +107,10 @@ fn skipped_nfc_prefix_is_safe_in_both_unicode_versions() {
     use unicode_normalization as u;
     use unicode_normalization_alignments as hf;
     for ch in (char::MIN..=char::MAX).filter(|&c| nfc_starter(c)) {
-        assert_eq!(u::char::canonical_combining_class(ch), 0, "{ch:?}");
+        assert_eq!(unicode16::combining_class(ch), 0, "{ch:?}");
         assert_eq!(hf::char::canonical_combining_class(ch), 0, "{ch:?}");
         assert_eq!(
-            u::is_nfc_quick([ch].into_iter()),
+            unicode16::quick([ch].into_iter()),
             u::IsNormalized::Yes,
             "{ch:?}"
         );
@@ -123,11 +124,10 @@ fn skipped_nfc_prefix_is_safe_in_both_unicode_versions() {
 
 #[test]
 fn sparse_nfc_matches_whole_text_with_utf8_and_combining_boundaries() {
-    use unicode_normalization as u;
     use unicode_normalization_alignments as hf;
 
     let check = |s: &str| {
-        assert_eq!(quick_nfc(s), u::is_nfc_quick(s.chars()));
+        assert_eq!(quick_nfc(s), unicode16::quick(s.chars()));
         let hf_result = sparse_nfc(s, hf::IsNormalized::Yes, hf::IsNormalized::Maybe, |t| {
             hf::is_nfc_quick(t.chars())
         });

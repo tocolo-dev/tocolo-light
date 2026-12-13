@@ -1,6 +1,6 @@
 //! Unicode classification rules shared by the runtime and table generator.
+use crate::backends::unicode16::{combining_class as canonical_combining_class, quick};
 use unicode_general_category::{GeneralCategory, get_general_category};
-use unicode_normalization::char::canonical_combining_class;
 
 use super::constants::{
     is_ideographic_punctuation, is_letter, is_mark, is_punct_symbol, is_punctuation, is_separator,
@@ -23,11 +23,11 @@ pub(crate) struct Character(pub(crate) u16);
 
 impl Character {
     pub(crate) fn compute(ch: char) -> Self {
-        use unicode_normalization::{IsNormalized, is_nfc_quick};
+        use unicode_normalization::IsNormalized;
         let class = classify(ch);
         let cc = canonical_combining_class(ch);
         let safe = cc == 0
-            && is_nfc_quick(std::iter::once(ch)) == IsNormalized::Yes
+            && quick(std::iter::once(ch)) == IsNormalized::Yes
             && !needs_rewrite(ch)
             && ch != '\u{e4d}';
         Self(

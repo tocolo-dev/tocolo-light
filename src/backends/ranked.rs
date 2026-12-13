@@ -506,11 +506,11 @@ pub(crate) fn dashscope_layout(
     text: &str,
 ) -> (std::borrow::Cow<'_, str>, Vec<std::ops::Range<usize>>) {
     use std::borrow::Cow;
-    use unicode_normalization::{IsNormalized, UnicodeNormalization};
+    use unicode_normalization::IsNormalized;
 
     let ascii = text.is_ascii();
     let text = if !ascii && super::quick_nfc(text) != IsNormalized::Yes {
-        Cow::Owned(super::collect_nfc(text, |s| s.nfc()))
+        Cow::Owned(super::collect_nfc(text, super::unicode16::nfc))
     } else {
         Cow::Borrowed(text)
     };

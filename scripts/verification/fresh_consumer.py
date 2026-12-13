@@ -34,7 +34,13 @@ def main():
             TOCOLO_TEST_CACHE=str(Path(os.environ["TOCOLO_TEST_CACHE"]).resolve()),
         )
         env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
-        subprocess.run(["cargo", "generate-lockfile"], cwd=app, env=env, check=True)
+        # Each dependency previously made an independent downstream
+        # consumer unresolvable. Then run the ordinary fresh-lock build.
+        manifest = app / "Cargo.toml"
+        original = manifest.read_text(encoding="utf-8")
+        for extra in ('unicode-normalization = "0.1.26"', 'unicode-segmentation = "1.14.0"', ""):
+            manifest.write_text(original + extra + "\n", encoding="utf-8")
+            subprocess.run(["cargo", "generate-lockfile"], cwd=app, env=env, check=True)
         lock = app / "Cargo.lock"
         print("Consumer lock SHA-256", sha(lock), flush=True)
         for row in tomllib.loads(lock.read_text())["package"]:

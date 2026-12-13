@@ -2,12 +2,9 @@
 //!
 //! Upstream reads these from the `xutf` crate, which only builds on nightly
 //! Rust. This module gives the same names over the stable `unicode-*` crates,
-//! pinned to Unicode 16.0.0, the data generation upstream pins `xutf` to and
-//! the reference tokenizers' regex tables use. A different generation can
-//! change how a character newly added to Unicode is classified, which would
-//! change counts, so the test below fails if any dependency's Unicode data
-//! version changes.
+//! with the reference Unicode 16 alphabet even when Cargo resolves newer NFC tables.
 
+use crate::backends::unicode16;
 pub use unicode_general_category::GeneralCategory;
 use unicode_general_category::get_general_category;
 
@@ -22,10 +19,6 @@ pub enum GeneralCategoryGroup {
     Separator,
     Other,
 }
-
-/// Unicode data generation of every lookup here.
-#[cfg(test)]
-pub const UCD_VERSION: (u8, u8, u8) = unicode_normalization::UNICODE_VERSION;
 
 /// `General_Category` and `Script` of a scalar value.
 pub trait Ucd: Copy {
@@ -69,13 +62,13 @@ pub fn group(category: GeneralCategory) -> GeneralCategoryGroup {
 
 /// Canonical combining class of a scalar value; 0 for anything else.
 pub fn canonical_combining_class(cp: u32) -> u8 {
-    char::from_u32(cp).map_or(0, unicode_normalization::char::canonical_combining_class)
+    char::from_u32(cp).map_or(0, unicode16::combining_class)
 }
 
 /// Whether `text` is certainly NFC already. `false` means normalizing may
 /// change it, so callers keep their borrowed fast path only on `true`.
 pub fn is_nfc(text: &str) -> bool {
-    unicode_normalization::is_nfc_quick(text.chars()) == unicode_normalization::IsNormalized::Yes
+    unicode16::quick(text.chars()) == unicode_normalization::IsNormalized::Yes
 }
 
 /// NFC of a borrowed string.
@@ -85,15 +78,18 @@ pub trait ToUnicodeNormalized {
 
 impl ToUnicodeNormalized for str {
     fn to_nfc(&self) -> String {
-        unicode_normalization::UnicodeNormalization::nfc(self).collect()
+        unicode16::nfc(self).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_lookup_is_on_unicode_16() {
-        assert_eq!(super::UCD_VERSION, (16, 0, 0));
+    fn reference_categories_and_nfc_agree() {
+        use super::ToUnicodeNormalized;
+        let s = "e\u{05c8}\u{301}";
+        assert_eq!(s.to_nfc(), s);
+        assert_eq!(super::canonical_combining_class(0x5c8), 0);
         assert_eq!(unicode_general_category::UNICODE_VERSION, (16, 0, 0));
     }
 }
