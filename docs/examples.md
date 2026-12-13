@@ -67,7 +67,7 @@ Build only the package you need. For **Python 3.11+**, run these commands with R
 ```sh
 python3 scripts/package_native.py --only wheel
 python3 -m venv target/quickstart
-target/quickstart/bin/python -m pip install --no-index --find-links dist tocolo-native==2.1.0
+target/quickstart/bin/python -m pip install --no-index --find-links dist tocolo==2.1.0
 target/quickstart/bin/python -c 'from tocolo import Counter; print(Counter("gpt-4o").text_tokens("hello world"))'
 ```
 

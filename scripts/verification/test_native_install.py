@@ -23,20 +23,19 @@ class NativeReceipts(unittest.TestCase):
             ("darwin", "arm64", "macosx_11_0_arm64"),
             ("win32", "x64", "win_amd64"),
             ("linux", "x64", "manylinux_2_28_x86_64"),
-            ("linux", "arm64", None),
+            ("linux", "arm64", "manylinux_2_28_aarch64"),
         ]:
-            distributions = [("tools", f"tocolo-tools-{tag}-{os}-{arch}.zip")]
+            distributions = [
+                ("tools", f"tocolo-tools-{tag}-{os}-{arch}.zip"),
+                ("python", f"tocolo-{tag}-py3-none-{wheel}.whl"),
+                ("node", f"tocolo-native-{tag}-{os}-{arch}.tgz"),
+            ]
             if os == "darwin":
                 distributions.append(("ruby", f"tocolo-{tag}.gem"))
-            if wheel:
-                distributions.extend([
-                    ("python", f"tocolo_native-{tag}-py3-none-{wheel}.whl"),
-                    ("node", f"tocolo-native-{tag}-{os}-{arch}.tgz"),
-                ])
-                if os != "win32":
-                    distributions.append(
-                        ("python-abi3", f"tocolo_native-{tag}-cp310-abi3-{wheel}.whl")
-                    )
+            if os != "win32":
+                distributions.append(
+                    ("python-abi3", f"tocolo-{tag}-cp310-abi3-{wheel}.whl")
+                )
             for runtime, name in distributions:
                 archive = self.root / name
                 archive.write_bytes(name.encode())
@@ -80,6 +79,16 @@ class NativeReceipts(unittest.TestCase):
 
     def test_missing_arm_kit(self):
         next(self.root.glob("*linux-arm64.zip")).unlink()
+        with self.assertRaisesRegex(AssertionError, "missing native installs"):
+            verify(self.root, "fixture")
+
+    def test_missing_arm64_wheel(self):
+        next(self.root.glob("*abi3*aarch64*.whl")).unlink()
+        with self.assertRaisesRegex(AssertionError, "missing native installs"):
+            verify(self.root, "fixture")
+
+    def test_missing_arm64_node(self):
+        next(self.root.glob("*linux-arm64.tgz")).unlink()
         with self.assertRaisesRegex(AssertionError, "missing native installs"):
             verify(self.root, "fixture")
 

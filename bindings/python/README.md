@@ -1,6 +1,6 @@
 # Tocolo for Python
 
-Count text in process with Python 3.11 or newer. The `tocolo-native` wheel
+Count text in process with Python 3.11 or newer. The `tocolo` wheel
 includes the Rust engine and the GPT-4o tokenizer. This example works offline.
 
 ```python

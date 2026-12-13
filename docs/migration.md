@@ -7,7 +7,7 @@
 | Interface | What to change |
 |---|---|
 | Rust and CLI | Use `tocolo` for the Cargo dependency, Rust import and executable. For a local checkout, use its actual path in Cargo.toml. |
-| Python | Install the `tocolo-native` distribution and import `tocolo`. Use `python -m tocolo.cache` for cache setup. |
+| Python | Install the `tocolo` distribution and import `tocolo`. Use `python -m tocolo.cache` for cache setup. |
 | Node and WebAssembly | Import `tocolo-native`, `tocolo-wasm` or `tocolo-wasm-slim`. Update asset URLs and invalidate any old service-worker cache when deploying. |
 | C and C++ | Recompile with `tocolo.h` or `tocolo.hpp`. Link `libtocolo` (`tocolo.dll` on Windows). The symbol prefix is `tocolo_v2_` and the C++ namespace is `tocolo`. |
 | Java and Kotlin | Select [one JVM package](../bindings/jvm/README.md), import `io.tocolo` classes and update module access flags. |

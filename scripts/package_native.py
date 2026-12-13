@@ -153,7 +153,7 @@ def wheel_metadata(pyproject, readme):
         license_expr = license_expr.get("text", "MIT")
     headers = (
         f"Metadata-Version: 2.4\n"
-        f"Name: {project.get('name', 'tocolo-native')}\n"
+        f"Name: {project.get('name', 'tocolo')}\n"
         f"Version: {project['version']}\n"
         f"Requires-Python: {project['requires-python']}\n"
         + requires_dist
@@ -194,7 +194,8 @@ def wheel(native, notices, *, accelerated, directory):
     # enforces the version needed by the Python code bundled with it.
     suffix = f"cp310-abi3-{tag}" if accelerated else f"py3-none-{tag}"
     library = "_accelerated.abi3.so" if accelerated else LIB
-    stem = f"tocolo_native-{VERSION}"
+    dist_name = re.sub(r"[-_.]+", "_", pyproject["project"].get("name", "tocolo")).lower()
+    stem = f"{dist_name}-{VERSION}"
     dist_info = f"{stem}.dist-info"
     metadata_text = wheel_metadata(pyproject, readme)
     files = {

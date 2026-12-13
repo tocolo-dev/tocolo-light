@@ -115,7 +115,7 @@ def python_example(py, directory, env):
             py,
             "-I",
             "-c",
-            "from importlib.metadata import metadata; print(metadata('tocolo-native')['Description'])",
+            "from importlib.metadata import metadata; print(metadata('tocolo')['Description'])",
         ],
         directory,
         env,

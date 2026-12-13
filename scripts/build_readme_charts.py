@@ -175,7 +175,7 @@ def comparison_table():
     lines = [
         (
             f"{data['machine']['processor']} · CPython {data['machine']['python']} · "
-            f"Tocolo {versions['tocolo-native']} · tiktoken {versions['tiktoken']} · "
+            f"Tocolo {versions.get('tocolo') or versions['tocolo-native']} · tiktoken {versions['tiktoken']} · "
             f"Tokenizers {versions['tokenizers']} · {data['rounds']} rounds"
         ),
         "",

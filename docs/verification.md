@@ -24,7 +24,7 @@ Cargo packages the source again at publication. The [credential provider](../scr
 
 Run `python3 scripts/package_native.py --only standalone` to build a platform ZIP containing the CLI, shared library, headers and notices. Test the unpacked contents with `python3 scripts/verification/native_install.py dist/*.zip`. Set `TOCOLO_LIBRARY` to the extracted library for dynamic bindings. The Ruby gem installs separately and uses the same library.
 
-The release workflow requests developer kits for Apple Silicon, Windows x64, Linux x64 and Linux ARM64. The ARM64 job builds on Ubuntu 24.04 and makes no claim of manylinux wheel compatibility. Only a successful native installation receipt qualifies each archive. The workflow tests the portable Ruby gem on macOS.
+The release workflow builds developer kits, Python wheels and Node archives for Apple Silicon, Windows x64, Linux x64 (`manylinux_2_28_x86_64`) and Linux ARM64 (`manylinux_2_28_aarch64`, covering AWS Graviton and ARM64 Linux containers). Only a successful native installation receipt qualifies each archive. The workflow tests the portable Ruby gem on macOS.
 
 The regular Node archive still includes its native library. For an offline registry rehearsal after the regular install has populated npm’s cache, run `python3 scripts/package_native.py --only npm` followed by `python3 scripts/verification/split_node.py`. The loader declares exact optional packages for each target. The rehearsal uses the placeholder scope `@tocolo-local` and private manifests. Registry publication stays disabled for these packages. Confirm control of a real scope and verify every target before changing that.
 

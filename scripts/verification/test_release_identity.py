@@ -60,12 +60,12 @@ class ReleaseIdentity(unittest.TestCase):
     def test_primary_wheel_requires_matching_standalone_runtime(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            fast = directory / "tocolo_native-2.1.0-cp310-abi3-linux_x86_64.whl"
+            fast = directory / "tocolo-2.1.0-cp310-abi3-linux_x86_64.whl"
             fast.touch()
             self.assertEqual(archive_for("wheel", "2.1.0", directory), fast)
             with self.assertRaisesRegex(AssertionError, "missing ctypes"):
                 standalone_wheel(fast)
-            slow = directory / "ctypes/tocolo_native-2.1.0-py3-none-linux_x86_64.whl"
+            slow = directory / "ctypes/tocolo-2.1.0-py3-none-linux_x86_64.whl"
             slow.parent.mkdir()
             slow.touch()
             self.assertEqual(standalone_wheel(fast), slow)
@@ -78,7 +78,7 @@ class ReleaseIdentity(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
             for name, template in {
-                "wheel": "tocolo_native-{}-py3-none-macosx_11_0_arm64.whl",
+                "wheel": "tocolo-{}-py3-none-macosx_11_0_arm64.whl",
                 "tocolo-native": "tocolo-native-{}-darwin-arm64.tgz",
                 "tocolo-wasm": "tocolo-wasm-{}.tgz",
                 "tocolo-wasm-slim": "tocolo-wasm-slim-{}.tgz",
@@ -198,7 +198,7 @@ class PackagedPaths(unittest.TestCase):
     def test_wheel_metadata_emits_project_urls_and_readme(self):
         pyproject = {
             "project": {
-                "name": "tocolo-native",
+                "name": "tocolo",
                 "version": package_native.VERSION,
                 "requires-python": ">=3.11",
                 "license": "MIT",

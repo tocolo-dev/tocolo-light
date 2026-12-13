@@ -68,7 +68,7 @@ def archive_for(package, release, directory=ROOT / "dist"):
     """Select one current artifact. Never guess between multiple native builds."""
     tag = re.escape(release)
     patterns = {
-        "wheel": rf"tocolo_native-{tag}-(?:cp310-abi3|py3-none)-[^/]+\.whl",
+        "wheel": rf"tocolo-{tag}-(?:cp310-abi3|py3-none)-[^/]+\.whl",
         "tocolo-native": rf"tocolo-native-{tag}-[a-z0-9_]+-[a-z0-9_]+\.tgz",
         "tocolo-wasm": rf"tocolo-wasm-{tag}\.tgz",
         "tocolo-wasm-slim": rf"tocolo-wasm-slim-{tag}\.tgz",

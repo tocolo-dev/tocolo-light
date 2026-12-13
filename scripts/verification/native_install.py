@@ -190,18 +190,16 @@ def verify(directory, commit):
         ("darwin", "arm64", r"macosx_\d+_\d+_arm64"),
         ("win32", "x64", "win_amd64"),
         ("linux", "x64", r"manylinux_2_28_x86_64"),
-        ("linux", "arm64", None),
+        ("linux", "arm64", r"manylinux_2_28_aarch64"),
     ):
         targets[host, arch, "tools"] = rf"tocolo-tools-{release}-{host}-{arch}\.zip"
-        if platform_tag is None:
-            continue
         targets[host, arch, "node"] = rf"tocolo-native-{release}-{host}-{arch}\.tgz"
         targets[host, arch, "python"] = (
-            rf"tocolo_native-{release}-py3-none-{platform_tag}\.whl"
+            rf"tocolo-{release}-py3-none-{platform_tag}\.whl"
         )
         if host != "win32":
             targets[host, arch, "python-abi3"] = (
-                rf"tocolo_native-{release}-cp310-abi3-{platform_tag}\.whl"
+                rf"tocolo-{release}-cp310-abi3-{platform_tag}\.whl"
             )
     targets["darwin", "arm64", "ruby"] = rf"tocolo-{release}\.gem"
     files = sorted(p for pattern in ("*.whl", "tocolo-native-*.tgz", "*.zip", "*.gem")

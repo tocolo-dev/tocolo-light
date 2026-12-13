@@ -50,7 +50,7 @@ python3 scripts/verification/run.py prepare
 python3 scripts/package_native.py --only wheel
 uv venv --python 3.13 target/bench-python
 uv pip install --python target/bench-python/bin/python \
-  dist/tocolo_native-*-abi3-*.whl tiktoken==0.14.0 tokenizers==0.23.3 numpy==2.5.5
+  dist/tocolo-*-abi3-*.whl tiktoken==0.14.0 tokenizers==0.23.3 numpy==2.5.5
 target/bench-python/bin/python scripts/verification/compare_clients.py \
   --rounds 30 --out target/python-count-latency.json
 ```

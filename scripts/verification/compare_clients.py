@@ -120,7 +120,7 @@ def main():
         "host": platform.platform(),
         "machine": machine(),
         "versions": {
-            p: version(p) for p in ("tocolo-native", "tiktoken", "tokenizers", "numpy")
+            p: version(p) for p in ("tocolo", "tiktoken", "tokenizers", "numpy")
         },
         "threads": 1,
         "corpus_sha256": sha(CORPUS),
