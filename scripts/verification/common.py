@@ -176,8 +176,9 @@ def direct_cases():
         ("single_bar", 35, 25),
         ("diagram_high", 883, 873),
         ("diagram_low", 30, 20),
-        ("returned_high", 1509, 1478),
-        ("returned_low", 678, 647),
+        # The same 30 non-file tokens in both direct Responses histories.
+        ("returned_high", 1478 + 30, 1478),
+        ("returned_low", 647 + 30, 647),
     ):
         row = case("openai", "gpt-5.5", "openai_responses", name, total, pdf=pdf)
         row["requires_pdf"] = True

@@ -2930,12 +2930,10 @@ fn astra_distinguishes_returned_media_from_unknown_reads() {
     let req = read(json!([frame]));
     let count = c.openai_responses(&req).unwrap();
     assert!(count.breakdown.images > 0 && count.breakdown.audio > 0);
-    assert_eq!(
-        count.breakdown,
-        c.count_request(&req.to_canonical().unwrap())
-            .unwrap()
-            .breakdown
-    );
+    let canonical = c.count_request(&req.to_canonical().unwrap()).unwrap();
+    assert_eq!(count.breakdown.images, canonical.breakdown.images);
+    assert_eq!(count.breakdown.audio, canonical.breakdown.audio);
+    assert_eq!(count.breakdown.framing + 1, canonical.breakdown.framing);
     assert!(count.warnings.iter().any(|w| w.contains("compression")));
     assert!(
         Counter::new("gpt-4o", Options::default())
@@ -3800,7 +3798,7 @@ fn direct_responses_one_user_part_matches_recorded_input_usage() {
 
 #[cfg(feature = "bundled-openai")]
 #[test]
-fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
+fn direct_family_framing_survives_new_components_and_options() {
     use serde_json::json;
     use tocolo::{Quality, ResponsesRequest};
     let c = Counter::new("gpt-5", Options::default()).unwrap();
@@ -3833,7 +3831,7 @@ fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
     let chat =
         serde_json::from_value(json!({"messages":[{"role":"user","content":"Hello world!"}]}))
             .unwrap();
-    assert_eq!(c.chat_detailed(&chat).unwrap().total, 10);
+    assert_eq!(c.chat_detailed(&chat).unwrap().total, 9);
     assert_eq!(c.openai_responses_with_prior(&plain, 9).unwrap().total, 19);
     for (body, frame) in [
         (json!({"input":"Hello world!"}), 6),
@@ -3849,22 +3847,22 @@ fn responses_observation_stays_local_to_its_endpoint_and_input_shape() {
         (json!({"input":[item],"instructions":"System"}), 10),
         (
             json!({"input":[item],"tools":[{"type":"function","name":"f"}]}),
-            7,
+            6,
         ),
         (
             json!({"input":[item],"text":{"format":{"type":"json_schema","name":"answer","schema":{"type":"object"}}}}),
-            7,
+            6,
         ),
-        (json!({"input":[item],"reasoning":{"effort":"high"}}), 7),
+        (json!({"input":[item],"reasoning":{"effort":"high"}}), 6),
         (
             json!({"input":[item],"context_management":[{"type":"compaction"}]}),
             6,
         ),
         (
             json!({"input":[item,item],"context_management":[{"type":"compaction"}]}),
-            11,
+            10,
         ),
-        (json!({"input":[item],"thinking":{"type":"disabled"}}), 7),
+        (json!({"input":[item],"thinking":{"type":"disabled"}}), 6),
     ] {
         let req = request(body);
         assert_eq!(

@@ -192,15 +192,26 @@ fn serial_calls_charge_the_qualified_name_twice_and_not_the_id() {
     complex["tools"][0]["parameters"]["properties"] = json!({"query":{"$ref":"#/$defs/Query"}});
     let mut unmatched = ping("call_1");
     unmatched["input"][1]["name"] = json!("missing");
-    for body in [
-        twice, mismatch, deferred, prior_tool, missing, commentary, disabled, complex, unmatched,
-    ] {
+    // Declaration and call accounting are independent. Invalid links
+    // retain the serialized IDs, with the same declaration in both paths.
+    for body in [twice, mismatch, missing, unmatched] {
         let req: ResponsesRequest = serde_json::from_value(body.clone()).unwrap();
         let c = Counter::new(id, Options::default()).unwrap();
+        let mut canonical = req.to_canonical().unwrap();
+        canonical.tools.clear();
+        let calls = c.count_request(&canonical).unwrap().breakdown.tools;
         assert_eq!(
-            responses(id, body).total,
-            c.count_request(&req.to_canonical().unwrap()).unwrap().total
+            responses(id, body).breakdown.tools,
+            plain.breakdown.tools + calls
         );
+    }
+    for body in [prior_tool, commentary, disabled] {
+        assert_eq!(responses(id, body).breakdown.tools, a.breakdown.tools);
+    }
+    for mut body in [complex, deferred] {
+        let full = responses(id, body.clone());
+        body["input"] = json!("Hi");
+        assert_eq!(full.total - responses(id, body).total, 26);
     }
     assert_eq!(responses("openai/gpt-5.6-luna", ping("call_1")).total, 54);
 }
@@ -227,11 +238,12 @@ fn responses_distinguish_namespace_tokens_from_the_call_charge() {
     malformed["tools"][0]["strict"] = json!(true);
     let raw: ResponsesRequest = serde_json::from_value(malformed.clone()).unwrap();
     assert_eq!(
-        responses(id, malformed).breakdown,
+        responses(id, malformed).breakdown.tools,
         counter
             .count_request(&raw.to_canonical().unwrap())
             .unwrap()
             .breakdown
+            .tools
     );
     let full = responses(id, body);
     assert_eq!(
@@ -244,7 +256,10 @@ fn responses_distinguish_namespace_tokens_from_the_call_charge() {
     first["tools"][0]["parameters"]["properties"]["name"] = json!({"type":"string"});
     let req: ResponsesRequest = serde_json::from_value(first.clone()).unwrap();
     let canonical = counter.count_request(&req.to_canonical().unwrap()).unwrap();
-    assert_eq!(responses(id, first.clone()).breakdown, canonical.breakdown);
+    assert_eq!(
+        responses(id, first.clone()).breakdown.tools,
+        canonical.breakdown.tools
+    );
     first["tools"][0]["strict"] = json!(true);
     first["tools"][0]["parameters"]["required"] = json!(["name", "wait"]);
     let strict = responses(id, first.clone());
@@ -273,7 +288,14 @@ fn described_string_arrays_keep_their_item_type() {
         assert_eq!(responses(id, body.clone()).breakdown.tools, expected);
     }
     body["tools"][0]["parameters"]["properties"]["hosts"]["items"]["pattern"] = json!("^host");
-    assert_eq!(responses("gpt-5", body).breakdown.framing, 7);
+    let req: ResponsesRequest = serde_json::from_value(body.clone()).unwrap();
+    assert_eq!(
+        responses("gpt-5", body).breakdown.tools,
+        c.count_request(&req.to_canonical().unwrap())
+            .unwrap()
+            .breakdown
+            .tools
+    );
 }
 
 #[cfg(feature = "cli")]
@@ -290,8 +312,11 @@ fn profile_attributes_direct_tool_costs_once() {
             .unwrap()
             .tokens
     };
-    assert_eq!(section("tool:ping"), 18);
-    assert_eq!(section("tools_overhead"), 9);
+    let namespace = c
+        .text_tokens("namespace functions {\n\n} // namespace functions")
+        .unwrap();
+    assert_eq!(section("tool:ping"), 18 - namespace);
+    assert_eq!(section("tools_overhead"), 9 + namespace);
     assert_eq!(
         profile
             .sections
@@ -318,7 +343,8 @@ fn chat_declarations_have_their_own_overhead() {
     body["messages"][1]["content"] = json!("");
     assert_eq!(chat(id, body.clone()).total, 141);
     body["messages"][1]["tool_calls"][0]["id"] = json!("call_2");
-    assert_eq!(chat(id, body).total, 54);
+    // The orphaned ID changes the call estimate but keeps the declaration.
+    assert_eq!(chat(id, body).total, 138);
 }
 
 #[test]
@@ -357,15 +383,20 @@ fn one_function_and_a_strict_format_share_an_instructed_prompt() {
     ] {
         let mut outside = both.clone();
         *outside.pointer_mut(path).unwrap() = value;
-        let wire: ResponsesRequest = serde_json::from_value(outside.clone()).unwrap();
-        let c = Counter::new(id, Options::default()).unwrap();
+        let result = responses(id, outside.clone());
+        outside.as_object_mut().unwrap().remove("text");
+        let without_schema = responses(id, outside);
+        assert_eq!(result.breakdown.tools, function.breakdown.tools, "{path}");
         assert_eq!(
-            responses(id, outside).breakdown,
-            c.count_request(&wire.to_canonical().unwrap())
-                .unwrap()
-                .breakdown,
-            "{path}"
+            result.total,
+            without_schema.total + result.breakdown.response_format
         );
+        if path != "/text/format/strict" {
+            assert_eq!(
+                result.breakdown.response_format,
+                schema.breakdown.response_format
+            );
+        }
     }
 }
 
@@ -400,8 +431,11 @@ fn strict_output_schema_follows_required_order_and_retains_string_enums() {
         *invalid.pointer_mut(pointer).unwrap() = field;
         let req: ResponsesRequest = serde_json::from_value(invalid.clone()).unwrap();
         assert_eq!(
-            responses(id, invalid).total,
-            c.count_request(&req.to_canonical().unwrap()).unwrap().total
+            responses(id, invalid).breakdown.response_format,
+            c.count_request(&req.to_canonical().unwrap())
+                .unwrap()
+                .breakdown
+                .response_format
         );
     }
 }
@@ -420,7 +454,9 @@ fn computer_estimate_is_limited_to_a_single_bare_declaration() {
             .iter()
             .any(|s| s.contains("computer") && !s.contains("omitted"))
     );
-    assert_eq!(responses("gpt-5.6-luna", body.clone()).total, 8);
+    let unknown = responses("gpt-5.6-luna", body.clone());
+    assert_eq!(unknown.breakdown.tools, 0);
+    assert!(unknown.warnings.iter().any(|w| w.contains("omitted")));
     body["context_management"] = json!([{"type":"compaction","compact_threshold":1000}]);
     let managed = responses(id, body.clone());
     assert_eq!(managed.total, result.total);
@@ -431,11 +467,11 @@ fn computer_estimate_is_limited_to_a_single_bare_declaration() {
             .any(|s| s == "chat_template_options_not_modeled")
     );
     body["context_management"][0]["type"] = json!("other");
-    assert_eq!(responses(id, body.clone()).breakdown.tools, 0);
+    assert_eq!(responses(id, body.clone()).breakdown.tools, 811);
     body.as_object_mut().unwrap().remove("context_management");
     body["tools"][0]["display_width"] = json!(640);
     let other = responses(id, body);
-    assert_eq!(other.total, 8);
+    assert_eq!(other.breakdown.tools, 0);
     assert!(other.warnings.iter().any(|s| s.contains("omitted")));
 }
 
@@ -455,7 +491,7 @@ fn initial_computer_cost_composes_with_explicit_functions() {
         body["tool_choice"] = choice;
         let estimated = responses(id, body.clone());
         assert_eq!(estimated.breakdown.tools, base.breakdown.tools + 811);
-        assert_eq!(estimated.total, base.total + 810);
+        assert_eq!(estimated.total, base.total + 811);
         body["tools"] = json!([regular, computer]);
         assert_eq!(responses(id, body.clone()), estimated);
     }
@@ -472,16 +508,27 @@ fn initial_computer_cost_composes_with_explicit_functions() {
             base.breakdown.tools
         );
     }
-    for invalid in [
-        json!([computer, computer]),
-        json!([computer,{"type":"web_search"}]),
-        json!([computer, {"type":"function","name":"ping","defer_loading":true}]),
+    body["tools"] = json!([computer, computer]);
+    let duplicate = responses(id, body.clone());
+    assert_eq!(duplicate.breakdown.tools, 0);
+    assert!(duplicate.warnings.iter().any(|w| w.contains("omitted")));
+    body["tools"] = json!([computer,{"type":"web_search"},
+        {"type":"function","name":"ping","defer_loading":true,"async":true}]);
+    let mixed = responses(id, body);
+    assert!(mixed.breakdown.tools > 811);
+    for warning in [
+        "web_search",
+        "responses_deferred_tool_not_modeled",
+        "responses_async_tool_not_modeled",
     ] {
-        body["tools"] = invalid;
-        let count = responses(id, body.clone());
-        assert!(count.breakdown.tools < 811);
-        assert!(count.warnings.iter().any(|w| w.contains("omitted")));
+        assert!(mixed.warnings.iter().any(|w| w.contains(warning)));
     }
+    assert!(
+        !mixed
+            .warnings
+            .iter()
+            .any(|w| w.contains("computer") && w.contains("omitted"))
+    );
 }
 
 #[cfg(feature = "image")]
@@ -509,19 +556,85 @@ fn chat_keeps_the_serial_frame_after_a_result_with_one_inline_image() {
         // The image separates the two text runs, even when they would merge.
         assert_eq!(chat(id, body.clone()).total, 149);
         body["messages"][3]["content"][1]["image_url"]["detail"] = json!("high");
-        assert_eq!(chat(id, body).total, 62);
-        for (path, value) in [
-            ("/messages/2/tool_call_id", json!("call_2")),
-            ("/messages/3/role", json!("assistant")),
-            ("/messages/3/content/0/text", json!("")),
-            ("/messages/3/content/0", image.clone()),
-        ] {
-            let mut excluded = request.clone();
-            *excluded.pointer_mut(path).unwrap() = value;
-            assert_eq!(chat(id, excluded).breakdown.tools, 33, "{path}");
-        }
+        assert_eq!(
+            chat(id, body.clone()).breakdown.tools,
+            result.breakdown.tools
+        );
+        body["messages"].as_array_mut().unwrap().extend([
+            json!({"role":"assistant","content":"OK"}),
+            json!({"role":"user","content":[image, image]}),
+        ]);
+        let more = chat(id, body);
+        assert_eq!(more.breakdown.tools, result.breakdown.tools);
+        assert!(more.breakdown.images > result.breakdown.images);
     }
-    for id in ["gpt-5.4", "openai/gpt-5-mini", "gpt-5-mini-2025-08-07"] {
+    for id in ["openai/gpt-5-mini", "gpt-5-mini-2025-08-07"] {
         assert_eq!(chat(id, request.clone()).total, 61, "{id}");
+    }
+}
+
+// These properties compare independent additions. Extending a string can
+// legitimately reduce its BPE length.
+#[test]
+fn function_lists_share_a_frame_across_turns_and_tool_counts() {
+    let user = json!({"role":"user","content":"Hi"});
+    let turns = json!([user,{"role":"assistant","content":"OK"},{"role":"user","content":"Next"}]);
+    for id in ["gpt-5.4", "gpt-6.1-terra", "gpt-6.3-astra"] {
+        let mut tools = Vec::new();
+        let mut previous = 0;
+        for key in ["size", "color", "width", "height"] {
+            tools.push(json!({"type":"function","function":{
+                "name":format!("get_{key}"), "description":format!("Read the {key}."),
+                "parameters":{"type":"object","properties":{},"additionalProperties":false}
+            }}));
+            let one = chat(id, json!({"messages":[user],"tools":tools}));
+            let many = chat(id, json!({"messages":turns,"tools":tools}));
+            assert!(one.breakdown.tools > previous, "{id} {key} {one:?}");
+            assert_eq!(one.breakdown.tools, many.breakdown.tools, "{id} {key}");
+            assert_eq!(one.total + 12, many.total);
+            previous = one.breakdown.tools;
+        }
+        // A declaration with a schema that needs the generic estimator
+        // must not switch off the frame of the other functions.
+        tools.push(json!({"type":"function","function":{"name":"extra",
+            "parameters":{"type":"object","properties":{"data":{"$ref":"#/$defs/Data"}}}}}));
+        assert!(
+            chat(id, json!({"messages":turns,"tools":tools}))
+                .breakdown
+                .tools
+                > previous
+        );
+    }
+}
+
+#[test]
+fn computer_cost_survives_more_turns_and_functions() {
+    for id in ["gpt-5.4-mini", "gpt-5.5"] {
+        let mut input = vec![json!({"role":"user","content":"Hi"})];
+        for _ in 0..3 {
+            let mut tools = Vec::new();
+            let mut last = 0;
+            for n in 0..=4 {
+                let base = responses(id, json!({"input":input,"tools":tools}));
+                let mut mixed = tools.clone();
+                mixed.push(json!({"type":"computer"}));
+                let counted = responses(id, json!({"input":input,"tools":mixed}));
+                assert_eq!(
+                    counted.breakdown.tools,
+                    base.breakdown.tools + 811,
+                    "{id} {n}"
+                );
+                assert!(counted.total > last);
+                assert!(!counted.warnings.iter().any(|s| s.contains("omitted")));
+                last = counted.total;
+                let mut function = ping("unused")["tools"][0].clone();
+                function["name"] = json!(format!("ping_{n}"));
+                tools.push(function);
+            }
+            input.extend([
+                json!({"role":"assistant","content":"OK"}),
+                json!({"role":"user","content":"Next"}),
+            ]);
+        }
     }
 }

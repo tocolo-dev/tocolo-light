@@ -196,6 +196,23 @@
     "expected": {"total": 10, "quality": "estimate", "breakdown": {"text": 4, "framing": 6}}
   },
   {
+    "id": "responses.computer-followup",
+    "model": "gpt-5.4-mini",
+    "source": "Three one-token messages, 16 framing tokens and one 811-token declaration. Local consistency only.",
+    "payload": {
+      "op": "openai_responses",
+      "request": {
+        "input": [
+          {"role": "user", "content": "Hi"},
+          {"role": "assistant", "content": "OK"},
+          {"role": "user", "content": "Next"}
+        ],
+        "tools": [{"type": "computer"}]
+      }
+    },
+    "expected": {"total": 830, "quality": "estimate", "breakdown": {"text": 3, "framing": 16, "tools": 811}}
+  },
+  {
     "id": "responses.call",
     "model": "gpt-5.6-luna",
     "source": "docs/studies/openai-requests.md, 34 initial tokens and 26 for the matched call and result",

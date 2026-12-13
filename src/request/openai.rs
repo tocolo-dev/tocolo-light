@@ -1006,7 +1006,7 @@ fn count_with_frame(
     counter: &Counter,
     request: &Request,
     mut capture: Option<&mut crate::request::SectionCapture>,
-    frame: Option<direct::Frame>,
+    frame: Option<direct::Frame<'_>>,
     file_details: &[Detail],
 ) -> Result<RequestCount, Error> {
     let mut file_details = file_details.iter();
@@ -1015,9 +1015,9 @@ fn count_with_frame(
     if counter.model.uses_harmony() {
         warnings.push("harmony_framing_not_modeled".into());
     }
-    // The direct estimates use a two-token primer and six tokens for
-    // assistant text. Keep the Cookbook framing for all other shapes.
-    let tool_frame = frame.as_ref().and_then(|f| f.tool.as_ref());
+    let links = frame
+        .map(|f| f.linked_messages(request))
+        .unwrap_or_default();
     add_tokens(&mut breakdown.framing, if frame.is_some() { 2 } else { 3 })?;
     let mut role_cache = [None::<u64>; 5];
     let mut role_tokens = |role: Role| -> Result<u64, Error> {
@@ -1053,7 +1053,8 @@ fn count_with_frame(
             cap.system = Some(sys_bd);
         }
     }
-    for msg in &request.messages {
+    for (index, msg) in request.messages.iter().enumerate() {
+        let linked = links.get(index) == Some(&true);
         let mut msg_frame = 3u64.saturating_add(role_tokens(msg.role)?);
         if frame.is_some() && msg.role == Role::Assistant && msg.tool_calls.is_empty() {
             add_tokens(&mut msg_frame, 2)?;
@@ -1065,7 +1066,7 @@ fn count_with_frame(
             add_tokens(&mut msg_bd.framing, counter.text_tokens(name)?)?;
         }
         if let Some(id) = &msg.tool_call_id
-            && frame.is_none()
+            && !linked
         {
             add_tokens(&mut msg_bd.framing, 1)?;
             add_tokens(&mut msg_bd.framing, counter.text_tokens(id)?)?;
@@ -1094,11 +1095,18 @@ fn count_with_frame(
             }
         }
         for call in &msg.tool_calls {
-            if let Some(direct::ToolFrame::Function { chat, .. }) = tool_frame {
+            if linked {
                 // Each adjacent call/result pair already has two four-token
                 // message frames. Both ends carry the qualified function name.
                 let qualified = counter.text_tokens(&format!("functions.{}", call.name))?;
-                add_tokens(&mut msg_bd.tools, if *chat { 9 } else { 10 })?;
+                add_tokens(
+                    &mut msg_bd.tools,
+                    if matches!(frame, Some(direct::Frame::Chat)) {
+                        9
+                    } else {
+                        10
+                    },
+                )?;
                 add_tokens(&mut msg_bd.tools, qualified)?;
                 add_tokens(&mut msg_bd.tools, qualified)?;
             } else {
@@ -1120,26 +1128,9 @@ fn count_with_frame(
         }
     }
     if !request.tools.is_empty() {
-        let (tool_tok, weights) = match tool_frame {
-            Some(direct::ToolFrame::Function {
-                declaration: Some(declaration),
-                chat,
-            }) => {
-                let body = counter.text_tokens(declaration)?;
-                let mut tokens = body;
-                add_tokens(&mut tokens, if *chat { 91 } else { 9 })?;
-                (tokens, vec![body])
-            }
-            Some(direct::ToolFrame::Computer) => {
-                // The computer section is appended after all client functions.
-                let (_, functions) = request.tools.split_last().expect("nonempty tools");
-                let (mut tokens, mut weights) =
-                    count_tool_definitions_with_weights(counter, functions)?;
-                add_tokens(&mut tokens, 811)?;
-                weights.push(811);
-                (tokens, weights)
-            }
-            _ => count_tool_definitions_with_weights(counter, &request.tools)?,
+        let (tool_tok, weights) = match frame {
+            Some(f) => f.tools(counter, &request.tools)?,
+            None => count_tool_definitions_with_weights(counter, &request.tools)?,
         };
         add_tokens(&mut breakdown.tools, tool_tok)?;
         if let Some(cap) = capture {
@@ -1147,7 +1138,7 @@ fn count_with_frame(
         }
     }
     if let Some(schema) = &request.response_format {
-        if let Some((name, body)) = frame.as_ref().and_then(|f| f.schema.as_ref()) {
+        if let Some((name, body)) = frame.and_then(direct::Frame::schema).as_ref() {
             breakdown.response_format = 6;
             add_tokens(&mut breakdown.response_format, counter.text_tokens(name)?)?;
             add_tokens(&mut breakdown.response_format, counter.text_tokens(body)?)?;
@@ -1363,7 +1354,7 @@ impl ResponsesRequest {
     /// to retain the corresponding fidelity warnings.
     pub fn to_canonical(&self) -> Result<Request, Error> {
         Ok(self
-            .to_canonical_with_warnings_inner(true, self.model.as_deref(), None)?
+            .to_canonical_with_warnings_inner(true, self.model.as_deref(), None, false)?
             .0)
     }
 
@@ -1372,6 +1363,7 @@ impl ResponsesRequest {
         reject_remote: bool,
         model: Option<&str>,
         mut files: Option<&mut Vec<Detail>>,
+        estimate_computer: bool,
     ) -> Result<(Request, Vec<String>), Error> {
         if reject_remote {
             self.reject_remote_context()?;
@@ -1492,11 +1484,18 @@ impl ResponsesRequest {
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| Error::Invalid("Responses tool requires a nonempty type".into()))?;
+            if kind == "computer" && estimate_computer {
+                extra_warnings.push("Estimated the computer tool declaration. Future actions and screenshots are unknown.".into());
+                continue;
+            }
             if kind != "function" {
                 extra_warnings.push(format!(
                     "Responses tool {kind:?} was omitted from the offline count"
                 ));
                 continue;
+            }
+            if tool.get("defer_loading") == Some(&Value::Bool(true)) {
+                extra_warnings.push("responses_deferred_tool_not_modeled".into());
             }
             if tool.get("async") == Some(&Value::Bool(true)) {
                 extra_warnings.push("responses_async_tool_not_modeled".into());
@@ -1516,6 +1515,12 @@ impl ResponsesRequest {
                 name: function.name,
                 description: function.description,
                 parameters: function.parameters,
+            });
+        }
+        if estimate_computer {
+            canonical.tools.push(ToolDefinition {
+                name: "computer".into(),
+                ..ToolDefinition::default()
             });
         }
         canonical.response_format = self.text.as_ref().and_then(|t| t.format.clone());
@@ -1584,7 +1589,7 @@ impl Counter {
         canonical: &Request,
         capture: Option<&mut crate::request::SectionCapture>,
     ) -> Result<RequestCount, Error> {
-        let count = if let Some(frame) = direct::chat(self, wire, canonical) {
+        let count = if let Some(frame) = direct::chat(self, wire) {
             count_with_frame(self, canonical, capture, Some(frame), &[])?
         } else {
             self.count_structured(canonical, true, capture, wire.system_form())?
@@ -1666,33 +1671,18 @@ impl Counter {
             return Ok((account_for_options(single, &request.template_options), None));
         }
         let mut files = Vec::new();
-        let measured = direct::target(self, request.model.as_deref()).is_some_and(pdf::measured);
-        let (mut canonical, mut extra_warnings) = request.to_canonical_with_warnings_inner(
+        let target = direct::target(self, request.model.as_deref());
+        let measured = target.is_some_and(pdf::measured);
+        let frame = target.filter(|_| prior_tokens.is_none()).and_then(|id| {
+            direct::responses(self, id, request, plain_input && single_user_text.is_some())
+        });
+        let (canonical, extra_warnings) = request.to_canonical_with_warnings_inner(
             reject_remote,
             Some(&self.model.id),
             is_openai_family.then_some(&mut files),
+            frame.is_some_and(direct::Frame::computer),
         )?;
         let mut res = if is_openai_family {
-            let frame = if prior_tokens.is_none() {
-                direct::responses(self, request, &canonical)
-            } else {
-                None
-            };
-            if matches!(
-                frame.as_ref().and_then(|f| f.tool.as_ref()),
-                Some(direct::ToolFrame::Computer)
-            ) {
-                // Keep a section for the sole built-in tool in the profile.
-                // The public canonical adapter still exposes only functions.
-                canonical.tools.push(ToolDefinition {
-                    name: "computer".into(),
-                    ..ToolDefinition::default()
-                });
-                extra_warnings = vec![
-                    "Estimated the computer tool declaration. Future actions and screenshots are unknown."
-                        .into(),
-                ];
-            }
             let details: &[Detail] = if measured { &files } else { &[] };
             let mut r = count_with_frame(self, &canonical, capture, frame, details)?;
             r.method = format!("openai_responses/{}", self.text_method());
