@@ -45,30 +45,38 @@ pub(super) fn count(
     };
     let mut allowance = 0;
     let mut raster = false;
+    let mut has_text = false;
     let mut fallback = 0;
     let mut pdf = counter.inspect_pdf(bytes, Detail::Auto, |text, drawing| {
-        let blank = text.trim().is_empty();
-        allowance += match drawing {
-            Drawing::None => 13 + 3 * u64::from(blank),
-            Drawing::MixedPaths if !high => 13 + 3 * u64::from(blank),
+        match drawing {
+            Drawing::None => {}
+            Drawing::MixedPaths if !high => {}
             Drawing::FullImage(w, h) if w.max(h) <= 1_800_000 => {
                 raster = true;
-                scan(w, h, high, model) - 4 * u64::from(!blank)
+                allowance += scan(w, h, high, model);
             }
             _ => {
                 // An unrelated diagram cannot invalidate the estimates
                 // for every other page in the document.
                 fallback += 1;
-                crate::media::pdf::OPENAI_FALLBACK
+                allowance += crate::media::pdf::OPENAI_FALLBACK;
+                return;
             }
-        };
+        }
+        if !text.trim().is_empty() {
+            has_text = true;
+            allowance += 13;
+            normalize_gaps(text);
+        }
     })?;
     if fallback == pdf.pages {
         return crate::request::record_pdf(counter, pdf, breakdown, warnings);
     }
     allowance += if high { 9 } else { 4 };
-    if raster {
-        allowance += 17;
+    // The empty-text allowance is per file. Text on a separate page
+    // has the same effect as a selectable layer on top of a scan.
+    if !has_text {
+        allowance += if raster { 17 } else { 16 };
     }
     pdf.tokens = pdf.tokens - pdf.visual_allowance + allowance;
     pdf.visual_allowance = allowance;
@@ -81,6 +89,32 @@ pub(super) fn count(
         warnings.push(note.into());
     }
     crate::request::add_pdf(pdf, breakdown, warnings)
+}
+
+// In the Responses preflights short horizontal gaps behaved like a
+// single space. Preserve wider indentation, tabs and line boundaries.
+// Restrict this to measured layouts. Standalone PDFs retain the raw text.
+#[cfg(feature = "pdf")]
+fn normalize_gaps(text: &mut String) {
+    let Some(start) = text.find("  ") else {
+        return;
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    let mut at = start;
+    loop {
+        let (prefix, gap) = rest.split_at(at);
+        out.push_str(prefix);
+        rest = gap.trim_start_matches(' ');
+        let spaces = gap.len() - rest.len();
+        out.push_str(if spaces < 4 { " " } else { &gap[..spaces] });
+        let Some(next) = rest.find("  ") else {
+            break;
+        };
+        at = next;
+    }
+    out.push_str(rest);
+    *text = out;
 }
 
 // Sides are in thousandths of a PDF point. The measured high-detail

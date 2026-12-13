@@ -115,6 +115,47 @@ fn complete_text_results_are_charged_once_per_reply_in_any_order() {
 }
 
 #[test]
+fn wider_objects_charge_each_parameter_once_with_nonnegative_prefixes() {
+    for (model, frame) in [("claude-haiku-4-5", 15), ("claude-sonnet-5-5", 19)] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        for width in 1..=3 {
+            let mut b = batch(width);
+            let calls = &mut b["messages"][1]["content"];
+            for call in &mut calls.as_array_mut().unwrap()[1..] {
+                call["input"] = json!({});
+            }
+            calls[width]["cache_control"] = json!({"type":"ephemeral"});
+            let mut previous = count(&c, &b);
+            for i in 0..12 {
+                let key = format!("field{i}");
+                for call in &mut b["messages"][1]["content"].as_array_mut().unwrap()[1..] {
+                    call["input"][&key] = json!("blue");
+                }
+                let current = count(&c, &b);
+                let added = frame + c.text_tokens(&key).unwrap() + c.text_tokens("blue").unwrap();
+                assert_eq!(
+                    current.total,
+                    previous.total + width as u64 * added,
+                    "{model} {width} {i}"
+                );
+                let prefix = current.cached_input_tokens.unwrap();
+                assert!(prefix > previous.cached_input_tokens.unwrap() && prefix < current.total);
+                if width > 1 {
+                    // Even wide calls keep the same prefix if a result is missing.
+                    assert_eq!(count(&c, &unmatched(&b)).cached_input_tokens, Some(prefix));
+                    b["messages"][2]["content"]
+                        .as_array_mut()
+                        .unwrap()
+                        .reverse();
+                    assert_eq!(count(&c, &b), current);
+                }
+                previous = current;
+            }
+        }
+    }
+}
+
+#[test]
 fn malformed_or_incomplete_results_keep_the_unpaired_count() {
     let c = Counter::new("claude-haiku-4-5", Options::default()).unwrap();
     let fallback = |b: &Value| assert_eq!(count(&c, b), count(&c, &unmatched(b)));

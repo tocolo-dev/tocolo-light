@@ -454,7 +454,9 @@ impl ToolFrames {
         name_tokens: u64,
         input: &Value,
     ) -> Result<Option<u64>, Error> {
-        let Some(args) = input.as_object().filter(|args| args.len() <= 2) else {
+        // Paired preflights vary object width through twelve keys.
+        // Larger and non-object inputs retain the serialized estimate.
+        let Some(args) = input.as_object().filter(|args| args.len() <= 12) else {
             return Ok(None);
         };
         let mut call = self.invocation - 3;
@@ -620,16 +622,21 @@ fn parallel_costs<'a>(
         }
         ids[i] = id;
         let name_tokens = counter.text_tokens(name)?;
-        let Some(call) = ToolFrames::SONNET_5.call_cost(counter, name_tokens, &input)? else {
+        let Some(mut call) = ToolFrames::SONNET_5.call_cost(counter, name_tokens, &input)? else {
             return Ok(Vec::new());
         };
         // The reply repeats the function name. Across a complete
         // 4.5/4.6 batch each argument contributes 15 frame tokens instead of
         // the 19 already charged on the assistant side. Preserve the
-        // call prefix, applying that correction only on a matched reply.
+        // short-call prefix split until the 17-token reply frame is
+        // exhausted. Assign the rest of the correction to the call
+        // itself, which includes at least 19 tokens per key. This split
+        // is independent of which, if any, replies have arrived.
         let result = if super::is_claude_45_or_46(&counter.model().id) {
             let keys = input.as_object().map_or(0, |args| args.len() as u64);
-            17 + name_tokens - 4 * keys
+            let correction = 4 * keys;
+            call -= correction.saturating_sub(17);
+            17u64.saturating_sub(correction) + name_tokens
         } else {
             22 + name_tokens
         };

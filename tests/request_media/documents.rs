@@ -86,6 +86,35 @@ fn source_kinds_control_chunking_and_metadata() {
     );
 }
 
+#[test]
+fn custom_text_blocks_charge_interior_text_and_only_preceding_citations() {
+    for (model, later, text) in [
+        ("claude-haiku-4-5", 15, 15),
+        ("claude-sonnet-4-6", 15, 15),
+        ("claude-sonnet-5-5", 16, 15),
+    ] {
+        let c = Counter::new(model, Options::default()).unwrap();
+        let chunk = json!({"type":"text","text":"학교 운동장에 도착했습니다."});
+        let mut doc = json!({"type":"document","source":{"type":"content","content":[chunk]},
+            "citations":{"enabled":true}});
+        doc["source"]["content"][0]["cache_control"] = json!({"type":"ephemeral"});
+        let first = messages(&c, json!([doc]));
+        for _ in 0..8 {
+            doc["source"]["content"]
+                .as_array_mut()
+                .unwrap()
+                .push(chunk.clone());
+        }
+        let full = messages(&c, json!([doc]));
+        assert_eq!(full.total - first.total, 8 * (text + later), "{model}");
+        assert_eq!(full.cached_input_tokens, Some(first.total));
+        doc["citations"]["enabled"] = json!(false);
+        let off = messages(&c, json!([doc]));
+        assert_eq!(off.breakdown.text, 9 * text);
+        assert_eq!(off.total - off.cached_input_tokens.unwrap(), 8 * text);
+    }
+}
+
 #[cfg(feature = "pdf")]
 #[test]
 fn page_grid_uses_physical_aspect_ratio_and_inherited_boxes() {
@@ -391,6 +420,90 @@ fn inherited_resources_and_intersected_crop_are_resolved_per_page() {
 }
 
 #[cfg(feature = "pdf")]
+fn composed_pdf(pages: &[&str]) -> Vec<u8> {
+    use lopdf::{Object, Stream, dictionary};
+    scan_document(pages[0], 612, 792, |doc, parent, page| {
+        let mut kids = vec![page.into()];
+        let font = doc.add_object(dictionary! {
+            "Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"
+        });
+        let first = doc.get_dictionary_mut(page).unwrap();
+        first
+            .get_mut(b"Resources")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Font", dictionary! {"F1"=>font});
+        let template = first.clone();
+        for page in &pages[1..] {
+            let content = doc.add_object(Stream::new(dictionary! {}, page.as_bytes().to_vec()));
+            let mut copy = template.clone();
+            copy.set("Contents", content);
+            kids.push(doc.add_object(copy).into());
+        }
+        let tree = doc.get_dictionary_mut(parent).unwrap();
+        tree.set("Count", kids.len() as i64);
+        tree.set("Kids", Object::Array(kids));
+    })
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn responses_empty_text_allowance_belongs_to_the_whole_file() {
+    let c = Counter::new("gpt-6.1-terra", Options::default()).unwrap();
+    let scan = "q 612 0 0 792 0 0 cm /Test Do Q";
+    let text = "BT /F1 10 Tf 30 720 Td (River.) Tj ET";
+    let layer = format!("{scan} {text}");
+    for (detail, file, raster) in [("high", 9, 2876 - 9 - 17), ("low", 4, 954 - 4 - 17)] {
+        let verify = |pages: &[&str], extra| {
+            let bytes = composed_pdf(pages);
+            let extracted = c.pdf_bytes(&bytes).unwrap().extracted_text.unwrap().tokens;
+            let count = responses_document(
+                &c,
+                json!([{"role":"user","content":[input_file(&bytes,detail)]}]),
+            );
+            assert_eq!(
+                count.breakdown.pdf,
+                extracted + file + extra,
+                "{detail} {pages:?}"
+            );
+        };
+        verify(&["", ""], 16);
+        verify(&[scan, scan], 2 * raster + 17);
+        verify(&[scan, text], raster + 13);
+        verify(&[text, scan], raster + 13);
+        verify(&["", &layer], raster + 13);
+        verify(&[&layer, &layer], 2 * raster + 26);
+        verify(&[text, scan, text], raster + 26);
+    }
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn responses_collapse_short_pdf_gaps_only_during_native_request_counting() {
+    let c = Counter::new("gpt-5-mini", Options::default()).unwrap();
+    for n in 1..=6 {
+        let line = ["", "pine", "larch", "oak", "elm"].join(&" ".repeat(n));
+        let bytes = composed_pdf(&[&format!("BT /F1 10 Tf 30 720 Td ({line}) Tj ET")]);
+        let raw = c.text_tokens(&format!("{line}\n")).unwrap();
+        assert_eq!(
+            c.pdf_bytes(&bytes).unwrap().extracted_text.unwrap().tokens,
+            raw
+        );
+        let count = responses_document(
+            &c,
+            json!([{"role":"user","content":[input_file(&bytes,"low")]}]),
+        );
+        let expected = if n < 4 {
+            c.text_tokens(" pine larch oak elm\n").unwrap()
+        } else {
+            raw
+        };
+        assert_eq!(count.breakdown.pdf, 4 + 13 + expected);
+    }
+}
+
+#[cfg(feature = "pdf")]
 #[test]
 fn an_uncertain_page_preserves_the_other_page_estimates() {
     let gpt = Counter::new("gpt-6.1-terra", Options::default()).unwrap();
@@ -411,7 +524,7 @@ fn an_uncertain_page_preserves_the_other_page_estimates() {
             tree.set("Count", 2);
         },
     );
-    for (detail, expected, fallback) in [("high", 2876 + 1105, true), ("low", 954 + 16, false)] {
+    for (detail, expected, fallback) in [("high", 2876 + 1105, true), ("low", 954, false)] {
         let count = responses_document(
             &gpt,
             json!([{"role":"user","content":[input_file(&bytes,detail)]}]),

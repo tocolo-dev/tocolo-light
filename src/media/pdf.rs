@@ -180,12 +180,13 @@ impl Counter {
     }
 
     // Visit each extracted page before reusing its text buffer. A native
-    // request can count citation chunks without decoding the PDF twice.
+    // request can count citation chunks or normalize extracted whitespace
+    // without decoding the PDF twice. Visitors must not expand the buffer.
     pub(crate) fn inspect_pdf(
         &self,
         bytes: &[u8],
         detail: Detail,
-        mut visit: impl FnMut(&str, Drawing),
+        mut visit: impl FnMut(&mut String, Drawing),
     ) -> Result<PdfCount, Error> {
         const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
         const MAX_PDF_PAGES: usize = 10_000;
@@ -544,7 +545,7 @@ impl Counter {
             if fill && stroke && matches!(drawing, Drawing::None) {
                 drawing = Drawing::MixedPaths;
             }
-            visit(&page_text, drawing);
+            visit(&mut page_text, drawing);
             // A PDF producer may set a font and close the text object
             // without drawing anything. Don't charge a separator for it.
             if page_text.trim().is_empty() {

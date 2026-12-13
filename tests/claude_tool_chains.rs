@@ -665,6 +665,10 @@ fn breakpoints_separate_invocation_result_and_result_text() {
     assert_eq!(count(&c, &body).total, first + 2 * (total - first));
 }
 
+fn wide_input() -> Value {
+    (0..13).map(|i| (format!("field{i}"), json!(i))).collect()
+}
+
 fn check_serialized(c: &Counter, b: Value) -> u64 {
     let expected = b["messages"][1]["content"]
         .as_array()
@@ -710,10 +714,7 @@ fn parallel_frames_require_automatic_controls_and_all_calls_to_qualify() {
     for (path, value) in [
         ("/messages/1/content/1/id", json!(" ")),
         ("/messages/1/content/1/name", json!("absent")),
-        (
-            "/messages/1/content/1/input",
-            json!({"x":[],"y":true,"z":null}),
-        ),
+        ("/messages/1/content/1/input", wide_input()),
     ] {
         let mut b = parallel.clone();
         *b.pointer_mut(path).unwrap() = value;
@@ -743,12 +744,7 @@ fn parallel_frames_require_automatic_controls_and_all_calls_to_qualify() {
 #[test]
 fn ambiguous_and_unmeasured_invocations_keep_the_serialized_estimate() {
     let c = Counter::new("claude-sonnet-5-5", Options::default()).unwrap();
-    for input in [
-        json!([]),
-        json!(1.5),
-        json!(null),
-        json!({"a":"","b":"","c":""}),
-    ] {
+    for input in [json!([]), json!(1.5), json!(null), wide_input()] {
         check_serialized(&c, chain(input));
     }
     for (path, value) in [

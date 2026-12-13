@@ -284,8 +284,11 @@ impl BlockAcc<'_> {
     }
 
     fn add_text(&mut self, counter: &Counter, text: &str) -> Result<(), Error> {
+        self.record_text(text, counter.text_tokens(text)?)
+    }
+
+    fn record_text(&mut self, text: &str, n: u64) -> Result<(), Error> {
         *self.has_content |= !text.is_empty();
-        let n = counter.text_tokens(text)?;
         add_tokens(&mut self.breakdown.text, n)?;
         add_tokens(self.running, n)
     }
@@ -446,9 +449,32 @@ fn count_block_single_pass(
                     acc.add_text(counter, s)?;
                 }
                 Document::Custom(ToolResultContent::Blocks(blocks)) => {
+                    // In 4.5/4.6 text-only custom documents each block is
+                    // inside the same document, even with citations. Adding
+                    // a fresh prompt prefix per chunk compounds on Korean
+                    // and numeric text. Additional cited chunks measured
+                    // about 15 framing tokens, with a one-token variation.
+                    let interior = acc.documents.is_some()
+                        && super::is_claude_45_or_46(&counter.model().id)
+                        && blocks.iter().all(|b| matches!(b, Block::Text { .. }));
                     for b in blocks {
                         acc.add_frame(per_chunk)?;
-                        count_block_single_pass(counter, b, acc)?;
+                        if interior
+                            && let Block::Text {
+                                text,
+                                cache_control,
+                            } = b
+                        {
+                            acc.record_text(text, counter.count_interior_slice(text)?)?;
+                            if is_cache_control(cache_control) {
+                                *acc.last_breakpoint = Some(*acc.running);
+                            }
+                            if cited {
+                                per_chunk = 15;
+                            }
+                        } else {
+                            count_block_single_pass(counter, b, acc)?;
+                        }
                     }
                 }
                 Document::Pdf(data) => acc.add_document_pdf(counter, &data, per_page, per_chunk)?,
