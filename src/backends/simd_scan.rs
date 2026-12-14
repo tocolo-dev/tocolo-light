@@ -516,6 +516,22 @@ mod arch {
     }
 
     #[inline(always)]
+    fn classify_metaspace_ascii_simd<S: Simd>(
+        simd: S,
+        chunk: &[u8; 64],
+    ) -> Option<(u64, u64, bool)> {
+        let v = u8x64::simd_from(simd, *chunk);
+        if has_non_ascii(v) {
+            return None;
+        }
+        Some((
+            v.simd_eq(b' ').to_bitmask(),
+            v.simd_eq(b'\n').to_bitmask(),
+            v.simd_eq(b'\r').any_true(),
+        ))
+    }
+
+    #[inline(always)]
     pub(super) fn classify_bert_ascii_64(
         level: SimdLevel,
         chunk: &[u8; 64],
@@ -524,6 +540,15 @@ mod arch {
     ) -> Option<BertAsciiMasks3> {
         let lv = level.level?;
         dispatch!(lv, simd => classify_bert_ascii_simd(simd, chunk, clean_text, lowercase))
+    }
+
+    #[inline(always)]
+    pub(super) fn classify_metaspace_ascii_64(
+        level: SimdLevel,
+        chunk: &[u8; 64],
+    ) -> Option<(u64, u64, bool)> {
+        let lv = level.level?;
+        dispatch!(lv, simd => classify_metaspace_ascii_simd(simd, chunk))
     }
 }
 
@@ -594,6 +619,14 @@ mod arch {
         _: bool,
         _: bool,
     ) -> Option<BertAsciiMasks3> {
+        None
+    }
+
+    #[inline(always)]
+    pub(super) fn classify_metaspace_ascii_64(
+        _: SimdLevel,
+        _: &[u8; 64],
+    ) -> Option<(u64, u64, bool)> {
         None
     }
 }
@@ -1130,6 +1163,16 @@ pub(crate) fn classify_bert_ascii_64(
     lowercase: bool,
 ) -> Option<BertAsciiMasks3> {
     arch::classify_bert_ascii_64(level, chunk, clean_text, lowercase)
+}
+
+/// Verify a 64-byte block is pure ASCII and return `(sp_mask, nl_mask, has_cr)` for
+/// Metaspace BPE / SentencePiece streaming chunk loops (`None` if any byte >= 0x80 or no SIMD).
+#[inline(always)]
+pub(crate) fn classify_metaspace_ascii_64(
+    level: SimdLevel,
+    chunk: &[u8; 64],
+) -> Option<(u64, u64, bool)> {
+    arch::classify_metaspace_ascii_64(level, chunk)
 }
 
 /// Scan all complete pieces inside a 64-byte **proven-ASCII** block for the fused Cohere 2026

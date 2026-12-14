@@ -3822,18 +3822,39 @@ impl MetaspaceBpe {
                                     return true;
                                 }
                             } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
-                                && self
-                                    .verified_single
-                                    .as_ref()
-                                    .is_some_and(|vs| vs.contains(rb))
+                                && let Some(vs) = &self.verified_single
                             {
-                                total += 1;
-                                return true;
+                                if vs.contains(rb) {
+                                    total += 1;
+                                    return true;
+                                }
+                                if rlen == 3 {
+                                    let b0 = rb[0];
+                                    let b1 = rb[1];
+                                    let b2 = rb[2];
+                                    if (b0 | b1 | b2) < 128
+                                        && self.ascii_sp_ids[b0 as usize] != NONE
+                                        && self.ascii_sp_ids[b1 as usize] != NONE
+                                        && self.ascii_sp_ids[b2 as usize] != NONE
+                                    {
+                                        let r0 = self.ascii_sp_pairs
+                                            [((b0 as usize) << 7) | (b1 as usize)]
+                                            .0;
+                                        let r1 = self.ascii_sp_pairs
+                                            [((b1 as usize) << 7) | (b2 as usize)]
+                                            .0;
+                                        total += if r0 != NONE || r1 != NONE { 2 } else { 3 };
+                                        return true;
+                                    }
+                                }
                             }
                             if let Some(cache) = cache.as_deref_mut() {
-                                total += cache.count(rb, || self.count_raw_chunk_ex(raw, false));
+                                total += cache
+                                    .count(rb, || self.count_bpe_chunk_uncached(raw, true, false));
                                 return true;
                             }
+                            total += self.count_bpe_chunk_uncached(raw, true, false);
+                            return true;
                         }
                         total += self.count_raw_chunk_ex(raw, prefix);
                         true
@@ -3863,9 +3884,38 @@ impl MetaspaceBpe {
             return;
         }
         let bpe_sp_runs = self.bpe_sp_runs;
+        let level = crate::backends::simd_scan::SimdLevel::detect_if(n >= 128);
+        let simd_active = level.is_active();
         let mut chunk_start = 0usize;
         let mut i = 1usize;
         while i < n {
+            if simd_active
+                && i + 64 <= n
+                && bytes[i - 1] < 128
+                && let Some(chunk) = bytes
+                    .get(i..i + 64)
+                    .and_then(|s| <&[u8; 64]>::try_from(s).ok())
+                && let Some((sp_mask, _, _)) =
+                    crate::backends::simd_scan::classify_metaspace_ascii_64(level, chunk)
+                && (bpe_sp_runs == 0
+                    || ((sp_mask & (sp_mask << 1)) == 0
+                        && !(bytes[i - 1] == b' ' && (sp_mask & 1) != 0)))
+            {
+                let mut prev = bytes[i - 1];
+                let base = i;
+                for (off, &b) in chunk.iter().enumerate() {
+                    if !self.ascii_pair_crosses(prev, b) {
+                        let cut = base + off;
+                        if !f(false, chunk_start, cut) {
+                            return;
+                        }
+                        chunk_start = cut;
+                    }
+                    prev = b;
+                }
+                i = base + 64;
+                continue;
+            }
             let b = bytes[i];
             let prev = bytes[i - 1];
             if (prev | b) < 128 {
@@ -4291,11 +4341,9 @@ impl MetaspaceBpe {
     #[inline(always)]
     fn count_ascii_raw_n<const N: usize>(&self, bytes: &[u8], prepend_sp: bool) -> Option<usize> {
         let mut ids = [0u32; N];
-        let mut key_bytes = [0u8; N];
         let mut len = 0usize;
         if prepend_sp {
             ids[0] = self.sp_id;
-            key_bytes[0] = b' ';
             len = 1;
         }
         for &b in bytes {
@@ -4304,14 +4352,18 @@ impl MetaspaceBpe {
                 return None;
             }
             ids[len] = id;
-            key_bytes[len] = b;
             len += 1;
         }
         if len <= 1 {
             return Some(len);
         }
         if len == 2 {
-            let k = ((key_bytes[0] as usize) << 7) | (key_bytes[1] as usize);
+            let (b0, b1) = if prepend_sp {
+                (b' ', bytes[0])
+            } else {
+                (bytes[0], bytes[1])
+            };
+            let k = ((b0 as usize) << 7) | (b1 as usize);
             return Some(if self.ascii_sp_pairs[k].0 != NONE {
                 1
             } else {
@@ -4320,11 +4372,23 @@ impl MetaspaceBpe {
         }
         let mut ranks = [NONE; N];
         let mut merged_ids = [0u32; N];
-        for i in 0..len - 1 {
-            let (rank, mid) =
-                self.ascii_sp_pairs[((key_bytes[i] as usize) << 7) | (key_bytes[i + 1] as usize)];
-            ranks[i] = rank;
-            merged_ids[i] = mid;
+        if prepend_sp {
+            let (rank, mid) = self.ascii_sp_pairs[((b' ' as usize) << 7) | (bytes[0] as usize)];
+            ranks[0] = rank;
+            merged_ids[0] = mid;
+            for i in 0..bytes.len() - 1 {
+                let (rank, mid) =
+                    self.ascii_sp_pairs[((bytes[i] as usize) << 7) | (bytes[i + 1] as usize)];
+                ranks[i + 1] = rank;
+                merged_ids[i + 1] = mid;
+            }
+        } else {
+            for i in 0..bytes.len() - 1 {
+                let (rank, mid) =
+                    self.ascii_sp_pairs[((bytes[i] as usize) << 7) | (bytes[i + 1] as usize)];
+                ranks[i] = rank;
+                merged_ids[i] = mid;
+            }
         }
         Some(self.finish_small_merges(&mut ids, &mut ranks, &mut merged_ids, len))
     }
@@ -4440,6 +4504,49 @@ pub(crate) fn visit_space_run_splits(
     }
     let bytes = span.as_bytes();
     let n = bytes.len();
+    if memchr::memchr(SP_BYTES[0], bytes).is_none() {
+        let mut cursor = 0usize;
+        let mut i = 0usize;
+        while i + 2 <= n {
+            let Some(rel) = memchr::memmem::find(&bytes[i..], b"  ") else {
+                break;
+            };
+            let run_start = i + rel;
+            let mut cur = run_start + 2;
+            while cur < n && bytes[cur] == b' ' {
+                cur += 1;
+            }
+            let total_units = cur - run_start;
+            let max_check = total_units.min(63);
+            let avail_mask = sp_run_mask & ((u64::MAX >> (63 - max_check)) & !3u64);
+            if avail_mask == 0 {
+                i = cur;
+                continue;
+            }
+            if run_start > cursor && !f(false, cursor, run_start) {
+                return;
+            }
+            let mut pos = run_start;
+            while cur - pos >= 2 {
+                let rem = (cur - pos).min(63);
+                let m = sp_run_mask & ((u64::MAX >> (63 - rem)) & !3u64);
+                if m == 0 {
+                    break;
+                }
+                let take = 63 - m.leading_zeros() as usize;
+                if !f(true, pos, pos + take) {
+                    return;
+                }
+                pos += take;
+            }
+            cursor = pos;
+            i = cur;
+        }
+        if cursor < n {
+            f(false, cursor, n);
+        }
+        return;
+    }
     let mut cursor = 0usize;
     let mut i = 0usize;
     while i < n {

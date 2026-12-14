@@ -142,6 +142,11 @@ fn count_serial_with_opt_cache<'a>(
     mut cache: Option<&mut MergeCache<'a, (u64, bool)>>,
 ) -> Result<u64, Error> {
     let skip_user = ordinary_only || !sp.has_user_non_space_in(text);
+    if let Some(res) =
+        sp.count_gemini4_fused_cached(text, ordinary_only, skip_user, cache.as_deref_mut())
+    {
+        return res;
+    }
     let bytes = text.as_bytes();
     let n = bytes.len();
     let mut count = 0u64;

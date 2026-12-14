@@ -271,6 +271,13 @@ impl<'a, T: Copy> MergeCache<'a, T> {
         let slot = self.entries[piece_cache_index(piece)];
         slot.and_then(|(prev, count)| (prev == piece).then_some(count))
     }
+
+    #[inline]
+    pub(super) fn insert(&mut self, piece: &'a [u8], count: T) {
+        if piece.len() >= 3 {
+            self.entries[piece_cache_index(piece)] = Some((piece, count));
+        }
+    }
 }
 
 impl<'a> MergeCache<'a, u64> {

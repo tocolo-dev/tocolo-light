@@ -973,19 +973,26 @@ fn pack_len_tag(len: usize, hash: u64) -> u32 {
 #[inline(always)]
 fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517cc1b727220a95;
-    let mut hash = (bytes.len() as u64 ^ seed).wrapping_mul(K);
-    let (chunks, rem) = bytes.as_chunks::<8>();
-    for chunk in chunks {
-        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*chunk)).wrapping_mul(K);
-    }
-    let mut tail = rem;
-    if tail.len() >= 4 {
-        let word = u32::from_le_bytes(tail[..4].try_into().unwrap()) as u64;
-        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
-        tail = &tail[4..];
-    }
-    for &b in tail {
-        hash = (hash.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+    let len = bytes.len();
+    let mut hash = (len as u64 ^ seed).wrapping_mul(K);
+    if len >= 8 {
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*chunk)).wrapping_mul(K);
+        }
+        if !rem.is_empty() {
+            let last = u64::from_le_bytes(*bytes.last_chunk::<8>().unwrap());
+            hash = (hash.rotate_left(5) ^ last).wrapping_mul(K);
+        }
+    } else if len >= 4 {
+        let lo = u32::from_le_bytes(*bytes.first_chunk::<4>().unwrap()) as u64;
+        let hi = u32::from_le_bytes(*bytes.last_chunk::<4>().unwrap()) as u64;
+        hash = (hash.rotate_left(5) ^ (lo | (hi << 32))).wrapping_mul(K);
+    } else if len > 0 {
+        let tail = u64::from(bytes[0])
+            | (u64::from(bytes[len >> 1]) << 8)
+            | (u64::from(bytes[len - 1]) << 16);
+        hash = (hash.rotate_left(5) ^ tail).wrapping_mul(K);
     }
     // Multiplication only carries entropy upward; fold high bits into the low bits
     // the open-addressing mask selects.
@@ -2695,6 +2702,329 @@ impl Processor {
         })
     }
 
+    /// Single-pass fused counter for Gemini 4 (`camelCase` + `\r\n` + literal `'▁'` +
+    /// `user_sp_runs`/`user_nl_runs` + `ascii_cross` chunking) collapsing 3 byte-by-byte passes
+    /// into 1 with 64-byte verified-ASCII SIMD blocks.
+    pub(super) fn count_gemini4_fused_cached<'a>(
+        &self,
+        text: &'a str,
+        ordinary_only: bool,
+        skip_user_non_space: bool,
+        mut cache: Option<&mut MergeCache<'a, (u64, bool)>>,
+    ) -> Option<Result<u64, Error>> {
+        if !skip_user_non_space || !self.can_stream_fast() {
+            return None;
+        }
+        let table = self.bpe_table.as_ref()?;
+        let sp_mask = if ordinary_only { 0 } else { self.user_sp_runs };
+        let nl_mask = if ordinary_only { 0 } else { self.user_nl_runs };
+        // Build Gemini-4-specific 2 KiB crossing table on stack: identical to `table.ascii_cross`
+        // with all `(a..=z, A..=Z)` camelCase bits cleared so ASCII camelCase splits inline.
+        let mut g4_cross = table.ascii_cross;
+        let upper_mask: u64 = ((1u64 << 26) - 1) << (b'A' & 63);
+        for lower in b'a'..=b'z' {
+            g4_cross[((lower as usize) << 1) | 1] &= !upper_mask;
+        }
+        #[inline(always)]
+        fn g4_crosses(cross: &[u64; 256], prev: u8, cur: u8) -> bool {
+            ((cross[((prev as usize) << 1) | ((cur as usize) >> 6)] >> (cur & 63)) & 1) != 0
+        }
+
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        if n == 0 {
+            return Some(Ok(0));
+        }
+        let level = crate::backends::simd_scan::SimdLevel::detect_if(n >= 128);
+        let simd_active = level.is_active();
+        let nl_min = if (nl_mask & 2) != 0 { 1usize } else { 2usize };
+
+        let mut total = 0u64;
+        let mut was_unknown = false;
+        let mut chunk_start = 0usize;
+        let mut i = 0usize;
+        let mut prev_uni_lower = false;
+
+        let flush_chunk = |s: usize,
+                           e: usize,
+                           total: &mut u64,
+                           was_unknown: &mut bool,
+                           cache: &mut Option<&mut MergeCache<'a, (u64, bool)>>|
+         -> Result<(), Error> {
+            if s >= e {
+                return Ok(());
+            }
+            let raw = &text[s..e];
+            let rb = raw.as_bytes();
+            let rlen = rb.len();
+            if rlen == 1 {
+                let b0 = rb[0];
+                if b0 < 128 && table.ascii_sp_known[b0 as usize] {
+                    *was_unknown = false;
+                    *total += 1;
+                    return Ok(());
+                }
+            } else if rlen == 2 {
+                let b0 = rb[0];
+                let b1 = rb[1];
+                if (b0 | b1) < 128
+                    && table.ascii_sp_known[b0 as usize]
+                    && table.ascii_sp_known[b1 as usize]
+                {
+                    *was_unknown = false;
+                    *total += if table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)]
+                        != NO_MERGE_KEY
+                    {
+                        1
+                    } else {
+                        2
+                    };
+                    return Ok(());
+                }
+            } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
+                && let Some(vs) = &table.verified_raw_single
+            {
+                if vs.contains(rb) {
+                    *was_unknown = false;
+                    *total += 1;
+                    return Ok(());
+                }
+                if rlen == 3 {
+                    let b0 = rb[0];
+                    let b1 = rb[1];
+                    let b2 = rb[2];
+                    if (b0 | b1 | b2) < 128
+                        && table.ascii_sp_known[b0 as usize]
+                        && table.ascii_sp_known[b1 as usize]
+                        && table.ascii_sp_known[b2 as usize]
+                    {
+                        let s0 = table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)];
+                        let s1 = table.ascii_sp_pair_scores[((b1 as usize) << 7) | (b2 as usize)];
+                        *was_unknown = false;
+                        *total += if s0 != NO_MERGE_KEY || s1 != NO_MERGE_KEY {
+                            2
+                        } else {
+                            3
+                        };
+                        return Ok(());
+                    }
+                }
+            }
+            let c = if !*was_unknown && let Some(c) = cache.as_deref_mut() {
+                let (cnt, unk) = c.try_count(rb, || {
+                    let mut u = false;
+                    self.count_raw_chunk_after_verified(table, raw, &mut u)
+                        .map(|v| (v, u))
+                })?;
+                *was_unknown = unk;
+                cnt
+            } else {
+                self.count_raw_chunk_after_verified(table, raw, was_unknown)?
+            };
+            *total += c;
+            Ok(())
+        };
+
+        while i < n {
+            // 64-byte SIMD verified-ASCII fast block: skip all non-ASCII, CRLF, space-run, and
+            // newline-run checks when the block contains none of them.
+            if simd_active
+                && i > chunk_start
+                && i + 64 <= n
+                && bytes[i - 1] < 128
+                && let Some(chunk) = bytes
+                    .get(i..i + 64)
+                    .and_then(|s| <&[u8; 64]>::try_from(s).ok())
+                && let Some((sp_m, nl_m, has_cr)) =
+                    crate::backends::simd_scan::classify_metaspace_ascii_64(level, chunk)
+                && !has_cr
+                && (sp_mask == 0
+                    || ((sp_m & (sp_m << 1)) == 0 && !(bytes[i - 1] == b' ' && (sp_m & 1) != 0)))
+                && (nl_mask == 0
+                    || (nl_min == 2
+                        && (nl_m & (nl_m << 1)) == 0
+                        && !(bytes[i - 1] == b'\n' && (nl_m & 1) != 0))
+                    || (nl_min == 1 && nl_m == 0))
+            {
+                let mut prev = bytes[i - 1];
+                let base = i;
+                for (off, &b) in chunk.iter().enumerate() {
+                    if !g4_crosses(&g4_cross, prev, b) {
+                        let cut = base + off;
+                        if let Err(e) =
+                            flush_chunk(chunk_start, cut, &mut total, &mut was_unknown, &mut cache)
+                        {
+                            return Some(Err(e));
+                        }
+                        chunk_start = cut;
+                    }
+                    prev = b;
+                }
+                i = base + 64;
+                prev_uni_lower = false;
+                continue;
+            }
+
+            let b = bytes[i];
+            if b < 0x80 {
+                // 1. `\r\n` run: isolate and charge `ceil(pairs / 31)` tokens.
+                if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                    if let Err(e) =
+                        flush_chunk(chunk_start, i, &mut total, &mut was_unknown, &mut cache)
+                    {
+                        return Some(Err(e));
+                    }
+                    let mut end = i + 2;
+                    while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                        end += 2;
+                    }
+                    total += ((end - i) / 2).div_ceil(31) as u64;
+                    was_unknown = false;
+                    i = end;
+                    chunk_start = end;
+                    prev_uni_lower = false;
+                    continue;
+                }
+                // 2. Registered user space-run (`>= 2` consecutive `' '`).
+                if sp_mask != 0 && b == b' ' && i + 1 < n && bytes[i + 1] == b' ' {
+                    let run_start = i;
+                    let mut cur = i + 2;
+                    while cur < n && bytes[cur] == b' ' {
+                        cur += 1;
+                    }
+                    let max_check = (cur - run_start).min(63);
+                    let avail = sp_mask & ((u64::MAX >> (63 - max_check)) & !3u64);
+                    if avail != 0 {
+                        if let Err(e) = flush_chunk(
+                            chunk_start,
+                            run_start,
+                            &mut total,
+                            &mut was_unknown,
+                            &mut cache,
+                        ) {
+                            return Some(Err(e));
+                        }
+                        let mut pos = run_start;
+                        while cur - pos >= 2 {
+                            let rem = (cur - pos).min(63);
+                            let m = sp_mask & ((u64::MAX >> (63 - rem)) & !3u64);
+                            if m == 0 {
+                                break;
+                            }
+                            let take = 63 - m.leading_zeros() as usize;
+                            total += 1;
+                            was_unknown = false;
+                            pos += take;
+                        }
+                        chunk_start = pos;
+                        i = cur;
+                        prev_uni_lower = false;
+                        continue;
+                    }
+                }
+                // 3. Registered user newline-run (`nl_min..=63` consecutive `'\n'`).
+                if nl_mask != 0
+                    && b == b'\n'
+                    && (nl_min == 1 || (i + 1 < n && bytes[i + 1] == b'\n'))
+                {
+                    let run_start = i;
+                    let mut cur = i + 1;
+                    while cur < n && bytes[cur] == b'\n' {
+                        cur += 1;
+                    }
+                    let max_check = (cur - run_start).min(63);
+                    let avail = nl_mask & ((u64::MAX >> (63 - max_check)) & !1u64);
+                    if avail != 0 {
+                        if let Err(e) = flush_chunk(
+                            chunk_start,
+                            run_start,
+                            &mut total,
+                            &mut was_unknown,
+                            &mut cache,
+                        ) {
+                            return Some(Err(e));
+                        }
+                        let mut pos = run_start;
+                        while cur > pos {
+                            let rem = (cur - pos).min(63);
+                            let m = nl_mask & ((u64::MAX >> (63 - rem)) & !1u64);
+                            if m == 0 {
+                                break;
+                            }
+                            let take = 63 - m.leading_zeros() as usize;
+                            total += 1;
+                            was_unknown = false;
+                            pos += take;
+                        }
+                        chunk_start = pos;
+                        i = cur;
+                        prev_uni_lower = false;
+                        continue;
+                    }
+                }
+                // 4. Normal ASCII boundary check against `prev` when inside an open chunk.
+                if i > chunk_start {
+                    let prev = bytes[i - 1];
+                    let cut = if prev < 128 {
+                        !g4_crosses(&g4_cross, prev, b)
+                    } else {
+                        (prev_uni_lower && b.is_ascii_uppercase())
+                            || (b == b' ' && !table.sp_cross_prev[prev as usize])
+                            || (table.nl_isolated && b == b'\n')
+                    };
+                    if cut {
+                        if let Err(e) =
+                            flush_chunk(chunk_start, i, &mut total, &mut was_unknown, &mut cache)
+                        {
+                            return Some(Err(e));
+                        }
+                        chunk_start = i;
+                    }
+                }
+                prev_uni_lower = false;
+                i += 1;
+            } else {
+                let ch = text[i..].chars().next().unwrap();
+                let clen = ch.len_utf8();
+                if ch == '▁' {
+                    if let Err(e) =
+                        flush_chunk(chunk_start, i, &mut total, &mut was_unknown, &mut cache)
+                    {
+                        return Some(Err(e));
+                    }
+                    total += 3;
+                    was_unknown = false;
+                    i += clen;
+                    chunk_start = i;
+                    prev_uni_lower = false;
+                    continue;
+                }
+                let cat = unicode_general_category::get_general_category(ch);
+                if i > chunk_start {
+                    let prev = bytes[i - 1];
+                    let prev_lower = prev_uni_lower || prev.is_ascii_lowercase();
+                    let cut = (prev_lower
+                        && cat == unicode_general_category::GeneralCategory::UppercaseLetter)
+                        || (table.nl_isolated && prev == b'\n');
+                    if cut {
+                        if let Err(e) =
+                            flush_chunk(chunk_start, i, &mut total, &mut was_unknown, &mut cache)
+                        {
+                            return Some(Err(e));
+                        }
+                        chunk_start = i;
+                    }
+                }
+                prev_uni_lower = cat == unicode_general_category::GeneralCategory::LowercaseLetter;
+                i += clen;
+            }
+        }
+        if let Err(e) = flush_chunk(chunk_start, n, &mut total, &mut was_unknown, &mut cache) {
+            return Some(Err(e));
+        }
+        Some(Ok(total))
+    }
+
     fn count_streaming_raw_span_with_cache<'a>(
         &self,
         table: &PieceTable,
@@ -2748,14 +3078,35 @@ impl Processor {
                                     return true;
                                 }
                             } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
-                                && table
-                                    .verified_raw_single
-                                    .as_ref()
-                                    .is_some_and(|vs| vs.contains(rb))
+                                && let Some(vs) = &table.verified_raw_single
                             {
-                                *was_unknown = false;
-                                total += 1;
-                                return true;
+                                if vs.contains(rb) {
+                                    *was_unknown = false;
+                                    total += 1;
+                                    return true;
+                                }
+                                if rlen == 3 {
+                                    let b0 = rb[0];
+                                    let b1 = rb[1];
+                                    let b2 = rb[2];
+                                    if (b0 | b1 | b2) < 128
+                                        && table.ascii_sp_known[b0 as usize]
+                                        && table.ascii_sp_known[b1 as usize]
+                                        && table.ascii_sp_known[b2 as usize]
+                                    {
+                                        let s0 = table.ascii_sp_pair_scores
+                                            [((b0 as usize) << 7) | (b1 as usize)];
+                                        let s1 = table.ascii_sp_pair_scores
+                                            [((b1 as usize) << 7) | (b2 as usize)];
+                                        *was_unknown = false;
+                                        total += if s0 != NO_MERGE_KEY || s1 != NO_MERGE_KEY {
+                                            2
+                                        } else {
+                                            3
+                                        };
+                                        return true;
+                                    }
+                                }
                             }
                             // Unknown runs can fuse across a boundary. Only reuse
                             // counts starting outside one and restore the end state.
@@ -2764,15 +3115,19 @@ impl Processor {
                                 cache
                                     .try_count(rb, || {
                                         let mut unknown = false;
-                                        self.count_raw_chunk(table, raw, &mut unknown)
-                                            .map(|n| (n, unknown))
+                                        self.count_raw_chunk_after_verified(
+                                            table,
+                                            raw,
+                                            &mut unknown,
+                                        )
+                                        .map(|n| (n, unknown))
                                     })
                                     .map(|(n, unknown)| {
                                         *was_unknown = unknown;
                                         n
                                     })
                             } else {
-                                self.count_raw_chunk(table, raw, was_unknown)
+                                self.count_raw_chunk_after_verified(table, raw, was_unknown)
                             };
                             match result {
                                 Ok(c) => {
@@ -2861,6 +3216,18 @@ impl Processor {
                 }
             }
         }
+        self.count_raw_chunk_after_verified(table, raw, was_unknown)
+    }
+
+    #[inline(always)]
+    fn count_raw_chunk_after_verified(
+        &self,
+        table: &PieceTable,
+        raw: &str,
+        was_unknown: &mut bool,
+    ) -> Result<u64, Error> {
+        let bytes = raw.as_bytes();
+        let n = bytes.len();
         if n <= SMALL_CHUNK_MAX_CHARS
             && bytes.is_ascii()
             && bytes.iter().all(|&b| table.ascii_sp_known[b as usize])

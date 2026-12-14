@@ -99,6 +99,15 @@ impl Spm {
             self.count_serial(text)
         }
     }
+    fn count_gemini4_fused_cached<'a>(
+        &self,
+        _text: &'a str,
+        _ordinary_only: bool,
+        _skip_user_non_space: bool,
+        _cache: Option<&mut backends::bpe::MergeCache<'a, (u64, bool)>>,
+    ) -> Option<Result<u64, Error>> {
+        None
+    }
     fn supports_token_spans(&self) -> bool {
         false
     }
