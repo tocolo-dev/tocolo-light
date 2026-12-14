@@ -497,21 +497,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_tokenizer(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<Engine, Error> {
-    if bytes.len() as u64 != pin.bytes {
-        return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
-    }
-    #[cfg(feature = "parallel")]
-    if bytes.len() >= 1_048_576 && rayon::current_num_threads() > 1 {
-        let (digest, engine_res) = rayon::join(
-            || sha256_hex(bytes),
-            || decode_tokenizer_payload(repo, pin, bytes),
-        );
-        if digest != pin.sha256 {
-            return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
-        }
-        return engine_res;
-    }
-    if sha256_hex(bytes) != pin.sha256 {
+    if bytes.len() as u64 != pin.bytes || sha256_hex(bytes) != pin.sha256 {
         return Err(Error::Artifact(format!("checksum mismatch for {repo}")));
     }
     decode_tokenizer_payload(repo, pin, bytes)
@@ -547,10 +533,17 @@ fn decode_tokenizer_payload(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     if pin.format.as_deref() == Some("gemini4_spm_v1") {
         use std::io::Read;
-        let mut decoded = Vec::with_capacity(bytes.len().saturating_mul(4));
-        ruzstd::decoding::StreamingDecoder::new(bytes)
+        let max_decoded = MAX_CUSTOM_TOKENIZER_BYTES;
+        let mut decoded = Vec::with_capacity(bytes.len().saturating_mul(4).min(max_decoded));
+        let mut decoder = ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?
-            .read_to_end(&mut decoded)?;
+            .take(max_decoded as u64 + 1);
+        decoder.read_to_end(&mut decoded)?;
+        if decoded.len() > max_decoded {
+            return Err(Error::Artifact(format!(
+                "decompressed tokenizer for {repo} exceeds {max_decoded} bytes"
+            )));
+        }
         let sp = Spm::load(&decoded)?;
         return Ok(Engine::Gemini4(Box::new(sp)));
     }
@@ -2904,7 +2897,7 @@ impl Counter {
             | Engine::GrokWords(_)
             | Engine::NovaDigits => true,
             Engine::HfBpe(bpe) => !bpe.can_erase_input(),
-            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            Engine::HfMetaspaceBpe(bpe) => bpe.nonempty_produces_at_least_one_token(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
@@ -3129,7 +3122,7 @@ impl Counter {
             | Engine::GrokWords(_)
             | Engine::NovaDigits => true,
             Engine::HfBpe(bpe) => bpe.is_byte_bounded(),
-            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            Engine::HfMetaspaceBpe(bpe) => bpe.nonempty_produces_at_least_one_token(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.is_byte_bounded(),
             _ => false,
@@ -3147,7 +3140,7 @@ impl Counter {
             | Engine::GrokWords(_)
             | Engine::NovaDigits => true,
             Engine::HfBpe(bpe) => !bpe.can_erase_input(),
-            Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
+            Engine::HfMetaspaceBpe(bpe) => bpe.nonempty_produces_at_least_one_token(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.supports_token_spans(),
             _ => false,
@@ -3267,5 +3260,44 @@ mod hf_header_safety_tests {
             ),
             Err(Error::Artifact(_))
         ));
+    }
+
+    #[test]
+    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+    fn decode_tokenizer_verifies_sha256_before_zstd_decompression_and_caps_bomb() {
+        // Construct a valid Zstd RLE stream expanding to 64.25 MiB (> MAX_CUSTOM_TOKENIZER_BYTES)
+        // in only ~2 KiB of compressed input.
+        let mut zstd_bomb = Vec::with_capacity(4096);
+        zstd_bomb.extend_from_slice(&[0x28, 0xB5, 0x2F, 0xFD]); // Zstd magic
+        zstd_bomb.push(0x00); // FHD: no FCS, window descriptor present
+        zstd_bomb.push(0x38); // Window_Descriptor: exponent=7 => 128 KiB window
+        let blocks = (MAX_CUSTOM_TOKENIZER_BYTES / 131_072) + 2;
+        for idx in 0..blocks {
+            let last = u32::from(idx + 1 == blocks);
+            let hdr = (131_072u32 << 3) | (1u32 << 1) | last;
+            zstd_bomb.extend_from_slice(&hdr.to_le_bytes()[..3]);
+            zstd_bomb.push(0x00); // repeated byte
+        }
+
+        // 1. Direct payload decoder defense-in-depth cap rejects oversized zstd streams cleanly.
+        let pin = crate::catalog::artifact("can1357/oh-my-pi-gemini4").unwrap();
+        let err = decode_tokenizer_payload("can1357/oh-my-pi-gemini4", pin, &zstd_bomb)
+            .err()
+            .expect("oversized zstd stream must be rejected");
+        assert!(
+            matches!(&err, Error::Artifact(msg) if msg.contains("exceeds")),
+            "expected decompressed size cap error, got: {err:?}"
+        );
+
+        // 2. Full `from_artifact_bytes` with exact `pin.bytes` length but mismatched SHA-256
+        //    must fail with checksum mismatch BEFORE entering zstd decompression.
+        let mut padded_bomb = zstd_bomb;
+        padded_bomb.resize(pin.bytes as usize, 0);
+        let err = Counter::from_artifact_bytes("gemini-4-argon", &padded_bomb, false)
+            .expect_err("tampered artifact must be rejected");
+        assert!(
+            matches!(&err, Error::Artifact(msg) if msg.contains("checksum mismatch")),
+            "expected pre-parse checksum mismatch error, got: {err:?}"
+        );
     }
 }

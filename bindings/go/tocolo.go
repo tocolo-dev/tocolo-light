@@ -372,9 +372,15 @@ func OpenTokenizerFile(name, format, pattern, path string) (*Counter, error) {
 	return newCounter(raw), nil
 }
 
-// Close releases the native handle. Safe to call concurrently and multiple times.
+// Close releases the native handle. Safe to call concurrently, multiple times, and on nil.
 func (c *Counter) Close() {
-	c.nativeHandle.close()
+	if c != nil {
+		c.nativeHandle.close()
+	}
+}
+
+func (c *Counter) acquire() bool {
+	return c != nil && c.nativeHandle.acquire()
 }
 
 // InfoJSON returns `{"model": ..., "quality": ..., "unit": ..., "method": ...}`.
@@ -914,9 +920,15 @@ func (s *StreamCounter) FinishJSON() (string, error) {
 	return out, err
 }
 
-// Close releases the native stream handle. Safe to call concurrently and multiple times.
+// Close releases the native stream handle. Safe to call concurrently, multiple times, and on nil.
 func (s *StreamCounter) Close() {
-	s.nativeHandle.close()
+	if s != nil {
+		s.nativeHandle.close()
+	}
+}
+
+func (s *StreamCounter) acquire() bool {
+	return s != nil && s.nativeHandle.acquire()
 }
 
 // CounterPool shares verified tokenizer engines across models loaded from a cache directory.
@@ -1070,7 +1082,13 @@ func (p *CounterPool) CompareTextJSON(text, optionsJSON string) (string, error) 
 	return out, err
 }
 
-// Close releases the native pool handle. Safe to call concurrently and multiple times.
+// Close releases the native pool handle. Safe to call concurrently, multiple times, and on nil.
 func (p *CounterPool) Close() {
-	p.nativeHandle.close()
+	if p != nil {
+		p.nativeHandle.close()
+	}
+}
+
+func (p *CounterPool) acquire() bool {
+	return p != nil && p.nativeHandle.acquire()
 }

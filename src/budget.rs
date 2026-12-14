@@ -2555,5 +2555,63 @@ mod tests {
         assert!(!ms_fuse.exceeds_byte_capacity(unknown_run.len() as u64, 2));
         assert_eq!(ms_fuse.text_tokens(&unknown_run).unwrap(), 2); // "▁" + single fused "<unk>"
         assert!(ms_fuse.fits(&unknown_run, 2).unwrap());
+
+        // 6. HfMetaspaceBpe with unk_token=null and byte_fallback=false: unknown scalars drop to
+        //    0 tokens, so exceeds_byte_capacity is disabled and budget=0 fits unknown-only input.
+        let ms_null_unk_spec = serde_json::json!({
+            "version": "1.0",
+            "added_tokens": [],
+            "normalizer": {"type": "Replace", "pattern": {"String": " "}, "content": "▁"},
+            "pre_tokenizer": null,
+            "model": {
+                "type": "BPE",
+                "unk_token": null,
+                "fuse_unk": false,
+                "byte_fallback": false,
+                "vocab": { "▁": 0, "a": 1 },
+                "merges": []
+            }
+        });
+        let ms_null_unk = Counter::from_tokenizer_bytes(
+            "test-ms-null-unk",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&ms_null_unk_spec).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ms_null_unk.text_tokens("🚀").unwrap(), 0);
+        assert!(ms_null_unk.fits("🚀", 0).unwrap());
+        assert_eq!(ms_null_unk.truncate("🚀", 0).unwrap(), "🚀");
+        let many_dropped = format!("a{}", "🚀".repeat(20));
+        assert_eq!(ms_null_unk.text_tokens(&many_dropped).unwrap(), 1);
+        assert!(!ms_null_unk.exceeds_byte_capacity(many_dropped.len() as u64, 5));
+        assert!(ms_null_unk.fits(&many_dropped, 5).unwrap());
+
+        // 7. HfMetaspaceBpe with unk_token="?", fuse_unk=false, byte_fallback=false: a 4-byte
+        //    unknown scalar produces 1 <unk> token even though max vocab entry is 3 bytes ("▁").
+        let ms_short_unk_spec = serde_json::json!({
+            "version": "1.0",
+            "added_tokens": [],
+            "normalizer": {"type": "Replace", "pattern": {"String": " "}, "content": "▁"},
+            "pre_tokenizer": null,
+            "model": {
+                "type": "BPE",
+                "unk_token": "?",
+                "fuse_unk": false,
+                "byte_fallback": false,
+                "vocab": { "▁": 0, "a": 1, "?": 2 },
+                "merges": []
+            }
+        });
+        let ms_short_unk = Counter::from_tokenizer_bytes(
+            "test-ms-short-unk",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&ms_short_unk_spec).unwrap(),
+        )
+        .unwrap();
+        let emojis = "🚀".repeat(10); // 40 UTF-8 bytes -> 10 <unk> tokens
+        assert_eq!(ms_short_unk.text_tokens(&emojis).unwrap(), 10);
+        assert!(!ms_short_unk.exceeds_byte_capacity(emojis.len() as u64, 10));
+        assert!(ms_short_unk.fits(&emojis, 10).unwrap());
+        assert_eq!(ms_short_unk.truncate(&emojis, 10).unwrap(), emojis);
     }
 }

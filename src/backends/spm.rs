@@ -1175,9 +1175,20 @@ impl Processor {
             }
             let charsmap_safe = match proto.spec.charsmap {
                 None => true,
-                Some(raw) => PrecompiledCharsmap::from_bytes(raw)
-                    .map(|cm| cm.printable_ascii_space_split_safe(&[false; 128], false))
-                    .unwrap_or(false),
+                Some(raw) => match PrecompiledCharsmap::from_bytes(raw) {
+                    Ok(cm)
+                        if cm.can_spm_space_seam()
+                            && cm.printable_ascii_space_split_safe(&[false; 128], false) =>
+                    {
+                        for b in 0x21u8..=0x7eu8 {
+                            if !cm.is_spm_space_seam_prev(b) || !cm.is_spm_ascii_standalone(b) {
+                                safe_ascii[b as usize] = false;
+                            }
+                        }
+                        true
+                    }
+                    _ => false,
+                },
             };
             (has_sp && no_interior_sp && charsmap_safe).then_some(safe_ascii)
         } else {

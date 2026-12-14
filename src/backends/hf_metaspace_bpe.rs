@@ -277,28 +277,29 @@ impl PrecompiledCharsmap {
             })
     }
 
-    /// True when no printable non-space ASCII byte (`0x21..=0x7E`) normalizes to `""`,
-    /// whitespace / `'▁'`, or an `lstrip` added-token prefix (needed to keep isolated-space
-    /// parallel/stream splits sound).
+    /// True when ASCII space (`0x20`) is identity and no printable non-space ASCII byte
+    /// (`0x21..=0x7E`) normalizes to `""`, whitespace / `'▁'`, or an `lstrip` added-token prefix
+    /// (needed to keep isolated-space parallel/stream splits sound).
     pub(crate) fn printable_ascii_space_split_safe(
         &self,
         blocked_lstrip_ascii: &[bool; 128],
         has_non_ascii_lstrip: bool,
     ) -> bool {
-        (0x21u8..=0x7eu8).all(|b| {
-            let single = [b];
-            self.first_prefix_match(&single).is_none_or(|norm| {
-                !norm.is_empty()
-                    && !norm.contains(' ')
-                    && !norm.contains('▁')
-                    && !norm.chars().any(char::is_whitespace)
-                    && match norm.as_bytes().first().copied() {
-                        Some(first) if first < 128 => !blocked_lstrip_ascii[first as usize],
-                        Some(_) => !has_non_ascii_lstrip,
-                        None => false,
-                    }
+        self.ascii_identity[b' ' as usize]
+            && (0x21u8..=0x7eu8).all(|b| {
+                let single = [b];
+                self.first_prefix_match(&single).is_none_or(|norm| {
+                    !norm.is_empty()
+                        && !norm.contains(' ')
+                        && !norm.contains('▁')
+                        && !norm.chars().any(char::is_whitespace)
+                        && match norm.as_bytes().first().copied() {
+                            Some(first) if first < 128 => !blocked_lstrip_ascii[first as usize],
+                            Some(_) => !has_non_ascii_lstrip,
+                            None => false,
+                        }
+                })
             })
-        })
     }
 
     /// Returns the first prefix match (`common_prefix_search(key)[0]`) as `(start, len)` in
@@ -873,6 +874,7 @@ pub(crate) struct MetaspaceBpe {
     sp_id: u32,
     char_ids: FxHashMap<char, u32>,
     byte_fallback_ids: Option<[u32; 256]>,
+    all_utf8_byte_fallback: bool,
     unk_id: Option<u32>,
     fuse_unk: bool,
     /// True when `unk_id` is present, `byte_fallback_ids` is absent, and `unk_id` participates in
@@ -1813,9 +1815,10 @@ impl MetaspaceBpe {
             && stream_prepend == StreamPrepend::None
             && sp_id != NONE
             && !has_strip_added
-            && (!fuse_unk || unk_id.is_none() || all_utf8_byte_fallback)
+            && (all_utf8_byte_fallback || (unk_id.is_some() && !fuse_unk))
         {
             // Literal `'▁'` is 3 UTF-8 bytes (>= 1-byte `' '`), so `k.len()` upper-bounds raw bytes.
+            // Without complete UTF-8 byte fallback, an unfused `<unk>` token can cover any 4-byte scalar.
             let max_vocab = vocab.iter().map(|(k, _)| k.len() as u64).max().unwrap_or(1);
             let max_added = raw_entries
                 .iter()
@@ -1823,7 +1826,8 @@ impl MetaspaceBpe {
                 .map(|(s, _)| s.len() as u64)
                 .max()
                 .unwrap_or(0);
-            Some(max_vocab.max(max_added).max(1))
+            let unk_min = if all_utf8_byte_fallback { 1 } else { 4 };
+            Some(max_vocab.max(max_added).max(unk_min))
         } else {
             None
         };
@@ -1857,6 +1861,7 @@ impl MetaspaceBpe {
             sp_id,
             char_ids,
             byte_fallback_ids,
+            all_utf8_byte_fallback,
             unk_id,
             fuse_unk,
             unk_isolated,
@@ -2245,10 +2250,13 @@ impl MetaspaceBpe {
             return Some(crate::PrefixHint::Fits(0));
         }
         if budget == 0 {
-            return Some(crate::PrefixHint::Exceeded {
-                cut: 0,
-                tokens_at_cut: Some(0),
-            });
+            if self.nonempty_produces_at_least_one_token() {
+                return Some(crate::PrefixHint::Exceeded {
+                    cut: 0,
+                    tokens_at_cut: Some(0),
+                });
+            }
+            return None;
         }
         let mut tokens = 0u64;
         let mut cut = text.len();
@@ -2256,12 +2264,8 @@ impl MetaspaceBpe {
         // Complete UTF-8 byte fallback (e.g. Gemma 4, Ergo, Nemotron 3.5) never emits `<unk>`,
         // so `fuse_unk` can never reduce a boundary count by 1. Even when `<unk>` is reachable,
         // advance past `budget + 1` instead of aborting immediately at `budget + 1`.
-        let all_utf8_byte_fallback = self.byte_fallback_ids.as_ref().is_some_and(|bf| {
-            bf.iter()
-                .enumerate()
-                .all(|(b, &id)| id != NONE || b == 0xC0 || b == 0xC1 || b >= 0xF5)
-        });
-        let effective_fuse_unk = self.fuse_unk && self.unk_id.is_some() && !all_utf8_byte_fallback;
+        let effective_fuse_unk =
+            self.fuse_unk && self.unk_id.is_some() && !self.all_utf8_byte_fallback;
         let stop_budget = if effective_fuse_unk {
             budget.saturating_add(1)
         } else {
@@ -2589,6 +2593,10 @@ impl MetaspaceBpe {
         self.simple_replace_space
             && self.stream_prepend == StreamPrepend::None
             && self.sp_id != NONE
+    }
+
+    pub(crate) fn nonempty_produces_at_least_one_token(&self) -> bool {
+        self.is_byte_bounded() && (self.unk_id.is_some() || self.all_utf8_byte_fallback)
     }
 
     #[inline]
@@ -5506,5 +5514,66 @@ mod unit_tests {
         assert_eq!(bpe.count_interior_with_cache(text, &mut cache), interior);
         // Full document prepends '▁' before "hello" (adding 1 token since "▁hello" is not merged).
         assert_eq!(bpe.count(text), interior + 1);
+    }
+
+    #[test]
+    fn precompiled_charsmap_remapped_space_disables_parallel_and_stream_space_splits() {
+        let pack_charsmap = |trie: &[u32], pool: &[u8]| -> Vec<u8> {
+            let mut raw = Vec::with_capacity(4 + trie.len() * 4 + pool.len());
+            raw.extend_from_slice(&((trie.len() * 4) as u32).to_le_bytes());
+            for &u in trie {
+                raw.extend_from_slice(&u.to_le_bytes());
+            }
+            raw.extend_from_slice(pool);
+            raw
+        };
+
+        // 1. Single-byte rule mapping `' '` (0x20) -> `""` (empty string).
+        let mut space_del_trie = vec![0u32; 34];
+        space_del_trie[0] = 1 << 10; // root offset = 1
+        space_del_trie[1 ^ 0x20] = (1 << 10) | (1 << 8) | 0x20; // edge ' ', has_leaf, offset = 1
+        space_del_trie[(1 ^ 0x20) ^ 1] = 1u32 << 31; // leaf -> offset 0 ("")
+        let space_del_raw = pack_charsmap(&space_del_trie, b"\0");
+        let space_del_cm = PrecompiledCharsmap::from_bytes(&space_del_raw).unwrap();
+        assert_eq!(space_del_cm.normalize("a b"), "ab");
+        assert!(!space_del_cm.printable_ascii_space_split_safe(&[false; 128], false));
+        assert!(!space_del_cm.can_spm_space_seam());
+
+        // 2. Multi-byte rule mapping `"a "` -> `"Z"` (no 1-byte rule on 'a' or ' ').
+        let mut pair_trie = vec![0u32; 100];
+        pair_trie[0] = 1 << 10; // root offset = 1
+        pair_trie[1 ^ b'a' as usize] = (2 << 10) | (b'a' as u32); // edge 'a', offset = 2
+        let pos_sp = ((1 ^ b'a' as usize) ^ 2) ^ (b' ' as usize);
+        pair_trie[pos_sp] = (1 << 10) | (1 << 8) | (b' ' as u32); // edge ' ', has_leaf, offset = 1
+        pair_trie[pos_sp ^ 1] = 1u32 << 31; // leaf -> offset 0 ("Z")
+        let pair_raw = pack_charsmap(&pair_trie, b"Z\0");
+        let pair_cm = PrecompiledCharsmap::from_bytes(&pair_raw).unwrap();
+        assert!(!pair_cm.can_spm_space_seam());
+
+        // 3. End-to-end MetaspaceBpe with space-deleting Precompiled normalizer: streaming and
+        //    large parallel counts must match exact serial count (1 token for "a b" -> "▁ab").
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&space_del_raw);
+        let spec = serde_json::json!({
+            "normalizer": {"type": "Precompiled", "precompiled_charsmap": b64},
+            "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always", "split": true},
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "byte_fallback": false,
+                "vocab": {"▁": 0, "a": 1, "b": 2, "▁a": 3, "▁b": 4, "▁ab": 5},
+                "merges": ["▁ a", "▁a b"]
+            }
+        });
+        let counter = crate::Counter::from_tokenizer_bytes(
+            "space-del-precompiled",
+            crate::CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&spec).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(counter.text_tokens("a b").unwrap(), 1);
+        let mut sc = counter.stream();
+        sc.push("a ").unwrap();
+        sc.push("b").unwrap();
+        assert_eq!(sc.finish().unwrap().tokens, 1);
     }
 }

@@ -288,4 +288,20 @@ func TestZeroValueHandles(t *testing.T) {
 	if _, err := s.Tokens(); err == nil {
 		t.Fatal("uninitialized stream")
 	}
+
+	var nilC *Counter
+	var nilP *CounterPool
+	var nilS *StreamCounter
+	nilC.Close()
+	nilP.Close()
+	nilS.Close()
+	if _, err := nilC.TextTokens("x"); err == nil {
+		t.Fatal("nil counter")
+	}
+	if _, err := nilP.Len(); err == nil {
+		t.Fatal("nil pool")
+	}
+	if _, err := nilS.Tokens(); err == nil {
+		t.Fatal("nil stream")
+	}
 }
