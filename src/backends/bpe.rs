@@ -81,20 +81,28 @@ pub(crate) fn compile_bounded_fancy_regex(pattern: &str) -> Result<Regex, Error>
 }
 
 /// Fast non-cryptographic 64-bit hash for short BPE byte slices (per-table seeded).
-#[inline]
+#[inline(always)]
 fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut h = (bytes.len() as u64 ^ seed).wrapping_mul(K);
-    let (chunks, rem) = bytes.as_chunks::<8>();
-    for &c in chunks {
-        let word = u64::from_le_bytes(c);
-        h = (h.rotate_left(5) ^ word).wrapping_mul(K);
-    }
-    if !rem.is_empty() {
-        let mut tail = 0u64;
-        for &b in rem {
-            tail = (tail << 8) | u64::from(b);
+    let len = bytes.len();
+    let mut h = (len as u64 ^ seed).wrapping_mul(K);
+    if len >= 8 {
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for &c in chunks {
+            h = (h.rotate_left(5) ^ u64::from_le_bytes(c)).wrapping_mul(K);
         }
+        if !rem.is_empty() {
+            let last = u64::from_le_bytes(*bytes.last_chunk::<8>().unwrap());
+            h = (h.rotate_left(5) ^ last).wrapping_mul(K);
+        }
+    } else if len >= 4 {
+        let lo = u32::from_le_bytes(*bytes.first_chunk::<4>().unwrap()) as u64;
+        let hi = u32::from_le_bytes(*bytes.last_chunk::<4>().unwrap()) as u64;
+        h = (h.rotate_left(5) ^ (lo | (hi << 32))).wrapping_mul(K);
+    } else if len > 0 {
+        let tail = u64::from(bytes[0])
+            | (u64::from(bytes[len >> 1]) << 8)
+            | (u64::from(bytes[len - 1]) << 16);
         h = (h.rotate_left(5) ^ tail).wrapping_mul(K);
     }
     h ^ (h >> 33)
@@ -197,6 +205,19 @@ const MERGE_CACHE_LEN: usize = 512;
 pub(super) const MERGE_CACHE_THRESHOLD: usize = 4_096;
 const PAIR_KEYS: usize = 1 << 16;
 
+#[inline(always)]
+fn piece_cache_index(piece: &[u8]) -> usize {
+    let len = piece.len();
+    debug_assert!(len >= 3);
+    let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
+    let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
+    let mid = u32::from(piece[len >> 1]);
+    let hash = (((prefix << 16) | suffix) ^ (mid << 8))
+        .wrapping_add(len as u32)
+        .wrapping_mul(0x9e37_79b9);
+    (hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize
+}
+
 /// Reuse expensive piece counts only within the current scan. Each entry
 /// borrows a complete piece, so collisions never change a token count.
 pub(crate) struct MergeCache<'a, T = usize> {
@@ -247,12 +268,7 @@ impl<'a, T: Copy> MergeCache<'a, T> {
         if len < 3 {
             return None;
         }
-        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
-        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
-        let hash = ((prefix << 16) | suffix)
-            .wrapping_add(len as u32)
-            .wrapping_mul(0x9e37_79b9);
-        let slot = self.entries[(hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize];
+        let slot = self.entries[piece_cache_index(piece)];
         slot.and_then(|(prev, count)| (prev == piece).then_some(count))
     }
 }
@@ -271,12 +287,7 @@ impl<'a> MergeCache<'a, u64> {
         if len < 3 {
             return merge();
         }
-        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
-        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
-        let hash = ((prefix << 16) | suffix)
-            .wrapping_add(len as u32)
-            .wrapping_mul(0x9e37_79b9);
-        let idx = (hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize;
+        let idx = piece_cache_index(piece);
         let shift = if high { 32u32 } else { 0u32 };
         if let Some((prev, packed)) = self.entries[idx]
             && prev == piece
@@ -316,13 +327,7 @@ impl<'a, T: Copy> MergeCache<'a, T> {
         if piece.len() < 3 {
             return merge();
         }
-        let len = piece.len();
-        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
-        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
-        let hash = ((prefix << 16) | suffix)
-            .wrapping_add(len as u32)
-            .wrapping_mul(0x9e37_79b9);
-        let slot = &mut self.entries[(hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize];
+        let slot = &mut self.entries[piece_cache_index(piece)];
         if let Some((prev, count)) = *slot
             && prev == piece
         {
@@ -394,12 +399,7 @@ impl<'a> SpanCache<'a> {
         if len < 3 {
             return merge(base, piece, out);
         }
-        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
-        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
-        let hash = ((prefix << 16) | suffix)
-            .wrapping_add(len as u32)
-            .wrapping_mul(0x9e37_79b9);
-        let idx = (hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize;
+        let idx = piece_cache_index(piece);
         if let Some((prev, start, count)) = self.entries[idx]
             && prev == piece
         {
@@ -1431,6 +1431,13 @@ impl CoreBPE {
         } else if piece.len() <= 2 {
             // The only possible merge for two bytes just missed the rank lookup.
             piece.len()
+        } else if piece.len() == 3 {
+            // Short-circuit 3-byte misses before touching `MergeCache` (same 2-pair check as `merge_count`).
+            if self.table.get(&piece[..2]).is_some() || self.table.get(&piece[1..]).is_some() {
+                2
+            } else {
+                3
+            }
         } else if let Some(cache) = cache {
             cache.count(piece, || self.merge_count(piece))
         } else {
@@ -1455,7 +1462,7 @@ impl CoreBPE {
                 ..
             }
         );
-        let level = super::simd_scan::SimdLevel::detect();
+        let level = super::simd_scan::SimdLevel::detect_if(bytes.len() >= 64);
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0usize;
@@ -1497,16 +1504,23 @@ impl CoreBPE {
                     },
                     2 => match self.fast_ascii {
                         AsciiFastPath::LeadingContraction { digits, .. } => {
+                            let batch_single_digits =
+                                digits == DigitMode::Single && self.table.all_single_bytes();
                             scan_leading_contraction_block64(
                                 level,
                                 bytes,
                                 pos,
                                 digits,
-                                false,
+                                batch_single_digits,
                                 |ev| {
-                                    if let SimdEmit::Piece(s, e) = ev {
-                                        total += self
-                                            .count_piece_cached(&bytes[s..e], cache.as_deref_mut());
+                                    match ev {
+                                        SimdEmit::Piece(s, e) => {
+                                            total += self.count_piece_cached(
+                                                &bytes[s..e],
+                                                cache.as_deref_mut(),
+                                            );
+                                        }
+                                        SimdEmit::DigitRun(s, e) => total += e - s,
                                     }
                                     true
                                 },
@@ -1952,7 +1966,7 @@ impl CoreBPE {
                 ..
             }
         );
-        let level = super::simd_scan::SimdLevel::detect();
+        let level = super::simd_scan::SimdLevel::detect_if(bytes.len() >= 64);
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut backtrack_errors = 0usize;
@@ -2066,9 +2080,9 @@ impl CoreBPE {
             0 => {}
             1 => out.push(base..base + 1),
             2..=15 => self.merge_spans_u8::<16>(base, piece, out),
-            16..=31 => self.merge_spans_u8::<32>(base, piece, out),
-            32..=63 => self.merge_spans_u8::<64>(base, piece, out),
-            64..=128 => self.merge_spans_u8::<129>(base, piece, out),
+            16..=24 => self.merge_spans_u8::<25>(base, piece, out),
+            25..=64 => self.merge_spans_u8_heap::<64, 192>(base, piece, out),
+            65..=128 => self.merge_spans_u8_heap::<128, 384>(base, piece, out),
             _ => self.merge_parts_large_spans(base, piece, out),
         }
     }
@@ -2087,6 +2101,159 @@ impl CoreBPE {
         }
     }
 
+    /// Zero-allocation O(N log N) stack min-heap BPE merge for medium (`25..=128` byte) pieces.
+    /// Encodes `(rank: u32, left: u8, right: u8, end_right: u8)` into a single ascending `u64`
+    /// so tie-breaking strictly matches leftmost-minimum merge order.
+    #[inline]
+    fn run_parts_u8_heap<const N: usize, const CAP: usize>(
+        &self,
+        piece: &[u8],
+    ) -> ([(u8, u8, u8, bool); N], usize) {
+        const NONE_U8: u8 = u8::MAX;
+        let n = piece.len();
+        debug_assert!(n >= 2 && n <= N && n < usize::from(NONE_U8));
+        let mut nodes = [(NONE_U8, NONE_U8, 0u8, false); N];
+        for (i, slot) in nodes.iter_mut().take(n).enumerate() {
+            let prev = if i == 0 { NONE_U8 } else { (i - 1) as u8 };
+            let next = if i + 1 < n { (i + 1) as u8 } else { NONE_U8 };
+            *slot = (prev, next, (i + 1) as u8, true);
+        }
+        let mut heap = [0u64; CAP];
+        let mut hlen = 0usize;
+        #[inline(always)]
+        fn pack(rank: Rank, left: u8, right: u8, end_right: u8) -> u64 {
+            (u64::from(rank) << 24)
+                | (u64::from(left) << 16)
+                | (u64::from(right) << 8)
+                | u64::from(end_right)
+        }
+        #[inline(always)]
+        fn heap_push<const CAP: usize>(heap: &mut [u64; CAP], hlen: &mut usize, val: u64) {
+            let mut idx = *hlen;
+            debug_assert!(idx < CAP);
+            *hlen = idx + 1;
+            while idx > 0 {
+                let parent = (idx - 1) >> 1;
+                let pv = heap[parent];
+                if val >= pv {
+                    break;
+                }
+                heap[idx] = pv;
+                idx = parent;
+            }
+            heap[idx] = val;
+        }
+        #[inline(always)]
+        fn heap_pop<const CAP: usize>(heap: &mut [u64; CAP], hlen: &mut usize) -> u64 {
+            let top = heap[0];
+            let new_len = *hlen - 1;
+            *hlen = new_len;
+            if new_len > 0 {
+                let last = heap[new_len];
+                let mut idx = 0usize;
+                loop {
+                    let left = (idx << 1) + 1;
+                    if left >= new_len {
+                        break;
+                    }
+                    let right = left + 1;
+                    let child = if right < new_len && heap[right] < heap[left] {
+                        right
+                    } else {
+                        left
+                    };
+                    if last <= heap[child] {
+                        break;
+                    }
+                    heap[idx] = heap[child];
+                    idx = child;
+                }
+                heap[idx] = last;
+            }
+            top
+        }
+
+        let pairs = self.table.pairs.first_chunk::<PAIR_KEYS>();
+        for i in 0..n - 1 {
+            let rank = if let Some(pairs) = pairs {
+                let r = pairs[u16::from_le_bytes([piece[i], piece[i + 1]]) as usize];
+                (r != Rank::MAX).then_some(r)
+            } else {
+                self.table.get(&piece[i..i + 2])
+            };
+            if let Some(rank) = rank {
+                heap_push(
+                    &mut heap,
+                    &mut hlen,
+                    pack(rank, i as u8, (i + 1) as u8, (i + 2) as u8),
+                );
+            }
+        }
+        let mut count = n;
+        while hlen > 0 {
+            let entry = heap_pop(&mut heap, &mut hlen);
+            let left_u8 = ((entry >> 16) & 0xFF) as u8;
+            let right_u8 = ((entry >> 8) & 0xFF) as u8;
+            let end_right = (entry & 0xFF) as u8;
+            let left = usize::from(left_u8);
+            let right = usize::from(right_u8);
+            if !nodes[left].3
+                || nodes[left].1 != right_u8
+                || !nodes[right].3
+                || nodes[right].2 != end_right
+            {
+                continue;
+            }
+            nodes[left].2 = end_right;
+            nodes[right].3 = false;
+            let after_u8 = nodes[right].1;
+            nodes[left].1 = after_u8;
+            if after_u8 != NONE_U8 {
+                nodes[usize::from(after_u8)].0 = left_u8;
+            }
+            count -= 1;
+
+            let before_u8 = nodes[left].0;
+            if before_u8 != NONE_U8
+                && let Some(rank) = self
+                    .table
+                    .get(&piece[usize::from(before_u8)..usize::from(end_right)])
+            {
+                heap_push(
+                    &mut heap,
+                    &mut hlen,
+                    pack(rank, before_u8, left_u8, end_right),
+                );
+            }
+            if after_u8 != NONE_U8 {
+                let after_end = nodes[usize::from(after_u8)].2;
+                if let Some(rank) = self.table.get(&piece[left..usize::from(after_end)]) {
+                    heap_push(
+                        &mut heap,
+                        &mut hlen,
+                        pack(rank, left_u8, after_u8, after_end),
+                    );
+                }
+            }
+        }
+        (nodes, count)
+    }
+
+    fn merge_spans_u8_heap<const N: usize, const CAP: usize>(
+        &self,
+        base: usize,
+        piece: &[u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let (nodes, _) = self.run_parts_u8_heap::<N, CAP>(piece);
+        let mut cur = 0u8;
+        while cur != u8::MAX {
+            let end = nodes[usize::from(cur)].2;
+            out.push(base + usize::from(cur)..base + usize::from(end));
+            cur = nodes[usize::from(cur)].1;
+        }
+    }
+
     /// Called only after a whole-piece lookup misses.
     #[inline]
     fn merge_count(&self, piece: &[u8]) -> usize {
@@ -2101,9 +2268,9 @@ impl CoreBPE {
                 }
             }
             4..=15 => self.merge_parts_u8::<16>(piece) - 1,
-            16..=31 => self.merge_parts_u8::<32>(piece) - 1,
-            32..=63 => self.merge_parts_u8::<64>(piece) - 1,
-            64..=128 => self.merge_parts_u8::<129>(piece) - 1,
+            16..=24 => self.merge_parts_u8::<25>(piece) - 1,
+            25..=64 => self.run_parts_u8_heap::<64, 192>(piece).1,
+            65..=128 => self.run_parts_u8_heap::<128, 384>(piece).1,
             _ => self.merge_parts_large_count(piece),
         }
     }

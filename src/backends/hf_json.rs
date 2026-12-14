@@ -638,18 +638,28 @@ fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
 #[inline(always)]
 fn hash_vocab_key(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut h = seed ^ (bytes.len() as u64).wrapping_mul(K);
-    let (chunks, rem) = bytes.as_chunks::<8>();
-    for &c in chunks {
-        let w = u64::from_le_bytes(c);
-        h = (h ^ w).wrapping_mul(K);
-        h ^= h >> 33;
-    }
-    if !rem.is_empty() {
-        let mut tail = 0u64;
-        for (i, &b) in rem.iter().enumerate() {
-            tail |= (b as u64) << (i * 8);
+    let len = bytes.len();
+    let mut h = seed ^ (len as u64).wrapping_mul(K);
+    if len >= 8 {
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for &c in chunks {
+            h = (h ^ u64::from_le_bytes(c)).wrapping_mul(K);
+            h ^= h >> 33;
         }
+        if !rem.is_empty() {
+            let last = u64::from_le_bytes(*bytes.last_chunk::<8>().unwrap());
+            h = (h ^ last).wrapping_mul(K);
+            h ^= h >> 33;
+        }
+    } else if len >= 4 {
+        let lo = u32::from_le_bytes(*bytes.first_chunk::<4>().unwrap()) as u64;
+        let hi = u32::from_le_bytes(*bytes.last_chunk::<4>().unwrap()) as u64;
+        h = (h ^ (lo | (hi << 32))).wrapping_mul(K);
+        h ^= h >> 33;
+    } else if len > 0 {
+        let tail = u64::from(bytes[0])
+            | (u64::from(bytes[len >> 1]) << 8)
+            | (u64::from(bytes[len - 1]) << 16);
         h = (h ^ tail).wrapping_mul(K);
         h ^= h >> 33;
     }
