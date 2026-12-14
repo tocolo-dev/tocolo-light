@@ -444,6 +444,32 @@ fn find_pretty_entry_splits(
 }
 
 #[inline(always)]
+fn pack_inline_8(bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    debug_assert!((1..=8).contains(&len));
+    if let Some(exact) = bytes.first_chunk::<8>() {
+        u64::from_le_bytes(*exact)
+    } else if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        u64::from(u32::from_le_bytes(*first))
+            | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
+    } else if len >= 2 {
+        u64::from(bytes[0])
+            | (u64::from(bytes[1]) << 8)
+            | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
+    } else {
+        u64::from(bytes[0])
+    }
+}
+
+#[inline(always)]
+fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = (packed ^ seed).wrapping_mul(K);
+    h = (h ^ len).wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^ (h >> 33)
+}
+
+#[inline(always)]
 fn hash_vocab_key(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut h = seed ^ (bytes.len() as u64).wrapping_mul(K);
@@ -465,33 +491,88 @@ fn hash_vocab_key(bytes: &[u8], seed: u64) -> u64 {
     h ^ (h >> 33)
 }
 
+const VOCAB_KIND_EMPTY: u32 = 0;
+const VOCAB_KIND_LONG: u32 = 9;
+
+/// 16-byte cache-line-aligned all-zero slot (`calloc`-friendly):
+/// - `kind == 0`: empty slot
+/// - `kind in 1..=8`: inline `1..=8`-byte UTF-8 key in `key_or_tag_idx` + direct `id` (1 cache hit!)
+/// - `kind == 9`: out-of-line key (`key_or_tag_idx = (hash_tag32 << 32) | entry_idx`)
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct VocabSlot {
+    key_or_tag_idx: u64,
+    id: u32,
+    kind: u32,
+}
+
+impl VocabSlot {
+    const EMPTY: Self = Self {
+        key_or_tag_idx: 0,
+        id: 0,
+        kind: VOCAB_KIND_EMPTY,
+    };
+}
+
 #[inline(always)]
-fn pack_vocab_slot(hash: u64, entry_idx: usize) -> u64 {
-    (hash & 0xffff_ffff_0000_0000) | ((entry_idx as u64) + 1)
+fn make_vocab_slot(bytes: &[u8], idx: usize, id: u32, seed: u64) -> (u64, VocabSlot) {
+    let len = bytes.len();
+    if (1..=8).contains(&len) {
+        let packed = pack_inline_8(bytes);
+        let h = hash_inline_8(packed, len as u64, seed);
+        (
+            h,
+            VocabSlot {
+                key_or_tag_idx: packed,
+                id,
+                kind: len as u32,
+            },
+        )
+    } else {
+        let h = hash_vocab_key(bytes, seed);
+        let tag_idx = (h & 0xffff_ffff_0000_0000) | (idx as u64);
+        (
+            h,
+            VocabSlot {
+                key_or_tag_idx: tag_idx,
+                id,
+                kind: VOCAB_KIND_LONG,
+            },
+        )
+    }
+}
+
+fn dedup_entries_last_wins<'a>(entries: Vec<(Cow<'a, str>, u32)>) -> Vec<(Cow<'a, str>, u32)> {
+    let mut seen: rustc_hash::FxHashSet<Cow<'a, str>> =
+        rustc_hash::FxHashSet::with_capacity_and_hasher(entries.len(), Default::default());
+    let mut kept_rev = Vec::with_capacity(entries.len());
+    for (k, id) in entries.into_iter().rev() {
+        if seen.insert(k.clone()) {
+            kept_rev.push((k, id));
+        }
+    }
+    kept_rev.reverse();
+    kept_rev
 }
 
 /// Compact read-only vocabulary lookup (`&str -> u32`) built from parallel JSON chunks via
-/// 16-bucket open addressing and all-zero `calloc` slot storage (~4 MB for 262K tokens vs ~17 MB
-/// for `FxHashMap`), preserving exact last-key-wins semantics on duplicate keys.
+/// 16-bucket open addressing, all-zero `calloc` storage, and inline `<= 8`-byte keys (turning
+/// ~80–90% of BPE merge lookups into a single cache-line read), preserving exact last-key-wins
+/// semantics on duplicate keys.
 pub(crate) struct FastVocab<'a> {
     entries: Vec<(Cow<'a, str>, u32)>,
-    /// High 32 bits = hash tag, low 32 bits = `entry_idx + 1` (`0` = empty slot).
-    slots: Vec<u64>,
+    slots: Vec<VocabSlot>,
     mask: usize,
     seed: u64,
-    has_duplicates: bool,
-    live_len: usize,
 }
 
 impl<'a> FastVocab<'a> {
     pub(crate) fn empty() -> Self {
         Self {
             entries: Vec::new(),
-            slots: vec![0u64; 16],
+            slots: vec![VocabSlot::EMPTY; 16],
             mask: 15,
             seed: crate::backends::bpe::random_hash_seed(),
-            has_duplicates: false,
-            live_len: 0,
         }
     }
 
@@ -513,25 +594,31 @@ impl<'a> FastVocab<'a> {
             .next_power_of_two();
         let mask = cap - 1;
         let seed = crate::backends::bpe::random_hash_seed();
-        let mut slots = vec![0u64; cap];
+        let mut slots = vec![VocabSlot::EMPTY; cap];
         let mut has_duplicates = false;
-        let mut live_len = 0usize;
-        for (idx, (key, _)) in entries.iter().enumerate() {
-            let h = hash_vocab_key(key.as_bytes(), seed);
-            let tag_slot = pack_vocab_slot(h, idx);
-            let tag = tag_slot & 0xffff_ffff_0000_0000;
+        for (idx, (key, id)) in entries.iter().enumerate() {
+            let kb = key.as_bytes();
+            let (h, new_slot) = make_vocab_slot(kb, idx, *id, seed);
             let mut pos = (h as usize) & mask;
             loop {
                 let s = slots[pos];
-                if s == 0 {
-                    slots[pos] = tag_slot;
-                    live_len += 1;
+                if s.kind == VOCAB_KIND_EMPTY {
+                    slots[pos] = new_slot;
                     break;
                 }
-                if (s & 0xffff_ffff_0000_0000) == tag {
-                    let prev_idx = ((s as u32) - 1) as usize;
-                    if entries[prev_idx].0.as_ref() == key.as_ref() {
-                        slots[pos] = tag_slot;
+                if s.kind == new_slot.kind {
+                    let matched = if new_slot.kind != VOCAB_KIND_LONG {
+                        s.key_or_tag_idx == new_slot.key_or_tag_idx
+                    } else if (s.key_or_tag_idx & 0xffff_ffff_0000_0000)
+                        == (new_slot.key_or_tag_idx & 0xffff_ffff_0000_0000)
+                    {
+                        let prev_idx = (s.key_or_tag_idx as u32) as usize;
+                        entries[prev_idx].0.as_bytes() == kb
+                    } else {
+                        false
+                    };
+                    if matched {
+                        slots[pos] = new_slot;
                         has_duplicates = true;
                         break;
                     }
@@ -539,13 +626,14 @@ impl<'a> FastVocab<'a> {
                 pos = (pos + 1) & mask;
             }
         }
+        if has_duplicates {
+            return Self::from_entries_serial(dedup_entries_last_wins(entries));
+        }
         Self {
             entries,
             slots,
             mask,
             seed,
-            has_duplicates,
-            live_len,
         }
     }
 
@@ -583,7 +671,7 @@ impl<'a> FastVocab<'a> {
             running += chunk.len();
         }
 
-        type BucketEntry = (u64, u32, usize);
+        type BucketEntry = (VocabSlot, u32, u32);
         let per_chunk: Vec<[Vec<BucketEntry>; BUCKETS]> = chunks
             .par_iter()
             .zip(bases.par_iter().copied())
@@ -591,11 +679,11 @@ impl<'a> FastVocab<'a> {
                 let est = (chunk.len() / BUCKETS).max(16);
                 let mut buckets: [Vec<BucketEntry>; BUCKETS] =
                     std::array::from_fn(|_| Vec::with_capacity(est));
-                for (i, (key, _)) in chunk.iter().enumerate() {
-                    let h = hash_vocab_key(key.as_bytes(), seed);
+                for (i, (key, id)) in chunk.iter().enumerate() {
+                    let (h, slot) = make_vocab_slot(key.as_bytes(), base + i, *id, seed);
                     let pos = (h as usize) & mask;
                     let b = pos >> shift;
-                    buckets[b].push((h, (base + i) as u32, pos - (b << shift)));
+                    buckets[b].push((slot, (base + i) as u32, (pos - (b << shift)) as u32));
                 }
                 buckets
             })
@@ -606,37 +694,44 @@ impl<'a> FastVocab<'a> {
             entries.extend(chunk);
         }
 
-        let mut slots = vec![0u64; cap];
+        let mut slots = vec![VocabSlot::EMPTY; cap];
         let entries_ref = &entries;
-        type BucketOut = (usize, bool, Vec<(u64, u32)>);
+        type OverflowItem = (VocabSlot, u32, usize);
+        type BucketOut = (bool, Vec<OverflowItem>);
         let bucket_results: Vec<BucketOut> = slots
             .par_chunks_mut(bucket_cap)
             .enumerate()
             .map(|(b, slice)| {
-                let mut live = 0usize;
                 let mut dup = false;
                 let mut overflow = Vec::new();
+                let next_bucket_start = ((b + 1) * bucket_cap) & mask;
                 for chunk_buckets in &per_chunk {
-                    for &(h, idx_u32, mut pos) in &chunk_buckets[b] {
-                        let idx = idx_u32 as usize;
-                        let key = entries_ref[idx].0.as_ref();
-                        let tag_slot = pack_vocab_slot(h, idx);
-                        let tag = tag_slot & 0xffff_ffff_0000_0000;
+                    for &(new_slot, idx_u32, local_pos) in &chunk_buckets[b] {
+                        let mut pos = local_pos as usize;
                         loop {
                             if pos == bucket_cap {
-                                overflow.push((h, idx_u32));
+                                overflow.push((new_slot, idx_u32, next_bucket_start));
                                 break;
                             }
                             let s = slice[pos];
-                            if s == 0 {
-                                slice[pos] = tag_slot;
-                                live += 1;
+                            if s.kind == VOCAB_KIND_EMPTY {
+                                slice[pos] = new_slot;
                                 break;
                             }
-                            if (s & 0xffff_ffff_0000_0000) == tag {
-                                let prev_idx = ((s as u32) - 1) as usize;
-                                if entries_ref[prev_idx].0.as_ref() == key {
-                                    slice[pos] = tag_slot;
+                            if s.kind == new_slot.kind {
+                                let matched = if new_slot.kind != VOCAB_KIND_LONG {
+                                    s.key_or_tag_idx == new_slot.key_or_tag_idx
+                                } else if (s.key_or_tag_idx & 0xffff_ffff_0000_0000)
+                                    == (new_slot.key_or_tag_idx & 0xffff_ffff_0000_0000)
+                                {
+                                    let prev_idx = (s.key_or_tag_idx as u32) as usize;
+                                    entries_ref[prev_idx].0.as_bytes()
+                                        == entries_ref[idx_u32 as usize].0.as_bytes()
+                                } else {
+                                    false
+                                };
+                                if matched {
+                                    slice[pos] = new_slot;
                                     dup = true;
                                     break;
                                 }
@@ -645,37 +740,39 @@ impl<'a> FastVocab<'a> {
                         }
                     }
                 }
-                (live, dup, overflow)
+                (dup, overflow)
             })
             .collect();
 
-        let mut live_len = 0usize;
         let mut has_duplicates = false;
         let mut all_overflow = Vec::new();
-        for (live, dup, ov) in bucket_results {
-            live_len += live;
+        for (dup, ov) in bucket_results {
             has_duplicates |= dup;
             all_overflow.extend(ov);
         }
         if !all_overflow.is_empty() {
-            all_overflow.sort_unstable_by_key(|&(_, idx)| idx);
-            for (h, idx_u32) in all_overflow {
-                let idx = idx_u32 as usize;
-                let key = entries[idx].0.as_ref();
-                let tag_slot = pack_vocab_slot(h, idx);
-                let tag = tag_slot & 0xffff_ffff_0000_0000;
-                let mut pos = (h as usize) & mask;
+            all_overflow.sort_unstable_by_key(|&(_, idx, _)| idx);
+            for (new_slot, idx_u32, start_pos) in all_overflow {
+                let mut pos = start_pos;
                 loop {
                     let s = slots[pos];
-                    if s == 0 {
-                        slots[pos] = tag_slot;
-                        live_len += 1;
+                    if s.kind == VOCAB_KIND_EMPTY {
+                        slots[pos] = new_slot;
                         break;
                     }
-                    if (s & 0xffff_ffff_0000_0000) == tag {
-                        let prev_idx = ((s as u32) - 1) as usize;
-                        if entries[prev_idx].0.as_ref() == key {
-                            slots[pos] = tag_slot;
+                    if s.kind == new_slot.kind {
+                        let matched = if new_slot.kind != VOCAB_KIND_LONG {
+                            s.key_or_tag_idx == new_slot.key_or_tag_idx
+                        } else if (s.key_or_tag_idx & 0xffff_ffff_0000_0000)
+                            == (new_slot.key_or_tag_idx & 0xffff_ffff_0000_0000)
+                        {
+                            let prev_idx = (s.key_or_tag_idx as u32) as usize;
+                            entries[prev_idx].0.as_bytes() == entries[idx_u32 as usize].0.as_bytes()
+                        } else {
+                            false
+                        };
+                        if matched {
+                            slots[pos] = new_slot;
                             has_duplicates = true;
                             break;
                         }
@@ -684,77 +781,123 @@ impl<'a> FastVocab<'a> {
                 }
             }
         }
+        if has_duplicates {
+            return Self::from_entries_serial(dedup_entries_last_wins(entries));
+        }
         Self {
             entries,
             slots,
             mask,
             seed,
-            has_duplicates,
-            live_len,
         }
     }
 
     #[inline(always)]
     pub(crate) fn len(&self) -> usize {
-        self.live_len
+        self.entries.len()
     }
 
     #[inline(always)]
-    pub(crate) fn get(&self, key: &str) -> Option<u32> {
-        if self.live_len == 0 {
+    fn get_inline_8(&self, packed: u64, len: usize) -> Option<u32> {
+        let h = hash_inline_8(packed, len as u64, self.seed);
+        let kind = len as u32;
+        let mut pos = (h as usize) & self.mask;
+        loop {
+            let s = self.slots[pos];
+            if s.kind == kind && s.key_or_tag_idx == packed {
+                return Some(s.id);
+            }
+            if s.kind == VOCAB_KIND_EMPTY {
+                return None;
+            }
+            pos = (pos + 1) & self.mask;
+        }
+    }
+
+    #[inline(always)]
+    fn get_bytes(&self, bytes: &[u8]) -> Option<u32> {
+        if self.entries.is_empty() {
             return None;
         }
-        let h = hash_vocab_key(key.as_bytes(), self.seed);
+        let len = bytes.len();
+        if (1..=8).contains(&len) {
+            return self.get_inline_8(pack_inline_8(bytes), len);
+        }
+        let h = hash_vocab_key(bytes, self.seed);
         let tag = h & 0xffff_ffff_0000_0000;
         let mut pos = (h as usize) & self.mask;
         loop {
             let s = self.slots[pos];
-            if s == 0 {
+            if s.kind == VOCAB_KIND_EMPTY {
                 return None;
             }
-            if (s & 0xffff_ffff_0000_0000) == tag {
-                let idx = ((s as u32) - 1) as usize;
-                let (ref k, id) = self.entries[idx];
-                if k.as_ref() == key {
-                    return Some(id);
+            if s.kind == VOCAB_KIND_LONG && (s.key_or_tag_idx & 0xffff_ffff_0000_0000) == tag {
+                let idx = (s.key_or_tag_idx as u32) as usize;
+                if self.entries[idx].0.as_bytes() == bytes {
+                    return Some(s.id);
                 }
             }
             pos = (pos + 1) & self.mask;
         }
     }
 
-    /// Returns the flat backing slice when no duplicate keys exist (enabling zero-copy `par_iter`).
+    #[inline(always)]
+    pub(crate) fn get(&self, key: &str) -> Option<u32> {
+        self.get_bytes(key.as_bytes())
+    }
+
+    /// Look up `left + right` directly in registers (`<= 8` bytes) or stack (`<= 64` bytes),
+    /// avoiding `String` buffer copies during BPE merge resolution.
+    #[inline(always)]
+    pub(crate) fn get_concat(&self, left: &str, right: &str) -> Option<u32> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let lb = left.as_bytes();
+        let rb = right.as_bytes();
+        let total = lb.len() + rb.len();
+        if (1..=8).contains(&total) {
+            let l_word = if lb.is_empty() { 0 } else { pack_inline_8(lb) };
+            let packed = if rb.is_empty() {
+                l_word
+            } else {
+                l_word | (pack_inline_8(rb) << (lb.len() * 8))
+            };
+            return self.get_inline_8(packed, total);
+        }
+        if total <= 64 {
+            let mut buf = [0u8; 64];
+            buf[..lb.len()].copy_from_slice(lb);
+            buf[lb.len()..total].copy_from_slice(rb);
+            return self.get_bytes(&buf[..total]);
+        }
+        let mut s = String::with_capacity(total);
+        s.push_str(left);
+        s.push_str(right);
+        self.get_bytes(s.as_bytes())
+    }
+
+    /// Returns the deduplicated flat backing slice (enabling zero-copy `par_iter`).
     #[cfg(feature = "parallel")]
     #[inline]
     pub(crate) fn as_unique_slice(&self) -> Option<&[(Cow<'a, str>, u32)]> {
-        (!self.has_duplicates).then_some(&self.entries)
+        Some(&self.entries)
     }
 
     pub(crate) fn iter(&self) -> FastVocabIter<'_, 'a> {
         FastVocabIter {
-            vocab: self,
+            entries: &self.entries,
             pos: 0,
         }
     }
 
     pub(crate) fn into_vec(self) -> Vec<(Cow<'a, str>, u32)> {
-        if !self.has_duplicates {
-            return self.entries;
-        }
-        let mut out = Vec::with_capacity(self.live_len);
-        for &s in &self.slots {
-            if s != 0 {
-                let idx = ((s as u32) - 1) as usize;
-                let (ref k, id) = self.entries[idx];
-                out.push((k.clone(), id));
-            }
-        }
-        out
+        self.entries
     }
 }
 
 pub(crate) struct FastVocabIter<'v, 'a> {
-    vocab: &'v FastVocab<'a>,
+    entries: &'v [(Cow<'a, str>, u32)],
     pos: usize,
 }
 
@@ -763,21 +906,9 @@ impl<'v, 'a> Iterator for FastVocabIter<'v, 'a> {
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        if !self.vocab.has_duplicates {
-            let (k, id) = self.vocab.entries.get(self.pos)?;
-            self.pos += 1;
-            return Some((k.as_ref(), *id));
-        }
-        while self.pos < self.vocab.slots.len() {
-            let s = self.vocab.slots[self.pos];
-            self.pos += 1;
-            if s != 0 {
-                let idx = ((s as u32) - 1) as usize;
-                let (ref k, id) = self.vocab.entries[idx];
-                return Some((k.as_ref(), id));
-            }
-        }
-        None
+        let (k, id) = self.entries.get(self.pos)?;
+        self.pos += 1;
+        Some((k.as_ref(), *id))
     }
 }
 
@@ -1576,12 +1707,24 @@ mod tests {
         assert_eq!(vocab.len(), 8_000);
         assert_eq!(vocab.get("tok_07999"), Some(7_999));
 
-        // Duplicate keys across chunks must preserve last-key-wins semantics and exact iter() count.
-        let dup_vocab = parse_fast_vocab(br#"{"dup": 1, "keep": 2, "dup": 99}"#).unwrap();
-        assert_eq!(dup_vocab.len(), 2);
+        // Duplicate keys across chunks must preserve last-key-wins semantics and exact iter() count,
+        // covering both inline <=8-byte keys, >8-byte keys, and u32::MAX IDs.
+        let dup_vocab = parse_fast_vocab(
+            br#"{"dup": 1, "keep": 2, "dup": 99, "long_duplicate_key": 3, "long_duplicate_key": 4294967295}"#,
+        )
+        .unwrap();
+        assert_eq!(dup_vocab.len(), 3);
         assert_eq!(dup_vocab.get("dup"), Some(99));
         assert_eq!(dup_vocab.get("keep"), Some(2));
-        assert_eq!(dup_vocab.iter().count(), 2);
+        assert_eq!(dup_vocab.get("long_duplicate_key"), Some(u32::MAX));
+        assert_eq!(dup_vocab.get_concat("d", "up"), Some(99));
+        assert_eq!(
+            dup_vocab.get_concat("long_", "duplicate_key"),
+            Some(u32::MAX)
+        );
+        assert_eq!(dup_vocab.get_concat("dup", ""), Some(99));
+        assert_eq!(dup_vocab.get_concat("", "keep"), Some(2));
+        assert_eq!(dup_vocab.iter().count(), 3);
 
         let chunks = split_merges_chunks(merges_buf.as_bytes()).expect("large merges");
         let mut total = 0usize;

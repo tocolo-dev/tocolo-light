@@ -49,7 +49,13 @@ impl Encoder {
         }
 
         let data = std::str::from_utf8(bytes).map_err(|_| bad())?;
-        // Decode all vocabulary tokens into one contiguous buffer (zero per-token Vec mallocs).
+        // Decode all vocabulary tokens into one contiguous buffer (zero per-token Vec mallocs),
+        // parallelizing line parsing + base64 decode on large multi-core loads.
+        #[cfg(feature = "parallel")]
+        let use_par = size >= 16_384 && rayon::current_num_threads() > 1;
+        #[cfg(not(feature = "parallel"))]
+        let use_par = false;
+
         let mut raw_arena = Vec::with_capacity(size.saturating_mul(6));
         let mut offsets = Vec::with_capacity(size + 1);
         offsets.push(0usize);
@@ -60,43 +66,138 @@ impl Encoder {
             .try_into()
             .expect("fixed pair max table");
         let mut single_ranks = [Rank::MAX; 256];
-        // The file appends control tokens after its ordinary vocabulary.
-        for (i, line) in data.lines().take(size).enumerate() {
-            let (token, id) = line.split_once(' ').ok_or_else(bad)?;
-            let rank = id.parse::<Rank>().map_err(|_| bad())?;
-            if rank as usize != i {
-                return Err(bad());
-            }
-            let start = raw_arena.len();
-            STANDARD
-                .decode_vec(token, &mut raw_arena)
-                .map_err(|_| bad())?;
-            let len = raw_arena.len() - start;
-            if len == 0 || len > u16::MAX as usize {
-                return Err(bad());
-            }
-            let first = raw_arena[start] as usize;
-            max_by_first[first] = max_by_first[first].max(len);
-            if len == 1 {
-                single_ranks[first] = rank;
-            } else {
-                let p = u16::from_le_bytes([raw_arena[start], raw_arena[start + 1]]) as usize;
-                let capped = len.min(255) as u8;
-                if capped > max_by_pair[p] {
-                    max_by_pair[p] = capped;
+
+        let ranks = if use_par {
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                let lines: Vec<&str> = data.lines().take(size).collect();
+                if lines.len() != size {
+                    return Err(bad());
                 }
+                const DEC_CHUNK: usize = 16_384;
+                struct DecChunk {
+                    arena: Vec<u8>,
+                    lengths: Vec<u16>,
+                    max_by_first: [usize; 256],
+                    pair_lens: Vec<(u16, u8)>,
+                    singles: Vec<(u8, Rank)>,
+                }
+                let dec_chunks: Result<Vec<DecChunk>, Error> = lines
+                    .par_chunks(DEC_CHUNK)
+                    .enumerate()
+                    .map(|(ci, chunk)| {
+                        let base_id = ci * DEC_CHUNK;
+                        let mut la = Vec::with_capacity(chunk.len() * 6);
+                        let mut ll = Vec::with_capacity(chunk.len());
+                        let mut lf = [0usize; 256];
+                        let mut pl = Vec::with_capacity(chunk.len());
+                        let mut sg = Vec::new();
+                        for (j, &line) in chunk.iter().enumerate() {
+                            let expected = base_id + j;
+                            let (token, id) = line.split_once(' ').ok_or_else(bad)?;
+                            let rank = id.parse::<Rank>().map_err(|_| bad())?;
+                            if rank as usize != expected {
+                                return Err(bad());
+                            }
+                            let start = la.len();
+                            STANDARD.decode_vec(token, &mut la).map_err(|_| bad())?;
+                            let len = la.len() - start;
+                            if len == 0 || len > u16::MAX as usize {
+                                return Err(bad());
+                            }
+                            let first = la[start] as usize;
+                            lf[first] = lf[first].max(len);
+                            if len == 1 {
+                                sg.push((la[start], rank));
+                            } else {
+                                let p = u16::from_le_bytes([la[start], la[start + 1]]);
+                                pl.push((p, len.min(255) as u8));
+                            }
+                            ll.push(len as u16);
+                        }
+                        Ok(DecChunk {
+                            arena: la,
+                            lengths: ll,
+                            max_by_first: lf,
+                            pair_lens: pl,
+                            singles: sg,
+                        })
+                    })
+                    .collect();
+                let mut rank_spans: Vec<(u32, u32, Rank)> = Vec::with_capacity(size);
+                let mut cur_id = 0u32;
+                for ch in dec_chunks? {
+                    for (dst, &src) in max_by_first.iter_mut().zip(ch.max_by_first.iter()) {
+                        *dst = (*dst).max(src);
+                    }
+                    for (b, r) in ch.singles {
+                        single_ranks[b as usize] = r;
+                    }
+                    for (p, cap) in ch.pair_lens {
+                        let slot = &mut max_by_pair[p as usize];
+                        if cap > *slot {
+                            *slot = cap;
+                        }
+                    }
+                    let mut pos = raw_arena.len();
+                    raw_arena.extend_from_slice(&ch.arena);
+                    for len in ch.lengths {
+                        let next = pos + len as usize;
+                        lengths.push(len);
+                        offsets.push(next);
+                        rank_spans.push((
+                            u32::try_from(pos).map_err(|_| bad())?,
+                            u32::try_from(next).map_err(|_| bad())?,
+                            cur_id,
+                        ));
+                        pos = next;
+                        cur_id += 1;
+                    }
+                }
+                RankTable::from_arena_spans(&raw_arena, &rank_spans, true).map_err(|_| bad())?
             }
-            lengths.push(len as u16);
-            offsets.push(raw_arena.len());
-        }
-        if lengths.len() != size {
-            return Err(bad());
-        }
-        let ranks = RankTable::from_unique_entries(
-            size,
-            (0..size).map(|i| (&raw_arena[offsets[i]..offsets[i + 1]], i as Rank)),
-        )
-        .map_err(|_| bad())?;
+            #[cfg(not(feature = "parallel"))]
+            unreachable!()
+        } else {
+            // The file appends control tokens after its ordinary vocabulary.
+            for (i, line) in data.lines().take(size).enumerate() {
+                let (token, id) = line.split_once(' ').ok_or_else(bad)?;
+                let rank = id.parse::<Rank>().map_err(|_| bad())?;
+                if rank as usize != i {
+                    return Err(bad());
+                }
+                let start = raw_arena.len();
+                STANDARD
+                    .decode_vec(token, &mut raw_arena)
+                    .map_err(|_| bad())?;
+                let len = raw_arena.len() - start;
+                if len == 0 || len > u16::MAX as usize {
+                    return Err(bad());
+                }
+                let first = raw_arena[start] as usize;
+                max_by_first[first] = max_by_first[first].max(len);
+                if len == 1 {
+                    single_ranks[first] = rank;
+                } else {
+                    let p = u16::from_le_bytes([raw_arena[start], raw_arena[start + 1]]) as usize;
+                    let capped = len.min(255) as u8;
+                    if capped > max_by_pair[p] {
+                        max_by_pair[p] = capped;
+                    }
+                }
+                lengths.push(len as u16);
+                offsets.push(raw_arena.len());
+            }
+            if lengths.len() != size {
+                return Err(bad());
+            }
+            RankTable::from_unique_entries(
+                size,
+                (0..size).map(|i| (&raw_arena[offsets[i]..offsets[i + 1]], i as Rank)),
+            )
+            .map_err(|_| bad())?
+        };
         if !ranks.all_single_bytes() {
             return Err(bad());
         }
@@ -118,10 +219,6 @@ impl Encoder {
             }
             ranks.get(slice)
         };
-        #[cfg(feature = "parallel")]
-        let use_par = size >= 16_384 && rayon::current_num_threads() > 1;
-        #[cfg(not(feature = "parallel"))]
-        let use_par = false;
         if use_par {
             #[cfg(feature = "parallel")]
             {

@@ -1164,12 +1164,12 @@ impl MetaspaceBpe {
             let Some(right_id) = vocab.get(right) else {
                 return;
             };
+            let Some(merged_id) = vocab.get_concat(left, right) else {
+                return;
+            };
             concat.clear();
             concat.push_str(left);
             concat.push_str(right);
-            let Some(merged_id) = vocab.get(concat.as_str()) else {
-                return;
-            };
             let rank = rel_rank as u32;
             let l_pure = is_pure_sp(left);
             let r_pure = is_pure_sp(right);
@@ -2997,6 +2997,22 @@ impl MetaspaceBpe {
     }
 
     fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {
+        if self.simple_replace_space {
+            // Hoist `MergeCache` above `added_raw` so tokenizers whose raw added tokens split on
+            // every newline (Sarvam, Harrier, Granite-311M, Nemotron-Content-Safety, Breeze-TTS-2,
+            // hs-rerank-1) still cache repeated multi-token words across lines.
+            return MergeCache::with_for_len(text.len(), |mut cache| {
+                AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+                    if seg.is_empty() {
+                        return 0;
+                    }
+                    AddedMatcher::count_with(self.added_norm_non_space.as_ref(), seg, |sub, s| {
+                        let prepend_sp = self.should_prepend(sub, start + s, allow_prepend_at_zero);
+                        self.count_streaming_plain_cached(sub, prepend_sp, cache.as_deref_mut())
+                    })
+                })
+            });
+        }
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
             self.count_after_raw(seg, start, start, allow_prepend_at_zero)
         })
@@ -3151,75 +3167,86 @@ impl MetaspaceBpe {
         if segment.is_empty() {
             return 0;
         }
-        MergeCache::with_for_len(segment.len(), |mut cache| {
-            let mut total = 0u64;
-            visit_special_runs(
-                segment,
-                self.added_norm_sp_runs,
-                self.added_norm_nl_runs,
-                |is_run, rs, re| {
-                    if is_run {
-                        total += 1;
-                    } else {
-                        let sub = &segment[rs..re];
-                        self.for_each_streaming_chunk_ex(sub, |is_single, s, e| {
-                            if is_single {
-                                total += 1;
-                                return true;
-                            }
-                            let raw = &sub[s..e];
-                            let prefix = prepend_sp && rs == 0 && s == 0;
-                            if !prefix {
-                                let rb = raw.as_bytes();
-                                let rlen = rb.len();
-                                if rlen == 1 {
-                                    let b0 = rb[0];
-                                    if b0 < 128 && self.ascii_sp_ids[b0 as usize] != NONE {
-                                        total += 1;
-                                        return true;
-                                    }
-                                } else if rlen == 2 {
-                                    let b0 = rb[0];
-                                    let b1 = rb[1];
-                                    if (b0 | b1) < 128
-                                        && self.ascii_sp_ids[b0 as usize] != NONE
-                                        && self.ascii_sp_ids[b1 as usize] != NONE
-                                    {
-                                        total += if self.ascii_sp_pairs
-                                            [((b0 as usize) << 7) | (b1 as usize)]
-                                            .0
-                                            != NONE
-                                        {
-                                            1
-                                        } else {
-                                            2
-                                        };
-                                        return true;
-                                    }
-                                } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
-                                    && self
-                                        .verified_single
-                                        .as_ref()
-                                        .is_some_and(|vs| vs.contains(rb))
-                                {
+        MergeCache::with_for_len(segment.len(), |cache| {
+            self.count_streaming_plain_cached(segment, prepend_sp, cache)
+        })
+    }
+
+    fn count_streaming_plain_cached<'a>(
+        &self,
+        segment: &'a str,
+        prepend_sp: bool,
+        mut cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
+        if segment.is_empty() {
+            return 0;
+        }
+        let mut total = 0u64;
+        visit_special_runs(
+            segment,
+            self.added_norm_sp_runs,
+            self.added_norm_nl_runs,
+            |is_run, rs, re| {
+                if is_run {
+                    total += 1;
+                } else {
+                    let sub = &segment[rs..re];
+                    self.for_each_streaming_chunk_ex(sub, |is_single, s, e| {
+                        if is_single {
+                            total += 1;
+                            return true;
+                        }
+                        let raw = &sub[s..e];
+                        let prefix = prepend_sp && rs == 0 && s == 0;
+                        if !prefix {
+                            let rb = raw.as_bytes();
+                            let rlen = rb.len();
+                            if rlen == 1 {
+                                let b0 = rb[0];
+                                if b0 < 128 && self.ascii_sp_ids[b0 as usize] != NONE {
                                     total += 1;
                                     return true;
                                 }
-                                if let Some(cache) = cache.as_deref_mut() {
-                                    total +=
-                                        cache.count(rb, || self.count_raw_chunk_ex(raw, false));
+                            } else if rlen == 2 {
+                                let b0 = rb[0];
+                                let b1 = rb[1];
+                                if (b0 | b1) < 128
+                                    && self.ascii_sp_ids[b0 as usize] != NONE
+                                    && self.ascii_sp_ids[b1 as usize] != NONE
+                                {
+                                    total += if self.ascii_sp_pairs
+                                        [((b0 as usize) << 7) | (b1 as usize)]
+                                        .0
+                                        != NONE
+                                    {
+                                        1
+                                    } else {
+                                        2
+                                    };
                                     return true;
                                 }
+                            } else if rlen <= VERIFIED_SINGLE_MAX_BYTES
+                                && self
+                                    .verified_single
+                                    .as_ref()
+                                    .is_some_and(|vs| vs.contains(rb))
+                            {
+                                total += 1;
+                                return true;
                             }
-                            total += self.count_raw_chunk_ex(raw, prefix);
-                            true
-                        });
-                    }
-                    true
-                },
-            );
-            total
-        })
+                            if let Some(cache) = cache.as_deref_mut() {
+                                total += cache.count(rb, || self.count_raw_chunk_ex(raw, false));
+                                return true;
+                            }
+                        }
+                        total += self.count_raw_chunk_ex(raw, prefix);
+                        true
+                    });
+                }
+                true
+            },
+        );
+        total
     }
 
     /// Stream raw-text chunks on mathematically proven zero-crossing boundaries (both any

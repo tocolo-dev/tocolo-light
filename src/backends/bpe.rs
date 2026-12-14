@@ -135,7 +135,8 @@ fn pack_inline_8(bytes: &[u8]) -> u64 {
 #[repr(C, align(16))]
 struct Slot {
     key_or_offset: u64,
-    rank: u32,
+    /// `rank + 1` (`0` = empty slot, enabling zero-filled `calloc` allocation).
+    rank_plus_1: u32,
     /// Low 16 bits = `len: u16`, high 16 bits = `tag: u16`.
     len_tag: u32,
 }
@@ -143,7 +144,7 @@ struct Slot {
 impl Slot {
     const EMPTY: Self = Self {
         key_or_offset: 0,
-        rank: u32::MAX,
+        rank_plus_1: 0,
         len_tag: 0,
     };
 }
@@ -296,6 +297,292 @@ impl RankTable {
         Self::from_entries_inner(count, entries, true)
     }
 
+    /// Build a [`RankTable`] directly from a contiguous byte `arena` and `(start, end, rank)`
+    /// spans, using 16-bucket parallel open addressing when `spans.len() >= 32_768`.
+    pub(super) fn from_arena_spans(
+        src_arena: &[u8],
+        spans: &[(u32, u32, Rank)],
+        reject_duplicates: bool,
+    ) -> Result<Self, Error> {
+        #[cfg(feature = "parallel")]
+        if spans.len() >= 32_768 && rayon::current_num_threads() > 1 {
+            return Self::from_arena_spans_parallel(src_arena, spans, reject_duplicates);
+        }
+        Self::from_entries_inner(
+            spans.len(),
+            spans
+                .iter()
+                .map(|&(s, e, rank)| (&src_arena[s as usize..e as usize], rank)),
+            reject_duplicates,
+        )
+    }
+
+    #[cfg(feature = "parallel")]
+    fn from_arena_spans_parallel(
+        src_arena: &[u8],
+        spans: &[(u32, u32, Rank)],
+        reject_duplicates: bool,
+    ) -> Result<Self, Error> {
+        use rayon::prelude::*;
+        let count = spans.len();
+        let cap = count
+            .checked_mul(2)
+            .and_then(|n| n.max(16).checked_next_power_of_two())
+            .ok_or_else(|| Error::Artifact("BPE vocabulary exceeds table capacity".into()))?;
+        let mask = cap - 1;
+        let seed = random_hash_seed();
+        let pair_count = if count >= PAIR_KEYS { PAIR_KEYS } else { 0 };
+        const BUCKETS: usize = 16;
+        const BUCKET_BITS: u32 = 4;
+        let shift = cap.ilog2() - BUCKET_BITS;
+        let bucket_cap = cap >> BUCKET_BITS;
+        let bucket_mask = bucket_cap - 1;
+        let threads = rayon::current_num_threads();
+        let chunk_len = (count / (threads * 2).max(1)).max(4_096);
+
+        struct BucketBuf {
+            /// `(local_idx, key_or_rel_off, rank_plus_1, len_tag)`
+            entries: Vec<(u32, u64, u32, u32)>,
+            long_arena: Vec<u8>,
+        }
+        struct ChunkOut {
+            buckets: [BucketBuf; BUCKETS],
+            pairs_list: Vec<(u16, Rank)>,
+            seen_single: [bool; 256],
+            max_token_bytes: u16,
+            hot_short: Box<[u64; HOT_SHORT_SIZE]>,
+            hot_short_rank: Box<[Rank; HOT_SHORT_SIZE]>,
+        }
+
+        let chunks: Result<Vec<ChunkOut>, Error> = spans
+            .par_chunks(chunk_len)
+            .map(|chunk| {
+                let per_b = (chunk.len() / BUCKETS).max(16);
+                let mut buckets: [BucketBuf; BUCKETS] = std::array::from_fn(|_| BucketBuf {
+                    entries: Vec::with_capacity(per_b),
+                    long_arena: Vec::with_capacity(per_b * 3),
+                });
+                let mut pairs_list =
+                    Vec::with_capacity(if pair_count != 0 { chunk.len() / 6 } else { 0 });
+                let mut seen_single = [false; 256];
+                let mut max_token_bytes = 1u16;
+                let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
+                let mut hot_short_rank = Box::new([Rank::MAX; HOT_SHORT_SIZE]);
+
+                for &(s, e, rank) in chunk {
+                    let bytes = &src_arena[s as usize..e as usize];
+                    let len = bytes.len();
+                    if reject_duplicates && len == 0 {
+                        return Err(Error::Artifact("empty or duplicate ranked token".into()));
+                    }
+                    if rank == u32::MAX {
+                        return Err(Error::Artifact(
+                            "BPE rank u32::MAX is reserved as empty-slot sentinel".into(),
+                        ));
+                    }
+                    if len > u16::MAX as usize {
+                        return Err(Error::Artifact(
+                            "BPE token exceeds 65535-byte length limit".into(),
+                        ));
+                    }
+                    if pair_count != 0
+                        && let [a, b] = bytes
+                    {
+                        pairs_list.push((u16::from_le_bytes([*a, *b]), rank));
+                        max_token_bytes = max_token_bytes.max(2);
+                        continue;
+                    }
+                    if len == 1 {
+                        seen_single[bytes[0] as usize] = true;
+                    } else if (3..=7).contains(&len) && rank < 16_384 {
+                        let packed = pack_short_7(bytes);
+                        let hs = hot_short_index(packed);
+                        if rank < hot_short_rank[hs] {
+                            hot_short_rank[hs] = rank;
+                            hot_short[hs] = packed;
+                        }
+                    }
+                    max_token_bytes = max_token_bytes.max(len as u16);
+
+                    let (inline_packed, h) = if (1..=8).contains(&len) {
+                        let packed = pack_inline_8(bytes);
+                        (Some(packed), hash_inline_8(packed, len as u64, seed))
+                    } else {
+                        (None, hash_bytes(bytes, seed))
+                    };
+                    let len_tag = pack_slot_len_tag(len, h);
+                    let idx = (h as usize) & mask;
+                    let b = idx >> shift;
+                    let local_idx = (idx & bucket_mask) as u32;
+                    let bb = &mut buckets[b];
+                    let key_or_rel = if let Some(packed) = inline_packed {
+                        packed
+                    } else {
+                        let rel = u32::try_from(bb.long_arena.len()).map_err(|_| {
+                            Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into())
+                        })?;
+                        bb.long_arena.extend_from_slice(bytes);
+                        u64::from(rel)
+                    };
+                    bb.entries.push((local_idx, key_or_rel, rank + 1, len_tag));
+                }
+
+                Ok(ChunkOut {
+                    buckets,
+                    pairs_list,
+                    seen_single,
+                    max_token_bytes,
+                    hot_short,
+                    hot_short_rank,
+                })
+            })
+            .collect();
+        let chunks = chunks?;
+
+        let mut pairs = vec![Rank::MAX; pair_count].into_boxed_slice();
+        let mut seen_single = [false; 256];
+        let mut max_token_bytes = 1u16;
+        let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
+        let mut hot_short_rank = Box::new([Rank::MAX; HOT_SHORT_SIZE]);
+        let mut total_arena = 0usize;
+        let mut arena_bases = vec![[0u32; BUCKETS]; chunks.len()];
+
+        for (ci, ch) in chunks.iter().enumerate() {
+            max_token_bytes = max_token_bytes.max(ch.max_token_bytes);
+            for (dst, &src) in seen_single.iter_mut().zip(ch.seen_single.iter()) {
+                *dst |= src;
+            }
+            for i in 0..HOT_SHORT_SIZE {
+                let r = ch.hot_short_rank[i];
+                if r < hot_short_rank[i] {
+                    hot_short_rank[i] = r;
+                    hot_short[i] = ch.hot_short[i];
+                }
+            }
+            if !pairs.is_empty() {
+                for &(pk, rank) in &ch.pairs_list {
+                    let slot = &mut pairs[pk as usize];
+                    if *slot != Rank::MAX {
+                        if reject_duplicates {
+                            return Err(Error::Artifact("empty or duplicate ranked token".into()));
+                        }
+                    } else {
+                        *slot = rank;
+                    }
+                }
+            }
+            for b in 0..BUCKETS {
+                arena_bases[ci][b] = u32::try_from(total_arena)
+                    .map_err(|_| Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into()))?;
+                total_arena += ch.buckets[b].long_arena.len();
+            }
+        }
+        let mut arena = Vec::with_capacity(total_arena);
+        for ch in &chunks {
+            for bb in &ch.buckets {
+                arena.extend_from_slice(&bb.long_arena);
+            }
+        }
+
+        let mut slots = vec![Slot::EMPTY; cap];
+        let arena_ref: &[u8] = &arena;
+        type BucketOverflow = Vec<(usize, Slot)>;
+        let overflows: Result<Vec<BucketOverflow>, Error> = slots
+            .par_chunks_mut(bucket_cap)
+            .enumerate()
+            .map(|(b, slice)| {
+                let mut overflow = Vec::new();
+                let next_start = ((b + 1) * bucket_cap) & mask;
+                for (ci, ch) in chunks.iter().enumerate() {
+                    let base_off = u64::from(arena_bases[ci][b]);
+                    for &(local_idx, key_or_rel, rank_plus_1, len_tag) in &ch.buckets[b].entries {
+                        let len = (len_tag & 0xFFFF) as usize;
+                        let is_inline = (1..=8).contains(&len);
+                        let key_or_offset = if is_inline {
+                            key_or_rel
+                        } else {
+                            base_off + key_or_rel
+                        };
+                        let new_slot = Slot {
+                            key_or_offset,
+                            rank_plus_1,
+                            len_tag,
+                        };
+                        let mut pos = local_idx as usize;
+                        loop {
+                            if pos == bucket_cap {
+                                overflow.push((next_start, new_slot));
+                                break;
+                            }
+                            let cur = slice[pos];
+                            if cur.rank_plus_1 == 0 {
+                                slice[pos] = new_slot;
+                                break;
+                            }
+                            if reject_duplicates && cur.len_tag == len_tag {
+                                let matched = if is_inline {
+                                    cur.key_or_offset == key_or_offset
+                                } else {
+                                    let s1 = cur.key_or_offset as usize;
+                                    let s2 = key_or_offset as usize;
+                                    arena_ref[s1..s1 + len] == arena_ref[s2..s2 + len]
+                                };
+                                if matched {
+                                    return Err(Error::Artifact(
+                                        "empty or duplicate ranked token".into(),
+                                    ));
+                                }
+                            }
+                            pos += 1;
+                        }
+                    }
+                }
+                Ok(overflow)
+            })
+            .collect();
+        let overflows = overflows?;
+
+        for ov in overflows {
+            for (start_pos, new_slot) in ov {
+                let len = (new_slot.len_tag & 0xFFFF) as usize;
+                let is_inline = (1..=8).contains(&len);
+                let mut pos = start_pos;
+                loop {
+                    let cur = slots[pos];
+                    if cur.rank_plus_1 == 0 {
+                        slots[pos] = new_slot;
+                        break;
+                    }
+                    if reject_duplicates && cur.len_tag == new_slot.len_tag {
+                        let matched = if is_inline {
+                            cur.key_or_offset == new_slot.key_or_offset
+                        } else {
+                            let s1 = cur.key_or_offset as usize;
+                            let s2 = new_slot.key_or_offset as usize;
+                            arena[s1..s1 + len] == arena[s2..s2 + len]
+                        };
+                        if matched {
+                            return Err(Error::Artifact("empty or duplicate ranked token".into()));
+                        }
+                    }
+                    pos = (pos + 1) & mask;
+                }
+            }
+        }
+
+        let all_single_bytes = seen_single.iter().all(|&v| v);
+        Ok(Self {
+            arena,
+            slots,
+            mask,
+            seed,
+            hot_short,
+            all_single_bytes,
+            max_token_bytes,
+            pairs,
+        })
+    }
+
     fn from_entries_inner<'a>(
         count: usize,
         entries: impl Iterator<Item = (&'a [u8], Rank)>,
@@ -367,7 +654,7 @@ impl RankTable {
             let mut idx = (h as usize) & mask;
             loop {
                 let slot = slots[idx];
-                if slot.rank == u32::MAX {
+                if slot.rank_plus_1 == 0 {
                     let key_or_offset = if let Some(packed) = inline_packed {
                         packed
                     } else {
@@ -379,7 +666,7 @@ impl RankTable {
                     };
                     slots[idx] = Slot {
                         key_or_offset,
-                        rank,
+                        rank_plus_1: rank + 1,
                         len_tag,
                     };
                     break;
@@ -420,11 +707,11 @@ impl RankTable {
         let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
-            if slot.rank == u32::MAX {
+            if slot.rank_plus_1 == 0 {
                 return None;
             }
             if slot.key_or_offset == packed && slot.len_tag == len_tag {
-                return Some(slot.rank);
+                return Some(slot.rank_plus_1 - 1);
             }
             idx = (idx + 1) & self.mask;
         }
@@ -476,13 +763,13 @@ impl RankTable {
         let mut idx = (h as usize) & self.mask;
         loop {
             let slot = self.slots[idx];
-            if slot.rank == u32::MAX {
+            if slot.rank_plus_1 == 0 {
                 return None;
             }
             if slot.len_tag == len_tag {
                 let start = slot.key_or_offset as usize;
                 if &self.arena[start..start + len] == bytes {
-                    return Some(slot.rank);
+                    return Some(slot.rank_plus_1 - 1);
                 }
             }
             idx = (idx + 1) & self.mask;
@@ -663,9 +950,9 @@ impl CoreBPE {
         })
     }
 
-    pub(crate) fn from_unique_entries<'a>(
-        count: usize,
-        entries: impl Iterator<Item = (&'a [u8], Rank)>,
+    pub(crate) fn from_unique_arena_spans(
+        arena: &[u8],
+        spans: &[(u32, u32, Rank)],
         specials: std::collections::HashMap<String, Rank>,
         pattern: &str,
     ) -> Result<Self, Error> {
@@ -676,7 +963,7 @@ impl CoreBPE {
             let _ = regex.set(compiled);
         }
         let special_literals = collect_special_literals(&specials);
-        let table = RankTable::from_unique_entries(count, entries)?;
+        let table = RankTable::from_arena_spans(arena, spans, true)?;
         Ok(Self {
             table,
             pattern: pattern.to_owned(),
@@ -709,7 +996,7 @@ impl CoreBPE {
             return Err(Error::Artifact("truncated bundled BPE table".into()));
         }
         let count = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-        let mut entries: Vec<(&[u8], Rank)> = Vec::with_capacity(count);
+        let mut spans: Vec<(u32, u32, Rank)> = Vec::with_capacity(count);
         let mut pos = 4usize;
         for rank in 0..count {
             if pos + 2 > raw.len() {
@@ -720,7 +1007,7 @@ impl CoreBPE {
             if pos + len > raw.len() {
                 return Err(Error::Artifact("truncated bundled BPE bytes".into()));
             }
-            entries.push((&raw[pos..pos + len], rank as Rank));
+            spans.push((pos as u32, (pos + len) as u32, rank as Rank));
             pos += len;
         }
         let fast_ascii = Self::detect_fast_path(pattern);
@@ -734,7 +1021,7 @@ impl CoreBPE {
             .filter(|&&(k, _)| !k.is_empty())
             .map(|&(k, _)| k.to_owned())
             .collect();
-        let table = RankTable::from_entries(count, entries.into_iter())?;
+        let table = RankTable::from_arena_spans(&raw, &spans, false)?;
         Ok(Self {
             table,
             pattern: pattern.to_owned(),
@@ -1826,13 +2113,23 @@ fn find_bpe_cut_inner(
     }
     if allow_inline_fallback {
         let mut pos = start.max(1);
-        let inline_limit = lim.min(bytes.len().saturating_sub(1));
+        let inline_limit =
+            lim.min(
+                bytes
+                    .len()
+                    .saturating_sub(if require_ascii_after_nl { 2 } else { 1 }),
+            );
         while pos < inline_limit {
             if bytes[pos - 1].is_ascii_alphabetic() {
                 let b = bytes[pos];
                 let next = bytes[pos + 1];
-                if (b == b' ' && next.is_ascii_alphabetic())
-                    || (b == b'"' && matches!(next, b',' | b':' | b'}' | b']'))
+                if (b == b' '
+                    && next.is_ascii_alphabetic()
+                    && (!require_ascii_after_nl || bytes[pos + 2] < 0x80))
+                    || (!require_isolated_nl
+                        && !require_ascii_after_nl
+                        && b == b'"'
+                        && matches!(next, b',' | b':' | b'}' | b']'))
                 {
                     return Some(pos);
                 }
@@ -3607,5 +3904,66 @@ mod tests {
         let a_200k = "a".repeat(200_000);
         assert!(bpe.count_ordinary(&spaces_200k) > 0);
         assert!(bpe.count_ordinary(&a_200k) > 0);
+    }
+
+    #[test]
+    fn rank_table_parallel_from_arena_spans_matches_serial_and_rejects_duplicates() {
+        let mut arena = Vec::new();
+        let mut spans: Vec<(u32, u32, Rank)> = Vec::with_capacity(40_000);
+        let mut rank = 0u32;
+        for b in 0..=255u8 {
+            let s = arena.len() as u32;
+            arena.push(b);
+            spans.push((s, s + 1, rank));
+            rank += 1;
+        }
+        // 2-byte pairs
+        for i in 0..2_000u32 {
+            let s = arena.len() as u32;
+            arena.push((i % 251) as u8);
+            arena.push(((i / 251) % 251) as u8);
+            spans.push((s, s + 2, rank));
+            rank += 1;
+        }
+        // 3..=8-byte inline tokens + >8-byte arena tokens
+        for i in 0..38_000u32 {
+            let s = arena.len() as u32;
+            if i < 24_000 {
+                arena.extend_from_slice(format!("t{i:05}").as_bytes());
+            } else {
+                arena.extend_from_slice(format!("long_ranked_token_{i:06}").as_bytes());
+            }
+            let e = arena.len() as u32;
+            spans.push((s, e, rank));
+            rank += 1;
+        }
+        let serial = RankTable::from_entries_inner(
+            spans.len(),
+            spans
+                .iter()
+                .map(|&(s, e, r)| (&arena[s as usize..e as usize], r)),
+            true,
+        )
+        .unwrap();
+        let par = RankTable::from_arena_spans(&arena, &spans, true).unwrap();
+        assert!(par.all_single_bytes());
+        assert_eq!(par.max_token_bytes, serial.max_token_bytes);
+        for &(s, e, r) in &spans {
+            let k = &arena[s as usize..e as usize];
+            assert_eq!(par.get(k), Some(r), "missing key {:?}", k);
+            assert_eq!(par.is_single_token_fast(k), serial.is_single_token_fast(k));
+        }
+        assert_eq!(par.get(b"not_in_rank_table"), None);
+
+        // Duplicate 2-byte, inline <=8-byte, and >8-byte arena tokens must all be rejected.
+        for dup_idx in [300usize, 5_000, 30_000] {
+            let mut bad = spans.clone();
+            let (s, e, _) = spans[dup_idx];
+            bad.push((s, e, rank));
+            assert!(
+                RankTable::from_arena_spans(&arena, &bad, true).is_err(),
+                "expected duplicate rejection at index {dup_idx}"
+            );
+        }
     }
 }

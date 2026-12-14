@@ -181,14 +181,8 @@ struct GrokEntry {
 
 pub(crate) fn word_ranks(bytes: &[u8]) -> Result<CoreBPE, crate::Error> {
     if let Some((arena, spans)) = crate::backends::hf_json::parse_grok_word_ranks(bytes)
-        && let Ok(bpe) = CoreBPE::from_unique_entries(
-            spans.len(),
-            spans
-                .iter()
-                .map(|&(s, e, rank)| (&arena[s as usize..e as usize], rank)),
-            Default::default(),
-            "(?s).+",
-        )
+        && let Ok(bpe) =
+            CoreBPE::from_unique_arena_spans(&arena, &spans, Default::default(), "(?s).+")
     {
         return Ok(bpe);
     }

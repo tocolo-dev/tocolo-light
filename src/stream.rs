@@ -11,7 +11,7 @@ use crate::{CostEstimate, Count, CountUnit, Counter, Error, PriceSheet, Usage};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Flush thresholds for the boundary-preserving tail buffer.
-const EAGER_FLUSH_THRESHOLD_BYTES: usize = 32;
+const EAGER_FLUSH_THRESHOLD_BYTES: usize = 16;
 const LAZY_FLUSH_THRESHOLD_BYTES: usize = 512;
 const KEEP_TAIL_BYTES: usize = 64;
 const SHRINK_TAIL_CAPACITY_BYTES: usize = 65_536;
@@ -258,7 +258,7 @@ impl StreamState {
         let base_keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
             if eager_count { 16 } else { KEEP_TAIL_BYTES }
         } else if eager_count {
-            8
+            4
         } else {
             16
         };

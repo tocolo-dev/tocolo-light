@@ -1275,7 +1275,7 @@ impl AddedPrefilter {
         for lit in literals {
             let b = lit.as_bytes();
             let b0 = b[0];
-            if b0.is_ascii_alphanumeric() || b0 == b' ' {
+            if b0.is_ascii_lowercase() || b0.is_ascii_digit() || b0 == b' ' {
                 return Self::None;
             }
             let slot = if let Some(pos) = unique[..count].iter().position(|&u| u == b0) {
@@ -1291,6 +1291,16 @@ impl AddedPrefilter {
             };
             let b1 = b[1];
             masks[slot][(b1 >> 6) as usize] |= 1u64 << (b1 & 63);
+        }
+        // Only accept an ASCII uppercase first byte (e.g. `PI:` in EXAONE) when its second-byte
+        // mask is very sparse (<= 2 possible bytes), keeping `memchr` false-hit checks near zero.
+        for slot in 0..count {
+            if unique[slot].is_ascii_uppercase() {
+                let bits: u32 = masks[slot].iter().map(|w| w.count_ones()).sum();
+                if bits > 2 {
+                    return Self::None;
+                }
+            }
         }
         match count {
             1 => Self::FirstByte1(unique[0], Box::new(masks[0])),
@@ -1361,11 +1371,361 @@ impl AddedPrefilter {
     }
 }
 
+/// Fast exact matcher for flag-free pure single-unit runs (`' '`, `'\n'`, `'\t'`, `'▁'`) and/or
+/// single-byte ASCII literals (`'0'..='9'`) extracted from an `AddedMatcher` whose remaining
+/// literals have a fast `AddedPrefilter` and never start with any extracted trigger byte.
+struct DisjointRunMatcher {
+    space_mask: u64,
+    nl_mask: u64,
+    tab_mask: u64,
+    sp_mask: u64,
+    single_ascii_mask: [u64; 2],
+    /// Trigger lead bytes when `single_ascii_mask == [0, 0]` and at most 3 run classes are active.
+    run_triggers: [u8; 3],
+    run_trigger_count: u8,
+}
+
+impl DisjointRunMatcher {
+    #[inline(always)]
+    fn try_from_flag_free<'a>(literals: &[&'a str]) -> Option<(Self, Vec<&'a str>)> {
+        let mut space_mask = 0u64;
+        let mut nl_mask = 0u64;
+        let mut tab_mask = 0u64;
+        let mut sp_mask = 0u64;
+        let mut single_ascii_mask = [0u64; 2];
+        let mut rest = Vec::with_capacity(literals.len());
+        let mut extracted_any = false;
+        for &lit in literals {
+            let b = lit.as_bytes();
+            let len = b.len();
+            if len == 0 {
+                return None;
+            }
+            if (2..=63).contains(&len) && b.iter().all(|&c| c == b' ') {
+                space_mask |= 1u64 << len;
+                extracted_any = true;
+            } else if (1..=63).contains(&len) && b.iter().all(|&c| c == b'\n') {
+                nl_mask |= 1u64 << len;
+                extracted_any = true;
+            } else if (1..=63).contains(&len) && b.iter().all(|&c| c == b'\t') {
+                tab_mask |= 1u64 << len;
+                extracted_any = true;
+            } else if len >= 6
+                && len.is_multiple_of(3)
+                && len / 3 <= 63
+                && b.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .all(|c| c == crate::backends::SP_BYTES)
+            {
+                sp_mask |= 1u64 << (len / 3);
+                extracted_any = true;
+            } else if len == 1 && b[0] < 128 && !matches!(b[0], b' ' | b'\n' | b'\t') {
+                let c = b[0];
+                single_ascii_mask[(c >> 6) as usize] |= 1u64 << (c & 63);
+                extracted_any = true;
+            } else {
+                rest.push(lit);
+            }
+        }
+        if !extracted_any || rest.is_empty() {
+            return None;
+        }
+        // Soundness condition for running `rest` before extracted runs/singles under LeftmostLongest:
+        // no literal in `rest` may start with any extracted trigger byte/char.
+        for &lit in &rest {
+            let b0 = lit.as_bytes()[0];
+            if (space_mask != 0 && b0 == b' ')
+                || (nl_mask != 0 && b0 == b'\n')
+                || (tab_mask != 0 && b0 == b'\t')
+                || (sp_mask != 0 && lit.starts_with('▁'))
+                || (b0 < 128 && ((single_ascii_mask[(b0 >> 6) as usize] >> (b0 & 63)) & 1) != 0)
+            {
+                return None;
+            }
+        }
+        if !AddedPrefilter::build(&rest).is_some() {
+            return None;
+        }
+        let mut run_triggers = [0u8; 3];
+        let mut run_trigger_count = 0usize;
+        if single_ascii_mask == [0, 0] {
+            for (active, byte) in [
+                (space_mask != 0, b' '),
+                (nl_mask != 0, b'\n'),
+                (tab_mask != 0, b'\t'),
+                (sp_mask != 0, crate::backends::SP_BYTES[0]),
+            ] {
+                if active {
+                    if run_trigger_count < 3 {
+                        run_triggers[run_trigger_count] = byte;
+                    }
+                    run_trigger_count += 1;
+                }
+            }
+        }
+        Some((
+            Self {
+                space_mask,
+                nl_mask,
+                tab_mask,
+                sp_mask,
+                single_ascii_mask,
+                run_triggers,
+                run_trigger_count: run_trigger_count.min(4) as u8,
+            },
+            rest,
+        ))
+    }
+
+    #[inline(always)]
+    fn next_trigger(&self, bytes: &[u8], pos: usize) -> Option<usize> {
+        let slice = &bytes[pos..];
+        if self.single_ascii_mask == [0, 0] {
+            match self.run_trigger_count {
+                1 => memchr::memchr(self.run_triggers[0], slice).map(|r| pos + r),
+                2 => memchr::memchr2(self.run_triggers[0], self.run_triggers[1], slice)
+                    .map(|r| pos + r),
+                3 => memchr::memchr3(
+                    self.run_triggers[0],
+                    self.run_triggers[1],
+                    self.run_triggers[2],
+                    slice,
+                )
+                .map(|r| pos + r),
+                _ => slice
+                    .iter()
+                    .position(|&b| {
+                        (self.space_mask != 0 && b == b' ')
+                            || (self.nl_mask != 0 && b == b'\n')
+                            || (self.tab_mask != 0 && b == b'\t')
+                            || (self.sp_mask != 0 && b == crate::backends::SP_BYTES[0])
+                    })
+                    .map(|r| pos + r),
+            }
+        } else if self.space_mask == 0
+            && self.nl_mask == 0
+            && self.tab_mask == 0
+            && self.sp_mask == 0
+        {
+            let m0 = self.single_ascii_mask[0];
+            let m1 = self.single_ascii_mask[1];
+            slice
+                .iter()
+                .position(|&b| b < 128 && (([m0, m1][(b >> 6) as usize] >> (b & 63)) & 1) != 0)
+                .map(|r| pos + r)
+        } else {
+            let m0 = self.single_ascii_mask[0];
+            let m1 = self.single_ascii_mask[1];
+            slice
+                .iter()
+                .position(|&b| {
+                    (b < 128 && (([m0, m1][(b >> 6) as usize] >> (b & 63)) & 1) != 0)
+                        || (self.space_mask != 0 && b == b' ')
+                        || (self.nl_mask != 0 && b == b'\n')
+                        || (self.tab_mask != 0 && b == b'\t')
+                        || (self.sp_mask != 0 && b == crate::backends::SP_BYTES[0])
+                })
+                .map(|r| pos + r)
+        }
+    }
+
+    #[inline(always)]
+    fn measure_run(&self, bytes: &[u8], hit: usize) -> (u64, usize, usize) {
+        let b = bytes[hit];
+        if b == b' ' && self.space_mask != 0 {
+            let mut end = hit + 1;
+            while end < bytes.len() && bytes[end] == b' ' {
+                end += 1;
+            }
+            (self.space_mask, end - hit, 1)
+        } else if b == b'\n' && self.nl_mask != 0 {
+            let mut end = hit + 1;
+            while end < bytes.len() && bytes[end] == b'\n' {
+                end += 1;
+            }
+            (self.nl_mask, end - hit, 1)
+        } else if b == b'\t' && self.tab_mask != 0 {
+            let mut end = hit + 1;
+            while end < bytes.len() && bytes[end] == b'\t' {
+                end += 1;
+            }
+            (self.tab_mask, end - hit, 1)
+        } else if b == crate::backends::SP_BYTES[0] && self.sp_mask != 0 {
+            let mut end = hit;
+            while end + 3 <= bytes.len() && &bytes[end..end + 3] == crate::backends::SP_BYTES {
+                end += 3;
+            }
+            (self.sp_mask, (end - hit) / 3, 3)
+        } else if b < 128 && ((self.single_ascii_mask[(b >> 6) as usize] >> (b & 63)) & 1) != 0 {
+            (1u64 << 1, 1, 1)
+        } else {
+            (0, 0, 1)
+        }
+    }
+
+    fn has_any_match(&self, bytes: &[u8]) -> bool {
+        let mut pos = 0usize;
+        while pos < bytes.len()
+            && let Some(hit) = self.next_trigger(bytes, pos)
+        {
+            let (mask, run_units, unit_bytes) = self.measure_run(bytes, hit);
+            if run_units > 0 {
+                let avail = mask & (u64::MAX >> (63 - run_units.min(63)));
+                if avail != 0 {
+                    return true;
+                }
+                pos = hit + run_units * unit_bytes;
+            } else {
+                pos = hit + 1;
+            }
+        }
+        false
+    }
+
+    fn for_each_part(
+        &self,
+        bytes: &[u8],
+        base: usize,
+        f: &mut impl FnMut(bool, usize, usize) -> bool,
+    ) -> bool {
+        if self.single_ascii_mask == [0, 0] && bytes.len() >= 64 {
+            let has_space = self.space_mask != 0
+                && if (self.space_mask & 2) == 0 {
+                    memchr::memmem::find(bytes, b"  ").is_some()
+                } else {
+                    memchr::memchr(b' ', bytes).is_some()
+                };
+            let has_nl = self.nl_mask != 0
+                && if (self.nl_mask & 2) == 0 {
+                    memchr::memmem::find(bytes, b"\n\n").is_some()
+                } else {
+                    memchr::memchr(b'\n', bytes).is_some()
+                };
+            let has_tab = self.tab_mask != 0
+                && if (self.tab_mask & 2) == 0 {
+                    memchr::memmem::find(bytes, b"\t\t").is_some()
+                } else {
+                    memchr::memchr(b'\t', bytes).is_some()
+                };
+            let has_sp =
+                self.sp_mask != 0 && memchr::memchr(crate::backends::SP_BYTES[0], bytes).is_some();
+            if !has_space && !has_nl && !has_tab && !has_sp {
+                return f(false, base, base + bytes.len());
+            }
+            // Fast specialized single-class loops for the two dominant cases:
+            // (a) `>= 2` spaces only (indented code on EXAONE-4.0 / EXAONE-3.5 / K-EXAONE-2.0)
+            // (b) newlines only (prose/code on Sarvam / Harrier / Granite-311M / Breeze-TTS-2)
+            if has_space && !has_nl && !has_tab && !has_sp && (self.space_mask & 2) == 0 {
+                let mut pos = 0usize;
+                let mut cursor = 0usize;
+                let finder = memchr::memmem::Finder::new(b"  ");
+                while pos < bytes.len()
+                    && let Some(rel) = finder.find(&bytes[pos..])
+                {
+                    let hit = pos + rel;
+                    let mut end = hit + 2;
+                    while end < bytes.len() && bytes[end] == b' ' {
+                        end += 1;
+                    }
+                    let mut cur = hit;
+                    let mut rem = end - hit;
+                    while rem > 0 {
+                        let avail = self.space_mask & (u64::MAX >> (63 - rem.min(63)));
+                        if avail == 0 {
+                            break;
+                        }
+                        let k = (63 - avail.leading_zeros()) as usize;
+                        if cur > cursor && !f(false, base + cursor, base + cur) {
+                            return false;
+                        }
+                        if !f(true, base + cur, base + cur + k) {
+                            return false;
+                        }
+                        cur += k;
+                        cursor = cur;
+                        rem -= k;
+                    }
+                    pos = end;
+                }
+                return !(cursor < bytes.len() && !f(false, base + cursor, base + bytes.len()));
+            }
+            if has_nl && !has_space && !has_tab && !has_sp {
+                let mut pos = 0usize;
+                let mut cursor = 0usize;
+                while pos < bytes.len()
+                    && let Some(rel) = memchr::memchr(b'\n', &bytes[pos..])
+                {
+                    let hit = pos + rel;
+                    let mut end = hit + 1;
+                    while end < bytes.len() && bytes[end] == b'\n' {
+                        end += 1;
+                    }
+                    let mut cur = hit;
+                    let mut rem = end - hit;
+                    while rem > 0 {
+                        let avail = self.nl_mask & (u64::MAX >> (63 - rem.min(63)));
+                        if avail == 0 {
+                            break;
+                        }
+                        let k = (63 - avail.leading_zeros()) as usize;
+                        if cur > cursor && !f(false, base + cursor, base + cur) {
+                            return false;
+                        }
+                        if !f(true, base + cur, base + cur + k) {
+                            return false;
+                        }
+                        cur += k;
+                        cursor = cur;
+                        rem -= k;
+                    }
+                    pos = end;
+                }
+                return !(cursor < bytes.len() && !f(false, base + cursor, base + bytes.len()));
+            }
+        }
+        let mut pos = 0usize;
+        let mut cursor = 0usize;
+        while pos < bytes.len()
+            && let Some(hit) = self.next_trigger(bytes, pos)
+        {
+            let (mask, run_units, unit_bytes) = self.measure_run(bytes, hit);
+            if run_units == 0 {
+                pos = hit + 1;
+                continue;
+            }
+            let mut cur = hit;
+            let mut rem = run_units;
+            while rem > 0 {
+                let avail = mask & (u64::MAX >> (63 - rem.min(63)));
+                if avail == 0 {
+                    break;
+                }
+                let k = (63 - avail.leading_zeros()) as usize;
+                if cur > cursor && !f(false, base + cursor, base + cur) {
+                    return false;
+                }
+                let end = cur + k * unit_bytes;
+                if !f(true, base + cur, base + end) {
+                    return false;
+                }
+                cur = end;
+                cursor = end;
+                rem -= k;
+            }
+            pos = hit + run_units * unit_bytes;
+        }
+        !(cursor < bytes.len() && !f(false, base + cursor, base + bytes.len()))
+    }
+}
+
 pub(crate) struct AddedMatcher {
     ac: AhoCorasick,
     flags: Vec<AddedFlags>,
     has_any_flags: bool,
     prefilter: AddedPrefilter,
+    split_runs: Option<DisjointRunMatcher>,
+    max_pattern_len: usize,
 }
 
 impl AddedMatcher {
@@ -1376,12 +1736,25 @@ impl AddedMatcher {
         let mut literals = Vec::with_capacity(entries.len());
         let mut flags = Vec::with_capacity(entries.len());
         let mut has_any_flags = false;
+        let mut max_pattern_len = 0usize;
         for &(lit, f) in entries {
             literals.push(lit);
             flags.push(f);
             has_any_flags |= f.single_word || f.lstrip || f.rstrip;
+            max_pattern_len = max_pattern_len.max(lit.len());
         }
-        let prefilter = AddedPrefilter::build(&literals);
+        let mut prefilter = AddedPrefilter::build(&literals);
+        let mut split_runs = None;
+        if !has_any_flags
+            && literals.len() > 16
+            && !prefilter.is_some()
+            && let Some((runs, rest)) = DisjointRunMatcher::try_from_flag_free(&literals)
+        {
+            prefilter = AddedPrefilter::build(&rest);
+            literals = rest;
+            flags.clear();
+            split_runs = Some(runs);
+        }
         let mut builder = AhoCorasick::builder();
         builder.match_kind(MatchKind::LeftmostLongest);
         if prefilter.is_some() {
@@ -1395,7 +1768,14 @@ impl AddedMatcher {
             flags,
             has_any_flags,
             prefilter,
+            split_runs,
+            max_pattern_len,
         }))
+    }
+
+    #[inline]
+    pub(crate) fn max_pattern_len(&self) -> usize {
+        self.max_pattern_len
     }
 
     /// Fast conservative check returning `false` only when ZERO added-token literals occur
@@ -1404,8 +1784,9 @@ impl AddedMatcher {
     #[inline]
     pub(crate) fn has_any_match(&self, text: &str) -> bool {
         let bytes = text.as_bytes();
-        if self.prefilter.is_some() {
+        let rest_hit = if self.prefilter.is_some() {
             let mut search = 0usize;
+            let mut found = false;
             while search < bytes.len()
                 && let Some(rel) = self.prefilter.find_next(&bytes[search..])
             {
@@ -1419,20 +1800,58 @@ impl AddedMatcher {
                     )
                     .is_some()
                 {
-                    return true;
+                    found = true;
+                    break;
                 }
                 search = hit + 1;
             }
-            false
+            found
         } else {
             self.ac.is_match(bytes)
-        }
+        };
+        rest_hit
+            || self
+                .split_runs
+                .as_ref()
+                .is_some_and(|r| r.has_any_match(bytes))
     }
 
     /// Visit `(is_added_token, start_byte, end_byte)` slices covering `text` in order,
     /// matching Hugging Face `AddedVocabulary::find_matches`.
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         let bytes = text.as_bytes();
+        if let Some(runs) = &self.split_runs {
+            let mut search = 0usize;
+            let mut cursor = 0usize;
+            while search < bytes.len()
+                && let Some(rel) = self.prefilter.find_next(&bytes[search..])
+            {
+                let hit = search + rel;
+                if let Some(m) = self.ac.find(
+                    Input::new(bytes)
+                        .span(hit..bytes.len())
+                        .anchored(Anchored::Yes),
+                ) {
+                    let start = m.start();
+                    let stop = m.end();
+                    if start > cursor && !runs.for_each_part(&bytes[cursor..start], cursor, &mut f)
+                    {
+                        return;
+                    }
+                    if !f(true, start, stop) {
+                        return;
+                    }
+                    cursor = stop;
+                    search = stop;
+                } else {
+                    search = hit + 1;
+                }
+            }
+            if cursor < bytes.len() {
+                runs.for_each_part(&bytes[cursor..], cursor, &mut f);
+            }
+            return;
+        }
         if self.prefilter.is_some() {
             let mut search = 0usize;
             let mut cursor = 0usize;
@@ -1568,10 +1987,10 @@ impl AddedMatcher {
     /// Count tokens in `text` by counting each added-token match as 1 and delegating
     /// intervening plain segments `(slice, start_offset)` to `count_segment`.
     #[inline]
-    pub(crate) fn count_with(
+    pub(crate) fn count_with<'a>(
         matcher: Option<&Self>,
-        text: &str,
-        mut count_segment: impl FnMut(&str, usize) -> u64,
+        text: &'a str,
+        mut count_segment: impl FnMut(&'a str, usize) -> u64,
     ) -> u64 {
         let Some(m) = matcher else {
             return count_segment(text, 0);
@@ -2024,7 +2443,7 @@ impl ByteLevelBpe {
             marker_lookahead = if m.has_any_flags {
                 usize::MAX
             } else {
-                marker_lookahead.saturating_add(m.ac.max_pattern_len())
+                marker_lookahead.saturating_add(m.max_pattern_len())
             };
         }
 
@@ -2065,7 +2484,6 @@ impl ByteLevelBpe {
                 let resolve_chunk =
                     |chunk: &crate::backends::hf_json::MergeChunk<'_>| -> Option<ResolvedChunk> {
                         let mut local = Vec::with_capacity(chunk.estimated_entries());
-                        let mut concat = String::with_capacity(64);
                         let count = chunk.for_each_pair(|rel_rank, left, right| {
                             let Some(left_id) = vocab.get(left) else {
                                 return true;
@@ -2073,10 +2491,7 @@ impl ByteLevelBpe {
                             let Some(right_id) = vocab.get(right) else {
                                 return true;
                             };
-                            concat.clear();
-                            concat.push_str(left);
-                            concat.push_str(right);
-                            if let Some(merged_id) = vocab.get(concat.as_str()) {
+                            if let Some(merged_id) = vocab.get_concat(left, right) {
                                 local.push((left_id, right_id, rel_rank as u32, merged_id));
                             }
                             true
@@ -2131,7 +2546,6 @@ impl ByteLevelBpe {
                     return Err(Error::Artifact("BPE merges exceed u32".into()));
                 }
                 let mut merge_entries = Vec::with_capacity(raw_merges.len());
-                let mut concat = String::with_capacity(64);
                 for (rank_idx, entry) in raw_merges.iter().enumerate() {
                     let Some((left, right)) = entry.as_pair() else {
                         return Ok(Some(None));
@@ -2142,10 +2556,7 @@ impl ByteLevelBpe {
                     let Some(right_id) = vocab.get(right) else {
                         continue;
                     };
-                    concat.clear();
-                    concat.push_str(left);
-                    concat.push_str(right);
-                    let Some(merged_id) = vocab.get(concat.as_str()) else {
+                    let Some(merged_id) = vocab.get_concat(left, right) else {
                         continue;
                     };
                     merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
@@ -3174,7 +3585,11 @@ impl ByteLevelBpe {
             if static_ok || runtime_no_blocking {
                 use rayon::prelude::*;
                 let nfkc = self.normalization == Normalization::Nfkc;
-                let allow_inline = !nfkc && self.can_inline_split_in(text);
+                let allow_inline = if self.stages_gpt2_safe {
+                    self.added_single_space_safe && (!nfkc || self.added_nfkc_nl_safe)
+                } else {
+                    !nfkc && self.can_inline_split_in(text)
+                };
                 // Prefer newline splits, falling back to inline ASCII/JSON seams when safe.
                 let splits = if self.stages_gpt2_safe || nfkc {
                     crate::backends::bpe::find_constrained_bpe_splits(
@@ -3249,6 +3664,62 @@ impl ByteLevelBpe {
         normalizer: Normalization,
         allow_parallel: bool,
     ) -> u64 {
+        // When normalization is a zero-copy borrow across `added_raw` (e.g. EXAONE-4.0 / EXAONE-4.5 /
+        // K-EXAONE-2.0 splitting every indented line on space-run added tokens), hoist `MergeCache`
+        // across all segments so repeated pieces stay cached even when individual lines are < 4 KiB.
+        #[cfg(feature = "parallel")]
+        let hoist_cache = !allow_parallel
+            || rayon::current_num_threads() <= 1
+            || !(self.stages_nl_safe || self.stages_gpt2_safe);
+        #[cfg(not(feature = "parallel"))]
+        let hoist_cache = true;
+        if hoist_cache
+            && self.added_raw.is_some()
+            && self.added_normalized.is_none()
+            && !self.sparse_bytes
+            && (normalizer == Normalization::Identity
+                || (normalizer == Normalization::Nfc && text.is_ascii()))
+            && let [
+                PreTokStage::Split {
+                    pattern,
+                    regex,
+                    fast_ascii,
+                    isolated_gaps,
+                },
+            ] = self.stages.as_slice()
+            && matches!(
+                *fast_ascii,
+                AsciiFastPath::Gpt2ByteLevel | AsciiFastPath::Exaone45
+            )
+        {
+            let lazy = (pattern.as_str(), regex);
+            return MergeCache::with_for_len(text.len(), |mut cache| {
+                AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
+                    if seg.is_empty() {
+                        return 0;
+                    }
+                    match *fast_ascii {
+                        AsciiFastPath::Gpt2ByteLevel => self.count_scanned_cached(
+                            seg,
+                            lazy,
+                            *fast_ascii,
+                            *isolated_gaps,
+                            gpt2_bytelevel_ascii_next_safe,
+                            cache.as_deref_mut(),
+                        ),
+                        AsciiFastPath::Exaone45 => self.count_scanned_cached(
+                            seg,
+                            lazy,
+                            *fast_ascii,
+                            *isolated_gaps,
+                            exaone45_ascii_next_safe,
+                            cache.as_deref_mut(),
+                        ),
+                        _ => unreachable!(),
+                    }
+                })
+            });
+        }
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
             if seg.is_empty() {
                 return 0;
@@ -3436,6 +3907,70 @@ impl ByteLevelBpe {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 }),
                 AsciiFastPath::Gapped(pattern) => {
+                    // Fast fused single-pass ASCII path for the 6-stage ERNIE-5.5 pipeline:
+                    // `[Digits(false), RightGroupDecimal(g % 3 == 0, !wb), LeadingDecimalMod3, LeadingDecimal3, NonAsciiRun, DeepSeek]`.
+                    if text.is_ascii()
+                        && let [
+                            PreTokStage::Digits {
+                                individual_digits: false,
+                            },
+                            PreTokStage::RightGroupDecimal {
+                                group,
+                                require_word_boundary: false,
+                            },
+                            PreTokStage::LeadingDecimalMod3,
+                            PreTokStage::LeadingDecimal3,
+                            PreTokStage::NonAsciiRun,
+                            PreTokStage::Split {
+                                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+                                isolated_gaps: true,
+                                ..
+                            },
+                        ] = self.stages.as_slice()
+                        && *group >= 3
+                        && group.is_multiple_of(3)
+                    {
+                        let bytes = text.as_bytes();
+                        return MergeCache::with_for_len(bytes.len(), |mut cache| {
+                            let mut total = 0u64;
+                            let mut i = 0usize;
+                            let n = bytes.len();
+                            while i < n {
+                                if bytes[i].is_ascii_digit() {
+                                    let start = i;
+                                    i += 1;
+                                    while i < n && bytes[i].is_ascii_digit() {
+                                        i += 1;
+                                    }
+                                    let mut cur = start;
+                                    let mut rem = (i - start - 1) % 3 + 1;
+                                    while cur < i {
+                                        let next = cur + rem;
+                                        total += self.count_piece_cached(
+                                            &bytes[cur..next],
+                                            cache.as_deref_mut(),
+                                        ) as u64;
+                                        cur = next;
+                                        rem = 3;
+                                    }
+                                } else {
+                                    let start = i;
+                                    i += 1;
+                                    while i < n && !bytes[i].is_ascii_digit() {
+                                        i += 1;
+                                    }
+                                    GapPattern::DeepSeek.visit(&text[start..i], true, |s, e| {
+                                        total += self.count_piece_cached(
+                                            &bytes[start + s..start + e],
+                                            cache.as_deref_mut(),
+                                        ) as u64;
+                                        true
+                                    });
+                                }
+                            }
+                            total
+                        });
+                    }
                     MergeCache::with_for_len(text.len(), |mut cache| {
                         let mut total = 0;
                         pattern.visit(text, *isolated_gaps, |start, end| {
@@ -3533,6 +4068,87 @@ impl ByteLevelBpe {
                 total
             });
         }
+        // Fast fused single-pass ASCII path for the 6-stage ERNIE-5.5 pipeline:
+        // `[Digits(false), RightGroupDecimal(g % 3 == 0, !wb), LeadingDecimalMod3, LeadingDecimal3, NonAsciiRun, DeepSeek]`.
+        if text.is_ascii()
+            && let [
+                PreTokStage::Digits {
+                    individual_digits: false,
+                },
+                PreTokStage::RightGroupDecimal {
+                    group,
+                    require_word_boundary: false,
+                },
+                PreTokStage::LeadingDecimalMod3,
+                PreTokStage::LeadingDecimal3,
+                PreTokStage::NonAsciiRun,
+                PreTokStage::Split {
+                    fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+                    isolated_gaps: true,
+                    ..
+                },
+            ] = self.stages.as_slice()
+            && *group >= 3
+            && group.is_multiple_of(3)
+        {
+            let bytes = text.as_bytes();
+            return MergeCache::with_for_len(bytes.len(), |mut cache| {
+                let mut total = 0u64;
+                let mut i = 0usize;
+                let n = bytes.len();
+                while i < n {
+                    if bytes[i].is_ascii_digit() {
+                        let start = i;
+                        i += 1;
+                        while i < n && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let mut cur = start;
+                        let mut rem = (i - start - 1) % 3 + 1;
+                        while cur < i {
+                            let next = cur + rem;
+                            total += self
+                                .count_piece_cached(&bytes[cur..next], cache.as_deref_mut())
+                                as u64;
+                            cur = next;
+                            rem = 3;
+                        }
+                    } else {
+                        let start = i;
+                        i += 1;
+                        while i < n && !bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let sub = &bytes[start..i];
+                        let mut pos = 0usize;
+                        let mut gap_start = 0usize;
+                        while pos < sub.len() {
+                            if let Some(end) = deepseek_digits_ascii_next(sub, pos, false) {
+                                if gap_start < pos {
+                                    total += self.count_piece_cached(
+                                        &sub[gap_start..pos],
+                                        cache.as_deref_mut(),
+                                    ) as u64;
+                                }
+                                total += self
+                                    .count_piece_cached(&sub[pos..end], cache.as_deref_mut())
+                                    as u64;
+                                pos = end;
+                                gap_start = end;
+                            } else {
+                                pos += 1;
+                            }
+                        }
+                        if gap_start < sub.len() {
+                            total += self
+                                .count_piece_cached(&sub[gap_start..], cache.as_deref_mut())
+                                as u64;
+                        }
+                    }
+                }
+                total
+            });
+        }
         MergeCache::with_for_len(text.len(), |mut cache| {
             let mut total = 0u64;
             visit_stages(&self.stages, text, 0, &mut |s, e| {
@@ -3553,6 +4169,21 @@ impl ByteLevelBpe {
         isolated_gaps: bool,
         scan: impl Fn(&[u8], usize) -> Option<usize>,
     ) -> u64 {
+        MergeCache::with_for_len(text.len(), |cache| {
+            self.count_scanned_cached(text, lazy_regex, fast_ascii, isolated_gaps, scan, cache)
+        })
+    }
+
+    #[inline(always)]
+    fn count_scanned_cached<'a>(
+        &self,
+        text: &'a str,
+        lazy_regex: (&str, &OnceLock<Regex>),
+        fast_ascii: AsciiFastPath,
+        isolated_gaps: bool,
+        scan: impl Fn(&[u8], usize) -> Option<usize>,
+        mut cache: Option<&mut MergeCache<'a>>,
+    ) -> u64 {
         let bytes = text.as_bytes();
         let right_group3 = matches!(
             fast_ascii,
@@ -3571,76 +4202,73 @@ impl ByteLevelBpe {
                 ..
             } | AsciiFastPath::Exaone45
         );
-        MergeCache::with_for_len(text.len(), |mut cache| {
-            let mut digit_run_end = 0usize;
-            let mut pos = 0usize;
-            let mut total = 0u64;
-            let mut backtrack_errors = 0usize;
-            while pos < bytes.len() {
-                let scanned = if right_group3 {
-                    scan_right_group3_cached(text, pos, &mut digit_run_end)
-                } else {
-                    None
-                }
-                .or_else(|| scan(bytes, pos))
-                .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
-                if let Some(mut end) = scanned {
-                    // Single-number patterns isolate each ASCII digit as one
-                    // byte. Added tokens and sparse vocabularies have already
-                    // been handled before this loop.
-                    if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
-                        while end < bytes.len() && bytes[end].is_ascii_digit() {
-                            end += 1;
-                        }
-                        total += (end - pos) as u64;
-                    } else {
-                        total +=
-                            self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut()) as u64;
+        let mut digit_run_end = 0usize;
+        let mut pos = 0usize;
+        let mut total = 0u64;
+        let mut backtrack_errors = 0usize;
+        while pos < bytes.len() {
+            let scanned = if right_group3 {
+                scan_right_group3_cached(text, pos, &mut digit_run_end)
+            } else {
+                None
+            }
+            .or_else(|| scan(bytes, pos))
+            .or_else(|| scan_utf8_fast_path(fast_ascii, text, pos));
+            if let Some(mut end) = scanned {
+                // Single-number patterns isolate each ASCII digit as one
+                // byte. Added tokens and sparse vocabularies have already
+                // been handled before this loop.
+                if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
                     }
-                    pos = end;
-                } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
-                    let next = text.ceil_char_boundary(pos + 1);
-                    total += self.count_piece(&bytes[pos..next]) as u64;
-                    pos = next;
+                    total += (end - pos) as u64;
                 } else {
-                    let regex = lazy_regex.1.get_or_init(|| {
-                        compile_bounded_fancy_regex(lazy_regex.0)
-                            .expect("validated built-in split pattern")
-                    });
-                    match regex.find_from_pos(text, pos) {
-                        Ok(Some(m)) => {
-                            if m.start() > pos && isolated_gaps {
-                                total += self.count_piece(&bytes[pos..m.start()]) as u64;
-                            }
-                            if m.end() > m.start() {
-                                total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
-                                pos = m.end();
-                            } else {
-                                let next = text.ceil_char_boundary(pos + 1);
-                                if isolated_gaps {
-                                    total += self.count_piece(&bytes[pos..next]) as u64;
-                                }
-                                pos = next;
-                            }
+                    total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut()) as u64;
+                }
+                pos = end;
+            } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
+                let next = text.ceil_char_boundary(pos + 1);
+                total += self.count_piece(&bytes[pos..next]) as u64;
+                pos = next;
+            } else {
+                let regex = lazy_regex.1.get_or_init(|| {
+                    compile_bounded_fancy_regex(lazy_regex.0)
+                        .expect("validated built-in split pattern")
+                });
+                match regex.find_from_pos(text, pos) {
+                    Ok(Some(m)) => {
+                        if m.start() > pos && isolated_gaps {
+                            total += self.count_piece(&bytes[pos..m.start()]) as u64;
                         }
-                        Ok(None) => {
-                            if isolated_gaps {
-                                total += self.count_piece(&bytes[pos..]) as u64;
-                            }
-                            break;
-                        }
-                        Err(_) => {
-                            // Never silently drop remaining document text or spin O(N * backtrack_limit).
-                            backtrack_errors += 1;
+                        if m.end() > m.start() {
+                            total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
+                            pos = m.end();
+                        } else {
                             let next = text.ceil_char_boundary(pos + 1);
-                            total += self.count_piece(&bytes[pos..next]) as u64;
+                            if isolated_gaps {
+                                total += self.count_piece(&bytes[pos..next]) as u64;
+                            }
                             pos = next;
                         }
                     }
+                    Ok(None) => {
+                        if isolated_gaps {
+                            total += self.count_piece(&bytes[pos..]) as u64;
+                        }
+                        break;
+                    }
+                    Err(_) => {
+                        // Never silently drop remaining document text or spin O(N * backtrack_limit).
+                        backtrack_errors += 1;
+                        let next = text.ceil_char_boundary(pos + 1);
+                        total += self.count_piece(&bytes[pos..next]) as u64;
+                        pos = next;
+                    }
                 }
             }
-            total
-        })
+        }
+        total
     }
 
     fn count_regex_matches(&self, text: &str, regex: &Regex, isolated_gaps: bool) -> u64 {
@@ -6386,5 +7014,198 @@ mod unit_tests {
             assert!(ps_dups.contains(b), "missing piece with dups {:?}", b);
         }
         assert!(!ps_dups.contains(b"not_in_set_either"));
+    }
+
+    #[test]
+    fn disjoint_run_matcher_matches_leftmost_longest_aho_corasick_exhaustively() {
+        let plain = AddedFlags {
+            single_word: false,
+            lstrip: false,
+            rstrip: false,
+        };
+        let check_set = |lits: Vec<String>, samples: &[&str]| {
+            let entries: Vec<(&str, AddedFlags)> =
+                lits.iter().map(|s| (s.as_str(), plain)).collect();
+            let matcher = AddedMatcher::build(&entries).unwrap().unwrap();
+            assert!(
+                matcher.split_runs.is_some(),
+                "expected DisjointRunMatcher to activate for {} literals",
+                lits.len()
+            );
+            let ref_ac = AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(&lits)
+                .unwrap();
+            for &sample in samples {
+                let mut got = Vec::new();
+                matcher.for_each_part(sample, |is_added, s, e| {
+                    got.push((is_added, s, e));
+                    true
+                });
+                let mut expected = Vec::new();
+                let mut cur = 0usize;
+                for m in ref_ac.find_iter(sample.as_bytes()) {
+                    if m.start() > cur {
+                        expected.push((false, cur, m.start()));
+                    }
+                    expected.push((true, m.start(), m.end()));
+                    cur = m.end();
+                }
+                if cur < sample.len() {
+                    expected.push((false, cur, sample.len()));
+                }
+                assert_eq!(got, expected, "part mismatch on {sample:?}");
+                assert_eq!(
+                    matcher.has_any_match(sample),
+                    ref_ac.is_match(sample.as_bytes()),
+                    "has_any_match mismatch on {sample:?}"
+                );
+            }
+        };
+
+        // 1. EXAONE-4.0 / K-EXAONE-2.0 shape: >=2 spaces/tabs/newlines + `<`, `[`, `PI:`
+        let mut exaone = vec![
+            "<|endoftext|>".to_owned(),
+            "[BOS]".to_owned(),
+            "[EOS]".to_owned(),
+        ];
+        for i in 0..10 {
+            exaone.push(format!("PI:FIELD_{i}"));
+            exaone.push(format!("[TAG_{i}]"));
+        }
+        for k in [2usize, 4, 8] {
+            exaone.push(" ".repeat(k));
+        }
+        for k in 2..=5 {
+            exaone.push("\t".repeat(k));
+            exaone.push("\n".repeat(k));
+        }
+        let long_code =
+            "    let x = foo(bar, baz); // plain comment with single spaces\n".repeat(8);
+        let long_prose =
+            "The quick brown fox jumps over the lazy dog without double spaces.".repeat(8);
+        check_set(
+            exaone,
+            &[
+                "",
+                "a b c",
+                "a   b     c         d",
+                "PI:FIELD_0  P[TAG_1]\t\t\t\n\n\n<|endoftext|>  ",
+                "P is not PI:FIELD_1 and Vector<T> is not <|endoftext|>",
+                &long_code,
+                &long_prose,
+            ],
+        );
+
+        // 2. Sarvam / Harrier / Granite-311M shape: \n, \t, >=2 ▁ runs + `<`, `[`
+        let mut sarvam = vec!["[multimodal]".to_owned(), "[@BOS@]".to_owned()];
+        for i in 0..20 {
+            sarvam.push(format!("<unused{i}>"));
+        }
+        for k in 1..=6 {
+            sarvam.push("\n".repeat(k));
+            sarvam.push("\t".repeat(k));
+        }
+        for k in 2..=6 {
+            sarvam.push("▁".repeat(k));
+        }
+        let long_lines = "alpha beta gamma delta epsilon\n".repeat(12);
+        check_set(
+            sarvam,
+            &[
+                "",
+                "hello world — em-dash 0xE2 test",
+                "line1\nline2\n\n\n\n\n\n\n\t\t▁▁▁▁▁▁▁▁▁<unused3>[multimodal]▁end",
+                &long_lines,
+                &long_prose,
+            ],
+        );
+
+        // 3. Parakeet shape: single ASCII digits '0'..'9' + `<|...|>` containing digits
+        let mut parakeet: Vec<String> = (b'0'..=b'9').map(|d| (d as char).to_string()).collect();
+        for i in 0..20 {
+            parakeet.push(format!("<|{i}.00|>"));
+        }
+        check_set(
+            parakeet,
+            &[
+                "",
+                "plain prose without any digits or markers at all",
+                "0<|3.00|>9 42 <|12.00|>123",
+                &long_code,
+                &long_prose,
+            ],
+        );
+    }
+
+    #[test]
+    fn ernie_fused_ascii_matches_staged_splitter() {
+        let mut vocab = serde_json::Map::new();
+        let (b2u, _) = gpt2_byte_maps();
+        let mut next_id = 0u32;
+        for ch in b2u {
+            vocab.insert(ch.to_string(), serde_json::json!(next_id));
+            next_id += 1;
+        }
+        for extra in [
+            "12", "123", "45", "456", "Ġthe", "the", "Ġ ", "  ", "   ", "fn", "Ġlet",
+        ] {
+            vocab.insert(extra.to_owned(), serde_json::json!(next_id));
+            next_id += 1;
+        }
+        let ernie_json = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Digits", "individual_digits": false},
+                    {"type": "Split", "pattern": {"Regex": "\\p{Nd}{1,510}(?=(?>\\p{Nd}{510})*(?:\\P{Nd}|$))|\\G\\p{Nd}{510}"}, "behavior": "Isolated", "invert": false},
+                    {"type": "Split", "pattern": {"Regex": "\\A\\p{Nd}{1,2}(?=\\p{Nd}{3}+\\z)"}, "behavior": "Isolated", "invert": false},
+                    {"type": "Split", "pattern": {"Regex": "\\A\\p{Nd}{3}|\\G\\p{Nd}{3}"}, "behavior": "Isolated", "invert": false},
+                    {"type": "Split", "pattern": {"Regex": "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+"}, "behavior": "Isolated", "invert": false},
+                    {"type": "Split", "pattern": {"Regex": crate::backends::bpe::DEEPSEEK_STAGE2_LITERAL_PAT_STR}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+                ]
+            },
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "vocab": vocab,
+                "merges": ["1 2", "12 3", "4 5", "45 6", "Ġ t", "f n"]
+            }
+        });
+        let bpe = ByteLevelBpe::try_load(&serde_json::to_vec(&ernie_json).unwrap(), None)
+            .unwrap()
+            .unwrap();
+        let d509 = "1".repeat(509);
+        let d510 = "1".repeat(510);
+        let d511 = "1".repeat(511);
+        let d512 = "1".repeat(512);
+        let d513 = "1".repeat(513);
+        let d1024 = "123456".repeat(170) + "1234";
+        for sample in [
+            "the quick brown fox",
+            "   123",
+            "foo123456bar!1234",
+            "fn let   1 12 123 1234 12345 123456\n  4567890",
+            &d509,
+            &d510,
+            &d511,
+            &d512,
+            &d513,
+            &d1024,
+        ] {
+            let mut staged = 0u64;
+            visit_stages(&bpe.stages, sample, 0, &mut |s, e| {
+                staged += bpe.count_piece(&sample.as_bytes()[s..e]) as u64;
+                true
+            });
+            assert_eq!(
+                bpe.count_pretokenized_serial(sample),
+                staged,
+                "ERNIE fused ASCII mismatch on len={}",
+                sample.len()
+            );
+        }
     }
 }

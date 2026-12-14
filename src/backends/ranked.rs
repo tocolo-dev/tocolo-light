@@ -127,20 +127,102 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             file.config.pattern
         }
     } else {
-        arena.reserve((bytes.len() / 3).min(64 * 1024 * 1024));
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
-        spans.reserve((bytes.len() / 16).min(262_144));
-        for line in text.lines() {
-            if line.is_empty() {
-                continue;
+        #[cfg(feature = "parallel")]
+        let used_par = if bytes.len() >= 262_144 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            let threads = rayon::current_num_threads().min(16);
+            let target = (bytes.len() / threads).max(65_536);
+            let mut cuts = Vec::with_capacity(threads + 1);
+            cuts.push(0usize);
+            let mut cursor = target;
+            while cursor < bytes.len() {
+                if let Some(rel) = memchr::memchr(b'\n', &bytes[cursor..]) {
+                    let cut = cursor + rel + 1;
+                    cuts.push(cut);
+                    cursor = cut + target;
+                } else {
+                    break;
+                }
             }
-            let (token, rank) = line
-                .split_once(' ')
-                .ok_or_else(|| Error::Artifact("invalid BPE rank line".into()))?;
-            let rank = rank
-                .parse()
-                .map_err(|_| Error::Artifact("invalid BPE rank".into()))?;
-            push_decoded(&mut arena, &mut spans, token, rank)?;
+            if *cuts.last().unwrap() < bytes.len() {
+                cuts.push(bytes.len());
+            }
+            if cuts.len() >= 3 {
+                type ChunkRes = Result<(Vec<u8>, Vec<(u32, u32, u32)>), Error>;
+                let chunks: Vec<ChunkRes> = (0..cuts.len() - 1)
+                    .into_par_iter()
+                    .map(|c| {
+                        let sub = &text[cuts[c]..cuts[c + 1]];
+                        let mut la = Vec::with_capacity(sub.len() / 2);
+                        let mut ls = Vec::with_capacity((sub.len() / 16).max(16));
+                        for line in sub.lines() {
+                            if line.is_empty() {
+                                continue;
+                            }
+                            let (token, rank) = line
+                                .split_once(' ')
+                                .ok_or_else(|| Error::Artifact("invalid BPE rank line".into()))?;
+                            let rank = rank
+                                .parse()
+                                .map_err(|_| Error::Artifact("invalid BPE rank".into()))?;
+                            push_decoded(&mut la, &mut ls, token, rank)?;
+                        }
+                        Ok((la, ls))
+                    })
+                    .collect();
+                let mut total_a = 0usize;
+                let mut total_s = 0usize;
+                let mut ok_chunks = Vec::with_capacity(chunks.len());
+                for ch in chunks {
+                    let (la, ls) = ch?;
+                    total_a += la.len();
+                    total_s += ls.len();
+                    ok_chunks.push((la, ls));
+                }
+                arena.reserve(total_a);
+                spans.reserve(total_s);
+                for (la, ls) in ok_chunks {
+                    let off = u32::try_from(arena.len()).map_err(|_| {
+                        Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into())
+                    })?;
+                    arena.extend_from_slice(&la);
+                    for (s, e, r) in ls {
+                        spans.push((
+                            s.checked_add(off).ok_or_else(|| {
+                                Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into())
+                            })?,
+                            e.checked_add(off).ok_or_else(|| {
+                                Error::Artifact("BPE vocabulary arena exceeds 4 GiB".into())
+                            })?,
+                            r,
+                        ));
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        #[cfg(not(feature = "parallel"))]
+        let used_par = false;
+        if !used_par {
+            arena.reserve((bytes.len() / 3).min(64 * 1024 * 1024));
+            spans.reserve((bytes.len() / 16).min(262_144));
+            for line in text.lines() {
+                if line.is_empty() {
+                    continue;
+                }
+                let (token, rank) = line
+                    .split_once(' ')
+                    .ok_or_else(|| Error::Artifact("invalid BPE rank line".into()))?;
+                let rank = rank
+                    .parse()
+                    .map_err(|_| Error::Artifact("invalid BPE rank".into()))?;
+                push_decoded(&mut arena, &mut spans, token, rank)?;
+            }
         }
         pin.pattern
             .clone()
@@ -157,14 +239,7 @@ pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
             specials.insert(marker, 151_643 + i as u32);
         }
     }
-    CoreBPE::from_unique_entries(
-        spans.len(),
-        spans
-            .iter()
-            .map(|&(s, e, rank)| (&arena[s as usize..e as usize], rank)),
-        specials,
-        &pattern,
-    )
+    CoreBPE::from_unique_arena_spans(&arena, &spans, specials, &pattern)
 }
 
 const KIMI_RUN: usize = 25_000;
@@ -1222,15 +1297,21 @@ mod tests {
         ] {
             assert!(load(dup.as_bytes(), &pin).is_err(), "accepted dup: {dup:?}");
         }
-        let mut dense: Vec<(Vec<u8>, u32)> = (0u32..65_536)
-            .map(|i| (i.to_le_bytes().to_vec(), i))
-            .collect();
-        dense.push((b"ab".to_vec(), 65_536));
-        dense.push((b"ab".to_vec(), 65_537));
+        let mut dense_arena = Vec::with_capacity(65_540 * 4);
+        let mut dense_spans = Vec::with_capacity(65_538);
+        for i in 0u32..65_536 {
+            let s = dense_arena.len() as u32;
+            dense_arena.extend_from_slice(&i.to_le_bytes());
+            dense_spans.push((s, s + 4, i));
+        }
+        let s1 = dense_arena.len() as u32;
+        dense_arena.extend_from_slice(b"ab");
+        dense_spans.push((s1, s1 + 2, 65_536));
+        dense_spans.push((s1, s1 + 2, 65_537));
         assert!(
-            CoreBPE::from_unique_entries(
-                dense.len(),
-                dense.iter().map(|(k, r)| (k.as_slice(), *r)),
+            CoreBPE::from_unique_arena_spans(
+                &dense_arena,
+                &dense_spans,
                 Default::default(),
                 crate::backends::bpe::GPT2_BYTELEVEL_PAT_STR,
             )
