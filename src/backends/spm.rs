@@ -2737,6 +2737,7 @@ impl Processor {
         }
         let level = crate::backends::simd_scan::SimdLevel::detect_if(n >= 128);
         let simd_active = level.is_active();
+        let mut simd_resume = 0usize;
         let nl_min = if (nl_mask & 2) != 0 { 1usize } else { 2usize };
 
         let mut total = 0u64;
@@ -2826,43 +2827,78 @@ impl Processor {
         };
 
         while i < n {
-            // 64-byte SIMD verified-ASCII fast block: skip all non-ASCII, CRLF, space-run, and
-            // newline-run checks when the block contains none of them.
+            // 64-byte SIMD verified-ASCII fast block: process all safe ASCII bytes up to the
+            // first space-run/newline-run (or full 64 bytes when none), never re-probing SIMD
+            // across rejected bytes.
             if simd_active
+                && i >= simd_resume
                 && i > chunk_start
                 && i + 64 <= n
                 && bytes[i - 1] < 128
                 && let Some(chunk) = bytes
                     .get(i..i + 64)
                     .and_then(|s| <&[u8; 64]>::try_from(s).ok())
-                && let Some((sp_m, nl_m, has_cr)) =
-                    crate::backends::simd_scan::classify_metaspace_ascii_64(level, chunk)
-                && !has_cr
-                && (sp_mask == 0
-                    || ((sp_m & (sp_m << 1)) == 0 && !(bytes[i - 1] == b' ' && (sp_m & 1) != 0)))
-                && (nl_mask == 0
-                    || (nl_min == 2
-                        && (nl_m & (nl_m << 1)) == 0
-                        && !(bytes[i - 1] == b'\n' && (nl_m & 1) != 0))
-                    || (nl_min == 1 && nl_m == 0))
             {
-                let mut prev = bytes[i - 1];
-                let base = i;
-                for (off, &b) in chunk.iter().enumerate() {
-                    if !g4_crosses(&g4_cross, prev, b) {
-                        let cut = base + off;
-                        if let Err(e) =
-                            flush_chunk(chunk_start, cut, &mut total, &mut was_unknown, &mut cache)
-                        {
-                            return Some(Err(e));
+                if let Some((sp_m, nl_m, has_cr)) =
+                    crate::backends::simd_scan::classify_metaspace_ascii_64(level, chunk)
+                {
+                    if has_cr {
+                        simd_resume = i + 64;
+                    } else {
+                        let mut stop_mask = 0u64;
+                        if sp_mask != 0 {
+                            stop_mask |= (sp_m & (sp_m >> 1))
+                                | u64::from(bytes[i - 1] == b' ' && (sp_m & 1) != 0);
+                            if (sp_m >> 63) != 0 {
+                                stop_mask |= 1u64 << 63;
+                            }
                         }
-                        chunk_start = cut;
+                        if nl_mask != 0 {
+                            if nl_min == 1 {
+                                stop_mask |= nl_m;
+                            } else {
+                                stop_mask |= (nl_m & (nl_m >> 1))
+                                    | u64::from(bytes[i - 1] == b'\n' && (nl_m & 1) != 0);
+                                if (nl_m >> 63) != 0 {
+                                    stop_mask |= 1u64 << 63;
+                                }
+                            }
+                        }
+                        let limit = if stop_mask == 0 {
+                            64
+                        } else {
+                            stop_mask.trailing_zeros() as usize
+                        };
+                        if limit > 0 {
+                            let mut prev = bytes[i - 1];
+                            let base = i;
+                            for (off, &b) in chunk[..limit].iter().enumerate() {
+                                if !g4_crosses(&g4_cross, prev, b) {
+                                    let cut = base + off;
+                                    if let Err(e) = flush_chunk(
+                                        chunk_start,
+                                        cut,
+                                        &mut total,
+                                        &mut was_unknown,
+                                        &mut cache,
+                                    ) {
+                                        return Some(Err(e));
+                                    }
+                                    chunk_start = cut;
+                                }
+                                prev = b;
+                            }
+                            i = base + limit;
+                            prev_uni_lower = false;
+                            if limit == 64 {
+                                continue;
+                            }
+                        }
+                        simd_resume = i + 1;
                     }
-                    prev = b;
+                } else {
+                    simd_resume = i + 64;
                 }
-                i = base + 64;
-                prev_uni_lower = false;
-                continue;
             }
 
             let b = bytes[i];
