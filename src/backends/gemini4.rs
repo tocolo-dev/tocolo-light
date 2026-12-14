@@ -1,6 +1,6 @@
 use crate::Error;
 use crate::Spm;
-use crate::backends::bpe::MergeCache;
+use crate::backends::bpe::{MergeCache, SpanCache};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Count raw text using the reconstructed vocabulary, keeping edge whitespace.
@@ -213,72 +213,102 @@ pub(crate) fn token_spans_into(
     if text.is_empty() {
         return Ok(true);
     }
-    let bytes = text.as_bytes();
-    let n = bytes.len();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut previous_lower = false;
-    while i < n {
-        let b = bytes[i];
-        if b < 0x80 {
-            if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
-                let mut end = i + 2;
-                while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
-                    end += 2;
+    SpanCache::with_for_len(text.len(), |mut cache| {
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let mut start = 0usize;
+        let mut i = 0usize;
+        let mut previous_lower = false;
+        while i < n {
+            let b = bytes[i];
+            if b < 0x80 {
+                if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                    let mut end = i + 2;
+                    while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                        end += 2;
+                    }
+                    if start < i
+                        && !sp.append_token_spans_cached(
+                            &text[start..i],
+                            start,
+                            cache.as_deref_mut(),
+                            out,
+                        )?
+                    {
+                        return Ok(false);
+                    }
+                    let mut cur = i;
+                    while cur < end {
+                        let next = (cur + 62).min(end);
+                        out.push(cur..next);
+                        cur = next;
+                    }
+                    i = end;
+                    start = end;
+                    previous_lower = false;
+                    continue;
                 }
-                if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
-                    return Ok(false);
-                }
-                let mut cur = i;
-                while cur < end {
-                    let next = (cur + 62).min(end);
-                    out.push(cur..next);
-                    cur = next;
-                }
-                i = end;
-                start = end;
-                previous_lower = false;
-                continue;
-            }
-            if previous_lower && b.is_ascii_uppercase() {
-                if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
-                    return Ok(false);
-                }
-                start = i;
-            }
-            previous_lower = b.is_ascii_lowercase();
-            i += 1;
-        } else {
-            let ch = text[i..].chars().next().unwrap();
-            let clen = ch.len_utf8();
-            if ch == '▁' {
-                if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
-                    return Ok(false);
-                }
-                for b_off in i..i + 3 {
-                    out.push(b_off..b_off + 1);
-                }
-                i += clen;
-                start = i;
-                previous_lower = false;
-            } else {
-                let category = get_general_category(ch);
-                if previous_lower && category == GeneralCategory::UppercaseLetter {
-                    if start < i && !sp.append_token_spans_into(&text[start..i], start, out)? {
+                if previous_lower && b.is_ascii_uppercase() {
+                    if start < i
+                        && !sp.append_token_spans_cached(
+                            &text[start..i],
+                            start,
+                            cache.as_deref_mut(),
+                            out,
+                        )?
+                    {
                         return Ok(false);
                     }
                     start = i;
                 }
-                previous_lower = category == GeneralCategory::LowercaseLetter;
-                i += clen;
+                previous_lower = b.is_ascii_lowercase();
+                i += 1;
+            } else {
+                let ch = text[i..].chars().next().unwrap();
+                let clen = ch.len_utf8();
+                if ch == '▁' {
+                    if start < i
+                        && !sp.append_token_spans_cached(
+                            &text[start..i],
+                            start,
+                            cache.as_deref_mut(),
+                            out,
+                        )?
+                    {
+                        return Ok(false);
+                    }
+                    for b_off in i..i + 3 {
+                        out.push(b_off..b_off + 1);
+                    }
+                    i += clen;
+                    start = i;
+                    previous_lower = false;
+                } else {
+                    let category = get_general_category(ch);
+                    if previous_lower && category == GeneralCategory::UppercaseLetter {
+                        if start < i
+                            && !sp.append_token_spans_cached(
+                                &text[start..i],
+                                start,
+                                cache.as_deref_mut(),
+                                out,
+                            )?
+                        {
+                            return Ok(false);
+                        }
+                        start = i;
+                    }
+                    previous_lower = category == GeneralCategory::LowercaseLetter;
+                    i += clen;
+                }
             }
         }
-    }
-    if start < n {
-        sp.append_token_spans_into(&text[start..], start, out)
-    } else {
-        Ok(true)
-    }
+        if start < n {
+            sp.append_token_spans_cached(&text[start..], start, cache, out)
+        } else {
+            Ok(true)
+        }
+    })
 }
 
 /// Single-pass prefix hint for `budget` tokens on Gemini 4 (delegates independent segments to `Spm`).

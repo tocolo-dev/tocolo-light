@@ -5,7 +5,10 @@ use crate::Error;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet};
 use crate::backends::hf_metaspace_bpe::{PrecompiledCharsmap, visit_special_runs};
 use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_stack};
-use crate::backends::{SP_BYTES, bpe::MergeCache};
+use crate::backends::{
+    SP_BYTES,
+    bpe::{MergeCache, SpanCache},
+};
 use aho_corasick::{AhoCorasick, MatchKind};
 use rustc_hash::FxHashSet;
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
@@ -1795,6 +1798,20 @@ impl Processor {
         base: usize,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<bool, Error> {
+        SpanCache::with_for_len(text.len(), |cache| {
+            self.append_token_spans_cached(text, base, cache, out)
+        })
+    }
+
+    /// Append exact contiguous UTF-8 source byte spans for `text` at `base`, reusing a caller-owned
+    /// `SpanCache` across pre-splits (used by Gemini 4 so camelCase segments share one cache).
+    pub(super) fn append_token_spans_cached<'a>(
+        &self,
+        text: &'a str,
+        base: usize,
+        mut cache: Option<&mut SpanCache<'a>>,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<bool, Error> {
         let Some(table) = &self.bpe_table else {
             return Ok(false);
         };
@@ -1821,6 +1838,7 @@ impl Processor {
                         &text[s..e],
                         base + s,
                         &mut was_unknown,
+                        cache.as_deref_mut(),
                         out,
                     ) {
                         err = Some(er);
@@ -1841,8 +1859,10 @@ impl Processor {
                 }
                 true
             });
-        } else {
-            self.push_streaming_raw_spans(table, text, base, &mut was_unknown, out)?;
+        } else if let Err(er) =
+            self.push_streaming_raw_spans(table, text, base, &mut was_unknown, cache, out)
+        {
+            err = Some(er);
         }
         if let Some(er) = err {
             return Err(er);
@@ -1850,12 +1870,13 @@ impl Processor {
         Ok(true)
     }
 
-    fn push_streaming_raw_spans(
+    fn push_streaming_raw_spans<'a>(
         &self,
         table: &PieceTable,
-        span: &str,
+        span: &'a str,
         base: usize,
         was_unknown: &mut bool,
+        mut cache: Option<&mut SpanCache<'a>>,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<(), Error> {
         let mut err: Option<Error> = None;
@@ -1871,13 +1892,23 @@ impl Processor {
                     let sub = &span[rs..re];
                     let sub_base = base + rs;
                     for_each_streaming_raw_chunk(table, sub, |s, e| {
-                        if let Err(e) = self.push_raw_chunk_spans(
-                            table,
-                            &sub[s..e],
-                            sub_base + s,
-                            was_unknown,
-                            out,
-                        ) {
+                        let chunk = &sub[s..e];
+                        let res = if self.byte_fallback
+                            && chunk.len() >= 3
+                            && let Some(c) = cache.as_deref_mut()
+                        {
+                            self.push_raw_chunk_spans_cached(
+                                table,
+                                chunk,
+                                sub_base + s,
+                                was_unknown,
+                                c,
+                                out,
+                            )
+                        } else {
+                            self.push_raw_chunk_spans(table, chunk, sub_base + s, was_unknown, out)
+                        };
+                        if let Err(e) = res {
                             err = Some(e);
                             return false;
                         }
@@ -1891,6 +1922,58 @@ impl Processor {
             return Err(e);
         }
         Ok(())
+    }
+
+    #[inline(always)]
+    fn push_raw_chunk_spans_cached<'a>(
+        &self,
+        table: &PieceTable,
+        raw: &'a str,
+        base: usize,
+        was_unknown: &mut bool,
+        cache: &mut SpanCache<'a>,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
+        let bytes = raw.as_bytes();
+        let n = bytes.len();
+        if n <= VERIFIED_SINGLE_MAX_BYTES
+            && let Some(vs) = &table.verified_raw_single
+        {
+            if vs.contains(bytes) {
+                *was_unknown = false;
+                out.push(base..base + n);
+                return Ok(());
+            }
+            if n == 3 {
+                let b0 = bytes[0];
+                let b1 = bytes[1];
+                let b2 = bytes[2];
+                if (b0 | b1 | b2) < 128
+                    && table.ascii_sp_known[b0 as usize]
+                    && table.ascii_sp_known[b1 as usize]
+                    && table.ascii_sp_known[b2 as usize]
+                {
+                    let s0 = table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)];
+                    let s1 = table.ascii_sp_pair_scores[((b1 as usize) << 7) | (b2 as usize)];
+                    *was_unknown = false;
+                    if s0 != NO_MERGE_KEY && s0 >= s1 {
+                        out.push(base..base + 2);
+                        out.push(base + 2..base + 3);
+                    } else if s1 != NO_MERGE_KEY {
+                        out.push(base..base + 1);
+                        out.push(base + 1..base + 3);
+                    } else {
+                        out.push(base..base + 1);
+                        out.push(base + 1..base + 2);
+                        out.push(base + 2..base + 3);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        cache.try_emit(base, bytes, out, |b, _, o| {
+            self.push_raw_chunk_spans_body(table, raw, b, was_unknown, o)
+        })
     }
 
     fn push_raw_chunk_spans(
@@ -1931,13 +2014,67 @@ impl Processor {
                 return Ok(());
             }
         } else if n <= VERIFIED_SINGLE_MAX_BYTES
-            && table
-                .verified_raw_single
-                .as_ref()
-                .is_some_and(|vs| vs.contains(bytes))
+            && let Some(vs) = &table.verified_raw_single
+        {
+            if vs.contains(bytes) {
+                *was_unknown = false;
+                out.push(base..base + n);
+                return Ok(());
+            }
+            if n == 3 {
+                let b0 = bytes[0];
+                let b1 = bytes[1];
+                let b2 = bytes[2];
+                if (b0 | b1 | b2) < 128
+                    && table.ascii_sp_known[b0 as usize]
+                    && table.ascii_sp_known[b1 as usize]
+                    && table.ascii_sp_known[b2 as usize]
+                {
+                    let s0 = table.ascii_sp_pair_scores[((b0 as usize) << 7) | (b1 as usize)];
+                    let s1 = table.ascii_sp_pair_scores[((b1 as usize) << 7) | (b2 as usize)];
+                    *was_unknown = false;
+                    if s0 != NO_MERGE_KEY && s0 >= s1 {
+                        out.push(base..base + 2);
+                        out.push(base + 2..base + 3);
+                    } else if s1 != NO_MERGE_KEY {
+                        out.push(base..base + 1);
+                        out.push(base + 1..base + 3);
+                    } else {
+                        out.push(base..base + 1);
+                        out.push(base + 1..base + 2);
+                        out.push(base + 2..base + 3);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        self.push_raw_chunk_spans_body(table, raw, base, was_unknown, out)
+    }
+
+    fn push_raw_chunk_spans_body(
+        &self,
+        table: &PieceTable,
+        raw: &str,
+        base: usize,
+        was_unknown: &mut bool,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
+        let bytes = raw.as_bytes();
+        let n = bytes.len();
+        if n <= SMALL_CHUNK_MAX_CHARS
+            && bytes.is_ascii()
+            && bytes.iter().all(|&b| table.ascii_sp_known[b as usize])
         {
             *was_unknown = false;
-            out.push(base..base + n);
+            if n <= COMPACT_CHUNK_MAX_CHARS {
+                push_ascii_raw_known_spans_n::<{ COMPACT_CHUNK_MAX_CHARS + 1 }>(
+                    table, bytes, base, out,
+                );
+            } else {
+                push_ascii_raw_known_spans_n::<{ SMALL_CHUNK_MAX_CHARS + 1 }>(
+                    table, bytes, base, out,
+                );
+            }
             return Ok(());
         }
 
@@ -3007,10 +3144,28 @@ fn merges_to_single_known_token(table: &PieceTable, bytes: &[u8]) -> bool {
     true
 }
 
-/// Zero-copy SentencePiece BPE merge count for ASCII raw chunks where every byte
-/// (with `' '` representing `'▁'`) is a known `Normal` piece. `N` must be `>= bytes.len() + 1`.
 #[inline(always)]
 fn count_ascii_raw_known_n<const N: usize>(table: &PieceTable, bytes: &[u8]) -> u64 {
+    merge_ascii_raw_known_n::<N>(table, bytes).1 as u64
+}
+
+#[inline(always)]
+fn push_ascii_raw_known_spans_n<const N: usize>(
+    table: &PieceTable,
+    bytes: &[u8],
+    base: usize,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    let (starts, len) = merge_ascii_raw_known_n::<N>(table, bytes);
+    for i in 0..len {
+        out.push(base + starts[i] as usize..base + starts[i + 1] as usize);
+    }
+}
+
+/// Zero-copy SentencePiece BPE merge for ASCII raw chunks where every byte
+/// (with `' '` representing `'▁'`) is a known `Normal` piece. `N` must be `>= bytes.len() + 1`.
+#[inline(always)]
+fn merge_ascii_raw_known_n<const N: usize>(table: &PieceTable, bytes: &[u8]) -> ([u8; N], usize) {
     let mut len = bytes.len();
     let mut starts = [0u8; N];
     for (i, slot) in starts[..=len].iter_mut().enumerate() {
@@ -3053,7 +3208,7 @@ fn count_ascii_raw_known_n<const N: usize>(table: &PieceTable, bytes: &[u8]) -> 
                 .unwrap_or(NO_MERGE_KEY);
         }
     }
-    len as u64
+    (starts, len)
 }
 
 fn for_each_streaming_raw_chunk(
@@ -3744,5 +3899,91 @@ mod tests {
             kind: PieceType::Control,
         });
         assert!(PieceTable::build_from_raw(&dup_other, true, true).is_err());
+    }
+
+    #[test]
+    fn spm_ascii_raw_known_spans_and_span_cache_match_count() {
+        fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
+            loop {
+                let mut byte = (v & 0x7f) as u8;
+                v >>= 7;
+                if v != 0 {
+                    byte |= 0x80;
+                }
+                out.push(byte);
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+        fn encode_len_field(out: &mut Vec<u8>, field: u64, data: &[u8]) {
+            encode_varint(out, (field << 3) | 2);
+            encode_varint(out, data.len() as u64);
+            out.extend_from_slice(data);
+        }
+        fn encode_piece(out: &mut Vec<u8>, text: &[u8], score: f32, kind: u64) {
+            let mut sub = Vec::new();
+            encode_len_field(&mut sub, 1, text);
+            encode_varint(&mut sub, (2 << 3) | 5);
+            sub.extend_from_slice(&score.to_le_bytes());
+            encode_varint(&mut sub, 3 << 3);
+            encode_varint(&mut sub, kind);
+            encode_len_field(out, 1, &sub);
+        }
+        fn encode_bpe_meta(out: &mut Vec<u8>) {
+            let mut ts = Vec::new();
+            encode_varint(&mut ts, 3 << 3);
+            encode_varint(&mut ts, 2); // BPE
+            encode_varint(&mut ts, 35 << 3);
+            encode_varint(&mut ts, 1); // byte_fallback = true
+            encode_len_field(out, 2, &ts);
+            let mut ns = Vec::new();
+            encode_len_field(&mut ns, 1, b"identity");
+            encode_varint(&mut ns, 3 << 3);
+            encode_varint(&mut ns, 0);
+            encode_varint(&mut ns, 4 << 3);
+            encode_varint(&mut ns, 0);
+            encode_varint(&mut ns, 5 << 3);
+            encode_varint(&mut ns, 1);
+            encode_len_field(out, 3, &ns);
+        }
+        let mut model = Vec::new();
+        encode_piece(&mut model, b"<unk>", 0.0, 2);
+        for b in 0u16..=255 {
+            let name = format!("<0x{b:02X}>");
+            encode_piece(&mut model, name.as_bytes(), 0.0, 6);
+        }
+        encode_piece(&mut model, "▁".as_bytes(), -1.0, 1);
+        for b in b'a'..=b'z' {
+            encode_piece(&mut model, &[b], -2.0, 1);
+        }
+        encode_piece(&mut model, b"\n", -2.0, 1);
+        for (i, tok) in [
+            "ab", "bc", "abc", "▁a", "▁ab", "▁abc", "de", "def", "abcdef", "▁hello", "▁world",
+        ]
+        .iter()
+        .enumerate()
+        {
+            encode_piece(&mut model, tok.as_bytes(), -10.0 - i as f32, 1);
+        }
+        encode_bpe_meta(&mut model);
+        let proc = Processor::load(&model).unwrap();
+
+        // Exercise 1B, 2B, 3B (verified & unverified), compact <=16B, small <=64B, large >64B,
+        // UTF-8 byte fallback, and SpanCache (>4096B repeated chunks).
+        let long_word = "abcdef".repeat(15);
+        let text = format!(
+            "a ab abc abd acd hello world {long_word} café\n{}",
+            "abc abd abcdef hello world a ab xyz\n".repeat(160)
+        );
+        let expected_count = proc.count(&text).unwrap();
+        let spans = proc.token_spans(&text).unwrap().unwrap();
+        assert_eq!(spans.len() as u64, expected_count);
+        assert_eq!(spans.first().unwrap().start, 0);
+        assert_eq!(spans.last().unwrap().end, text.len());
+        // Contiguous except multi-byte byte-fallback tokens share their char span.
+        for w in spans.windows(2) {
+            assert!(w[0].end == w[1].start || (w[0].start == w[1].start && w[0].end == w[1].end));
+        }
     }
 }

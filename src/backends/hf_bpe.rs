@@ -9,7 +9,7 @@
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, GapPattern, HOT_SHORT_SIZE,
-    MAX_REGEX_BACKTRACK_ERRORS, MergeCache, compile_bounded_fancy_regex,
+    MAX_REGEX_BACKTRACK_ERRORS, MergeCache, SpanCache, compile_bounded_fancy_regex,
     deepseek_digits_ascii_next, exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe,
     hot_short_index, is_uni_number, leading_contraction_ascii_next_safe, motif3_ascii_next_safe,
     o200k_ascii_next_safe, pack_short_1_to_7, random_hash_seed, scan_right_group3_cached,
@@ -19,7 +19,7 @@ use aho_corasick::{AhoCorasick, Anchored, Input, MatchKind, StartKind};
 use fancy_regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
-use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
+use std::{borrow::Cow, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
 const SMALL_PIECE_MAX_BYTES: usize = 64;
@@ -37,11 +37,18 @@ const CJK_KANA_RUN_PAT: &str = "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{3
 pub(crate) type MergeEntry = (u32, u32, u32, u32);
 
 /// Open-addressed pair-ID merge table mapping `(left_id, right_id)` -> `(rank, merged_id)`.
+const MAX_MERGE_BITSET_IDS: usize = 1 << 20;
+
 pub(crate) struct MergeTable {
     slots: Vec<MergeSlot>,
     mask: usize,
     seed: u64,
     has_duplicate_pairs: bool,
+    /// L1/L2-resident 2-bit merge participation mask per vocab ID (`bit 0` = appears as `left`,
+    /// `bit 1` = appears as `right`). Short-circuits ~55-75% of terminal-token `get()` misses
+    /// before touching the 4-16 MiB `slots` table. Disabled if any ID >= `MAX_MERGE_BITSET_IDS`.
+    can_merge: Vec<u64>,
+    can_merge_enabled: bool,
 }
 
 /// Result of exact bottom-up BPE merge-tree verification for dense, unique vocab IDs.
@@ -105,11 +112,34 @@ impl MergeTable {
             mask: cap - 1,
             seed: random_hash_seed(),
             has_duplicate_pairs: false,
+            can_merge: Vec::new(),
+            can_merge_enabled: true,
         })
     }
 
     #[inline(always)]
+    fn record_can_merge(&mut self, left: u32, right: u32) {
+        if !self.can_merge_enabled {
+            return;
+        }
+        let max_id = left.max(right) as usize;
+        if max_id >= MAX_MERGE_BITSET_IDS {
+            self.can_merge.clear();
+            self.can_merge_enabled = false;
+            return;
+        }
+        let need = (max_id >> 5) + 1;
+        if need > self.can_merge.len() {
+            let new_len = need.next_power_of_two().min(MAX_MERGE_BITSET_IDS >> 5);
+            self.can_merge.resize(new_len, 0);
+        }
+        self.can_merge[(left >> 5) as usize] |= 1u64 << ((left & 31) * 2);
+        self.can_merge[(right >> 5) as usize] |= 1u64 << ((right & 31) * 2 + 1);
+    }
+
+    #[inline(always)]
     pub(crate) fn insert_first(&mut self, left: u32, right: u32, rank: u32, merged_id: u32) {
+        self.record_can_merge(left, right);
         self.insert_first_key(pair_key(left, right), rank + 1, merged_id);
     }
 
@@ -168,19 +198,21 @@ impl MergeTable {
 
             type BucketItem = (u64, u32, u32, usize);
             type OverflowItem = (u64, u32, u32);
-            let per_chunk: Vec<[Vec<BucketItem>; BUCKETS]> = chunks
+            let per_chunk: Vec<(u32, [Vec<BucketItem>; BUCKETS])> = chunks
                 .par_iter()
                 .map(|&(entries, base)| {
                     let est = (entries.len() / BUCKETS).max(16);
                     let mut buckets: [Vec<BucketItem>; BUCKETS] =
                         std::array::from_fn(|_| Vec::with_capacity(est));
+                    let mut max_id = 0u32;
                     for &(left, right, rel, mid) in entries {
+                        max_id = max_id.max(left).max(right);
                         let key = pair_key(left, right);
                         let h = hash_pair(key, seed) & mask;
                         let b = h >> shift;
                         buckets[b].push((key, base + rel + 1, mid, h - (b << shift)));
                     }
-                    buckets
+                    (max_id, buckets)
                 })
                 .collect();
 
@@ -191,7 +223,7 @@ impl MergeTable {
                 .map(|(b, slice)| {
                     let mut dup = false;
                     let mut overflow = Vec::new();
-                    for chunk_buckets in &per_chunk {
+                    for (_, chunk_buckets) in &per_chunk {
                         for &(key, rank_plus_1, merged_id, mut idx) in &chunk_buckets[b] {
                             loop {
                                 if idx == bucket_cap {
@@ -227,6 +259,19 @@ impl MergeTable {
             all_overflow.sort_unstable_by_key(|&(_, r, _)| r);
             for (key, rank_plus_1, merged_id) in all_overflow {
                 table.insert_first_key(key, rank_plus_1, merged_id);
+            }
+            let global_max_id = per_chunk.iter().map(|&(m, _)| m).max().unwrap_or(0) as usize;
+            if global_max_id < MAX_MERGE_BITSET_IDS {
+                let mut bits = vec![0u64; (global_max_id >> 5) + 1];
+                for &(entries, _) in chunks {
+                    for &(left, right, _, _) in entries {
+                        bits[(left >> 5) as usize] |= 1u64 << ((left & 31) * 2);
+                        bits[(right >> 5) as usize] |= 1u64 << ((right & 31) * 2 + 1);
+                    }
+                }
+                table.can_merge = bits;
+            } else {
+                table.can_merge_enabled = false;
             }
             return Ok(table);
         }
@@ -627,6 +672,16 @@ impl MergeTable {
 
     #[inline(always)]
     pub(crate) fn get(&self, left: u32, right: u32) -> Option<(u32, u32)> {
+        if self.can_merge_enabled {
+            let &lw = self.can_merge.get((left >> 5) as usize)?;
+            if ((lw >> ((left & 31) * 2)) & 1) == 0 {
+                return None;
+            }
+            let &rw = self.can_merge.get((right >> 5) as usize)?;
+            if ((rw >> ((right & 31) * 2 + 1)) & 1) == 0 {
+                return None;
+            }
+        }
         let key = pair_key(left, right);
         let mut idx = hash_pair(key, self.seed) & self.mask;
         loop {
@@ -3062,23 +3117,25 @@ impl ByteLevelBpe {
             .map(|&(s, _)| s.len())
             .max()
             .unwrap_or(0);
-        let norm_no_space_or_quote = norm_entries
-            .iter()
-            .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
-        let added_no_space_or_quote = norm_no_space_or_quote
-            && raw_entries
-                .iter()
-                .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
+        // Pure >=2-space runs (`"  "`, ..., `" "*31`) can never overlap an isolated single-space
+        // seam (`<non-ws> | ' ' <non-ws>`) or a JSON quote seam (`alpha | '"' [,:\}\]]`), so only
+        // quote-bearing or mixed/single-space added tokens block inline seams.
+        let is_inline_blocking = |s: &str| -> bool {
+            s.contains('"') || (s.contains(' ') && !(s.len() >= 2 && s.bytes().all(|b| b == b' ')))
+        };
+        let norm_no_space_or_quote = norm_entries.iter().all(|(s, _)| !is_inline_blocking(s));
+        let added_no_space_or_quote =
+            norm_no_space_or_quote && raw_entries.iter().all(|(s, _)| !is_inline_blocking(s));
         let added_inline_safe = added_nl_safe && stages_inline_safe && added_no_space_or_quote;
         let (added_blocking_inline_raw, blocking_inline_max_len) = if added_nl_safe
-            && stages_inline_safe
+            && stages_nl_safe
             && !added_no_space_or_quote
             && norm_no_space_or_quote
         {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
                 .iter()
                 .copied()
-                .filter(|&(s, _)| s.contains(' ') || s.contains('"'))
+                .filter(|&(s, _)| is_inline_blocking(s))
                 .collect();
             let max_len = blocking.iter().map(|&(s, _)| s.len()).max().unwrap_or(0);
             (AddedMatcher::build(&blocking)?, max_len)
@@ -3188,17 +3245,20 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return true;
         }
-        self.visit_raw_and_norm(text, |is_added, start, end| {
-            if is_added {
-                out.push(start..end);
-            } else {
-                let seg = &text[start..end];
-                visit_stages(&self.stages, seg, start, &mut |s, e| {
-                    self.piece_spans(s, &text.as_bytes()[s..e], out);
-                    true
-                });
-            }
-            true
+        let bytes = text.as_bytes();
+        SpanCache::with_for_len(bytes.len(), |mut cache| {
+            self.visit_raw_and_norm(text, |is_added, start, end| {
+                if is_added {
+                    out.push(start..end);
+                } else {
+                    let seg = &text[start..end];
+                    visit_stages(&self.stages, seg, start, &mut |s, e| {
+                        self.piece_spans_cached(s, &bytes[s..e], cache.as_deref_mut(), out);
+                        true
+                    });
+                }
+                true
+            });
         });
         true
     }
@@ -3424,7 +3484,19 @@ impl ByteLevelBpe {
             || (self.ignore_merges && self.whole_vocab.as_ref().is_some_and(|w| w.contains(bytes)))
     }
 
+    #[inline(always)]
     fn piece_spans(&self, base: usize, bytes: &[u8], out: &mut Vec<std::ops::Range<usize>>) {
+        self.piece_spans_cached(base, bytes, None, out);
+    }
+
+    #[inline(always)]
+    fn piece_spans_cached<'a>(
+        &self,
+        base: usize,
+        bytes: &'a [u8],
+        cache: Option<&mut SpanCache<'a>>,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
         let n = bytes.len();
         if n == 0 {
             return;
@@ -3446,144 +3518,40 @@ impl ByteLevelBpe {
             out.push(base..base + n);
             return;
         }
-        if n <= SMALL_PIECE_MAX_BYTES {
-            let mut ids = [0u32; SMALL_PIECE_MAX_BYTES];
-            let mut starts = [0u8; SMALL_PIECE_MAX_BYTES];
-            let mut ends = [0u8; SMALL_PIECE_MAX_BYTES];
-            let mut ranks = [u32::MAX; SMALL_PIECE_MAX_BYTES];
-            let mut mids = [0u32; SMALL_PIECE_MAX_BYTES];
-            for i in 0..n {
-                ids[i] = self.byte_ids[bytes[i] as usize];
-                starts[i] = i as u8;
-                ends[i] = (i + 1) as u8;
-            }
-            for i in 0..n - 1 {
-                let b0 = bytes[i];
-                let b1 = bytes[i + 1];
-                if (b0 | b1) < 128 {
-                    let (rank, mid) = self.ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
-                    if rank != u32::MAX {
-                        ranks[i] = rank;
-                        mids[i] = mid;
-                    }
-                } else if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
-                    ranks[i] = rank;
-                    mids[i] = mid;
-                }
-            }
-            let mut len = n;
-            while len > 1 {
-                let mut best_rank = u32::MAX;
-                let mut best_idx = 0usize;
-                for (i, &r) in ranks[..len - 1].iter().enumerate() {
-                    if r < best_rank {
-                        best_rank = r;
-                        best_idx = i;
-                    }
-                }
-                if best_rank == u32::MAX {
-                    break;
-                }
-                ids[best_idx] = mids[best_idx];
-                ends[best_idx] = ends[best_idx + 1];
-                if best_idx + 2 < len {
-                    ids.copy_within(best_idx + 2..len, best_idx + 1);
-                    starts.copy_within(best_idx + 2..len, best_idx + 1);
-                    ends.copy_within(best_idx + 2..len, best_idx + 1);
-                }
-                if best_idx + 2 < len - 1 {
-                    ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
-                    mids.copy_within(best_idx + 2..len - 1, best_idx + 1);
-                }
-                len -= 1;
-                if best_idx > 0 {
-                    if let Some((rank, mid)) = self.merges.get(ids[best_idx - 1], ids[best_idx]) {
-                        ranks[best_idx - 1] = rank;
-                        mids[best_idx - 1] = mid;
-                    } else {
-                        ranks[best_idx - 1] = u32::MAX;
-                    }
-                }
-                if best_idx + 1 < len {
-                    if let Some((rank, mid)) = self.merges.get(ids[best_idx], ids[best_idx + 1]) {
-                        ranks[best_idx] = rank;
-                        mids[best_idx] = mid;
-                    } else {
-                        ranks[best_idx] = u32::MAX;
-                    }
-                }
-            }
-            for i in 0..len {
-                out.push(base + starts[i] as usize..base + ends[i] as usize);
-            }
-            return;
-        }
-        const NONE_IDX: usize = usize::MAX;
-        struct Sym {
-            id: u32,
-            start: usize,
-            end: usize,
-            prev: usize,
-            next: usize,
-            alive: bool,
-        }
-        let mut syms = Vec::with_capacity(n);
-        for (i, &b) in bytes.iter().enumerate() {
-            syms.push(Sym {
-                id: self.byte_ids[b as usize],
-                start: i,
-                end: i + 1,
-                prev: i.wrapping_sub(1),
-                next: if i + 1 < n { i + 1 } else { NONE_IDX },
-                alive: true,
+        if let Some(cache) = cache {
+            cache.emit(base, bytes, out, |b, p, o| {
+                self.piece_spans_uncached(b, p, o);
             });
+        } else {
+            self.piece_spans_uncached(base, bytes, out);
         }
-        let mut heap: BinaryHeap<Reverse<(u32, usize, u32)>> = BinaryHeap::with_capacity(n);
-        for i in 0..n - 1 {
-            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
-                heap.push(Reverse((rank, i, mid)));
-            }
-        }
-        while let Some(Reverse((pop_rank, p, new_id))) = heap.pop() {
-            if !syms[p].alive {
-                continue;
-            }
-            let np = syms[p].next;
-            if np == NONE_IDX || !syms[np].alive {
-                continue;
-            }
-            if self
-                .merges
-                .get(syms[p].id, syms[np].id)
-                .is_none_or(|(r, mid)| r != pop_rank || mid != new_id)
-            {
-                continue;
-            }
-            syms[p].id = new_id;
-            syms[p].end = syms[np].end;
-            syms[np].alive = false;
-            let after = syms[np].next;
-            syms[p].next = after;
-            if after != NONE_IDX {
-                syms[after].prev = p;
-            }
-            let prev = syms[p].prev;
-            if prev != NONE_IDX
-                && let Some((rank, mid)) = self.merges.get(syms[prev].id, new_id)
-            {
-                heap.push(Reverse((rank, prev, mid)));
-            }
-            if after != NONE_IDX
-                && let Some((rank, mid)) = self.merges.get(new_id, syms[after].id)
-            {
-                heap.push(Reverse((rank, p, mid)));
-            }
-        }
-        let mut idx = 0usize;
-        while idx != NONE_IDX {
-            let s = &syms[idx];
-            out.push(base + s.start..base + s.end);
-            idx = s.next;
+    }
+
+    #[inline]
+    fn piece_spans_uncached(
+        &self,
+        base: usize,
+        bytes: &[u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        if bytes.len() <= SMALL_PIECE_MAX_BYTES {
+            piece_spans_small(
+                &self.byte_ids,
+                &self.merges,
+                &self.ascii_pairs,
+                base,
+                bytes,
+                out,
+            );
+        } else {
+            merge_large_bytes_spans(
+                &self.byte_ids,
+                &self.merges,
+                &self.ascii_pairs,
+                base,
+                bytes,
+                out,
+            );
         }
     }
 
@@ -3692,6 +3660,18 @@ impl ByteLevelBpe {
     }
 
     #[inline]
+    pub(crate) fn stages_inline_safe(&self) -> bool {
+        self.stages_inline_safe
+    }
+
+    /// True when punct-space seams (`prev` in `,;)]}:` followed by `' '`) are statically safe
+    /// even on space-bridged SuperBPE models (`EXAONE-4.5`, `K-EXAONE`, `Motif-3`).
+    #[inline]
+    pub(crate) fn can_punct_space_split(&self) -> bool {
+        self.stages_nl_safe && self.added_nl_safe && self.added_no_space_or_quote
+    }
+
+    #[inline]
     pub(crate) fn can_inline_split(&self) -> bool {
         self.stages_inline_safe && self.added_inline_safe
     }
@@ -3700,11 +3680,12 @@ impl ByteLevelBpe {
     /// because no space/quote-bearing raw added token appears anywhere in `text`).
     #[inline]
     pub(crate) fn can_inline_split_in(&self, text: &str) -> bool {
-        self.can_inline_split()
-            || self
-                .added_blocking_inline_raw
-                .as_ref()
-                .is_some_and(|m| !m.has_any_match(text))
+        self.stages_inline_safe
+            && (self.added_inline_safe
+                || self
+                    .added_blocking_inline_raw
+                    .as_ref()
+                    .is_some_and(|m| !m.has_any_match(text)))
     }
 
     /// True when `window` around an inline space seam contains no space/quote-bearing raw added
@@ -3837,58 +3818,48 @@ impl ByteLevelBpe {
         normalizer: Normalization,
         allow_parallel: bool,
     ) -> u64 {
-        // When normalization is a zero-copy borrow across `added_raw` (e.g. EXAONE-4.0 / EXAONE-4.5 /
-        // K-EXAONE-2.0 splitting every indented line on space-run added tokens), hoist `MergeCache`
-        // across all segments so repeated pieces stay cached even when individual lines are < 4 KiB.
+        // When `added_raw` splits lines or indented runs into short segments (< 4 KiB),
+        // hoist one `MergeCache` across all zero-copy `Cow::Borrowed` normalized segments
+        // so repeated words/phrases stay cached on ASCII and already-NFC UTF-8 documents alike.
         #[cfg(feature = "parallel")]
         let hoist_cache = !allow_parallel
             || rayon::current_num_threads() <= 1
             || !(self.stages_nl_safe || self.stages_gpt2_safe);
         #[cfg(not(feature = "parallel"))]
         let hoist_cache = true;
-        if hoist_cache
-            && self.added_raw.is_some()
-            && self.added_normalized.is_none()
-            && !self.sparse_bytes
-            && (normalizer == Normalization::Identity
-                || (normalizer == Normalization::Nfc && text.is_ascii()))
-            && let [
-                PreTokStage::Split {
-                    pattern,
-                    regex,
-                    fast_ascii,
-                    isolated_gaps,
-                },
-            ] = self.stages.as_slice()
-            && matches!(
-                *fast_ascii,
-                AsciiFastPath::Gpt2ByteLevel | AsciiFastPath::Exaone45
-            )
-        {
-            let lazy = (pattern.as_str(), regex);
+        if hoist_cache && self.added_raw.is_some() && !self.sparse_bytes {
             return MergeCache::with_for_len(text.len(), |mut cache| {
                 AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
                     if seg.is_empty() {
                         return 0;
                     }
-                    match *fast_ascii {
-                        AsciiFastPath::Gpt2ByteLevel => self.count_scanned_cached(
-                            seg,
-                            lazy,
-                            *fast_ascii,
-                            *isolated_gaps,
-                            gpt2_bytelevel_ascii_next_safe,
-                            cache.as_deref_mut(),
-                        ),
-                        AsciiFastPath::Exaone45 => self.count_scanned_cached(
-                            seg,
-                            lazy,
-                            *fast_ascii,
-                            *isolated_gaps,
-                            exaone45_ascii_next_safe,
-                            cache.as_deref_mut(),
-                        ),
-                        _ => unreachable!(),
+                    match normalizer.apply(seg) {
+                        Cow::Borrowed(norm) => {
+                            if norm.is_empty() {
+                                return 0;
+                            }
+                            AddedMatcher::count_with(
+                                self.added_normalized.as_ref(),
+                                norm,
+                                |part, _| {
+                                    self.count_pretokenized_cached(
+                                        part,
+                                        allow_parallel,
+                                        cache.as_deref_mut(),
+                                    )
+                                },
+                            )
+                        }
+                        Cow::Owned(norm) => {
+                            if norm.is_empty() {
+                                return 0;
+                            }
+                            AddedMatcher::count_with(
+                                self.added_normalized.as_ref(),
+                                &norm,
+                                |part, _| self.count_pretokenized(part, allow_parallel),
+                            )
+                        }
                     }
                 })
             });
@@ -3992,7 +3963,29 @@ impl ByteLevelBpe {
         self.count_pretokenized_serial(text)
     }
 
+    fn count_pretokenized_cached<'a>(
+        &self,
+        text: &'a str,
+        allow_parallel: bool,
+        cache: Option<&mut MergeCache<'a>>,
+    ) -> u64 {
+        if let Some(c) = cache {
+            return self.count_pretokenized_serial_with_cache(text, Some(c));
+        }
+        self.count_pretokenized(text, allow_parallel)
+    }
+
     fn count_pretokenized_serial(&self, text: &str) -> u64 {
+        MergeCache::with_for_len(text.len(), |cache| {
+            self.count_pretokenized_serial_with_cache(text, cache)
+        })
+    }
+
+    fn count_pretokenized_serial_with_cache<'a>(
+        &self,
+        text: &'a str,
+        mut cache: Option<&mut MergeCache<'a>>,
+    ) -> u64 {
         if text.is_empty() {
             return 0;
         }
@@ -4043,75 +4036,98 @@ impl ByteLevelBpe {
                     digits: DigitMode::UpTo3,
                     slash_after_punct: true,
                     split_han: false,
-                } => self.count_scanned(
+                } => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
                     *isolated_gaps,
                     o200k_ascii_next_safe,
+                    cache,
                 ),
                 AsciiFastPath::SplitCase {
                     contractions,
                     digits,
                     slash_after_punct,
                     ..
-                } => self.count_scanned(text, lazy, *fast_ascii, *isolated_gaps, |s, p| {
-                    split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
-                }),
+                } => self.count_scanned_cached(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    |s, p| {
+                        split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
+                    },
+                    cache,
+                ),
                 AsciiFastPath::LeadingContraction {
                     digits: DigitMode::UpTo3,
                     eof_ws_first: false,
                     ..
-                } => self.count_scanned(text, lazy, *fast_ascii, *isolated_gaps, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, false)
-                }),
+                } => self.count_scanned_cached(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, false),
+                    cache,
+                ),
                 AsciiFastPath::LeadingContraction {
                     digits: DigitMode::Single,
                     eof_ws_first: false,
                     ..
-                } => self.count_scanned(text, lazy, *fast_ascii, *isolated_gaps, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false)
-                }),
+                } => self.count_scanned_cached(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false),
+                    cache,
+                ),
                 AsciiFastPath::LeadingContraction {
                     digits,
                     eof_ws_first,
                     ..
-                } => self.count_scanned(text, lazy, *fast_ascii, *isolated_gaps, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
-                }),
+                } => self.count_scanned_cached(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
+                    cache,
+                ),
                 AsciiFastPath::Gapped(pattern) => {
-                    MergeCache::with_for_len(text.len(), |mut cache| {
-                        let mut total = 0;
-                        pattern.visit(text, *isolated_gaps, |start, end| {
-                            total += self.count_piece_cached(
-                                &text.as_bytes()[start..end],
-                                cache.as_deref_mut(),
-                            ) as u64;
-                            true
-                        });
-                        total
-                    })
+                    let mut total = 0;
+                    pattern.visit(text, *isolated_gaps, |start, end| {
+                        total += self
+                            .count_piece_cached(&text.as_bytes()[start..end], cache.as_deref_mut())
+                            as u64;
+                        true
+                    });
+                    total
                 }
-                AsciiFastPath::Gpt2ByteLevel => self.count_scanned(
+                AsciiFastPath::Gpt2ByteLevel => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
                     *isolated_gaps,
                     gpt2_bytelevel_ascii_next_safe,
+                    cache,
                 ),
-                AsciiFastPath::Exaone45 => self.count_scanned(
+                AsciiFastPath::Exaone45 => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
                     *isolated_gaps,
                     exaone45_ascii_next_safe,
+                    cache,
                 ),
-                AsciiFastPath::Motif3 => self.count_scanned(
+                AsciiFastPath::Motif3 => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
                     *isolated_gaps,
                     motif3_ascii_next_safe,
+                    cache,
                 ),
                 AsciiFastPath::None => {
                     let compiled = regex.get_or_init(|| {
@@ -4142,40 +4158,38 @@ impl ByteLevelBpe {
             }
         {
             let bytes = text.as_bytes();
-            return MergeCache::with_for_len(bytes.len(), |mut cache| {
-                let mut pos = 0usize;
-                let mut gap_start = 0usize;
-                let mut total = 0u64;
-                while pos < bytes.len() {
-                    if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single_digits) {
-                        if gap_start < pos {
-                            total += self
-                                .count_piece_cached(&bytes[gap_start..pos], cache.as_deref_mut())
-                                as u64;
-                        }
-                        if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
-                            let mut d_end = end;
-                            while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
-                                d_end += 1;
-                            }
-                            total += (d_end - pos) as u64;
-                            pos = d_end;
-                            gap_start = d_end;
-                        } else {
-                            total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut())
-                                as u64;
-                            pos = end;
-                            gap_start = end;
-                        }
-                    } else {
-                        pos += 1;
+            let mut pos = 0usize;
+            let mut gap_start = 0usize;
+            let mut total = 0u64;
+            while pos < bytes.len() {
+                if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single_digits) {
+                    if gap_start < pos {
+                        total += self
+                            .count_piece_cached(&bytes[gap_start..pos], cache.as_deref_mut())
+                            as u64;
                     }
+                    if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                        let mut d_end = end;
+                        while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                            d_end += 1;
+                        }
+                        total += (d_end - pos) as u64;
+                        pos = d_end;
+                        gap_start = d_end;
+                    } else {
+                        total +=
+                            self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut()) as u64;
+                        pos = end;
+                        gap_start = end;
+                    }
+                } else {
+                    pos += 1;
                 }
-                if gap_start < bytes.len() {
-                    total += self.count_piece_cached(&bytes[gap_start..], cache) as u64;
-                }
-                total
-            });
+            }
+            if gap_start < bytes.len() {
+                total += self.count_piece_cached(&bytes[gap_start..], cache) as u64;
+            }
+            return total;
         }
         // Fast fused single-pass ASCII path for the 6-stage ERNIE-5.5 pipeline:
         // `[Digits(false), RightGroupDecimal(g % 3 == 0, !wb), LeadingDecimalMod3, LeadingDecimal3, NonAsciiRun, DeepSeek]`.
@@ -4201,86 +4215,63 @@ impl ByteLevelBpe {
             && group.is_multiple_of(3)
         {
             let bytes = text.as_bytes();
-            return MergeCache::with_for_len(bytes.len(), |mut cache| {
-                let mut total = 0u64;
-                let mut i = 0usize;
-                let n = bytes.len();
-                while i < n {
-                    if bytes[i].is_ascii_digit() {
-                        let start = i;
+            let mut total = 0u64;
+            let mut i = 0usize;
+            let n = bytes.len();
+            while i < n {
+                if bytes[i].is_ascii_digit() {
+                    let start = i;
+                    i += 1;
+                    while i < n && bytes[i].is_ascii_digit() {
                         i += 1;
-                        while i < n && bytes[i].is_ascii_digit() {
-                            i += 1;
-                        }
-                        let mut cur = start;
-                        let mut rem = (i - start - 1) % 3 + 1;
-                        while cur < i {
-                            let next = cur + rem;
-                            total += self
-                                .count_piece_cached(&bytes[cur..next], cache.as_deref_mut())
-                                as u64;
-                            cur = next;
-                            rem = 3;
-                        }
-                    } else {
-                        let start = i;
+                    }
+                    let mut cur = start;
+                    let mut rem = (i - start - 1) % 3 + 1;
+                    while cur < i {
+                        let next = cur + rem;
+                        total +=
+                            self.count_piece_cached(&bytes[cur..next], cache.as_deref_mut()) as u64;
+                        cur = next;
+                        rem = 3;
+                    }
+                } else {
+                    let start = i;
+                    i += 1;
+                    while i < n && !bytes[i].is_ascii_digit() {
                         i += 1;
-                        while i < n && !bytes[i].is_ascii_digit() {
-                            i += 1;
-                        }
-                        let sub = &bytes[start..i];
-                        let mut pos = 0usize;
-                        let mut gap_start = 0usize;
-                        while pos < sub.len() {
-                            if let Some(end) = deepseek_digits_ascii_next(sub, pos, false) {
-                                if gap_start < pos {
-                                    total += self.count_piece_cached(
-                                        &sub[gap_start..pos],
-                                        cache.as_deref_mut(),
-                                    ) as u64;
-                                }
+                    }
+                    let sub = &bytes[start..i];
+                    let mut pos = 0usize;
+                    let mut gap_start = 0usize;
+                    while pos < sub.len() {
+                        if let Some(end) = deepseek_digits_ascii_next(sub, pos, false) {
+                            if gap_start < pos {
                                 total += self
-                                    .count_piece_cached(&sub[pos..end], cache.as_deref_mut())
+                                    .count_piece_cached(&sub[gap_start..pos], cache.as_deref_mut())
                                     as u64;
-                                pos = end;
-                                gap_start = end;
-                            } else {
-                                pos += 1;
                             }
-                        }
-                        if gap_start < sub.len() {
-                            total += self
-                                .count_piece_cached(&sub[gap_start..], cache.as_deref_mut())
+                            total += self.count_piece_cached(&sub[pos..end], cache.as_deref_mut())
                                 as u64;
+                            pos = end;
+                            gap_start = end;
+                        } else {
+                            pos += 1;
                         }
                     }
+                    if gap_start < sub.len() {
+                        total +=
+                            self.count_piece_cached(&sub[gap_start..], cache.as_deref_mut()) as u64;
+                    }
                 }
-                total
-            });
+            }
+            return total;
         }
-        MergeCache::with_for_len(text.len(), |mut cache| {
-            let mut total = 0u64;
-            visit_stages(&self.stages, text, 0, &mut |s, e| {
-                total +=
-                    self.count_piece_cached(&text.as_bytes()[s..e], cache.as_deref_mut()) as u64;
-                true
-            });
-            total
-        })
-    }
-
-    #[inline(always)]
-    fn count_scanned(
-        &self,
-        text: &str,
-        lazy_regex: (&str, &OnceLock<Regex>),
-        fast_ascii: AsciiFastPath,
-        isolated_gaps: bool,
-        scan: impl Fn(&[u8], usize) -> Option<usize>,
-    ) -> u64 {
-        MergeCache::with_for_len(text.len(), |cache| {
-            self.count_scanned_cached(text, lazy_regex, fast_ascii, isolated_gaps, scan, cache)
-        })
+        let mut total = 0u64;
+        visit_stages(&self.stages, text, 0, &mut |s, e| {
+            total += self.count_piece_cached(&text.as_bytes()[s..e], cache.as_deref_mut()) as u64;
+            true
+        });
+        total
     }
 
     #[inline(always)]
@@ -4660,6 +4651,287 @@ pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
         }
     }
     finish_large_heap(merges, &mut syms, heap)
+}
+
+#[derive(Clone, Copy)]
+struct SpanHeapSym {
+    id: u32,
+    prev: u32,
+    next: u32,
+    alive: bool,
+    start: usize,
+    end: usize,
+}
+
+#[inline]
+fn finish_large_span_heap(
+    merges: &MergeTable,
+    syms: &mut [SpanHeapSym],
+    mut heap: BinaryHeap<LargeCand>,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    const NONE_IDX: u32 = u32::MAX;
+    while let Some(cand) = heap.pop() {
+        let p = cand.pos as usize;
+        if !syms[p].alive || syms[p].id != cand.left {
+            continue;
+        }
+        let np_u32 = syms[p].next;
+        if np_u32 == NONE_IDX {
+            continue;
+        }
+        let np = np_u32 as usize;
+        if !syms[np].alive || syms[np].id != cand.right {
+            continue;
+        }
+        let new_id = cand.mid;
+        syms[p].id = new_id;
+        syms[p].end = syms[np].end;
+        syms[np].alive = false;
+        let after_u32 = syms[np].next;
+        syms[p].next = after_u32;
+        if after_u32 != NONE_IDX {
+            syms[after_u32 as usize].prev = cand.pos;
+        }
+        let prev_u32 = syms[p].prev;
+        if prev_u32 != NONE_IDX {
+            let prev_id = syms[prev_u32 as usize].id;
+            if let Some((rank, mid)) = merges.get(prev_id, new_id) {
+                heap.push(LargeCand {
+                    rank,
+                    pos: prev_u32,
+                    left: prev_id,
+                    right: new_id,
+                    mid,
+                });
+            }
+        }
+        if after_u32 != NONE_IDX {
+            let after_id = syms[after_u32 as usize].id;
+            if let Some((rank, mid)) = merges.get(new_id, after_id) {
+                heap.push(LargeCand {
+                    rank,
+                    pos: cand.pos,
+                    left: new_id,
+                    right: after_id,
+                    mid,
+                });
+            }
+        }
+    }
+    let mut idx = 0u32;
+    while idx != NONE_IDX {
+        let s = &syms[idx as usize];
+        out.push(s.start..s.end);
+        idx = s.next;
+    }
+}
+
+/// 3-tier stack BPE span merger for `ByteLevelBpe` pieces `<= SMALL_PIECE_MAX_BYTES`.
+#[inline]
+fn piece_spans_small(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    base: usize,
+    bytes: &[u8],
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    let n = bytes.len();
+    if n <= 16 {
+        piece_spans_small_n::<16, 17>(byte_ids, merges, ascii_pairs, base, bytes, out);
+    } else if n <= 32 {
+        piece_spans_small_n::<32, 33>(byte_ids, merges, ascii_pairs, base, bytes, out);
+    } else {
+        piece_spans_small_n::<SMALL_PIECE_MAX_BYTES, { SMALL_PIECE_MAX_BYTES + 1 }>(
+            byte_ids,
+            merges,
+            ascii_pairs,
+            base,
+            bytes,
+            out,
+        );
+    }
+}
+
+#[inline(always)]
+fn piece_spans_small_n<const N: usize, const N1: usize>(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    base: usize,
+    bytes: &[u8],
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    let n = bytes.len();
+    debug_assert!(n <= N && N1 == N + 1);
+    let mut ids = [0u32; N];
+    let mut starts = [0u8; N1];
+    let mut ranks = [u32::MAX; N];
+    let mut mids = [0u32; N];
+    for i in 0..n {
+        ids[i] = byte_ids[bytes[i] as usize];
+        starts[i] = i as u8;
+    }
+    starts[n] = n as u8;
+    for i in 0..n - 1 {
+        let b0 = bytes[i];
+        let b1 = bytes[i + 1];
+        if (b0 | b1) < 128 {
+            let (rank, mid) = ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+            ranks[i] = rank;
+            mids[i] = mid;
+        } else if let Some((rank, mid)) = merges.get(ids[i], ids[i + 1]) {
+            ranks[i] = rank;
+            mids[i] = mid;
+        }
+    }
+    let mut len = n;
+    while len > 1 {
+        let mut best_rank = u32::MAX;
+        let mut best_idx = 0usize;
+        for (i, &r) in ranks[..len - 1].iter().enumerate() {
+            if r < best_rank {
+                best_rank = r;
+                best_idx = i;
+            }
+        }
+        if best_rank == u32::MAX {
+            break;
+        }
+        ids[best_idx] = mids[best_idx];
+        if best_idx + 2 < len {
+            ids.copy_within(best_idx + 2..len, best_idx + 1);
+        }
+        starts.copy_within(best_idx + 2..=len, best_idx + 1);
+        if best_idx + 2 < len - 1 {
+            ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
+            mids.copy_within(best_idx + 2..len - 1, best_idx + 1);
+        }
+        len -= 1;
+        if best_idx > 0 {
+            if let Some((rank, mid)) = merges.get(ids[best_idx - 1], ids[best_idx]) {
+                ranks[best_idx - 1] = rank;
+                mids[best_idx - 1] = mid;
+            } else {
+                ranks[best_idx - 1] = u32::MAX;
+            }
+        }
+        if best_idx + 1 < len {
+            if let Some((rank, mid)) = merges.get(ids[best_idx], ids[best_idx + 1]) {
+                ranks[best_idx] = rank;
+                mids[best_idx] = mid;
+            } else {
+                ranks[best_idx] = u32::MAX;
+            }
+        }
+    }
+    for w in starts[..=len].windows(2) {
+        out.push(base + usize::from(w[0])..base + usize::from(w[1]));
+    }
+}
+
+/// Zero-reprobe heap BPE span merger for `ByteLevelBpe` pieces > 64 bytes, seeded via `ascii_pairs`.
+fn merge_large_bytes_spans(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    base: usize,
+    bytes: &[u8],
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    const NONE_IDX: u32 = u32::MAX;
+    let n = bytes.len();
+    if n == 0 {
+        return;
+    }
+    if n == 1 {
+        out.push(base..base + 1);
+        return;
+    }
+    assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
+    let mut syms = Vec::with_capacity(n);
+    for (i, &b) in bytes.iter().enumerate() {
+        syms.push(SpanHeapSym {
+            id: byte_ids[b as usize],
+            prev: if i == 0 { NONE_IDX } else { (i - 1) as u32 },
+            next: if i + 1 < n { (i + 1) as u32 } else { NONE_IDX },
+            alive: true,
+            start: base + i,
+            end: base + i + 1,
+        });
+    }
+    let mut heap: BinaryHeap<LargeCand> = BinaryHeap::with_capacity(n);
+    for i in 0..n - 1 {
+        let b0 = bytes[i];
+        let b1 = bytes[i + 1];
+        if (b0 | b1) < 128 {
+            let (rank, mid) = ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+            if rank != u32::MAX {
+                heap.push(LargeCand {
+                    rank,
+                    pos: i as u32,
+                    left: syms[i].id,
+                    right: syms[i + 1].id,
+                    mid,
+                });
+            }
+        } else if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            heap.push(LargeCand {
+                rank,
+                pos: i as u32,
+                left: syms[i].id,
+                right: syms[i + 1].id,
+                mid,
+            });
+        }
+    }
+    finish_large_span_heap(merges, &mut syms, heap, out);
+}
+
+/// Zero-reprobe heap BPE span merger shared with `MetaspaceBpe` for pieces > 64 symbols.
+pub(crate) fn merge_large_ids_spans(
+    merges: &MergeTable,
+    initial: &[u32],
+    initial_spans: &[(usize, usize)],
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    const NONE_IDX: u32 = u32::MAX;
+    let n = initial.len();
+    if n == 0 {
+        return;
+    }
+    if n == 1 {
+        out.push(initial_spans[0].0..initial_spans[0].1);
+        return;
+    }
+    assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
+    let mut syms = Vec::with_capacity(n);
+    for (i, (&id, &(start, end))) in initial.iter().zip(initial_spans).enumerate() {
+        syms.push(SpanHeapSym {
+            id,
+            prev: if i == 0 { NONE_IDX } else { (i - 1) as u32 },
+            next: if i + 1 < n { (i + 1) as u32 } else { NONE_IDX },
+            alive: true,
+            start,
+            end,
+        });
+    }
+    let mut heap: BinaryHeap<LargeCand> = BinaryHeap::with_capacity(n);
+    for i in 0..n - 1 {
+        let left = syms[i].id;
+        let right = syms[i + 1].id;
+        if let Some((rank, mid)) = merges.get(left, right) {
+            heap.push(LargeCand {
+                rank,
+                pos: i as u32,
+                left,
+                right,
+                mid,
+            });
+        }
+    }
+    finish_large_span_heap(merges, &mut syms, heap, out);
 }
 
 /// Zero-allocation recursive stage runner for chained `Split` / `Digits` pre-tokenizers.
@@ -7632,6 +7904,68 @@ mod unit_tests {
                 "merge_large_ids mismatch for len={}",
                 bytes.len()
             );
+            let mut large_byte_spans = Vec::new();
+            merge_large_bytes_spans(
+                &byte_ids,
+                &table,
+                &ascii_pairs,
+                13,
+                bytes,
+                &mut large_byte_spans,
+            );
+            assert_eq!(large_byte_spans.len(), expected);
+            assert_eq!(large_byte_spans[0].start, 13);
+            assert_eq!(large_byte_spans.last().unwrap().end, 13 + bytes.len());
+            assert!(large_byte_spans.windows(2).all(|w| w[0].end == w[1].start));
+
+            let init_spans: Vec<(usize, usize)> =
+                (0..bytes.len()).map(|i| (13 + i, 14 + i)).collect();
+            let mut large_id_spans = Vec::new();
+            merge_large_ids_spans(&table, &ids, &init_spans, &mut large_id_spans);
+            assert_eq!(large_id_spans, large_byte_spans);
+
+            if bytes.len() <= SMALL_PIECE_MAX_BYTES {
+                let mut small_spans = Vec::new();
+                piece_spans_small(&byte_ids, &table, &ascii_pairs, 13, bytes, &mut small_spans);
+                assert_eq!(small_spans, large_byte_spans);
+            }
         }
+    }
+
+    #[test]
+    fn merge_table_can_merge_bitset_and_overflow_fallback_match_exact_merges() {
+        let mut table = MergeTable::with_capacity(8).unwrap();
+        assert_eq!(table.get(1, 2), None);
+        table.insert_first(1, 2, 0, 10);
+        table.insert_first(10, 3, 1, 11);
+        assert!(table.can_merge_enabled);
+        assert_eq!(table.get(1, 2), Some((0, 10)));
+        assert_eq!(table.get(10, 3), Some((1, 11)));
+        // Terminal leaf ID 11 never participates as left or right -> rejected in bitset.
+        assert_eq!(table.get(11, 2), None);
+        assert_eq!(table.get(1, 11), None);
+        assert_eq!(table.get(2, 1), None);
+
+        // An ID >= MAX_MERGE_BITSET_IDS cleanly disables the bitset while preserving lookups.
+        let huge = MAX_MERGE_BITSET_IDS as u32 + 7;
+        table.insert_first(huge, 4, 2, huge + 1);
+        assert!(!table.can_merge_enabled);
+        assert_eq!(table.get(1, 2), Some((0, 10)));
+        assert_eq!(table.get(10, 3), Some((1, 11)));
+        assert_eq!(table.get(huge, 4), Some((2, huge + 1)));
+        assert_eq!(table.get(huge, 5), None);
+
+        // Verify build_from_chunks matches on both normal and huge-ID tables.
+        let chunks = [(1u32, 2u32, 0u32, 10u32), (10, 3, 1, 11)];
+        let built = MergeTable::build_from_chunks(2, &[(&chunks[..], 0)]).unwrap();
+        assert!(built.can_merge_enabled);
+        assert_eq!(built.get(1, 2), Some((0, 10)));
+        assert_eq!(built.get(11, 2), None);
+
+        let huge_chunks = [(1u32, 2u32, 0u32, 10u32), (huge, 4, 1, huge + 1)];
+        let built_huge = MergeTable::build_from_chunks(2, &[(&huge_chunks[..], 0)]).unwrap();
+        assert!(!built_huge.can_merge_enabled);
+        assert_eq!(built_huge.get(huge, 4), Some((1, huge + 1)));
+        assert_eq!(built_huge.get(1, 2), Some((0, 10)));
     }
 }

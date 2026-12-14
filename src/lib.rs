@@ -2195,9 +2195,43 @@ impl Counter {
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
                 if bpe.can_inline_split() {
                     find_bpe_seam(true, bpe.stages_nl_safe(), false, hi)
+                } else if bpe.can_punct_space_split() {
+                    let indented_nl = bpe.stages_nl_safe();
+                    (lo..=hi).rev().find(|&pos| {
+                        let prev = bytes[pos - 1];
+                        if prev == b'\n' {
+                            if is_safe_nl_next(pos) {
+                                return true;
+                            }
+                            if indented_nl && bytes[pos] == b' ' {
+                                let mut p = pos + 1;
+                                let lim = (pos + 64).min(bytes.len());
+                                while p < lim && bytes[p] == b' ' {
+                                    p += 1;
+                                }
+                                return p < bytes.len()
+                                    && bytes[p] < 0x80
+                                    && !is_ascii_ws(bytes[p])
+                                    && bytes[p] != b'/';
+                            }
+                            return false;
+                        }
+                        if pos + 1 >= bytes.len() {
+                            return false;
+                        }
+                        let next = bytes[pos + 1];
+                        bytes[pos] == b' '
+                            && ((prev.is_ascii_punctuation() && prev != b'\'')
+                                || prev.is_ascii_digit())
+                            && next < 0x80
+                            && !is_ascii_ws(next)
+                            && next != b'/'
+                            && next != b'\''
+                    })
                 } else if bpe.blocking_inline_max_len() > 0 && bpe.blocking_inline_max_len() <= 128
                 {
                     let indented_nl = bpe.stages_nl_safe();
+                    let allow_alpha = bpe.stages_inline_safe();
                     let inline_margin = bpe.blocking_inline_max_len().saturating_add(4);
                     let inline_lim = if whole_doc_verified {
                         hi
@@ -2228,8 +2262,9 @@ impl Counter {
                         }
                         let next = bytes[pos + 1];
                         bytes[pos] == b' '
-                            && (prev.is_ascii_alphabetic()
-                                || matches!(prev, b',' | b';' | b')' | b']' | b'}' | b':'))
+                            && ((allow_alpha && prev.is_ascii_alphabetic())
+                                || (prev.is_ascii_punctuation() && prev != b'\'')
+                                || prev.is_ascii_digit())
                             && next < 0x80
                             && !is_ascii_ws(next)
                             && next != b'/'

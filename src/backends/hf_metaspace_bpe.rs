@@ -10,12 +10,15 @@ use crate::backends::hf_bpe::{
     deserialize_hf_json, deserialize_merges_vec, deserialize_vocab_map,
 };
 use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_stack};
-use crate::backends::{SP_BYTES, bpe::MergeCache};
+use crate::backends::{
+    SP_BYTES,
+    bpe::{MergeCache, SpanCache},
+};
 use base64::Engine as _;
 use regex::Regex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
-use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
+use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 const NONE: u32 = u32::MAX;
@@ -2406,9 +2409,9 @@ impl MetaspaceBpe {
         self.token_spans_into(text, &mut out).then_some(out)
     }
 
-    pub(crate) fn token_spans_into(
+    pub(crate) fn token_spans_into<'a>(
         &self,
-        text: &str,
+        text: &'a str,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
@@ -2421,63 +2424,79 @@ impl MetaspaceBpe {
         if text.is_empty() {
             return true;
         }
-        let emit_plain = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
-            visit_special_runs(
-                segment,
-                self.added_norm_sp_runs,
-                self.added_norm_nl_runs,
-                |is_run, rs, re| {
-                    if is_run {
-                        out.push(base + rs..base + re);
-                    } else {
-                        let sub = &segment[rs..re];
-                        let sub_base = base + rs;
-                        self.for_each_streaming_chunk_ex(sub, |is_single, s, e| {
-                            if is_single {
-                                out.push(sub_base + s..sub_base + e);
+        SpanCache::with_for_len(text.len(), |mut cache| {
+            let mut emit_plain =
+                |base: usize, segment: &'a str, out: &mut Vec<std::ops::Range<usize>>| {
+                    visit_special_runs(
+                        segment,
+                        self.added_norm_sp_runs,
+                        self.added_norm_nl_runs,
+                        |is_run, rs, re| {
+                            if is_run {
+                                out.push(base + rs..base + re);
                             } else {
-                                self.push_raw_chunk_spans(&sub[s..e], sub_base + s, out);
+                                let sub = &segment[rs..re];
+                                let sub_base = base + rs;
+                                self.for_each_streaming_chunk_ex(sub, |is_single, s, e| {
+                                    if is_single {
+                                        out.push(sub_base + s..sub_base + e);
+                                    } else {
+                                        self.push_raw_chunk_spans_cached(
+                                            &sub[s..e],
+                                            sub_base + s,
+                                            cache.as_deref_mut(),
+                                            out,
+                                        );
+                                    }
+                                    true
+                                });
+                            }
+                            true
+                        },
+                    );
+                };
+            let mut emit_segment =
+                |base: usize, segment: &'a str, out: &mut Vec<std::ops::Range<usize>>| {
+                    if segment.is_empty() {
+                        return;
+                    }
+                    if let Some(norm_non_sp) = &self.added_norm_non_space {
+                        norm_non_sp.for_each_part(segment, |is_added, s, e| {
+                            if is_added {
+                                out.push(base + s..base + e);
+                            } else {
+                                emit_plain(base + s, &segment[s..e], out);
                             }
                             true
                         });
-                    }
-                    true
-                },
-            );
-        };
-        let emit_segment = |base: usize, segment: &str, out: &mut Vec<std::ops::Range<usize>>| {
-            if segment.is_empty() {
-                return;
-            }
-            if let Some(norm_non_sp) = &self.added_norm_non_space {
-                norm_non_sp.for_each_part(segment, |is_added, s, e| {
-                    if is_added {
-                        out.push(base + s..base + e);
                     } else {
-                        emit_plain(base + s, &segment[s..e], out);
+                        emit_plain(base, segment, out);
+                    }
+                };
+            if let Some(raw) = &self.added_raw {
+                raw.for_each_part(text, |is_added, start, end| {
+                    if is_added {
+                        out.push(start..end);
+                    } else {
+                        emit_segment(start, &text[start..end], out);
                     }
                     true
                 });
             } else {
-                emit_plain(base, segment, out);
+                emit_segment(0, text, out);
             }
-        };
-        if let Some(raw) = &self.added_raw {
-            raw.for_each_part(text, |is_added, start, end| {
-                if is_added {
-                    out.push(start..end);
-                } else {
-                    emit_segment(start, &text[start..end], out);
-                }
-                true
-            });
-        } else {
-            emit_segment(0, text, out);
-        }
+        });
         true
     }
 
-    fn push_raw_chunk_spans(&self, raw: &str, base: usize, out: &mut Vec<std::ops::Range<usize>>) {
+    #[inline(always)]
+    fn push_raw_chunk_spans_cached<'a>(
+        &self,
+        raw: &'a str,
+        base: usize,
+        cache: Option<&mut SpanCache<'a>>,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
         let bytes = raw.as_bytes();
         let n = bytes.len();
         if n == 0 {
@@ -2537,15 +2556,48 @@ impl MetaspaceBpe {
                 }
             }
         }
+        if let Some(cache) = cache {
+            cache.emit(base, bytes, out, |b, _, o| {
+                self.push_raw_chunk_spans_uncached(raw, b, o);
+            });
+        } else {
+            self.push_raw_chunk_spans_uncached(raw, base, out);
+        }
+    }
+
+    fn push_raw_chunk_spans_uncached(
+        &self,
+        raw: &str,
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let bytes = raw.as_bytes();
+        let n = bytes.len();
 
         // Fast ASCII direct-mapped path using `ascii_sp_ids` + L2 `ascii_sp_pairs` and compact
         // `u8` relative spans (covers ~95% of code/English/JSON chunks with zero char decoding).
         if n <= SMALL_CHUNK_MAX_SYMS && n <= u8::MAX as usize {
             if n <= COMPACT_CHUNK_MAX_SYMS {
-                if self.try_merge_small_ascii_spans_n::<COMPACT_CHUNK_MAX_SYMS>(bytes, base, out) {
+                if self.try_merge_small_ascii_spans_n::<
+                    COMPACT_CHUNK_MAX_SYMS,
+                    { COMPACT_CHUNK_MAX_SYMS + 1 },
+                >(bytes, base, out)
+                {
                     return;
                 }
-            } else if self.try_merge_small_ascii_spans_n::<SMALL_CHUNK_MAX_SYMS>(bytes, base, out) {
+            } else if n <= MID_CHUNK_MAX_SYMS {
+                if self.try_merge_small_ascii_spans_n::<
+                    MID_CHUNK_MAX_SYMS,
+                    { MID_CHUNK_MAX_SYMS + 1 },
+                >(bytes, base, out)
+                {
+                    return;
+                }
+            } else if self.try_merge_small_ascii_spans_n::<
+                SMALL_CHUNK_MAX_SYMS,
+                { SMALL_CHUNK_MAX_SYMS + 1 },
+            >(bytes, base, out)
+            {
                 return;
             }
         }
@@ -2683,13 +2735,14 @@ impl MetaspaceBpe {
         }
     }
 
-    fn try_merge_small_ascii_spans_n<const N: usize>(
+    fn try_merge_small_ascii_spans_n<const N: usize, const N1: usize>(
         &self,
         bytes: &[u8],
         base: usize,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         let mut len = bytes.len();
+        debug_assert!(len <= N && N1 == N + 1);
         if len == 0 {
             return true;
         }
@@ -2708,13 +2761,11 @@ impl MetaspaceBpe {
             out.push(base..base + 1);
             return true;
         }
-        let mut starts = [0u8; N];
-        let mut ends = [0u8; N];
+        let mut starts = [0u8; N1];
         let mut ranks = [NONE; N];
         let mut merged_ids = [0u32; N];
-        for i in 0..len {
-            starts[i] = i as u8;
-            ends[i] = (i + 1) as u8;
+        for (i, slot) in starts.iter_mut().enumerate().take(len + 1) {
+            *slot = i as u8;
         }
         for i in 0..len - 1 {
             let (rank, mid) =
@@ -2735,12 +2786,10 @@ impl MetaspaceBpe {
                 break;
             }
             ids[best_idx] = merged_ids[best_idx];
-            ends[best_idx] = ends[best_idx + 1];
             if best_idx + 2 < len {
                 ids.copy_within(best_idx + 2..len, best_idx + 1);
-                starts.copy_within(best_idx + 2..len, best_idx + 1);
-                ends.copy_within(best_idx + 2..len, best_idx + 1);
             }
+            starts.copy_within(best_idx + 2..=len, best_idx + 1);
             if best_idx + 2 < len - 1 {
                 ranks.copy_within(best_idx + 2..len - 1, best_idx + 1);
                 merged_ids.copy_within(best_idx + 2..len - 1, best_idx + 1);
@@ -2763,8 +2812,8 @@ impl MetaspaceBpe {
                 }
             }
         }
-        for i in 0..len {
-            out.push(base + starts[i] as usize..base + ends[i] as usize);
+        for w in starts[..=len].windows(2) {
+            out.push(base + usize::from(w[0])..base + usize::from(w[1]));
         }
         true
     }
@@ -2774,7 +2823,7 @@ impl MetaspaceBpe {
         ids: &mut [u32; SMALL_CHUNK_MAX_SYMS],
         starts: &mut [usize; SMALL_CHUNK_MAX_SYMS],
         ends: &mut [usize; SMALL_CHUNK_MAX_SYMS],
-        mut len: usize,
+        len: usize,
         out: &mut Vec<std::ops::Range<usize>>,
     ) {
         if len == 0 {
@@ -2784,8 +2833,52 @@ impl MetaspaceBpe {
             out.push(starts[0]..ends[0]);
             return;
         }
-        let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
-        let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+        if len <= COMPACT_CHUNK_MAX_SYMS {
+            let mut s_ids = [0u32; COMPACT_CHUNK_MAX_SYMS];
+            let mut s_starts = [0usize; COMPACT_CHUNK_MAX_SYMS];
+            let mut s_ends = [0usize; COMPACT_CHUNK_MAX_SYMS];
+            s_ids[..len].copy_from_slice(&ids[..len]);
+            s_starts[..len].copy_from_slice(&starts[..len]);
+            s_ends[..len].copy_from_slice(&ends[..len]);
+            self.finish_small_ids_spans::<COMPACT_CHUNK_MAX_SYMS>(
+                &mut s_ids,
+                &mut s_starts,
+                &mut s_ends,
+                len,
+                out,
+            );
+            return;
+        }
+        if len <= MID_CHUNK_MAX_SYMS {
+            let mut m_ids = [0u32; MID_CHUNK_MAX_SYMS];
+            let mut m_starts = [0usize; MID_CHUNK_MAX_SYMS];
+            let mut m_ends = [0usize; MID_CHUNK_MAX_SYMS];
+            m_ids[..len].copy_from_slice(&ids[..len]);
+            m_starts[..len].copy_from_slice(&starts[..len]);
+            m_ends[..len].copy_from_slice(&ends[..len]);
+            self.finish_small_ids_spans::<MID_CHUNK_MAX_SYMS>(
+                &mut m_ids,
+                &mut m_starts,
+                &mut m_ends,
+                len,
+                out,
+            );
+            return;
+        }
+        self.finish_small_ids_spans::<SMALL_CHUNK_MAX_SYMS>(ids, starts, ends, len, out);
+    }
+
+    #[inline(always)]
+    fn finish_small_ids_spans<const N: usize>(
+        &self,
+        ids: &mut [u32; N],
+        starts: &mut [usize; N],
+        ends: &mut [usize; N],
+        mut len: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let mut ranks = [NONE; N];
+        let mut merged_ids = [0u32; N];
         for i in 0..len - 1 {
             if let Some((rank, mid)) = self.merges.get(ids[i], ids[i + 1]) {
                 ranks[i] = rank;
@@ -2844,81 +2937,7 @@ impl MetaspaceBpe {
         initial_spans: &[(usize, usize)],
         out: &mut Vec<std::ops::Range<usize>>,
     ) {
-        let n = initial.len();
-        if n == 0 {
-            return;
-        }
-        if n == 1 {
-            out.push(initial_spans[0].0..initial_spans[0].1);
-            return;
-        }
-        const NONE_IDX: usize = usize::MAX;
-        struct Sym {
-            id: u32,
-            start: usize,
-            end: usize,
-            prev: usize,
-            next: usize,
-            alive: bool,
-        }
-        let mut syms = Vec::with_capacity(n);
-        for (i, (&id, &(s, e))) in initial.iter().zip(initial_spans).enumerate() {
-            syms.push(Sym {
-                id,
-                start: s,
-                end: e,
-                prev: i.wrapping_sub(1),
-                next: if i + 1 < n { i + 1 } else { NONE_IDX },
-                alive: true,
-            });
-        }
-        let mut heap: BinaryHeap<Reverse<(u32, usize, u32)>> = BinaryHeap::with_capacity(n);
-        for i in 0..n - 1 {
-            if let Some((rank, mid)) = self.merges.get(syms[i].id, syms[i + 1].id) {
-                heap.push(Reverse((rank, i, mid)));
-            }
-        }
-        while let Some(Reverse((pop_rank, p, new_id))) = heap.pop() {
-            if !syms[p].alive {
-                continue;
-            }
-            let np = syms[p].next;
-            if np == NONE_IDX || !syms[np].alive {
-                continue;
-            }
-            if self
-                .merges
-                .get(syms[p].id, syms[np].id)
-                .is_none_or(|(r, mid)| r != pop_rank || mid != new_id)
-            {
-                continue;
-            }
-            syms[p].id = new_id;
-            syms[p].end = syms[np].end;
-            syms[np].alive = false;
-            let after = syms[np].next;
-            syms[p].next = after;
-            if after != NONE_IDX {
-                syms[after].prev = p;
-            }
-            let prev = syms[p].prev;
-            if prev != NONE_IDX
-                && let Some((rank, mid)) = self.merges.get(syms[prev].id, new_id)
-            {
-                heap.push(Reverse((rank, prev, mid)));
-            }
-            if after != NONE_IDX
-                && let Some((rank, mid)) = self.merges.get(new_id, syms[after].id)
-            {
-                heap.push(Reverse((rank, p, mid)));
-            }
-        }
-        let mut cur = 0usize;
-        while cur != NONE_IDX {
-            let sym = &syms[cur];
-            out.push(sym.start..sym.end);
-            cur = sym.next;
-        }
+        crate::backends::hf_bpe::merge_large_ids_spans(&self.merges, initial, initial_spans, out);
     }
 
     pub(crate) fn count(&self, text: &str) -> u64 {

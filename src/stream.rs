@@ -20,6 +20,9 @@ const UNCACHED: u64 = u64::MAX;
 struct StreamState {
     confirmed_tokens: u64,
     tail: String,
+    /// Read cursor into `tail`: `&tail[tail_start..]` is the active unflushed suffix,
+    /// avoiding per-flush `String::drain` memmoves until compaction is amortized.
+    tail_start: usize,
     cached_total: AtomicU64,
     total_bytes: u64,
     chunk_count: u64,
@@ -36,6 +39,7 @@ impl Default for StreamState {
         Self {
             confirmed_tokens: 0,
             tail: String::new(),
+            tail_start: 0,
             cached_total: AtomicU64::new(0),
             total_bytes: 0,
             chunk_count: 0,
@@ -49,7 +53,52 @@ impl Default for StreamState {
     }
 }
 
+/// Clamp `max_cut` so `last_seam_scan_pos` never advances past a pending `\n + spaces`
+/// suffix whose indented-newline seam requires a future non-space byte to confirm.
+#[inline]
+fn clamp_pending_indent_scan(active: &[u8], max_cut: usize) -> usize {
+    if active.ends_with(b" ") {
+        let mut s = active.len();
+        while s > 0 && active[s - 1] == b' ' {
+            s -= 1;
+        }
+        if s > 0 && active[s - 1] == b'\n' && s < max_cut {
+            return s;
+        }
+    }
+    max_cut
+}
+
 impl StreamState {
+    #[inline]
+    fn active_tail(&self) -> &str {
+        &self.tail[self.tail_start..]
+    }
+
+    #[inline]
+    fn active_tail_len(&self) -> usize {
+        self.tail.len() - self.tail_start
+    }
+
+    #[inline]
+    fn advance_tail(&mut self, n: usize) {
+        self.tail_start += n;
+        if self.tail_start == self.tail.len() {
+            self.tail.clear();
+            self.tail_start = 0;
+        } else if self.tail_start >= 1024 && self.tail_start * 2 >= self.tail.len() {
+            self.tail.drain(..self.tail_start);
+            self.tail_start = 0;
+        }
+        if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.active_tail_len() <= 1024 {
+            if self.tail_start > 0 {
+                self.tail.drain(..self.tail_start);
+                self.tail_start = 0;
+            }
+            self.tail.shrink_to(1024);
+        }
+    }
+
     fn reset(&mut self) {
         self.confirmed_tokens = 0;
         if self.tail.capacity() > 4096 {
@@ -57,6 +106,7 @@ impl StreamState {
         } else {
             self.tail.clear();
         }
+        self.tail_start = 0;
         self.cached_total.store(0, Ordering::Relaxed);
         self.total_bytes = 0;
         self.chunk_count = 0;
@@ -232,20 +282,17 @@ impl StreamState {
 
         // For Kimi, flush any completed 400k-scalar window or 25k-scalar run hard resets first
         // (CoreBPE ordinary counting is infallible so state stays exact across arbitrary lengths).
-        if is_kimi && self.kimi.may_hard_split(self.tail.len()) {
-            while self.kimi.may_hard_split(self.tail.len())
-                && let (Some(cut), next_state) = self.kimi.step_chunk(&self.tail)
+        if is_kimi && self.kimi.may_hard_split(self.active_tail_len()) {
+            while self.kimi.may_hard_split(self.active_tail_len())
+                && let (Some(cut), next_state) = self.kimi.step_chunk(self.active_tail())
             {
-                let seg_tokens = counter.count_kimi_ordinary(&self.tail[..cut]);
+                let seg_tokens = counter.count_kimi_ordinary(&self.active_tail()[..cut]);
                 self.confirmed_tokens = self.confirmed_tokens.saturating_add(seg_tokens);
-                self.tail.drain(..cut);
+                self.advance_tail(cut);
                 self.has_flushed = true;
                 self.kimi = next_state;
                 self.last_seam_scan_pos = 0;
                 new_scan_pos = 0;
-            }
-            if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
-                self.tail.shrink_to(1024);
             }
             kimi_next = self.kimi;
         }
@@ -257,14 +304,16 @@ impl StreamState {
         };
 
         // On Kimi, only seam-flush when well clear (>= 64 B) of a 400k window or 25k run reset.
-        let seam_allowed = !is_kimi || self.kimi.safe_for_seam(self.tail.len(), 64);
+        let active_len = self.active_tail_len();
+        let seam_allowed = !is_kimi || self.kimi.safe_for_seam(active_len, 64);
 
-        if seam_allowed && self.tail.len() >= flush_threshold {
+        if seam_allowed && active_len >= flush_threshold {
+            let active = self.active_tail();
             let base_keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
                 // Claude only needs 16B lookahead when `<antml:` could start in the active tail;
                 // on lazy `feed` (`512B` threshold), keep 64B unconditionally to avoid per-chunk scans.
                 if eager_count {
-                    if memchr::memchr(b'<', self.tail.as_bytes()).is_some() {
+                    if memchr::memchr(b'<', active.as_bytes()).is_some() {
                         16
                     } else {
                         3
@@ -278,26 +327,27 @@ impl StreamState {
                 16
             };
             let keep_tail = base_keep_tail.max(counter.stream_blocking_tail_margin());
-            if self.tail.len() > keep_tail {
-                let max_cut = self.tail.floor_char_boundary(self.tail.len() - keep_tail);
+            if active_len > keep_tail {
+                let max_cut = active.floor_char_boundary(active_len - keep_tail);
+                let scan_floor = clamp_pending_indent_scan(active.as_bytes(), max_cut);
                 // Because `keep_tail` preserves lookahead bytes beyond `max_cut`, only `last_seam_scan_pos`
                 // itself (plus 1 byte for boundary lookahead) can become newly flushable.
                 let min_cut = self.last_seam_scan_pos.saturating_sub(1).max(1);
                 if min_cut <= max_cut
                     && let Some((cut, skip)) =
-                        counter.find_stream_flush_cut_with_skip(&self.tail, min_cut, max_cut)
+                        counter.find_stream_flush_cut_with_skip(active, min_cut, max_cut)
                 {
                     let res = if is_kimi {
-                        let (hard, next_state) = self.kimi.step_chunk(&self.tail[..cut]);
+                        let (hard, next_state) = self.kimi.step_chunk(&active[..cut]);
                         debug_assert!(hard.is_none());
                         kimi_next = next_state;
-                        Ok(counter.count_kimi_ordinary(&self.tail[..cut]))
+                        Ok(counter.count_kimi_ordinary(&active[..cut]))
                     } else {
-                        counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false)
+                        counter.count_stream_segment(&active[..cut], !self.has_flushed, false)
                     };
                     match res {
                         Ok(seg_tokens) => {
-                            flush_plan = Some((cut, skip, max_cut, seg_tokens));
+                            flush_plan = Some((cut, skip, scan_floor, seg_tokens));
                         }
                         Err(e) => {
                             self.tail.truncate(old_tail_len);
@@ -306,7 +356,7 @@ impl StreamState {
                         }
                     }
                 } else {
-                    new_scan_pos = max_cut;
+                    new_scan_pos = scan_floor;
                 }
             }
         }
@@ -314,13 +364,14 @@ impl StreamState {
         // Compute the post-push total BEFORE mutating confirmed_tokens / tail / has_flushed so
         // any error leaves StreamState 100% unchanged.
         let total = match (flush_plan, eager_count) {
-            (Some((cut, skip, max_cut, seg_tokens)), true) => {
+            (Some((cut, skip, scan_floor, seg_tokens)), true) => {
                 let drain_end = cut + skip;
-                let pending = if drain_end < self.tail.len() {
+                let active = self.active_tail();
+                let pending = if drain_end < active.len() {
                     let res = if is_kimi {
-                        Ok(counter.count_kimi_tail(&self.tail[drain_end..], kimi_next))
+                        Ok(counter.count_kimi_tail(&active[drain_end..], kimi_next))
                     } else {
-                        counter.count_stream_segment(&self.tail[drain_end..], false, true)
+                        counter.count_stream_segment(&active[drain_end..], false, true)
                     };
                     match res {
                         Ok(n) => n,
@@ -335,27 +386,21 @@ impl StreamState {
                 };
                 let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
                 self.confirmed_tokens = next_confirmed;
-                self.tail.drain(..drain_end);
-                if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
-                    self.tail.shrink_to(1024);
-                }
+                self.advance_tail(drain_end);
                 self.has_flushed = true;
                 self.kimi = kimi_next;
-                self.last_seam_scan_pos = max_cut.saturating_sub(drain_end);
+                self.last_seam_scan_pos = scan_floor.saturating_sub(drain_end);
                 Some(next_confirmed.saturating_add(pending))
             }
-            (Some((cut, skip, max_cut, seg_tokens)), false) => {
+            (Some((cut, skip, scan_floor, seg_tokens)), false) => {
                 let drain_end = cut + skip;
                 let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
                 self.confirmed_tokens = next_confirmed;
-                self.tail.drain(..drain_end);
-                if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
-                    self.tail.shrink_to(1024);
-                }
+                self.advance_tail(drain_end);
                 self.has_flushed = true;
                 self.kimi = kimi_next;
-                self.last_seam_scan_pos = max_cut.saturating_sub(drain_end);
-                if self.tail.is_empty() && next_confirmed != UNCACHED {
+                self.last_seam_scan_pos = scan_floor.saturating_sub(drain_end);
+                if self.active_tail_len() == 0 && next_confirmed != UNCACHED {
                     self.cached_total.store(next_confirmed, Ordering::Relaxed);
                 }
                 None
@@ -392,12 +437,13 @@ impl StreamState {
     }
 
     fn compute_tokens(&self, counter: &Counter) -> Result<u64, Error> {
-        let pending = if self.tail.is_empty() {
+        let active = self.active_tail();
+        let pending = if active.is_empty() {
             0
         } else if counter.is_kimi() {
-            counter.count_kimi_tail(&self.tail, self.kimi)
+            counter.count_kimi_tail(active, self.kimi)
         } else {
-            counter.count_stream_segment(&self.tail, !self.has_flushed, true)?
+            counter.count_stream_segment(active, !self.has_flushed, true)?
         };
         Ok(self.confirmed_tokens.saturating_add(pending))
     }
@@ -704,7 +750,7 @@ mod tests {
         let mut stream = c.stream();
         stream.feed(&text).unwrap();
         // An old newline must not hide a more recent, safe inline cut.
-        assert!(stream.state.tail.len() < 64, "{}", c.model().id);
+        assert!(stream.state.active_tail_len() < 64, "{}", c.model().id);
         assert_eq!(stream.tokens().unwrap(), c.text_tokens(&text).unwrap());
         for i in 1..=65 {
             let delta = format!("aB{}▁ 🙃 한글 <|im_start|> ab", " ".repeat(i));
@@ -723,7 +769,7 @@ mod tests {
         let mut text = "Heading\n".to_owned() + &"    a paragraph of text\n".repeat(150);
         let mut stream = c.stream();
         stream.feed(&text).unwrap();
-        assert!(stream.state.tail.len() < 128, "{}", c.model().id);
+        assert!(stream.state.active_tail_len() < 128, "{}", c.model().id);
         assert_eq!(stream.tokens().unwrap(), c.text_tokens(&text).unwrap());
         for i in 1..=40 {
             let delta = format!("aB{}▁ 🙃 한글\n    next line {i}\n", " ".repeat(i % 8));
@@ -770,7 +816,7 @@ mod tests {
                     "running push mismatch at step={step} end={end} ({})",
                     c.model().id
                 );
-                peak_tail = peak_tail.max(sc_push.state.tail.len());
+                peak_tail = peak_tail.max(sc_push.state.active_tail_len());
                 sc_feed.feed(delta).unwrap();
                 pos = end;
             }
@@ -1162,6 +1208,8 @@ mod tests {
             ("MiniMax-M3.1-Flash", "]<]start of speech[>["),
             ("perplexity-ai/pplx-embed-v2-context-9b", "[Q] "),
             ("K-intelligence/Midm-2.0-Base-Instruct", "</tfoot>\""),
+            ("LGAI-EXAONE/EXAONE-4.5-33B", "South Korea"),
+            ("LGAI-EXAONE/EXAONE-4.5-33B", "Sunkyoung Kim"),
         ] {
             let counter = Counter::new(model, options).unwrap();
             let sample = format!(
@@ -1172,8 +1220,93 @@ mod tests {
                 marker,
                 "trailing prose without newlines"
             );
-            assert_stream_exact_and_bounded(&counter, &sample, 96);
+            assert_stream_exact_and_bounded(&counter, &sample, 128);
         }
+    }
+
+    #[test]
+    fn indented_4b_streaming_keeps_tail_bounded_and_matches_exact_count() {
+        use crate::CustomFormat;
+
+        // Synthetic EXAONE-4.5-style SuperBPE tokenizer with pure >=2-space added tokens and
+        // a mixed-space added token ("South Korea").
+        let mut vocab = serde_json::Map::new();
+        let mut extra = 0u32;
+        for b in 0u32..256 {
+            let cp = if (33..=126).contains(&b)
+                || (161..=172).contains(&b)
+                || (174..=255).contains(&b)
+            {
+                b
+            } else {
+                let c = 256 + extra;
+                extra += 1;
+                c
+            };
+            let ch = char::from_u32(cp).unwrap();
+            vocab.insert(ch.to_string(), serde_json::json!(b));
+        }
+        let mut next_id = 256u32;
+        let mut added = Vec::new();
+        for n in 2..=16 {
+            added.push(serde_json::json!({
+                "id": next_id,
+                "content": " ".repeat(n),
+                "lstrip": false, "rstrip": false, "single_word": false,
+                "normalized": false, "special": false
+            }));
+            next_id += 1;
+        }
+        added.push(serde_json::json!({
+            "id": next_id,
+            "content": "South Korea",
+            "lstrip": false, "rstrip": false, "single_word": false,
+            "normalized": false, "special": false
+        }));
+        let tok_json = serde_json::json!({
+            "normalizer": {"type": "NFC"},
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {
+                        "type": "Split",
+                        "pattern": {"Regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?(?:\\p{L}\\p{M}*(?: \\p{L}\\p{M}*)*)+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]?|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+"},
+                        "behavior": "Isolated",
+                        "invert": false
+                    },
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+                ]
+            },
+            "added_tokens": added,
+            "model": {"type": "BPE", "vocab": vocab, "merges": []}
+        });
+        let counter = Counter::from_tokenizer_bytes(
+            "exaone45-indent-test",
+            CustomFormat::HuggingFaceJson,
+            tok_json.to_string().as_bytes(),
+        )
+        .unwrap();
+
+        let code = format!(
+            "fn main() {{\n{}\n    let country = \"South Korea\";\n}}\n",
+            "                let value_item = compute_step(123, 456);\n".repeat(40)
+        );
+        let expected = counter.text_tokens(&code).unwrap();
+        let mut sc = counter.stream();
+        let mut peak_tail = 0usize;
+        let mut pos = 0usize;
+        while pos < code.len() {
+            let end = (pos + 4).min(code.len());
+            let running = sc.push(&code[pos..end]).unwrap();
+            assert_eq!(running, counter.text_tokens(&code[..end]).unwrap());
+            peak_tail = peak_tail.max(sc.state.active_tail_len());
+            pos = end;
+        }
+        assert_eq!(sc.finish().unwrap().tokens, expected);
+        assert!(
+            peak_tail < 128,
+            "4B indented streaming tail failed to flush (peak_tail={peak_tail})"
+        );
     }
 
     #[test]

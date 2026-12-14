@@ -283,6 +283,104 @@ impl<'a, T: Copy> MergeCache<'a, T> {
     }
 }
 
+/// Per-scan direct-mapped cache of relative token byte lengths for multi-token pieces in
+/// `token_spans` (`text.len() >= MERGE_CACHE_THRESHOLD`), capped at 16,384 stored lengths (64 KiB).
+pub(super) struct SpanCache<'a> {
+    entries: [Option<(&'a [u8], u32, u32)>; MERGE_CACHE_LEN],
+    lens: Vec<u32>,
+}
+
+const MAX_SPAN_CACHE_LENS: usize = 16_384;
+
+impl<'a> SpanCache<'a> {
+    #[inline]
+    pub(super) fn new() -> Self {
+        Self {
+            entries: [None; MERGE_CACHE_LEN],
+            lens: Vec::with_capacity(512),
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn with_for_len<R>(input_len: usize, f: impl FnOnce(Option<&mut Self>) -> R) -> R {
+        #[inline(never)]
+        fn run_cached<'a, R>(f: impl FnOnce(Option<&mut SpanCache<'a>>) -> R) -> R {
+            let mut cache = SpanCache::new();
+            f(Some(&mut cache))
+        }
+        if input_len < MERGE_CACHE_THRESHOLD {
+            f(None)
+        } else {
+            run_cached(f)
+        }
+    }
+
+    /// Replay cached relative spans for `piece` at `base`, or compute via `merge` and cache
+    /// when the emitted ranges contiguously partition `base..base + piece.len()`.
+    #[inline]
+    pub(super) fn emit(
+        &mut self,
+        base: usize,
+        piece: &'a [u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+        merge: impl FnOnce(usize, &[u8], &mut Vec<std::ops::Range<usize>>),
+    ) {
+        let Ok(()) = self.try_emit(base, piece, out, |b, p, o| {
+            merge(b, p, o);
+            Ok::<_, std::convert::Infallible>(())
+        });
+    }
+
+    #[inline]
+    pub(super) fn try_emit<E>(
+        &mut self,
+        base: usize,
+        piece: &'a [u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+        merge: impl FnOnce(usize, &[u8], &mut Vec<std::ops::Range<usize>>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let len = piece.len();
+        if len < 3 {
+            return merge(base, piece, out);
+        }
+        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
+        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
+        let hash = ((prefix << 16) | suffix)
+            .wrapping_add(len as u32)
+            .wrapping_mul(0x9e37_79b9);
+        let idx = (hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize;
+        if let Some((prev, start, count)) = self.entries[idx]
+            && prev == piece
+        {
+            let s = start as usize;
+            let e = s + count as usize;
+            let mut cur = base;
+            for &tok_len in &self.lens[s..e] {
+                let next = cur + tok_len as usize;
+                out.push(cur..next);
+                cur = next;
+            }
+            return Ok(());
+        }
+        let before = out.len();
+        merge(base, piece, out)?;
+        let emitted = &out[before..];
+        if !emitted.is_empty()
+            && self.lens.len() + emitted.len() <= MAX_SPAN_CACHE_LENS
+            && emitted[0].start == base
+            && emitted[emitted.len() - 1].end == base + len
+            && emitted.windows(2).all(|w| w[0].end == w[1].start)
+        {
+            let start = self.lens.len() as u32;
+            for r in emitted {
+                self.lens.push((r.end - r.start) as u32);
+            }
+            self.entries[idx] = Some((piece, start, emitted.len() as u32));
+        }
+        Ok(())
+    }
+}
+
 /// Compact open-addressed table mapping byte slices in a single flat arena to BPE ranks.
 pub(super) struct RankTable {
     arena: Vec<u8>,
@@ -1436,14 +1534,19 @@ impl CoreBPE {
         if text.is_empty() {
             return;
         }
-        self.for_each_piece(text, |start, end| {
-            let piece = &text.as_bytes()[start..end];
-            if self.table.is_single_token_fast(piece) {
-                out.push(start..end);
-            } else {
-                self.merge_spans(start, piece, out);
-            }
-            true
+        let bytes = text.as_bytes();
+        SpanCache::with_for_len(bytes.len(), |mut cache| {
+            self.for_each_piece(text, |start, end| {
+                let piece = &bytes[start..end];
+                if self.table.is_single_token_fast(piece) {
+                    out.push(start..end);
+                } else if let Some(c) = cache.as_deref_mut() {
+                    c.emit(start, piece, out, |b, p, o| self.merge_spans(b, p, o));
+                } else {
+                    self.merge_spans(start, piece, out);
+                }
+                true
+            });
         });
     }
 
@@ -1677,20 +1780,28 @@ impl CoreBPE {
     }
 
     fn merge_spans(&self, base: usize, piece: &[u8], out: &mut Vec<std::ops::Range<usize>>) {
-        if piece.is_empty() {
-            return;
+        match piece.len() {
+            0 => {}
+            1 => out.push(base..base + 1),
+            2..=15 => self.merge_spans_u8::<16>(base, piece, out),
+            16..=31 => self.merge_spans_u8::<32>(base, piece, out),
+            32..=63 => self.merge_spans_u8::<64>(base, piece, out),
+            64..=128 => self.merge_spans_u8::<129>(base, piece, out),
+            _ => self.merge_parts_large_spans(base, piece, out),
         }
-        let mut small = [(0usize, Rank::MAX); 64];
-        let large;
-        let parts = if piece.len() < small.len() {
-            let len = self.merge_parts_into(piece, &mut small);
-            &small[..len]
-        } else {
-            large = self.merge_parts_vec(piece);
-            large.as_slice()
-        };
-        for w in parts.windows(2) {
-            out.push(base + w[0].0..base + w[1].0);
+    }
+
+    #[inline(always)]
+    fn merge_spans_u8<const N: usize>(
+        &self,
+        base: usize,
+        piece: &[u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        let mut parts = [(0u8, Rank::MAX); N];
+        let len = self.merge_parts_u8_into(piece, &mut parts);
+        for w in parts[..len].windows(2) {
+            out.push(base + usize::from(w[0].0)..base + usize::from(w[1].0));
         }
     }
 
@@ -1708,16 +1819,23 @@ impl CoreBPE {
                 }
             }
             4..=15 => self.merge_parts_u8::<16>(piece) - 1,
-            16..=63 => self.merge_parts_u8::<64>(piece) - 1,
-            _ => self.merge_parts_vec(piece).len() - 1,
+            16..=31 => self.merge_parts_u8::<32>(piece) - 1,
+            32..=63 => self.merge_parts_u8::<64>(piece) - 1,
+            64..=128 => self.merge_parts_u8::<129>(piece) - 1,
+            _ => self.merge_parts_large_count(piece),
         }
     }
 
     /// Compact `(u8, Rank)` stack-allocated leftmost BPE merge (8 bytes/entry vs 16).
     #[inline(always)]
     fn merge_parts_u8<const N: usize>(&self, piece: &[u8]) -> usize {
-        debug_assert!(!piece.is_empty() && piece.len() < N);
         let mut parts = [(0u8, Rank::MAX); N];
+        self.merge_parts_u8_into(piece, &mut parts)
+    }
+
+    #[inline(always)]
+    fn merge_parts_u8_into(&self, piece: &[u8], parts: &mut [(u8, Rank)]) -> usize {
+        debug_assert!(!piece.is_empty() && piece.len() < parts.len());
         let mut len = piece.len() + 1;
         let mut min_rank = (Rank::MAX, usize::MAX);
         let pairs = self.table.pairs.first_chunk::<PAIR_KEYS>();
@@ -1829,69 +1947,107 @@ impl CoreBPE {
         parts
     }
 
-    /// O(N log N) priority-queue + doubly-linked-list BPE merge for long pieces (`> 128` bytes),
-    /// eliminating quadratic DoS on pathological single-regex matches (e.g., 200 KB whitespace,
-    /// base64, or repeated-character runs) while preserving exact leftmost tie-breaking.
-    fn merge_parts_large(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
-        const NONE: usize = usize::MAX;
+    /// Run O(N log N) priority-queue + doubly-linked-list BPE merge on a single compact `Vec`
+    /// (`16B/node`, `16B/heap entry`, using direct `table.pairs` for initial pairs).
+    fn run_parts_large(&self, piece: &[u8]) -> (Vec<(u32, u32, u32, bool)>, usize) {
+        const NONE: u32 = u32::MAX;
         let n = piece.len();
-        let mut prev = vec![NONE; n];
-        let mut next = vec![NONE; n];
-        let mut end = vec![0usize; n];
-        let mut alive = vec![true; n];
+        assert!(n < NONE as usize, "BPE piece exceeds u32 index limit");
+        let mut nodes: Vec<(u32, u32, u32, bool)> = Vec::with_capacity(n);
         for i in 0..n {
-            if i > 0 {
-                prev[i] = i - 1;
-            }
-            if i + 1 < n {
-                next[i] = i + 1;
-            }
-            end[i] = i + 1;
+            let prev = if i == 0 { NONE } else { (i - 1) as u32 };
+            let next = if i + 1 < n { (i + 1) as u32 } else { NONE };
+            nodes.push((prev, next, (i + 1) as u32, true));
         }
 
         // Heap entries: Reverse((rank, left, right, end_right)).
         // Since `left` is the immutable byte start offset, smallest `rank` then smallest `left`
         // matches the exact leftmost-minimum merge order of `merge_parts_vec`.
-        let mut heap: BinaryHeap<Reverse<(Rank, usize, usize, usize)>> =
-            BinaryHeap::with_capacity(n);
+        let mut heap: BinaryHeap<Reverse<(Rank, u32, u32, u32)>> = BinaryHeap::with_capacity(n);
+        let pairs = self.table.pairs.first_chunk::<PAIR_KEYS>();
         for i in 0..n.saturating_sub(1) {
-            if let Some(rank) = self.table.get(&piece[i..i + 2]) {
-                heap.push(Reverse((rank, i, i + 1, i + 2)));
+            let rank = if let Some(pairs) = pairs {
+                let r = pairs[u16::from_le_bytes([piece[i], piece[i + 1]]) as usize];
+                (r != Rank::MAX).then_some(r)
+            } else {
+                self.table.get(&piece[i..i + 2])
+            };
+            if let Some(rank) = rank {
+                heap.push(Reverse((rank, i as u32, (i + 1) as u32, (i + 2) as u32)));
             }
         }
 
-        while let Some(Reverse((_, left, right, end_right))) = heap.pop() {
-            if !alive[left] || next[left] != right || !alive[right] || end[right] != end_right {
+        let mut count = n;
+        while let Some(Reverse((_, left_u32, right_u32, end_right))) = heap.pop() {
+            let left = left_u32 as usize;
+            let right = right_u32 as usize;
+            if !nodes[left].3
+                || nodes[left].1 != right_u32
+                || !nodes[right].3
+                || nodes[right].2 != end_right
+            {
                 continue;
             }
-            end[left] = end_right;
-            alive[right] = false;
-            let after = next[right];
-            next[left] = after;
-            if after != NONE {
-                prev[after] = left;
+            nodes[left].2 = end_right;
+            nodes[right].3 = false;
+            let after_u32 = nodes[right].1;
+            nodes[left].1 = after_u32;
+            if after_u32 != NONE {
+                nodes[after_u32 as usize].0 = left_u32;
             }
+            count -= 1;
 
-            let before = prev[left];
-            if before != NONE
-                && let Some(rank) = self.table.get(&piece[before..end[left]])
+            let before_u32 = nodes[left].0;
+            if before_u32 != NONE
+                && let Some(rank) = self
+                    .table
+                    .get(&piece[before_u32 as usize..end_right as usize])
             {
-                heap.push(Reverse((rank, before, left, end[left])));
+                heap.push(Reverse((rank, before_u32, left_u32, end_right)));
             }
-            if after != NONE
-                && let Some(rank) = self.table.get(&piece[left..end[after]])
-            {
-                heap.push(Reverse((rank, left, after, end[after])));
+            if after_u32 != NONE {
+                let after_end = nodes[after_u32 as usize].2;
+                if let Some(rank) = self.table.get(&piece[left..after_end as usize]) {
+                    heap.push(Reverse((rank, left_u32, after_u32, after_end)));
+                }
             }
         }
+        (nodes, count)
+    }
 
-        let mut parts = Vec::new();
-        let mut cur = 0usize;
+    fn merge_parts_large_count(&self, piece: &[u8]) -> usize {
+        self.run_parts_large(piece).1
+    }
+
+    fn merge_parts_large_spans(
+        &self,
+        base: usize,
+        piece: &[u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        const NONE: u32 = u32::MAX;
+        let (nodes, _) = self.run_parts_large(piece);
+        let mut cur = 0u32;
         while cur != NONE {
-            parts.push((cur, Rank::MAX));
-            cur = next[cur];
+            let end = nodes[cur as usize].2 as usize;
+            out.push(base + cur as usize..base + end);
+            cur = nodes[cur as usize].1;
         }
-        parts.push((n, Rank::MAX));
+    }
+
+    /// O(N log N) priority-queue + doubly-linked-list BPE merge for long pieces (`> 128` bytes),
+    /// eliminating quadratic DoS on pathological single-regex matches (e.g., 200 KB whitespace,
+    /// base64, or repeated-character runs) while preserving exact leftmost tie-breaking.
+    fn merge_parts_large(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
+        const NONE: u32 = u32::MAX;
+        let (nodes, count) = self.run_parts_large(piece);
+        let mut parts = Vec::with_capacity(count + 1);
+        let mut cur = 0u32;
+        while cur != NONE {
+            parts.push((cur as usize, Rank::MAX));
+            cur = nodes[cur as usize].1;
+        }
+        parts.push((piece.len(), Rank::MAX));
         parts
     }
 }
@@ -3981,6 +4137,205 @@ mod tests {
                 RankTable::from_arena_spans(&arena, &bad, true).is_err(),
                 "expected duplicate rejection at index {dup_idx}"
             );
+        }
+    }
+
+    #[test]
+    fn span_cache_replays_exact_spans_handles_collisions_and_skips_non_contiguous() {
+        let mut cache = SpanCache::new();
+        let mut out = Vec::new();
+        let mut calls = 0usize;
+
+        let piece_a = b"hello_world";
+        cache.emit(10, piece_a, &mut out, |base, _, o| {
+            calls += 1;
+            o.push(base..base + 5);
+            o.push(base + 5..base + 6);
+            o.push(base + 6..base + 11);
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(out, vec![10..15, 15..16, 16..21]);
+
+        out.clear();
+        cache.emit(100, piece_a, &mut out, |_, _, _| {
+            calls += 1;
+        });
+        assert_eq!(calls, 1, "expected SpanCache hit");
+        assert_eq!(out, vec![100..105, 105..106, 106..111]);
+
+        // Pieces sharing identical prefix/suffix/len hash to the same slot but must never collide.
+        let piece_b = b"heXYZ_woXld";
+        assert_eq!(piece_a.len(), piece_b.len());
+        out.clear();
+        cache.emit(200, piece_b, &mut out, |base, _, o| {
+            calls += 1;
+            o.push(base..base + 2);
+            o.push(base + 2..base + 11);
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(out, vec![200..202, 202..211]);
+
+        // Non-contiguous emitted ranges (e.g. byte-fallback on multibyte UTF-8) must not be cached.
+        let piece_c = b"non_contig";
+        out.clear();
+        cache.emit(300, piece_c, &mut out, |base, _, o| {
+            calls += 1;
+            o.push(base..base + 4);
+            o.push(base..base + 4);
+            o.push(base + 4..base + 10);
+        });
+        let before_calls = calls;
+        out.clear();
+        cache.emit(400, piece_c, &mut out, |base, _, o| {
+            calls += 1;
+            o.push(base..base + 4);
+            o.push(base..base + 4);
+            o.push(base + 4..base + 10);
+        });
+        assert_eq!(
+            calls,
+            before_calls + 1,
+            "non-contiguous spans must not cache"
+        );
+    }
+
+    #[test]
+    fn core_bpe_tiered_merge_spans_and_large_heap_match_reference() {
+        let mut entries: Vec<(Vec<u8>, Rank)> =
+            (0u8..=255).map(|b| (vec![b], Rank::from(b))).collect();
+        for (r, tok) in (256u32..).zip([
+            b"ab".as_slice(),
+            b"bc",
+            b"abc",
+            b"aa",
+            b"aaaa",
+            b"aaaaaaaa",
+            b"abcabc",
+            b"cd",
+            b"abcd",
+            b"xy",
+            b"xyz",
+            "é".as_bytes(),
+        ]) {
+            entries.push((tok.to_vec(), r));
+        }
+        let table = RankTable::from_entries(
+            entries.len(),
+            entries.iter().map(|(k, v)| (k.as_slice(), *v)),
+        )
+        .unwrap();
+        let bpe = CoreBPE {
+            table,
+            pattern: O200K_BASE_PAT_STR.to_owned(),
+            regex: OnceLock::new(),
+            special_literals: Vec::new(),
+            special_matcher: OnceLock::new(),
+            fast_ascii: CoreBPE::detect_fast_path(O200K_BASE_PAT_STR),
+        };
+
+        // Cover every stack tier (<=15, 16..=31, 32..=63, 64..=128) and the >128 large heap path.
+        let samples: Vec<Vec<u8>> = vec![
+            b"a".to_vec(),
+            b"ab".to_vec(),
+            b"abcabcd".to_vec(),
+            b"abcabcabcdabcab".to_vec(),           // 15B
+            b"abcabcabcdabcabc".to_vec(),          // 16B
+            b"a".repeat(31),                       // 31B
+            b"abcabcdxyz".repeat(4),               // 40B
+            b"a".repeat(63),                       // 63B
+            b"abcabcd".repeat(10),                 // 70B
+            b"a".repeat(128),                      // 128B
+            b"a".repeat(129),                      // 129B (large heap)
+            "abcabcdéxyz".repeat(18).into_bytes(), // >190B mixed UTF-8 (large heap)
+        ];
+        for bytes in &samples {
+            let expected_parts = bpe.merge_parts_vec(bytes);
+            let expected_spans: Vec<std::ops::Range<usize>> = expected_parts
+                .windows(2)
+                .map(|w| (17 + w[0].0)..(17 + w[1].0))
+                .collect();
+            let count = if bpe.table.is_single_token_fast(bytes) {
+                1
+            } else {
+                bpe.merge_count(bytes)
+            };
+            assert_eq!(
+                count,
+                expected_spans.len(),
+                "merge_count len={}",
+                bytes.len()
+            );
+            let mut spans = Vec::new();
+            bpe.merge_spans(17, bytes, &mut spans);
+            assert_eq!(spans, expected_spans, "merge_spans len={}", bytes.len());
+            if bytes.len() >= 2 {
+                assert_eq!(
+                    bpe.merge_parts_large_count(bytes),
+                    expected_spans.len(),
+                    "merge_parts_large_count len={}",
+                    bytes.len()
+                );
+                let mut large_spans = Vec::new();
+                bpe.merge_parts_large_spans(17, bytes, &mut large_spans);
+                assert_eq!(
+                    large_spans,
+                    expected_spans,
+                    "merge_parts_large_spans len={}",
+                    bytes.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn punct_and_digit_inline_space_seams_match_unsplit_across_all_nl_safe_scanners() {
+        type Scanner = fn(&[u8], usize) -> Option<usize>;
+        let scanners: [(&str, Scanner); 5] = [
+            ("o200k", o200k_ascii_next_safe),
+            ("llama3", |s, p| {
+                leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
+            }),
+            ("exaone45", exaone45_ascii_next_safe),
+            ("motif3", motif3_ascii_next_safe),
+            ("deepseek", deepseek_stage2_ascii_next_safe),
+        ];
+        let tokenize = |f: fn(&[u8], usize) -> Option<usize>, s: &[u8]| -> Vec<Vec<u8>> {
+            let mut out = Vec::new();
+            let mut pos = 0;
+            while pos < s.len() {
+                if let Some(end) = f(s, pos) {
+                    out.push(s[pos..end].to_vec());
+                    pos = end;
+                } else {
+                    out.push(vec![s[pos]]);
+                    pos += 1;
+                }
+            }
+            out
+        };
+        for &(name, f) in &scanners {
+            for prev in 0x21u8..0x7f {
+                if !((prev.is_ascii_punctuation() && prev != b'\'') || prev.is_ascii_digit()) {
+                    continue;
+                }
+                for next in 0x21u8..0x7f {
+                    if is_ascii_ws(next) || next == b'/' || next == b'\'' {
+                        continue;
+                    }
+                    let full = [b'a', prev, b' ', next, b'b'];
+                    let left = &full[..2];
+                    let right = &full[2..];
+                    let mut combined = tokenize(f, left);
+                    combined.extend(tokenize(f, right));
+                    assert_eq!(
+                        tokenize(f, &full),
+                        combined,
+                        "seam mismatch for {name} on prev={:?} next={:?}",
+                        prev as char,
+                        next as char
+                    );
+                }
+            }
         }
     }
 }
