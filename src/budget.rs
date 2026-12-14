@@ -1311,7 +1311,7 @@ impl Counter {
                     return Ok((start + mp.len(), mt));
                 }
                 if low_needs_exact {
-                    low_tokens = self.text_tokens(&text[start..low])?;
+                    low_tokens = count_from_start(low)?;
                 }
                 Ok((low, low_tokens))
             };

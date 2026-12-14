@@ -31,6 +31,11 @@ pub(crate) struct PrecompiledCharsmap {
     normalized: String,
     /// `ascii_identity[b]` is true when `[b]` is unchanged by `first_prefix_match`.
     ascii_identity: [bool; 128],
+    /// `spm_ascii_standalone` bitset (`[u64; 2]` for `0..128`): bit `b` is set when NO trie
+    /// entry starts with ASCII byte `b` (proving SentencePiece `longest_prefix_match` leaves
+    /// `b` untouched regardless of following bytes).
+    #[cfg(feature = "portable-spm")]
+    spm_ascii_standalone: [u64; 2],
     /// True when `"\r\n"` is unchanged by both grapheme and per-char matching.
     crlf_identity: bool,
     /// Maximum byte length of any single NUL-delimited replacement entry in `normalized`.
@@ -88,9 +93,24 @@ impl PrecompiledCharsmap {
             trie,
             normalized,
             ascii_identity: [true; 128],
+            #[cfg(feature = "portable-spm")]
+            spm_ascii_standalone: [u64::MAX, u64::MAX],
             crlf_identity: true,
             max_entry_len,
         };
+        #[cfg(feature = "portable-spm")]
+        if !map.trie.is_empty() {
+            let root_offset = da_offset(map.trie[0] as usize);
+            map.spm_ascii_standalone[0] &= !1u64;
+            for b in 1..128u8 {
+                let pos = root_offset ^ (b as usize);
+                if let Some(&u) = map.trie.get(pos)
+                    && da_label(u as usize) == b as usize
+                {
+                    map.spm_ascii_standalone[(b >> 6) as usize] &= !(1u64 << (b & 63));
+                }
+            }
+        }
         for b in 0..128u8 {
             let single = [b];
             if let Some(norm) = map.first_prefix_match(&single)
@@ -173,6 +193,118 @@ impl PrecompiledCharsmap {
             }
         }
         None
+    }
+
+    /// True when no trie rule starts with ASCII byte `b`, so SentencePiece normalization
+    /// leaves `b` verbatim regardless of what follows it.
+    #[cfg(feature = "portable-spm")]
+    #[inline(always)]
+    pub(crate) fn is_spm_ascii_standalone(&self, b: u8) -> bool {
+        b < 128 && ((self.spm_ascii_standalone[(b >> 6) as usize] >> (b & 63)) & 1) != 0
+    }
+
+    /// Returns the longest prefix match (`max_by_key(len)` over `common_prefix_search(key)`),
+    /// matching `sentencepiece-rs::Normalizer::normalize_prefix` semantics bit-for-bit.
+    #[cfg(feature = "portable-spm")]
+    #[inline]
+    fn longest_prefix_match(&self, key: &[u8]) -> Option<(&str, usize)> {
+        if self.trie.is_empty() {
+            return None;
+        }
+        let mut node_pos = da_offset(self.trie[0] as usize);
+        let mut best: Option<(usize, usize)> = None;
+        for (idx, &b) in key.iter().enumerate() {
+            node_pos ^= b as usize;
+            let Some(&u) = self.trie.get(node_pos) else {
+                break;
+            };
+            let unit = u as usize;
+            if da_label(unit) != b as usize {
+                break;
+            }
+            node_pos ^= da_offset(unit);
+            if da_has_leaf(unit)
+                && let Some(&leaf_u) = self.trie.get(node_pos)
+            {
+                let start = (leaf_u as usize) & ((1usize << 31) - 1);
+                best = Some((start, idx + 1));
+            }
+        }
+        let (start, matched_len) = best?;
+        let bytes = self.normalized.as_bytes();
+        if start >= bytes.len() {
+            return None;
+        }
+        let mut end = start;
+        while end < bytes.len() && bytes[end] != 0 {
+            end += 1;
+        }
+        self.normalized
+            .get(start..end)
+            .map(|norm| (norm, matched_len))
+    }
+
+    /// Normalize `text` using exact SentencePiece `longest_prefix_match` semantics (without
+    /// escaping spaces or prepending dummy `▁`), bulk-skipping standalone ASCII runs and
+    /// returning `Cow::Borrowed` whenever no character changes.
+    #[cfg(feature = "portable-spm")]
+    pub(crate) fn normalize_spm_raw<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let mut out: Option<String> = None;
+        let mut copied = 0usize;
+        let mut i = 0usize;
+        while i < n {
+            let b = bytes[i];
+            if self.is_spm_ascii_standalone(b) {
+                i += 1;
+                continue;
+            }
+            if let Some((norm, consumed)) = self.longest_prefix_match(&bytes[i..]) {
+                if norm.as_bytes() == &bytes[i..i + consumed] {
+                    i += consumed;
+                    continue;
+                }
+                let buf = out.get_or_insert_with(|| String::with_capacity(n));
+                buf.push_str(&text[copied..i]);
+                buf.push_str(norm);
+                i += consumed;
+                copied = i;
+            } else {
+                let ch_len = if b < 0x80 {
+                    1
+                } else {
+                    text[i..].chars().next().map_or(1, char::len_utf8)
+                };
+                i += ch_len;
+            }
+        }
+        match out {
+            Some(mut buf) => {
+                buf.push_str(&text[copied..]);
+                Cow::Owned(buf)
+            }
+            None => Cow::Borrowed(text),
+        }
+    }
+
+    /// Full SentencePiece normalization matching `sentencepiece-rs::Normalizer::normalize` when
+    /// `remove_extra_whitespaces == false`, `escape_whitespaces == true`, and `user_symbols` is empty.
+    #[cfg(all(feature = "portable-spm", test))]
+    pub(crate) fn normalize_spm_escaped(&self, text: &str, add_dummy_prefix: bool) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        let raw = self.normalize_spm_raw(text);
+        let escaped = escape_spaces(&raw, '▁');
+        if add_dummy_prefix {
+            let mut s = String::with_capacity(escaped.len() + 3);
+            s.push('▁');
+            s.push_str(&escaped);
+            s
+        } else {
+            escaped.into_owned()
+        }
     }
 
     /// Normalize `text` matching `spm_precompiled::Precompiled::normalize_string`.
@@ -353,7 +485,7 @@ pub(crate) enum NormStep {
     ReplaceRegex { regex: Regex, to: String },
     Prepend(String),
     Strip { left: bool, right: bool },
-    Precompiled(PrecompiledCharsmap),
+    Precompiled(Box<PrecompiledCharsmap>),
 }
 
 pub(crate) fn apply_norm_steps<'a>(steps: &[NormStep], text: &'a str) -> Cow<'a, str> {
@@ -584,6 +716,10 @@ pub(crate) struct MetaspaceBpe {
     /// Bitmask of pure `\n`-run lengths `1..=63` present as flag-free normalized added tokens.
     added_norm_nl_runs: u64,
     /// True when no remaining raw or normalized Aho-Corasick added token contains `\n`.
+    /// Bitmask of pure-space run lengths (`2..=63`) that deterministically collapse to a single
+    /// normal BPE token before any `(▁, non-▁)` merge can fire and never merge with neighbors
+    /// (`Gemma 4`, `Amazon Ergo`, `Nemotron-3.5-Bolt`, `Harrier`, `Sarvam`, `Granite-311M`, etc.).
+    bpe_sp_runs: u64,
     added_no_nl: bool,
     /// No added token crosses the start of an ASCII space run.
     added_space_safe: bool,
@@ -895,13 +1031,25 @@ impl MetaspaceBpe {
             ascii_cross: [u64; 256],
             sp_cross_prev: [bool; 256],
             nl_isolated: bool,
+            has_sp2_mixed: bool,
+            max_pure_sp_rank: Option<u32>,
+            min_mixed_sp_rank: u32,
         }
+        let is_pure_sp = |s: &str| -> bool {
+            let b = s.as_bytes();
+            !b.is_empty()
+                && b.len().is_multiple_of(3)
+                && b.as_chunks::<3>().0.iter().all(|c| c == SP_BYTES)
+        };
         let resolve_slice = |slice: &[RawMerge<'_>], base: usize| -> Option<ResolvedSlice> {
             let vocab = &parsed.model.vocab;
             let mut local_entries = Vec::with_capacity(slice.len());
             let mut local_cross = [0u64; 256];
             let mut local_sp = [false; 256];
             let mut local_nl = true;
+            let mut local_sp2_mixed = false;
+            let mut local_max_pure_sp: Option<u32> = None;
+            let mut local_min_mixed_sp = u32::MAX;
             let mut concat = String::with_capacity(64);
             for (i, entry) in slice.iter().enumerate() {
                 let (left, right) = entry.as_pair()?;
@@ -917,6 +1065,19 @@ impl MetaspaceBpe {
                 let Some(&merged_id) = vocab.get(concat.as_str()) else {
                     continue;
                 };
+                let rank = (base + i) as u32;
+                let l_pure = is_pure_sp(left);
+                let r_pure = is_pure_sp(right);
+                if l_pure && r_pure {
+                    local_max_pure_sp = Some(local_max_pure_sp.map_or(rank, |m| m.max(rank)));
+                } else {
+                    if l_pure || r_pure {
+                        local_min_mixed_sp = local_min_mixed_sp.min(rank);
+                    }
+                    if !local_sp2_mixed && concat.contains("▁▁") {
+                        local_sp2_mixed = true;
+                    }
+                }
                 // Mark every adjacent (char(a), char(b)) pair appearing inside any merged vocab token.
                 let mut prev_mapped: Option<u8> = None;
                 for ch in concat.chars() {
@@ -966,17 +1127,20 @@ impl MetaspaceBpe {
                 {
                     local_nl = false;
                 }
-                local_entries.push((left_id, right_id, (base + i) as u32, merged_id));
+                local_entries.push((left_id, right_id, rank, merged_id));
             }
             Some(ResolvedSlice {
                 entries: local_entries,
                 ascii_cross: local_cross,
                 sp_cross_prev: local_sp,
                 nl_isolated: local_nl,
+                has_sp2_mixed: local_sp2_mixed,
+                max_pure_sp_rank: local_max_pure_sp,
+                min_mixed_sp_rank: local_min_mixed_sp,
             })
         };
 
-        let (merges, mut sp_cross_prev, nl_isolated) = {
+        let (merges, mut sp_cross_prev, nl_isolated, sp_runs_dominant) = {
             #[cfg(feature = "parallel")]
             let resolved_chunks =
                 if parsed.model.merges.len() >= 16_384 && rayon::current_num_threads() > 1 {
@@ -1002,6 +1166,9 @@ impl MetaspaceBpe {
                 let mut total = 0usize;
                 let mut sp_cross_prev = [false; 256];
                 let mut nl_isolated = true;
+                let mut has_sp2_mixed = false;
+                let mut max_pure_sp: Option<u32> = None;
+                let mut min_mixed_sp = u32::MAX;
                 for chunk in &chunks {
                     total += chunk.entries.len();
                     for (dst, &src) in ascii_cross.iter_mut().zip(chunk.ascii_cross.iter()) {
@@ -1011,7 +1178,13 @@ impl MetaspaceBpe {
                         *dst |= src;
                     }
                     nl_isolated &= chunk.nl_isolated;
+                    has_sp2_mixed |= chunk.has_sp2_mixed;
+                    if let Some(r) = chunk.max_pure_sp_rank {
+                        max_pure_sp = Some(max_pure_sp.map_or(r, |m| m.max(r)));
+                    }
+                    min_mixed_sp = min_mixed_sp.min(chunk.min_mixed_sp_rank);
                 }
+                let dominant = !has_sp2_mixed && max_pure_sp.is_some_and(|r| r < min_mixed_sp);
                 (
                     MergeTable::build_iter(
                         total,
@@ -1019,6 +1192,7 @@ impl MetaspaceBpe {
                     )?,
                     sp_cross_prev,
                     nl_isolated,
+                    dominant,
                 )
             } else {
                 let Some(res) = resolve_slice(&parsed.model.merges, 0) else {
@@ -1027,10 +1201,15 @@ impl MetaspaceBpe {
                 for (dst, &src) in ascii_cross.iter_mut().zip(res.ascii_cross.iter()) {
                     *dst |= src;
                 }
+                let dominant = !res.has_sp2_mixed
+                    && res
+                        .max_pure_sp_rank
+                        .is_some_and(|r| r < res.min_mixed_sp_rank);
                 (
                     MergeTable::build(res.entries)?,
                     res.sp_cross_prev,
                     res.nl_isolated,
+                    dominant,
                 )
             }
 
@@ -1042,10 +1221,15 @@ impl MetaspaceBpe {
                 for (dst, &src) in ascii_cross.iter_mut().zip(res.ascii_cross.iter()) {
                     *dst |= src;
                 }
+                let dominant = !res.has_sp2_mixed
+                    && res
+                        .max_pure_sp_rank
+                        .is_some_and(|r| r < res.min_mixed_sp_rank);
                 (
                     MergeTable::build(res.entries)?,
                     res.sp_cross_prev,
                     res.nl_isolated,
+                    dominant,
                 )
             }
         };
@@ -1298,6 +1482,7 @@ impl MetaspaceBpe {
             } else {
                 0
             },
+            bpe_sp_runs: 0,
             added_no_nl,
             added_space_safe,
             #[cfg(feature = "parallel")]
@@ -1317,6 +1502,21 @@ impl MetaspaceBpe {
             norm_steps,
             pre_tok,
         };
+        if sp_runs_dominant
+            && simple_replace_space
+            && stream_prepend == StreamPrepend::None
+            && sp_id != NONE
+        {
+            let mut sp_buf = String::with_capacity(63 * 3);
+            let mut mask = 0u64;
+            for k in 1..=63usize {
+                sp_buf.push('▁');
+                if k >= 2 && model.count_bpe_chunk_uncached(&sp_buf, false, false) == 1 {
+                    mask |= 1u64 << k;
+                }
+            }
+            model.bpe_sp_runs = mask;
+        }
         // Check raw (space-unescaped) byte length so multi-space indentation tokens such as
         // Gemma 4's `▁`×11..31 (33..93 UTF-8 bytes, 11..31 raw bytes) are indexed in `verified_single`.
         let qualifies_verified = |k: &str| -> bool {
@@ -1473,37 +1673,46 @@ impl MetaspaceBpe {
                         let base = seg_start + rs;
                         let prepend_seg =
                             self.should_prepend(&text[seg_start..seg_end], seg_start, true);
-                        self.for_each_streaming_chunk(&text[base..seg_start + re], |s, e| {
-                            let rem = stop_budget.saturating_sub(*tokens);
-                            let max_eager = usize::try_from(rem.saturating_mul(16))
-                                .unwrap_or(usize::MAX)
-                                .max(4096);
-                            if e - s > max_eager {
-                                *outcome = 2;
-                                cont = false;
-                                *cut = first_over_cut.unwrap_or(base + s);
-                                return false;
-                            }
-                            let ct = self.count_raw_chunk_ex(
-                                &text[base + s..base + e],
-                                prepend_seg && rs == 0 && s == 0,
-                            );
-                            if *tokens + ct <= budget {
-                                *tokens += ct;
-                                true
-                            } else {
-                                let c = *first_over_cut.get_or_insert(base + s);
-                                if *tokens + ct <= stop_budget {
+                        self.for_each_streaming_chunk_ex(
+                            &text[base..seg_start + re],
+                            |is_single, s, e| {
+                                if !is_single {
+                                    let rem = stop_budget.saturating_sub(*tokens);
+                                    let max_eager = usize::try_from(rem.saturating_mul(16))
+                                        .unwrap_or(usize::MAX)
+                                        .max(4096);
+                                    if e - s > max_eager {
+                                        *outcome = 2;
+                                        cont = false;
+                                        *cut = first_over_cut.unwrap_or(base + s);
+                                        return false;
+                                    }
+                                }
+                                let ct = if is_single {
+                                    1
+                                } else {
+                                    self.count_raw_chunk_ex(
+                                        &text[base + s..base + e],
+                                        prepend_seg && rs == 0 && s == 0,
+                                    )
+                                };
+                                if *tokens + ct <= budget {
                                     *tokens += ct;
                                     true
                                 } else {
-                                    *outcome = 1;
-                                    cont = false;
-                                    *cut = c;
-                                    false
+                                    let c = *first_over_cut.get_or_insert(base + s);
+                                    if *tokens + ct <= stop_budget {
+                                        *tokens += ct;
+                                        true
+                                    } else {
+                                        *outcome = 1;
+                                        cont = false;
+                                        *cut = c;
+                                        false
+                                    }
                                 }
-                            }
-                        });
+                            },
+                        );
                         cont
                     }
                 },
@@ -1691,8 +1900,12 @@ impl MetaspaceBpe {
                     } else {
                         let sub = &segment[rs..re];
                         let sub_base = base + rs;
-                        self.for_each_streaming_chunk(sub, |s, e| {
-                            self.push_raw_chunk_spans(&sub[s..e], sub_base + s, out);
+                        self.for_each_streaming_chunk_ex(sub, |is_single, s, e| {
+                            if is_single {
+                                out.push(sub_base + s..sub_base + e);
+                            } else {
+                                self.push_raw_chunk_spans(&sub[s..e], sub_base + s, out);
+                            }
                             true
                         });
                     }
@@ -2324,8 +2537,12 @@ impl MetaspaceBpe {
         if self.simple_replace_space {
             let prepend_first = self.should_prepend(text, 0, true);
             let mut total = 0u64;
-            self.for_each_streaming_chunk(text, |s, e| {
-                total += self.count_raw_chunk_ex(&text[s..e], prepend_first && s == 0);
+            self.for_each_streaming_chunk_ex(text, |is_single, s, e| {
+                total += if is_single {
+                    1
+                } else {
+                    self.count_raw_chunk_ex(&text[s..e], prepend_first && s == 0)
+                };
                 true
             });
             return total;
@@ -2461,7 +2678,11 @@ impl MetaspaceBpe {
                         total += 1;
                     } else {
                         let sub = &segment[rs..re];
-                        self.for_each_streaming_chunk(sub, |s, e| {
+                        self.for_each_streaming_chunk_ex(sub, |is_single, s, e| {
+                            if is_single {
+                                total += 1;
+                                return true;
+                            }
                             let raw = &sub[s..e];
                             let prefix = prepend_sp && rs == 0 && s == 0;
                             if !prefix {
@@ -2518,22 +2739,56 @@ impl MetaspaceBpe {
     }
 
     /// Stream raw-text chunks on mathematically proven zero-crossing boundaries (both any
-    /// non-crossing ASCII pair via the 2 KiB `ascii_cross` L1 bitset and non-ASCII `▁`/`\n`
-    /// seams) without allocating a full-document `escape_spaces` copy.
-    fn for_each_streaming_chunk(&self, segment: &str, mut f: impl FnMut(usize, usize) -> bool) {
+    /// non-crossing ASCII pair via the 2 KiB `ascii_cross` L1 bitset, dominant pure-space
+    /// BPE runs via `bpe_sp_runs`, and non-ASCII `▁`/`\n` seams) without allocating a
+    /// full-document `escape_spaces` copy.
+    ///
+    /// Passes `is_known_single = true` when a dominant pure-space run (`2..=63` spaces) is
+    /// proven to collapse to exactly one BPE token with zero neighbor merges.
+    fn for_each_streaming_chunk_ex(
+        &self,
+        segment: &str,
+        mut f: impl FnMut(bool, usize, usize) -> bool,
+    ) {
         let bytes = segment.as_bytes();
         let n = bytes.len();
         if n == 0 {
             return;
         }
+        let bpe_sp_runs = self.bpe_sp_runs;
         let mut chunk_start = 0usize;
         let mut i = 1usize;
         while i < n {
             let b = bytes[i];
             let prev = bytes[i - 1];
             if (prev | b) < 128 {
+                if bpe_sp_runs != 0 && prev == b' ' && b == b' ' {
+                    let sp_start = i - 1;
+                    let mut sp_end = i + 1;
+                    while sp_end < n && bytes[sp_end] == b' ' {
+                        sp_end += 1;
+                    }
+                    let run_len = sp_end - sp_start;
+                    if run_len <= 63
+                        && ((bpe_sp_runs >> run_len) & 1) != 0
+                        && (sp_start < 3 || &bytes[sp_start - 3..sp_start] != SP_BYTES)
+                        && (sp_end + 3 > n || &bytes[sp_end..sp_end + 3] != SP_BYTES)
+                    {
+                        if sp_start > chunk_start && !f(false, chunk_start, sp_start) {
+                            return;
+                        }
+                        if !f(true, sp_start, sp_end) {
+                            return;
+                        }
+                        chunk_start = sp_end;
+                        i = sp_end + 1;
+                        continue;
+                    }
+                    i = sp_end;
+                    continue;
+                }
                 if !self.ascii_pair_crosses(prev, b) {
-                    if !f(chunk_start, i) {
+                    if !f(false, chunk_start, i) {
                         return;
                     }
                     chunk_start = i;
@@ -2553,7 +2808,7 @@ impl MetaspaceBpe {
                 && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
             let split_nl = self.nl_safe_split && ((b == b'\n') != (prev == b'\n'));
             if split_sp || split_nl {
-                if !f(chunk_start, i) {
+                if !f(false, chunk_start, i) {
                     return;
                 }
                 chunk_start = i;
@@ -2563,7 +2818,7 @@ impl MetaspaceBpe {
             }
         }
         if chunk_start < n {
-            f(chunk_start, n);
+            f(false, chunk_start, n);
         }
     }
 
@@ -3078,12 +3333,7 @@ pub(crate) fn find_safe_metaspace_splits(
             };
             let pos = scan + rel + 1;
             let b = bytes[pos];
-            if b != b'\n'
-                && b != b'\r'
-                && b != b' '
-                && (b & 0xC0) != 0x80
-                && (pos + 3 > n || &bytes[pos..pos + 3] != SP_BYTES)
-            {
+            if b != b'\n' && b != b'\r' && (b & 0xC0) != 0x80 {
                 return Some(pos);
             }
             scan = pos;
@@ -3281,7 +3531,7 @@ fn parse_norm_steps_bounded(
                     "PrecompiledCharsmap normalizer expansion exceeds safety limit".into(),
                 ));
             }
-            out.push(NormStep::Precompiled(map));
+            out.push(NormStep::Precompiled(Box::new(map)));
             Ok(true)
         }
         _ => Ok(false),
@@ -3657,5 +3907,117 @@ mod unit_tests {
                 "borrow mismatch for {s:?}"
             );
         }
+    }
+
+    #[test]
+    fn bpe_sp_runs_dominance_matches_exact_bpe() {
+        let make = |merges: serde_json::Value, extra_vocab: &[(&str, u32)]| -> MetaspaceBpe {
+            let mut vocab = serde_json::json!({
+                "<unk>": 0,
+                "▁": 1,
+                "a": 2,
+                "b": 3,
+                "\n": 4,
+                "▁▁": 5,
+                "▁▁▁": 6,
+                "▁▁▁▁": 7,
+                "▁a": 8,
+                "ab": 9,
+                "▁ab": 10
+            });
+            for &(k, id) in extra_vocab {
+                vocab[k] = serde_json::json!(id);
+            }
+            let spec = serde_json::json!({
+                "version": "1.0",
+                "added_tokens": [],
+                "normalizer": { "type": "Replace", "pattern": { "String": " " }, "content": "▁" },
+                "pre_tokenizer": null,
+                "model": {
+                    "type": "BPE",
+                    "unk_token": "<unk>",
+                    "vocab": vocab,
+                    "merges": merges
+                }
+            });
+            MetaspaceBpe::try_load(&serde_json::to_vec(&spec).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+
+        // 1. Dominant pure-space merges (ranks 0..=2 < mixed rank 3): enables bpe_sp_runs (bits 2..=4).
+        let dom = make(
+            serde_json::json!([
+                ["▁", "▁"],
+                ["▁▁", "▁"],
+                ["▁▁", "▁▁"],
+                ["▁", "a"],
+                ["a", "b"],
+                ["▁a", "b"]
+            ]),
+            &[],
+        );
+        assert_eq!(dom.bpe_sp_runs, (1u64 << 2) | (1u64 << 3) | (1u64 << 4));
+        let mut ref_dom = make(
+            serde_json::json!([
+                ["▁", "▁"],
+                ["▁▁", "▁"],
+                ["▁▁", "▁▁"],
+                ["▁", "a"],
+                ["a", "b"],
+                ["▁a", "b"]
+            ]),
+            &[],
+        );
+        ref_dom.bpe_sp_runs = 0;
+
+        let long_indented = "    ab\n   a\n     ab  a\n".repeat(4_000);
+        for s in [
+            "",
+            " ",
+            "  ",
+            "   ",
+            "    ",
+            "     ",
+            "      ",
+            " a",
+            "  ab",
+            "   ab",
+            "    ab",
+            "     ab",
+            "      ab",
+            "a  ab",
+            "a    b",
+            "  ▁a",
+            "▁  a",
+            "  \n    ab  ",
+            long_indented.as_str(),
+        ] {
+            assert_eq!(dom.count(s), ref_dom.count(s), "count mismatch on {s:?}");
+            assert_eq!(
+                dom.count_ordinary(s),
+                ref_dom.count_ordinary(s),
+                "ordinary mismatch on {s:?}"
+            );
+            assert_eq!(
+                dom.token_spans(s),
+                ref_dom.token_spans(s),
+                "spans mismatch on {s:?}"
+            );
+        }
+
+        // 2. Non-dominant (mixed ('▁','a') rank 0 < ('▁','▁') rank 1): must disable bpe_sp_runs.
+        let non_dom = make(
+            serde_json::json!([["▁", "a"], ["▁", "▁"], ["▁▁", "▁"], ["▁▁", "▁▁"]]),
+            &[],
+        );
+        assert_eq!(non_dom.bpe_sp_runs, 0);
+
+        // 3. Vocab containing mixed `▁▁a`: must disable bpe_sp_runs even if pure ranks come first.
+        let mixed_sp2 = make(
+            serde_json::json!([["▁", "▁"], ["▁▁", "▁"], ["▁▁", "a"]]),
+            &[("▁▁a", 11)],
+        );
+        assert_eq!(mixed_sp2.bpe_sp_runs, 0);
     }
 }

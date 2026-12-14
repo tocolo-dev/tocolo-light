@@ -4,6 +4,7 @@ use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, deserialize_hf_json,
     deserialize_vocab_map, normalize_nfc,
 };
+use aho_corasick::AhoCorasick;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -100,7 +101,15 @@ pub(crate) struct WordPiece {
     lowercase: bool,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
+    /// Fast conservative anchor matcher for `added_normalized`: each normalized added token
+    /// contributes its longest non-whitespace ASCII run (case-insensitive when `lowercase`),
+    /// proving zero normalized added-token matches without allocating `self.normalize(text)`.
+    added_norm_fast_guard: Option<AhoCorasick>,
     added_no_ws: bool,
+    #[cfg(feature = "parallel")]
+    added_blocking_raw: Option<AddedMatcher>,
+    #[cfg(feature = "parallel")]
+    added_blocking_norm_any: bool,
     added_after_start: u128,
     added_before_end: u128,
     added_ascii_only: bool,
@@ -227,15 +236,60 @@ impl WordPiece {
         } else {
             Some(PieceIndex::new(continuation)?)
         };
+        let is_ws_blocking = |s: &str, fl: AddedFlags| -> bool {
+            fl.lstrip
+                || fl.rstrip
+                || fl.single_word
+                || s.bytes().any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        };
         let added_no_ws = raw_entries
             .iter()
             .chain(norm_entries.iter())
-            .all(|(s, fl)| {
-                !fl.lstrip
-                    && !fl.rstrip
-                    && !fl.single_word
-                    && !s.bytes().any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-            });
+            .all(|&(s, fl)| !is_ws_blocking(s, fl));
+        #[cfg(feature = "parallel")]
+        let added_blocking_raw = if !added_no_ws {
+            let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                .iter()
+                .copied()
+                .filter(|&(s, fl)| is_ws_blocking(s, fl))
+                .collect();
+            AddedMatcher::build(&blocking)?
+        } else {
+            None
+        };
+        #[cfg(feature = "parallel")]
+        let added_blocking_norm_any =
+            !added_no_ws && norm_entries.iter().any(|&(s, fl)| is_ws_blocking(s, fl));
+        let added_norm_fast_guard = if !nfc && !norm_entries.is_empty() {
+            let mut anchors: Vec<&str> = Vec::with_capacity(norm_entries.len());
+            let mut all_anchored = true;
+            for &(s, _) in &norm_entries {
+                let best = s
+                    .split(|c: char| c.is_ascii_whitespace())
+                    .filter(|part| {
+                        !part.is_empty() && part.bytes().all(|b| (0x21..=0x7e).contains(&b))
+                    })
+                    .max_by_key(|part| part.len());
+                if let Some(anchor) = best {
+                    anchors.push(anchor);
+                } else {
+                    all_anchored = false;
+                    break;
+                }
+            }
+            if all_anchored {
+                Some(
+                    AhoCorasick::builder()
+                        .ascii_case_insensitive(lowercase)
+                        .build(&anchors)
+                        .map_err(|e| Error::Artifact(e.to_string()))?,
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         // A delimiter may be safe on just one side, e.g. before '[' or
         // after ']' in a model registering [MASK] and [CLS].
@@ -266,7 +320,12 @@ impl WordPiece {
             lowercase,
             added_raw,
             added_normalized,
+            added_norm_fast_guard,
             added_no_ws,
+            #[cfg(feature = "parallel")]
+            added_blocking_raw,
+            #[cfg(feature = "parallel")]
+            added_blocking_norm_any,
             added_after_start,
             added_before_end,
             added_ascii_only,
@@ -439,21 +498,48 @@ impl WordPiece {
         Some(crate::PrefixHint::Fits(tokens))
     }
 
+    /// Conservative check returning `true` only when ZERO normalized added tokens can match
+    /// anywhere in `self.normalize(text)` (enabling zero-alloc ASCII streaming and parallelism
+    /// on models like MPNet `<unk>` and KURE `[Q] `/`[D] `).
+    #[inline]
+    fn norm_added_absent(&self, text: &str) -> bool {
+        if self.added_normalized.is_none() {
+            return true;
+        }
+        let Some(guard) = &self.added_norm_fast_guard else {
+            return false;
+        };
+        let bytes = text.as_bytes();
+        if bytes.is_ascii() {
+            (!self.clean_text || !has_ascii_bert_deletable(bytes)) && !guard.is_match(bytes)
+        } else if !self.lowercase && !self.strip_accents {
+            (!self.clean_text || !has_any_bert_deletable(text)) && !guard.is_match(bytes)
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn count(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.added_no_ws
-            && let Some(_permit) = crate::backends::split_permit(text.len())
-        {
-            let splits = find_safe_ws_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
-            if splits.len() >= 3 {
-                use rayon::prelude::*;
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
-                    .sum();
+        if let Some(_permit) = crate::backends::split_permit(text.len()) {
+            let parallel_ok = self.added_no_ws
+                || (self
+                    .added_blocking_raw
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text))
+                    && (!self.added_blocking_norm_any || self.norm_added_absent(text)));
+            if parallel_ok {
+                let splits = find_safe_ws_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                        .sum();
+                }
             }
         }
         self.count_serial(text)
@@ -516,8 +602,9 @@ impl WordPiece {
             return 0;
         }
         // Normalized added tokens may match across whitespace or strip
-        // surrounding text. Preserve their original whole-segment matcher.
-        if self.added_normalized.is_none() {
+        // surrounding text. Skip whole-segment normalization when the fast
+        // anchor guard proves none can occur after normalization.
+        if self.norm_added_absent(segment) {
             return self.count_ordinary(segment);
         }
         let normalized = self.normalize(segment);
@@ -737,6 +824,49 @@ fn bert_normalize_text(
 #[inline]
 fn is_bert_whitespace(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r') || c.is_whitespace()
+}
+
+#[inline]
+fn has_ascii_bert_deletable(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .any(|&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
+}
+
+fn has_any_bert_deletable(text: &str) -> bool {
+    // Fast 128-byte ASCII block skip; only decode non-ASCII scalars when present.
+    let bytes = text.as_bytes();
+    let (blocks, tail) = bytes.as_chunks::<128>();
+    let mut non_ascii_start: Option<usize> = None;
+    for (idx, block) in blocks.iter().enumerate() {
+        let off = idx * 128;
+        if block.is_ascii() {
+            if let Some(s) = non_ascii_start.take()
+                && text[s..off]
+                    .chars()
+                    .any(|c| c == '\0' || c == '\u{FFFD}' || is_bert_control(c))
+            {
+                return true;
+            }
+            if has_ascii_bert_deletable(block) {
+                return true;
+            }
+        } else if non_ascii_start.is_none() {
+            non_ascii_start = Some(off);
+        }
+    }
+    let tail_off = blocks.len() * 128;
+    if let Some(s) = non_ascii_start {
+        text[s..]
+            .chars()
+            .any(|c| c == '\0' || c == '\u{FFFD}' || is_bert_control(c))
+    } else if tail.is_ascii() {
+        has_ascii_bert_deletable(tail)
+    } else {
+        text[tail_off..]
+            .chars()
+            .any(|c| c == '\0' || c == '\u{FFFD}' || is_bert_control(c))
+    }
 }
 
 #[inline]
@@ -1229,5 +1359,59 @@ mod unit_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn norm_added_absent_and_blocking_parallel_match_serial() {
+        // 1. MPNet-style: raw lstrip `<mask>` + normalized `<unk>`, lowercase=true, clean_text=true.
+        let mpnet_spec = serde_json::json!({
+            "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "lowercase": true},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "added_tokens": [
+                {"id": 10, "content": "<mask>", "lstrip": true, "rstrip": false, "single_word": false, "normalized": false, "special": true},
+                {"id": 11, "content": "<unk>", "lstrip": false, "rstrip": false, "single_word": false, "normalized": true, "special": true}
+            ],
+            "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, "hello": 1, "world": 2, "foo": 3, "##bar": 4}}
+        });
+        let mpnet = WordPiece::try_load(&serde_json::to_vec(&mpnet_spec).unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(!mpnet.added_no_ws);
+        assert!(mpnet.norm_added_absent("Hello World foobar 123!"));
+        assert!(!mpnet.norm_added_absent("contains <UNK> uppercase"));
+        assert!(!mpnet.norm_added_absent("contains <\0unk> with nul"));
+        assert!(!mpnet.norm_added_absent("non-ascii \u{226E}unk> decomposes to <"));
+
+        let big_clean = "Hello World foobar 12345!\n".repeat(6_000);
+        assert_eq!(mpnet.count(&big_clean), mpnet.count_serial(&big_clean));
+        let big_with_mask = format!("{big_clean}   <mask>  Hello <UNK> world!");
+        assert_eq!(
+            mpnet.count(&big_with_mask),
+            mpnet.count_serial(&big_with_mask)
+        );
+
+        // 2. KURE-style: normalized `[Q] ` / `[D] `, lowercase=false, strip_accents=false, clean_text=true.
+        let kure_spec = serde_json::json!({
+            "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "lowercase": false},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "added_tokens": [
+                {"id": 10, "content": "[Q] ", "lstrip": false, "rstrip": false, "single_word": false, "normalized": true, "special": false},
+                {"id": 11, "content": "[D] ", "lstrip": false, "rstrip": false, "single_word": false, "normalized": true, "special": false}
+            ],
+            "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, "Hello": 1, "world": 2, "한": 3, "##글": 4}}
+        });
+        let kure = WordPiece::try_load(&serde_json::to_vec(&kure_spec).unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(!kure.added_no_ws);
+        assert!(kure.norm_added_absent("Hello world Café 한국어 東京"));
+        assert!(!kure.norm_added_absent("[Q]\u{00A0}Hello"));
+        assert!(!kure.norm_added_absent("[Q]漢"));
+        assert!(!kure.norm_added_absent("[\u{200b}Q] Hello"));
+
+        let big_uni = "Hello world Café 한국어 東京 2026!\n".repeat(5_000);
+        assert_eq!(kure.count(&big_uni), kure.count_serial(&big_uni));
+        let big_with_q = format!("[Q]\u{00A0}{big_uni}[D] Hello");
+        assert_eq!(kure.count(&big_with_q), kure.count_serial(&big_with_q));
     }
 }

@@ -3,9 +3,7 @@
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder};
-#[cfg(feature = "parallel")]
-use crate::backends::hf_metaspace_bpe::PrecompiledCharsmap;
-use crate::backends::hf_metaspace_bpe::visit_special_runs;
+use crate::backends::hf_metaspace_bpe::{PrecompiledCharsmap, visit_special_runs};
 use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_into};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -49,6 +47,10 @@ pub(crate) struct Processor {
     /// True for identity-normalizer BPE models with `add_dummy_prefix=true` and no user pieces
     /// (e.g. Mistral v1 / `mistral-embed`), enabling zero-copy streaming and parallelization.
     identity_dummy_prefix: bool,
+    /// Pure-Rust `precompiled_charsmap` + `add_dummy_prefix` for BPE models with
+    /// `remove_extra_whitespaces == false`, `escape_whitespaces == true`, and no user pieces
+    /// (e.g. `nvidia/parakeet-tdt-0.6b-v2`), bypassing `sentencepiece-rs`'s per-char allocations.
+    precompiled_bpe: Option<(PrecompiledCharsmap, bool)>,
     byte_fallback: bool,
     /// Upper bound on raw UTF-8 source bytes per emitted token when `is_byte_bounded() && byte_fallback`.
     max_token_bytes: Option<u64>,
@@ -641,8 +643,25 @@ impl Processor {
             && identity_dummy_prefix_spec
             && !has_users
             && !proto.has_denormalizer_charsmap;
+        let precompiled_bpe = if proto.model_type == ModelType::Bpe
+            && !identity_spaces
+            && !identity_dummy_prefix
+            && !has_users
+            && !proto.has_denormalizer_charsmap
+            && !proto.spec.remove_extra_whitespaces
+            && proto.spec.escape_whitespaces
+            && !proto.spec.treat_whitespace_as_suffix
+            && !proto.spec.has_rule_tsv
+            && let Some(raw_cm) = proto.spec.charsmap
+        {
+            PrecompiledCharsmap::from_bytes(raw_cm)
+                .ok()
+                .map(|cm| (cm, proto.spec.add_dummy_prefix))
+        } else {
+            None
+        };
         let fast_identity_bpe = proto.model_type == ModelType::Bpe
-            && (identity_spaces || identity_dummy_prefix)
+            && (identity_spaces || identity_dummy_prefix || precompiled_bpe.is_some())
             && !proto.has_denormalizer_charsmap;
 
         let sp = if fast_identity_bpe {
@@ -801,7 +820,8 @@ impl Processor {
         } else {
             None
         };
-        let keep_sp = bpe_table.is_none() || (!identity_spaces && !identity_dummy_prefix);
+        let keep_sp = bpe_table.is_none()
+            || (!identity_spaces && !identity_dummy_prefix && precompiled_bpe.is_none());
         Ok(Self {
             sp: if keep_sp { sp } else { None },
             bpe_table,
@@ -822,6 +842,7 @@ impl Processor {
             user_pieces_streamable,
             identity_spaces,
             identity_dummy_prefix,
+            precompiled_bpe,
             byte_fallback,
             max_token_bytes,
             #[cfg(feature = "parallel")]
@@ -1006,6 +1027,9 @@ impl Processor {
         if self.identity_dummy_prefix {
             return self.count_streaming_top_serial_ex(table, text, true);
         }
+        if let Some((cm, add_dummy_prefix)) = &self.precompiled_bpe {
+            return self.count_precompiled_bpe(table, cm, *add_dummy_prefix, text, false);
+        }
         let norm = self
             .sp
             .as_ref()
@@ -1141,6 +1165,9 @@ impl Processor {
             }
             let _ = allow_parallel;
             return self.count_streaming_top_serial_ex(table, text, self.identity_dummy_prefix);
+        }
+        if let Some((cm, add_dummy_prefix)) = &self.precompiled_bpe {
+            return self.count_precompiled_bpe(table, cm, *add_dummy_prefix, text, allow_parallel);
         }
         let norm = if self.identity_spaces {
             escape_spaces(text, '▁')
@@ -1834,6 +1861,86 @@ impl Processor {
             return Ok(total);
         }
         self.count_streaming_raw_span_with_cache(table, text, &mut was_unknown, true, cache)
+    }
+
+    fn count_precompiled_bpe(
+        &self,
+        table: &PieceTable,
+        cm: &PrecompiledCharsmap,
+        add_dummy_prefix: bool,
+        text: &str,
+        allow_parallel: bool,
+    ) -> Result<u64, Error> {
+        if text.is_empty() {
+            return Ok(0);
+        }
+        let count_chunk = |chunk: &str, dummy_prefix: bool| -> Result<u64, Error> {
+            let norm_raw = cm.normalize_spm_raw(chunk);
+            if norm_raw.len() >= NONE as usize {
+                return Err(Error::Invalid(
+                    "input exceeds SentencePiece 4 GiB limit".into(),
+                ));
+            }
+            if norm_raw.is_empty() {
+                return if dummy_prefix {
+                    self.count_streaming_top_serial_ex(table, "", true)
+                } else {
+                    Ok(0)
+                };
+            }
+            self.count_streaming_top_serial_ex(table, &norm_raw, dummy_prefix)
+        };
+        #[cfg(feature = "parallel")]
+        if allow_parallel
+            && cm.is_spm_ascii_standalone(b' ')
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
+            let splits = crate::backends::find_parallel_splits(
+                text,
+                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                |bytes, start, limit| {
+                    let lim = limit.min(bytes.len().saturating_sub(1));
+                    let mut scan = start.max(1);
+                    while scan < lim {
+                        let Some(rel) = memchr::memchr(b' ', &bytes[scan..lim]) else {
+                            break;
+                        };
+                        let pos = scan + rel;
+                        let prev = bytes[pos - 1];
+                        let next = bytes[pos + 1];
+                        if prev != b' '
+                            && next != b' '
+                            && cm.is_spm_ascii_standalone(prev)
+                            && cm.is_spm_ascii_standalone(next)
+                            && !table.sp_cross_prev[prev as usize]
+                            && (self.byte_fallback || table.ascii_known[prev as usize])
+                        {
+                            return Some(pos);
+                        }
+                        scan = pos + 1;
+                    }
+                    None
+                },
+            );
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .try_fold(
+                        || 0u64,
+                        |acc, i| {
+                            Ok(acc
+                                + count_chunk(
+                                    &text[splits[i]..splits[i + 1]],
+                                    add_dummy_prefix && i == 0,
+                                )?)
+                        },
+                    )
+                    .try_reduce(|| 0u64, |a, b| Ok(a + b));
+            }
+        }
+        let _ = allow_parallel;
+        count_chunk(text, add_dummy_prefix)
     }
 
     fn count_streaming_top_serial_ex(
@@ -2565,7 +2672,6 @@ pub(crate) struct SpmSpec<'a> {
     add_dummy_prefix: bool,
     remove_extra_whitespaces: bool,
     escape_whitespaces: bool,
-    #[cfg(feature = "parallel")]
     treat_whitespace_as_suffix: bool,
 }
 
@@ -2578,7 +2684,6 @@ impl Default for SpmSpec<'_> {
             add_dummy_prefix: true,
             remove_extra_whitespaces: true,
             escape_whitespaces: true,
-            #[cfg(feature = "parallel")]
             treat_whitespace_as_suffix: false,
         }
     }
@@ -2711,10 +2816,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
                 let sub = read_bytes(bytes, &mut pos)?;
                 model_type = ModelType::Unigram;
                 byte_fallback = false;
-                #[cfg(feature = "parallel")]
-                {
-                    spec.treat_whitespace_as_suffix = false;
-                }
+                spec.treat_whitespace_as_suffix = false;
                 let mut spos = 0;
                 while spos < sub.len() {
                     let skey = read_varint(sub, &mut spos)?;
@@ -2734,7 +2836,6 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
                                 _ => ModelType::Unigram,
                             };
                         }
-                        #[cfg(feature = "parallel")]
                         (24, 0) => {
                             spec.treat_whitespace_as_suffix = read_varint(sub, &mut spos)? != 0;
                         }
@@ -2747,13 +2848,9 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
             }
             (3, 2) => {
                 let sub = read_bytes(bytes, &mut pos)?;
-                #[cfg(feature = "parallel")]
                 let saved_suffix = spec.treat_whitespace_as_suffix;
                 spec = SpmSpec::default();
-                #[cfg(feature = "parallel")]
-                {
-                    spec.treat_whitespace_as_suffix = saved_suffix;
-                }
+                spec.treat_whitespace_as_suffix = saved_suffix;
                 let mut spos = 0;
                 while spos < sub.len() {
                     let skey = read_varint(sub, &mut spos)?;
@@ -3047,11 +3144,15 @@ mod tests {
         let a65 = "a".repeat(65);
         let boundary = format!("{a64} {} {}", "b".repeat(65), "▁".repeat(20));
         let repeated = "🪐\u{10ffff} ▁inside abcde abXde abcde  你好 ".repeat(150);
+        let long_parallel =
+            "The quick brown fox jumps over the lazy dog. Café naïve 東京 12345!\n".repeat(2_400);
         let cases = [
             "",
             " ",
             "   ",
             "\n\n\n",
+            "\u{200b}",
+            "\u{200b}\u{200b}",
             "hello world",
             "<div>hello</div> </p> <b>> </b> >▁</ a> </b>",
             "The quick brown fox jumps over the lazy dog.\n\nCafé 南山 🧪 fn main() { println!(\"ok\"); }",
@@ -3075,6 +3176,11 @@ mod tests {
             let proc = Processor::load(&bytes).unwrap();
             let table = proc.bpe_table.as_ref().unwrap();
             let sp_ref = SentencePieceProcessor::from_serialized_model(&bytes).unwrap();
+            assert_eq!(
+                proc.count(&long_parallel).unwrap(),
+                proc.count_serial(&long_parallel).unwrap(),
+                "{repo} parallel vs serial mismatch on long_parallel"
+            );
             for text in cases {
                 let norm = if proc.identity_spaces {
                     escape_spaces(text, '▁')
@@ -3087,6 +3193,8 @@ mod tests {
                         s.push_str(&escape_spaces(text, '▁'));
                         Cow::Owned(s)
                     }
+                } else if let Some((cm, add_dummy_prefix)) = &proc.precompiled_bpe {
+                    Cow::Owned(cm.normalize_spm_escaped(text, *add_dummy_prefix))
                 } else {
                     Cow::Owned(proc.sp.as_ref().unwrap().normalize(text).unwrap())
                 };
