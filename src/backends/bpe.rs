@@ -199,13 +199,13 @@ const PAIR_KEYS: usize = 1 << 16;
 
 /// Reuse expensive piece counts only within the current scan. Each entry
 /// borrows a complete piece, so collisions never change a token count.
-pub(super) struct MergeCache<'a, T = usize> {
+pub(crate) struct MergeCache<'a, T = usize> {
     entries: [Option<(&'a [u8], T)>; MERGE_CACHE_LEN],
 }
 
 impl<'a, T: Copy> MergeCache<'a, T> {
     #[inline]
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             entries: [None; MERGE_CACHE_LEN],
         }
@@ -1200,6 +1200,29 @@ impl CoreBPE {
         if text.is_empty() {
             return 0;
         }
+        MergeCache::with_for_len(text.len(), |cache| {
+            self.count_ordinary_with_opt_cache(text, cache)
+        })
+    }
+
+    /// Count ordinary text reusing a caller-owned `MergeCache` across multiple segments
+    /// (e.g. `estimate_sampled` windows sharing the same document buffer).
+    pub(crate) fn count_ordinary_with_cache<'a>(
+        &self,
+        text: &'a str,
+        cache: &mut MergeCache<'a>,
+    ) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        self.count_ordinary_with_opt_cache(text, Some(cache))
+    }
+
+    fn count_ordinary_with_opt_cache<'a>(
+        &self,
+        text: &'a str,
+        mut cache: Option<&mut MergeCache<'a>>,
+    ) -> usize {
         // Dispatch once per call; the hottest OpenAI configurations get monomorphized
         // scanners with their pattern flags folded in as compile-time constants.
         match self.fast_ascii {
@@ -1208,63 +1231,71 @@ impl CoreBPE {
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
                 split_han: false,
-            } => return self.count_scanned(text, o200k_ascii_next_safe),
+            } => return self.count_scanned_with_cache(text, o200k_ascii_next_safe, cache),
             AsciiFastPath::SplitCase {
                 contractions,
                 digits,
                 slash_after_punct,
                 ..
             } => {
-                return self.count_scanned(text, |s, p| {
-                    split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
-                });
+                return self.count_scanned_with_cache(
+                    text,
+                    |s, p| {
+                        split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
+                    },
+                    cache,
+                );
             }
             AsciiFastPath::LeadingContraction {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
                 ..
             } => {
-                return self.count_scanned(text, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
-                });
+                return self.count_scanned_with_cache(
+                    text,
+                    |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true),
+                    cache,
+                );
             }
             AsciiFastPath::LeadingContraction {
                 digits: DigitMode::Single,
                 eof_ws_first: false,
                 ..
             } => {
-                return self.count_scanned(text, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false)
-                });
+                return self.count_scanned_with_cache(
+                    text,
+                    |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false),
+                    cache,
+                );
             }
             AsciiFastPath::LeadingContraction {
                 digits,
                 eof_ws_first,
                 ..
             } => {
-                return self.count_scanned(text, |s, p| {
-                    leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
-                });
+                return self.count_scanned_with_cache(
+                    text,
+                    |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
+                    cache,
+                );
             }
             AsciiFastPath::Gapped(pattern) => {
-                return MergeCache::with_for_len(text.len(), |mut cache| {
-                    let mut total = 0;
-                    pattern.visit(text, false, |start, end| {
-                        total += self
-                            .count_piece_cached(&text.as_bytes()[start..end], cache.as_deref_mut());
-                        true
-                    });
-                    total
+                let mut total = 0;
+                pattern.visit(text, false, |start, end| {
+                    total +=
+                        self.count_piece_cached(&text.as_bytes()[start..end], cache.as_deref_mut());
+                    true
                 });
+                return total;
             }
             AsciiFastPath::Gpt2ByteLevel => {
-                return self.count_scanned(text, gpt2_bytelevel_ascii_next_safe);
+                return self.count_scanned_with_cache(text, gpt2_bytelevel_ascii_next_safe, cache);
             }
             AsciiFastPath::Exaone45 => {
-                return self.count_scanned(text, exaone45_ascii_next_safe);
+                return self.count_scanned_with_cache(text, exaone45_ascii_next_safe, cache);
             }
             AsciiFastPath::Motif3 => {
-                return self.count_scanned(text, motif3_ascii_next_safe);
+                return self.count_scanned_with_cache(text, motif3_ascii_next_safe, cache);
             }
             AsciiFastPath::None => {}
         }
@@ -1333,7 +1364,12 @@ impl CoreBPE {
     /// Fast-path loop: scan verified ASCII pieces inline, then pure-Rust UTF-8 scanner,
     /// falling back to `fancy_regex` only for specialized patterns (e.g. Kimi Han).
     #[inline(always)]
-    fn count_scanned(&self, text: &str, scan: impl Fn(&[u8], usize) -> Option<usize>) -> usize {
+    fn count_scanned_with_cache<'a>(
+        &self,
+        text: &'a str,
+        scan: impl Fn(&[u8], usize) -> Option<usize>,
+        mut cache: Option<&mut MergeCache<'a>>,
+    ) -> usize {
         let bytes = text.as_bytes();
         let right_group3 = matches!(
             self.fast_ascii,
@@ -1342,49 +1378,45 @@ impl CoreBPE {
                 ..
             }
         );
-        MergeCache::with_for_len(text.len(), |mut cache| {
-            let mut digit_run_end = 0usize;
-            let mut pos = 0usize;
-            let mut total = 0usize;
-            let mut backtrack_errors = 0usize;
-            while pos < bytes.len() {
-                let end = if right_group3
-                    && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
-                {
-                    e
-                } else {
-                    match scan(bytes, pos)
-                        .or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos))
-                    {
-                        Some(end) => end,
-                        None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
+        let mut digit_run_end = 0usize;
+        let mut pos = 0usize;
+        let mut total = 0usize;
+        let mut backtrack_errors = 0usize;
+        while pos < bytes.len() {
+            let end = if right_group3
+                && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
+            {
+                e
+            } else {
+                match scan(bytes, pos).or_else(|| scan_utf8_fast_path(self.fast_ascii, text, pos)) {
+                    Some(end) => end,
+                    None if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS => {
+                        text.ceil_char_boundary(pos + 1)
+                    }
+                    None => match self.regex().find_from_pos(text, pos) {
+                        Ok(Some(m)) => {
+                            if m.start() > pos {
+                                pos = m.start();
+                            }
+                            m.end()
+                        }
+                        Ok(None) => break,
+                        Err(_) => {
+                            backtrack_errors += 1;
                             text.ceil_char_boundary(pos + 1)
                         }
-                        None => match self.regex().find_from_pos(text, pos) {
-                            Ok(Some(m)) => {
-                                if m.start() > pos {
-                                    pos = m.start();
-                                }
-                                m.end()
-                            }
-                            Ok(None) => break,
-                            Err(_) => {
-                                backtrack_errors += 1;
-                                text.ceil_char_boundary(pos + 1)
-                            }
-                        },
-                    }
-                };
-                if end > pos {
-                    total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut());
-                    pos = end;
-                } else {
-                    // Empty regex matches must still advance by one scalar.
-                    pos = text.ceil_char_boundary(pos + 1);
+                    },
                 }
+            };
+            if end > pos {
+                total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut());
+                pos = end;
+            } else {
+                // Empty regex matches must still advance by one scalar.
+                pos = text.ceil_char_boundary(pos + 1);
             }
-            total
-        })
+        }
+        total
     }
 
     /// Only these pretokenizers partition the entire string into nonempty

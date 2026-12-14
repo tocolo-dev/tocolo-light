@@ -1280,9 +1280,6 @@ impl MetaspaceBpe {
             let Some(merged_id) = vocab.get_concat(left, right) else {
                 return;
             };
-            concat.clear();
-            concat.push_str(left);
-            concat.push_str(right);
             let rank = rel_rank as u32;
             let l_pure = is_pure_sp(left);
             let r_pure = is_pure_sp(right);
@@ -1291,80 +1288,117 @@ impl MetaspaceBpe {
             } else if l_pure || r_pure {
                 *local_min_mixed_sp = (*local_min_mixed_sp).min(rank);
             }
-            // Single UTF-8 byte pass computing `ascii_cross`, `sp_cross_prev`,
-            // `nl_isolated`, and `has_sp2_mixed` without extra scans or `chars()` decoding.
-            let cbytes = concat.as_bytes();
-            let clen = cbytes.len();
+            // Scan `left` and `right` directly without copying into `concat` unless a rare
+            // interior `▁` (in `right`, or after byte 0 in `left`) or `<0x0A>` needs prefix context.
+            let lb = left.as_bytes();
+            let rb = right.as_bytes();
             let mut prev_mapped: u8 = 0xFF;
             let mut has_nl = false;
             let mut has_non_nl = false;
             let mut has_lt = false;
-            let mut pos = 0usize;
-            while pos < clen {
-                let b = cbytes[pos];
-                if b < 128 {
-                    if b == b'\n' {
-                        has_nl = true;
+            let mut need_sp_prefix_check = false;
+            for (part_idx, part) in [lb, rb].into_iter().enumerate() {
+                let mut pos = 0usize;
+                let plen = part.len();
+                while pos < plen {
+                    let b = part[pos];
+                    if b < 128 {
+                        if b == b'\n' {
+                            has_nl = true;
+                        } else {
+                            has_non_nl = true;
+                            if b == b'<' {
+                                has_lt = true;
+                            }
+                        }
+                        let cur = if b != b' ' { b } else { 0xFF };
+                        if prev_mapped != 0xFF && cur != 0xFF {
+                            local_cross[((prev_mapped as usize) << 1) | ((cur as usize) >> 6)] |=
+                                1u64 << (cur & 63);
+                        }
+                        prev_mapped = cur;
+                        pos += 1;
+                    } else if b == SP_BYTES[0]
+                        && pos + 3 <= plen
+                        && part[pos + 1] == SP_BYTES[1]
+                        && part[pos + 2] == SP_BYTES[2]
+                    {
+                        has_non_nl = true;
+                        if prev_mapped != 0xFF {
+                            local_cross[((prev_mapped as usize) << 1) | ((b' ' as usize) >> 6)] |=
+                                1u64 << (b' ' & 63);
+                            if prev_mapped == b' ' && !(l_pure && r_pure) {
+                                *local_sp2_mixed = true;
+                            }
+                        }
+                        if part_idx > 0 || pos >= 1 {
+                            need_sp_prefix_check = true;
+                        }
+                        prev_mapped = b' ';
+                        pos += 3;
                     } else {
                         has_non_nl = true;
-                        if b == b'<' {
-                            has_lt = true;
-                        }
+                        prev_mapped = 0xFF;
+                        pos += match b {
+                            0x80..=0xDF => 2,
+                            0xE0..=0xEF => 3,
+                            _ => 4,
+                        };
                     }
-                    let cur = if b != b' ' { b } else { 0xFF };
-                    if prev_mapped != 0xFF && cur != 0xFF {
-                        local_cross[((prev_mapped as usize) << 1) | ((cur as usize) >> 6)] |=
-                            1u64 << (cur & 63);
-                    }
-                    prev_mapped = cur;
-                    pos += 1;
-                } else if b == SP_BYTES[0]
-                    && pos + 3 <= clen
-                    && cbytes[pos + 1] == SP_BYTES[1]
-                    && cbytes[pos + 2] == SP_BYTES[2]
-                {
-                    has_non_nl = true;
-                    if prev_mapped != 0xFF {
-                        local_cross[((prev_mapped as usize) << 1) | ((b' ' as usize) >> 6)] |=
-                            1u64 << (b' ' & 63);
-                        if prev_mapped == b' ' && !(l_pure && r_pure) {
-                            *local_sp2_mixed = true;
-                        }
-                    }
-                    if pos >= 1 && (pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES) {
-                        local_sp[cbytes[pos - 1] as usize] = true;
-                        if let Some(ref bf) = byte_fallback_ids
-                            && pos >= 6
-                            && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
-                            && bf[fb as usize] != NONE
-                        {
-                            local_sp[fb as usize] = true;
-                        }
-                        if let Some(unk) = unk_token_str
-                            && cbytes[..pos].ends_with(unk.as_bytes())
-                        {
-                            *local_sp = [true; 256];
-                        }
-                    }
-                    prev_mapped = b' ';
-                    pos += 3;
-                } else {
-                    has_non_nl = true;
-                    prev_mapped = 0xFF;
-                    pos += match b {
-                        0x80..=0xDF => 2,
-                        0xE0..=0xEF => 3,
-                        _ => 4,
-                    };
                 }
             }
-            if *local_nl
-                && ((has_nl && has_non_nl)
-                    || (has_nl_fallback
-                        && has_lt
-                        && concat.contains("<0x0A>")
-                        && !concat.replace("<0x0A>", "").is_empty()))
-            {
+            if need_sp_prefix_check || (*local_nl && has_nl_fallback && has_lt) {
+                concat.clear();
+                concat.push_str(left);
+                concat.push_str(right);
+                let cbytes = concat.as_bytes();
+                let clen = cbytes.len();
+                if need_sp_prefix_check {
+                    let mut pos = 0usize;
+                    while pos < clen {
+                        let b = cbytes[pos];
+                        if b < 128 {
+                            pos += 1;
+                        } else if b == SP_BYTES[0]
+                            && pos + 3 <= clen
+                            && cbytes[pos + 1] == SP_BYTES[1]
+                            && cbytes[pos + 2] == SP_BYTES[2]
+                        {
+                            if pos >= 1 && (pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES) {
+                                local_sp[cbytes[pos - 1] as usize] = true;
+                                if let Some(ref bf) = byte_fallback_ids
+                                    && pos >= 6
+                                    && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
+                                    && bf[fb as usize] != NONE
+                                {
+                                    local_sp[fb as usize] = true;
+                                }
+                                if let Some(unk) = unk_token_str
+                                    && cbytes[..pos].ends_with(unk.as_bytes())
+                                {
+                                    *local_sp = [true; 256];
+                                }
+                            }
+                            pos += 3;
+                        } else {
+                            pos += match b {
+                                0x80..=0xDF => 2,
+                                0xE0..=0xEF => 3,
+                                _ => 4,
+                            };
+                        }
+                    }
+                }
+                if *local_nl
+                    && has_nl_fallback
+                    && has_lt
+                    && concat.contains("<0x0A>")
+                    && !concat.replace("<0x0A>", "").is_empty()
+                {
+                    *local_nl = false;
+                }
+            }
+            if *local_nl && has_nl && has_non_nl {
                 *local_nl = false;
             }
             local_entries.push((left_id, right_id, rank, merged_id));
@@ -1942,18 +1976,72 @@ impl MetaspaceBpe {
         };
         let dual_entries = index_raw_spaces && !raw_only_verified;
         let verified_with_id: Vec<(u32, &str)> = if let Some(tree) = merge_tree {
-            let mut verified_keys: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
-            let mut uncertain: Vec<(&str, u32)> = Vec::new();
-            for (k, id) in vocab.iter() {
-                if !qualifies_verified(k) {
-                    continue;
+            #[cfg(feature = "parallel")]
+            let (mut verified_keys, uncertain) = if let Some(slice) = vocab.as_unique_slice()
+                && slice.len() >= 16_384
+                && rayon::current_num_threads() > 1
+            {
+                use rayon::prelude::*;
+                type VerifiedPartition<'v> = (Vec<(u32, &'v str)>, Vec<(&'v str, u32)>);
+                let parts: Vec<VerifiedPartition<'_>> = slice
+                    .par_chunks(8_192)
+                    .map(|chunk| {
+                        let mut vk = Vec::with_capacity(chunk.len());
+                        let mut uc = Vec::new();
+                        for (k, id) in chunk {
+                            let key = k.as_ref();
+                            if !qualifies_verified(key) {
+                                continue;
+                            }
+                            if tree.is_verified(*id) {
+                                vk.push((*id, key));
+                            } else if tree.has_merge_output(*id) || !all_chars_direct(key) {
+                                uc.push((key, *id));
+                            }
+                        }
+                        (vk, uc)
+                    })
+                    .collect();
+                let vk_len: usize = parts.iter().map(|(v, _)| v.len()).sum();
+                let uc_len: usize = parts.iter().map(|(_, u)| u.len()).sum();
+                let mut vk = Vec::with_capacity(vk_len);
+                let mut uc = Vec::with_capacity(uc_len);
+                for (v, u) in parts {
+                    vk.extend_from_slice(&v);
+                    uc.extend_from_slice(&u);
                 }
-                if tree.is_verified(id) {
-                    verified_keys.push((id, k));
-                } else if tree.has_merge_output(id) || !all_chars_direct(k) {
-                    uncertain.push((k, id));
+                (vk, uc)
+            } else {
+                let mut vk: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
+                let mut uc: Vec<(&str, u32)> = Vec::new();
+                for (k, id) in vocab.iter() {
+                    if !qualifies_verified(k) {
+                        continue;
+                    }
+                    if tree.is_verified(id) {
+                        vk.push((id, k));
+                    } else if tree.has_merge_output(id) || !all_chars_direct(k) {
+                        uc.push((k, id));
+                    }
                 }
-            }
+                (vk, uc)
+            };
+            #[cfg(not(feature = "parallel"))]
+            let (mut verified_keys, uncertain) = {
+                let mut vk: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
+                let mut uc: Vec<(&str, u32)> = Vec::new();
+                for (k, id) in vocab.iter() {
+                    if !qualifies_verified(k) {
+                        continue;
+                    }
+                    if tree.is_verified(id) {
+                        vk.push((id, k));
+                    } else if tree.has_merge_output(id) || !all_chars_direct(k) {
+                        uc.push((k, id));
+                    }
+                }
+                (vk, uc)
+            };
             if !uncertain.is_empty() {
                 #[cfg(feature = "parallel")]
                 if uncertain.len() >= 512 && rayon::current_num_threads() > 1 {
@@ -2439,6 +2527,13 @@ impl MetaspaceBpe {
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         self.token_spans_with_base(text, 0, out)
+    }
+
+    #[inline]
+    pub(crate) fn supports_token_spans(&self) -> bool {
+        self.simple_replace_space
+            && self.stream_prepend == StreamPrepend::None
+            && self.sp_id != NONE
     }
 
     pub(crate) fn token_spans_with_base<'a>(
@@ -3162,6 +3257,45 @@ impl MetaspaceBpe {
         AddedMatcher::count_with(self.added_raw.as_ref(), chunk, |seg, start| {
             self.count_after_raw(seg, base_orig + start, start, allow_prepend_at_zero)
         })
+    }
+
+    /// Count an interior segment reusing a caller-owned `MergeCache` across multiple sampled
+    /// windows from the same document.
+    pub(crate) fn count_interior_with_cache<'a>(
+        &self,
+        text: &'a str,
+        cache: &mut MergeCache<'a, u64>,
+    ) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        if self.simple_replace_space {
+            return AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+                if seg.is_empty() {
+                    return 0;
+                }
+                AddedMatcher::count_with(self.added_norm_non_space.as_ref(), seg, |sub, s| {
+                    let prepend_sp = self.should_prepend(sub, start + s, false);
+                    self.count_streaming_plain_cached(sub, prepend_sp, Some(cache))
+                })
+            });
+        }
+        if self.added_normalized.is_none()
+            && matches!(
+                self.pre_tok,
+                MetaspacePreTok::Metaspace {
+                    replacement: '▁',
+                    split: true,
+                    ..
+                }
+            )
+            && self.sp_id != NONE
+        {
+            return AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+                self.count_after_raw_cached(seg, start, start, false, Some(cache))
+            });
+        }
+        self.count_serial_with_prepend(text, false)
     }
 
     fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {

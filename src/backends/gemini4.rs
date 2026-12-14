@@ -115,54 +115,93 @@ fn count_serial(
     Ok(count + encode(&text[start..])?)
 }
 
+pub(crate) fn count_with_cache<'a>(
+    sp: &Spm,
+    text: &'a str,
+    cache: &mut MergeCache<'a, (u64, bool)>,
+) -> Result<u64, Error> {
+    if text.is_empty() {
+        return Ok(0);
+    }
+    if sp.can_stream_fast() {
+        return count_serial_with_opt_cache(sp, text, false, Some(cache));
+    }
+    count_serial(sp, text, false, false)
+}
+
 fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
+    MergeCache::with_for_len(text.len(), |cache| {
+        count_serial_with_opt_cache(sp, text, ordinary_only, cache)
+    })
+}
+
+fn count_serial_with_opt_cache<'a>(
+    sp: &Spm,
+    text: &'a str,
+    ordinary_only: bool,
+    mut cache: Option<&mut MergeCache<'a, (u64, bool)>>,
+) -> Result<u64, Error> {
     let skip_user = ordinary_only || !sp.has_user_non_space_in(text);
-    MergeCache::with_for_len(text.len(), |mut cache| {
-        let bytes = text.as_bytes();
-        let n = bytes.len();
-        let mut count = 0u64;
-        let mut start = 0usize;
-        let mut i = 0usize;
-        let mut previous_lower = false;
-        while i < n {
-            let b = bytes[i];
-            if b < 0x80 {
-                if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
-                    let mut end = i + 2;
-                    while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
-                        end += 2;
-                    }
-                    if start < i {
-                        count += sp.count_streaming_segment_cached(
-                            &text[start..i],
-                            ordinary_only,
-                            skip_user,
-                            cache.as_deref_mut(),
-                        )?;
-                    }
-                    count += ((end - i) / 2).div_ceil(31) as u64;
-                    i = end;
-                    start = end;
-                    previous_lower = false;
-                    continue;
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut count = 0u64;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut previous_lower = false;
+    while i < n {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b == b'\r' && i + 1 < n && bytes[i + 1] == b'\n' {
+                let mut end = i + 2;
+                while end + 1 < n && bytes[end] == b'\r' && bytes[end + 1] == b'\n' {
+                    end += 2;
                 }
-                if previous_lower && b.is_ascii_uppercase() {
-                    if start < i {
-                        count += sp.count_streaming_segment_cached(
-                            &text[start..i],
-                            ordinary_only,
-                            skip_user,
-                            cache.as_deref_mut(),
-                        )?;
-                    }
-                    start = i;
+                if start < i {
+                    count += sp.count_streaming_segment_cached(
+                        &text[start..i],
+                        ordinary_only,
+                        skip_user,
+                        cache.as_deref_mut(),
+                    )?;
                 }
-                previous_lower = b.is_ascii_lowercase();
-                i += 1;
+                count += ((end - i) / 2).div_ceil(31) as u64;
+                i = end;
+                start = end;
+                previous_lower = false;
+                continue;
+            }
+            if previous_lower && b.is_ascii_uppercase() {
+                if start < i {
+                    count += sp.count_streaming_segment_cached(
+                        &text[start..i],
+                        ordinary_only,
+                        skip_user,
+                        cache.as_deref_mut(),
+                    )?;
+                }
+                start = i;
+            }
+            previous_lower = b.is_ascii_lowercase();
+            i += 1;
+        } else {
+            let ch = text[i..].chars().next().unwrap();
+            let clen = ch.len_utf8();
+            if ch == '▁' {
+                if start < i {
+                    count += sp.count_streaming_segment_cached(
+                        &text[start..i],
+                        ordinary_only,
+                        skip_user,
+                        cache.as_deref_mut(),
+                    )?;
+                }
+                count += 3;
+                i += clen;
+                start = i;
+                previous_lower = false;
             } else {
-                let ch = text[i..].chars().next().unwrap();
-                let clen = ch.len_utf8();
-                if ch == '▁' {
+                let category = get_general_category(ch);
+                if previous_lower && category == GeneralCategory::UppercaseLetter {
                     if start < i {
                         count += sp.count_streaming_segment_cached(
                             &text[start..i],
@@ -171,34 +210,18 @@ fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64,
                             cache.as_deref_mut(),
                         )?;
                     }
-                    count += 3;
-                    i += clen;
                     start = i;
-                    previous_lower = false;
-                } else {
-                    let category = get_general_category(ch);
-                    if previous_lower && category == GeneralCategory::UppercaseLetter {
-                        if start < i {
-                            count += sp.count_streaming_segment_cached(
-                                &text[start..i],
-                                ordinary_only,
-                                skip_user,
-                                cache.as_deref_mut(),
-                            )?;
-                        }
-                        start = i;
-                    }
-                    previous_lower = category == GeneralCategory::LowercaseLetter;
-                    i += clen;
                 }
+                previous_lower = category == GeneralCategory::LowercaseLetter;
+                i += clen;
             }
         }
-        if start < n {
-            count +=
-                sp.count_streaming_segment_cached(&text[start..], ordinary_only, skip_user, cache)?;
-        }
-        Ok(count)
-    })
+    }
+    if start < n {
+        count +=
+            sp.count_streaming_segment_cached(&text[start..], ordinary_only, skip_user, cache)?;
+    }
+    Ok(count)
 }
 
 /// Return exact contiguous UTF-8 source byte spans matching `gemini4::count`.

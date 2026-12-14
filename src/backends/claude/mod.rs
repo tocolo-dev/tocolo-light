@@ -24,7 +24,7 @@ use std::error::Error;
 use std::fmt;
 
 pub(super) use constants::is_ideographic_punctuation;
-pub(crate) use engine::may_cross_antml;
+pub(crate) use engine::{ClaudeCache, may_cross_antml};
 use model::{FamilyConfig, vocabulary};
 
 /// Byte boundary of raw whitespace absorbed by a StripWhitespace frame.
@@ -207,6 +207,23 @@ impl ClaudeTokenizer {
         }
         let config = FamilyConfig::for_version(self.version);
         engine::count_interior(&strip_namespace(text), config, vocabulary())
+    }
+
+    pub(crate) fn interior_count_with_cache<'a>(
+        self,
+        text: &'a str,
+        cache: &mut ClaudeCache<'a>,
+    ) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        let config = FamilyConfig::for_version(self.version);
+        match strip_namespace(text) {
+            Cow::Borrowed(stripped) => {
+                engine::count_interior_with_cache(stripped, config, vocabulary(), cache)
+            }
+            Cow::Owned(stripped) => engine::count_interior(&stripped, config, vocabulary()),
+        }
     }
 
     pub(crate) fn stream_chunk_count(self, text: &str, is_first: bool, is_last: bool) -> u64 {

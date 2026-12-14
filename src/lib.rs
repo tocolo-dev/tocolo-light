@@ -1886,7 +1886,115 @@ impl Counter {
             _ => unreachable!("count_kimi_tail called on non-Kimi engine"),
         }
     }
+}
 
+/// Borrowed per-worker token-piece cache hoisted on the worker's stack across sampled windows
+/// sharing a document lifetime `'a` in [`Counter::estimate_sampled`] (zero heap allocation).
+pub(crate) enum SampleCache<'a, 'c> {
+    None,
+    MergeUsize(&'c mut backends::bpe::MergeCache<'a, usize>),
+    MergeU64(&'c mut backends::bpe::MergeCache<'a, u64>),
+    #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+    MergeSpm(&'c mut backends::bpe::MergeCache<'a, (u64, bool)>),
+    Claude(&'c mut claude::ClaudeCache<'a>),
+}
+
+impl Counter {
+    /// Run `f` with a stack-allocated [`SampleCache`] matched to this counter's active backend
+    /// (zero heap allocation and zero allocator contention across parallel workers).
+    #[inline(never)]
+    pub(crate) fn with_sample_cache<'a, R>(
+        &self,
+        f: impl FnOnce(&mut SampleCache<'a, '_>) -> R,
+    ) -> R {
+        match self.engine.as_ref() {
+            Engine::Bpe(_) | Engine::Ranked(_) | Engine::Kimi(_) | Engine::HfBpe(_) => {
+                let mut c = backends::bpe::MergeCache::<usize>::new();
+                let mut sc = SampleCache::MergeUsize(&mut c);
+                f(&mut sc)
+            }
+            Engine::HfMetaspaceBpe(_) | Engine::HfUnigram(_) => {
+                let mut c = backends::bpe::MergeCache::<u64>::new();
+                let mut sc = SampleCache::MergeU64(&mut c);
+                f(&mut sc)
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(_) | Engine::Gemini4(_) => {
+                let mut c = backends::bpe::MergeCache::<(u64, bool)>::new();
+                let mut sc = SampleCache::MergeSpm(&mut c);
+                f(&mut sc)
+            }
+            Engine::ClaudeModern(_) => {
+                let mut c = claude::ClaudeCache::new();
+                let mut sc = SampleCache::Claude(&mut c);
+                f(&mut sc)
+            }
+            _ => {
+                let mut sc = SampleCache::None;
+                f(&mut sc)
+            }
+        }
+    }
+
+    /// True when `window` is guaranteed to succeed under `token_spans_into` with zero
+    /// start-of-string prefix dependence and exact zero-crossing seams via `find_stream_flush_cut`.
+    pub(crate) fn supports_edge_seam_split(&self, window: &str) -> bool {
+        match self.engine.as_ref() {
+            Engine::Bpe(bpe) => bpe.is_nl_safe(),
+            Engine::Ranked(bpe) => bpe.is_nl_safe(),
+            Engine::Kimi(bpe) => bpe.is_nl_safe() && ranked::kimi_single_chunk(window),
+            Engine::Inkling(enc) => enc.is_o200k_fast(),
+            Engine::GrokUnicode | Engine::GrokWords(_) | Engine::NovaDigits => true,
+            Engine::HfBpe(bpe) => bpe.supports_token_spans_for(window),
+            Engine::HfMetaspaceBpe(bpe) => bpe.supports_token_spans(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => {
+                sp.supports_token_spans() && sp.is_nl_isolated()
+            }
+            _ => false,
+        }
+    }
+
+    /// Count an interior slice of a larger document reusing a hoisted per-worker [`SampleCache`].
+    pub(crate) fn count_interior_with_cache<'a>(
+        &self,
+        text: &'a str,
+        cache: &mut SampleCache<'a, '_>,
+    ) -> Result<u64, Error> {
+        match (self.engine.as_ref(), cache) {
+            (Engine::Bpe(bpe), SampleCache::MergeUsize(c)) => {
+                Ok(bpe.count_ordinary_with_cache(text, c) as u64)
+            }
+            (Engine::Ranked(bpe), SampleCache::MergeUsize(c)) => {
+                Ok(bpe.count_ordinary_with_cache(text, c) as u64)
+            }
+            (Engine::Kimi(bpe), SampleCache::MergeUsize(c)) if ranked::kimi_single_chunk(text) => {
+                Ok(bpe.count_ordinary_with_cache(text, c) as u64)
+            }
+            (Engine::HfBpe(bpe), SampleCache::MergeUsize(c)) => Ok(bpe.count_with_cache(text, c)),
+            (Engine::HfMetaspaceBpe(bpe), SampleCache::MergeU64(c)) => {
+                Ok(bpe.count_interior_with_cache(text, c))
+            }
+            (Engine::HfUnigram(uni), SampleCache::MergeU64(c)) => {
+                Ok(uni.count_interior_with_cache(text, c))
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            (Engine::SentencePiece(sp), SampleCache::MergeSpm(c)) => {
+                sp.count_interior_with_cache(text, c)
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            (Engine::Gemini4(sp), SampleCache::MergeSpm(c)) => {
+                backends::gemini4::count_with_cache(sp, text, c)
+            }
+            (Engine::ClaudeModern(tokenizer), SampleCache::Claude(c)) => {
+                Ok(tokenizer.interior_count_with_cache(text, c))
+            }
+            _ => self.count_interior_slice(text),
+        }
+    }
+}
+
+impl Counter {
     /// Count an interior slice of a larger document without prompt-start framing or synthetic
     /// document-start prefixes (e.g. Claude `frame_bow`/`frame_tail` or Unigram `orig_start == 0`).
     pub(crate) fn count_interior_slice(&self, text: &str) -> Result<u64, Error> {

@@ -179,6 +179,40 @@ pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Voca
     dfa_tokens + tail_cost as u64
 }
 
+/// Count an interior chunk reusing a caller-owned `ClaudeCache` across multiple sampled windows
+/// sharing the same document lifetime `'a`.
+pub(crate) fn count_interior_with_cache<'a>(
+    text: &'a str,
+    config: FamilyConfig,
+    vocabulary: &Vocabulary,
+    cache: &mut ClaudeCache<'a>,
+) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let inner_config = FamilyConfig {
+        frame_bow: false,
+        frame_tail: FrameTail::Keep,
+        ..config
+    };
+    let norm = normalize(text);
+    let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
+    let dfa_tokens = match norm {
+        std::borrow::Cow::Borrowed(s) => {
+            let mut counter = Counter::new(vocabulary, RefCache(&mut cache.entries));
+            emit_normalized(s, inner_config, false, &mut counter);
+            counter.finish()
+        }
+        std::borrow::Cow::Owned(s) => emit_and_count(&s, inner_config, false, vocabulary),
+    };
+    let tail_cost = if trailing_nl > 0 {
+        whitespace_cost(b'\n', trailing_nl)
+    } else {
+        0
+    };
+    dfa_tokens + tail_cost as u64
+}
+
 /// Count one segment of a seam-split stream or parallel partition with exact head/tail framing.
 pub(crate) fn count_stream_chunk(
     text: &str,
@@ -292,6 +326,81 @@ fn cache_slot_index(bytes: &[u8], tag: u8) -> usize {
     (hash >> (32 - CACHE_SLOTS.ilog2())) as usize
 }
 
+/// Reusable 24 KiB direct-mapped root-transition cache for hoisting across sampled windows
+/// sharing one document slice lifetime `'a`.
+pub(crate) struct ClaudeCache<'a> {
+    entries: [CacheEntry<'a>; CACHE_SLOTS],
+}
+
+impl ClaudeCache<'_> {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: [CacheEntry::default(); CACHE_SLOTS],
+        }
+    }
+}
+
+trait CacheStore<'a> {
+    const ENABLED: bool;
+    fn lookup_or_insert(
+        &mut self,
+        bytes: &'a [u8],
+        tag: u8,
+        compute: impl FnOnce() -> (State, i64),
+    ) -> (State, i64);
+}
+
+struct NoCache;
+
+impl<'a> CacheStore<'a> for NoCache {
+    const ENABLED: bool = false;
+
+    #[inline(always)]
+    fn lookup_or_insert(
+        &mut self,
+        _bytes: &'a [u8],
+        _tag: u8,
+        compute: impl FnOnce() -> (State, i64),
+    ) -> (State, i64) {
+        compute()
+    }
+}
+
+struct RefCache<'a, 'c>(&'c mut [CacheEntry<'a>; CACHE_SLOTS]);
+
+impl<'a> CacheStore<'a> for RefCache<'a, '_> {
+    const ENABLED: bool = true;
+
+    #[inline(always)]
+    fn lookup_or_insert(
+        &mut self,
+        bytes: &'a [u8],
+        tag: u8,
+        compute: impl FnOnce() -> (State, i64),
+    ) -> (State, i64) {
+        if bytes.len() < 2 || bytes.len() > 64 {
+            return compute();
+        }
+        let idx = cache_slot_index(bytes, tag);
+        let entry = self.0[idx];
+        if (entry.delta_tag & 7) as u8 == tag && entry.key == bytes {
+            return (entry.state, i64::from(entry.delta_tag >> 3));
+        }
+        let (st, delta) = compute();
+        if let Ok(d32) = i32::try_from(delta)
+            && d32.abs() < (1 << 27)
+        {
+            self.0[idx] = CacheEntry {
+                key: bytes,
+                state: st,
+                delta_tag: (d32 << 3) | i32::from(tag),
+            };
+        }
+        (st, delta)
+    }
+}
+
 #[inline(never)]
 fn emit_and_count_cached(
     norm: &str,
@@ -299,7 +408,8 @@ fn emit_and_count_cached(
     raw_head_space: bool,
     vocabulary: &Vocabulary,
 ) -> u64 {
-    let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
+    let mut entries = [CacheEntry::default(); CACHE_SLOTS];
+    let mut counter = Counter::new(vocabulary, RefCache(&mut entries));
     emit_normalized(norm, config, raw_head_space, &mut counter);
     counter.finish()
 }
@@ -314,64 +424,32 @@ fn emit_and_count(
     if norm.len() >= CACHE_THRESHOLD_BYTES {
         emit_and_count_cached(norm, config, raw_head_space, vocabulary)
     } else {
-        let mut counter = Counter::<0>::new(vocabulary);
+        let mut counter = Counter::new(vocabulary, NoCache);
         emit_normalized(norm, config, raw_head_space, &mut counter);
         counter.finish()
     }
 }
 
-struct Counter<'a, 'v, const SLOTS: usize> {
+struct Counter<'v, C> {
     dfa: DfaCounter<'v>,
     /// Deferred single space after EOW: absorbed at zero cost if the next emission opens with
     /// BOW, or flushed through `root_space` / `dfa` before any non-BOW emission or EOF.
     pending_space: bool,
     pending_shifts: u32,
-    cache: [CacheEntry<'a>; SLOTS],
+    cache: C,
     after_eow: bool,
 }
 
-impl<'a, 'v, const SLOTS: usize> Counter<'a, 'v, SLOTS> {
+impl<'v, C> Counter<'v, C> {
     #[inline]
-    fn new(vocabulary: &'v Vocabulary) -> Self {
+    fn new(vocabulary: &'v Vocabulary, cache: C) -> Self {
         Self {
             dfa: DfaCounter::new(vocabulary),
             pending_space: false,
             pending_shifts: 0,
-            cache: [CacheEntry {
-                key: &[],
-                state: State::ROOT,
-                delta_tag: 0,
-            }; SLOTS],
+            cache,
             after_eow: false,
         }
-    }
-
-    #[inline(always)]
-    fn cache_lookup_or_insert(
-        &mut self,
-        bytes: &'a [u8],
-        tag: u8,
-        compute: impl FnOnce() -> (State, i64),
-    ) -> (State, i64) {
-        if SLOTS == 0 || bytes.len() < 2 || bytes.len() > 64 {
-            return compute();
-        }
-        let idx = cache_slot_index(bytes, tag);
-        let entry = self.cache[idx];
-        if (entry.delta_tag & 7) as u8 == tag && entry.key == bytes {
-            return (entry.state, i64::from(entry.delta_tag >> 3));
-        }
-        let (st, delta) = compute();
-        if let Ok(d32) = i32::try_from(delta)
-            && d32.abs() < (1 << 27)
-        {
-            self.cache[idx] = CacheEntry {
-                key: bytes,
-                state: st,
-                delta_tag: (d32 << 3) | i32::from(tag),
-            };
-        }
-        (st, delta)
     }
 
     #[inline(always)]
@@ -436,7 +514,7 @@ impl<'a, 'v, const SLOTS: usize> Counter<'a, 'v, SLOTS> {
     }
 }
 
-impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
+impl<'a, C: CacheStore<'a>> Output<'a> for Counter<'_, C> {
     #[inline]
     fn push(&mut self, ch: char) {
         if ch == SHIFT && self.pending_space {
@@ -494,10 +572,10 @@ impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
                 self.after_eow = right_eow;
                 return;
             }
-            if SLOTS > 0 && bytes.len() >= 2 && bytes.len() <= 64 {
+            if C::ENABLED && bytes.len() >= 2 && bytes.len() <= 64 {
                 let tag = 4 | (u8::from(left_bow) << 1) | u8::from(right_eow);
                 let vocab = self.dfa.vocabulary;
-                let (st, delta) = self.cache_lookup_or_insert(bytes, tag, || {
+                let (st, delta) = self.cache.lookup_or_insert(bytes, tag, || {
                     let mut d = DfaCounter::new(vocab);
                     if left_bow {
                         d.byte(BOW as u8);
@@ -537,10 +615,11 @@ impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
     #[inline]
     fn hard(&mut self, body: &'a str) {
         self.flush_pending_space();
-        if SLOTS > 0 && self.dfa.state == State::ROOT && body.len() >= 2 && body.len() <= 64 {
+        if C::ENABLED && self.dfa.state == State::ROOT && body.len() >= 2 && body.len() <= 64 {
             let vocab = self.dfa.vocabulary;
-            let (st, delta) =
-                self.cache_lookup_or_insert(body.as_bytes(), 1, || hard_root_cost(body, vocab));
+            let (st, delta) = self
+                .cache
+                .lookup_or_insert(body.as_bytes(), 1, || hard_root_cost(body, vocab));
             self.dfa.state = st;
             self.dfa.total += delta;
             self.after_eow = false;
@@ -599,7 +678,7 @@ impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
             return;
         }
         let vocab = self.dfa.vocabulary;
-        let (_, cost) = self.cache_lookup_or_insert(body.as_bytes(), 0, || {
+        let (_, cost) = self.cache.lookup_or_insert(body.as_bytes(), 0, || {
             (State::ROOT, word_cost(body, vocab) as i64)
         });
         // No vocabulary piece crosses a BOW except its own leading SHIFT, and
@@ -840,7 +919,8 @@ mod tests {
                 } else {
                     let norm = normalize(chunk);
                     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-                    let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
+                    let mut entries = [CacheEntry::default(); CACHE_SLOTS];
+                    let mut counter = Counter::new(vocabulary, RefCache(&mut entries));
                     let (cfg, hs) = if i == 0 {
                         (first_config, head_space)
                     } else {
@@ -1085,7 +1165,7 @@ mod tests {
                 raw_head_space(&sample),
                 vocabulary,
             );
-            let mut uncached = Counter::<0>::new(vocabulary);
+            let mut uncached = Counter::new(vocabulary, NoCache);
             emit_normalized(
                 &prepared.normalized,
                 config,

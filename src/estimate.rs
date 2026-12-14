@@ -257,17 +257,22 @@ fn align_window(text: &str, raw_start: usize, raw_end: usize, limit: usize) -> (
 
 // A 1 MiB window would otherwise reserve about 8 MiB of span storage
 // per worker on 64-bit targets even for engines without source spans.
-fn span_buffer(use_halo: bool, win: usize) -> Vec<std::ops::Range<usize>> {
-    Vec::with_capacity(if use_halo { win / 2 + 32 } else { 0 })
+fn span_buffer(use_halo: bool, win: usize, edge_only: bool) -> Vec<std::ops::Range<usize>> {
+    if !use_halo {
+        return Vec::new();
+    }
+    let full = win / 2 + 32;
+    Vec::with_capacity(if edge_only { full.min(96) } else { full })
 }
 
-fn eval_window_in_slice(
+fn eval_window_in_slice<'a>(
     counter: &Counter,
-    slice: &str,
+    slice: &'a str,
     start: usize,
     end: usize,
     use_halo: bool,
     spans_buf: &mut Vec<std::ops::Range<usize>>,
+    cache: &mut crate::SampleCache<'a, '_>,
 ) -> Result<StratumSample, Error> {
     let end = end.min(slice.len());
     if end <= start {
@@ -303,9 +308,51 @@ fn eval_window_in_slice(
             HALO_BYTES
         };
         let h_end = slice.ceil_char_boundary(end.saturating_add(lookahead).min(slice.len()));
+        let window = &slice[h_start..h_end];
         let rel_start = start - h_start;
         let rel_end = end - h_start;
-        match counter.token_spans_into(&slice[h_start..h_end], spans_buf) {
+        // Split along two proven zero-crossing seams near `rel_start` and `rel_end` when a hoisted
+        // `SampleCache` is active (or on wide >= 2 KiB windows) so `token_spans_into` only runs on
+        // the tiny halo edges (~32-80 B) while the ~90% interior uses fast cached counting.
+        if (!matches!(cache, crate::SampleCache::None) || rel_end - rel_start >= 2048)
+            && rel_end - rel_start >= 256
+            && counter.supports_edge_seam_split(window)
+        {
+            let lo_near = (rel_start + 48).min(rel_end.saturating_sub(1));
+            let lo_far = (rel_start + 192).min(rel_end.saturating_sub(1));
+            let seam_lo = counter
+                .find_stream_flush_cut(window, rel_start, lo_near)
+                .or_else(|| {
+                    (lo_far > lo_near)
+                        .then(|| counter.find_stream_flush_cut(window, lo_near + 1, lo_far))
+                        .flatten()
+                });
+            if let Some(seam_lo) = seam_lo
+                && seam_lo + 128 <= rel_end
+                && let Some(seam_hi) = counter.find_stream_flush_cut(
+                    window,
+                    rel_end.saturating_sub(192).max(seam_lo + 128),
+                    rel_end,
+                )
+            {
+                let left = if seam_lo == rel_start {
+                    0.0
+                } else {
+                    counter.token_spans_into(&window[..seam_lo], spans_buf)?;
+                    spans_buf.len() as f64 - tokens_before(spans_buf, rel_start)
+                };
+                let interior =
+                    counter.count_interior_with_cache(&window[seam_lo..seam_hi], cache)?;
+                let right = if seam_hi == rel_end {
+                    0.0
+                } else {
+                    counter.token_spans_into(&window[seam_hi..], spans_buf)?;
+                    tokens_before(spans_buf, rel_end - seam_hi)
+                };
+                return Ok(sample(left + interior as f64 + right, true));
+            }
+        }
+        match counter.token_spans_into(window, spans_buf) {
             Ok(()) => {
                 let tokens =
                     tokens_before(spans_buf, rel_end) - tokens_before(spans_buf, rel_start);
@@ -318,9 +365,9 @@ fn eval_window_in_slice(
 
     // For engines without source spans, subtract the left context's interior count.
     let h_start = slice.floor_char_boundary(start.saturating_sub(HALO_BYTES));
-    let full = counter.count_interior_slice(&slice[h_start..end])?;
+    let full = counter.count_interior_with_cache(&slice[h_start..end], cache)?;
     let prefix = if start > h_start {
-        counter.count_interior_slice(&slice[h_start..start])?
+        counter.count_interior_with_cache(&slice[h_start..start], cache)?
     } else {
         0
     };
@@ -367,7 +414,7 @@ fn run_sampled_estimator(
     options: SampleOptions,
     min_strata: usize,
     max_strata: usize,
-    eval_batch: impl Fn(&[(u64, u64)], usize) -> Result<Vec<StratumSample>, Error>,
+    mut eval_batch: impl FnMut(&[(u64, u64)], usize) -> Result<Vec<StratumSample>, Error>,
 ) -> Result<Option<SampledCount>, Error> {
     let win = options.window_bytes as u64;
     let max_budget_bytes = ((n as f64) * options.max_sample_fraction).floor() as u64;
@@ -613,6 +660,7 @@ fn eval_file_window(
     let rel_start_raw = usize::try_from(start.saturating_sub(origin)).unwrap_or(valid.len());
     let rel_end_raw = usize::try_from(end.saturating_sub(origin)).unwrap_or(valid.len());
     let (rel_start, rel_end) = align_window(valid, rel_start_raw, rel_end_raw, limit);
+    let mut no_cache = crate::SampleCache::None;
     let mut sample = eval_window_in_slice(
         counter,
         valid,
@@ -620,6 +668,7 @@ fn eval_file_window(
         rel_end,
         use_halo,
         &mut scratch.spans,
+        &mut no_cache,
     )?;
     sample.start += origin;
     Ok(sample)
@@ -696,9 +745,9 @@ impl Counter {
     /// local counting. For up to 1 MiB of effective input, so do zero estimates
     /// and samples averaging at most one observed token per window with at
     /// least 100% relative uncertainty and a zero lower bound.
-    pub fn estimate_sampled(
+    pub fn estimate_sampled<'a>(
         &self,
-        text: &str,
+        text: &'a str,
         options: SampleOptions,
     ) -> Result<SampledCount, Error> {
         let (min_strata, max_strata, win) = validate_sample_options(options)?;
@@ -721,32 +770,107 @@ impl Counter {
         }
 
         let use_halo = self.supports_token_spans();
-        let Some(mut estimate) = run_sampled_estimator(
-            self,
-            n,
-            options,
-            min_strata,
-            max_strata,
-            |targets, limit| {
-                let eval_one = |buf: &mut Vec<std::ops::Range<usize>>,
-                                &(raw_s, raw_e): &(u64, u64)| {
-                    let (s, e) = align_window(text, raw_s as usize, raw_e as usize, limit);
-                    eval_window_in_slice(self, text, s, e, use_halo, buf)
-                };
-                #[cfg(feature = "parallel")]
-                if targets.len() >= 16 {
-                    use rayon::prelude::*;
-                    return targets
-                        .par_iter()
-                        .with_min_len(4)
-                        .map_init(|| span_buffer(use_halo, win), eval_one)
-                        .collect();
-                }
-                let mut buf = span_buffer(use_halo, win);
-                targets.iter().map(|t| eval_one(&mut buf, t)).collect()
-            },
-        )?
-        else {
+        #[cfg(feature = "parallel")]
+        let num_threads = rayon::current_num_threads();
+        #[cfg(not(feature = "parallel"))]
+        let num_threads = 1usize;
+        let multi_thread = num_threads > 1;
+        let run_with_cache = |serial_cache: &mut crate::SampleCache<'a, '_>| {
+            let mut serial_buf = if multi_thread {
+                Vec::new()
+            } else {
+                span_buffer(use_halo, win, true)
+            };
+            run_sampled_estimator(
+                self,
+                n,
+                options,
+                min_strata,
+                max_strata,
+                |targets, limit| {
+                    #[cfg(feature = "parallel")]
+                    if multi_thread && targets.len() >= 16 {
+                        use rayon::prelude::*;
+                        let per_worker_min = 24usize;
+                        if targets.len() >= num_threads.saturating_mul(per_worker_min) {
+                            let chunk_len = (targets.len() / num_threads.saturating_mul(2)).max(12);
+                            let parts: Result<Vec<Vec<StratumSample>>, Error> = targets
+                                .par_chunks(chunk_len)
+                                .map(|chunk| {
+                                    self.with_sample_cache(|cache| {
+                                        let mut buf = span_buffer(use_halo, win, true);
+                                        let mut out = Vec::with_capacity(chunk.len());
+                                        for &(raw_s, raw_e) in chunk {
+                                            let (s, e) = align_window(
+                                                text,
+                                                raw_s as usize,
+                                                raw_e as usize,
+                                                limit,
+                                            );
+                                            out.push(eval_window_in_slice(
+                                                self, text, s, e, use_halo, &mut buf, cache,
+                                            )?);
+                                        }
+                                        Ok(out)
+                                    })
+                                })
+                                .collect();
+                            let parts = parts?;
+                            let mut flat = Vec::with_capacity(targets.len());
+                            for p in parts {
+                                flat.extend(p);
+                            }
+                            return Ok(flat);
+                        }
+                        return targets
+                            .par_iter()
+                            .with_min_len(4)
+                            .map_init(
+                                || span_buffer(use_halo, win, false),
+                                |buf, &(raw_s, raw_e)| {
+                                    let (s, e) =
+                                        align_window(text, raw_s as usize, raw_e as usize, limit);
+                                    let mut no_cache = crate::SampleCache::None;
+                                    eval_window_in_slice(
+                                        self,
+                                        text,
+                                        s,
+                                        e,
+                                        use_halo,
+                                        buf,
+                                        &mut no_cache,
+                                    )
+                                },
+                            )
+                            .collect();
+                    }
+                    if serial_buf.capacity() == 0 && use_halo {
+                        serial_buf = span_buffer(true, win, true);
+                    }
+                    targets
+                        .iter()
+                        .map(|&(raw_s, raw_e)| {
+                            let (s, e) = align_window(text, raw_s as usize, raw_e as usize, limit);
+                            eval_window_in_slice(
+                                self,
+                                text,
+                                s,
+                                e,
+                                use_halo,
+                                &mut serial_buf,
+                                serial_cache,
+                            )
+                        })
+                        .collect()
+                },
+            )
+        };
+        let Some(mut estimate) = (if multi_thread {
+            let mut no_cache = crate::SampleCache::None;
+            run_with_cache(&mut no_cache)?
+        } else {
+            self.with_sample_cache(run_with_cache)?
+        }) else {
             return Ok(exact_sampled_count(
                 self,
                 self.text_tokens(text)?,
@@ -818,7 +942,7 @@ impl Counter {
 
         let use_halo = self.supports_token_spans();
         let new_scratch = || FileWindowScratch {
-            spans: span_buffer(use_halo, win),
+            spans: span_buffer(use_halo, win, win >= 2048),
             read: Vec::with_capacity(win.saturating_add(HALO_BYTES + RUN_LOOKAHEAD + 16)),
         };
         #[cfg(not(any(unix, windows)))]
@@ -1112,5 +1236,76 @@ impl Counter {
             context,
             provisional: model_is_estimate,
         })
+    }
+}
+
+#[cfg(test)]
+mod wave10_sample_tests {
+    use super::*;
+    use crate::Options;
+
+    #[test]
+    fn edge_seam_split_and_sample_cache_match_full_window() {
+        let mut doc = String::new();
+        for i in 0..40 {
+            doc.push_str(&format!(
+                "pub fn compute_metric_{i}(input: &[u8]) -> usize {{\n    let mut total = {i};\n    // JSON: {{\"key_{i}\": \"value\", \"nested\": [1, 2, 3]}} — 日本語テスト 🚀\n    for &b in input {{\n        total = total.wrapping_add(b as usize);\n    }}\n    total\n}}\n"
+            ));
+        }
+        doc.push_str(&"a".repeat(200));
+        doc.push_str("\n    indented trailing line with spaces    \n");
+
+        let windows: Vec<(usize, usize)> = vec![
+            (0, 1024),
+            (17, 1041),
+            (513, 1537),
+            (1999, 3023),
+            (doc.len() - 1024, doc.len()),
+            (doc.len() - 400, doc.len() - 10),
+        ];
+
+        for model in ["gpt-6.3-astra", "gpt-4o", "claude-opus-5-5"] {
+            let Ok(counter) = Counter::new(model, Options::default()) else {
+                continue;
+            };
+            let use_halo = counter.supports_token_spans();
+            let mut spans_fast = Vec::new();
+            let mut spans_ref = Vec::new();
+            let mut no_cache = crate::SampleCache::None;
+
+            counter.with_sample_cache(|cache| {
+                for &(raw_s, raw_e) in &windows {
+                    let s = doc.floor_char_boundary(raw_s);
+                    let e = doc.floor_char_boundary(raw_e);
+                    let fast = eval_window_in_slice(
+                        &counter,
+                        &doc,
+                        s,
+                        e,
+                        use_halo,
+                        &mut spans_fast,
+                        cache,
+                    )
+                    .unwrap();
+                    let reference = eval_window_in_slice(
+                        &counter,
+                        &doc,
+                        s,
+                        e,
+                        use_halo,
+                        &mut spans_ref,
+                        &mut no_cache,
+                    )
+                    .unwrap();
+                    assert_eq!(fast.used_spans, reference.used_spans, "{model} [{s}..{e}]");
+                    assert!(
+                        (fast.tokens - reference.tokens).abs() < 1e-12,
+                        "{model} [{s}..{e}]: fast={} ref={}",
+                        fast.tokens,
+                        reference.tokens
+                    );
+                }
+            });
+        }
     }
 }

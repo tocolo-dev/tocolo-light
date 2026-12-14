@@ -423,6 +423,7 @@ impl MergeTable {
                 true
             };
 
+        let atomic_verified = verified_count;
         let mut origins = vec![
             MergeOrigin {
                 left: u32::MAX,
@@ -474,7 +475,14 @@ impl MergeTable {
                         let h = 1 + hl.max(hr);
                         origins[m] = MergeOrigin { left, right, rank };
                         height[m] = h;
-                        levels[h as usize].push(merged_id);
+                        if h == 1 && !self.has_duplicate_pairs {
+                            // Both children are atomic leaves (`hl == 0 && hr == 0`) with no
+                            // duplicate pair ranks: `check_pair` is trivially true.
+                            flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
+                            verified_count += 1;
+                        } else {
+                            levels[h as usize].push(merged_id);
+                        }
                     }
                 }
             }
@@ -515,6 +523,7 @@ impl MergeTable {
                 });
             }
             // Reset partial single-origin state before chronological multi-origin sweep.
+            verified_count = atomic_verified;
             for i in 0..n {
                 flags[i] &= FLAG_SEEN | FLAG_ATOMIC;
                 if (flags[i] & FLAG_ATOMIC) != 0 {
@@ -530,7 +539,7 @@ impl MergeTable {
         // Chronological multi-origin verification.
         // Because BPE is deterministic on each unique vocab string and `check_pair` is sound,
         // a token's unique valid final merge can be resolved in parallel wavefronts once both of
-        // its children are verified (preserving exact rank order via ordered `par_iter().collect()`).
+        // its children are verified (preserving exact rank order via ordered chunk flattening).
         #[cfg(feature = "parallel")]
         if total_merges >= 16_384 && rayon::current_num_threads() > 1 {
             use rayon::prelude::*;
@@ -570,57 +579,103 @@ impl MergeTable {
                     }
                 }
             }
-            let mut ready: Vec<MergeEntry> = Vec::new();
             let mut next_pending: Vec<MergeEntry> = Vec::new();
+            let mut passed: Vec<MergeEntry> = Vec::new();
             while !pending.is_empty() {
-                ready.clear();
-                next_pending.clear();
-                for &(left, right, rank, merged_id) in &pending {
-                    let m = merged_id as usize;
-                    if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
-                        continue;
-                    }
-                    let l = left as usize;
-                    let r = right as usize;
-                    if (flags[l] & flags[r] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
-                        if height[l] < MAX_TREE_HEIGHT && height[r] < MAX_TREE_HEIGHT {
-                            ready.push((left, right, rank, merged_id));
+                let any_passed = if pending.len() >= 16_384 {
+                    let flags_ref = &flags;
+                    let height_ref = &height;
+                    let origins_ref = &origins;
+                    let chunks_out: Vec<(Vec<MergeEntry>, Vec<MergeEntry>)> = pending
+                        .par_chunks(8_192)
+                        .map(|chunk| {
+                            let mut local_passed = Vec::new();
+                            let mut local_next = Vec::with_capacity(chunk.len() / 2);
+                            for &(left, right, rank, merged_id) in chunk {
+                                let m = merged_id as usize;
+                                if (flags_ref[m] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
+                                    continue;
+                                }
+                                let l = left as usize;
+                                let r = right as usize;
+                                if (flags_ref[l] & flags_ref[r] & VerifiedMergeTree::FLAG_VERIFIED)
+                                    != 0
+                                {
+                                    if height_ref[l] < MAX_TREE_HEIGHT
+                                        && height_ref[r] < MAX_TREE_HEIGHT
+                                        && check_pair(
+                                            left,
+                                            right,
+                                            rank,
+                                            merged_id,
+                                            flags_ref,
+                                            origins_ref,
+                                        )
+                                    {
+                                        local_passed.push((left, right, rank, merged_id));
+                                    }
+                                } else {
+                                    local_next.push((left, right, rank, merged_id));
+                                }
+                            }
+                            (local_passed, local_next)
+                        })
+                        .collect();
+                    let mut got = false;
+                    let next_len: usize = chunks_out.iter().map(|(_, n)| n.len()).sum();
+                    next_pending.clear();
+                    next_pending.reserve(next_len);
+                    for (lp, ln) in chunks_out {
+                        if !lp.is_empty() {
+                            got = true;
+                            for (left, right, rank, merged_id) in lp {
+                                let m = merged_id as usize;
+                                if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) == 0 {
+                                    origins[m] = MergeOrigin { left, right, rank };
+                                    height[m] =
+                                        1 + height[left as usize].max(height[right as usize]);
+                                    flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
+                                    verified_count += 1;
+                                }
+                            }
                         }
-                    } else {
-                        next_pending.push((left, right, rank, merged_id));
+                        next_pending.extend_from_slice(&ln);
                     }
-                }
-                if ready.is_empty() {
-                    break;
-                }
-                let passed: Vec<MergeEntry> = if ready.len() >= 1024 {
-                    ready
-                        .par_iter()
-                        .copied()
-                        .filter(|&(left, right, rank, merged_id)| {
-                            check_pair(left, right, rank, merged_id, &flags, &origins)
-                        })
-                        .collect()
+                    got
                 } else {
-                    ready
-                        .iter()
-                        .copied()
-                        .filter(|&(left, right, rank, merged_id)| {
-                            check_pair(left, right, rank, merged_id, &flags, &origins)
-                        })
-                        .collect()
-                };
-                if passed.is_empty() {
-                    break;
-                }
-                for (left, right, rank, merged_id) in passed {
-                    let m = merged_id as usize;
-                    if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) == 0 {
-                        origins[m] = MergeOrigin { left, right, rank };
-                        height[m] = 1 + height[left as usize].max(height[right as usize]);
-                        flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
-                        verified_count += 1;
+                    passed.clear();
+                    next_pending.clear();
+                    for &(left, right, rank, merged_id) in &pending {
+                        let m = merged_id as usize;
+                        if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
+                            continue;
+                        }
+                        let l = left as usize;
+                        let r = right as usize;
+                        if (flags[l] & flags[r] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
+                            if height[l] < MAX_TREE_HEIGHT
+                                && height[r] < MAX_TREE_HEIGHT
+                                && check_pair(left, right, rank, merged_id, &flags, &origins)
+                            {
+                                passed.push((left, right, rank, merged_id));
+                            }
+                        } else {
+                            next_pending.push((left, right, rank, merged_id));
+                        }
                     }
+                    for &(left, right, rank, merged_id) in &passed {
+                        let m = merged_id as usize;
+                        if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) == 0 {
+                            origins[m] = MergeOrigin { left, right, rank };
+                            height[m] = 1 + height[left as usize].max(height[right as usize]);
+                            flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
+                            verified_count += 1;
+                        }
+                    }
+                    !passed.is_empty()
+                };
+                if !any_passed {
+                    break;
                 }
                 std::mem::swap(&mut pending, &mut next_pending);
             }
@@ -3354,6 +3409,11 @@ impl ByteLevelBpe {
         self.token_spans_with_base(text, 0, out)
     }
 
+    #[inline]
+    pub(crate) fn supports_token_spans_for(&self, text: &str) -> bool {
+        !self.may_drop_bytes(text) && self.normalization.preserves_unicode(text)
+    }
+
     pub(crate) fn token_spans_with_base(
         &self,
         text: &str,
@@ -3905,6 +3965,41 @@ impl ByteLevelBpe {
             }
         }
         self.count_serial(text, true)
+    }
+
+    /// Count `text` reusing a caller-owned `MergeCache` across multiple segments from the same
+    /// document (used by `estimate_sampled` so 1 KB windows share one warm L1 cache).
+    pub(crate) fn count_with_cache<'a>(&self, text: &'a str, cache: &mut MergeCache<'a>) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        if self.sparse_bytes {
+            return self.count_serial(text, false);
+        }
+        let normalizer = self.normalization;
+        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
+            if seg.is_empty() {
+                return 0;
+            }
+            match normalizer.apply(seg) {
+                Cow::Borrowed(norm) => {
+                    if norm.is_empty() {
+                        return 0;
+                    }
+                    AddedMatcher::count_with(self.added_normalized.as_ref(), norm, |part, _| {
+                        self.count_pretokenized_serial_with_cache(part, Some(cache))
+                    })
+                }
+                Cow::Owned(norm) => {
+                    if norm.is_empty() {
+                        return 0;
+                    }
+                    AddedMatcher::count_with(self.added_normalized.as_ref(), &norm, |part, _| {
+                        self.count_pretokenized(part, false)
+                    })
+                }
+            }
+        })
     }
 
     fn count_serial(&self, text: &str, allow_parallel: bool) -> u64 {

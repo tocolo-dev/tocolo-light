@@ -55,7 +55,36 @@ struct TrieNode {
 
 const _: () = assert!(std::mem::size_of::<TrieNode>() == 16);
 
-type SortedPieces<'a> = Vec<(&'a [u8], u32)>;
+#[derive(Clone, Copy)]
+struct SortPiece<'a> {
+    /// Big-endian first 8 bytes (zero-padded) so >95% of sort comparisons and all `depth < 8`
+    /// trie BFS edge reads execute purely in registers without dereferencing into `vocab`.
+    prefix: u64,
+    bytes: &'a [u8],
+    id: u32,
+}
+
+#[inline(always)]
+fn pack_be_prefix8(bytes: &[u8]) -> u64 {
+    if let Some(chunk) = bytes.first_chunk::<8>() {
+        u64::from_be_bytes(*chunk)
+    } else {
+        let mut buf = [0u8; 8];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        u64::from_be_bytes(buf)
+    }
+}
+
+#[inline(always)]
+fn piece_byte_at(p: &SortPiece<'_>, depth: usize) -> u8 {
+    if depth < 8 {
+        (p.prefix >> ((7 - depth) * 8)) as u8
+    } else {
+        p.bytes[depth]
+    }
+}
+
+type SortedPieces<'a> = Vec<SortPiece<'a>>;
 
 impl ByteTrie {
     const DENSE: u16 = 24;
@@ -72,21 +101,34 @@ impl ByteTrie {
         }
         // Sorting by original index within equal strings preserves the last
         // vocabulary entry, including whether it is the unknown token.
-        let mut sorted: Vec<(&'a [u8], u32)> = vocab
+        let mut sorted: Vec<SortPiece<'a>> = vocab
             .iter()
             .enumerate()
             .filter(|(_, (s, _))| !s.is_empty())
-            .map(|(id, (s, _))| (s.as_bytes(), id as u32))
+            .map(|(id, (s, _))| {
+                let bytes = s.as_bytes();
+                SortPiece {
+                    prefix: pack_be_prefix8(bytes),
+                    bytes,
+                    id: id as u32,
+                }
+            })
             .collect();
+        let cmp_piece = |a: &SortPiece<'_>, b: &SortPiece<'_>| {
+            a.prefix
+                .cmp(&b.prefix)
+                .then_with(|| a.bytes.cmp(b.bytes))
+                .then_with(|| a.id.cmp(&b.id))
+        };
         #[cfg(feature = "parallel")]
         if sorted.len() >= 16_384 && rayon::current_num_threads() > 1 {
             use rayon::prelude::*;
-            sorted.par_sort_unstable();
+            sorted.par_sort_unstable_by(cmp_piece);
         } else {
-            sorted.sort_unstable();
+            sorted.sort_unstable_by(cmp_piece);
         }
         #[cfg(not(feature = "parallel"))]
-        sorted.sort_unstable();
+        sorted.sort_unstable_by(cmp_piece);
 
         #[derive(Clone, Copy)]
         struct BfsItem {
@@ -106,17 +148,17 @@ impl ByteTrie {
             let depth = item.depth as usize;
             // Fast path for the >60% of trie nodes that belong to a single leaf/unary chain.
             if g_end - g_start == 1 {
-                let (bytes, id) = sorted[g_start];
-                if bytes.len() == depth {
+                let p = sorted[g_start];
+                if p.bytes.len() == depth {
                     nodes.push(TrieNode {
                         start: labels.len() as u32,
                         len: 0,
-                        terminal: Some(id == unk_id),
+                        terminal: Some(p.id == unk_id),
                         first_label: 0,
-                        score: vocab[id as usize].1,
+                        score: vocab[p.id as usize].1,
                     });
                 } else {
-                    let edge = bytes[depth];
+                    let edge = piece_byte_at(&p, depth);
                     let start = labels.len();
                     labels.push(edge);
                     if labels.len() >= NONE_NODE as usize {
@@ -140,18 +182,18 @@ impl ByteTrie {
             let mut terminal = None;
             let mut score = 0.0;
             while g_start < g_end {
-                let (bytes, id) = sorted[g_start];
-                if bytes.len() != depth {
+                let p = sorted[g_start];
+                if p.bytes.len() != depth {
                     break;
                 }
-                terminal = Some(id == unk_id);
-                score = vocab[id as usize].1;
+                terminal = Some(p.id == unk_id);
+                score = vocab[p.id as usize].1;
                 g_start += 1;
             }
             let start = labels.len();
             if g_start < g_end {
                 if g_end - g_start == 1 {
-                    let edge = sorted[g_start].0[depth];
+                    let edge = piece_byte_at(&sorted[g_start], depth);
                     labels.push(edge);
                     queue.push_back(BfsItem {
                         start: g_start as u32,
@@ -160,9 +202,9 @@ impl ByteTrie {
                     });
                 } else {
                     let mut c_start = g_start;
-                    let mut edge = sorted[c_start].0[depth];
-                    for (off, &(bytes, _)) in sorted[g_start + 1..g_end].iter().enumerate() {
-                        let b = bytes[depth];
+                    let mut edge = piece_byte_at(&sorted[c_start], depth);
+                    for (off, p) in sorted[g_start + 1..g_end].iter().enumerate() {
+                        let b = piece_byte_at(p, depth);
                         if b != edge {
                             let i = g_start + 1 + off;
                             labels.push(edge);
@@ -222,11 +264,11 @@ impl ByteTrie {
         #[cfg(feature = "parallel")]
         if sorted.len() >= 16_384 && rayon::current_num_threads() > 1 {
             use rayon::prelude::*;
-            // Expand the top BFS levels serially (< 0.3 ms) until the large `▁` (`0xE2 0x96 0x81`)
-            // subtree splits into balanced depth-4 branches, tracking remaining large items in O(1).
-            let is_big = |it: BfsItem| it.depth < 4 && (it.end - it.start) > 4_096;
+            // Expand the top BFS levels serially (< 0.5 ms) until large `▁` / CJK / Latin
+            // subtrees split into balanced <= 1,024-entry branches across all workers.
+            let is_big = |it: BfsItem| it.depth < 6 && (it.end - it.start) > 1_024;
             let mut big_in_queue = usize::from(is_big(queue[0]));
-            while big_in_queue > 0 && nodes.len() < 8_192 {
+            while big_in_queue > 0 && nodes.len() < 16_384 {
                 let Some(item) = queue.pop_front() else {
                     break;
                 };
@@ -273,7 +315,7 @@ impl ByteTrie {
                         })
                     })
                     .collect();
-                let subtries = subtries?;
+                let mut subtries = subtries?;
                 let mut total_nodes = labels.len();
                 let mut total_dense = dense.len();
                 let mut offsets = Vec::with_capacity(subtries.len());
@@ -295,25 +337,32 @@ impl ByteTrie {
                     }
                     n
                 };
+                subtries
+                    .par_iter_mut()
+                    .zip(offsets.par_iter().copied())
+                    .for_each(|(sub, (node_off, dense_off))| {
+                        sub.root = shift_node(sub.root, node_off, dense_off);
+                        for n in &mut sub.tail_nodes {
+                            *n = shift_node(*n, node_off, dense_off);
+                        }
+                        for tbl in &mut sub.dense {
+                            for slot in tbl.iter_mut() {
+                                if *slot != NONE_NODE {
+                                    *slot = (node_off + *slot as usize - 1) as u32;
+                                }
+                            }
+                        }
+                    });
                 nodes.reserve(subtries.len() + total_nodes - labels.len());
                 labels.reserve(total_nodes - labels.len());
                 dense.reserve(total_dense - dense.len());
-                for (sub, &(node_off, dense_off)) in subtries.iter().zip(offsets.iter()) {
-                    nodes.push(shift_node(sub.root, node_off, dense_off));
+                for sub in &subtries {
+                    nodes.push(sub.root);
                 }
-                for (sub, &(node_off, dense_off)) in subtries.into_iter().zip(offsets.iter()) {
-                    for n in sub.tail_nodes {
-                        nodes.push(shift_node(n, node_off, dense_off));
-                    }
+                for sub in subtries {
+                    nodes.extend_from_slice(&sub.tail_nodes);
                     labels.extend_from_slice(&sub.tail_labels);
-                    for mut tbl in sub.dense {
-                        for slot in &mut tbl {
-                            if *slot != NONE_NODE {
-                                *slot = (node_off + *slot as usize - 1) as u32;
-                            }
-                        }
-                        dense.push(tbl);
-                    }
+                    dense.extend(sub.dense);
                 }
                 return Ok((Self::finish_build(labels, nodes, dense, unk_score), sorted));
             }
@@ -331,59 +380,122 @@ impl ByteTrie {
         dense: Vec<[u32; 256]>,
         unk_score: f64,
     ) -> Self {
-        let mut trie = Self {
+        let mut ascii_single = Box::new([(unk_score, true); 128]);
+        let mut ascii_pair_nodes: Box<[u32; ASCII_PAIR_KEYS]> = vec![NONE_NODE; ASCII_PAIR_KEYS]
+            .into_boxed_slice()
+            .try_into()
+            .expect("fixed ASCII pair table length");
+        let mut sp_ascii_single = Box::new([(f64::NEG_INFINITY, false, false); 128]);
+        let mut sp_ascii_pair_nodes: Box<[u32; ASCII_PAIR_KEYS]> = vec![NONE_NODE; ASCII_PAIR_KEYS]
+            .into_boxed_slice()
+            .try_into()
+            .expect("fixed ASCII pair table length");
+
+        Self::fill_ascii_pairs(
+            &nodes,
+            &labels,
+            &dense,
+            0,
+            &mut *ascii_pair_nodes,
+            |b0, n1| {
+                if let Some(is_unk) = n1.terminal {
+                    ascii_single[b0] = (n1.score, is_unk);
+                }
+            },
+        );
+        let sp_root = Self::walk_raw(&nodes, &labels, &dense, 0, SP_BYTES);
+        if let Some(sp_node) = sp_root {
+            Self::fill_ascii_pairs(
+                &nodes,
+                &labels,
+                &dense,
+                sp_node,
+                &mut *sp_ascii_pair_nodes,
+                |b0, n1| {
+                    if let Some(is_unk) = n1.terminal {
+                        sp_ascii_single[b0] = (n1.score, is_unk, true);
+                    }
+                },
+            );
+        }
+        Self {
             labels,
             nodes,
             dense,
-            sp_root: None,
-            ascii_single: Box::new([(unk_score, true); 128]),
-            ascii_pair_nodes: vec![NONE_NODE; ASCII_PAIR_KEYS]
-                .into_boxed_slice()
-                .try_into()
-                .expect("fixed ASCII pair table length"),
-            sp_ascii_single: Box::new([(f64::NEG_INFINITY, false, false); 128]),
-            sp_ascii_pair_nodes: vec![NONE_NODE; ASCII_PAIR_KEYS]
-                .into_boxed_slice()
-                .try_into()
-                .expect("fixed ASCII pair table length"),
-        };
-        trie.sp_root = trie.walk(0, SP_BYTES);
-        let mut ascii_single = [(unk_score, true); 128];
-        let mut ascii_pair_nodes = vec![NONE_NODE; ASCII_PAIR_KEYS];
-        trie.fill_ascii_pairs(0, &mut ascii_pair_nodes, |b0, n1| {
-            if let Some(is_unk) = n1.terminal {
-                ascii_single[b0] = (n1.score, is_unk);
-            }
-        });
-        *trie.ascii_single = ascii_single;
-        trie.ascii_pair_nodes.copy_from_slice(&ascii_pair_nodes);
-
-        if let Some(sp_node) = trie.sp_root {
-            let mut sp_ascii_single = [(f64::NEG_INFINITY, false, false); 128];
-            let mut sp_ascii_pair_nodes = vec![NONE_NODE; ASCII_PAIR_KEYS];
-            trie.fill_ascii_pairs(sp_node, &mut sp_ascii_pair_nodes, |b0, n1| {
-                if let Some(is_unk) = n1.terminal {
-                    sp_ascii_single[b0] = (n1.score, is_unk, true);
-                }
-            });
-            *trie.sp_ascii_single = sp_ascii_single;
-            trie.sp_ascii_pair_nodes
-                .copy_from_slice(&sp_ascii_pair_nodes);
+            sp_root,
+            ascii_single,
+            ascii_pair_nodes,
+            sp_ascii_single,
+            sp_ascii_pair_nodes,
         }
-        trie
+    }
+
+    fn walk_raw(
+        nodes: &[TrieNode],
+        labels: &[u8],
+        dense: &[[u32; 256]],
+        mut node_idx: usize,
+        bytes: &[u8],
+    ) -> Option<usize> {
+        for &byte in bytes {
+            node_idx = Self::step_raw(nodes, labels, dense, &nodes[node_idx], byte)?;
+        }
+        Some(node_idx)
+    }
+
+    #[inline(always)]
+    fn step_raw(
+        _nodes: &[TrieNode],
+        labels: &[u8],
+        dense: &[[u32; 256]],
+        node: &TrieNode,
+        byte: u8,
+    ) -> Option<usize> {
+        let len = node.len as usize;
+        if len == 0 {
+            return None;
+        }
+        if len == 1 {
+            return (node.first_label == byte).then_some(node.start as usize);
+        }
+        if node.len >= Self::DENSE {
+            let next = dense[node.start as usize][byte as usize];
+            return (next != NONE_NODE).then_some(next as usize);
+        }
+        if byte < node.first_label {
+            return None;
+        }
+        let start = node.start as usize;
+        let slice = &labels[start..start + len];
+        let mut lo = 0usize;
+        let mut hi = len;
+        while lo < hi {
+            let mid = (lo + hi) >> 1;
+            let b = slice[mid];
+            if b < byte {
+                lo = mid + 1;
+            } else if b > byte {
+                hi = mid;
+            } else {
+                return Some(start + mid);
+            }
+        }
+        None
     }
 
     fn fill_ascii_pairs(
-        &self,
+        nodes: &[TrieNode],
+        labels: &[u8],
+        dense: &[[u32; 256]],
         root_idx: usize,
         pair_table: &mut [u32],
         mut on_single: impl FnMut(usize, &TrieNode),
     ) {
         for b0 in 0usize..128 {
-            let Some(c1) = self.step(&self.nodes[root_idx], b0 as u8) else {
+            let Some(c1) = Self::step_raw(nodes, labels, dense, &nodes[root_idx], b0 as u8) else {
                 continue;
             };
-            let n1 = self.nodes[c1];
+            let n1 = nodes[c1];
             on_single(b0, &n1);
             let nlen = n1.len;
             if nlen == 0 {
@@ -397,7 +509,7 @@ impl ByteTrie {
                     pair_table[row | b1] = start as u32;
                 }
             } else if nlen >= Self::DENSE {
-                let d = &self.dense[start];
+                let d = &dense[start];
                 for b1 in 0usize..128 {
                     let c2 = d[b1];
                     if c2 != NONE_NODE {
@@ -405,7 +517,7 @@ impl ByteTrie {
                     }
                 }
             } else {
-                for (off, &edge) in self.labels[start..start + nlen as usize].iter().enumerate() {
+                for (off, &edge) in labels[start..start + nlen as usize].iter().enumerate() {
                     if edge < 128 {
                         pair_table[row | edge as usize] = (start + off) as u32;
                     } else {
@@ -438,11 +550,9 @@ impl ByteTrie {
         (labels[pos] == byte).then_some(start + pos)
     }
 
-    fn walk(&self, mut node_idx: usize, bytes: &[u8]) -> Option<usize> {
-        for &b in bytes {
-            node_idx = self.step(&self.nodes[node_idx], b)?;
-        }
-        Some(node_idx)
+    #[cfg(test)]
+    fn walk(&self, node_idx: usize, bytes: &[u8]) -> Option<usize> {
+        Self::walk_raw(&self.nodes, &self.labels, &self.dense, node_idx, bytes)
     }
 
     #[inline(always)]
@@ -847,9 +957,9 @@ impl HfUnigram {
         let nonpos_scores = max_score <= 0.0;
         let max_first_byte = if nonpos_scores {
             let mut bounds = [unk_score; 256];
-            for &(b, id) in &sorted {
-                let s = vocab[id as usize].1;
-                let slot = &mut bounds[b[0] as usize];
+            for p in &sorted {
+                let s = vocab[p.id as usize].1;
+                let slot = &mut bounds[(p.prefix >> 56) as usize];
                 if s > *slot {
                     *slot = s;
                 }
@@ -858,11 +968,12 @@ impl HfUnigram {
         } else {
             [0.0; 256]
         };
-        let verify_entry = |&(b, id): &(&[u8], u32)| -> Option<(f64, &str)> {
+        let verify_entry = |p: &SortPiece<'_>| -> Option<(f64, &str)> {
+            let b = p.bytes;
             if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()) {
                 return None;
             }
-            let (piece, score) = &vocab[id as usize];
+            let (piece, score) = &vocab[p.id as usize];
             // Any single UTF-8 scalar (2..=4 bytes) always encodes as exactly 1 token.
             let is_single = if b.len() <= 4 && piece.chars().nth(1).is_none() {
                 true
@@ -981,6 +1092,18 @@ impl HfUnigram {
             return 0;
         }
         self.count_serial(text, 1)
+    }
+
+    /// Count an interior slice reusing a caller-owned `MergeCache` across sampled windows.
+    pub(crate) fn count_interior_with_cache<'a>(
+        &self,
+        text: &'a str,
+        cache: &mut MergeCache<'a, u64>,
+    ) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        self.count_serial_with_cache(text, 1, Some(cache))
     }
 
     pub(crate) fn count(&self, text: &str) -> u64 {
@@ -1949,33 +2072,132 @@ impl HfUnigram {
     /// score than the 1-token path `target`, allowing ~85-95% of trie lookups to be pruned safely.
     fn viterbi_is_single_nonpos(&self, b: &[u8], max_first_byte: &[f64; 256]) -> bool {
         debug_assert!((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()));
+        let ascii_single = &*self.trie.ascii_single;
+        let ascii_pairs = &*self.trie.ascii_pair_nodes;
+        let nodes = &self.trie.nodes;
+
+        // O(1) 2-byte ASCII fast path: sole split is `[b0] + [b1]`.
+        if b.len() == 2 && (b[0] | b[1]) < 128 {
+            let n2_idx = ascii_pairs[((b[0] as usize) << 7) | (b[1] as usize)];
+            if n2_idx != NONE_NODE {
+                let n2 = &nodes[n2_idx as usize];
+                if n2.terminal.is_some() {
+                    return ascii_single[b[0] as usize].0 + ascii_single[b[1] as usize].0
+                        <= n2.score;
+                }
+            }
+        }
+        // O(1) 4-byte `▁ + ASCII` fast path: sole split is `▁ + [b3]`.
+        if b.len() == 4
+            && &b[..3] == SP_BYTES
+            && b[3] < 128
+            && let Some(sp_node) = self.trie.sp_root
+        {
+            let (target, _, is_term) = self.trie.sp_ascii_single[b[3] as usize];
+            if is_term {
+                let sp = &nodes[sp_node];
+                let sp_score = if sp.terminal.is_some() {
+                    sp.score
+                } else {
+                    self.unk_score
+                };
+                return sp_score + ascii_single[b[3] as usize].0 <= target;
+            }
+        }
+
         let mut best = [f64::NEG_INFINITY; VERIFIED_SINGLE_MAX_BYTES + 1];
         let (rest, base, total) = if b.len() > 3
             && &b[..3] == SP_BYTES
             && let Some(sp_node) = self.trie.sp_root
         {
             let rest = &b[3..];
-            let sp = &self.trie.nodes[sp_node];
+            let sp = &nodes[sp_node];
             best[1] = if sp.terminal.is_some() {
                 sp.score
             } else {
                 self.unk_score
             };
-            self.trie
-                .common_prefix_search_from(sp_node, rest, |len, _unknown, score| {
-                    let slot = &mut best[1 + len];
+            if rest[0] < 128 {
+                let b0 = rest[0] as usize;
+                let (s1, _, is_term) = self.trie.sp_ascii_single[b0];
+                if is_term {
+                    best[2] = s1;
+                }
+                if rest.len() > 1 {
+                    if rest[1] < 128 {
+                        let n2_idx = self.trie.sp_ascii_pair_nodes[(b0 << 7) | rest[1] as usize];
+                        if n2_idx != NONE_NODE {
+                            let n2 = &nodes[n2_idx as usize];
+                            if n2.terminal.is_some() {
+                                best[3] = n2.score;
+                            }
+                            if n2.len > 0 && rest.len() > 2 {
+                                self.trie.common_prefix_search_from(
+                                    n2_idx as usize,
+                                    &rest[2..],
+                                    |extra, _unknown, score| {
+                                        let slot = &mut best[3 + extra];
+                                        if score > *slot {
+                                            *slot = score;
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    } else {
+                        self.trie.common_prefix_search_from(
+                            sp_node,
+                            rest,
+                            |len, _unknown, score| {
+                                let slot = &mut best[1 + len];
+                                if score > *slot {
+                                    *slot = score;
+                                }
+                            },
+                        );
+                    }
+                }
+            } else {
+                self.trie
+                    .common_prefix_search_from(sp_node, rest, |len, _unknown, score| {
+                        let slot = &mut best[1 + len];
+                        if score > *slot {
+                            *slot = score;
+                        }
+                    });
+            }
+            (rest, 1usize, 1 + rest.len())
+        } else {
+            if b[0] < 128 && b[1] < 128 {
+                let b0 = b[0] as usize;
+                best[1] = ascii_single[b0].0;
+                let n2_idx = ascii_pairs[(b0 << 7) | b[1] as usize];
+                if n2_idx != NONE_NODE {
+                    let n2 = &nodes[n2_idx as usize];
+                    if n2.terminal.is_some() {
+                        best[2] = n2.score;
+                    }
+                    if n2.len > 0 && b.len() > 2 {
+                        self.trie.common_prefix_search_from(
+                            n2_idx as usize,
+                            &b[2..],
+                            |extra, _unknown, score| {
+                                let slot = &mut best[2 + extra];
+                                if score > *slot {
+                                    *slot = score;
+                                }
+                            },
+                        );
+                    }
+                }
+            } else {
+                self.trie.common_prefix_search(b, |len, _unknown, score| {
+                    let slot = &mut best[len];
                     if score > *slot {
                         *slot = score;
                     }
                 });
-            (rest, 1usize, 1 + rest.len())
-        } else {
-            self.trie.common_prefix_search(b, |len, _unknown, score| {
-                let slot = &mut best[len];
-                if score > *slot {
-                    *slot = score;
-                }
-            });
+            }
             (b, 0usize, b.len())
         };
         let target = best[total];
@@ -2005,21 +2227,94 @@ impl HfUnigram {
             // Because IEEE-754 addition is monotone and all weights are `<= 0.0`, no path
             // starting with `first` can exceed `prev + max_first_byte[first]`.
             if prev + max_first_byte[first as usize] > target {
-                let mut beaten = false;
-                self.trie
-                    .common_prefix_search(&rest[pos..], |len, _unknown, score| {
-                        let cand = prev + score;
-                        if cand > target {
-                            let dest = idx + len;
-                            if dest == total {
-                                beaten = true;
-                            } else if cand > best[dest] {
-                                best[dest] = cand;
+                if first < 128 {
+                    let b0 = first as usize;
+                    let c1 = prev + ascii_single[b0].0;
+                    if c1 > target {
+                        let dest = idx + 1;
+                        if dest == total {
+                            return false;
+                        }
+                        if c1 > best[dest] {
+                            best[dest] = c1;
+                        }
+                    }
+                    if pos + 1 < rest.len() {
+                        let b1 = rest[pos + 1];
+                        if b1 < 128 {
+                            let n2_idx = ascii_pairs[(b0 << 7) | b1 as usize];
+                            if n2_idx != NONE_NODE {
+                                let n2 = &nodes[n2_idx as usize];
+                                if n2.terminal.is_some() {
+                                    let c2 = prev + n2.score;
+                                    if c2 > target {
+                                        let dest = idx + 2;
+                                        if dest == total {
+                                            return false;
+                                        }
+                                        if c2 > best[dest] {
+                                            best[dest] = c2;
+                                        }
+                                    }
+                                }
+                                if n2.len > 0 && pos + 2 < rest.len() {
+                                    let mut beaten = false;
+                                    self.trie.common_prefix_search_from(
+                                        n2_idx as usize,
+                                        &rest[pos + 2..],
+                                        |extra, _unknown, score| {
+                                            let cand = prev + score;
+                                            if cand > target {
+                                                let dest = idx + 2 + extra;
+                                                if dest == total {
+                                                    beaten = true;
+                                                } else if cand > best[dest] {
+                                                    best[dest] = cand;
+                                                }
+                                            }
+                                        },
+                                    );
+                                    if beaten {
+                                        return false;
+                                    }
+                                }
+                            }
+                        } else {
+                            let mut beaten = false;
+                            self.trie
+                                .common_prefix_search(&rest[pos..], |len, _unknown, score| {
+                                    let cand = prev + score;
+                                    if cand > target {
+                                        let dest = idx + len;
+                                        if dest == total {
+                                            beaten = true;
+                                        } else if cand > best[dest] {
+                                            best[dest] = cand;
+                                        }
+                                    }
+                                });
+                            if beaten {
+                                return false;
                             }
                         }
-                    });
-                if beaten {
-                    return false;
+                    }
+                } else {
+                    let mut beaten = false;
+                    self.trie
+                        .common_prefix_search(&rest[pos..], |len, _unknown, score| {
+                            let cand = prev + score;
+                            if cand > target {
+                                let dest = idx + len;
+                                if dest == total {
+                                    beaten = true;
+                                } else if cand > best[dest] {
+                                    best[dest] = cand;
+                                }
+                            }
+                        });
+                    if beaten {
+                        return false;
+                    }
                 }
             }
             pos += width;

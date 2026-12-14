@@ -1457,6 +1457,53 @@ impl Processor {
         self.count(text)
     }
 
+    /// Count an interior slice reusing a caller-owned `MergeCache` across sampled windows.
+    pub(crate) fn count_interior_with_cache<'a>(
+        &self,
+        text: &'a str,
+        cache: &mut MergeCache<'a, (u64, bool)>,
+    ) -> Result<u64, Error> {
+        if text.is_empty() {
+            return Ok(0);
+        }
+        if let Some(table) = &self.bpe_table
+            && self.user_pieces_streamable
+        {
+            if self.identity_spaces {
+                if text.len() >= NONE as usize {
+                    return Err(Error::Invalid(
+                        "input exceeds SentencePiece 4 GiB limit".into(),
+                    ));
+                }
+                let skip_user = !self.has_user_non_space_in(text);
+                return self.count_streaming_segment_cached(text, false, skip_user, Some(cache));
+            }
+            if self.identity_dummy_prefix {
+                if text.len() >= NONE as usize {
+                    return Err(Error::Invalid(
+                        "input exceeds SentencePiece 4 GiB limit".into(),
+                    ));
+                }
+                let mut was_unknown = false;
+                return self.count_streaming_raw_span_with_cache(
+                    table,
+                    text,
+                    &mut was_unknown,
+                    false,
+                    Some(cache),
+                );
+            }
+        }
+        self.count_interior(text)
+    }
+
+    #[inline]
+    pub(crate) fn supports_token_spans(&self) -> bool {
+        self.bpe_table.as_ref().is_some_and(|table| {
+            self.identity_spaces && self.user_pieces_streamable && table.contains_normal(SP_BYTES)
+        })
+    }
+
     fn count_with_parallel(&self, text: &str, allow_parallel: bool) -> Result<u64, Error> {
         let Some(table) = &self.bpe_table else {
             #[cfg(feature = "parallel")]
@@ -3154,6 +3201,36 @@ fn merges_to_single_known_token(table: &PieceTable, bytes: &[u8]) -> bool {
         len -= 1;
         if len == 2 {
             return true;
+        }
+        // When `len` reaches 3 (`[A, B, C]`, with `A ++ B ++ C == bytes` already known `Normal`),
+        // any single mergeable adjacent pair reduces to 2 symbols and guarantees 1 token. Check
+        // any surviving unchanged score first (zero hash probes!), then short-circuit on the first
+        // newly formed pair that exists in `table`.
+        if len == 3 {
+            if best_idx == 0 {
+                if scores[1] != NO_MERGE_KEY {
+                    return true;
+                }
+                let s = starts[0] as usize;
+                let e = starts[2] as usize;
+                return table.normal_score_key(&bytes[s..e]).is_some();
+            }
+            if best_idx == 2 {
+                if scores[0] != NO_MERGE_KEY {
+                    return true;
+                }
+                let s = starts[1] as usize;
+                let e = starts[3] as usize;
+                return table.normal_score_key(&bytes[s..e]).is_some();
+            }
+            let s0 = starts[0] as usize;
+            let e0 = starts[2] as usize;
+            if table.normal_score_key(&bytes[s0..e0]).is_some() {
+                return true;
+            }
+            let s1 = starts[1] as usize;
+            let e1 = starts[3] as usize;
+            return table.normal_score_key(&bytes[s1..e1]).is_some();
         }
         if best_idx > 0 {
             let s = starts[best_idx - 1] as usize;

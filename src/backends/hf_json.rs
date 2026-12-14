@@ -274,6 +274,127 @@ pub(crate) fn extract_hf_model_sections(bytes: &[u8]) -> Option<HfModelSections<
 }
 
 #[inline(always)]
+fn hex_nibble(b: u8) -> Option<u16> {
+    match b {
+        b'0'..=b'9' => Some(u16::from(b - b'0')),
+        b'a'..=b'f' => Some(u16::from(b - b'a' + 10)),
+        b'A'..=b'F' => Some(u16::from(b - b'A' + 10)),
+        _ => None,
+    }
+}
+
+#[inline(always)]
+fn parse_hex4(bytes: &[u8], pos: usize) -> Option<u16> {
+    let chunk = bytes.get(pos..pos + 4)?;
+    let d0 = hex_nibble(chunk[0])?;
+    let d1 = hex_nibble(chunk[1])?;
+    let d2 = hex_nibble(chunk[2])?;
+    let d3 = hex_nibble(chunk[3])?;
+    Some((d0 << 12) | (d1 << 8) | (d2 << 4) | d3)
+}
+
+/// Single-pass exact RFC-8259 JSON string unescaper starting from the first `\` at `first_slash`
+/// inside a validated UTF-8 slice `s` whose string interior begins at `start`. Appends the
+/// decoded string into `dst` and returns the byte offset immediately after the closing `"`.
+fn unescape_json_str_from(
+    s: &str,
+    start: usize,
+    first_slash: usize,
+    dst: &mut String,
+) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if first_slash > start {
+        if bytes[start..first_slash].iter().any(|&b| b < 0x20) {
+            return None;
+        }
+        dst.push_str(&s[start..first_slash]);
+    }
+    let mut i = first_slash;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            return Some(i + 1);
+        }
+        if b == b'\\' {
+            let esc = *bytes.get(i + 1)?;
+            match esc {
+                b'"' => {
+                    dst.push('"');
+                    i += 2;
+                }
+                b'\\' => {
+                    dst.push('\\');
+                    i += 2;
+                }
+                b'/' => {
+                    dst.push('/');
+                    i += 2;
+                }
+                b'b' => {
+                    dst.push('\x08');
+                    i += 2;
+                }
+                b'f' => {
+                    dst.push('\x0c');
+                    i += 2;
+                }
+                b'n' => {
+                    dst.push('\n');
+                    i += 2;
+                }
+                b'r' => {
+                    dst.push('\r');
+                    i += 2;
+                }
+                b't' => {
+                    dst.push('\t');
+                    i += 2;
+                }
+                b'u' => {
+                    let u1 = parse_hex4(bytes, i + 2)?;
+                    if (0xD800..=0xDBFF).contains(&u1) {
+                        if bytes.get(i + 6) != Some(&b'\\') || bytes.get(i + 7) != Some(&b'u') {
+                            return None;
+                        }
+                        let u2 = parse_hex4(bytes, i + 8)?;
+                        if !(0xDC00..=0xDFFF).contains(&u2) {
+                            return None;
+                        }
+                        let cp =
+                            0x10000 + ((u32::from(u1 - 0xD800) << 10) | u32::from(u2 - 0xDC00));
+                        dst.push(char::from_u32(cp)?);
+                        i += 12;
+                    } else if (0xDC00..=0xDFFF).contains(&u1) {
+                        return None;
+                    } else {
+                        dst.push(char::from_u32(u32::from(u1))?);
+                        i += 6;
+                    }
+                }
+                _ => return None,
+            }
+        } else {
+            let run_start = i;
+            while i < bytes.len() {
+                let c = bytes[i];
+                if c == b'"' || c == b'\\' {
+                    break;
+                }
+                if c < 0x20 {
+                    return None;
+                }
+                i += 1;
+            }
+            if !s.is_char_boundary(i) {
+                return None;
+            }
+            dst.push_str(&s[run_start..i]);
+        }
+    }
+    None
+}
+
+#[inline(always)]
 fn parse_json_str(s: &str, pos: usize) -> Option<(Cow<'_, str>, usize)> {
     let bytes = s.as_bytes();
     if bytes.get(pos) != Some(&b'"') {
@@ -289,24 +410,34 @@ fn parse_json_str(s: &str, pos: usize) -> Option<(Cow<'_, str>, usize)> {
         }
         return Some((Cow::Borrowed(raw), hit + 1));
     }
-    // Escaped string (~2% of tokens): delegate to serde_json for exact RFC-8259 decoding.
-    let mut p = hit;
-    loop {
-        p += 2;
-        if p >= bytes.len() {
-            return None;
-        }
-        let next = memchr::memchr2(b'"', b'\\', &bytes[p..])?;
-        p += next;
-        if bytes[p] == b'"' {
-            break;
-        }
-    }
-    if !s.is_char_boundary(p + 1) {
+    let mut owned = String::with_capacity(16);
+    let next = unescape_json_str_from(s, start, hit, &mut owned)?;
+    Some((Cow::Owned(owned), next))
+}
+
+#[inline(always)]
+fn parse_json_str_into<'a>(
+    s: &'a str,
+    pos: usize,
+    scratch: &'a mut String,
+) -> Option<(&'a str, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.get(pos) != Some(&b'"') {
         return None;
     }
-    let owned: String = serde_json::from_str(&s[pos..=p]).ok()?;
-    Some((Cow::Owned(owned), p + 1))
+    let start = pos + 1;
+    let rel = memchr::memchr2(b'"', b'\\', &bytes[start..])?;
+    let hit = start + rel;
+    if bytes[hit] == b'"' {
+        let raw = &s[start..hit];
+        if raw.bytes().any(|b| b < 0x20) {
+            return None;
+        }
+        return Some((raw, hit + 1));
+    }
+    scratch.clear();
+    let next = unescape_json_str_from(s, start, hit, scratch)?;
+    Some((scratch.as_str(), next))
 }
 
 #[inline(always)]
@@ -339,31 +470,57 @@ fn parse_u32(bytes: &[u8], pos: usize) -> Option<(u32, usize)> {
 
 #[inline(always)]
 fn parse_f64(s: &str, pos: usize) -> Option<(f64, usize)> {
+    const POW10: [f64; 23] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+        1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+    ];
     let bytes = s.as_bytes();
     let mut i = pos;
-    if bytes.get(i) == Some(&b'-') {
+    let neg = if bytes.get(i) == Some(&b'-') {
         i += 1;
-    }
+        true
+    } else {
+        false
+    };
+    let mut mantissa = 0u64;
+    let mut sig_digits = 0u32;
     match *bytes.get(i)? {
         b'0' => i += 1,
-        b'1'..=b'9' => {
+        b @ b'1'..=b'9' => {
+            mantissa = u64::from(b - b'0');
+            sig_digits = 1;
             i += 1;
             while i < bytes.len() && bytes[i].is_ascii_digit() {
+                if sig_digits < 16 {
+                    mantissa = mantissa * 10 + u64::from(bytes[i] - b'0');
+                }
+                sig_digits += 1;
                 i += 1;
             }
         }
         _ => return None,
     }
+    let mut frac_digits = 0u32;
     if bytes.get(i) == Some(&b'.') {
         i += 1;
         if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
             return None;
         }
         while i < bytes.len() && bytes[i].is_ascii_digit() {
+            let d = bytes[i] - b'0';
+            if sig_digits > 0 || d != 0 {
+                if sig_digits < 16 {
+                    mantissa = mantissa * 10 + u64::from(d);
+                }
+                sig_digits += 1;
+            }
+            frac_digits += 1;
             i += 1;
         }
     }
+    let mut has_exp = false;
     if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        has_exp = true;
         i += 1;
         if matches!(bytes.get(i), Some(b'+' | b'-')) {
             i += 1;
@@ -374,6 +531,15 @@ fn parse_f64(s: &str, pos: usize) -> Option<(f64, usize)> {
         while i < bytes.len() && bytes[i].is_ascii_digit() {
             i += 1;
         }
+    }
+    // Exact Clinger fast path: `mantissa < 10^15 < 2^53` and `10^frac_digits <= 10^22` are both
+    // exactly representable in IEEE-754 `f64`, so a single division yields bit-identical rounding.
+    if !has_exp && sig_digits <= 15 && frac_digits <= 22 {
+        let mut val = (mantissa as f64) / POW10[frac_digits as usize];
+        if neg {
+            val = -val;
+        }
+        return Some((val, i));
     }
     let val = s[pos..i].parse::<f64>().ok()?;
     val.is_finite().then_some((val, i))
@@ -1028,29 +1194,31 @@ impl MergeChunk<'_> {
         let bytes = s.as_bytes();
         let mut i = skip_ws(bytes, 0);
         let mut count = 0usize;
+        let mut left_buf = String::new();
+        let mut right_buf = String::new();
         while i < bytes.len() {
             if self.pair_mode {
                 if bytes[i] != b'[' {
                     return None;
                 }
                 i = skip_ws(bytes, i + 1);
-                let (left, next) = parse_json_str(s, i)?;
+                let (left, next) = parse_json_str_into(s, i, &mut left_buf)?;
                 i = skip_ws(bytes, next);
                 if bytes.get(i) != Some(&b',') {
                     return None;
                 }
                 i = skip_ws(bytes, i + 1);
-                let (right, next) = parse_json_str(s, i)?;
+                let (right, next) = parse_json_str_into(s, i, &mut right_buf)?;
                 i = skip_ws(bytes, next);
                 if bytes.get(i) != Some(&b']') {
                     return None;
                 }
                 i = skip_ws(bytes, i + 1);
-                if !visit(count, left.as_ref(), right.as_ref()) {
+                if !visit(count, left, right) {
                     return None;
                 }
             } else {
-                let (entry, next) = parse_json_str(s, i)?;
+                let (entry, next) = parse_json_str_into(s, i, &mut left_buf)?;
                 let (left, right) = entry.split_once(' ')?;
                 i = skip_ws(bytes, next);
                 if !visit(count, left, right) {
@@ -1792,5 +1960,66 @@ mod tests {
         assert_eq!(g_spans[1].2, 12);
         // Invalid trailing JSON must fail fast path.
         assert!(parse_grok_word_ranks(br#"{"regular_tokens": [], "bad": }"#).is_none());
+    }
+
+    #[test]
+    fn fast_json_unescape_and_clinger_f64_match_serde_and_std() {
+        let valid_strings = [
+            r#""plain""#,
+            r#""\u0120\u0120 t""#,
+            r#""\"\\\/\b\f\n\r\t""#,
+            r#""prefix\uD83D\uDE80middle\u00e9suffix""#,
+            r#""\u0000\u001f\uFFFF""#,
+            r#""caf\u00E9\uD83C\uDDE8\uD83C\uDDFA""#,
+        ];
+        let mut scratch = String::new();
+        for lit in valid_strings {
+            let expected: String = serde_json::from_str(lit).unwrap();
+            let (cow, next) = parse_json_str(lit, 0).expect(lit);
+            assert_eq!(next, lit.len());
+            assert_eq!(cow.as_ref(), expected);
+            let (borrowed, next2) = parse_json_str_into(lit, 0, &mut scratch).expect(lit);
+            assert_eq!(next2, lit.len());
+            assert_eq!(borrowed, expected);
+        }
+        let invalid_strings = [
+            r#""\uD83D""#,        // lone high surrogate
+            r#""\uDE00""#,        // lone low surrogate
+            r#""\uD83D\u0041""#,  // high surrogate + non-low
+            r#""\u123G""#,        // invalid hex
+            r#""\x20""#,          // invalid escape
+            "\"raw\nnewline\"",   // unescaped control byte
+            "\"\\u0120\x01bad\"", // control byte after escape
+            r#""unterminated"#,   // missing closing quote
+        ];
+        for bad in invalid_strings {
+            assert!(
+                parse_json_str(bad, 0).is_none(),
+                "expected None for {bad:?}"
+            );
+            assert!(
+                parse_json_str_into(bad, 0, &mut scratch).is_none(),
+                "expected None for {bad:?}"
+            );
+        }
+
+        let floats = [
+            "0.0",
+            "-0.0",
+            "0",
+            "-12.3456789",
+            "-0.000000123456789",
+            "-9.99999999999999",
+            "-1234567890123456789.5",
+            "1.23456789012345678901234",
+            "-3.25e-1",
+            "1e+20",
+        ];
+        for f in floats {
+            let expected: f64 = f.parse().unwrap();
+            let (got, next) = parse_f64(f, 0).expect(f);
+            assert_eq!(next, f.len(), "{f}");
+            assert_eq!(got.to_bits(), expected.to_bits(), "bit mismatch on {f}");
+        }
     }
 }
