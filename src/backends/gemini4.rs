@@ -248,6 +248,9 @@ pub(crate) fn token_spans_with_base(
     out: &mut Vec<std::ops::Range<usize>>,
 ) -> Result<bool, Error> {
     out.clear();
+    if !sp.supports_token_spans() {
+        return Ok(false);
+    }
     if text.is_empty() {
         return Ok(true);
     }

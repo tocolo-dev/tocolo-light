@@ -2328,7 +2328,13 @@ mod tests {
             ));
         }
 
-        for model in ["gpt-4o", "claude-fable-5-2", "claude-sonnet-4-20250514"] {
+        let models: &[&str] = &[
+            #[cfg(feature = "bundled-openai")]
+            "gpt-4o",
+            "claude-fable-5-2",
+            "claude-sonnet-4-20250514",
+        ];
+        for &model in models {
             let counter = Counter::new(model, crate::Options::default()).unwrap();
             for boundary in [
                 ChunkBoundary::Token,
@@ -2403,14 +2409,17 @@ mod tests {
 
     #[test]
     fn parallel_token_spans_match_serial_and_claude_indented_truncate_exact() {
-        let gpt = Counter::new("gpt-4o", crate::Options::default()).unwrap();
-        let line = "    let value = compute_something(alpha, beta, 12345); // café 東京\n";
-        let big = line.repeat(1_300); // > 80 KiB (triggers parallel token_spans)
-        let parallel_spans = gpt.token_spans(&big).unwrap();
-        let mut serial_spans = Vec::new();
-        gpt.token_spans_into(&big, &mut serial_spans).unwrap();
-        assert_eq!(parallel_spans, serial_spans);
-        assert_eq!(parallel_spans.len() as u64, gpt.text_tokens(&big).unwrap());
+        #[cfg(feature = "bundled-openai")]
+        {
+            let gpt = Counter::new("gpt-4o", crate::Options::default()).unwrap();
+            let line = "    let value = compute_something(alpha, beta, 12345); // café 東京\n";
+            let big = line.repeat(1_300); // > 80 KiB (triggers parallel token_spans)
+            let parallel_spans = gpt.token_spans(&big).unwrap();
+            let mut serial_spans = Vec::new();
+            gpt.token_spans_into(&big, &mut serial_spans).unwrap();
+            assert_eq!(parallel_spans, serial_spans);
+            assert_eq!(parallel_spans.len() as u64, gpt.text_tokens(&big).unwrap());
+        }
 
         // Indented Claude truncation where cuts land inside leading whitespace runs.
         for model in ["claude-fable-5-2", "claude-sonnet-4-20250514"] {
@@ -2435,11 +2444,14 @@ mod tests {
         use crate::CustomFormat;
 
         // 1. CoreBPE (o200k_base): boundary soundness at max_ordinary_token_bytes.
-        let gpt = Counter::new("gpt-4o", crate::Options::default()).unwrap();
-        let big = "a".repeat(20_000);
-        assert!(gpt.exceeds_byte_capacity(big.len() as u64, 4));
-        assert!(!gpt.fits(&big, 4).unwrap());
-        assert!(!gpt.exceeds_byte_capacity(10, 4));
+        #[cfg(feature = "bundled-openai")]
+        {
+            let gpt = Counter::new("gpt-4o", crate::Options::default()).unwrap();
+            let big = "a".repeat(20_000);
+            assert!(gpt.exceeds_byte_capacity(big.len() as u64, 4));
+            assert!(!gpt.fits(&big, 4).unwrap());
+            assert!(!gpt.exceeds_byte_capacity(10, 4));
+        }
 
         // Helper: 256-entry GPT-2 ByteLevel vocabulary (single bytes only => max_token_bytes == 1).
         let mut byte_vocab = serde_json::Map::new();

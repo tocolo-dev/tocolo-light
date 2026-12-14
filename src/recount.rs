@@ -214,6 +214,7 @@ mod tests {
     use crate::Options;
 
     #[test]
+    #[cfg(feature = "bundled-openai")]
     fn document_retention_is_local_bounded_and_explicit() {
         let counter = Counter::new("gpt-4o", Options::default()).unwrap();
         let doc = "word and sentence\n".repeat(2000);
@@ -337,6 +338,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "bundled-openai")]
     fn recheck_every_join_when_context_changes() {
         let counter = Counter::new("gpt-4o", Options::default()).unwrap();
         for doc in [
