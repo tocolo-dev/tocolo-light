@@ -226,21 +226,9 @@ mod arch {
     fn classify_split_vec<S: Simd>(v: u8x64<S>, ascii_len: usize) -> SplitMasks5 {
         let upper = in_range(v, b'A', 25).to_bitmask();
         let lower = in_range(v, b'a', 25).to_bitmask();
-        let digit_v = in_range(v, b'0', 9);
-        let digit = if digit_v.any_true() {
-            digit_v.to_bitmask()
-        } else {
-            0
-        };
-        let ctrl_ws = in_range(v, 9, 4);
-        let (ws, nl) = if ctrl_ws.any_true() {
-            (
-                (v.simd_eq(b' ') | ctrl_ws).to_bitmask(),
-                (v.simd_eq(b'\n') | v.simd_eq(b'\r')).to_bitmask(),
-            )
-        } else {
-            (v.simd_eq(b' ').to_bitmask(), 0)
-        };
+        let digit = in_range(v, b'0', 9).to_bitmask();
+        let ws = (v.simd_eq(b' ') | in_range(v, 9, 4)).to_bitmask();
+        let nl = (v.simd_eq(b'\n') | v.simd_eq(b'\r')).to_bitmask();
         let valid = if ascii_len == 64 {
             u64::MAX
         } else {
@@ -271,21 +259,9 @@ mod arch {
     fn classify_leading_simd<S: Simd>(simd: S, chunk: &[u8; 64]) -> Result<LeadingMasks4, usize> {
         let (v, ascii_len) = load_ascii_prefix(simd, chunk)?;
         let alpha = in_range(v | u8x64::splat(simd, 0x20), b'a', 25).to_bitmask();
-        let digit_v = in_range(v, b'0', 9);
-        let digit = if digit_v.any_true() {
-            digit_v.to_bitmask()
-        } else {
-            0
-        };
-        let ctrl_ws = in_range(v, 9, 4);
-        let (ws, nl) = if ctrl_ws.any_true() {
-            (
-                (v.simd_eq(b' ') | ctrl_ws).to_bitmask(),
-                (v.simd_eq(b'\n') | v.simd_eq(b'\r')).to_bitmask(),
-            )
-        } else {
-            (v.simd_eq(b' ').to_bitmask(), 0)
-        };
+        let digit = in_range(v, b'0', 9).to_bitmask();
+        let ws = (v.simd_eq(b' ') | in_range(v, 9, 4)).to_bitmask();
+        let nl = (v.simd_eq(b'\n') | v.simd_eq(b'\r')).to_bitmask();
         let valid = if ascii_len == 64 {
             u64::MAX
         } else {
@@ -304,12 +280,7 @@ mod arch {
     fn classify_gpt2_simd<S: Simd>(simd: S, chunk: &[u8; 64]) -> Result<Gpt2Masks3, usize> {
         let (v, ascii_len) = load_ascii_prefix(simd, chunk)?;
         let alpha = in_range(v | u8x64::splat(simd, 0x20), b'a', 25).to_bitmask();
-        let digit_v = in_range(v, b'0', 9);
-        let digit = if digit_v.any_true() {
-            digit_v.to_bitmask()
-        } else {
-            0
-        };
+        let digit = in_range(v, b'0', 9).to_bitmask();
         let ws = (v.simd_eq(b' ') | in_range(v, 9, 4)).to_bitmask();
         let valid = if ascii_len == 64 {
             u64::MAX
@@ -328,22 +299,11 @@ mod arch {
     fn classify_deepseek_ascii_simd<S: Simd>(simd: S, chunk: &[u8; 64]) -> DeepSeekMasks5 {
         let v = u8x64::simd_from(simd, *chunk);
         let alpha = in_range(v | u8x64::splat(simd, 0x20), b'a', 25).to_bitmask();
-        let digit_v = in_range(v, b'0', 9);
-        let digit = if digit_v.any_true() {
-            digit_v.to_bitmask()
-        } else {
-            0
-        };
+        let digit = in_range(v, b'0', 9).to_bitmask();
         let ctrl_ws = in_range(v, 9, 4);
-        let (ws, nl) = if ctrl_ws.any_true() {
-            (
-                (v.simd_eq(b' ') | ctrl_ws).to_bitmask(),
-                (v.simd_eq(b'\n') | v.simd_eq(b'\r')).to_bitmask(),
-            )
-        } else {
-            (v.simd_eq(b' ').to_bitmask(), 0)
-        };
-        // Avoid the 5th `to_bitmask()` whenever the block has no C0/DEL control bytes (99.9%+).
+        let ws = (v.simd_eq(b' ') | ctrl_ws).to_bitmask();
+        let nl = (v.simd_eq(b'\n') | v.simd_eq(b'\r')).to_bitmask();
+        // Predictably 99.99% true on normal text: skips the 5th `to_bitmask()` without mispredicts.
         let clean = in_range(v, 0x20, 0x7e - 0x20) | ctrl_ws;
         let punct = if clean.all_true() {
             !(alpha | digit | ws)
@@ -363,18 +323,9 @@ mod arch {
     fn classify_claude_ascii_simd<S: Simd>(simd: S, chunk: &[u8; 64]) -> ClaudeAsciiMasks4 {
         let v = u8x64::simd_from(simd, *chunk);
         let wordy = in_range(v | u8x64::splat(simd, 0x20), b'a', 25).to_bitmask();
-        let digit_v = in_range(v, b'0', 9);
-        let digit = if digit_v.any_true() {
-            digit_v.to_bitmask()
-        } else {
-            0
-        };
+        let digit = in_range(v, b'0', 9).to_bitmask();
         let ctrl_ws = in_range(v, 9, 4);
-        let space = if ctrl_ws.any_true() {
-            (v.simd_eq(b' ') | ctrl_ws).to_bitmask()
-        } else {
-            v.simd_eq(b' ').to_bitmask()
-        };
+        let space = (v.simd_eq(b' ') | ctrl_ws).to_bitmask();
         let clean = in_range(v, 0x20, 0x7e - 0x20) | ctrl_ws;
         let punct = if clean.all_true() {
             !(wordy | digit | space)

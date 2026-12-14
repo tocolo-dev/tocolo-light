@@ -1431,13 +1431,6 @@ impl CoreBPE {
         } else if piece.len() <= 2 {
             // The only possible merge for two bytes just missed the rank lookup.
             piece.len()
-        } else if piece.len() == 3 {
-            // Short-circuit 3-byte misses before touching `MergeCache` (same 2-pair check as `merge_count`).
-            if self.table.get(&piece[..2]).is_some() || self.table.get(&piece[1..]).is_some() {
-                2
-            } else {
-                3
-            }
         } else if let Some(cache) = cache {
             cache.count(piece, || self.merge_count(piece))
         } else {
@@ -1504,23 +1497,16 @@ impl CoreBPE {
                     },
                     2 => match self.fast_ascii {
                         AsciiFastPath::LeadingContraction { digits, .. } => {
-                            let batch_single_digits =
-                                digits == DigitMode::Single && self.table.all_single_bytes();
                             scan_leading_contraction_block64(
                                 level,
                                 bytes,
                                 pos,
                                 digits,
-                                batch_single_digits,
+                                false,
                                 |ev| {
-                                    match ev {
-                                        SimdEmit::Piece(s, e) => {
-                                            total += self.count_piece_cached(
-                                                &bytes[s..e],
-                                                cache.as_deref_mut(),
-                                            );
-                                        }
-                                        SimdEmit::DigitRun(s, e) => total += e - s,
+                                    if let SimdEmit::Piece(s, e) = ev {
+                                        total += self
+                                            .count_piece_cached(&bytes[s..e], cache.as_deref_mut());
                                     }
                                     true
                                 },
@@ -2104,7 +2090,7 @@ impl CoreBPE {
     /// Zero-allocation O(N log N) stack min-heap BPE merge for medium (`25..=128` byte) pieces.
     /// Encodes `(rank: u32, left: u8, right: u8, end_right: u8)` into a single ascending `u64`
     /// so tie-breaking strictly matches leftmost-minimum merge order.
-    #[inline]
+    #[inline(never)]
     fn run_parts_u8_heap<const N: usize, const CAP: usize>(
         &self,
         piece: &[u8],
