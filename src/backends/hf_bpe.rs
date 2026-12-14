@@ -3310,6 +3310,15 @@ impl ByteLevelBpe {
         text: &str,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
+        self.token_spans_with_base(text, 0, out)
+    }
+
+    pub(crate) fn token_spans_with_base(
+        &self,
+        text: &str,
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> bool {
         out.clear();
         if self.may_drop_bytes(text) || !self.normalization.preserves_unicode(text) {
             return false;
@@ -3321,11 +3330,11 @@ impl ByteLevelBpe {
         SpanCache::with_for_len(bytes.len(), |mut cache| {
             self.visit_raw_and_norm(text, |is_added, start, end| {
                 if is_added {
-                    out.push(start..end);
+                    out.push(base + start..base + end);
                 } else {
                     let seg = &text[start..end];
                     visit_stages(&self.stages, seg, start, &mut |s, e| {
-                        self.piece_spans_cached(s, &bytes[s..e], cache.as_deref_mut(), out);
+                        self.piece_spans_cached(base + s, &bytes[s..e], cache.as_deref_mut(), out);
                         true
                     });
                 }
@@ -3756,7 +3765,7 @@ impl ByteLevelBpe {
             || ((self.inline_space_cross_prev[(prev >> 6) as usize] >> (prev & 63)) & 1) != 0
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "parallel"))]
     #[inline]
     pub(crate) fn can_inline_split(&self) -> bool {
         self.stages_inline_safe && self.added_inline_safe

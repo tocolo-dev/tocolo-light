@@ -1662,13 +1662,7 @@ impl Counter {
                         let base = splits[i];
                         let chunk = &text[base..splits[i + 1]];
                         let mut v = Vec::with_capacity(chunk.len() / 3 + 4);
-                        self.token_spans_into(chunk, &mut v)?;
-                        if base > 0 {
-                            for r in &mut v {
-                                r.start += base;
-                                r.end += base;
-                            }
-                        }
+                        self.token_spans_with_base(chunk, base, &mut v)?;
                         Ok(v)
                     })
                     .collect();
@@ -1748,25 +1742,61 @@ impl Counter {
         text: &str,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<(), Error> {
+        self.token_spans_with_base(text, 0, out)
+    }
+
+    /// Return exact UTF-8 byte spans shifted by `base` in a single pass (avoids a second shift loop
+    /// during parallel `token_spans` assembly).
+    pub(crate) fn token_spans_with_base(
+        &self,
+        text: &str,
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
+        let shift = |v: &mut [std::ops::Range<usize>]| {
+            if base > 0 {
+                for r in v {
+                    r.start += base;
+                    r.end += base;
+                }
+            }
+        };
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => {
-                bpe.token_spans_into(text, out);
+                bpe.token_spans_with_base(text, base, out);
                 Ok(())
             }
             Engine::Ranked(bpe) => {
-                bpe.token_spans_into(text, out);
+                bpe.token_spans_with_base(text, base, out);
                 Ok(())
             }
             Engine::Kimi(bpe) => {
                 ranked::kimi_token_spans_into(bpe, text, out);
+                shift(out);
                 Ok(())
             }
-            Engine::Inkling(enc) => enc.token_spans_into(text, out),
-            Engine::GrokUnicode => grok::token_spans_into(text, out),
-            Engine::GrokWords(words) => grok::token_spans_with_word_ranks_into(words, text, out),
-            Engine::NovaDigits => nova::token_spans_into(text, out),
+            Engine::Inkling(enc) => {
+                enc.token_spans_into(text, out)?;
+                shift(out);
+                Ok(())
+            }
+            Engine::GrokUnicode => {
+                grok::token_spans_into(text, out)?;
+                shift(out);
+                Ok(())
+            }
+            Engine::GrokWords(words) => {
+                grok::token_spans_with_word_ranks_into(words, text, out)?;
+                shift(out);
+                Ok(())
+            }
+            Engine::NovaDigits => {
+                nova::token_spans_into(text, out)?;
+                shift(out);
+                Ok(())
+            }
             Engine::HfBpe(bpe) => {
-                if bpe.token_spans_into(text, out) {
+                if bpe.token_spans_with_base(text, base, out) {
                     Ok(())
                 } else {
                     Err(Error::Unsupported(format!(
@@ -1776,7 +1806,7 @@ impl Counter {
                 }
             }
             Engine::HfMetaspaceBpe(bpe) => {
-                if bpe.token_spans_into(text, out) {
+                if bpe.token_spans_with_base(text, base, out) {
                     Ok(())
                 } else {
                     Err(Error::Unsupported(format!(
@@ -1787,7 +1817,8 @@ impl Counter {
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => {
-                if sp.token_spans_into(text, out)? {
+                out.clear();
+                if sp.append_token_spans_into(text, base, out)? {
                     Ok(())
                 } else {
                     Err(Error::Unsupported(format!(
@@ -1798,7 +1829,7 @@ impl Counter {
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::Gemini4(sp) => {
-                if backends::gemini4::token_spans_into(sp, text, out)? {
+                if backends::gemini4::token_spans_with_base(sp, text, base, out)? {
                     Ok(())
                 } else {
                     Err(Error::Unsupported(format!(
@@ -2544,6 +2575,26 @@ impl Counter {
             self.engine.as_ref(),
             Engine::ClaudeModern(_) | Engine::ClaudeLegacy
         )
+    }
+
+    /// Count a batch of consecutive seam-delimited segments into `dst`, hoisting a per-group
+    /// cache on engines where short inter-seam slices would otherwise miss cache thresholds.
+    pub(crate) fn count_seam_segments_into(
+        &self,
+        text: &str,
+        seams: &[usize],
+        base_idx: usize,
+        dst: &mut [u64],
+    ) -> Result<(), Error> {
+        if let Engine::HfUnigram(uni) = self.engine.as_ref() {
+            uni.count_seam_segments_into(text, seams, base_idx, dst);
+            return Ok(());
+        }
+        for (off, slot) in dst.iter_mut().enumerate() {
+            let k = base_idx + off;
+            *slot = self.count_stream_segment(&text[seams[k]..seams[k + 1]], k == 0, false)?;
+        }
+        Ok(())
     }
 
     /// Count a seam-split streaming segment with exact head/tail framing semantics.

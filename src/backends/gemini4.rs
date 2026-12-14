@@ -209,6 +209,15 @@ pub(crate) fn token_spans_into(
     text: &str,
     out: &mut Vec<std::ops::Range<usize>>,
 ) -> Result<bool, Error> {
+    token_spans_with_base(sp, text, 0, out)
+}
+
+pub(crate) fn token_spans_with_base(
+    sp: &Spm,
+    text: &str,
+    base: usize,
+    out: &mut Vec<std::ops::Range<usize>>,
+) -> Result<bool, Error> {
     out.clear();
     if text.is_empty() {
         return Ok(true);
@@ -230,7 +239,7 @@ pub(crate) fn token_spans_into(
                     if start < i
                         && !sp.append_token_spans_cached(
                             &text[start..i],
-                            start,
+                            base + start,
                             cache.as_deref_mut(),
                             out,
                         )?
@@ -240,7 +249,7 @@ pub(crate) fn token_spans_into(
                     let mut cur = i;
                     while cur < end {
                         let next = (cur + 62).min(end);
-                        out.push(cur..next);
+                        out.push(base + cur..base + next);
                         cur = next;
                     }
                     i = end;
@@ -252,7 +261,7 @@ pub(crate) fn token_spans_into(
                     if start < i
                         && !sp.append_token_spans_cached(
                             &text[start..i],
-                            start,
+                            base + start,
                             cache.as_deref_mut(),
                             out,
                         )?
@@ -270,7 +279,7 @@ pub(crate) fn token_spans_into(
                     if start < i
                         && !sp.append_token_spans_cached(
                             &text[start..i],
-                            start,
+                            base + start,
                             cache.as_deref_mut(),
                             out,
                         )?
@@ -278,7 +287,7 @@ pub(crate) fn token_spans_into(
                         return Ok(false);
                     }
                     for b_off in i..i + 3 {
-                        out.push(b_off..b_off + 1);
+                        out.push(base + b_off..base + b_off + 1);
                     }
                     i += clen;
                     start = i;
@@ -289,7 +298,7 @@ pub(crate) fn token_spans_into(
                         if start < i
                             && !sp.append_token_spans_cached(
                                 &text[start..i],
-                                start,
+                                base + start,
                                 cache.as_deref_mut(),
                                 out,
                             )?
@@ -304,7 +313,7 @@ pub(crate) fn token_spans_into(
             }
         }
         if start < n {
-            sp.append_token_spans_cached(&text[start..], start, cache, out)
+            sp.append_token_spans_cached(&text[start..], base + start, cache, out)
         } else {
             Ok(true)
         }

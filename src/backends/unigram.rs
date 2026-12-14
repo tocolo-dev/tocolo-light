@@ -923,9 +923,40 @@ impl HfUnigram {
         self.count_serial(text, 0)
     }
 
+    /// Count a batch of consecutive seam-delimited segments into `dst`, hoisting one `MergeCache`
+    /// across all zero-copy `Cow::Borrowed` segments in the group (used by `chunk_with_seams`).
+    pub(crate) fn count_seam_segments_into(
+        &self,
+        text: &str,
+        seams: &[usize],
+        base_idx: usize,
+        dst: &mut [u64],
+    ) {
+        let mut cache = MergeCache::<u64>::new();
+        for (off, slot) in dst.iter_mut().enumerate() {
+            let k = base_idx + off;
+            let seg = &text[seams[k]..seams[k + 1]];
+            let base_offset = usize::from(k > 0);
+            *slot = if seg.is_empty() {
+                0
+            } else {
+                self.count_serial_with_cache(seg, base_offset, Some(&mut cache))
+            };
+        }
+    }
+
     fn count_serial(&self, text: &str, base_offset: usize) -> u64 {
+        self.count_serial_with_cache(text, base_offset, None)
+    }
+
+    fn count_serial_with_cache<'a>(
+        &self,
+        text: &'a str,
+        base_offset: usize,
+        mut cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, base_offset + start)
+            self.count_after_raw_cached(seg, base_offset + start, cache.as_deref_mut())
         })
     }
 
@@ -938,7 +969,12 @@ impl HfUnigram {
         self.count_pretokenized(&normalized, usize::from(stripped_leading))
     }
 
-    fn count_after_raw(&self, segment: &str, orig_start: usize) -> u64 {
+    fn count_after_raw_cached<'a>(
+        &self,
+        segment: &'a str,
+        orig_start: usize,
+        mut cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
         if segment.is_empty() {
             return 0;
         }
@@ -947,12 +983,30 @@ impl HfUnigram {
             return 0;
         }
         let base = orig_start.max(usize::from(stripped_leading));
-        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
-            self.count_pretokenized(seg, base + start)
-        })
+        match normalized {
+            Cow::Borrowed(norm) => {
+                AddedMatcher::count_with(self.added_normalized.as_ref(), norm, |seg, start| {
+                    self.count_pretokenized_cached(seg, base + start, cache.as_deref_mut())
+                })
+            }
+            Cow::Owned(norm) => {
+                AddedMatcher::count_with(self.added_normalized.as_ref(), &norm, |seg, start| {
+                    self.count_pretokenized(seg, base + start)
+                })
+            }
+        }
     }
 
     fn count_pretokenized(&self, text: &str, orig_start: usize) -> u64 {
+        self.count_pretokenized_cached(text, orig_start, None)
+    }
+
+    fn count_pretokenized_cached<'a>(
+        &self,
+        text: &'a str,
+        orig_start: usize,
+        ext_cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
         if text.is_empty() {
             return 0;
         }
@@ -986,7 +1040,7 @@ impl HfUnigram {
                         i += 1;
                     }
                     let first_prefix = prepend.enabled(orig_start + first_start);
-                    return MergeCache::with_for_len(n, |mut cache| {
+                    let mut run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
                         let mut total = self.count_unigram_raw_word_cached(
                             &bytes[first_start..i],
                             first_prefix,
@@ -1012,7 +1066,12 @@ impl HfUnigram {
                             );
                         }
                         total
-                    });
+                    };
+                    return if ext_cache.is_some() {
+                        run(ext_cache)
+                    } else {
+                        MergeCache::with_for_len(n, run)
+                    };
                 }
                 let mut words = text.split_whitespace();
                 let Some(first) = words.next() else {
@@ -1028,7 +1087,7 @@ impl HfUnigram {
                     prepend,
                     split,
                 );
-                MergeCache::with_for_len(text.len(), |mut cache| {
+                let run_words = |mut cache: Option<&mut MergeCache<'a, u64>>| {
                     for word in words {
                         if plain {
                             total += self.count_unigram_raw_word_cached(
@@ -1048,7 +1107,12 @@ impl HfUnigram {
                         }
                     }
                     total
-                })
+                };
+                if ext_cache.is_some() {
+                    run_words(ext_cache)
+                } else {
+                    MergeCache::with_for_len(text.len(), run_words)
+                }
             }
         }
     }

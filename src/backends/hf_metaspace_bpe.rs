@@ -2409,9 +2409,18 @@ impl MetaspaceBpe {
         self.token_spans_into(text, &mut out).then_some(out)
     }
 
-    pub(crate) fn token_spans_into<'a>(
+    pub(crate) fn token_spans_into(
+        &self,
+        text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> bool {
+        self.token_spans_with_base(text, 0, out)
+    }
+
+    pub(crate) fn token_spans_with_base<'a>(
         &self,
         text: &'a str,
+        base_offset: usize,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> bool {
         out.clear();
@@ -2476,14 +2485,14 @@ impl MetaspaceBpe {
             if let Some(raw) = &self.added_raw {
                 raw.for_each_part(text, |is_added, start, end| {
                     if is_added {
-                        out.push(start..end);
+                        out.push(base_offset + start..base_offset + end);
                     } else {
-                        emit_segment(start, &text[start..end], out);
+                        emit_segment(base_offset + start, &text[start..end], out);
                     }
                     true
                 });
             } else {
-                emit_segment(0, text, out);
+                emit_segment(base_offset, text, out);
             }
         });
         true

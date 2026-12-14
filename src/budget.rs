@@ -510,6 +510,26 @@ impl Counter {
     /// Non-overlapping slices in source order. Concatenation recovers every
     /// original byte. If no probed nonempty prefix fits, the caller must increase the budget.
     pub fn chunks<'a>(&self, mut text: &'a str, budget: u64) -> Result<Vec<&'a str>, Error> {
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        if budget > 0 {
+            if self.bytes_upper_bound_tokens() && (text.len() as u64) <= budget {
+                return Ok(vec![text]);
+            }
+            if text.len() >= 1024 {
+                let opts = ChunkOptions {
+                    max_tokens: budget,
+                    overlap_tokens: 0,
+                    boundary: ChunkBoundary::Token,
+                };
+                return Ok(self
+                    .chunk_with(text, opts)?
+                    .into_iter()
+                    .map(|c| c.text)
+                    .collect());
+            }
+        }
         let mut result = Vec::new();
         while !text.is_empty() {
             let prefix = self.fitting_prefix(text, budget)?;
@@ -643,6 +663,9 @@ impl Counter {
     ) -> Result<Vec<Chunk<'a>>, Error> {
         let bytes = text.as_bytes();
         let nl_isolated = self.is_span_newline_isolated_for(text);
+        let inline_seams_ok =
+            nl_isolated && self.stream_seams_ready(text) && !self.stream_is_last_sensitive();
+        let byte_bounded = self.bytes_upper_bound_tokens();
         let is_clean_nl_seam = |pos: usize| -> bool {
             if !nl_isolated || pos == 0 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {
                 return false;
@@ -659,20 +682,41 @@ impl Counter {
                 && bytes[p] < 0x80
                 && !matches!(bytes[p], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c | b'/')
         };
-        let span_idx_at_clean = |pos: usize, lo_idx: usize, hi_idx: usize| -> Option<usize> {
+        let span_idx_at_exact = |pos: usize, lo_idx: usize, base_byte: usize| -> Option<usize> {
             if pos == 0 {
                 return Some(0);
             }
             if pos == text.len() {
                 return Some(spans.len());
             }
-            if !is_clean_nl_seam(pos) || lo_idx > hi_idx || hi_idx > spans.len() {
+            if lo_idx > spans.len() {
                 return None;
             }
+            // Narrow binary search to L1-resident neighborhood when each byte yields <= 1 token.
+            let hi_idx = if byte_bounded {
+                lo_idx
+                    .saturating_add(pos.saturating_sub(base_byte))
+                    .saturating_add(16)
+                    .min(spans.len())
+            } else {
+                spans.len()
+            };
             let rel = spans[lo_idx..hi_idx].partition_point(|r| r.end <= pos);
             let idx = lo_idx + rel;
             (idx > 0 && spans[idx - 1].end == pos && spans.get(idx).is_some_and(|r| r.start == pos))
                 .then_some(idx)
+        };
+        let span_idx_at_clean = |pos: usize, lo_idx: usize, base_byte: usize| -> Option<usize> {
+            if pos == 0 {
+                return Some(0);
+            }
+            if pos == text.len() {
+                return Some(spans.len());
+            }
+            if !is_clean_nl_seam(pos) {
+                return None;
+            }
+            span_idx_at_exact(pos, lo_idx, base_byte)
         };
         let word_end_after = |pos: usize, limit: usize| -> Option<usize> {
             if pos == 0 || pos >= limit || bytes[pos - 1].is_ascii_whitespace() {
@@ -695,17 +739,41 @@ impl Counter {
             while span_cursor < spans.len() && spans[span_cursor].start < start {
                 span_cursor += 1;
             }
-            // Anchor this chunk at the first clean newline seam `>= start` (0 bytes counted when
-            // `start == 0` or already clean; ~30 bytes counted once when `start` is mid-line).
+            // Anchor this chunk at the first clean whole-doc seam `>= start` (0 bytes counted when
+            // `start == 0` or already at a clean seam; ~10-40 bytes when `start` is mid-line).
             let left_anchor: Option<(usize, usize, u64)> = if start == 0 {
                 Some((0, 0, 0))
-            } else if is_clean_nl_seam(start)
+            } else if (is_clean_nl_seam(start)
+                || (inline_seams_ok
+                    && self.find_stream_flush_cut_checked(text, start, start) == Some(start)))
                 && span_cursor > 0
                 && span_cursor < spans.len()
                 && spans[span_cursor - 1].end == start
                 && spans[span_cursor].start == start
             {
                 Some((start, span_cursor, 0))
+            } else if inline_seams_ok {
+                let mut found = None;
+                let mut prev_hi = start;
+                for step in [32usize, 128, 512, 1024] {
+                    let hi = start
+                        .saturating_add(step)
+                        .min(bytes.len().saturating_sub(1));
+                    if hi > prev_hi {
+                        if let Some(pos) = self.find_stream_flush_cut_checked(text, prev_hi + 1, hi)
+                            && let Some(s_tok) = span_idx_at_exact(pos, span_cursor, start)
+                        {
+                            let head_tok = self.text_tokens(&text[start..pos])?;
+                            found = Some((pos, s_tok, head_tok));
+                            break;
+                        }
+                        prev_hi = hi;
+                    }
+                    if hi == bytes.len().saturating_sub(1) {
+                        break;
+                    }
+                }
+                found
             } else if nl_isolated {
                 let mut found = None;
                 let scan_lim = start.saturating_add(1024).min(bytes.len());
@@ -715,9 +783,7 @@ impl Counter {
                         break;
                     };
                     let pos = scan + rel + 1;
-                    if is_clean_nl_seam(pos)
-                        && let Some(s_tok) = span_idx_at_clean(pos, span_cursor, spans.len())
-                    {
+                    if let Some(s_tok) = span_idx_at_clean(pos, span_cursor, start) {
                         let head_tok = self.text_tokens(&text[start..pos])?;
                         found = Some((pos, s_tok, head_tok));
                         break;
@@ -729,7 +795,7 @@ impl Counter {
                 None
             };
 
-            // Exact `self.text_tokens(&text[start..pos])` in O(1) interior spans + short edge tail.
+            // Exact `self.text_tokens(&text[start..pos])` in O(1) interior spans + ~6B edge tail.
             let count_from_start = |pos: usize| -> Result<u64, Error> {
                 if pos <= start {
                     return Ok(0);
@@ -746,10 +812,28 @@ impl Counter {
                         debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
                         return Ok(total);
                     }
-                    if let Some(e_tok) = span_idx_at_clean(pos, s_tok, spans.len()) {
+                    if let Some(e_tok) = span_idx_at_clean(pos, s_tok, s_clean) {
                         let total = head_tok + (e_tok - s_tok) as u64;
                         debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
                         return Ok(total);
+                    }
+                    if inline_seams_ok {
+                        let seam_hi = pos.min(bytes.len().saturating_sub(1));
+                        let seam_lo = pos.saturating_sub(256).max(s_clean + 1);
+                        if seam_lo <= seam_hi
+                            && let Some(e_seam) =
+                                self.find_stream_flush_cut_checked(text, seam_lo, seam_hi)
+                            && let Some(e_tok) = span_idx_at_exact(e_seam, s_tok, s_clean)
+                        {
+                            let tail = if e_seam == pos {
+                                0
+                            } else {
+                                self.text_tokens(&text[e_seam..pos])?
+                            };
+                            let total = head_tok + (e_tok - s_tok) as u64 + tail;
+                            debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                            return Ok(total);
+                        }
                     }
                     // Scan backward for the rightmost clean newline seam in `(s_clean, pos)`.
                     let mut search_end = pos;
@@ -759,9 +843,7 @@ impl Counter {
                             break;
                         };
                         let e_clean = s_clean + rel + 1;
-                        if is_clean_nl_seam(e_clean)
-                            && let Some(e_tok) = span_idx_at_clean(e_clean, s_tok, spans.len())
-                        {
+                        if let Some(e_tok) = span_idx_at_clean(e_clean, s_tok, s_clean) {
                             let total = head_tok
                                 + (e_tok - s_tok) as u64
                                 + self.text_tokens(&text[e_clean..pos])?;
@@ -778,7 +860,7 @@ impl Counter {
             };
 
             // Find the exact maximal prefix end in `start..=upper_end` fitting `budget`, using
-            // the span index as a direct O(1) jump and `count_from_start` for ~40 B edge checks.
+            // the span index as a direct O(1) jump and `count_from_start` for ~6 B edge checks.
             let find_fitting_end = |budget: u64, upper_end: usize| -> Result<(usize, u64), Error> {
                 let Some((s_clean, s_tok, head_tok)) = left_anchor else {
                     let (mp, mt) = self.fitting_prefix_counted(&text[start..upper_end], budget)?;
@@ -792,7 +874,15 @@ impl Counter {
                 let upper_tok = if upper_end == text.len() {
                     spans.len()
                 } else {
-                    s_tok + spans[s_tok..].partition_point(|r| r.end <= upper_end)
+                    let hi_bound = if byte_bounded {
+                        s_tok
+                            .saturating_add(upper_end.saturating_sub(s_clean))
+                            .saturating_add(16)
+                            .min(spans.len())
+                    } else {
+                        spans.len()
+                    };
+                    s_tok + spans[s_tok..hi_bound].partition_point(|r| r.end <= upper_end)
                 };
                 let cand_tok = s_tok.saturating_add(rem).min(upper_tok);
                 let cand_end = if cand_tok == upper_tok {
@@ -1001,8 +1091,9 @@ impl Counter {
             return Ok(None);
         }
         let bytes = text.as_bytes();
-        // Collect proven flush seams spaced ~256 B apart (quick exit if engine has no seams).
-        const SEAM_STEP: usize = 128;
+        // Collect proven flush seams spaced ~64 B apart so parallel counting stays amortized in
+        // worker groups while serial chunk-edge probes only tokenize <= ~32 B tails.
+        const SEAM_STEP: usize = 64;
         const MAX_SEAM_GAP: usize = 4096;
         let next_seam_after = |from: usize| -> Option<usize> {
             let lo = from + 2;
@@ -1010,7 +1101,7 @@ impl Counter {
                 return None;
             }
             let mut prev_hi = lo - 1;
-            for step in [SEAM_STEP, 256, 512, 1024, 2048, MAX_SEAM_GAP] {
+            for step in [SEAM_STEP, 128, 256, 512, 1024, 2048, MAX_SEAM_GAP] {
                 let hi = (from + step).min(len - 1);
                 if hi > prev_hi {
                     if let Some(cut) = self.find_stream_flush_cut_checked(text, prev_hi + 1, hi) {
@@ -1039,50 +1130,30 @@ impl Counter {
             return Ok(None);
         }
 
-        // Count each inter-seam segment `seams[k]..seams[k+1]` once (parallel on >= 32 KiB).
+        // Count each inter-seam segment `seams[k]..seams[k+1]` once (parallel on >= 32 KiB,
+        // hoisting per-worker caches via `count_seam_segments_into`).
         let seg_count = seams.len() - 1;
         let seg_tokens: Vec<u64> = {
             #[cfg(feature = "parallel")]
             if len >= 32_768 && seg_count >= 32 && rayon::current_num_threads() > 1 {
                 use rayon::prelude::*;
-                let group_size = (seg_count / (rayon::current_num_threads() * 2)).clamp(8, 64);
+                let group_size = (seg_count / (rayon::current_num_threads() * 2)).clamp(16, 256);
                 let mut out = vec![0u64; seg_count];
                 out.par_chunks_mut(group_size).enumerate().try_for_each(
                     |(g, dst)| -> Result<(), Error> {
-                        let base = g * group_size;
-                        for (off, slot) in dst.iter_mut().enumerate() {
-                            let k = base + off;
-                            *slot = self.count_stream_segment(
-                                &text[seams[k]..seams[k + 1]],
-                                k == 0,
-                                false,
-                            )?;
-                        }
-                        Ok(())
+                        self.count_seam_segments_into(text, &seams, g * group_size, dst)
                     },
                 )?;
                 out
             } else {
-                let mut out = Vec::with_capacity(seg_count);
-                for k in 0..seg_count {
-                    out.push(self.count_stream_segment(
-                        &text[seams[k]..seams[k + 1]],
-                        k == 0,
-                        false,
-                    )?);
-                }
+                let mut out = vec![0u64; seg_count];
+                self.count_seam_segments_into(text, &seams, 0, &mut out)?;
                 out
             }
             #[cfg(not(feature = "parallel"))]
             {
-                let mut out = Vec::with_capacity(seg_count);
-                for k in 0..seg_count {
-                    out.push(self.count_stream_segment(
-                        &text[seams[k]..seams[k + 1]],
-                        k == 0,
-                        false,
-                    )?);
-                }
+                let mut out = vec![0u64; seg_count];
+                self.count_seam_segments_into(text, &seams, 0, &mut out)?;
                 out
             }
         };
@@ -1142,12 +1213,21 @@ impl Counter {
                     return Ok(0);
                 }
                 if let Some((s_idx, head_tok)) = left_anchor
-                    && pos > seams[s_idx]
+                    && pos >= seams[s_idx]
                 {
-                    // Find largest `e_idx >= s_idx` with `seams[e_idx] < pos`.
-                    let rel = seams[s_idx..].partition_point(|&p| p < pos);
+                    // Find largest `e_idx >= s_idx` with `seams[e_idx] <= pos` (exact O(1) hit
+                    // when `pos == seams[e_idx]` on `!has_claude_frame_tail` engines).
+                    let rel = seams[s_idx..].partition_point(|&p| p <= pos);
                     if rel > 0 {
                         let mut e_idx = s_idx + rel - 1;
+                        if !has_claude_frame_tail && seams[e_idx] == pos {
+                            let total = head_tok.saturating_add(prefix[e_idx] - prefix[s_idx]);
+                            debug_assert_eq!(self.text_tokens(&text[start..pos]).ok(), Some(total));
+                            return Ok(total);
+                        }
+                        if seams[e_idx] == pos && e_idx > s_idx {
+                            e_idx -= 1;
+                        }
                         if has_claude_frame_tail
                             && e_idx > s_idx
                             && !bytes[seams[e_idx]..pos]
@@ -1158,6 +1238,7 @@ impl Counter {
                         }
                         let e_byte = seams[e_idx];
                         if e_byte > start
+                            && e_byte < pos
                             && (!has_claude_frame_tail
                                 || bytes[e_byte..pos].iter().any(|b| {
                                     !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)

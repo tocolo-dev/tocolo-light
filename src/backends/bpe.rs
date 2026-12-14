@@ -1530,6 +1530,15 @@ impl CoreBPE {
     }
 
     pub(crate) fn token_spans_into(&self, text: &str, out: &mut Vec<std::ops::Range<usize>>) {
+        self.token_spans_with_base(text, 0, out);
+    }
+
+    pub(crate) fn token_spans_with_base(
+        &self,
+        text: &str,
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) {
         out.clear();
         if text.is_empty() {
             return;
@@ -1539,11 +1548,13 @@ impl CoreBPE {
             self.for_each_piece(text, |start, end| {
                 let piece = &bytes[start..end];
                 if self.table.is_single_token_fast(piece) {
-                    out.push(start..end);
+                    out.push(base + start..base + end);
                 } else if let Some(c) = cache.as_deref_mut() {
-                    c.emit(start, piece, out, |b, p, o| self.merge_spans(b, p, o));
+                    c.emit(base + start, piece, out, |b, p, o| {
+                        self.merge_spans(b, p, o)
+                    });
                 } else {
-                    self.merge_spans(start, piece, out);
+                    self.merge_spans(base + start, piece, out);
                 }
                 true
             });
