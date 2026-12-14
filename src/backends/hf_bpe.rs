@@ -9,11 +9,12 @@
 use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, GapPattern, HOT_SHORT_SIZE,
-    MAX_REGEX_BACKTRACK_ERRORS, MergeCache, SpanCache, compile_bounded_fancy_regex,
-    deepseek_digits_ascii_next, exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe,
-    hot_short_index, is_uni_number, leading_contraction_ascii_next_safe, motif3_ascii_next_safe,
-    o200k_ascii_next_safe, pack_short_1_to_7, random_hash_seed, scan_right_group3_cached,
-    scan_utf8_fast_path, split_case_ascii_next_safe,
+    MAX_REGEX_BACKTRACK_ERRORS, MERGE_CACHE_THRESHOLD, MergeCache, SpanCache,
+    compile_bounded_fancy_regex, deepseek_digits_ascii_next, exaone45_ascii_next_safe,
+    gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
+    leading_contraction_ascii_next_safe, motif3_ascii_next_safe, o200k_ascii_next_safe,
+    pack_short_1_to_7, random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path,
+    split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, Anchored, Input, MatchKind, StartKind};
 use fancy_regex::Regex;
@@ -23,6 +24,7 @@ use std::{borrow::Cow, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
 const SMALL_PIECE_MAX_BYTES: usize = 64;
+const MEDIUM_PIECE_MAX_BYTES: usize = 254;
 const ASCII_PAIR_KEYS: usize = 128 * 128;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$))|\G\p{Nd}{510}";
@@ -1823,6 +1825,34 @@ impl DisjointRunMatcher {
         base: usize,
         f: &mut impl FnMut(bool, usize, usize) -> bool,
     ) -> bool {
+        // Fast zero-call scan on short slices (< 64B) when only ASCII whitespace runs are present
+        // (avoids memchr3 overhead and false-positive single-space hits during streaming tails).
+        if self.single_ascii_mask == [0, 0] && self.sp_mask == 0 && bytes.len() < 64 {
+            let need_sp1 = (self.space_mask & 2) != 0;
+            let need_sp2 = self.space_mask != 0 && !need_sp1;
+            let need_nl = self.nl_mask != 0;
+            let need_tab = self.tab_mask != 0;
+            let mut prev_sp = false;
+            let mut any = false;
+            for &b in bytes {
+                if b == b' ' {
+                    if need_sp1 || (need_sp2 && prev_sp) {
+                        any = true;
+                        break;
+                    }
+                    prev_sp = true;
+                } else {
+                    prev_sp = false;
+                    if (need_nl && b == b'\n') || (need_tab && b == b'\t') {
+                        any = true;
+                        break;
+                    }
+                }
+            }
+            if !any {
+                return f(false, base, base + bytes.len());
+            }
+        }
         if self.single_ascii_mask == [0, 0] && bytes.len() >= 64 {
             let has_space = self.space_mask != 0
                 && if (self.space_mask & 2) == 0 {
@@ -2456,6 +2486,17 @@ pub(crate) struct ByteLevelBpe {
     /// none of those rare tokens appear in the input.
     added_blocking_inline_raw: Option<AddedMatcher>,
     blocking_inline_max_len: usize,
+    /// Bitmask of ASCII bytes `prev != b' '` immediately preceding `' '` in any flag-free raw
+    /// added token (when `norm_entries` have no space/quote tokens), allowing non-crossing single-
+    /// space seams to flush with zero lookahead margin and zero Aho-Corasick probes.
+    inline_space_cross_prev: [u64; 2],
+    /// True when all single-space seams (`alnum/punct | ' ' | non-ws`) are statically zero-crossing
+    /// (even if quote-bearing added tokens like `Midm`'s `</tfoot>"` exist).
+    inline_space_static_safe: bool,
+    /// True when all punct/digit single-space seams are statically zero-crossing (including
+    /// space-bridged SuperBPE models like `EXAONE-4.5` / `K-EXAONE` whose space tokens only have
+    /// alphabetic prefixes before `' '`).
+    punct_space_static_safe: bool,
     /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
     stages_inline_safe: bool,
     /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
@@ -3127,6 +3168,34 @@ impl ByteLevelBpe {
         let added_no_space_or_quote =
             norm_no_space_or_quote && raw_entries.iter().all(|(s, _)| !is_inline_blocking(s));
         let added_inline_safe = added_nl_safe && stages_inline_safe && added_no_space_or_quote;
+        let mut inline_space_cross_prev = [0u64; 2];
+        if added_nl_safe && norm_no_space_or_quote {
+            for &(s, _) in &raw_entries {
+                let b = s.as_bytes();
+                for i in 1..b.len() {
+                    if b[i] == b' ' {
+                        let p = b[i - 1];
+                        if p < 128 && p != b' ' {
+                            inline_space_cross_prev[(p >> 6) as usize] |= 1u64 << (p & 63);
+                        }
+                    }
+                }
+            }
+        }
+        let any_cross_punct_digit = (0u8..128).any(|p| {
+            ((p.is_ascii_punctuation() && p != b'\'') || p.is_ascii_digit())
+                && ((inline_space_cross_prev[(p >> 6) as usize] >> (p & 63)) & 1) != 0
+        });
+        let any_cross_alpha = (b'A'..=b'Z')
+            .chain(b'a'..=b'z')
+            .any(|p| ((inline_space_cross_prev[(p >> 6) as usize] >> (p & 63)) & 1) != 0);
+        let inline_space_static_safe = added_nl_safe
+            && stages_inline_safe
+            && norm_no_space_or_quote
+            && !any_cross_alpha
+            && !any_cross_punct_digit;
+        let punct_space_static_safe =
+            added_nl_safe && stages_nl_safe && norm_no_space_or_quote && !any_cross_punct_digit;
         let (added_blocking_inline_raw, blocking_inline_max_len) = if added_nl_safe
             && stages_nl_safe
             && !added_no_space_or_quote
@@ -3222,6 +3291,9 @@ impl ByteLevelBpe {
             blocking_max_len,
             added_blocking_inline_raw,
             blocking_inline_max_len,
+            inline_space_cross_prev,
+            inline_space_static_safe,
+            punct_space_static_safe,
             stages_inline_safe,
             max_token_bytes,
         })))
@@ -3664,13 +3736,27 @@ impl ByteLevelBpe {
         self.stages_inline_safe
     }
 
-    /// True when punct-space seams (`prev` in `,;)]}:` followed by `' '`) are statically safe
-    /// even on space-bridged SuperBPE models (`EXAONE-4.5`, `K-EXAONE`, `Motif-3`).
+    /// True when all single-space seams (`alnum/punct | ' '`) are statically zero-crossing.
     #[inline]
-    pub(crate) fn can_punct_space_split(&self) -> bool {
-        self.stages_nl_safe && self.added_nl_safe && self.added_no_space_or_quote
+    pub(crate) fn can_inline_space_split(&self) -> bool {
+        self.inline_space_static_safe
     }
 
+    /// True when punct/digit space seams are statically zero-crossing even on space-bridged
+    /// SuperBPE models (`EXAONE-4.5`, `K-EXAONE`, `Motif-3`).
+    #[inline]
+    pub(crate) fn can_punct_space_split(&self) -> bool {
+        self.punct_space_static_safe
+    }
+
+    /// True when any flag-free raw added token contains `[prev, b' ']` (requiring local window check).
+    #[inline]
+    pub(crate) fn inline_space_crosses_prev(&self, prev: u8) -> bool {
+        prev >= 128
+            || ((self.inline_space_cross_prev[(prev >> 6) as usize] >> (prev & 63)) & 1) != 0
+    }
+
+    #[cfg(test)]
     #[inline]
     pub(crate) fn can_inline_split(&self) -> bool {
         self.stages_inline_safe && self.added_inline_safe
@@ -3821,48 +3907,51 @@ impl ByteLevelBpe {
         // When `added_raw` splits lines or indented runs into short segments (< 4 KiB),
         // hoist one `MergeCache` across all zero-copy `Cow::Borrowed` normalized segments
         // so repeated words/phrases stay cached on ASCII and already-NFC UTF-8 documents alike.
-        #[cfg(feature = "parallel")]
-        let hoist_cache = !allow_parallel
-            || rayon::current_num_threads() <= 1
-            || !(self.stages_nl_safe || self.stages_gpt2_safe);
-        #[cfg(not(feature = "parallel"))]
-        let hoist_cache = true;
-        if hoist_cache && self.added_raw.is_some() && !self.sparse_bytes {
-            return MergeCache::with_for_len(text.len(), |mut cache| {
-                AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
-                    if seg.is_empty() {
-                        return 0;
-                    }
-                    match normalizer.apply(seg) {
-                        Cow::Borrowed(norm) => {
-                            if norm.is_empty() {
-                                return 0;
-                            }
-                            AddedMatcher::count_with(
-                                self.added_normalized.as_ref(),
-                                norm,
-                                |part, _| {
-                                    self.count_pretokenized_cached(
-                                        part,
-                                        allow_parallel,
-                                        cache.as_deref_mut(),
-                                    )
-                                },
-                            )
+        // Check length before querying Rayon thread count so short slices (< 4 KiB) pay zero TLS cost.
+        if text.len() >= MERGE_CACHE_THRESHOLD && self.added_raw.is_some() && !self.sparse_bytes {
+            #[cfg(feature = "parallel")]
+            let hoist_cache = !allow_parallel
+                || rayon::current_num_threads() <= 1
+                || !(self.stages_nl_safe || self.stages_gpt2_safe);
+            #[cfg(not(feature = "parallel"))]
+            let hoist_cache = true;
+            if hoist_cache {
+                return MergeCache::with_for_len(text.len(), |mut cache| {
+                    AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
+                        if seg.is_empty() {
+                            return 0;
                         }
-                        Cow::Owned(norm) => {
-                            if norm.is_empty() {
-                                return 0;
+                        match normalizer.apply(seg) {
+                            Cow::Borrowed(norm) => {
+                                if norm.is_empty() {
+                                    return 0;
+                                }
+                                AddedMatcher::count_with(
+                                    self.added_normalized.as_ref(),
+                                    norm,
+                                    |part, _| {
+                                        self.count_pretokenized_cached(
+                                            part,
+                                            allow_parallel,
+                                            cache.as_deref_mut(),
+                                        )
+                                    },
+                                )
                             }
-                            AddedMatcher::count_with(
-                                self.added_normalized.as_ref(),
-                                &norm,
-                                |part, _| self.count_pretokenized(part, allow_parallel),
-                            )
+                            Cow::Owned(norm) => {
+                                if norm.is_empty() {
+                                    return 0;
+                                }
+                                AddedMatcher::count_with(
+                                    self.added_normalized.as_ref(),
+                                    &norm,
+                                    |part, _| self.count_pretokenized(part, allow_parallel),
+                                )
+                            }
                         }
-                    }
-                })
-            });
+                    })
+                });
+            }
         }
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, _| {
             if seg.is_empty() {
@@ -4475,6 +4564,362 @@ impl ByteLevelBpe {
     }
 }
 
+const NONE_U8: u8 = u8::MAX;
+const DEAD_VER: u8 = u8::MAX;
+
+/// Compact 8-byte doubly linked symbol node for stack-heap BPE merging (`n <= 254`).
+/// Since at most `n - 1 <= 253` merges can occur, `ver` never wraps and `ver == DEAD_VER`
+/// unambiguously identifies dead nodes.
+#[derive(Clone, Copy)]
+struct SmallHeapSym {
+    id: u32,
+    prev: u8,
+    next: u8,
+    ver: u8,
+    _pad: u8,
+}
+
+#[inline(always)]
+fn pack_small_cand(rank: u32, pos: u8, rpos: u8, lver: u8, rver: u8) -> u64 {
+    (u64::from(rank) << 32)
+        | (u64::from(pos) << 24)
+        | (u64::from(rpos) << 16)
+        | (u64::from(lver) << 8)
+        | u64::from(rver)
+}
+
+#[inline(always)]
+fn stack_heap_push<const H: usize>(
+    keys: &mut [u64; H],
+    mids: &mut [u32; H],
+    heap_len: &mut usize,
+    key: u64,
+    mid: u32,
+) {
+    let mut i = *heap_len;
+    debug_assert!(i < H);
+    *heap_len = i + 1;
+    while i > 0 {
+        let parent = (i - 1) >> 1;
+        let pk = keys[parent];
+        if pk <= key {
+            break;
+        }
+        keys[i] = pk;
+        mids[i] = mids[parent];
+        i = parent;
+    }
+    keys[i] = key;
+    mids[i] = mid;
+}
+
+#[inline(always)]
+fn stack_heap_pop<const H: usize>(
+    keys: &mut [u64; H],
+    mids: &mut [u32; H],
+    heap_len: &mut usize,
+) -> Option<(u64, u32)> {
+    let len = *heap_len;
+    if len == 0 {
+        return None;
+    }
+    let top_key = keys[0];
+    let top_mid = mids[0];
+    let new_len = len - 1;
+    *heap_len = new_len;
+    if new_len > 0 {
+        let last_key = keys[new_len];
+        let last_mid = mids[new_len];
+        let mut i = 0usize;
+        loop {
+            let left = (i << 1) + 1;
+            if left >= new_len {
+                break;
+            }
+            let right = left + 1;
+            let child = if right < new_len && keys[right] < keys[left] {
+                right
+            } else {
+                left
+            };
+            if last_key <= keys[child] {
+                break;
+            }
+            keys[i] = keys[child];
+            mids[i] = mids[child];
+            i = child;
+        }
+        keys[i] = last_key;
+        mids[i] = last_mid;
+    }
+    Some((top_key, top_mid))
+}
+
+#[inline(always)]
+fn finish_small_heap<const N: usize, const H: usize>(
+    merges: &MergeTable,
+    syms: &mut [SmallHeapSym; N],
+    keys: &mut [u64; H],
+    mids: &mut [u32; H],
+    heap_len: &mut usize,
+    mut count: usize,
+) -> usize {
+    while let Some((key, new_id)) = stack_heap_pop(keys, mids, heap_len) {
+        let p = ((key >> 24) & 0xFF) as usize;
+        let r = ((key >> 16) & 0xFF) as usize;
+        let lver = ((key >> 8) & 0xFF) as u8;
+        let rver = (key & 0xFF) as u8;
+        if syms[p].ver != lver || syms[r].ver != rver {
+            continue;
+        }
+        debug_assert_eq!(syms[p].next as usize, r);
+        let new_ver = lver + 1;
+        syms[p].id = new_id;
+        syms[p].ver = new_ver;
+        syms[r].ver = DEAD_VER;
+        let after = syms[r].next;
+        syms[p].next = after;
+        if after != NONE_U8 {
+            syms[after as usize].prev = p as u8;
+        }
+        count -= 1;
+        let prev = syms[p].prev;
+        if prev != NONE_U8 {
+            let prev_sym = syms[prev as usize];
+            if let Some((rank, mid)) = merges.get(prev_sym.id, new_id) {
+                stack_heap_push(
+                    keys,
+                    mids,
+                    heap_len,
+                    pack_small_cand(rank, prev, p as u8, prev_sym.ver, new_ver),
+                    mid,
+                );
+            }
+        }
+        if after != NONE_U8 {
+            let after_sym = syms[after as usize];
+            if let Some((rank, mid)) = merges.get(new_id, after_sym.id) {
+                stack_heap_push(
+                    keys,
+                    mids,
+                    heap_len,
+                    pack_small_cand(rank, p as u8, after, new_ver, after_sym.ver),
+                    mid,
+                );
+            }
+        }
+    }
+    count
+}
+
+#[inline(never)]
+fn merge_heap_bytes_u8_count<const N: usize, const H: usize>(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    bytes: &[u8],
+) -> usize {
+    let n = bytes.len();
+    debug_assert!(n <= N && n <= MEDIUM_PIECE_MAX_BYTES && H >= 2 * N);
+    let mut syms = [SmallHeapSym {
+        id: 0,
+        prev: NONE_U8,
+        next: NONE_U8,
+        ver: 0,
+        _pad: 0,
+    }; N];
+    for (i, &b) in bytes.iter().enumerate() {
+        syms[i] = SmallHeapSym {
+            id: byte_ids[b as usize],
+            prev: if i == 0 { NONE_U8 } else { (i - 1) as u8 },
+            next: if i + 1 < n { (i + 1) as u8 } else { NONE_U8 },
+            ver: 0,
+            _pad: 0,
+        };
+    }
+    let mut keys = [0u64; H];
+    let mut mids = [0u32; H];
+    let mut heap_len = 0usize;
+    for i in 0..n - 1 {
+        let b0 = bytes[i];
+        let b1 = bytes[i + 1];
+        if (b0 | b1) < 128 {
+            let (rank, mid) = ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+            if rank != u32::MAX {
+                stack_heap_push(
+                    &mut keys,
+                    &mut mids,
+                    &mut heap_len,
+                    pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                    mid,
+                );
+            }
+        } else if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            stack_heap_push(
+                &mut keys,
+                &mut mids,
+                &mut heap_len,
+                pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                mid,
+            );
+        }
+    }
+    finish_small_heap(merges, &mut syms, &mut keys, &mut mids, &mut heap_len, n)
+}
+
+#[inline(never)]
+fn merge_heap_bytes_u8_spans<const N: usize, const H: usize>(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    base: usize,
+    bytes: &[u8],
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    let n = bytes.len();
+    debug_assert!(n <= N && n <= MEDIUM_PIECE_MAX_BYTES && H >= 2 * N);
+    let mut syms = [SmallHeapSym {
+        id: 0,
+        prev: NONE_U8,
+        next: NONE_U8,
+        ver: 0,
+        _pad: 0,
+    }; N];
+    for (i, &b) in bytes.iter().enumerate() {
+        syms[i] = SmallHeapSym {
+            id: byte_ids[b as usize],
+            prev: if i == 0 { NONE_U8 } else { (i - 1) as u8 },
+            next: if i + 1 < n { (i + 1) as u8 } else { NONE_U8 },
+            ver: 0,
+            _pad: 0,
+        };
+    }
+    let mut keys = [0u64; H];
+    let mut mids = [0u32; H];
+    let mut heap_len = 0usize;
+    for i in 0..n - 1 {
+        let b0 = bytes[i];
+        let b1 = bytes[i + 1];
+        if (b0 | b1) < 128 {
+            let (rank, mid) = ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+            if rank != u32::MAX {
+                stack_heap_push(
+                    &mut keys,
+                    &mut mids,
+                    &mut heap_len,
+                    pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                    mid,
+                );
+            }
+        } else if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            stack_heap_push(
+                &mut keys,
+                &mut mids,
+                &mut heap_len,
+                pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                mid,
+            );
+        }
+    }
+    finish_small_heap(merges, &mut syms, &mut keys, &mut mids, &mut heap_len, n);
+    let mut p = 0u8;
+    while p != NONE_U8 {
+        let nxt = syms[p as usize].next;
+        let end = if nxt == NONE_U8 { n } else { nxt as usize };
+        out.push(base + p as usize..base + end);
+        p = nxt;
+    }
+}
+
+#[inline(never)]
+fn merge_heap_ids_u8_count<const N: usize, const H: usize>(
+    merges: &MergeTable,
+    initial: &[u32],
+) -> usize {
+    let n = initial.len();
+    debug_assert!(n <= N && n <= MEDIUM_PIECE_MAX_BYTES && H >= 2 * N);
+    let mut syms = [SmallHeapSym {
+        id: 0,
+        prev: NONE_U8,
+        next: NONE_U8,
+        ver: 0,
+        _pad: 0,
+    }; N];
+    for (i, &id) in initial.iter().enumerate() {
+        syms[i] = SmallHeapSym {
+            id,
+            prev: if i == 0 { NONE_U8 } else { (i - 1) as u8 },
+            next: if i + 1 < n { (i + 1) as u8 } else { NONE_U8 },
+            ver: 0,
+            _pad: 0,
+        };
+    }
+    let mut keys = [0u64; H];
+    let mut mids = [0u32; H];
+    let mut heap_len = 0usize;
+    for i in 0..n - 1 {
+        if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            stack_heap_push(
+                &mut keys,
+                &mut mids,
+                &mut heap_len,
+                pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                mid,
+            );
+        }
+    }
+    finish_small_heap(merges, &mut syms, &mut keys, &mut mids, &mut heap_len, n)
+}
+
+#[inline(never)]
+fn merge_heap_ids_u8_spans<const N: usize, const H: usize>(
+    merges: &MergeTable,
+    initial: &[u32],
+    initial_spans: &[(usize, usize)],
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    let n = initial.len();
+    debug_assert!(n <= N && n <= MEDIUM_PIECE_MAX_BYTES && H >= 2 * N);
+    let mut syms = [SmallHeapSym {
+        id: 0,
+        prev: NONE_U8,
+        next: NONE_U8,
+        ver: 0,
+        _pad: 0,
+    }; N];
+    for (i, &id) in initial.iter().enumerate() {
+        syms[i] = SmallHeapSym {
+            id,
+            prev: if i == 0 { NONE_U8 } else { (i - 1) as u8 },
+            next: if i + 1 < n { (i + 1) as u8 } else { NONE_U8 },
+            ver: 0,
+            _pad: 0,
+        };
+    }
+    let mut keys = [0u64; H];
+    let mut mids = [0u32; H];
+    let mut heap_len = 0usize;
+    for i in 0..n - 1 {
+        if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            stack_heap_push(
+                &mut keys,
+                &mut mids,
+                &mut heap_len,
+                pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                mid,
+            );
+        }
+    }
+    finish_small_heap(merges, &mut syms, &mut keys, &mut mids, &mut heap_len, n);
+    let mut p = 0u8;
+    while p != NONE_U8 {
+        let nxt = syms[p as usize].next;
+        let end_idx = if nxt == NONE_U8 { n } else { nxt as usize };
+        out.push(initial_spans[p as usize].0..initial_spans[end_idx - 1].1);
+        p = nxt;
+    }
+}
+
 #[derive(Clone, Copy)]
 struct LargeHeapSym {
     id: u32,
@@ -4568,8 +5013,8 @@ fn finish_large_heap(
     count
 }
 
-/// Heap-based BPE merge counter for `ByteLevelBpe` pieces > 64 bytes: seeds initial ASCII pairs
-/// directly from `ascii_pairs` (zero intermediate `Vec<u32>` and zero hash reprobe on `heap.pop()`).
+/// Heap-based BPE merge counter for `ByteLevelBpe` pieces > 64 bytes: uses a zero-alloc
+/// stack min-heap up to 254 bytes and seeds initial ASCII pairs directly from `ascii_pairs`.
 fn merge_large_bytes(
     byte_ids: &[u32; 256],
     merges: &MergeTable,
@@ -4580,6 +5025,14 @@ fn merge_large_bytes(
     let n = bytes.len();
     if n <= 1 {
         return n;
+    }
+    if n <= MEDIUM_PIECE_MAX_BYTES {
+        return merge_heap_bytes_u8_count::<MEDIUM_PIECE_MAX_BYTES, 512>(
+            byte_ids,
+            merges,
+            ascii_pairs,
+            bytes,
+        );
     }
     assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
     let mut syms = Vec::with_capacity(n);
@@ -4625,6 +5078,9 @@ pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
     let n = initial.len();
     if n <= 1 {
         return n;
+    }
+    if n <= MEDIUM_PIECE_MAX_BYTES {
+        return merge_heap_ids_u8_count::<MEDIUM_PIECE_MAX_BYTES, 512>(merges, initial);
     }
     assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
     let mut syms = Vec::with_capacity(n);
@@ -4727,7 +5183,8 @@ fn finish_large_span_heap(
     }
 }
 
-/// 3-tier stack BPE span merger for `ByteLevelBpe` pieces `<= SMALL_PIECE_MAX_BYTES`.
+/// 3-tier stack BPE span merger for `ByteLevelBpe` pieces `<= SMALL_PIECE_MAX_BYTES`:
+/// compact linear stack scan up to 24 bytes, zero-alloc stack min-heap for `25..=64` bytes.
 #[inline]
 fn piece_spans_small(
     byte_ids: &[u32; 256],
@@ -4740,10 +5197,10 @@ fn piece_spans_small(
     let n = bytes.len();
     if n <= 16 {
         piece_spans_small_n::<16, 17>(byte_ids, merges, ascii_pairs, base, bytes, out);
-    } else if n <= 32 {
-        piece_spans_small_n::<32, 33>(byte_ids, merges, ascii_pairs, base, bytes, out);
+    } else if n <= 24 {
+        piece_spans_small_n::<24, 25>(byte_ids, merges, ascii_pairs, base, bytes, out);
     } else {
-        piece_spans_small_n::<SMALL_PIECE_MAX_BYTES, { SMALL_PIECE_MAX_BYTES + 1 }>(
+        merge_heap_bytes_u8_spans::<SMALL_PIECE_MAX_BYTES, 128>(
             byte_ids,
             merges,
             ascii_pairs,
@@ -4849,6 +5306,17 @@ fn merge_large_bytes_spans(
         out.push(base..base + 1);
         return;
     }
+    if n <= MEDIUM_PIECE_MAX_BYTES {
+        merge_heap_bytes_u8_spans::<MEDIUM_PIECE_MAX_BYTES, 512>(
+            byte_ids,
+            merges,
+            ascii_pairs,
+            base,
+            bytes,
+            out,
+        );
+        return;
+    }
     assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
     let mut syms = Vec::with_capacity(n);
     for (i, &b) in bytes.iter().enumerate() {
@@ -4903,6 +5371,10 @@ pub(crate) fn merge_large_ids_spans(
     }
     if n == 1 {
         out.push(initial_spans[0].0..initial_spans[0].1);
+        return;
+    }
+    if n <= MEDIUM_PIECE_MAX_BYTES {
+        merge_heap_ids_u8_spans::<MEDIUM_PIECE_MAX_BYTES, 512>(merges, initial, initial_spans, out);
         return;
     }
     assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
@@ -5592,10 +6064,15 @@ fn merge_small_count(
 ) -> usize {
     if bytes.len() <= 16 {
         merge_small_count_n::<16>(byte_ids, merges, ascii_pairs, bytes)
-    } else if bytes.len() <= 32 {
-        merge_small_count_n::<32>(byte_ids, merges, ascii_pairs, bytes)
+    } else if bytes.len() <= 24 {
+        merge_small_count_n::<24>(byte_ids, merges, ascii_pairs, bytes)
     } else {
-        merge_small_count_n::<SMALL_PIECE_MAX_BYTES>(byte_ids, merges, ascii_pairs, bytes)
+        merge_heap_bytes_u8_count::<SMALL_PIECE_MAX_BYTES, 128>(
+            byte_ids,
+            merges,
+            ascii_pairs,
+            bytes,
+        )
     }
 }
 
@@ -7874,12 +8351,19 @@ mod unit_tests {
 
         let samples: Vec<Vec<u8>> = vec![
             b"abcabcabc".to_vec(),
-            b"a".repeat(20),                                   // 17..=32 tier
-            b"abcabcaaabcbcaaaabcab".to_vec(),                 // 17..=32 tier
-            "abcabcéaaabcbcaa".repeat(3).into_bytes(),         // 33..=64 tier
-            "abcabcéaaabcbcaaaabcbcaa".repeat(8).into_bytes(), // > 64B large tier
-            b"a".repeat(137),                                  // odd power-of-two cascade > 64B
+            b"a".repeat(16),                           // 16B boundary
+            b"a".repeat(20),                           // 17..=24 tier
+            b"abcabcaaabcbcaaaabcababc".to_vec(),      // 24B boundary
+            b"abcabcaaabcbcaaaabcababca".to_vec(),     // 25B stack-heap boundary
+            "abcabcéaaabcbcaa".repeat(3).into_bytes(), // 25..=64 stack-heap tier
+            b"abcbca".repeat(10).into_iter().chain(*b"abca").collect(), // 64B boundary
+            b"abcbca".repeat(10).into_iter().chain(*b"abcab").collect(), // 65B medium stack-heap boundary
+            "abcabcéaaabcbcaaaabcbcaa".repeat(8).into_bytes(), // 200B medium stack-heap tier
+            b"a".repeat(137),                                  // odd power-of-two cascade
             b"abcbcabcbcaaaabcbc".repeat(10),                  // frequent stale heap entries
+            b"a".repeat(254), // 254B exact MEDIUM_PIECE_MAX_BYTES boundary
+            b"a".repeat(255), // 255B Vec BinaryHeap boundary
+            "abcabcéaaabcbcaa".repeat(18).into_bytes(), // > 254B large Vec heap tier
         ];
         for bytes in &samples {
             let expected = naive(bytes);

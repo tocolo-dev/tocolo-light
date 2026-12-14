@@ -194,7 +194,7 @@ const MERGE_CACHE_LEN: usize = 512;
 /// Skip allocating/zeroing the 12-16 KiB `MergeCache` below 4 KiB so short prompts
 /// (<= 4 KiB) keep tiny probe-free stack frames, while 4 KiB+ prompts and 8 KiB parallel
 /// chunks retain full multi-token merge caching.
-const MERGE_CACHE_THRESHOLD: usize = 4_096;
+pub(super) const MERGE_CACHE_THRESHOLD: usize = 4_096;
 const PAIR_KEYS: usize = 1 << 16;
 
 /// Reuse expensive piece counts only within the current scan. Each entry
@@ -4290,7 +4290,7 @@ mod tests {
     #[test]
     fn punct_and_digit_inline_space_seams_match_unsplit_across_all_nl_safe_scanners() {
         type Scanner = fn(&[u8], usize) -> Option<usize>;
-        let scanners: [(&str, Scanner); 5] = [
+        let scanners: [(&str, Scanner); 6] = [
             ("o200k", o200k_ascii_next_safe),
             ("llama3", |s, p| {
                 leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true)
@@ -4298,6 +4298,10 @@ mod tests {
             ("exaone45", exaone45_ascii_next_safe),
             ("motif3", motif3_ascii_next_safe),
             ("deepseek", deepseek_stage2_ascii_next_safe),
+            ("flint", |s, p| {
+                let text = std::str::from_utf8(s).unwrap();
+                GapPattern::Flint.next(text, p)
+            }),
         ];
         let tokenize = |f: fn(&[u8], usize) -> Option<usize>, s: &[u8]| -> Vec<Vec<u8>> {
             let mut out = Vec::new();

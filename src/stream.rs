@@ -28,6 +28,10 @@ struct StreamState {
     chunk_count: u64,
     has_flushed: bool,
     last_seam_scan_pos: usize,
+    /// Exact count of `&active_tail()[..last_counted_len]` from the previous eager `push()`,
+    /// reused in O(1) when a flush cuts directly at `last_counted_len` on `!is_last`-sensitive engines.
+    last_counted_len: usize,
+    last_counted_tokens: u64,
     kimi: crate::backends::ranked::KimiStreamState,
     pending_utf8: [u8; 4],
     pending_utf8_len: u8,
@@ -45,6 +49,8 @@ impl Default for StreamState {
             chunk_count: 0,
             has_flushed: false,
             last_seam_scan_pos: 0,
+            last_counted_len: 0,
+            last_counted_tokens: 0,
             kimi: crate::backends::ranked::KimiStreamState::default(),
             pending_utf8: [0u8; 4],
             pending_utf8_len: 0,
@@ -112,6 +118,8 @@ impl StreamState {
         self.chunk_count = 0;
         self.has_flushed = false;
         self.last_seam_scan_pos = 0;
+        self.last_counted_len = 0;
+        self.last_counted_tokens = 0;
         self.kimi = crate::backends::ranked::KimiStreamState::default();
         self.pending_utf8_len = 0;
         self.finished = false;
@@ -268,12 +276,19 @@ impl StreamState {
             };
         }
         let old_tail_len = self.tail.len();
-        let old_cached = self.cached_total.load(Ordering::Relaxed);
+        let old_cached = if eager_count {
+            UNCACHED
+        } else {
+            self.cached_total.swap(UNCACHED, Ordering::Relaxed)
+        };
 
         self.tail.reserve(first.len() + second.len());
-        self.tail.push_str(first);
-        self.tail.push_str(second);
-        self.cached_total.store(UNCACHED, Ordering::Relaxed);
+        if !first.is_empty() {
+            self.tail.push_str(first);
+        }
+        if !second.is_empty() {
+            self.tail.push_str(second);
+        }
 
         let mut flush_plan: Option<(usize, usize, usize, u64)> = None;
         let mut new_scan_pos = self.last_seam_scan_pos;
@@ -292,6 +307,7 @@ impl StreamState {
                 self.has_flushed = true;
                 self.kimi = next_state;
                 self.last_seam_scan_pos = 0;
+                self.last_counted_len = 0;
                 new_scan_pos = 0;
             }
             kimi_next = self.kimi;
@@ -342,6 +358,11 @@ impl StreamState {
                         debug_assert!(hard.is_none());
                         kimi_next = next_state;
                         Ok(counter.count_kimi_ordinary(&active[..cut]))
+                    } else if cut == self.last_counted_len
+                        && cut > 0
+                        && !counter.stream_is_last_sensitive()
+                    {
+                        Ok(self.last_counted_tokens)
                     } else {
                         counter.count_stream_segment(&active[..cut], !self.has_flushed, false)
                     };
@@ -351,7 +372,9 @@ impl StreamState {
                         }
                         Err(e) => {
                             self.tail.truncate(old_tail_len);
-                            self.cached_total.store(old_cached, Ordering::Relaxed);
+                            if !eager_count {
+                                self.cached_total.store(old_cached, Ordering::Relaxed);
+                            }
                             return Err(e);
                         }
                     }
@@ -377,7 +400,6 @@ impl StreamState {
                         Ok(n) => n,
                         Err(e) => {
                             self.tail.truncate(old_tail_len);
-                            self.cached_total.store(old_cached, Ordering::Relaxed);
                             return Err(e);
                         }
                     }
@@ -390,6 +412,12 @@ impl StreamState {
                 self.has_flushed = true;
                 self.kimi = kimi_next;
                 self.last_seam_scan_pos = scan_floor.saturating_sub(drain_end);
+                if !is_kimi && !counter.stream_is_last_sensitive() {
+                    self.last_counted_len = self.active_tail_len();
+                    self.last_counted_tokens = pending;
+                } else {
+                    self.last_counted_len = 0;
+                }
                 Some(next_confirmed.saturating_add(pending))
             }
             (Some((cut, skip, scan_floor, seg_tokens)), false) => {
@@ -400,6 +428,7 @@ impl StreamState {
                 self.has_flushed = true;
                 self.kimi = kimi_next;
                 self.last_seam_scan_pos = scan_floor.saturating_sub(drain_end);
+                self.last_counted_len = 0;
                 if self.active_tail_len() == 0 && next_confirmed != UNCACHED {
                     self.cached_total.store(next_confirmed, Ordering::Relaxed);
                 }
@@ -408,16 +437,22 @@ impl StreamState {
             (None, true) => match self.compute_tokens(counter) {
                 Ok(t) => {
                     self.last_seam_scan_pos = new_scan_pos;
+                    if !is_kimi && !counter.stream_is_last_sensitive() {
+                        self.last_counted_len = self.active_tail_len();
+                        self.last_counted_tokens = t.saturating_sub(self.confirmed_tokens);
+                    } else {
+                        self.last_counted_len = 0;
+                    }
                     Some(t)
                 }
                 Err(e) => {
                     self.tail.truncate(old_tail_len);
-                    self.cached_total.store(old_cached, Ordering::Relaxed);
                     return Err(e);
                 }
             },
             (None, false) => {
                 self.last_seam_scan_pos = new_scan_pos;
+                self.last_counted_len = 0;
                 None
             }
         };

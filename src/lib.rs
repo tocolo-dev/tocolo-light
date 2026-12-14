@@ -1876,7 +1876,8 @@ impl Counter {
             Engine::WordPiece(wp) if !wp.can_ws_split() => wp.blocking_max_len().saturating_add(4),
             Engine::HfBpe(bpe)
                 if bpe.can_nl_split()
-                    && !bpe.can_inline_split()
+                    && !bpe.can_inline_space_split()
+                    && !(!bpe.stages_inline_safe() && bpe.can_punct_space_split())
                     && bpe.blocking_inline_max_len() > 0
                     && bpe.blocking_inline_max_len() <= 128 =>
             {
@@ -2067,8 +2068,8 @@ impl Counter {
                 }
                 let next = bytes[pos + 1];
                 if bytes[pos] == b' '
-                    && (prev.is_ascii_alphabetic()
-                        || matches!(prev, b',' | b';' | b')' | b']' | b'}' | b':'))
+                    && (prev.is_ascii_alphanumeric()
+                        || (prev.is_ascii_punctuation() && prev != b'\''))
                     && next < 0x80
                     && !is_ascii_ws(next)
                     && next != b'/'
@@ -2182,8 +2183,8 @@ impl Counter {
                 }
                 let next = bytes[pos + 1];
                 (bytes[pos] == b' '
-                    && (prev.is_ascii_alphabetic()
-                        || matches!(prev, b',' | b';' | b')' | b']' | b'}' | b':'))
+                    && (prev.is_ascii_alphanumeric()
+                        || (prev.is_ascii_punctuation() && prev != b'\''))
                     && next < 0x80
                     && !is_ascii_ws(next)
                     && next != b'/'
@@ -2193,9 +2194,9 @@ impl Counter {
                         && matches!(next, b',' | b':' | b'}' | b']'))
             }),
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
-                if bpe.can_inline_split() {
+                if bpe.can_inline_space_split() {
                     find_bpe_seam(true, bpe.stages_nl_safe(), false, hi)
-                } else if bpe.can_punct_space_split() {
+                } else if !bpe.stages_inline_safe() && bpe.can_punct_space_split() {
                     let indented_nl = bpe.stages_nl_safe();
                     (lo..=hi).rev().find(|&pos| {
                         let prev = bytes[pos - 1];
@@ -2257,18 +2258,25 @@ impl Counter {
                             }
                             return false;
                         }
-                        if pos > inline_lim || pos + 1 >= bytes.len() {
+                        if pos + 1 >= bytes.len() {
                             return false;
                         }
                         let next = bytes[pos + 1];
-                        bytes[pos] == b' '
+                        if !(bytes[pos] == b' '
                             && ((allow_alpha && prev.is_ascii_alphabetic())
                                 || (prev.is_ascii_punctuation() && prev != b'\'')
                                 || prev.is_ascii_digit())
                             && next < 0x80
                             && !is_ascii_ws(next)
                             && next != b'/'
-                            && next != b'\''
+                            && next != b'\'')
+                        {
+                            return false;
+                        }
+                        if !bpe.inline_space_crosses_prev(prev) {
+                            return true;
+                        }
+                        pos <= inline_lim
                             && bpe.can_inline_split_local_raw(local_window(pos, inline_margin))
                     })
                 } else {
@@ -2526,6 +2534,16 @@ impl Counter {
             }
             _ => None,
         }
+    }
+
+    /// True when `count_stream_segment(text, is_first, false)` can differ from
+    /// `count_stream_segment(text, is_first, true)` (only Claude end-of-stream framing).
+    #[inline]
+    pub(crate) fn stream_is_last_sensitive(&self) -> bool {
+        matches!(
+            self.engine.as_ref(),
+            Engine::ClaudeModern(_) | Engine::ClaudeLegacy
+        )
     }
 
     /// Count a seam-split streaming segment with exact head/tail framing semantics.
