@@ -663,8 +663,7 @@ impl Counter {
     ) -> Result<Vec<Chunk<'a>>, Error> {
         let bytes = text.as_bytes();
         let nl_isolated = self.is_span_newline_isolated_for(text);
-        let inline_seams_ok =
-            nl_isolated && self.stream_seams_ready(text) && !self.stream_is_last_sensitive();
+        let inline_seams_ok = self.stream_seams_ready(text) && !self.stream_is_last_sensitive();
         let byte_bounded = self.bytes_upper_bound_tokens();
         let is_clean_nl_seam = |pos: usize| -> bool {
             if !nl_isolated || pos == 0 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {

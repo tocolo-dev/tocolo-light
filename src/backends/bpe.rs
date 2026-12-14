@@ -38,7 +38,7 @@ const LING_PAT_STR: &str = r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{
 const K2_HORIZON_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?(?:\p{L}|\p{M}|\u200C|\u200D)+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const MINICPM5_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}+| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const EXAONE_4_5_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?(?:\p{L}\p{M}*(?: \p{L}\p{M}*)*)+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]?|\s*[\r\n]|\s+(?!\S)|\s+";
-const MOTIF_3_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+)*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*)*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+pub(super) const MOTIF_3_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+)*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*)*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(crate) const DEEPSEEK_STAGE2_PAT_STR: &str = r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"##;
 /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 embed literal CR/LF bytes inside their JSON regex.
 pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
@@ -255,7 +255,58 @@ impl<'a, T: Copy> MergeCache<'a, T> {
         let slot = self.entries[(hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize];
         slot.and_then(|(prev, count)| (prev == piece).then_some(count))
     }
+}
 
+impl<'a> MergeCache<'a, u64> {
+    /// Cache two distinct non-zero `u32` counts (`high == false` in low 32 bits, `high == true`
+    /// in high 32 bits) for the same `&'a [u8]` slice in a single `u64` cache slot.
+    #[inline]
+    pub(super) fn count_dual(
+        &mut self,
+        piece: &'a [u8],
+        high: bool,
+        merge: impl FnOnce() -> u64,
+    ) -> u64 {
+        let len = piece.len();
+        if len < 3 {
+            return merge();
+        }
+        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
+        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
+        let hash = ((prefix << 16) | suffix)
+            .wrapping_add(len as u32)
+            .wrapping_mul(0x9e37_79b9);
+        let idx = (hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize;
+        let shift = if high { 32u32 } else { 0u32 };
+        if let Some((prev, packed)) = self.entries[idx]
+            && prev == piece
+        {
+            let cached = (packed >> shift) as u32;
+            if cached != 0 {
+                return u64::from(cached);
+            }
+            let count = merge();
+            if count > 0 && count <= u64::from(u32::MAX) {
+                self.entries[idx] = Some((piece, packed | (count << shift)));
+            }
+            return count;
+        }
+        let count = merge();
+        if count > 0 && count <= u64::from(u32::MAX) {
+            self.entries[idx] = Some((piece, count << shift));
+        }
+        count
+    }
+
+    #[inline]
+    pub(super) fn get_dual(&self, piece: &[u8], high: bool) -> Option<u64> {
+        let packed = self.get(piece)?;
+        let cached = (packed >> if high { 32 } else { 0 }) as u32;
+        (cached != 0).then_some(u64::from(cached))
+    }
+}
+
+impl<'a, T: Copy> MergeCache<'a, T> {
     #[inline]
     pub(super) fn try_count<E>(
         &mut self,

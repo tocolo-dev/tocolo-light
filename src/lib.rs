@@ -1775,11 +1775,7 @@ impl Counter {
                 shift(out);
                 Ok(())
             }
-            Engine::Inkling(enc) => {
-                enc.token_spans_into(text, out)?;
-                shift(out);
-                Ok(())
-            }
+            Engine::Inkling(enc) => enc.token_spans_with_base(text, base, out),
             Engine::GrokUnicode => {
                 grok::token_spans_into(text, out)?;
                 shift(out);
@@ -1851,7 +1847,7 @@ impl Counter {
             Engine::Ranked(bpe) => bpe.is_nl_safe(),
             Engine::Inkling(enc) => enc.is_o200k_fast(),
             Engine::GrokUnicode | Engine::GrokWords(_) | Engine::NovaDigits => true,
-            Engine::HfBpe(bpe) => bpe.can_nl_split(),
+            Engine::HfBpe(bpe) => bpe.can_nl_split() || bpe.can_nl_lstrip_barrier_split(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_nl_safe_split(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_nl_isolated(),
@@ -1862,6 +1858,11 @@ impl Counter {
     pub(crate) fn is_span_newline_isolated_for(&self, text: &str) -> bool {
         match self.engine.as_ref() {
             Engine::Kimi(bpe) => bpe.is_nl_safe() && ranked::kimi_single_chunk(text),
+            Engine::HfBpe(bpe) => {
+                bpe.can_nl_split()
+                    || bpe.can_nl_lstrip_barrier_split()
+                    || (bpe.can_nfkc_nl_split() && bpe.has_isolated_nl_literal() && text.is_ascii())
+            }
             _ => self.is_span_newline_isolated(),
         }
     }
@@ -2024,6 +2025,7 @@ impl Counter {
             }
             Engine::HfBpe(bpe)
                 if !bpe.can_nl_split()
+                    && !bpe.can_nl_lstrip_barrier_split()
                     && !bpe.can_nfkc_nl_split()
                     && !bpe.can_gpt2_nl_split()
                     && bpe.blocking_max_len() > 0 =>
@@ -2422,22 +2424,33 @@ impl Counter {
                     find_bpe_seam(false, bpe.stages_nl_safe(), false, hi)
                 }
             }
+            Engine::HfBpe(bpe) if bpe.can_nl_lstrip_barrier_split() => {
+                // `"\n"` is a raw `lstrip`-only added token (zero `rstrip`/`single_word`/mixed-`\n`
+                // tokens, e.g. Motif-3), so every `\n | non-\n` boundary resets the added-token
+                // cursor and prevents any subsequent `lstrip` token from crossing backwards.
+                (lo..=hi).rev().find(|&pos| {
+                    bytes[pos - 1] == b'\n'
+                        && bytes[pos] < 0x80
+                        && !matches!(bytes[pos], b'\n' | b'\r' | b'/')
+                })
+            }
             Engine::HfBpe(bpe) if bpe.can_nfkc_nl_split() => {
                 let stages_nl = bpe.stages_nl_safe();
+                let isolated_nl = bpe.has_isolated_nl_literal();
                 let single_sp = bpe.can_nfkc_single_space_split();
                 (lo..=hi).rev().find(|&pos| {
                     let prev = bytes[pos - 1];
                     if prev == b'\n' {
                         if pos < 2
                             || bytes[pos - 2] >= 0x80
-                            || (!stages_nl && is_ascii_ws(bytes[pos - 2]))
+                            || (!(stages_nl || isolated_nl) && is_ascii_ws(bytes[pos - 2]))
                         {
                             return false;
                         }
                         let b = bytes[pos];
                         if b < 0x80
-                            && !is_ascii_ws(b)
-                            && b != b'/'
+                            && (isolated_nl || !is_ascii_ws(b))
+                            && !matches!(b, b'\n' | b'\r' | b'/')
                             && pos + 1 < bytes.len()
                             && bytes[pos + 1] < 0x80
                         {
@@ -2463,6 +2476,35 @@ impl Counter {
                         && pos + 2 < bytes.len()
                         && bytes[pos + 1].is_ascii_alphabetic()
                         && bytes[pos + 2] < 0x80
+                })
+            }
+            Engine::HfBpe(bpe) if bpe.is_nfkc_nl_local_safe() => {
+                let margin = bpe.blocking_max_len().saturating_add(4);
+                let lim = if whole_doc_verified {
+                    hi
+                } else {
+                    hi.min(bytes.len().saturating_sub(margin))
+                };
+                if lim < lo {
+                    return None;
+                }
+                let isolated_nl = bpe.has_isolated_nl_literal();
+                let stages_nl = bpe.stages_nl_safe();
+                (lo..=lim).rev().find(|&pos| {
+                    if bytes[pos - 1] != b'\n'
+                        || pos < 2
+                        || bytes[pos - 2] >= 0x80
+                        || (!(stages_nl || isolated_nl) && is_ascii_ws(bytes[pos - 2]))
+                    {
+                        return false;
+                    }
+                    let b = bytes[pos];
+                    let next_ok = b < 0x80
+                        && (isolated_nl || !is_ascii_ws(b))
+                        && !matches!(b, b'\n' | b'\r' | b'/')
+                        && pos + 1 < bytes.len()
+                        && bytes[pos + 1] < 0x80;
+                    next_ok && bpe.can_nfkc_nl_split_local(local_window(pos, margin))
                 })
             }
             Engine::HfBpe(bpe) if bpe.can_line_ends_inline_split() => {

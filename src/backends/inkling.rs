@@ -3,7 +3,7 @@
 use crate::{
     Artifact, Error,
     backends::{
-        bpe::{self, MergeCache, RankTable},
+        bpe::{self, MergeCache, RankTable, SpanCache},
         hf_bpe::MergeTable,
     },
 };
@@ -558,53 +558,72 @@ impl Encoder {
         text: &str,
         out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<(), Error> {
+        self.token_spans_with_base(text, 0, out)
+    }
+
+    pub(crate) fn token_spans_with_base(
+        &self,
+        text: &str,
+        base: usize,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
         out.clear();
         if text.is_empty() {
             return Ok(());
         }
         let bytes = text.as_bytes();
-        if self.o200k_fast {
-            let o200k_mode = bpe::AsciiFastPath::SplitCase {
-                contractions: true,
-                digits: bpe::DigitMode::UpTo3,
-                slash_after_punct: true,
-                split_han: false,
-            };
-            let mut pos = 0;
-            while pos < bytes.len() {
-                let end = match bpe::o200k_ascii_next_safe(bytes, pos)
-                    .or_else(|| bpe::scan_utf8_fast_path(o200k_mode, text, pos))
-                {
-                    Some(end) => end,
-                    None => self
-                        .pieces_regex()
-                        .find_from_pos(text, pos)
-                        .map_err(|e| Error::Tokenization(e.to_string()))?
-                        .filter(|m| m.start() == pos)
-                        .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
+        SpanCache::with_for_len(bytes.len(), |mut cache| {
+            if self.o200k_fast {
+                let o200k_mode = bpe::AsciiFastPath::SplitCase {
+                    contractions: true,
+                    digits: bpe::DigitMode::UpTo3,
+                    slash_after_punct: true,
+                    split_han: false,
                 };
-                let piece = &bytes[pos..end];
-                if self.ranks.is_single_token_fast(piece) {
-                    out.push(pos..end);
-                } else {
-                    self.piece_spans_uncached(pos, piece, out)?;
+                let mut pos = 0;
+                while pos < bytes.len() {
+                    let end = match bpe::o200k_ascii_next_safe(bytes, pos)
+                        .or_else(|| bpe::scan_utf8_fast_path(o200k_mode, text, pos))
+                    {
+                        Some(end) => end,
+                        None => self
+                            .pieces_regex()
+                            .find_from_pos(text, pos)
+                            .map_err(|e| Error::Tokenization(e.to_string()))?
+                            .filter(|m| m.start() == pos)
+                            .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
+                    };
+                    let piece = &bytes[pos..end];
+                    if self.ranks.is_single_token_fast(piece) {
+                        out.push(base + pos..base + end);
+                    } else if let Some(cache) = cache.as_deref_mut() {
+                        cache.try_emit(base + pos, piece, out, |b, p, o| {
+                            self.piece_spans_uncached(b, p, o)
+                        })?;
+                    } else {
+                        self.piece_spans_uncached(base + pos, piece, out)?;
+                    }
+                    pos = end.max(text.ceil_char_boundary(pos + 1));
                 }
-                pos = end.max(text.ceil_char_boundary(pos + 1));
+                return Ok(());
             }
-            return Ok(());
-        }
-        for part in self.pieces_regex().find_iter(text) {
-            let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
-            let start = part.start();
-            let end = part.end();
-            let piece = &bytes[start..end];
-            if self.ranks.is_single_token_fast(piece) {
-                out.push(start..end);
-            } else {
-                self.piece_spans_uncached(start, piece, out)?;
+            for part in self.pieces_regex().find_iter(text) {
+                let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
+                let start = part.start();
+                let end = part.end();
+                let piece = &bytes[start..end];
+                if self.ranks.is_single_token_fast(piece) {
+                    out.push(base + start..base + end);
+                } else if let Some(cache) = cache.as_deref_mut() {
+                    cache.try_emit(base + start, piece, out, |b, p, o| {
+                        self.piece_spans_uncached(b, p, o)
+                    })?;
+                } else {
+                    self.piece_spans_uncached(base + start, piece, out)?;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {
@@ -677,5 +696,53 @@ impl Encoder {
             }
             Ok(total)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Artifact;
+
+    #[test]
+    fn token_spans_with_base_uses_span_cache_and_matches_count() {
+        // Minimal valid 256-byte + 2-merge H200K tiktoken vocabulary.
+        let mut lines = String::new();
+        for b in 0u8..=255 {
+            lines.push_str(&format!("{} {b}\n", STANDARD.encode([b])));
+        }
+        lines.push_str(&format!("{} 256\n", STANDARD.encode(b"ab")));
+        lines.push_str(&format!("{} 257\n", STANDARD.encode(b"cd")));
+        let pin = Artifact {
+            format: Some("tml_h200k".into()),
+            pattern: Some(bpe::O200K_BASE_PAT_STR.into()),
+            chunking: None,
+            ordinary_vocab_size: Some(258),
+            url: None,
+            revision: String::new(),
+            sha256: String::new(),
+            bytes: 0,
+            license: String::new(),
+            user_template: None,
+            embedding_special_tokens: None,
+            speech_voices: None,
+        };
+        let enc = Encoder::load(lines.as_bytes(), &pin).unwrap();
+        let text = "abcdxyz abcdxyz abcdxyz\n".repeat(400);
+        let expected_count = enc.count(&text).unwrap() as usize;
+        let mut spans0 = Vec::new();
+        enc.token_spans_into(&text, &mut spans0).unwrap();
+        assert_eq!(spans0.len(), expected_count);
+        assert_eq!(spans0.first().unwrap().start, 0);
+        assert_eq!(spans0.last().unwrap().end, text.len());
+        assert!(spans0.windows(2).all(|w| w[0].end == w[1].start));
+
+        let mut spans_shifted = Vec::new();
+        enc.token_spans_with_base(&text, 128, &mut spans_shifted)
+            .unwrap();
+        assert_eq!(spans_shifted.len(), spans0.len());
+        for (a, b) in spans0.iter().zip(spans_shifted.iter()) {
+            assert_eq!(a.start + 128..a.end + 128, *b);
+        }
     }
 }

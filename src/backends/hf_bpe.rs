@@ -1703,45 +1703,54 @@ impl PrefilterCursor<'_> {
     }
 }
 
-/// Fast exact matcher for flag-free pure single-unit runs (`' '`, `'\n'`, `'\t'`, `'▁'`) and/or
+/// Fast exact matcher for pure single-unit runs (`' '`, `'\n'`, `'\t'`, `'\r'`, `'▁'`) and/or
 /// single-byte ASCII literals (`'0'..='9'`) extracted from an `AddedMatcher` whose remaining
 /// literals have a fast `AddedPrefilter` and never start with any extracted trigger byte.
+/// Supports both flag-free runs and uniform `lstrip`-only whitespace runs (e.g. Motif-3).
 struct DisjointRunMatcher {
     space_mask: u64,
     nl_mask: u64,
     tab_mask: u64,
+    cr_mask: u64,
     sp_mask: u64,
     single_ascii_mask: [u64; 2],
     /// Trigger lead bytes when `single_ascii_mask == [0, 0]` and at most 3 run classes are active.
     run_triggers: [u8; 3],
     run_trigger_count: u8,
+    /// True when every extracted whitespace run has `lstrip = true, rstrip = false, single_word = false`.
+    lstrip_runs: bool,
 }
 
 impl DisjointRunMatcher {
     #[inline(always)]
-    fn try_from_flag_free<'a>(literals: &[&'a str]) -> Option<(Self, Vec<&'a str>)> {
+    fn try_from_entries<'a>(
+        entries: &[(&'a str, AddedFlags)],
+    ) -> Option<(Self, Vec<(&'a str, AddedFlags)>)> {
         let mut space_mask = 0u64;
         let mut nl_mask = 0u64;
         let mut tab_mask = 0u64;
+        let mut cr_mask = 0u64;
         let mut sp_mask = 0u64;
         let mut single_ascii_mask = [0u64; 2];
-        let mut rest = Vec::with_capacity(literals.len());
+        let mut rest = Vec::with_capacity(entries.len());
         let mut extracted_any = false;
-        for &lit in literals {
+        let mut run_lstrip: Option<bool> = None;
+        for &(lit, fl) in entries {
             let b = lit.as_bytes();
             let len = b.len();
             if len == 0 {
                 return None;
             }
-            if (2..=63).contains(&len) && b.iter().all(|&c| c == b' ') {
-                space_mask |= 1u64 << len;
-                extracted_any = true;
+            let flag_free = !fl.lstrip && !fl.rstrip && !fl.single_word;
+            let lstrip_only = fl.lstrip && !fl.rstrip && !fl.single_word;
+            let is_ws_run = if (2..=63).contains(&len) && b.iter().all(|&c| c == b' ') {
+                Some(0u8)
             } else if (1..=63).contains(&len) && b.iter().all(|&c| c == b'\n') {
-                nl_mask |= 1u64 << len;
-                extracted_any = true;
+                Some(1u8)
             } else if (1..=63).contains(&len) && b.iter().all(|&c| c == b'\t') {
-                tab_mask |= 1u64 << len;
-                extracted_any = true;
+                Some(2u8)
+            } else if (1..=63).contains(&len) && b.iter().all(|&c| c == b'\r') {
+                Some(3u8)
             } else if len >= 6
                 && len.is_multiple_of(3)
                 && len / 3 <= 63
@@ -1750,33 +1759,67 @@ impl DisjointRunMatcher {
                     .iter()
                     .all(|c| c == crate::backends::SP_BYTES)
             {
-                sp_mask |= 1u64 << (len / 3);
+                Some(4u8)
+            } else {
+                None
+            };
+            if let Some(kind) = is_ws_run
+                && (flag_free || lstrip_only)
+            {
+                let ls = lstrip_only;
+                if let Some(prev_ls) = run_lstrip {
+                    if prev_ls != ls {
+                        return None;
+                    }
+                } else {
+                    run_lstrip = Some(ls);
+                }
+                match kind {
+                    0 => space_mask |= 1u64 << len,
+                    1 => nl_mask |= 1u64 << len,
+                    2 => tab_mask |= 1u64 << len,
+                    3 => cr_mask |= 1u64 << len,
+                    _ => sp_mask |= 1u64 << (len / 3),
+                }
                 extracted_any = true;
-            } else if len == 1 && b[0] < 128 && !matches!(b[0], b' ' | b'\n' | b'\t') {
+            } else if flag_free
+                && len == 1
+                && b[0] < 128
+                && !matches!(b[0], b' ' | b'\n' | b'\t' | b'\r')
+                && run_lstrip != Some(true)
+            {
+                run_lstrip = Some(false);
                 let c = b[0];
                 single_ascii_mask[(c >> 6) as usize] |= 1u64 << (c & 63);
                 extracted_any = true;
             } else {
-                rest.push(lit);
+                rest.push((lit, fl));
             }
         }
         if !extracted_any || rest.is_empty() {
             return None;
         }
-        // Soundness condition for running `rest` before extracted runs/singles under LeftmostLongest:
-        // no literal in `rest` may start with any extracted trigger byte/char.
-        for &lit in &rest {
+        let lstrip_runs = run_lstrip.unwrap_or(false);
+        if lstrip_runs && single_ascii_mask != [0, 0] {
+            return None;
+        }
+        // Soundness condition under LeftmostLongest: no literal in `rest` may start with any
+        // extracted trigger byte/char.
+        let mut rest_lits = Vec::with_capacity(rest.len());
+        for &(lit, _) in &rest {
             let b0 = lit.as_bytes()[0];
             if (space_mask != 0 && b0 == b' ')
                 || (nl_mask != 0 && b0 == b'\n')
                 || (tab_mask != 0 && b0 == b'\t')
+                || (cr_mask != 0 && b0 == b'\r')
                 || (sp_mask != 0 && lit.starts_with('▁'))
                 || (b0 < 128 && ((single_ascii_mask[(b0 >> 6) as usize] >> (b0 & 63)) & 1) != 0)
             {
                 return None;
             }
+            rest_lits.push(lit);
         }
-        if !AddedPrefilter::build(&rest).is_some() {
+        if !AddedPrefilter::build(&rest_lits).is_some() {
             return None;
         }
         let mut run_triggers = [0u8; 3];
@@ -1786,6 +1829,7 @@ impl DisjointRunMatcher {
                 (space_mask != 0, b' '),
                 (nl_mask != 0, b'\n'),
                 (tab_mask != 0, b'\t'),
+                (cr_mask != 0, b'\r'),
                 (sp_mask != 0, crate::backends::SP_BYTES[0]),
             ] {
                 if active {
@@ -1801,10 +1845,12 @@ impl DisjointRunMatcher {
                 space_mask,
                 nl_mask,
                 tab_mask,
+                cr_mask,
                 sp_mask,
                 single_ascii_mask,
                 run_triggers,
                 run_trigger_count: run_trigger_count.min(4) as u8,
+                lstrip_runs,
             },
             rest,
         ))
@@ -1831,6 +1877,7 @@ impl DisjointRunMatcher {
                         (self.space_mask != 0 && b == b' ')
                             || (self.nl_mask != 0 && b == b'\n')
                             || (self.tab_mask != 0 && b == b'\t')
+                            || (self.cr_mask != 0 && b == b'\r')
                             || (self.sp_mask != 0 && b == crate::backends::SP_BYTES[0])
                     })
                     .map(|r| pos + r),
@@ -1838,6 +1885,7 @@ impl DisjointRunMatcher {
         } else if self.space_mask == 0
             && self.nl_mask == 0
             && self.tab_mask == 0
+            && self.cr_mask == 0
             && self.sp_mask == 0
         {
             let m0 = self.single_ascii_mask[0];
@@ -1856,6 +1904,7 @@ impl DisjointRunMatcher {
                         || (self.space_mask != 0 && b == b' ')
                         || (self.nl_mask != 0 && b == b'\n')
                         || (self.tab_mask != 0 && b == b'\t')
+                        || (self.cr_mask != 0 && b == b'\r')
                         || (self.sp_mask != 0 && b == crate::backends::SP_BYTES[0])
                 })
                 .map(|r| pos + r)
@@ -1883,6 +1932,12 @@ impl DisjointRunMatcher {
                 end += 1;
             }
             (self.tab_mask, end - hit, 1)
+        } else if b == b'\r' && self.cr_mask != 0 {
+            let mut end = hit + 1;
+            while end < bytes.len() && bytes[end] == b'\r' {
+                end += 1;
+            }
+            (self.cr_mask, end - hit, 1)
         } else if b == crate::backends::SP_BYTES[0] && self.sp_mask != 0 {
             let mut end = hit;
             while end + 3 <= bytes.len() && &bytes[end..end + 3] == crate::backends::SP_BYTES {
@@ -1915,12 +1970,50 @@ impl DisjointRunMatcher {
         false
     }
 
+    #[inline(always)]
+    fn emit_run_greedy(
+        &self,
+        text: &str,
+        base: usize,
+        cursor: &mut usize,
+        hit: usize,
+        (mask, run_units, unit_bytes): (u64, usize, usize),
+        f: &mut impl FnMut(bool, usize, usize) -> bool,
+    ) -> bool {
+        let mut cur = hit;
+        let mut rem = run_units;
+        while rem > 0 {
+            let avail = mask & (u64::MAX >> (63 - rem.min(63)));
+            if avail == 0 {
+                break;
+            }
+            let k = (63 - avail.leading_zeros()) as usize;
+            let emit_start = if self.lstrip_runs && cur > *cursor {
+                *cursor + text[*cursor..cur].trim_end().len()
+            } else {
+                cur
+            };
+            if emit_start > *cursor && !f(false, base + *cursor, base + emit_start) {
+                return false;
+            }
+            let end = cur + k * unit_bytes;
+            if !f(true, base + emit_start, base + end) {
+                return false;
+            }
+            cur = end;
+            *cursor = end;
+            rem -= k;
+        }
+        true
+    }
+
     fn for_each_part(
         &self,
-        bytes: &[u8],
+        text: &str,
         base: usize,
         f: &mut impl FnMut(bool, usize, usize) -> bool,
     ) -> bool {
+        let bytes = text.as_bytes();
         // Fast zero-call scan on short slices (< 64B) when only ASCII whitespace runs are present
         // (avoids memchr3 overhead and false-positive single-space hits during streaming tails).
         if self.single_ascii_mask == [0, 0] && self.sp_mask == 0 && bytes.len() < 64 {
@@ -1928,6 +2021,7 @@ impl DisjointRunMatcher {
             let need_sp2 = self.space_mask != 0 && !need_sp1;
             let need_nl = self.nl_mask != 0;
             let need_tab = self.tab_mask != 0;
+            let need_cr = self.cr_mask != 0;
             let mut prev_sp = false;
             let mut any = false;
             for &b in bytes {
@@ -1939,7 +2033,10 @@ impl DisjointRunMatcher {
                     prev_sp = true;
                 } else {
                     prev_sp = false;
-                    if (need_nl && b == b'\n') || (need_tab && b == b'\t') {
+                    if (need_nl && b == b'\n')
+                        || (need_tab && b == b'\t')
+                        || (need_cr && b == b'\r')
+                    {
                         any = true;
                         break;
                     }
@@ -1968,15 +2065,23 @@ impl DisjointRunMatcher {
                 } else {
                     memchr::memchr(b'\t', bytes).is_some()
                 };
+            let has_cr = self.cr_mask != 0
+                && if (self.cr_mask & 2) == 0 {
+                    memchr::memmem::find(bytes, b"\r\r").is_some()
+                } else {
+                    memchr::memchr(b'\r', bytes).is_some()
+                };
             let has_sp =
                 self.sp_mask != 0 && memchr::memchr(crate::backends::SP_BYTES[0], bytes).is_some();
-            if !has_space && !has_nl && !has_tab && !has_sp {
+            if !has_space && !has_nl && !has_tab && !has_cr && !has_sp {
                 return f(false, base, base + bytes.len());
             }
-            // Fast specialized single-class loops for the two dominant cases:
-            // (a) `>= 2` spaces only (indented code on EXAONE-4.0 / EXAONE-3.5 / K-EXAONE-2.0)
-            // (b) newlines only (prose/code on Sarvam / Harrier / Granite-311M / Breeze-TTS-2)
-            if has_space && !has_nl && !has_tab && !has_sp && (self.space_mask & 2) == 0 {
+            // Fast specialized single- and dual-class loops avoiding single-space/single-newline hits:
+            // (a) `>= 2` spaces only (indented code without blank lines)
+            // (b) newlines only (prose on Sarvam / Harrier / Granite-311M / hs-rerank-1 / Motif-3)
+            // (c) `>= 2` spaces + newlines (indented code with `\n`/`\n\n` on EXAONE-4.5 / K-EXAONE / Motif-3)
+            if has_space && !has_nl && !has_tab && !has_cr && !has_sp && (self.space_mask & 2) == 0
+            {
                 let mut pos = 0usize;
                 let mut cursor = 0usize;
                 let finder = memchr::memmem::Finder::new(b"  ");
@@ -1988,58 +2093,128 @@ impl DisjointRunMatcher {
                     while end < bytes.len() && bytes[end] == b' ' {
                         end += 1;
                     }
-                    let mut cur = hit;
-                    let mut rem = end - hit;
-                    while rem > 0 {
-                        let avail = self.space_mask & (u64::MAX >> (63 - rem.min(63)));
-                        if avail == 0 {
-                            break;
-                        }
-                        let k = (63 - avail.leading_zeros()) as usize;
-                        if cur > cursor && !f(false, base + cursor, base + cur) {
-                            return false;
-                        }
-                        if !f(true, base + cur, base + cur + k) {
-                            return false;
-                        }
-                        cur += k;
-                        cursor = cur;
-                        rem -= k;
+                    if !self.emit_run_greedy(
+                        text,
+                        base,
+                        &mut cursor,
+                        hit,
+                        (self.space_mask, end - hit, 1),
+                        f,
+                    ) {
+                        return false;
                     }
                     pos = end;
                 }
                 return !(cursor < bytes.len() && !f(false, base + cursor, base + bytes.len()));
             }
-            if has_nl && !has_space && !has_tab && !has_sp {
+            if has_nl && !has_space && !has_tab && !has_cr && !has_sp {
                 let mut pos = 0usize;
                 let mut cursor = 0usize;
-                while pos < bytes.len()
-                    && let Some(rel) = memchr::memchr(b'\n', &bytes[pos..])
-                {
+                let need_nl2 = (self.nl_mask & 2) == 0;
+                let finder = need_nl2.then(|| memchr::memmem::Finder::new(b"\n\n"));
+                while pos < bytes.len() {
+                    let hit_rel = if let Some(ref fnd) = finder {
+                        fnd.find(&bytes[pos..])
+                    } else {
+                        memchr::memchr(b'\n', &bytes[pos..])
+                    };
+                    let Some(rel) = hit_rel else {
+                        break;
+                    };
                     let hit = pos + rel;
-                    let mut end = hit + 1;
+                    let mut end = hit + if need_nl2 { 2 } else { 1 };
                     while end < bytes.len() && bytes[end] == b'\n' {
                         end += 1;
                     }
-                    let mut cur = hit;
-                    let mut rem = end - hit;
-                    while rem > 0 {
-                        let avail = self.nl_mask & (u64::MAX >> (63 - rem.min(63)));
-                        if avail == 0 {
-                            break;
-                        }
-                        let k = (63 - avail.leading_zeros()) as usize;
-                        if cur > cursor && !f(false, base + cursor, base + cur) {
-                            return false;
-                        }
-                        if !f(true, base + cur, base + cur + k) {
-                            return false;
-                        }
-                        cur += k;
-                        cursor = cur;
-                        rem -= k;
+                    if !self.emit_run_greedy(
+                        text,
+                        base,
+                        &mut cursor,
+                        hit,
+                        (self.nl_mask, end - hit, 1),
+                        f,
+                    ) {
+                        return false;
                     }
                     pos = end;
+                }
+                return !(cursor < bytes.len() && !f(false, base + cursor, base + bytes.len()));
+            }
+            if has_space && has_nl && !has_tab && !has_cr && !has_sp && (self.space_mask & 2) == 0 {
+                let sp_finder = memchr::memmem::Finder::new(b"  ");
+                let need_nl2 = (self.nl_mask & 2) == 0;
+                let nl_finder = need_nl2.then(|| memchr::memmem::Finder::new(b"\n\n"));
+                let find_nl = |from: usize| -> Option<usize> {
+                    if from >= bytes.len() {
+                        return None;
+                    }
+                    if let Some(ref fnd) = nl_finder {
+                        fnd.find(&bytes[from..]).map(|r| from + r)
+                    } else {
+                        memchr::memchr(b'\n', &bytes[from..]).map(|r| from + r)
+                    }
+                };
+                let mut next_sp = sp_finder.find(bytes);
+                let mut next_nl = find_nl(0);
+                let mut cursor = 0usize;
+                loop {
+                    let (is_space, hit) = match (next_sp, next_nl) {
+                        (Some(s), Some(n)) => {
+                            if s <= n {
+                                (true, s)
+                            } else {
+                                (false, n)
+                            }
+                        }
+                        (Some(s), None) => (true, s),
+                        (None, Some(n)) => (false, n),
+                        (None, None) => break,
+                    };
+                    let end = if is_space {
+                        let mut e = hit + 2;
+                        while e < bytes.len() && bytes[e] == b' ' {
+                            e += 1;
+                        }
+                        if !self.emit_run_greedy(
+                            text,
+                            base,
+                            &mut cursor,
+                            hit,
+                            (self.space_mask, e - hit, 1),
+                            f,
+                        ) {
+                            return false;
+                        }
+                        next_sp = sp_finder.find(&bytes[e..]).map(|r| e + r);
+                        e
+                    } else {
+                        let mut e = hit + if need_nl2 { 2 } else { 1 };
+                        while e < bytes.len() && bytes[e] == b'\n' {
+                            e += 1;
+                        }
+                        if !self.emit_run_greedy(
+                            text,
+                            base,
+                            &mut cursor,
+                            hit,
+                            (self.nl_mask, e - hit, 1),
+                            f,
+                        ) {
+                            return false;
+                        }
+                        next_nl = find_nl(e);
+                        e
+                    };
+                    if let Some(s) = next_sp
+                        && s < end
+                    {
+                        next_sp = sp_finder.find(&bytes[end..]).map(|r| end + r);
+                    }
+                    if let Some(n) = next_nl
+                        && n < end
+                    {
+                        next_nl = find_nl(end);
+                    }
                 }
                 return !(cursor < bytes.len() && !f(false, base + cursor, base + bytes.len()));
             }
@@ -2054,24 +2229,15 @@ impl DisjointRunMatcher {
                 pos = hit + 1;
                 continue;
             }
-            let mut cur = hit;
-            let mut rem = run_units;
-            while rem > 0 {
-                let avail = mask & (u64::MAX >> (63 - rem.min(63)));
-                if avail == 0 {
-                    break;
-                }
-                let k = (63 - avail.leading_zeros()) as usize;
-                if cur > cursor && !f(false, base + cursor, base + cur) {
-                    return false;
-                }
-                let end = cur + k * unit_bytes;
-                if !f(true, base + cur, base + end) {
-                    return false;
-                }
-                cur = end;
-                cursor = end;
-                rem -= k;
+            if !self.emit_run_greedy(
+                text,
+                base,
+                &mut cursor,
+                hit,
+                (mask, run_units, unit_bytes),
+                f,
+            ) {
+                return false;
             }
             pos = hit + run_units * unit_bytes;
         }
@@ -2081,6 +2247,9 @@ impl DisjointRunMatcher {
 
 pub(crate) struct AddedMatcher {
     ac: AhoCorasick,
+    /// Anchored AC over non-run `rest` literals when `has_any_flags && split_runs.is_some()`:
+    /// verifies whether any rare non-run literal appears before dispatching to `split_runs`.
+    rest_ac: Option<AhoCorasick>,
     flags: Vec<AddedFlags>,
     has_any_flags: bool,
     prefilter: AddedPrefilter,
@@ -2104,23 +2273,37 @@ impl AddedMatcher {
             max_pattern_len = max_pattern_len.max(lit.len());
         }
         let mut split_runs = None;
-        let prefilter = if !has_any_flags
-            && literals.len() > 16
-            && let Some((runs, rest)) = DisjointRunMatcher::try_from_flag_free(&literals)
+        let mut rest_ac = None;
+        let prefilter = if entries.len() > 16
+            && let Some((runs, rest)) = DisjointRunMatcher::try_from_entries(entries)
         {
-            let pf = AddedPrefilter::build(&rest);
-            literals = rest;
-            flags.clear();
-            split_runs = Some(runs);
-            pf
+            let rest_lits: Vec<&str> = rest.iter().map(|&(s, _)| s).collect();
+            let pf = AddedPrefilter::build(&rest_lits);
+            if !has_any_flags {
+                literals = rest_lits;
+                flags.clear();
+                split_runs = Some(runs);
+                pf
+            } else {
+                // Keep the full flagged AC in `self.ac` as exact fallback if any `rest` token
+                // actually occurs in `text`; use anchored `rest_ac` + `pf` to prove absence fast.
+                let anchored = AhoCorasick::builder()
+                    .match_kind(MatchKind::LeftmostLongest)
+                    .start_kind(StartKind::Anchored)
+                    .prefilter(false)
+                    .build(&rest_lits)
+                    .map_err(|e| Error::Artifact(e.to_string()))?;
+                rest_ac = Some(anchored);
+                split_runs = Some(runs);
+                pf
+            }
         } else {
             AddedPrefilter::build(&literals)
         };
         let mut builder = AhoCorasick::builder();
         builder.match_kind(MatchKind::LeftmostLongest);
-        if prefilter.is_some() {
-            // Prefiltered matchers only ever execute anchored probes at candidate offsets; skip
-            // building the unused unanchored failure-link automaton and internal AC prefilter.
+        if prefilter.is_some() && rest_ac.is_none() {
+            // Prefiltered matchers without a flagged full-AC fallback only execute anchored probes.
             builder.start_kind(StartKind::Anchored).prefilter(false);
         }
         let ac = builder
@@ -2128,6 +2311,7 @@ impl AddedMatcher {
             .map_err(|e| Error::Artifact(e.to_string()))?;
         Ok(Some(Self {
             ac,
+            rest_ac,
             flags,
             has_any_flags,
             prefilter,
@@ -2141,6 +2325,27 @@ impl AddedMatcher {
         self.max_pattern_len
     }
 
+    #[inline]
+    fn has_rest_match(&self, bytes: &[u8]) -> bool {
+        let probe_ac = self.rest_ac.as_ref().unwrap_or(&self.ac);
+        let mut cursor = self.prefilter.cursor();
+        let mut search = 0usize;
+        while let Some(hit) = cursor.next_at(bytes, search) {
+            if probe_ac
+                .find(
+                    Input::new(bytes)
+                        .span(hit..bytes.len())
+                        .anchored(Anchored::Yes),
+                )
+                .is_some()
+            {
+                return true;
+            }
+            search = hit + 1;
+        }
+        false
+    }
+
     /// Fast conservative check returning `false` only when ZERO added-token literals occur
     /// anywhere in `text` (proving no added token—including `lstrip`/`rstrip`/`single_word`
     /// or newline-bearing markers—can match anywhere inside `text`).
@@ -2148,25 +2353,7 @@ impl AddedMatcher {
     pub(crate) fn has_any_match(&self, text: &str) -> bool {
         let bytes = text.as_bytes();
         let rest_hit = if self.prefilter.is_some() {
-            let mut cursor = self.prefilter.cursor();
-            let mut search = 0usize;
-            let mut found = false;
-            while let Some(hit) = cursor.next_at(bytes, search) {
-                if self
-                    .ac
-                    .find(
-                        Input::new(bytes)
-                            .span(hit..bytes.len())
-                            .anchored(Anchored::Yes),
-                    )
-                    .is_some()
-                {
-                    found = true;
-                    break;
-                }
-                search = hit + 1;
-            }
-            found
+            self.has_rest_match(bytes)
         } else {
             self.ac.is_match(bytes)
         };
@@ -2182,36 +2369,46 @@ impl AddedMatcher {
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         let bytes = text.as_bytes();
         if let Some(runs) = &self.split_runs {
-            let mut pf_cursor = self.prefilter.cursor();
-            let mut search = 0usize;
-            let mut cursor = 0usize;
-            while let Some(hit) = pf_cursor.next_at(bytes, search) {
-                if let Some(m) = self.ac.find(
-                    Input::new(bytes)
-                        .span(hit..bytes.len())
-                        .anchored(Anchored::Yes),
-                ) {
-                    let start = m.start();
-                    let stop = m.end();
-                    if start > cursor && !runs.for_each_part(&bytes[cursor..start], cursor, &mut f)
-                    {
-                        return;
-                    }
-                    if !f(true, start, stop) {
-                        return;
-                    }
-                    cursor = stop;
-                    search = stop;
-                } else {
-                    search = hit + 1;
+            if self.rest_ac.is_some() {
+                if !self.has_rest_match(bytes) {
+                    runs.for_each_part(text, 0, &mut f);
+                    return;
                 }
+                // Rare: a non-run token (e.g. `<mask>` or `**NOW STOP THINKING**`) appeared in
+                // `text`; fall through to the exact unprefiltered flagged full `self.ac` loop.
+            } else {
+                let mut pf_cursor = self.prefilter.cursor();
+                let mut search = 0usize;
+                let mut cursor = 0usize;
+                while let Some(hit) = pf_cursor.next_at(bytes, search) {
+                    if let Some(m) = self.ac.find(
+                        Input::new(bytes)
+                            .span(hit..bytes.len())
+                            .anchored(Anchored::Yes),
+                    ) {
+                        let start = m.start();
+                        let stop = m.end();
+                        if start > cursor
+                            && !runs.for_each_part(&text[cursor..start], cursor, &mut f)
+                        {
+                            return;
+                        }
+                        if !f(true, start, stop) {
+                            return;
+                        }
+                        cursor = stop;
+                        search = stop;
+                    } else {
+                        search = hit + 1;
+                    }
+                }
+                if cursor < bytes.len() {
+                    runs.for_each_part(&text[cursor..], cursor, &mut f);
+                }
+                return;
             }
-            if cursor < bytes.len() {
-                runs.for_each_part(&bytes[cursor..], cursor, &mut f);
-            }
-            return;
         }
-        if self.prefilter.is_some() {
+        if self.prefilter.is_some() && self.rest_ac.is_none() {
             let mut pf_cursor = self.prefilter.cursor();
             let mut search = 0usize;
             let mut cursor = 0usize;
@@ -2595,6 +2792,18 @@ pub(crate) struct ByteLevelBpe {
     punct_space_static_safe: bool,
     /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
     stages_inline_safe: bool,
+    /// True when any `PreTokStage::Literal` is present (disables inline space seams while preserving
+    /// newline seams when all literals avoid crossing `\n`).
+    has_literal_stage: bool,
+    /// True when an explicit `Split(String = "\n", Isolated)` stage isolates every `\n` before `ByteLevel`.
+    has_isolated_nl_literal: bool,
+    /// True when `"\n"` itself is a raw `lstrip`-only added token (zero `rstrip`/`single_word`/mixed-`\n`
+    /// tokens, no normalized added tokens), making every `\n | non-\n` boundary a hard cursor barrier
+    /// (e.g. `Motif-3`).
+    added_nl_lstrip_barrier: bool,
+    /// True when `added_blocking_norm` is the only newline blocker and all its patterns are flag-free
+    /// (enabling fast local ASCII window newline seams on NFKC models like `Nemotron-3.5-Parse`).
+    added_blocking_norm_flag_free: bool,
     /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
     /// cannot be arbitrarily erased or stripped), enabling O(1) `exceeds_byte_capacity`.
     max_token_bytes: Option<u64>,
@@ -3169,6 +3378,8 @@ impl ByteLevelBpe {
         let mut has_nl_safe_split = false;
         let mut has_gpt2_split = false;
         let mut has_space_bridged = false;
+        let mut has_literal_stage = false;
+        let mut has_isolated_nl_literal = false;
         let mut digits_isolated = false;
         let mut all_stages_nl_or_gpt2 = !stages.is_empty();
         for s in &stages {
@@ -3201,14 +3412,22 @@ impl ByteLevelBpe {
                     }
                 }
                 PreTokStage::NonAsciiRun => {}
-                // A literal can bridge newline and inline split points.
-                PreTokStage::Literal { .. } => {
-                    all_stages_nl_or_gpt2 = false;
+                // A literal without `\n` (or an isolated `"\n"` literal) never crosses a `\n` seam,
+                // though it disables inline space seams (e.g. Nemotron-Parse-2.0 / 3.5-Parse).
+                PreTokStage::Literal { marker, removed } => {
+                    if marker == "\n" && !*removed {
+                        has_isolated_nl_literal = true;
+                        has_literal_stage = true;
+                    } else if !marker.contains('\n') {
+                        has_literal_stage = true;
+                    } else {
+                        all_stages_nl_or_gpt2 = false;
+                    }
                 }
             }
         }
         let stages_nl_safe = all_stages_nl_or_gpt2 && has_nl_safe_split && !has_gpt2_split;
-        let stages_inline_safe = stages_nl_safe && !has_space_bridged;
+        let stages_inline_safe = stages_nl_safe && !has_space_bridged && !has_literal_stage;
         let stages_gpt2_safe = all_stages_nl_or_gpt2 && has_gpt2_split;
         // Pure flag-free `\n`-runs (`\n`, `\n\n`, ..., e.g. EXAONE-4.5 / K-EXAONE) never cross a
         // `\n | non-\n` cut, so they remain safe for newline-delimited parallelism.
@@ -3227,6 +3446,19 @@ impl ByteLevelBpe {
             Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
         ) && added_no_nl_or_flags;
         let added_nfkc_nl_safe = normalization == Normalization::Nfkc && added_no_nl_or_flags;
+        let added_nl_lstrip_barrier = !added_nl_safe
+            && stages_nl_safe
+            && matches!(
+                normalization,
+                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
+            )
+            && norm_entries.is_empty()
+            && raw_entries.iter().any(|&(s, _)| s == "\n")
+            && raw_entries.iter().all(|&(s, fl)| {
+                !fl.rstrip
+                    && !fl.single_word
+                    && (!s.contains('\n') || s.bytes().all(|b| b == b'\n'))
+            });
         let added_blocking_raw = if !added_no_nl_or_flags {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
                 .iter()
@@ -3247,6 +3479,13 @@ impl ByteLevelBpe {
         } else {
             None
         };
+        let added_blocking_norm_flag_free = !added_no_nl_or_flags
+            && added_blocking_raw.is_none()
+            && added_blocking_norm.is_some()
+            && norm_entries
+                .iter()
+                .filter(|&&(s, fl)| is_nl_blocking(s, fl))
+                .all(|&(_, fl)| !fl.lstrip && !fl.rstrip && !fl.single_word);
         let blocking_max_len = raw_entries
             .iter()
             .chain(norm_entries.iter())
@@ -3391,6 +3630,10 @@ impl ByteLevelBpe {
             inline_space_static_safe,
             punct_space_static_safe,
             stages_inline_safe,
+            has_literal_stage,
+            has_isolated_nl_literal,
+            added_nl_lstrip_barrier,
+            added_blocking_norm_flag_free,
             max_token_bytes,
         })))
     }
@@ -3751,7 +3994,41 @@ impl ByteLevelBpe {
 
     #[inline]
     pub(crate) fn can_nfkc_single_space_split(&self) -> bool {
-        (self.stages_gpt2_safe || self.stages_inline_safe) && self.added_single_space_safe
+        !self.has_literal_stage
+            && (self.stages_gpt2_safe || self.stages_inline_safe)
+            && self.added_single_space_safe
+    }
+
+    #[inline]
+    pub(crate) fn can_nl_lstrip_barrier_split(&self) -> bool {
+        self.added_nl_lstrip_barrier
+    }
+
+    #[inline]
+    pub(crate) fn has_isolated_nl_literal(&self) -> bool {
+        self.has_isolated_nl_literal
+    }
+
+    /// True when an `NFKC` model (e.g. `Nemotron-3.5-Parse`) has only a small set of flag-free
+    /// normalized `\n`-blocking tokens, allowing safe 4-ASCII-byte `\n` cuts whenever a tiny
+    /// local pure-ASCII window around the seam contains none of those tokens.
+    #[inline]
+    pub(crate) fn is_nfkc_nl_local_safe(&self) -> bool {
+        self.normalization == Normalization::Nfkc
+            && (self.stages_nl_safe || self.stages_gpt2_safe)
+            && self.added_blocking_norm_flag_free
+            && self.blocking_max_len > 0
+            && self.blocking_max_len <= 64
+    }
+
+    #[inline]
+    pub(crate) fn can_nfkc_nl_split_local(&self, window: &str) -> bool {
+        self.is_nfkc_nl_local_safe()
+            && window.is_ascii()
+            && self
+                .added_blocking_norm
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(window))
     }
 
     #[inline]
@@ -3798,6 +4075,9 @@ impl ByteLevelBpe {
     /// (either statically, or dynamically because no blocking added token matches anywhere in `text`).
     #[inline]
     pub(crate) fn can_nl_split_in(&self, text: &str) -> bool {
+        if self.added_nl_lstrip_barrier || self.is_nfkc_nl_local_safe() {
+            return true;
+        }
         if self.added_nfkc_nl_safe && (self.stages_nl_safe || self.stages_gpt2_safe) {
             return true;
         }
@@ -3910,6 +4190,38 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
+        if self.added_nl_lstrip_barrier
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
+            let splits = crate::backends::find_parallel_splits(
+                text,
+                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                |bytes, start, limit| {
+                    let lim = limit.min(bytes.len().saturating_sub(1));
+                    let mut pos = start.max(1);
+                    while pos < lim {
+                        let Some(rel) = memchr::memchr(b'\n', &bytes[pos - 1..lim - 1]) else {
+                            break;
+                        };
+                        let cut = pos + rel;
+                        let next = bytes[cut];
+                        if next < 0x80 && !matches!(next, b'\n' | b'\r' | b'/') {
+                            return Some(cut);
+                        }
+                        pos = cut + 1;
+                    }
+                    None
+                },
+            );
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
+                    .sum();
+            }
+        }
+        #[cfg(feature = "parallel")]
         if (self.stages_nl_safe || self.stages_gpt2_safe)
             && matches!(
                 self.normalization,
@@ -3935,13 +4247,40 @@ impl ByteLevelBpe {
             if static_ok || runtime_no_blocking {
                 use rayon::prelude::*;
                 let nfkc = self.normalization == Normalization::Nfkc;
-                let allow_inline = if self.stages_gpt2_safe {
-                    self.added_single_space_safe && (!nfkc || self.added_nfkc_nl_safe)
-                } else {
-                    !nfkc && self.can_inline_split_in(text)
-                };
+                let allow_inline = !self.has_literal_stage
+                    && if self.stages_gpt2_safe {
+                        self.added_single_space_safe && (!nfkc || self.added_nfkc_nl_safe)
+                    } else {
+                        !nfkc && self.can_inline_split_in(text)
+                    };
                 // Prefer newline splits, falling back to inline ASCII/JSON seams when safe.
-                let splits = if self.stages_gpt2_safe || nfkc {
+                let splits = if nfkc && self.has_isolated_nl_literal {
+                    crate::backends::find_parallel_splits(
+                        text,
+                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                        |bytes, start, limit| {
+                            let lim = limit.min(bytes.len().saturating_sub(1));
+                            let mut pos = start.max(2);
+                            while pos < lim {
+                                let Some(rel) = memchr::memchr(b'\n', &bytes[pos - 1..lim - 1])
+                                else {
+                                    break;
+                                };
+                                let cut = pos + rel;
+                                let next = bytes[cut];
+                                if bytes[cut - 2] < 0x80
+                                    && next < 0x80
+                                    && !matches!(next, b'\n' | b'\r' | b'/')
+                                    && bytes[cut + 1] < 0x80
+                                {
+                                    return Some(cut);
+                                }
+                                pos = cut + 1;
+                            }
+                            None
+                        },
+                    )
+                } else if self.stages_gpt2_safe || nfkc {
                     crate::backends::bpe::find_constrained_bpe_splits(
                         text,
                         crate::backends::PARALLEL_MIN_CHUNK_BYTES,
@@ -3962,6 +4301,49 @@ impl ByteLevelBpe {
                         .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
                         .sum();
                 }
+            } else if self.is_nfkc_nl_local_safe() {
+                let margin = self.blocking_max_len.saturating_add(2);
+                let isolated_nl = self.has_isolated_nl_literal;
+                let splits = crate::backends::find_parallel_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    |bytes, start, limit| {
+                        let lim = limit.min(bytes.len().saturating_sub(1));
+                        let mut pos = start.max(2);
+                        while pos < lim {
+                            let Some(rel) = memchr::memchr(b'\n', &bytes[pos - 1..lim - 1]) else {
+                                break;
+                            };
+                            let cut = pos + rel;
+                            let prev2 = bytes[cut - 2];
+                            let next = bytes[cut];
+                            if prev2 < 0x80
+                                && (isolated_nl || !crate::backends::bpe::is_ascii_ws(prev2))
+                                && next < 0x80
+                                && (isolated_nl || !crate::backends::bpe::is_ascii_ws(next))
+                                && !matches!(next, b'\n' | b'\r' | b'/')
+                                && bytes[cut + 1] < 0x80
+                            {
+                                let wlo = text.floor_char_boundary(cut.saturating_sub(margin));
+                                let whi = text.ceil_char_boundary(
+                                    cut.saturating_add(margin).min(bytes.len()),
+                                );
+                                if self.can_nfkc_nl_split_local(&text[wlo..whi]) {
+                                    return Some(cut);
+                                }
+                            }
+                            pos = cut + 1;
+                        }
+                        None
+                    },
+                );
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
+                        .sum();
+                }
             }
         }
         self.count_serial(text, true)
@@ -3973,7 +4355,7 @@ impl ByteLevelBpe {
         if text.is_empty() {
             return 0;
         }
-        if self.sparse_bytes {
+        if self.may_drop_bytes(text) {
             return self.count_serial(text, false);
         }
         let normalizer = self.normalization;
@@ -4053,7 +4435,10 @@ impl ByteLevelBpe {
         // hoist one `MergeCache` across all zero-copy `Cow::Borrowed` normalized segments
         // so repeated words/phrases stay cached on ASCII and already-NFC UTF-8 documents alike.
         // Check length before querying Rayon thread count so short slices (< 4 KiB) pay zero TLS cost.
-        if text.len() >= MERGE_CACHE_THRESHOLD && self.added_raw.is_some() && !self.sparse_bytes {
+        if text.len() >= MERGE_CACHE_THRESHOLD
+            && self.added_raw.is_some()
+            && !self.may_drop_bytes(text)
+        {
             #[cfg(feature = "parallel")]
             let hoist_cache = !allow_parallel
                 || rayon::current_num_threads() <= 1
@@ -4130,7 +4515,9 @@ impl ByteLevelBpe {
         {
             use rayon::prelude::*;
             let nfkc = self.normalization == Normalization::Nfkc;
-            let allow_inline = !nfkc && (self.stages_inline_safe || self.stages_gpt2_safe);
+            let allow_inline = !nfkc
+                && !self.has_literal_stage
+                && (self.stages_inline_safe || self.stages_gpt2_safe);
             let splits = if self.stages_gpt2_safe || nfkc {
                 crate::backends::bpe::find_constrained_bpe_splits(
                     text,
@@ -4171,11 +4558,12 @@ impl ByteLevelBpe {
         {
             use rayon::prelude::*;
             // Fires for single-line/minified-JSON inputs, NFKC models, or when added_nl_safe was false.
+            let allow_inline = !self.has_literal_stage;
             let splits = if self.stages_gpt2_safe {
                 crate::backends::bpe::find_constrained_bpe_splits(
                     text,
                     crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    true,
+                    allow_inline,
                     true,
                     false,
                 )
@@ -4183,7 +4571,7 @@ impl ByteLevelBpe {
                 crate::backends::bpe::find_safe_bpe_splits(
                     text,
                     crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    true,
+                    allow_inline,
                 )
             };
             if splits.len() >= 3 {
@@ -5126,6 +5514,82 @@ fn merge_heap_bytes_u8_spans<const N: usize, const H: usize>(
     }
 }
 
+/// Zero-alloc stack min-heap BPE merger for ASCII Metaspace pieces (`25..=254` symbols)
+/// with optional prepended `'▁'` (`sp_id`) and direct `ascii_sp_pairs` L2 seeding.
+#[inline(never)]
+pub(crate) fn merge_heap_ascii_sp_u8_count<const N: usize, const H: usize>(
+    ascii_sp_ids: &[u32; 128],
+    sp_id: u32,
+    merges: &MergeTable,
+    ascii_sp_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    bytes: &[u8],
+    prepend_sp: bool,
+) -> Option<usize> {
+    let extra = usize::from(prepend_sp);
+    let n = extra + bytes.len();
+    debug_assert!(n <= N && n <= MEDIUM_PIECE_MAX_BYTES && H >= 2 * N);
+    let mut syms = [SmallHeapSym {
+        id: 0,
+        prev: NONE_U8,
+        next: NONE_U8,
+        ver: 0,
+        _pad: 0,
+    }; N];
+    let mut key_bytes = [0u8; N];
+    if prepend_sp {
+        syms[0] = SmallHeapSym {
+            id: sp_id,
+            prev: NONE_U8,
+            next: if n > 1 { 1 } else { NONE_U8 },
+            ver: 0,
+            _pad: 0,
+        };
+        key_bytes[0] = b' ';
+    }
+    for (j, &b) in bytes.iter().enumerate() {
+        let id = ascii_sp_ids[b as usize];
+        if id == u32::MAX {
+            return None;
+        }
+        let i = extra + j;
+        syms[i] = SmallHeapSym {
+            id,
+            prev: if i == 0 { NONE_U8 } else { (i - 1) as u8 },
+            next: if i + 1 < n { (i + 1) as u8 } else { NONE_U8 },
+            ver: 0,
+            _pad: 0,
+        };
+        key_bytes[i] = b;
+    }
+    if n <= 1 {
+        return Some(n);
+    }
+    let mut keys = [0u64; H];
+    let mut mids = [0u32; H];
+    let mut heap_len = 0usize;
+    for i in 0..n - 1 {
+        let (rank, mid) =
+            ascii_sp_pairs[((key_bytes[i] as usize) << 7) | (key_bytes[i + 1] as usize)];
+        if rank != u32::MAX {
+            stack_heap_push(
+                &mut keys,
+                &mut mids,
+                &mut heap_len,
+                pack_small_cand(rank, i as u8, (i + 1) as u8, 0, 0),
+                mid,
+            );
+        }
+    }
+    Some(finish_small_heap(
+        merges,
+        &mut syms,
+        &mut keys,
+        &mut mids,
+        &mut heap_len,
+        n,
+    ))
+}
+
 #[inline(never)]
 fn merge_heap_ids_u8_count<const N: usize, const H: usize>(
     merges: &MergeTable,
@@ -5373,6 +5837,9 @@ pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
     let n = initial.len();
     if n <= 1 {
         return n;
+    }
+    if n <= SMALL_PIECE_MAX_BYTES {
+        return merge_heap_ids_u8_count::<SMALL_PIECE_MAX_BYTES, 128>(merges, initial);
     }
     if n <= MEDIUM_PIECE_MAX_BYTES {
         return merge_heap_ids_u8_count::<MEDIUM_PIECE_MAX_BYTES, 512>(merges, initial);
@@ -8822,5 +9289,224 @@ mod unit_tests {
         let json_doc =
             "{\"id\": \"the\", \"val\": \"the\", \"n\": 42, \"q\": \"a 's\"}\n".repeat(1200);
         assert_eq!(cmd_a.count(&json_doc), cmd_a.count_serial(&json_doc, false));
+    }
+
+    #[test]
+    fn wave11_disjoint_run_lstrip_and_dual_class_match_aho_corasick() {
+        let fl_none = AddedFlags {
+            single_word: false,
+            lstrip: false,
+            rstrip: false,
+        };
+        let fl_lstrip = AddedFlags {
+            single_word: false,
+            lstrip: true,
+            rstrip: false,
+        };
+        // 1. Flag-free dual-class (`>=2` spaces + `>=2` newlines, EXAONE-4.5 style)
+        let mut exaone_lits: Vec<(&str, AddedFlags)> = vec![
+            ("  ", fl_none),
+            ("    ", fl_none),
+            ("        ", fl_none),
+            ("\n\n", fl_none),
+            ("\n\n\n", fl_none),
+            ("\t\t", fl_none),
+        ];
+        let tags: Vec<String> = (0..18).map(|i| format!("<|tok{i}|>")).collect();
+        for t in &tags {
+            exaone_lits.push((t.as_str(), fl_none));
+        }
+        // 2. Uniform-`lstrip` whitespace runs + flagged `rest` (Motif-3 style)
+        let mut motif_lits: Vec<(&str, AddedFlags)> = vec![
+            ("  ", fl_lstrip),
+            ("   ", fl_lstrip),
+            ("    ", fl_lstrip),
+            ("\n", fl_lstrip),
+            ("\n\n", fl_lstrip),
+            ("\t", fl_lstrip),
+            ("\r", fl_lstrip),
+            ("**NOW STOP THINKING**", fl_lstrip),
+        ];
+        for t in &tags {
+            motif_lits.push((t.as_str(), fl_none));
+        }
+        // 3. Flag-free runs + single `lstrip` token in `rest` (hs-rerank-1 / Granite-311M style)
+        let mut rerank_lits: Vec<(&str, AddedFlags)> = vec![
+            ("\n", fl_none),
+            ("\n\n", fl_none),
+            ("\t", fl_none),
+            ("<mask>", fl_lstrip),
+        ];
+        for t in &tags {
+            rerank_lits.push((t.as_str(), fl_none));
+        }
+
+        let corpus = [
+            "fn main() {\n    let x = 1;\n\n        println!(\"hi\");\n}\n".repeat(4),
+            "word   \n\n  another\u{00a0}  end \n\t\t\r\n   tail".repeat(3),
+            "prefix   <mask>  \n\n  **NOW STOP THINKING** <|tok3|>  end\n".repeat(2),
+            "plain prose without double spaces or tags\nsecond line here\n".repeat(5),
+        ];
+        for entries in [&exaone_lits, &motif_lits, &rerank_lits] {
+            let matcher = AddedMatcher::build(entries).unwrap().unwrap();
+            assert!(matcher.split_runs.is_some());
+            let ref_ac = AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(entries.iter().map(|&(s, _)| s))
+                .unwrap();
+            for text in &corpus {
+                let mut got = Vec::new();
+                matcher.for_each_part(text, |is_added, s, e| {
+                    got.push((is_added, s, e));
+                    true
+                });
+                let mut expected = Vec::new();
+                let mut cursor = 0usize;
+                for m in ref_ac.find_iter(text.as_bytes()) {
+                    let mut start = m.start();
+                    let stop = m.end();
+                    if start < cursor {
+                        continue;
+                    }
+                    let fl = entries[m.pattern().as_usize()].1;
+                    if fl.lstrip && start > cursor {
+                        start = cursor + text[cursor..start].trim_end().len();
+                    }
+                    let emit_start = start.max(cursor);
+                    if emit_start > cursor {
+                        expected.push((false, cursor, emit_start));
+                    }
+                    expected.push((true, emit_start, stop));
+                    cursor = stop;
+                }
+                if cursor < text.len() {
+                    expected.push((false, cursor, text.len()));
+                }
+                assert_eq!(got, expected, "AddedMatcher mismatch on {text:?}");
+                assert_eq!(
+                    matcher.has_any_match(text),
+                    expected.iter().any(|&(a, _, _)| a)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wave11_lstrip_nl_barrier_and_nfkc_local_seams_match_serial_and_stream() {
+        let (byte_to_char, _) = gpt2_byte_maps();
+        let mut vocab = serde_json::Map::new();
+        for (b, &ch) in byte_to_char.iter().enumerate() {
+            vocab.insert(ch.to_string(), (b as u32).into());
+        }
+        for (i, tok) in ["ab", "cd", "Ġf", "Ġfo", "Ġfoo"].into_iter().enumerate() {
+            vocab.insert(tok.to_owned(), (256u32 + i as u32).into());
+        }
+        let merges = serde_json::json!([
+            ["a", "b"],
+            ["c", "d"],
+            ["Ġ", "f"],
+            ["Ġf", "o"],
+            ["Ġfo", "o"]
+        ]);
+
+        // 1. Motif-3-like `lstrip`-`\n` barrier model
+        let motif_spec = serde_json::json!({
+            "normalizer": null,
+            "added_tokens": [
+                {"id": 300, "content": "\n", "normalized": false, "special": true, "lstrip": true, "rstrip": false, "single_word": false},
+                {"id": 301, "content": "\n\n", "normalized": false, "special": true, "lstrip": true, "rstrip": false, "single_word": false},
+                {"id": 302, "content": "  ", "normalized": false, "special": true, "lstrip": true, "rstrip": false, "single_word": false},
+                {"id": 303, "content": "    ", "normalized": false, "special": true, "lstrip": true, "rstrip": false, "single_word": false},
+                {"id": 304, "content": "**STOP**", "normalized": false, "special": true, "lstrip": true, "rstrip": false, "single_word": false}
+            ],
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"Regex": crate::backends::bpe::MOTIF_3_PAT_STR}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "use_regex": false}
+                ]
+            },
+            "model": {"type": "BPE", "vocab": vocab, "merges": merges}
+        });
+        let motif_bytes = serde_json::to_vec(&motif_spec).unwrap();
+        let motif_bpe = ByteLevelBpe::try_load(&motif_bytes, None).unwrap().unwrap();
+        assert!(motif_bpe.can_nl_lstrip_barrier_split());
+
+        // 2. Nemotron-3.5-Parse-like NFKC + Literal("\n", Isolated) + 3 blocking norm tokens
+        let parse_spec = serde_json::json!({
+            "normalizer": {"type": "NFKC"},
+            "added_tokens": [
+                {"id": 300, "content": "\n| ", "normalized": true, "special": false, "lstrip": false, "rstrip": false, "single_word": false},
+                {"id": 301, "content": " |\n", "normalized": true, "special": false, "lstrip": false, "rstrip": false, "single_word": false},
+                {"id": 302, "content": "\n\n", "normalized": true, "special": false, "lstrip": false, "rstrip": false, "single_word": false}
+            ],
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"String": "DROPME"}, "behavior": "Removed", "invert": false},
+                    {"type": "Digits", "individual_digits": true},
+                    {"type": "Split", "pattern": {"String": "\n"}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "use_regex": true}
+                ]
+            },
+            "model": {"type": "BPE", "vocab": vocab, "merges": merges}
+        });
+        let parse_bytes = serde_json::to_vec(&parse_spec).unwrap();
+        let parse_bpe = ByteLevelBpe::try_load(&parse_bytes, None).unwrap().unwrap();
+        assert!(parse_bpe.is_nfkc_nl_local_safe());
+        assert!(parse_bpe.has_isolated_nl_literal());
+
+        let doc = "fn ab_cd() {\n    let foo = 123;\n\n    ab | cd |\n| foo DROPME **STOP** \n  ﬁ ＡＢ\n}\n"
+            .repeat(600);
+        for (name, raw_bytes, bpe) in [
+            ("motif_barrier", &motif_bytes, &motif_bpe),
+            ("nfkc_parse_local", &parse_bytes, &parse_bpe),
+        ] {
+            let serial = bpe.count_serial(&doc, false);
+            assert_eq!(bpe.count(&doc), serial, "{name} parallel mismatch");
+            let counter = crate::Counter::from_tokenizer_bytes(
+                name,
+                crate::CustomFormat::HuggingFaceJson,
+                raw_bytes,
+            )
+            .unwrap();
+            let short = &doc[..doc.floor_char_boundary(8_000)];
+            let exact = counter.text_tokens(short).unwrap();
+            let mut stream = counter.stream();
+            for chunk in short.as_bytes().chunks(13) {
+                if let Ok(s) = std::str::from_utf8(chunk) {
+                    let _ = stream.push(s).unwrap();
+                } else {
+                    // Push remaining valid UTF-8 on non-ASCII boundary cleanly below.
+                    break;
+                }
+            }
+            // Exact UTF-8 streaming via char-aligned ~17-byte slices
+            let mut stream2 = counter.stream();
+            let mut pos = 0usize;
+            while pos < short.len() {
+                let end = short.ceil_char_boundary((pos + 17).min(short.len()));
+                let _ = stream2.push(&short[pos..end]).unwrap();
+                pos = end;
+            }
+            assert_eq!(
+                stream2.finish().unwrap().tokens,
+                exact,
+                "{name} stream mismatch"
+            );
+            let opts = crate::ChunkOptions {
+                max_tokens: 64,
+                overlap_tokens: 8,
+                boundary: crate::ChunkBoundary::Token,
+            };
+            let chunks = counter.chunk_with(short, opts).unwrap();
+            for ch in &chunks {
+                assert_eq!(
+                    counter.text_tokens(ch.text).unwrap(),
+                    ch.tokens,
+                    "{name} chunk_with token count mismatch"
+                );
+            }
+        }
     }
 }
