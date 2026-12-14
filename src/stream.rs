@@ -964,13 +964,43 @@ mod tests {
         );
         assert_stream_exact_and_bounded(&phi, &phi_text, 128);
 
-        // 4. Claude with indented JSON, `<antml:` namespace stripping, and trailing whitespace.
-        let claude = Counter::new("claude-fable-5-2", Options::default()).unwrap();
-        let claude_text = format!(
-            "{{\n  \"tag\": \"<antml:item>\",\n  \"split\": \"<antml:\nnext\",\n{}\n}}   \n\n",
-            "  \"key\": \"hello world, foo bar\",\n".repeat(25)
-        );
-        assert_stream_exact_and_bounded(&claude, &claude_text, 128);
+        // 4. Claude (modern + legacy), GrokUnicode, and NovaDigits with indented JSON,
+        // `<antml:` tags, emoji/keycaps/box-drawing, and embedded digits.
+        for (id, sample) in [
+            (
+                "claude-fable-5-2",
+                format!(
+                    "{{\n  \"tag\": \"<antml:item>\",\n  \"split\": \"<antml:\nnext\",\n{}\n}}   \n\n",
+                    "  \"key\": \"hello world, foo bar\",\n".repeat(25)
+                ),
+            ),
+            (
+                "claude-haiku-4-5",
+                format!(
+                    "{{\n  \"tag\": \"<antml:item>\",\n  \"code\": \"fn main() {{ let x = 1; }}\",\n{}\n}}   \n\n",
+                    "    let val = foo(bar, 123);\n".repeat(30)
+                ),
+            ),
+            #[cfg(feature = "bundled-openai")]
+            (
+                "grok-4.5",
+                format!(
+                    "Header 1️⃣ 𝐀𝐁 ┌─┐\n{}\nTail 👨‍👩‍👧‍👦\n",
+                    "    let x = \"hello world, 12345\"; // ok\n".repeat(30)
+                ),
+            ),
+            #[cfg(feature = "bundled-openai")]
+            (
+                "amazon.nova-pro-v1:0",
+                format!(
+                    "count=42;\n{}\nend=99\n",
+                    "    let item_12 = \"alpha, beta\";\n".repeat(30)
+                ),
+            ),
+        ] {
+            let counter = Counter::new(id, Options::default()).unwrap();
+            assert_stream_exact_and_bounded(&counter, &sample, 128);
+        }
     }
 
     #[test]
@@ -986,6 +1016,15 @@ mod tests {
             "Amazon-FMR/Ergo",
             "google/gemma-4-12B-it",
             "moonshotai/Kimi-K3.1-Pro",
+            "zai-org/GLM-5.3",
+            "tinker/thinkingmachines/Inkling-2-Mini",
+            "grok-4.3",
+            "grok-4.5",
+            "amazon.nova-pro-v1:0",
+            "CohereLabs/cohere-transcribe-03-2026",
+            "hindsight-ai/hs-rerank-1",
+            "microsoft/Phi-4-mini-instruct",
+            "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct",
             "sentence-transformers/all-mpnet-base-v2",
             "microsoft/Phi-3.5-mini-instruct",
             "ibm-granite/granite-embedding-small-english-r2",
@@ -1005,6 +1044,32 @@ mod tests {
             "nvidia/parakeet-tdt-0.6b-v2",
         ] {
             exercise_stream(&Counter::new(model, options).unwrap());
+        }
+        // Verify newly unlocked `token_spans` on Inkling, GrokWords, GrokUnicode, and NovaDigits.
+        let span_sample = format!(
+            "Header 1️⃣ 𝐀𝐁 ┌─┐ 12345\n{}\nTail café 日本語\n",
+            "    fn run(x: usize) -> usize { x + 42 }\n".repeat(400)
+        );
+        for model in [
+            "tinker/thinkingmachines/Inkling-2-Mini",
+            "grok-4.3",
+            "grok-4.5",
+            "amazon.nova-pro-v1:0",
+        ] {
+            let counter = Counter::new(model, options).unwrap();
+            let expected = counter.text_tokens(&span_sample).unwrap();
+            let spans = counter.token_spans(&span_sample).unwrap();
+            assert_eq!(spans.len() as u64, expected, "{model} span count");
+            assert_eq!(spans.first().map(|r| r.start), Some(0), "{model} start");
+            assert_eq!(
+                spans.last().map(|r| r.end),
+                Some(span_sample.len()),
+                "{model} end"
+            );
+            assert!(
+                spans.windows(2).all(|w| w[0].end == w[1].start),
+                "{model} contiguous"
+            );
         }
         // Exercise Kimi hard boundaries (>400k window + >25k unbroken run) in StreamCounter & spans.
         let kimi = Counter::new("moonshotai/Kimi-K3.1-Pro", options).unwrap();
@@ -1035,7 +1100,13 @@ mod tests {
         }
         assert_eq!(s_push.finish().unwrap().tokens, expected_kimi);
         assert_eq!(s_feed.finish().unwrap().tokens, expected_kimi);
-        for model in ["claude-fable-5-2", "perplexity-ai/pplx-embed-v2-context-9b"] {
+        for model in [
+            "claude-fable-5-2",
+            "claude-haiku-4-5",
+            "perplexity-ai/pplx-embed-v2-context-9b",
+            "MiniMax-M3.1-Flash",
+            "LGAI-EXAONE/EXAONE-4.5-33B",
+        ] {
             exercise_multiline_stream(&Counter::new(model, options).unwrap());
         }
     }

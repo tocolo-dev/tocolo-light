@@ -82,17 +82,12 @@ impl ByteTrie {
             depth: u16,
         }
 
-        let mut labels = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
-        labels.push(0); // root
-        let mut nodes = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
-        let mut dense = Vec::new();
-        let mut queue = std::collections::VecDeque::with_capacity((sorted.len() / 2).max(16));
-        queue.push_back(BfsItem {
-            start: 0,
-            end: sorted.len() as u32,
-            depth: 0,
-        });
-        while let Some(item) = queue.pop_front() {
+        let step_bfs = |item: BfsItem,
+                        labels: &mut Vec<u8>,
+                        nodes: &mut Vec<TrieNode>,
+                        dense: &mut Vec<[u32; 256]>,
+                        queue: &mut std::collections::VecDeque<BfsItem>|
+         -> Result<(), Error> {
             let mut g_start = item.start as usize;
             let g_end = item.end as usize;
             let depth = item.depth as usize;
@@ -127,7 +122,7 @@ impl ByteTrie {
                         score: 0.0,
                     });
                 }
-                continue;
+                return Ok(());
             }
             let mut terminal = None;
             let mut score = 0.0;
@@ -197,6 +192,129 @@ impl ByteTrie {
                 first_label,
                 score,
             });
+            Ok(())
+        };
+
+        let mut labels = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
+        labels.push(0); // root
+        let mut nodes = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
+        let mut dense = Vec::new();
+        let mut queue = std::collections::VecDeque::with_capacity((sorted.len() / 2).max(16));
+        queue.push_back(BfsItem {
+            start: 0,
+            end: sorted.len() as u32,
+            depth: 0,
+        });
+
+        #[cfg(feature = "parallel")]
+        if sorted.len() >= 16_384 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            // Expand the top BFS levels serially (< 0.3 ms) until the large `▁` (`0xE2 0x96 0x81`)
+            // subtree splits into balanced depth-4 branches, tracking remaining large items in O(1).
+            let is_big = |it: BfsItem| it.depth < 4 && (it.end - it.start) > 4_096;
+            let mut big_in_queue = usize::from(is_big(queue[0]));
+            while big_in_queue > 0 && nodes.len() < 8_192 {
+                let Some(item) = queue.pop_front() else {
+                    break;
+                };
+                if is_big(item) {
+                    big_in_queue -= 1;
+                }
+                let q_before = queue.len();
+                step_bfs(item, &mut labels, &mut nodes, &mut dense, &mut queue)?;
+                for &it in queue.iter().skip(q_before) {
+                    if is_big(it) {
+                        big_in_queue += 1;
+                    }
+                }
+            }
+            if queue.len() >= 4 {
+                let frontier: Vec<BfsItem> = queue.into_iter().collect();
+                struct SubTrie {
+                    root: TrieNode,
+                    tail_nodes: Vec<TrieNode>,
+                    tail_labels: Vec<u8>,
+                    dense: Vec<[u32; 256]>,
+                }
+                let subtries: Result<Vec<SubTrie>, Error> = frontier
+                    .par_iter()
+                    .map(|&root_item| {
+                        let span = (root_item.end - root_item.start) as usize;
+                        let mut s_labels = Vec::with_capacity(span.saturating_mul(2).max(4));
+                        s_labels.push(0);
+                        let mut s_nodes = Vec::with_capacity(span.saturating_mul(2).max(4));
+                        let mut s_dense = Vec::new();
+                        let mut s_queue = std::collections::VecDeque::with_capacity(span.max(4));
+                        s_queue.push_back(root_item);
+                        while let Some(it) = s_queue.pop_front() {
+                            step_bfs(it, &mut s_labels, &mut s_nodes, &mut s_dense, &mut s_queue)?;
+                        }
+                        let root = s_nodes[0];
+                        let tail_nodes = s_nodes.split_off(1);
+                        let tail_labels = s_labels.split_off(1);
+                        Ok(SubTrie {
+                            root,
+                            tail_nodes,
+                            tail_labels,
+                            dense: s_dense,
+                        })
+                    })
+                    .collect();
+                let subtries = subtries?;
+                let mut total_nodes = labels.len();
+                let mut total_dense = dense.len();
+                let mut offsets = Vec::with_capacity(subtries.len());
+                for sub in &subtries {
+                    offsets.push((total_nodes, total_dense));
+                    total_nodes = total_nodes.saturating_add(sub.tail_nodes.len());
+                    total_dense = total_dense.saturating_add(sub.dense.len());
+                }
+                if total_nodes >= NONE_NODE as usize {
+                    return Err(Error::Artifact("Unigram trie exceeds 4G node limit".into()));
+                }
+                let shift_node = |mut n: TrieNode, node_off: usize, dense_off: usize| -> TrieNode {
+                    if n.len == 0 {
+                        n.start = 0;
+                    } else if n.len >= Self::DENSE {
+                        n.start = (dense_off + n.start as usize) as u32;
+                    } else {
+                        n.start = (node_off + n.start as usize - 1) as u32;
+                    }
+                    n
+                };
+                nodes.reserve(subtries.len() + total_nodes - labels.len());
+                labels.reserve(total_nodes - labels.len());
+                dense.reserve(total_dense - dense.len());
+                for (sub, &(node_off, dense_off)) in subtries.iter().zip(offsets.iter()) {
+                    nodes.push(shift_node(sub.root, node_off, dense_off));
+                }
+                for (sub, &(node_off, dense_off)) in subtries.into_iter().zip(offsets.iter()) {
+                    for n in sub.tail_nodes {
+                        nodes.push(shift_node(n, node_off, dense_off));
+                    }
+                    labels.extend_from_slice(&sub.tail_labels);
+                    for mut tbl in sub.dense {
+                        for slot in &mut tbl {
+                            if *slot != NONE_NODE {
+                                *slot = (node_off + *slot as usize - 1) as u32;
+                            }
+                        }
+                        dense.push(tbl);
+                    }
+                }
+                let mut trie = Self {
+                    labels,
+                    nodes,
+                    dense,
+                    sp_root: None,
+                };
+                trie.sp_root = trie.walk(0, SP_BYTES);
+                return Ok((trie, sorted));
+            }
+        }
+
+        while let Some(item) = queue.pop_front() {
+            step_bfs(item, &mut labels, &mut nodes, &mut dense, &mut queue)?;
         }
         let mut trie = Self {
             labels,
@@ -295,34 +413,54 @@ pub(crate) struct HfUnigram {
 
 impl HfUnigram {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
-            Ok(p) => p,
-            Err(_) => {
-                serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
-                    .map_err(|e| Error::Artifact(e.to_string()))?;
-                return Ok(None);
-            }
+        let (meta, vocab): (RawTokenizerMeta, Vec<(Cow<'_, str>, f64)>) = if let Some(sec) =
+            crate::backends::hf_json::extract_hf_model_sections(bytes)
+            && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
+            && let Some(vocab) = crate::backends::hf_json::parse_unigram_vocab(sec.vocab_raw)
+        {
+            (meta, vocab)
+        } else {
+            let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
+                Ok(p) => p,
+                Err(_) => {
+                    serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
+                        .map_err(|e| Error::Artifact(e.to_string()))?;
+                    return Ok(None);
+                }
+            };
+            (
+                RawTokenizerMeta {
+                    added_tokens: parsed.added_tokens,
+                    normalizer: parsed.normalizer,
+                    pre_tokenizer: parsed.pre_tokenizer,
+                    model: RawModelMeta {
+                        kind: parsed.model.kind,
+                        unk_id: parsed.model.unk_id,
+                        byte_fallback: parsed.model.byte_fallback,
+                    },
+                },
+                parsed.model.vocab,
+            )
         };
-        if parsed.model.kind.as_deref() != Some("Unigram") {
+        if meta.model.kind.as_deref() != Some("Unigram") {
             return Ok(None);
         }
-        let (min_score, max_score) =
-            Self::validate_vocab(&parsed.model.vocab, parsed.model.unk_id)?;
-        if parsed.model.byte_fallback.unwrap_or(false) {
+        let (min_score, max_score) = Self::validate_vocab(&vocab, meta.model.unk_id)?;
+        if meta.model.byte_fallback.unwrap_or(false) {
             return Ok(None);
         }
-        let Some(unk_id) = parsed.model.unk_id else {
+        let Some(unk_id) = meta.model.unk_id else {
             return Ok(None);
         };
 
         let mut norm_steps = Vec::new();
-        if let Some(ref norm) = parsed.normalizer
+        if let Some(ref norm) = meta.normalizer
             && !parse_norm_steps(norm, &mut norm_steps)?
         {
             return Ok(None);
         }
 
-        let Some(ref pt) = parsed.pre_tokenizer else {
+        let Some(ref pt) = meta.pre_tokenizer else {
             return Ok(None);
         };
         let Some(pre_tok) = parse_unigram_pretok(pt) else {
@@ -330,11 +468,11 @@ impl HfUnigram {
         };
 
         Self::build(
-            &parsed.model.vocab,
+            &vocab,
             unk_id,
             min_score,
             max_score,
-            &parsed.added_tokens,
+            &meta.added_tokens,
             norm_steps,
             pre_tok,
         )
@@ -1386,6 +1524,23 @@ where
 }
 
 #[derive(Deserialize)]
+struct RawTokenizerMeta {
+    #[serde(default)]
+    added_tokens: Vec<RawAddedToken>,
+    normalizer: Option<RawNorm>,
+    pre_tokenizer: Option<RawPreTok>,
+    model: RawModelMeta,
+}
+
+#[derive(Deserialize)]
+struct RawModelMeta {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    unk_id: Option<u32>,
+    byte_fallback: Option<bool>,
+}
+
+#[derive(Deserialize)]
 struct RawTokenizer<'a> {
     #[serde(default)]
     added_tokens: Vec<RawAddedToken>,
@@ -1475,6 +1630,31 @@ mod window_tests {
             .unwrap();
         assert_eq!(tok.count("e\u{301}\t\té \n"), 2);
         assert_eq!(tok.count("é  e"), 3);
+    }
+
+    #[test]
+    fn large_unigram_trie_parallel_build_matches_exact_lookup() {
+        let mut vocab = Vec::with_capacity(20_000);
+        vocab.push((Cow::Borrowed("<unk>"), 0.0));
+        vocab.push((Cow::Borrowed("▁"), -1.0));
+        for b in b'a'..=b'z' {
+            vocab.push((Cow::Owned((b as char).to_string()), -5.0));
+        }
+        // Populate >16,384 `▁`-prefixed pieces to exercise the depth-4 balanced parallel frontier.
+        for i in 0..18_000usize {
+            let c0 = (b'a' + (i % 26) as u8) as char;
+            let c1 = (b'a' + ((i / 26) % 26) as u8) as char;
+            let c2 = (b'a' + ((i / 676) % 26) as u8) as char;
+            let suffix = i / 17_576;
+            vocab.push((Cow::Owned(format!("▁{c0}{c1}{c2}{suffix}")), -2.5));
+        }
+        let (trie, _) = ByteTrie::build(&vocab, 0).unwrap();
+        assert!(trie.sp_root.is_some());
+        for (piece, score) in vocab.iter().skip(2).step_by(97) {
+            let node_idx = trie.walk(0, piece.as_bytes()).expect("piece in trie");
+            assert_eq!(trie.nodes[node_idx].terminal, Some(false));
+            assert!((trie.nodes[node_idx].score - *score).abs() < 1e-12);
+        }
     }
 
     fn tokenizer(vocab: Vec<(String, f64)>) -> HfUnigram {

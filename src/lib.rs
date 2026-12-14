@@ -1602,7 +1602,15 @@ impl Counter {
             && let Some(_permit) = backends::split_permit(text.len())
         {
             let splits = match self.engine.as_ref() {
-                Engine::Bpe(_) => backends::bpe::find_safe_bpe_splits(
+                Engine::Bpe(_)
+                | Engine::GrokUnicode
+                | Engine::GrokWords(_)
+                | Engine::NovaDigits => backends::bpe::find_safe_bpe_splits(
+                    text,
+                    backends::PARALLEL_MIN_CHUNK_BYTES,
+                    true,
+                ),
+                Engine::Inkling(enc) if enc.is_o200k_fast() => backends::bpe::find_safe_bpe_splits(
                     text,
                     backends::PARALLEL_MIN_CHUNK_BYTES,
                     true,
@@ -1680,6 +1688,26 @@ impl Counter {
                 ranked::kimi_token_spans_into(bpe, text, &mut out);
                 Ok(out)
             }
+            Engine::Inkling(enc) => {
+                let mut out = Vec::with_capacity(text.len() / 3 + 4);
+                enc.token_spans_into(text, &mut out)?;
+                Ok(out)
+            }
+            Engine::GrokUnicode => {
+                let mut out = Vec::with_capacity(text.len() / 3 + 4);
+                grok::token_spans_into(text, &mut out)?;
+                Ok(out)
+            }
+            Engine::GrokWords(words) => {
+                let mut out = Vec::with_capacity(text.len() / 3 + 4);
+                grok::token_spans_with_word_ranks_into(words, text, &mut out)?;
+                Ok(out)
+            }
+            Engine::NovaDigits => {
+                let mut out = Vec::with_capacity(text.len() / 3 + 4);
+                nova::token_spans_into(text, &mut out)?;
+                Ok(out)
+            }
             Engine::HfBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
                 Error::Unsupported(format!(
                     "token byte spans are unavailable when normalization may rewrite the source for {}",
@@ -1732,6 +1760,10 @@ impl Counter {
                 ranked::kimi_token_spans_into(bpe, text, out);
                 Ok(())
             }
+            Engine::Inkling(enc) => enc.token_spans_into(text, out),
+            Engine::GrokUnicode => grok::token_spans_into(text, out),
+            Engine::GrokWords(words) => grok::token_spans_with_word_ranks_into(words, text, out),
+            Engine::NovaDigits => nova::token_spans_into(text, out),
             Engine::HfBpe(bpe) => {
                 if bpe.token_spans_into(text, out) {
                     Ok(())
@@ -1785,6 +1817,8 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => bpe.is_nl_safe(),
             Engine::Ranked(bpe) => bpe.is_nl_safe(),
+            Engine::Inkling(enc) => enc.is_o200k_fast(),
+            Engine::GrokUnicode | Engine::GrokWords(_) | Engine::NovaDigits => true,
             Engine::HfBpe(bpe) => bpe.can_nl_split(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_nl_safe_split(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
@@ -1841,13 +1875,16 @@ impl Counter {
             Engine::WordPiece(wp) if !wp.can_ws_split() => wp.blocking_max_len().saturating_add(4),
             Engine::HfBpe(bpe)
                 if !bpe.can_nl_split()
+                    && !bpe.can_nfkc_nl_split()
                     && !bpe.can_gpt2_nl_split()
                     && bpe.blocking_max_len() > 0 =>
             {
                 bpe.blocking_max_len().saturating_add(4)
             }
             Engine::HfMetaspaceBpe(bpe)
-                if !bpe.can_stream_split_static() && bpe.blocking_max_len() > 0 =>
+                if !bpe.can_stream_split_static()
+                    && !bpe.can_precompiled_prepend_seam_static()
+                    && bpe.blocking_max_len() > 0 =>
             {
                 bpe.blocking_max_len().saturating_add(4)
             }
@@ -2020,21 +2057,130 @@ impl Counter {
                 let inline = bpe.is_inline_safe();
                 find_bpe_seam(inline, false, true, hi)
             }
-            Engine::GrokUnicode => find_bpe_seam(false, false, false, hi),
+            Engine::GrokUnicode => {
+                // UAX #29 always breaks at `\n` and ASCII `' '`/`'"'`; avoid splitting right before
+                // keycap-emoji starters (`0-9`, `#`, `*`) on inline space seams.
+                (lo..=hi).rev().find(|&pos| {
+                    let prev = bytes[pos - 1];
+                    if prev == b'\n' {
+                        if is_safe_nl_next(pos) {
+                            return true;
+                        }
+                        if bytes[pos] == b' ' {
+                            let mut p = pos + 1;
+                            let lim = (pos + 64).min(bytes.len());
+                            while p < lim && bytes[p] == b' ' {
+                                p += 1;
+                            }
+                            return p < bytes.len()
+                                && bytes[p] < 0x80
+                                && !is_ascii_ws(bytes[p])
+                                && bytes[p] != b'/';
+                        }
+                        return false;
+                    }
+                    if pos + 1 >= bytes.len() {
+                        return false;
+                    }
+                    let next = bytes[pos + 1];
+                    if bytes[pos] == b' '
+                        && (prev.is_ascii_alphabetic()
+                            || matches!(prev, b',' | b';' | b')' | b']' | b'}' | b':'))
+                        && next < 0x80
+                        && !is_ascii_ws(next)
+                        && !matches!(next, b'/' | b'\'' | b'0'..=b'9' | b'#' | b'*')
+                    {
+                        return true;
+                    }
+                    prev.is_ascii_alphabetic()
+                        && bytes[pos] == b'"'
+                        && matches!(next, b',' | b':' | b'}' | b']')
+                })
+            }
             Engine::GrokWords(_) => find_bpe_seam(true, true, true, hi),
             Engine::Inkling(enc) if enc.is_o200k_fast() => find_bpe_seam(true, true, true, hi),
-            Engine::NovaDigits => {
-                for pos in (lo..=hi).rev() {
-                    if bytes[pos - 1].is_ascii_digit()
-                        || (bytes[pos - 1] == b'\n' && is_safe_nl_next(pos))
-                    {
-                        return Some(pos);
-                    }
+            Engine::NovaDigits => (lo..=hi).rev().find(|&pos| {
+                let prev = bytes[pos - 1];
+                if prev.is_ascii_digit() {
+                    return true;
                 }
-                None
-            }
+                if prev == b'\n' {
+                    if is_safe_nl_next(pos) {
+                        return true;
+                    }
+                    if bytes[pos] == b' ' {
+                        let mut p = pos + 1;
+                        let lim = (pos + 64).min(bytes.len());
+                        while p < lim && bytes[p] == b' ' {
+                            p += 1;
+                        }
+                        return p < bytes.len()
+                            && bytes[p] < 0x80
+                            && !is_ascii_ws(bytes[p])
+                            && bytes[p] != b'/';
+                    }
+                    return false;
+                }
+                if pos + 1 >= bytes.len() {
+                    return false;
+                }
+                let next = bytes[pos + 1];
+                (bytes[pos] == b' '
+                    && (prev.is_ascii_alphabetic()
+                        || matches!(prev, b',' | b';' | b')' | b']' | b'}' | b':'))
+                    && next < 0x80
+                    && !is_ascii_ws(next)
+                    && next != b'/'
+                    && next != b'\'')
+                    || (prev.is_ascii_alphabetic()
+                        && bytes[pos] == b'"'
+                        && matches!(next, b',' | b':' | b'}' | b']'))
+            }),
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
-                find_bpe_seam(bpe.can_inline_split(), bpe.stages_inline_safe(), false, hi)
+                find_bpe_seam(bpe.can_inline_split(), bpe.stages_nl_safe(), false, hi)
+            }
+            Engine::HfBpe(bpe) if bpe.can_nfkc_nl_split() => {
+                let stages_nl = bpe.stages_nl_safe();
+                let single_sp = bpe.can_nfkc_single_space_split();
+                (lo..=hi).rev().find(|&pos| {
+                    let prev = bytes[pos - 1];
+                    if prev == b'\n' {
+                        if pos < 2
+                            || bytes[pos - 2] >= 0x80
+                            || (!stages_nl && is_ascii_ws(bytes[pos - 2]))
+                        {
+                            return false;
+                        }
+                        let b = bytes[pos];
+                        if b < 0x80
+                            && !is_ascii_ws(b)
+                            && b != b'/'
+                            && pos + 1 < bytes.len()
+                            && bytes[pos + 1] < 0x80
+                        {
+                            return true;
+                        }
+                        if stages_nl && b == b' ' {
+                            let mut p = pos + 1;
+                            let lim = (pos + 64).min(bytes.len());
+                            while p < lim && bytes[p] == b' ' {
+                                p += 1;
+                            }
+                            return p + 1 < bytes.len()
+                                && bytes[p] < 0x80
+                                && !is_ascii_ws(bytes[p])
+                                && bytes[p] != b'/'
+                                && bytes[p + 1] < 0x80;
+                        }
+                        return false;
+                    }
+                    single_sp
+                        && prev.is_ascii_alphabetic()
+                        && bytes[pos] == b' '
+                        && pos + 2 < bytes.len()
+                        && bytes[pos + 1].is_ascii_alphabetic()
+                        && bytes[pos + 2] < 0x80
+                })
             }
             Engine::HfBpe(bpe) if bpe.can_line_ends_inline_split() => {
                 (lo..=hi).rev().find(|&pos| {
@@ -2090,7 +2236,12 @@ impl Counter {
                                 && bytes[pos + 1].is_ascii_alphabetic()
                         })
                     } else {
-                        find_bpe_seam(false, false, false, max_pos)
+                        find_bpe_seam(
+                            bpe.can_inline_split_runtime(),
+                            bpe.stages_nl_safe(),
+                            false,
+                            max_pos,
+                        )
                     }
                 };
                 if whole_doc_verified {
@@ -2129,6 +2280,9 @@ impl Counter {
             Engine::HfMetaspaceBpe(bpe) if bpe.can_metaspace_seam_static() => (lo..=hi)
                 .rev()
                 .find(|&pos| bpe.is_metaspace_seam_at(bytes, pos)),
+            Engine::HfMetaspaceBpe(bpe) if bpe.can_precompiled_prepend_seam_static() => (lo..=hi)
+                .rev()
+                .find(|&pos| bpe.is_precompiled_prepend_seam_at(bytes, pos)),
             Engine::HfMetaspaceBpe(bpe) => {
                 if whole_doc_verified {
                     return find_metaspace_seam(bpe.stream_space_cross_prev_runtime(), hi);
@@ -2542,7 +2696,13 @@ impl Counter {
     #[inline]
     pub(crate) fn supports_token_spans(&self) -> bool {
         match self.engine.as_ref() {
-            Engine::Bpe(_) | Engine::Ranked(_) | Engine::Kimi(_) => true,
+            Engine::Bpe(_)
+            | Engine::Ranked(_)
+            | Engine::Kimi(_)
+            | Engine::Inkling(_)
+            | Engine::GrokUnicode
+            | Engine::GrokWords(_)
+            | Engine::NovaDigits => true,
             Engine::HfBpe(bpe) => !bpe.can_erase_input(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]

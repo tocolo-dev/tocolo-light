@@ -116,13 +116,34 @@ pub(crate) struct WordPiece {
 
 impl WordPiece {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
-            Ok(p) => p,
-            Err(_) => {
-                serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
-                    .map_err(|e| Error::Artifact(e.to_string()))?;
-                return Ok(None);
-            }
+        let (parsed, vocab): (RawTokenizerMeta, FxHashMap<Cow<'_, str>, u32>) = if let Some(sec) =
+            crate::backends::hf_json::extract_hf_model_sections(bytes)
+            && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
+            && let Some(vocab) = crate::backends::hf_json::parse_vocab_map(sec.vocab_raw)
+        {
+            (meta, vocab)
+        } else {
+            let raw: RawTokenizer = match deserialize_hf_json(bytes) {
+                Ok(p) => p,
+                Err(_) => {
+                    serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
+                        .map_err(|e| Error::Artifact(e.to_string()))?;
+                    return Ok(None);
+                }
+            };
+            (
+                RawTokenizerMeta {
+                    added_tokens: raw.added_tokens,
+                    normalizer: raw.normalizer,
+                    pre_tokenizer: raw.pre_tokenizer,
+                    model: RawModelMeta {
+                        kind: raw.model.kind,
+                        continuing_subword_prefix: raw.model.continuing_subword_prefix,
+                        max_input_chars_per_word: raw.model.max_input_chars_per_word,
+                    },
+                },
+                raw.model.vocab,
+            )
         };
         if parsed.model.kind.as_deref() != Some("WordPiece") {
             return Ok(None);
@@ -133,12 +154,7 @@ impl WordPiece {
                 "WordPiece max_input_chars_per_word ({max_input_chars_per_word}) exceeds limit ({MAX_WORDPIECE_WORD_CHARS})"
             )));
         }
-        if parsed
-            .model
-            .vocab
-            .keys()
-            .any(|k| k.len() > MAX_WORDPIECE_TOKEN_BYTES)
-        {
+        if vocab.keys().any(|k| k.len() > MAX_WORDPIECE_TOKEN_BYTES) {
             return Err(Error::Artifact(format!(
                 "WordPiece vocab piece exceeds {MAX_WORDPIECE_TOKEN_BYTES}-byte safety limit"
             )));
@@ -202,12 +218,8 @@ impl WordPiece {
             norm_owned.iter().map(|(s, fl)| (s.as_str(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-        let mut vocab_items: Vec<(u32, Cow<'_, str>)> = parsed
-            .model
-            .vocab
-            .into_iter()
-            .map(|(k, id)| (id, k))
-            .collect();
+        let mut vocab_items: Vec<(u32, Cow<'_, str>)> =
+            vocab.into_iter().map(|(k, id)| (id, k)).collect();
         // Insert descending by vocab ID so lowest-ID (most frequent) tokens win L1 `hot_short`.
         vocab_items.sort_unstable_by_key(|&(id, _)| std::cmp::Reverse(id));
         let prefix = parsed
@@ -1004,6 +1016,23 @@ fn is_chinese_char(c: char) -> bool {
             | 0xF900..=0xFAFF
             | 0x2F800..=0x2FA1F
     )
+}
+
+#[derive(Deserialize)]
+struct RawTokenizerMeta {
+    #[serde(default)]
+    added_tokens: Vec<RawAddedToken>,
+    normalizer: Option<RawNormalizer>,
+    pre_tokenizer: Option<RawPreTokenizer>,
+    model: RawModelMeta,
+}
+
+#[derive(Deserialize)]
+struct RawModelMeta {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    continuing_subword_prefix: Option<String>,
+    max_input_chars_per_word: Option<usize>,
 }
 
 #[derive(Deserialize)]

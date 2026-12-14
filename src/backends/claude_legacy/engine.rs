@@ -496,9 +496,10 @@ pub struct VocabCore {
     ladder_period_start: usize,
     ladder_max_coin: usize,
     /// True if any piece in the vocabulary contains `'\n'` immediately followed by
-    /// a word-opening marker (`BOW`, `SHIFT`, `CAPS`). When false, `<alnum>\n<ascii-letter>`
-    /// is a mathematically proven zero-crossing boundary for streaming and chunking.
+    /// a word-opening marker (`BOW`, `SHIFT`, `CAPS`).
     nl_crosses_word: bool,
+    /// `nl_after_cross[b]` is true iff some piece contains `'\n'` immediately before byte `b`.
+    nl_after_cross: [bool; 256],
     floor: ByteFloor,
 }
 
@@ -534,6 +535,7 @@ impl VocabCore {
         let mut unit_pieces = Vec::new();
         let mut newline_ladder = Vec::new();
         let mut nl_crosses_word = false;
+        let mut nl_after_cross = [false; 256];
         let mut scratch: Vec<u8> = Vec::with_capacity(64);
         for _ in 0..piece_count {
             let shared = cur.varint();
@@ -550,14 +552,16 @@ impl VocabCore {
                 std::str::from_utf8(&scratch).is_ok(),
                 "ctok piece should be UTF-8"
             );
-            if scratch.windows(2).any(|w| {
-                w[0] == b'\n'
-                    && matches!(
+            for w in scratch.windows(2) {
+                if w[0] == b'\n' {
+                    nl_after_cross[w[1] as usize] = true;
+                    if matches!(
                         w[1],
                         super::constants::BOW | super::constants::SHIFT | super::constants::CAPS
-                    )
-            }) {
-                nl_crosses_word = true;
+                    ) {
+                        nl_crosses_word = true;
+                    }
+                }
             }
             if scratch.iter().all(|&b| b == b'\n') {
                 newline_ladder.push(scratch.len() as u32);
@@ -595,12 +599,18 @@ impl VocabCore {
             ladder_period_start,
             ladder_max_coin,
             nl_crosses_word,
+            nl_after_cross,
             floor: ByteFloor { tokens, max_len },
         }
     }
 
     pub const fn nl_crosses_word(&self) -> bool {
         self.nl_crosses_word
+    }
+
+    #[inline(always)]
+    pub const fn nl_after_cross(&self, b: u8) -> bool {
+        self.nl_after_cross[b as usize]
     }
 
     /// One character standing where the vocabulary covers nothing: markers and

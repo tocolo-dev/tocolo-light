@@ -7,6 +7,7 @@ pub(crate) mod claude_legacy;
 pub(crate) mod gemini4;
 pub(crate) mod grok;
 pub(crate) mod hf_bpe;
+pub(crate) mod hf_json;
 pub(crate) mod hf_metaspace_bpe;
 pub(crate) mod inkling;
 mod metaspace;

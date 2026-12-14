@@ -22,7 +22,6 @@ use serde::Deserialize;
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
-const EMPTY_KEY: u64 = u64::MAX;
 const SMALL_PIECE_MAX_BYTES: usize = 64;
 const ASCII_PAIR_KEYS: usize = 128 * 128;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
@@ -33,6 +32,9 @@ const COHERE_DIGITS_PAT: &str = r"\d{1,3}(?=(?:\d{3})*\b)";
 const DIGITS_SINGLE_PAT: &str = r"\p{N}";
 const DIGITS_UP_TO_3_PAT: &str = r"\p{N}{1,3}";
 const CJK_KANA_RUN_PAT: &str = "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+";
+
+/// One resolved BPE merge rule: `(left_id, right_id, rank, merged_id)`.
+pub(crate) type MergeEntry = (u32, u32, u32, u32);
 
 /// Open-addressed pair-ID merge table mapping `(left_id, right_id)` -> `(rank, merged_id)`.
 pub(crate) struct MergeTable {
@@ -78,13 +80,58 @@ struct MergeOrigin {
 #[derive(Clone, Copy)]
 struct MergeSlot {
     key: u64,
-    rank: u32,
+    /// `0` denotes an empty slot (enabling all-zero `calloc` allocation); occupied slots store `rank + 1`.
+    rank_plus_1: u32,
     merged_id: u32,
 }
 
+impl MergeSlot {
+    const EMPTY: Self = Self {
+        key: 0,
+        rank_plus_1: 0,
+        merged_id: 0,
+    };
+}
+
 impl MergeTable {
-    pub(crate) fn build(entries: Vec<(u32, u32, u32, u32)>) -> Result<Self, Error> {
-        Self::build_iter(entries.len(), entries)
+    pub(crate) fn with_capacity(count: usize) -> Result<Self, Error> {
+        let cap = count
+            .checked_mul(8)
+            .map(|n| n / 5)
+            .and_then(|n| n.max(16).checked_next_power_of_two())
+            .ok_or_else(|| Error::Artifact("BPE merges exceed table capacity".into()))?;
+        Ok(Self {
+            slots: vec![MergeSlot::EMPTY; cap],
+            mask: cap - 1,
+            seed: random_hash_seed(),
+            has_duplicate_pairs: false,
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn insert_first(&mut self, left: u32, right: u32, rank: u32, merged_id: u32) {
+        self.insert_first_key(pair_key(left, right), rank + 1, merged_id);
+    }
+
+    #[inline(always)]
+    fn insert_first_key(&mut self, key: u64, rank_plus_1: u32, merged_id: u32) {
+        let mut idx = hash_pair(key, self.seed) & self.mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.rank_plus_1 == 0 {
+                self.slots[idx] = MergeSlot {
+                    key,
+                    rank_plus_1,
+                    merged_id,
+                };
+                return;
+            }
+            if slot.key == key {
+                self.has_duplicate_pairs = true;
+                return;
+            }
+            idx = (idx + 1) & self.mask;
+        }
     }
 
     pub(crate) fn build_iter(
@@ -93,49 +140,104 @@ impl MergeTable {
     ) -> Result<Self, Error> {
         // 62.5% max load factor keeps average linear-probe length <= 1.6 (single cache line)
         // while avoiding 2x RAM cliffs on 262k-327k and 524k-655k merge vocabularies (Llama 3, Ergo).
-        let cap = count
-            .checked_mul(8)
-            .map(|n| n / 5)
-            .and_then(|n| n.max(16).checked_next_power_of_two())
-            .ok_or_else(|| Error::Artifact("BPE merges exceed table capacity".into()))?;
-        let mask = cap - 1;
-        let seed = random_hash_seed();
-        let mut has_duplicate_pairs = false;
-        let mut slots = vec![
-            MergeSlot {
-                key: EMPTY_KEY,
-                rank: u32::MAX,
-                merged_id: 0,
-            };
-            cap
-        ];
+        let mut table = Self::with_capacity(count)?;
         for (left, right, rank, merged_id) in entries {
-            let key = pair_key(left, right);
-            let mut idx = hash_pair(key, seed) & mask;
-            loop {
-                let slot = slots[idx];
-                if slot.key == EMPTY_KEY {
-                    slots[idx] = MergeSlot {
-                        key,
-                        rank,
-                        merged_id,
-                    };
-                    break;
-                }
-                if slot.key == key {
-                    // First occurrence in `merges` has the lowest rank; keep it.
-                    has_duplicate_pairs = true;
-                    break;
-                }
-                idx = (idx + 1) & mask;
-            }
+            table.insert_first(left, right, rank, merged_id);
         }
-        Ok(Self {
-            slots,
-            mask,
-            seed,
-            has_duplicate_pairs,
-        })
+        Ok(table)
+    }
+
+    /// Build a `MergeTable` from rank-ordered `(entries, base_rank)` chunks, partitioning across
+    /// 16 disjoint slot buckets in parallel on large vocabularies while preserving exact first-rank
+    /// semantics and leaving [`Self::get`] completely unchanged.
+    pub(crate) fn build_from_chunks(
+        count: usize,
+        chunks: &[(&[MergeEntry], u32)],
+    ) -> Result<Self, Error> {
+        #[cfg(feature = "parallel")]
+        if count >= 32_768 && chunks.len() >= 2 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            const BUCKETS: usize = 16;
+            const BUCKET_BITS: u32 = 4;
+            let mut table = Self::with_capacity(count)?;
+            let cap = table.slots.len();
+            let mask = table.mask;
+            let seed = table.seed;
+            let shift = cap.ilog2() - BUCKET_BITS;
+            let bucket_cap = cap >> BUCKET_BITS;
+
+            type BucketItem = (u64, u32, u32, usize);
+            type OverflowItem = (u64, u32, u32);
+            let per_chunk: Vec<[Vec<BucketItem>; BUCKETS]> = chunks
+                .par_iter()
+                .map(|&(entries, base)| {
+                    let est = (entries.len() / BUCKETS).max(16);
+                    let mut buckets: [Vec<BucketItem>; BUCKETS] =
+                        std::array::from_fn(|_| Vec::with_capacity(est));
+                    for &(left, right, rel, mid) in entries {
+                        let key = pair_key(left, right);
+                        let h = hash_pair(key, seed) & mask;
+                        let b = h >> shift;
+                        buckets[b].push((key, base + rel + 1, mid, h - (b << shift)));
+                    }
+                    buckets
+                })
+                .collect();
+
+            let bucket_results: Vec<(bool, Vec<OverflowItem>)> = table
+                .slots
+                .par_chunks_mut(bucket_cap)
+                .enumerate()
+                .map(|(b, slice)| {
+                    let mut dup = false;
+                    let mut overflow = Vec::new();
+                    for chunk_buckets in &per_chunk {
+                        for &(key, rank_plus_1, merged_id, mut idx) in &chunk_buckets[b] {
+                            loop {
+                                if idx == bucket_cap {
+                                    overflow.push((key, rank_plus_1, merged_id));
+                                    break;
+                                }
+                                let slot = slice[idx];
+                                if slot.rank_plus_1 == 0 {
+                                    slice[idx] = MergeSlot {
+                                        key,
+                                        rank_plus_1,
+                                        merged_id,
+                                    };
+                                    break;
+                                }
+                                if slot.key == key {
+                                    dup = true;
+                                    break;
+                                }
+                                idx += 1;
+                            }
+                        }
+                    }
+                    (dup, overflow)
+                })
+                .collect();
+
+            let mut all_overflow = Vec::new();
+            for (dup, ov) in bucket_results {
+                table.has_duplicate_pairs |= dup;
+                all_overflow.extend(ov);
+            }
+            all_overflow.sort_unstable_by_key(|&(_, r, _)| r);
+            for (key, rank_plus_1, merged_id) in all_overflow {
+                table.insert_first_key(key, rank_plus_1, merged_id);
+            }
+            return Ok(table);
+        }
+        Self::build_iter(
+            count,
+            chunks.iter().flat_map(|&(entries, base)| {
+                entries
+                    .iter()
+                    .map(move |&(l, r, rel, m)| (l, r, base + rel, m))
+            }),
+        )
     }
 
     /// Exact bottom-up BPE merge-tree verification across dense, unique vocab IDs.
@@ -356,11 +458,11 @@ impl MergeTable {
         let mut idx = hash_pair(key, self.seed) & self.mask;
         loop {
             let slot = self.slots[idx];
-            if slot.key == EMPTY_KEY {
+            if slot.rank_plus_1 == 0 {
                 return None;
             }
             if slot.key == key {
-                return Some((slot.rank, slot.merged_id));
+                return Some((slot.rank_plus_1 - 1, slot.merged_id));
             }
             idx = (idx + 1) & self.mask;
         }
@@ -955,22 +1057,25 @@ pub(crate) struct AddedFlags {
 
 enum AddedPrefilter {
     None,
-    /// Used when `literals.len() > 64` (exceeding `aho-corasick`'s Teddy bucket limit) and every
-    /// added token shares a `>= 2`-byte literal prefix (e.g. `<|` on Llama-3.3's 256 tokens).
+    /// Used when `literals.len() > 16` and every added token shares a `>= 2`-byte literal prefix
+    /// (e.g. `<|` on Llama-3.3's 256 tokens).
     CommonPrefix(memchr::memmem::Finder<'static>),
-    /// Used when `literals.len() > 64` and every added token starts with one of 1–3 rare
-    /// non-alphanumeric, non-space bytes (e.g. `<` on Hy4/HyperCLOVAX, `<`/`[` on Granite-311M).
-    FirstByte1(u8),
-    FirstByte2(u8, u8),
-    FirstByte3(u8, u8, u8),
+    /// Used when `literals.len() > 16` and every added token (`len >= 2`) starts with one of 1–3
+    /// rare non-alphanumeric, non-space bytes (e.g. `<` on Hy4/HyperCLOVAX, `#`/`<` on Midm-2.0,
+    /// `<`/`[`/`]` on MiniMax-M3.1/M4, `<`/`[` on pplx-embed-v2). `second_mask` stores a 256-bit
+    /// L1 bitset of valid second bytes for each first byte, rejecting 95%+ of false `memchr` hits
+    /// (such as Rust `Vec<T>`, `#[inline]`, `arr[i]`) in 1 cycle before invoking Aho-Corasick.
+    FirstByte1(u8, Box<[u64; 4]>),
+    FirstByte2(u8, u8, Box<[[u64; 4]; 2]>),
+    FirstByte3(u8, u8, u8, Box<[[u64; 4]; 3]>),
 }
 
 impl AddedPrefilter {
     fn build(literals: &[&str]) -> Self {
-        if literals.len() <= 64 {
+        if literals.len() <= 16 || !literals.iter().all(|s| s.len() >= 2) {
             return Self::None;
         }
-        if literals.iter().all(|s| s.len() >= 2) {
+        {
             let first_bytes = literals[0].as_bytes();
             let mut prefix_len = first_bytes.len();
             for lit in &literals[1..] {
@@ -992,26 +1097,32 @@ impl AddedPrefilter {
             }
         }
         let mut unique = [0u8; 3];
+        let mut masks = [[0u64; 4]; 3];
         let mut count = 0usize;
         for lit in literals {
-            let Some(&b) = lit.as_bytes().first() else {
-                return Self::None;
-            };
-            if b.is_ascii_alphanumeric() || b == b' ' {
+            let b = lit.as_bytes();
+            let b0 = b[0];
+            if b0.is_ascii_alphanumeric() || b0 == b' ' {
                 return Self::None;
             }
-            if !unique[..count].contains(&b) {
+            let slot = if let Some(pos) = unique[..count].iter().position(|&u| u == b0) {
+                pos
+            } else {
                 if count == 3 {
                     return Self::None;
                 }
-                unique[count] = b;
+                let pos = count;
+                unique[pos] = b0;
                 count += 1;
-            }
+                pos
+            };
+            let b1 = b[1];
+            masks[slot][(b1 >> 6) as usize] |= 1u64 << (b1 & 63);
         }
         match count {
-            1 => Self::FirstByte1(unique[0]),
-            2 => Self::FirstByte2(unique[0], unique[1]),
-            3 => Self::FirstByte3(unique[0], unique[1], unique[2]),
+            1 => Self::FirstByte1(unique[0], Box::new(masks[0])),
+            2 => Self::FirstByte2(unique[0], unique[1], Box::new([masks[0], masks[1]])),
+            3 => Self::FirstByte3(unique[0], unique[1], unique[2], Box::new(masks)),
             _ => Self::None,
         }
     }
@@ -1023,12 +1134,56 @@ impl AddedPrefilter {
 
     #[inline(always)]
     fn find_next(&self, haystack: &[u8]) -> Option<usize> {
+        let mut pos = 0usize;
+        let len = haystack.len();
         match *self {
             Self::None => Some(0),
             Self::CommonPrefix(ref finder) => finder.find(haystack),
-            Self::FirstByte1(a) => memchr::memchr(a, haystack),
-            Self::FirstByte2(a, b) => memchr::memchr2(a, b, haystack),
-            Self::FirstByte3(a, b, c) => memchr::memchr3(a, b, c, haystack),
+            Self::FirstByte1(a, ref m0) => {
+                while pos + 1 < len {
+                    let rel = memchr::memchr(a, &haystack[pos..len - 1])?;
+                    let hit = pos + rel;
+                    let b1 = haystack[hit + 1];
+                    if ((m0[(b1 >> 6) as usize] >> (b1 & 63)) & 1) != 0 {
+                        return Some(hit);
+                    }
+                    pos = hit + 1;
+                }
+                None
+            }
+            Self::FirstByte2(a, b, ref ms) => {
+                while pos + 1 < len {
+                    let rel = memchr::memchr2(a, b, &haystack[pos..len - 1])?;
+                    let hit = pos + rel;
+                    let slot = usize::from(haystack[hit] != a);
+                    let b1 = haystack[hit + 1];
+                    if ((ms[slot][(b1 >> 6) as usize] >> (b1 & 63)) & 1) != 0 {
+                        return Some(hit);
+                    }
+                    pos = hit + 1;
+                }
+                None
+            }
+            Self::FirstByte3(a, b, c, ref ms) => {
+                while pos + 1 < len {
+                    let rel = memchr::memchr3(a, b, c, &haystack[pos..len - 1])?;
+                    let hit = pos + rel;
+                    let b0 = haystack[hit];
+                    let slot = if b0 == a {
+                        0
+                    } else if b0 == b {
+                        1
+                    } else {
+                        2
+                    };
+                    let b1 = haystack[hit + 1];
+                    if ((ms[slot][(b1 >> 6) as usize] >> (b1 & 63)) & 1) != 0 {
+                        return Some(hit);
+                    }
+                    pos = hit + 1;
+                }
+                None
+            }
         }
     }
 }
@@ -1459,11 +1614,13 @@ pub(crate) struct ByteLevelBpe {
     /// True when `added_no_nl_or_flags` and normalization preserves `\n` seams (`Identity`, `Nfc`, `RetrievalUnescape`).
     added_nl_safe: bool,
     /// True for `NFKC` models whose added tokens contain no `\n` or flags, permitting 4-ASCII-byte
-    /// newline parallel cuts where NFKC is guaranteed identity on both sides.
-    #[cfg(feature = "parallel")]
+    /// newline parallel and stream cuts where NFKC is guaranteed identity on both sides.
     added_nfkc_nl_safe: bool,
     /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
     added_inline_safe: bool,
+    /// True when no added token literal contains `' '` or `'"'` (safe for inline seams when runtime
+    /// blocking tokens are absent, e.g. Phi-4 / granite-embedding-97m).
+    added_no_space_or_quote: bool,
     /// True when no added token contains a single isolated `' '` (only zero-space or pure `>=2`-space runs),
     /// enabling `alpha | ' ' | alpha` seams on `Gpt2ByteLevel` models (e.g. Granite-small, Cohere, Whisper).
     added_single_space_safe: bool,
@@ -1497,6 +1654,21 @@ impl ByteLevelBpe {
         extra_special: Option<&str>,
         split_pattern: Option<&str>,
     ) -> Result<Option<Self>, Error> {
+        if let Some(sec) = crate::backends::hf_json::extract_hf_model_sections(bytes)
+            && let Some(merges_raw) = sec.merges_raw
+            && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
+            && let Some(vocab) = crate::backends::hf_json::parse_vocab_map(sec.vocab_raw)
+            && let Some(chunks) = crate::backends::hf_json::split_merges_chunks(merges_raw)
+            && let Some(res) = Self::build_from_parts(
+                meta,
+                vocab,
+                BpeMergesInput::JsonChunks(chunks),
+                extra_special,
+                split_pattern,
+            )?
+        {
+            return Ok(res);
+        }
         let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
             Ok(p) => p,
             Err(_) => {
@@ -1506,10 +1678,42 @@ impl ByteLevelBpe {
                 return Ok(None);
             }
         };
+        let meta = RawTokenizerMeta {
+            added_tokens: parsed.added_tokens,
+            normalizer: parsed.normalizer,
+            pre_tokenizer: parsed.pre_tokenizer,
+            model: RawModelMeta {
+                kind: parsed.model.kind,
+                dropout: parsed.model.dropout,
+                continuing_subword_prefix: parsed.model.continuing_subword_prefix,
+                end_of_word_suffix: parsed.model.end_of_word_suffix,
+                ignore_merges: parsed.model.ignore_merges,
+                unk_token: parsed.model.unk_token,
+                byte_fallback: parsed.model.byte_fallback,
+            },
+        };
+        Ok(Self::build_from_parts(
+            meta,
+            parsed.model.vocab,
+            BpeMergesInput::Parsed(&parsed.model.merges),
+            extra_special,
+            split_pattern,
+        )?
+        .flatten())
+    }
 
+    /// Returns `Ok(None)` only when `JsonChunks` encounters unexpected syntax that should fall back
+    /// to full `serde_json` deserialization; returns `Ok(Some(res))` with the definitive load result.
+    fn build_from_parts<'a>(
+        parsed: RawTokenizerMeta,
+        vocab: FxHashMap<Cow<'a, str>, u32>,
+        merges_input: BpeMergesInput<'a>,
+        extra_special: Option<&str>,
+        split_pattern: Option<&str>,
+    ) -> Result<Option<Option<Self>>, Error> {
         // 1. Model must be plain ByteLevel BPE without unk/byte_fallback/affix/dropout rules.
         if parsed.model.kind.as_deref().is_some_and(|k| k != "BPE") {
-            return Ok(None);
+            return Ok(Some(None));
         }
         if parsed
             .model
@@ -1523,21 +1727,21 @@ impl ByteLevelBpe {
                 .is_some_and(|s| !s.is_empty())
             || parsed.model.dropout.is_some()
         {
-            return Ok(None);
+            return Ok(Some(None));
         }
 
         // 2. Recognize only normalizations with known semantics.
         let Some(normalization) = Normalization::parse(parsed.normalizer.as_ref())? else {
-            return Ok(None);
+            return Ok(Some(None));
         };
 
         // 3. Pre-tokenizer must end in ByteLevel (add_prefix_space=false) with Split/Digits stages.
         let Some(mut pt) = parsed.pre_tokenizer else {
-            return Ok(None);
+            return Ok(Some(None));
         };
         if let Some(pattern) = split_pattern {
             let [split, byte] = pt.pretokenizers.as_mut_slice() else {
-                return Ok(None);
+                return Ok(Some(None));
             };
             if pt.kind != "Sequence"
                 || split.kind != "Split"
@@ -1546,7 +1750,7 @@ impl ByteLevelBpe {
                 || byte.kind != "ByteLevel"
                 || byte.use_regex != Some(false)
             {
-                return Ok(None);
+                return Ok(Some(None));
             }
             let Some(raw) = split
                 .pattern
@@ -1554,12 +1758,12 @@ impl ByteLevelBpe {
                 .filter(|p| p.literal.is_none())
                 .and_then(|p| p.regex.as_mut())
             else {
-                return Ok(None);
+                return Ok(Some(None));
             };
             pattern.clone_into(raw);
         }
         let Some(stages) = parse_bytelevel_pretokenizer(&pt)? else {
-            return Ok(None);
+            return Ok(Some(None));
         };
 
         // 4. Added tokens partitioned into raw (!normalized) and normalized matchers.
@@ -1589,7 +1793,7 @@ impl ByteLevelBpe {
         let mut marker_bytes = 0;
         for at in &parsed.added_tokens {
             if at.content.is_empty() {
-                return Ok(None);
+                return Ok(Some(None));
             }
             let fl = AddedFlags {
                 single_word: at.single_word,
@@ -1598,11 +1802,11 @@ impl ByteLevelBpe {
             };
             let len = if at.is_normalized() {
                 if normalization == Normalization::RetrievalUnescape {
-                    return Ok(None);
+                    return Ok(Some(None));
                 }
                 let normed = normalization.apply(&at.content);
                 if normed.is_empty() {
-                    return Ok(None);
+                    return Ok(Some(None));
                 }
                 let len = normed.len().max(at.content.len());
                 norm_owned.push((normed, fl));
@@ -1647,7 +1851,7 @@ impl ByteLevelBpe {
         }
 
         // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
-        if parsed.model.vocab.values().any(|&id| id == u32::MAX) {
+        if vocab.values().any(|&id| id == u32::MAX) {
             return Err(Error::Artifact(
                 "tokenizer vocabulary ID u32::MAX is reserved".into(),
             ));
@@ -1658,7 +1862,7 @@ impl ByteLevelBpe {
         let mut char_buf = [0u8; 4];
         for b in 0..256usize {
             let s = b2u[b].encode_utf8(&mut char_buf);
-            if let Some(&id) = parsed.model.vocab.get(s) {
+            if let Some(&id) = vocab.get(s) {
                 byte_ids[b] = id;
             } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
                 // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
@@ -1672,129 +1876,102 @@ impl ByteLevelBpe {
                 sparse_bytes = true;
                 byte_ids[b] = u32::MAX;
             } else {
-                return Ok(None);
+                return Ok(Some(None));
             }
         }
 
-        if !parsed.model.merges.is_empty() && u32::try_from(parsed.model.merges.len() - 1).is_err()
-        {
-            return Err(Error::Artifact("BPE merges exceed u32".into()));
-        }
         let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
-        let (merges, merge_tree) = {
-            #[cfg(feature = "parallel")]
-            type MergeChunk = Vec<(u32, u32, u32, u32)>;
-            #[cfg(feature = "parallel")]
-            let resolved_chunks: Option<Vec<MergeChunk>> =
-                if parsed.model.merges.len() >= 16_384 && rayon::current_num_threads() > 1 {
-                    use rayon::prelude::*;
-                    const CHUNK: usize = 16_384;
-                    let vocab = &parsed.model.vocab;
-                    let Some(chunks): Option<Vec<_>> = parsed
-                        .model
-                        .merges
-                        .par_chunks(CHUNK)
-                        .enumerate()
-                        .map(|(chunk_idx, chunk)| {
-                            let base = chunk_idx * CHUNK;
-                            let mut local = Vec::with_capacity(chunk.len());
-                            let mut concat = String::with_capacity(64);
-                            for (i, entry) in chunk.iter().enumerate() {
-                                let (left, right) = entry.as_pair()?;
-                                let Some(&left_id) = vocab.get(left) else {
-                                    continue;
-                                };
-                                let Some(&right_id) = vocab.get(right) else {
-                                    continue;
-                                };
-                                concat.clear();
-                                concat.push_str(left);
-                                concat.push_str(right);
-                                let Some(&merged_id) = vocab.get(concat.as_str()) else {
-                                    continue;
-                                };
-                                local.push((left_id, right_id, (base + i) as u32, merged_id));
+        let (merges, merge_tree) = match merges_input {
+            BpeMergesInput::JsonChunks(chunks) => {
+                type ResolvedChunk = (usize, Vec<MergeEntry>);
+                let resolve_chunk =
+                    |chunk: &crate::backends::hf_json::MergeChunk<'_>| -> Option<ResolvedChunk> {
+                        let mut local = Vec::with_capacity(chunk.estimated_entries());
+                        let mut concat = String::with_capacity(64);
+                        let count = chunk.for_each_pair(|rel_rank, left, right| {
+                            let Some(&left_id) = vocab.get(left) else {
+                                return true;
+                            };
+                            let Some(&right_id) = vocab.get(right) else {
+                                return true;
+                            };
+                            concat.clear();
+                            concat.push_str(left);
+                            concat.push_str(right);
+                            if let Some(&merged_id) = vocab.get(concat.as_str()) {
+                                local.push((left_id, right_id, rel_rank as u32, merged_id));
                             }
-                            Some(local)
-                        })
-                        .collect()
-                    else {
-                        return Ok(None);
+                            true
+                        })?;
+                        Some((count, local))
                     };
-                    Some(chunks)
+                #[cfg(feature = "parallel")]
+                let resolved: Option<Vec<ResolvedChunk>> = if chunks.len() >= 2 {
+                    use rayon::prelude::*;
+                    chunks.par_iter().map(resolve_chunk).collect()
                 } else {
-                    None
+                    chunks.iter().map(resolve_chunk).collect()
                 };
-
-            #[cfg(feature = "parallel")]
-            if let Some(chunks) = resolved_chunks {
-                let total: usize = chunks.iter().map(Vec::len).sum();
-                let merges = MergeTable::build_iter(total, chunks.iter().flatten().copied())?;
-                let tree = if !ignore_merges {
-                    merges.verify_merge_tree(
-                        parsed.model.vocab.len(),
-                        parsed.model.vocab.values().copied(),
-                        byte_ids.iter().copied().filter(|&id| id != u32::MAX),
-                        chunks.iter().flatten().copied(),
-                    )
-                } else {
-                    None
+                #[cfg(not(feature = "parallel"))]
+                let resolved: Option<Vec<ResolvedChunk>> =
+                    chunks.iter().map(resolve_chunk).collect();
+                let Some(resolved) = resolved else {
+                    return Ok(None);
                 };
-                (merges, tree)
-            } else {
-                let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
-                let mut concat = String::with_capacity(64);
-                for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
-                    let Some((left, right)) = entry.as_pair() else {
-                        return Ok(None);
-                    };
-                    let Some(&left_id) = parsed.model.vocab.get(left) else {
-                        continue;
-                    };
-                    let Some(&right_id) = parsed.model.vocab.get(right) else {
-                        continue;
-                    };
-                    concat.clear();
-                    concat.push_str(left);
-                    concat.push_str(right);
-                    let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
-                        continue;
-                    };
-                    merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
+                let total_raw: usize = resolved.iter().map(|(n, _)| *n).sum();
+                if u32::try_from(total_raw).is_err() {
+                    return Err(Error::Artifact("BPE merges exceed u32".into()));
                 }
-                let merges =
-                    MergeTable::build_iter(merge_entries.len(), merge_entries.iter().copied())?;
+                let mut bases = Vec::with_capacity(resolved.len());
+                let mut running = 0u32;
+                let mut total_resolved = 0usize;
+                for (n, v) in &resolved {
+                    bases.push(running);
+                    running = running.wrapping_add(*n as u32);
+                    total_resolved += v.len();
+                }
+                let chunk_refs: Vec<(&[MergeEntry], u32)> = resolved
+                    .iter()
+                    .zip(bases.iter().copied())
+                    .map(|((_, entries), base)| (entries.as_slice(), base))
+                    .collect();
+                let merges = MergeTable::build_from_chunks(total_resolved, &chunk_refs)?;
                 let tree = if !ignore_merges {
                     merges.verify_merge_tree(
-                        parsed.model.vocab.len(),
-                        parsed.model.vocab.values().copied(),
+                        vocab.len(),
+                        vocab.values().copied(),
                         byte_ids.iter().copied().filter(|&id| id != u32::MAX),
-                        merge_entries.iter().copied(),
+                        chunk_refs.iter().flat_map(|&(entries, base)| {
+                            entries
+                                .iter()
+                                .map(move |&(l, r, rel, m)| (l, r, base + rel, m))
+                        }),
                     )
                 } else {
                     None
                 };
                 (merges, tree)
             }
-
-            #[cfg(not(feature = "parallel"))]
-            {
-                let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
+            BpeMergesInput::Parsed(raw_merges) => {
+                if u32::try_from(raw_merges.len()).is_err() {
+                    return Err(Error::Artifact("BPE merges exceed u32".into()));
+                }
+                let mut merge_entries = Vec::with_capacity(raw_merges.len());
                 let mut concat = String::with_capacity(64);
-                for (rank_idx, entry) in parsed.model.merges.iter().enumerate() {
+                for (rank_idx, entry) in raw_merges.iter().enumerate() {
                     let Some((left, right)) = entry.as_pair() else {
-                        return Ok(None);
+                        return Ok(Some(None));
                     };
-                    let Some(&left_id) = parsed.model.vocab.get(left) else {
+                    let Some(&left_id) = vocab.get(left) else {
                         continue;
                     };
-                    let Some(&right_id) = parsed.model.vocab.get(right) else {
+                    let Some(&right_id) = vocab.get(right) else {
                         continue;
                     };
                     concat.clear();
                     concat.push_str(left);
                     concat.push_str(right);
-                    let Some(&merged_id) = parsed.model.vocab.get(concat.as_str()) else {
+                    let Some(&merged_id) = vocab.get(concat.as_str()) else {
                         continue;
                     };
                     merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
@@ -1803,8 +1980,8 @@ impl ByteLevelBpe {
                     MergeTable::build_iter(merge_entries.len(), merge_entries.iter().copied())?;
                 let tree = if !ignore_merges {
                     merges.verify_merge_tree(
-                        parsed.model.vocab.len(),
-                        parsed.model.vocab.values().copied(),
+                        vocab.len(),
+                        vocab.values().copied(),
                         byte_ids.iter().copied().filter(|&id| id != u32::MAX),
                         merge_entries.iter().copied(),
                     )
@@ -1839,22 +2016,14 @@ impl ByteLevelBpe {
         }
         let whole_vocab = if ignore_merges {
             #[cfg(feature = "parallel")]
-            let use_par = parsed.model.vocab.len() >= 16_384
+            let use_par = vocab.len() >= 16_384
                 && rayon::current_num_threads() > 1
-                && parsed
-                    .model
-                    .vocab
-                    .keys()
-                    .all(|k| k.len() <= u16::MAX as usize);
+                && vocab.keys().all(|k| k.len() <= u16::MAX as usize);
             #[cfg(not(feature = "parallel"))]
             let use_par = false;
             if use_par {
-                let entries: Vec<(&str, u32)> = parsed
-                    .model
-                    .vocab
-                    .iter()
-                    .map(|(k, &id)| (k.as_ref(), id))
-                    .collect();
+                let entries: Vec<(&str, u32)> =
+                    vocab.iter().map(|(k, &id)| (k.as_ref(), id)).collect();
                 PieceSet::build_from_slice(&entries, entries.len(), true, |&(key, id), push| {
                     let mut scratch = [0u8; 64];
                     if key.len() <= 64 {
@@ -1871,17 +2040,15 @@ impl ByteLevelBpe {
                     }
                 })?
             } else {
-                let mut builder = PieceSetBuilder::with_capacity(
-                    parsed.model.vocab.len(),
-                    parsed.model.vocab.len().saturating_mul(8),
-                )?;
+                let mut builder =
+                    PieceSetBuilder::with_capacity(vocab.len(), vocab.len().saturating_mul(8))?;
                 let mut scratch = Vec::with_capacity(64);
-                for (key, &id) in &parsed.model.vocab {
+                for (key, &id) in &vocab {
                     if decode_gpt2_bytes_into(key.as_ref(), &u2b, &mut scratch)
                         && scratch.len() >= 2
                     {
                         if scratch.len() > u16::MAX as usize {
-                            return Ok(None);
+                            return Ok(Some(None));
                         }
                         builder.insert_unique_with_priority(&scratch, u64::from(u32::MAX - id))?;
                     }
@@ -1896,7 +2063,7 @@ impl ByteLevelBpe {
             if use_par {
                 let mut verified_keys: Vec<(&str, u32)> = Vec::with_capacity(tree.verified_count());
                 let mut uncertain: Vec<(&str, u32)> = Vec::new();
-                for (key, &id) in &parsed.model.vocab {
+                for (key, &id) in &vocab {
                     if tree.is_verified(id) {
                         verified_keys.push((key.as_ref(), id));
                     } else if tree.has_merge_output(id) {
@@ -1964,7 +2131,7 @@ impl ByteLevelBpe {
                     PieceSetBuilder::with_capacity(expected, expected.saturating_mul(8))?;
                 let mut uncertain: Vec<(&str, u32)> = Vec::new();
                 let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                for (key, &id) in &parsed.model.vocab {
+                for (key, &id) in &vocab {
                     if tree.is_verified(id) {
                         if let Some(n) = decode_gpt2_bytes_stack(key.as_ref(), &u2b, &mut buf)
                             && n >= 3
@@ -1994,12 +2161,8 @@ impl ByteLevelBpe {
             #[cfg(feature = "parallel")]
             let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
                 use rayon::prelude::*;
-                let entries: Vec<(&str, u32)> = parsed
-                    .model
-                    .vocab
-                    .iter()
-                    .map(|(k, &id)| (k.as_ref(), id))
-                    .collect();
+                let entries: Vec<(&str, u32)> =
+                    vocab.iter().map(|(k, &id)| (k.as_ref(), id)).collect();
                 entries
                     .par_iter()
                     .filter_map(|&(key, id)| {
@@ -2018,9 +2181,7 @@ impl ByteLevelBpe {
             };
             #[cfg(not(feature = "parallel"))]
             let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
-                parsed
-                    .model
-                    .vocab
+                vocab
                     .iter()
                     .filter_map(|(key, &id)| {
                         let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
@@ -2110,7 +2271,6 @@ impl ByteLevelBpe {
             normalization,
             Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
         ) && added_no_nl_or_flags;
-        #[cfg(feature = "parallel")]
         let added_nfkc_nl_safe = normalization == Normalization::Nfkc && added_no_nl_or_flags;
         let added_blocking_raw = if !added_no_nl_or_flags {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
@@ -2139,12 +2299,11 @@ impl ByteLevelBpe {
             .map(|&(s, _)| s.len())
             .max()
             .unwrap_or(0);
-        let added_inline_safe = added_nl_safe
-            && stages_inline_safe
-            && raw_entries
-                .iter()
-                .chain(norm_entries.iter())
-                .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
+        let added_no_space_or_quote = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
+        let added_inline_safe = added_nl_safe && stages_inline_safe && added_no_space_or_quote;
         let added_single_space_safe = raw_entries
             .iter()
             .chain(norm_entries.iter())
@@ -2169,9 +2328,7 @@ impl ByteLevelBpe {
             && matches!(normalization, Normalization::Identity | Normalization::Nfc)
         {
             // Every char in a GPT-2 ByteLevel vocab key maps 1:1 to a single raw byte.
-            let max_vocab = parsed
-                .model
-                .vocab
+            let max_vocab = vocab
                 .keys()
                 .map(|k| k.chars().count() as u64)
                 .max()
@@ -2202,7 +2359,7 @@ impl ByteLevelBpe {
         } else {
             None
         };
-        Ok(Some(Self {
+        Ok(Some(Some(Self {
             byte_ids,
             sparse_bytes,
             ignore_merges,
@@ -2218,16 +2375,16 @@ impl ByteLevelBpe {
             stages_gpt2_safe,
             added_no_nl_or_flags,
             added_nl_safe,
-            #[cfg(feature = "parallel")]
             added_nfkc_nl_safe,
             added_inline_safe,
+            added_no_space_or_quote,
             added_single_space_safe,
             added_blocking_raw,
             added_blocking_norm,
             blocking_max_len,
             stages_inline_safe,
             max_token_bytes,
-        }))
+        })))
     }
 
     /// Return contiguous UTF-8 byte ranges for every token when normalization preserves input bytes.
@@ -2652,6 +2809,33 @@ impl ByteLevelBpe {
         self.stages_nl_safe && self.added_nl_safe
     }
 
+    /// True when an `NFKC` model (e.g. EXAONE-3.5) supports 4-ASCII-byte `\n` seams where
+    /// NFKC normalization is identity on both sides.
+    #[inline]
+    pub(crate) fn can_nfkc_nl_split(&self) -> bool {
+        (self.stages_nl_safe || self.stages_gpt2_safe) && self.added_nfkc_nl_safe
+    }
+
+    #[inline]
+    pub(crate) fn can_nfkc_single_space_split(&self) -> bool {
+        (self.stages_gpt2_safe || self.stages_inline_safe) && self.added_single_space_safe
+    }
+
+    #[inline]
+    pub(crate) fn stages_nl_safe(&self) -> bool {
+        self.stages_nl_safe
+    }
+
+    #[inline]
+    pub(crate) fn can_inline_split_runtime(&self) -> bool {
+        self.stages_inline_safe
+            && self.added_no_space_or_quote
+            && matches!(
+                self.normalization,
+                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
+            )
+    }
+
     /// True when `LineEndsThenNfc` can safely cut at inline single-space seams (`non-ws | ' ' | non-ws`):
     /// neither side starts or ends with `\n`, so `trim_end_matches('\n')` and internal `\n\n`
     /// collapsing stay 100% identical across the split.
@@ -2661,11 +2845,6 @@ impl ByteLevelBpe {
             && self.stages_inline_safe
             && self.added_no_nl_or_flags
             && self.added_single_space_safe
-    }
-
-    #[inline]
-    pub(crate) fn stages_inline_safe(&self) -> bool {
-        self.stages_inline_safe
     }
 
     #[inline]
@@ -2686,6 +2865,9 @@ impl ByteLevelBpe {
     /// (either statically, or dynamically because no blocking added token matches anywhere in `text`).
     #[inline]
     pub(crate) fn can_nl_split_in(&self, text: &str) -> bool {
+        if self.added_nfkc_nl_safe && (self.stages_nl_safe || self.stages_gpt2_safe) {
+            return true;
+        }
         if !(self.stages_nl_safe || self.stages_gpt2_safe)
             || !matches!(
                 self.normalization,
@@ -2859,6 +3041,45 @@ impl ByteLevelBpe {
     pub(crate) fn count_ordinary(&self, text: &str) -> u64 {
         if text.is_empty() {
             return 0;
+        }
+        #[cfg(feature = "parallel")]
+        if (self.stages_nl_safe || self.stages_gpt2_safe)
+            && matches!(
+                self.normalization,
+                Normalization::Identity
+                    | Normalization::Nfc
+                    | Normalization::Nfkc
+                    | Normalization::RetrievalUnescape
+            )
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
+            use rayon::prelude::*;
+            let nfkc = self.normalization == Normalization::Nfkc;
+            let allow_inline = !nfkc && (self.stages_inline_safe || self.stages_gpt2_safe);
+            let splits = if self.stages_gpt2_safe || nfkc {
+                crate::backends::bpe::find_constrained_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    allow_inline,
+                    self.stages_gpt2_safe,
+                    nfkc,
+                )
+            } else {
+                crate::backends::bpe::find_safe_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    allow_inline,
+                )
+            };
+            if splits.len() >= 3 {
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| {
+                        let normalized = self.normalization.apply(&text[splits[i]..splits[i + 1]]);
+                        self.count_pretokenized_serial(&normalized)
+                    })
+                    .sum();
+            }
         }
         let normalized = self.normalization.apply(text);
         self.count_pretokenized(&normalized, true)
@@ -4302,6 +4523,33 @@ where
     deserializer.deserialize_seq(MergesVisitor)
 }
 
+enum BpeMergesInput<'a> {
+    JsonChunks(Vec<crate::backends::hf_json::MergeChunk<'a>>),
+    Parsed(&'a [RawMerge<'a>]),
+}
+
+#[derive(Deserialize)]
+struct RawTokenizerMeta {
+    #[serde(default)]
+    added_tokens: Vec<RawAddedToken>,
+    normalizer: Option<RawNormalizer>,
+    pre_tokenizer: Option<RawPreTokenizer>,
+    model: RawModelMeta,
+}
+
+#[derive(Deserialize)]
+struct RawModelMeta {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    dropout: Option<f32>,
+    continuing_subword_prefix: Option<String>,
+    end_of_word_suffix: Option<String>,
+    ignore_merges: Option<bool>,
+    unk_token: Option<String>,
+    #[serde(default)]
+    byte_fallback: bool,
+}
+
 #[derive(Deserialize)]
 struct RawTokenizer<'a> {
     #[serde(default)]
@@ -5516,14 +5764,17 @@ mod unit_tests {
                         filtered.prefilter,
                         AddedPrefilter::CommonPrefix(_)
                     )),
-                    1 => assert!(matches!(filtered.prefilter, AddedPrefilter::FirstByte1(_))),
+                    1 => assert!(matches!(
+                        filtered.prefilter,
+                        AddedPrefilter::FirstByte1(_, _)
+                    )),
                     2 => assert!(matches!(
                         filtered.prefilter,
-                        AddedPrefilter::FirstByte2(_, _)
+                        AddedPrefilter::FirstByte2(_, _, _)
                     )),
                     3 => assert!(matches!(
                         filtered.prefilter,
-                        AddedPrefilter::FirstByte3(_, _, _)
+                        AddedPrefilter::FirstByte3(_, _, _, _)
                     )),
                     _ => unreachable!(),
                 }
@@ -5594,14 +5845,17 @@ mod unit_tests {
                 match expect_prefilter {
                     0 => assert!(matches!(matcher.prefilter, AddedPrefilter::None)),
                     1 => assert!(matches!(matcher.prefilter, AddedPrefilter::CommonPrefix(_))),
-                    2 => assert!(matches!(matcher.prefilter, AddedPrefilter::FirstByte1(_))),
+                    2 => assert!(matches!(
+                        matcher.prefilter,
+                        AddedPrefilter::FirstByte1(_, _)
+                    )),
                     3 => assert!(matches!(
                         matcher.prefilter,
-                        AddedPrefilter::FirstByte2(_, _)
+                        AddedPrefilter::FirstByte2(_, _, _)
                     )),
                     4 => assert!(matches!(
                         matcher.prefilter,
-                        AddedPrefilter::FirstByte3(_, _, _)
+                        AddedPrefilter::FirstByte3(_, _, _, _)
                     )),
                     _ => unreachable!(),
                 }
@@ -5628,6 +5882,50 @@ mod unit_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn merge_table_build_from_chunks_matches_build_iter() {
+        let mut all = Vec::with_capacity(40_000);
+        for i in 0..40_000u32 {
+            let left = i / 200;
+            let right = i % 200;
+            all.push((left, right, i, 200 + i));
+        }
+        // Inject an explicit duplicate pair in a later chunk (must preserve the earlier rank!).
+        all.push((0, 1, 40_000, 999_999));
+
+        let serial = MergeTable::build_iter(all.len(), all.iter().copied()).unwrap();
+        let c0: Vec<_> = all[..10_000]
+            .iter()
+            .map(|&(l, r, rk, m)| (l, r, rk, m))
+            .collect();
+        let c1: Vec<_> = all[10_000..20_000]
+            .iter()
+            .map(|&(l, r, rk, m)| (l, r, rk - 10_000, m))
+            .collect();
+        let c2: Vec<_> = all[20_000..30_000]
+            .iter()
+            .map(|&(l, r, rk, m)| (l, r, rk - 20_000, m))
+            .collect();
+        let c3: Vec<_> = all[30_000..]
+            .iter()
+            .map(|&(l, r, rk, m)| (l, r, rk - 30_000, m))
+            .collect();
+        let chunks = [
+            (c0.as_slice(), 0u32),
+            (c1.as_slice(), 10_000u32),
+            (c2.as_slice(), 20_000u32),
+            (c3.as_slice(), 30_000u32),
+        ];
+        let parallel = MergeTable::build_from_chunks(all.len(), &chunks).unwrap();
+        assert!(serial.has_duplicate_pairs);
+        assert!(parallel.has_duplicate_pairs);
+        assert_eq!(parallel.get(0, 1), Some((1, 201)));
+        for &(l, r, _, _) in &all {
+            assert_eq!(parallel.get(l, r), serial.get(l, r), "pair ({l}, {r})");
+        }
+        assert_eq!(parallel.get(999, 999), None);
     }
 
     #[test]

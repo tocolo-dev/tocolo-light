@@ -9,7 +9,6 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fancy_regex::Regex;
-use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 
 type Rank = u32;
@@ -102,12 +101,11 @@ impl Encoder {
         }
 
         // Every rank remembers its longest proper prefix and, when reachable
-        // through lower-ranked merges, the two tokens that formed it.
+        // through lower-ranked merges, the two tokens that formed it. Populate the
+        // final open-addressed `MergeTable` directly without an intermediate FxHashMap.
         let mut prefix = vec![None; size];
         let mut splits: Vec<Pair> = (0..size as Rank).map(|id| (id, id)).collect();
-        let mut merge_map: FxHashMap<Pair, Rank> =
-            FxHashMap::with_capacity_and_hasher(size, Default::default());
-        let mut merge_entries = Vec::with_capacity(size);
+        let mut merges = MergeTable::with_capacity(size)?;
         for id in 0..size as Rank {
             let tok = &raw_arena[offsets[id as usize]..offsets[id as usize + 1]];
             // Duplicate check: RankTable keeps the lowest rank for any duplicate byte sequence.
@@ -122,15 +120,13 @@ impl Encoder {
                 let Some(right) = ranks.get(&tok[cut..]) else {
                     continue;
                 };
-                if left < id && right < id && Self::valid_map(&splits, &merge_map, left, right) {
-                    merge_map.insert((left, right), id);
-                    merge_entries.push((left, right, id, id));
+                if left < id && right < id && Self::valid_table(&splits, &merges, left, right) {
+                    merges.insert_first(left, right, id, id);
                     splits[id as usize] = (left, right);
                     break;
                 }
             }
         }
-        let merges = MergeTable::build(merge_entries)?;
         Ok(Self {
             ranks,
             single_ranks,
@@ -148,17 +144,13 @@ impl Encoder {
 
     // Undo the later merge on either side. If an earlier merge could have
     // crossed this boundary, these two candidates cannot be adjacent.
-    fn valid_map(
-        splits: &[Pair],
-        merges: &FxHashMap<Pair, Rank>,
-        mut left: Rank,
-        mut right: Rank,
-    ) -> bool {
+    #[inline(always)]
+    fn valid_table(splits: &[Pair], merges: &MergeTable, mut left: Rank, mut right: Rank) -> bool {
         let mut limit = Rank::MAX;
         loop {
             if merges
-                .get(&(left, right))
-                .is_some_and(|&combined| combined < limit)
+                .get(left, right)
+                .is_some_and(|(combined, _)| combined < limit)
             {
                 return false;
             }
@@ -178,29 +170,8 @@ impl Encoder {
     }
 
     #[inline(always)]
-    fn valid(&self, mut left: Rank, mut right: Rank) -> bool {
-        let mut limit = Rank::MAX;
-        loop {
-            if self
-                .merges
-                .get(left, right)
-                .is_some_and(|(combined, _)| combined < limit)
-            {
-                return false;
-            }
-            let inner_left = self.splits[left as usize].1;
-            let inner_right = self.splits[right as usize].0;
-            if inner_left == left && inner_right == right {
-                return true;
-            }
-            if (left > right && inner_left != left) || inner_right == right {
-                limit = left;
-                left = inner_left;
-            } else {
-                limit = right + 1;
-                right = inner_right;
-            }
-        }
+    fn valid(&self, left: Rank, right: Rank) -> bool {
+        Self::valid_table(&self.splits, &self.merges, left, right)
     }
 
     #[inline]
@@ -292,6 +263,135 @@ impl Encoder {
             }
         }
         Ok(stack.len())
+    }
+
+    fn piece_spans_uncached(
+        &self,
+        base: usize,
+        bytes: &[u8],
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
+        let init_cap = bytes.len().saturating_sub(1);
+        if bytes.len() <= 64 {
+            let mut stack = [0 as Rank; 64];
+            let mut slen = 0usize;
+            let mut dead = [false; 65];
+            let mut pos = 0usize;
+            let mut next = self.longest_bounded(bytes, init_cap);
+            while pos < bytes.len() {
+                if let Some(rank) = next {
+                    let end = pos + self.lengths[rank as usize] as usize;
+                    if !dead[end] && (slen == 0 || self.valid(stack[slen - 1], rank)) {
+                        stack[slen] = rank;
+                        slen += 1;
+                        pos = end;
+                        next = self.longest_bounded(&bytes[pos..], bytes.len() - pos);
+                    } else {
+                        next = self.prefix[rank as usize];
+                    }
+                } else {
+                    dead[pos] = true;
+                    if slen == 0 {
+                        return Err(Error::Tokenization("invalid H200K segmentation".into()));
+                    }
+                    slen -= 1;
+                    let last = stack[slen];
+                    pos -= self.lengths[last as usize] as usize;
+                    next = self.prefix[last as usize];
+                }
+            }
+            let mut cur = base;
+            for &rank in &stack[..slen] {
+                let len = self.lengths[rank as usize] as usize;
+                out.push(cur..cur + len);
+                cur += len;
+            }
+            return Ok(());
+        }
+        let mut stack = Vec::new();
+        let mut dead = vec![false; bytes.len() + 1];
+        let mut pos = 0;
+        let mut next = self.longest_bounded(bytes, init_cap);
+        while pos < bytes.len() {
+            if let Some(rank) = next {
+                let end = pos + self.lengths[rank as usize] as usize;
+                if !dead[end] && stack.last().is_none_or(|&prev| self.valid(prev, rank)) {
+                    stack.push(rank);
+                    pos = end;
+                    next = self.longest_bounded(&bytes[pos..], bytes.len() - pos);
+                } else {
+                    next = self.prefix[rank as usize];
+                }
+            } else {
+                dead[pos] = true;
+                let last = stack
+                    .pop()
+                    .ok_or_else(|| Error::Tokenization("invalid H200K segmentation".into()))?;
+                pos -= self.lengths[last as usize] as usize;
+                next = self.prefix[last as usize];
+            }
+        }
+        let mut cur = base;
+        for rank in stack {
+            let len = self.lengths[rank as usize] as usize;
+            out.push(cur..cur + len);
+            cur += len;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn token_spans_into(
+        &self,
+        text: &str,
+        out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<(), Error> {
+        out.clear();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let bytes = text.as_bytes();
+        if self.o200k_fast {
+            let o200k_mode = bpe::AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: bpe::DigitMode::UpTo3,
+                slash_after_punct: true,
+                split_han: false,
+            };
+            let mut pos = 0;
+            while pos < bytes.len() {
+                let end = match bpe::o200k_ascii_next_safe(bytes, pos)
+                    .or_else(|| bpe::scan_utf8_fast_path(o200k_mode, text, pos))
+                {
+                    Some(end) => end,
+                    None => self
+                        .pieces_regex()
+                        .find_from_pos(text, pos)
+                        .map_err(|e| Error::Tokenization(e.to_string()))?
+                        .filter(|m| m.start() == pos)
+                        .map_or_else(|| text.ceil_char_boundary(pos + 1), |m| m.end()),
+                };
+                let piece = &bytes[pos..end];
+                if self.ranks.is_single_token_fast(piece) {
+                    out.push(pos..end);
+                } else {
+                    self.piece_spans_uncached(pos, piece, out)?;
+                }
+                pos = end.max(text.ceil_char_boundary(pos + 1));
+            }
+            return Ok(());
+        }
+        for part in self.pieces_regex().find_iter(text) {
+            let part = part.map_err(|e| Error::Tokenization(e.to_string()))?;
+            let start = part.start();
+            let end = part.end();
+            let piece = &bytes[start..end];
+            if self.ranks.is_single_token_fast(piece) {
+                out.push(start..end);
+            } else {
+                self.piece_spans_uncached(start, piece, out)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn count(&self, text: &str) -> Result<u64, Error> {

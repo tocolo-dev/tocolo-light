@@ -1794,13 +1794,33 @@ fn find_bpe_cut_inner(
         let pos = scan + rel + 1;
         let b = bytes[pos];
         if b < 0x80
-            && !is_ascii_ws(b)
             && b != b'/'
             && (!require_isolated_nl
                 || (pos >= 2 && bytes[pos - 2] < 0x80 && !is_ascii_ws(bytes[pos - 2])))
             && (!require_ascii_after_nl || (pos + 1 < bytes.len() && bytes[pos + 1] < 0x80))
         {
-            return Some(pos);
+            if !is_ascii_ws(b) {
+                return Some(pos);
+            }
+            // For `\s*[\r\n]+`-isolated BPEs (non-GPT2), `\n` followed by leading spaces and a
+            // non-ws non-`/` ASCII byte (`\n    code`) is a proven zero-crossing boundary,
+            // preserving balanced parallel splitting on indented code/JSON even when inline space
+            // seams are disabled by space-bearing added tokens (MiniMax, pplx-embed-v2, EXAONE-4.5).
+            if !require_isolated_nl && b == b' ' {
+                let mut p = pos + 1;
+                let max_p = (pos + 64).min(bytes.len());
+                while p < max_p && bytes[p] == b' ' {
+                    p += 1;
+                }
+                if p < bytes.len()
+                    && bytes[p] < 0x80
+                    && !is_ascii_ws(bytes[p])
+                    && bytes[p] != b'/'
+                    && (!require_ascii_after_nl || (p + 1 < bytes.len() && bytes[p + 1] < 0x80))
+                {
+                    return Some(pos);
+                }
+            }
         }
         scan = pos;
     }

@@ -93,6 +93,81 @@ pub(crate) fn count_with_special_tokens(text: &str) -> Result<u64, crate::Error>
     bpe::o200k_base_singleton()?.count_with_special_tokens_using(text, count)
 }
 
+fn push_ordinary_spans(
+    bpe: &CoreBPE,
+    text: &str,
+    base: usize,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    if memchr::memchr2(0xe2, 0xf0, text.as_bytes()).is_none() || !text.chars().any(atomic_symbol) {
+        bpe.for_each_piece(text, |p_start, p_end| {
+            bpe.push_piece_spans(base + p_start, &text.as_bytes()[p_start..p_end], out);
+            true
+        });
+        return;
+    }
+    let mut piece_spans = Vec::new();
+    bpe.for_each_piece(text, |p_start, p_end| {
+        let slice = &text[p_start..p_end];
+        let bytes = slice.as_bytes();
+        let may_have_atomic = bytes.iter().any(|&b| b == 0xE2 || b == 0xF0);
+        if !may_have_atomic || !slice.chars().any(atomic_symbol) {
+            bpe.push_piece_spans(base + p_start, bytes, out);
+            return true;
+        }
+        piece_spans.clear();
+        bpe.push_piece_spans(p_start, bytes, &mut piece_spans);
+        let mut merge_next = false;
+        for r in &piece_spans {
+            let abs = base + r.start..base + r.end;
+            if merge_next {
+                if let Some(last) = out.last_mut() {
+                    last.end = abs.end;
+                } else {
+                    out.push(abs);
+                }
+            } else {
+                out.push(abs);
+            }
+            merge_next = !text.is_char_boundary(r.end) && {
+                let start = text.floor_char_boundary(r.end);
+                text[start..].chars().next().is_some_and(atomic_symbol)
+            };
+        }
+        true
+    });
+}
+
+/// Exact UTF-8 byte spans for Grok Unicode (matching [`count`] 1:1 on emoji and atomic symbols).
+pub(crate) fn token_spans_into(
+    text: &str,
+    out: &mut Vec<std::ops::Range<usize>>,
+) -> Result<(), crate::Error> {
+    out.clear();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let bpe = bpe::o200k_base_singleton()?;
+    if !may_have_emoji(text) {
+        bpe.token_spans_into(text, out);
+        return Ok(());
+    }
+    let mut end_of_last_emoji = 0;
+    for (start, cluster) in text.grapheme_indices(true) {
+        if !cluster.is_ascii() && emojis::get(cluster).is_some_and(|e| e.as_str() == cluster) {
+            if start > end_of_last_emoji {
+                push_ordinary_spans(bpe, &text[end_of_last_emoji..start], end_of_last_emoji, out);
+            }
+            out.push(start..start + cluster.len());
+            end_of_last_emoji = start + cluster.len();
+        }
+    }
+    if end_of_last_emoji < text.len() {
+        push_ordinary_spans(bpe, &text[end_of_last_emoji..], end_of_last_emoji, out);
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct GrokFile {
     regular_tokens: Vec<GrokEntry>,
@@ -159,6 +234,31 @@ pub(crate) fn count_with_word_ranks(words: &CoreBPE, text: &str) -> Result<u64, 
     Ok(count_with_word_ranks_serial(words, generic, text))
 }
 
+/// Exact UTF-8 byte spans for Grok 4.20 / 4.3 (`GrokWords`), reusing `out`.
+pub(crate) fn token_spans_with_word_ranks_into(
+    words: &CoreBPE,
+    text: &str,
+    out: &mut Vec<std::ops::Range<usize>>,
+) -> Result<(), crate::Error> {
+    out.clear();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let generic = bpe::o200k_base_singleton()?;
+    generic.for_each_piece(text, |start, end| {
+        let piece = &text[start..end];
+        let word = piece.strip_prefix(' ').unwrap_or(piece);
+        let encoder = if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()) {
+            words
+        } else {
+            generic
+        };
+        encoder.push_piece_spans(start, piece.as_bytes(), out);
+        true
+    });
+    Ok(())
+}
+
 #[test]
 fn emoji_gate_covers_the_entire_canonical_table_and_atomic_symbols() {
     for emoji in emojis::iter() {
@@ -175,4 +275,26 @@ fn emoji_gate_covers_the_entire_canonical_table_and_atomic_symbols() {
     // are intentionally ignored by the gate.
     assert!(may_have_emoji("‼️"));
     assert!(may_have_emoji("1️⃣"));
+}
+
+#[cfg(all(test, feature = "bundled-openai"))]
+#[test]
+fn grok_unicode_token_spans_match_count_with_emojis_and_atomic_symbols() {
+    for text in [
+        "",
+        "hello world",
+        "1️⃣ 👨‍👩‍👧‍👦 🇺🇸 𝐀𝐁𝐂 ┌─┐│└─┘ café 日本語",
+        "    let x = \"𝐀𝐁 ┌─┐ 1️⃣\";\n    let y = 42;\n",
+    ] {
+        let mut spans = Vec::new();
+        token_spans_into(text, &mut spans).unwrap();
+        assert_eq!(spans.len() as u64, count(text).unwrap(), "{text:?}");
+        if text.is_empty() {
+            assert!(spans.is_empty());
+        } else {
+            assert_eq!(spans.first().map(|r| r.start), Some(0));
+            assert_eq!(spans.last().map(|r| r.end), Some(text.len()));
+            assert!(spans.windows(2).all(|w| w[0].end == w[1].start));
+        }
+    }
 }

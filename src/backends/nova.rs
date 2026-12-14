@@ -52,6 +52,41 @@ pub(crate) fn count_with_special_tokens(text: &str) -> Result<u64, crate::Error>
     bpe::o200k_base_singleton()?.count_with_special_tokens_using(text, count)
 }
 
+/// Exact UTF-8 byte spans for Nova (`o200k_base` with isolated ASCII digits).
+pub(crate) fn token_spans_into(
+    text: &str,
+    out: &mut Vec<std::ops::Range<usize>>,
+) -> Result<(), crate::Error> {
+    out.clear();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let bpe = bpe::o200k_base_singleton()?;
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    for (pos, &byte) in bytes.iter().enumerate() {
+        if byte.is_ascii_digit() {
+            if start < pos {
+                bpe.for_each_piece(&text[start..pos], |p_start, p_end| {
+                    let abs = start + p_start;
+                    bpe.push_piece_spans(abs, &bytes[abs..start + p_end], out);
+                    true
+                });
+            }
+            out.push(pos..pos + 1);
+            start = pos + 1;
+        }
+    }
+    if start < text.len() {
+        bpe.for_each_piece(&text[start..], |p_start, p_end| {
+            let abs = start + p_start;
+            bpe.push_piece_spans(abs, &bytes[abs..start + p_end], out);
+            true
+        });
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "bundled-openai"))]
 mod tests {
     use super::count;
@@ -68,5 +103,11 @@ mod tests {
             count(&text).unwrap(),
             (bpe.count_ordinary(left) + 6 + bpe.count_ordinary(right)) as u64
         );
+        let mut spans = Vec::new();
+        super::token_spans_into(&text, &mut spans).unwrap();
+        assert_eq!(spans.len() as u64, count(&text).unwrap());
+        assert_eq!(spans.first().map(|r| r.start), Some(0));
+        assert_eq!(spans.last().map(|r| r.end), Some(text.len()));
+        assert!(spans.windows(2).all(|w| w[0].end == w[1].start));
     }
 }
