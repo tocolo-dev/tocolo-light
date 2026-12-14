@@ -7,11 +7,18 @@ use super::properties::{is_folded_space, is_stripped_control};
 
 /// Claude applies NFC, removes most control/BMP-private-use characters, and folds a small measured
 /// set of separators to ASCII space. Thai SARA AM is the one composition NFC itself does not make.
+#[cfg(test)]
 pub(crate) fn normalize(text: &str) -> Cow<'_, str> {
+    normalize_with_ascii(text).0
+}
+
+/// Same as `normalize`, additionally returning `known_ascii = true` when the single-pass SIMD
+/// check already proved the normalized output is 100% ASCII (avoiding a redundant `is_ascii` scan).
+pub(crate) fn normalize_with_ascii(text: &str) -> (Cow<'_, str>, bool) {
     if let Some(flags) = crate::backends::simd_scan::claude_ascii_norm_flags(text.as_bytes()) {
         // Single-pass SIMD check verified all bytes are ASCII and classified CR/control flags.
         // CRLF source files need only a bulk-copy rewrite, not scalar-by-scalar NFC.
-        return match flags {
+        let cow = match flags {
             0 => Cow::Borrowed(text),
             1 => {
                 let mut output = String::with_capacity(text.len());
@@ -25,8 +32,12 @@ pub(crate) fn normalize(text: &str) -> Cow<'_, str> {
             }
             _ => Cow::Owned(rewrite_normalized(text)),
         };
+        return (cow, true);
     }
+    (normalize_non_ascii(text), false)
+}
 
+fn normalize_non_ascii(text: &str) -> Cow<'_, str> {
     // A scalar with NFC_QC=Yes and combining class zero starts an independent NFC
     // segment. Only normalize the spans containing exceptional scalars, retaining
     // the preceding starter so composition and canonical ordering remain exact.

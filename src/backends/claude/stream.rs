@@ -316,7 +316,7 @@ pub(crate) fn stream_normalized(
     raw_head_space: bool,
 ) -> String {
     let mut output = String::with_capacity(normalized.len() + normalized.len() / 4 + 4);
-    emit_normalized(normalized, config, raw_head_space, &mut output);
+    emit_normalized(normalized, config, raw_head_space, false, &mut output);
     output
 }
 
@@ -324,6 +324,7 @@ pub(super) fn emit_normalized<'a>(
     normalized: &'a str,
     config: FamilyConfig,
     raw_head_space: bool,
+    known_ascii: bool,
     output: &mut impl Output<'a>,
 ) {
     let mut protected = normalized.trim_end_matches('\n');
@@ -335,7 +336,7 @@ pub(super) fn emit_normalized<'a>(
         protected = &protected[1..];
     }
 
-    if protected.is_ascii() {
+    if known_ascii || protected.is_ascii() {
         emit_ascii(protected, config, output);
         return;
     }

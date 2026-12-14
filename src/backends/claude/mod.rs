@@ -240,6 +240,25 @@ impl ClaudeTokenizer {
         )
     }
 
+    pub(crate) fn count_seam_segments_into(
+        self,
+        text: &str,
+        seams: &[usize],
+        base_idx: usize,
+        dst: &mut [u64],
+    ) {
+        let mut cache = ClaudeCache::new();
+        for (off, slot) in dst.iter_mut().enumerate() {
+            let k = base_idx + off;
+            let seg = &text[seams[k]..seams[k + 1]];
+            *slot = if k == 0 {
+                self.stream_chunk_count(seg, true, false)
+            } else {
+                self.interior_count_with_cache(seg, &mut cache)
+            };
+        }
+    }
+
     #[inline]
     pub(crate) fn version_tag(self) -> usize {
         self.version as usize

@@ -3885,20 +3885,18 @@ impl MetaspaceBpe {
         }
         let bpe_sp_runs = self.bpe_sp_runs;
         let level = crate::backends::simd_scan::SimdLevel::detect_if(n >= 128);
-        let simd_active = level.is_active();
-        let mut simd_resume = 0usize;
+        let mut simd_resume = if level.is_active() { 1 } else { usize::MAX };
         let mut chunk_start = 0usize;
         let mut i = 1usize;
         while i < n {
-            if simd_active
-                && i >= simd_resume
+            if i >= simd_resume
                 && i + 64 <= n
-                && bytes[i - 1] < 128
+                && (bytes[i - 1] | bytes[i]) < 128
                 && let Some(chunk) = bytes
                     .get(i..i + 64)
                     .and_then(|s| <&[u8; 64]>::try_from(s).ok())
             {
-                if let Some((sp_mask, _, _)) =
+                if let Some((sp_mask, _, _, ascii_len)) =
                     crate::backends::simd_scan::classify_metaspace_ascii_64(level, chunk)
                 {
                     let sp2 = if bpe_sp_runs != 0 {
@@ -3907,13 +3905,14 @@ impl MetaspaceBpe {
                     } else {
                         0
                     };
-                    let limit = if sp2 == 0 {
+                    let sp2_pos = if sp2 == 0 {
                         64
                     } else {
                         // Stop right at the second space of the first `"  "` pair so scalar
                         // consumes the entire run without re-invoking SIMD on every byte.
                         sp2.trailing_zeros() as usize
                     };
+                    let limit = (ascii_len as usize).min(sp2_pos);
                     let mut prev = bytes[i - 1];
                     let base = i;
                     for (off, &b) in chunk[..limit].iter().enumerate() {
@@ -3930,11 +3929,13 @@ impl MetaspaceBpe {
                     if limit == 64 {
                         continue;
                     }
-                    // Scalar branch below immediately handles the `"  "` run at `i`.
-                    simd_resume = i + 1;
+                    if limit == sp2_pos {
+                        // Scalar branch below immediately handles the `"  "` run at `i`.
+                        simd_resume = i + 1;
+                    }
                 } else {
-                    // Non-ASCII byte inside `[i..i+64]`: don't re-probe SIMD until past it.
-                    simd_resume = i + 64;
+                    // Non-ASCII byte inside `[i+1..i+8]`: skip only those bytes.
+                    simd_resume = i + 8;
                 }
             }
             let b = bytes[i];

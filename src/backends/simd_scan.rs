@@ -519,15 +519,25 @@ mod arch {
     fn classify_metaspace_ascii_simd<S: Simd>(
         simd: S,
         chunk: &[u8; 64],
-    ) -> Option<(u64, u64, bool)> {
+    ) -> Option<(u64, u64, bool, u8)> {
         let v = u8x64::simd_from(simd, *chunk);
-        if has_non_ascii(v) {
-            return None;
-        }
+        let ascii_len = if has_non_ascii(v) {
+            let len = v
+                .simd_ge(u8x64::splat(simd, 0x80))
+                .to_bitmask()
+                .trailing_zeros() as usize;
+            if len < 8 {
+                return None;
+            }
+            len as u8
+        } else {
+            64
+        };
         Some((
             v.simd_eq(b' ').to_bitmask(),
             v.simd_eq(b'\n').to_bitmask(),
             v.simd_eq(b'\r').any_true(),
+            ascii_len,
         ))
     }
 
@@ -546,7 +556,7 @@ mod arch {
     pub(super) fn classify_metaspace_ascii_64(
         level: SimdLevel,
         chunk: &[u8; 64],
-    ) -> Option<(u64, u64, bool)> {
+    ) -> Option<(u64, u64, bool, u8)> {
         let lv = level.level?;
         dispatch!(lv, simd => classify_metaspace_ascii_simd(simd, chunk))
     }
@@ -626,7 +636,7 @@ mod arch {
     pub(super) fn classify_metaspace_ascii_64(
         _: SimdLevel,
         _: &[u8; 64],
-    ) -> Option<(u64, u64, bool)> {
+    ) -> Option<(u64, u64, bool, u8)> {
         None
     }
 }
@@ -1165,13 +1175,14 @@ pub(crate) fn classify_bert_ascii_64(
     arch::classify_bert_ascii_64(level, chunk, clean_text, lowercase)
 }
 
-/// Verify a 64-byte block is pure ASCII and return `(sp_mask, nl_mask, has_cr)` for
-/// Metaspace BPE / SentencePiece streaming chunk loops (`None` if any byte >= 0x80 or no SIMD).
+/// Classify the leading ASCII prefix (`>= 8` bytes, up to `64`) of a 64-byte block and return
+/// `(sp_mask, nl_mask, has_cr, ascii_len)` for Metaspace BPE / SentencePiece streaming chunk loops
+/// (`None` if a non-ASCII byte occurs within the first 8 bytes or SIMD is unavailable).
 #[inline(always)]
 pub(crate) fn classify_metaspace_ascii_64(
     level: SimdLevel,
     chunk: &[u8; 64],
-) -> Option<(u64, u64, bool)> {
+) -> Option<(u64, u64, bool, u8)> {
     arch::classify_metaspace_ascii_64(level, chunk)
 }
 

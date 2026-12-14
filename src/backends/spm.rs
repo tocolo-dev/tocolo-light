@@ -2736,8 +2736,7 @@ impl Processor {
             return Some(Ok(0));
         }
         let level = crate::backends::simd_scan::SimdLevel::detect_if(n >= 128);
-        let simd_active = level.is_active();
-        let mut simd_resume = 0usize;
+        let mut simd_resume = if level.is_active() { 1 } else { usize::MAX };
         let nl_min = if (nl_mask & 2) != 0 { 1usize } else { 2usize };
 
         let mut total = 0u64;
@@ -2830,16 +2829,15 @@ impl Processor {
             // 64-byte SIMD verified-ASCII fast block: process all safe ASCII bytes up to the
             // first space-run/newline-run (or full 64 bytes when none), never re-probing SIMD
             // across rejected bytes.
-            if simd_active
-                && i >= simd_resume
+            if i >= simd_resume
                 && i > chunk_start
                 && i + 64 <= n
-                && bytes[i - 1] < 128
+                && (bytes[i - 1] | bytes[i]) < 128
                 && let Some(chunk) = bytes
                     .get(i..i + 64)
                     .and_then(|s| <&[u8; 64]>::try_from(s).ok())
             {
-                if let Some((sp_m, nl_m, has_cr)) =
+                if let Some((sp_m, nl_m, has_cr, ascii_len)) =
                     crate::backends::simd_scan::classify_metaspace_ascii_64(level, chunk)
                 {
                     if has_cr {
@@ -2864,11 +2862,12 @@ impl Processor {
                                 }
                             }
                         }
-                        let limit = if stop_mask == 0 {
+                        let stop_pos = if stop_mask == 0 {
                             64
                         } else {
                             stop_mask.trailing_zeros() as usize
                         };
+                        let limit = (ascii_len as usize).min(stop_pos);
                         if limit > 0 {
                             let mut prev = bytes[i - 1];
                             let base = i;
@@ -2894,10 +2893,12 @@ impl Processor {
                                 continue;
                             }
                         }
-                        simd_resume = i + 1;
+                        if limit == stop_pos {
+                            simd_resume = i + 1;
+                        }
                     }
                 } else {
-                    simd_resume = i + 64;
+                    simd_resume = i + 8;
                 }
             }
 

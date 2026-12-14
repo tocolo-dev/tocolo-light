@@ -1660,44 +1660,68 @@ impl Counter {
     /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).
     pub fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, Error> {
         #[cfg(feature = "parallel")]
+        if let Some(parts) = self.token_spans_parallel_parts(text)? {
+            let total_len: usize = parts.iter().map(Vec::len).sum();
+            let mut out = Vec::with_capacity(total_len);
+            for part in parts {
+                out.extend(part);
+            }
+            return Ok(out);
+        }
+        self.token_spans_serial(text)
+    }
+
+    /// Internal chunked variant of [`Self::token_spans`] that preserves parallel chunk partitions
+    /// without a serial O(N) flatten copy for callers like [`Self::chunk_with`].
+    pub(crate) fn token_spans_chunked(&self, text: &str) -> Result<TokenSpans, Error> {
+        #[cfg(feature = "parallel")]
+        if let Some(parts) = self.token_spans_parallel_parts(text)? {
+            return Ok(TokenSpans::from_parts(parts));
+        }
+        Ok(TokenSpans::Flat(self.token_spans_serial(text)?))
+    }
+
+    #[cfg(feature = "parallel")]
+    fn token_spans_parallel_parts(
+        &self,
+        text: &str,
+    ) -> Result<Option<Vec<Vec<std::ops::Range<usize>>>>, Error> {
         if self.is_span_newline_isolated_for(text)
             && let Some(_permit) = backends::split_permit(text.len())
         {
+            let chunk_bytes = if matches!(self.engine.as_ref(), Engine::Kimi(_)) {
+                backends::PARALLEL_MIN_CHUNK_BYTES
+            } else {
+                (text.len() / rayon::current_num_threads().max(1))
+                    .max(backends::PARALLEL_MIN_CHUNK_BYTES)
+            };
             let splits = match self.engine.as_ref() {
                 Engine::Bpe(_)
                 | Engine::GrokUnicode
                 | Engine::GrokWords(_)
-                | Engine::NovaDigits => backends::bpe::find_safe_bpe_splits(
-                    text,
-                    backends::PARALLEL_MIN_CHUNK_BYTES,
-                    true,
-                ),
-                Engine::Inkling(enc) if enc.is_o200k_fast() => backends::bpe::find_safe_bpe_splits(
-                    text,
-                    backends::PARALLEL_MIN_CHUNK_BYTES,
-                    true,
-                ),
-                Engine::Ranked(bpe) | Engine::Kimi(bpe) => backends::bpe::find_safe_bpe_splits(
-                    text,
-                    backends::PARALLEL_MIN_CHUNK_BYTES,
-                    bpe.is_inline_safe(),
-                ),
-                Engine::HfBpe(bpe) => backends::bpe::find_safe_bpe_splits(
-                    text,
-                    backends::PARALLEL_MIN_CHUNK_BYTES,
-                    bpe.can_inline_split(),
-                ),
+                | Engine::NovaDigits => {
+                    backends::bpe::find_safe_bpe_splits(text, chunk_bytes, true)
+                }
+                Engine::Inkling(enc) if enc.is_o200k_fast() => {
+                    backends::bpe::find_safe_bpe_splits(text, chunk_bytes, true)
+                }
+                Engine::Ranked(bpe) | Engine::Kimi(bpe) => {
+                    backends::bpe::find_safe_bpe_splits(text, chunk_bytes, bpe.is_inline_safe())
+                }
+                Engine::HfBpe(bpe) => {
+                    backends::bpe::find_safe_bpe_splits(text, chunk_bytes, bpe.can_inline_split())
+                }
                 Engine::HfMetaspaceBpe(bpe) => match bpe.stream_space_cross_prev() {
                     Some(crosses) => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
                         text,
                         crosses,
-                        backends::PARALLEL_MIN_CHUNK_BYTES,
+                        chunk_bytes,
                         true,
                     ),
                     None => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
                         text,
                         &[true; 256],
-                        backends::PARALLEL_MIN_CHUNK_BYTES,
+                        chunk_bytes,
                         false,
                     ),
                 },
@@ -1707,7 +1731,7 @@ impl Counter {
                         Some(crosses) => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
                             text,
                             crosses,
-                            backends::PARALLEL_MIN_CHUNK_BYTES,
+                            chunk_bytes,
                             true,
                         ),
                         None => Vec::new(),
@@ -1727,74 +1751,75 @@ impl Counter {
                         Ok(v)
                     })
                     .collect();
-                let parts = parts?;
-                let total_len: usize = parts.iter().map(Vec::len).sum();
-                let mut out = Vec::with_capacity(total_len);
-                for part in parts {
-                    out.extend(part);
-                }
-                return Ok(out);
+                return Ok(Some(parts?));
             }
         }
-        match self.engine.as_ref() {
-            Engine::Bpe(bpe) => Ok(bpe.token_spans(text)),
-            Engine::Ranked(bpe) => Ok(bpe.token_spans(text)),
+        Ok(None)
+    }
+
+    fn token_spans_serial(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, Error> {
+        let flat = match self.engine.as_ref() {
+            Engine::Bpe(bpe) => bpe.token_spans(text),
+            Engine::Ranked(bpe) => bpe.token_spans(text),
             Engine::Kimi(bpe) => {
                 let mut out = Vec::with_capacity(text.len() / 3 + 4);
                 ranked::kimi_token_spans_into(bpe, text, &mut out);
-                Ok(out)
+                out
             }
             Engine::Inkling(enc) => {
                 let mut out = Vec::with_capacity(text.len() / 3 + 4);
                 enc.token_spans_into(text, &mut out)?;
-                Ok(out)
+                out
             }
             Engine::GrokUnicode => {
                 let mut out = Vec::with_capacity(text.len() / 3 + 4);
                 grok::token_spans_into(text, &mut out)?;
-                Ok(out)
+                out
             }
             Engine::GrokWords(words) => {
                 let mut out = Vec::with_capacity(text.len() / 3 + 4);
                 grok::token_spans_with_word_ranks_into(words, text, &mut out)?;
-                Ok(out)
+                out
             }
             Engine::NovaDigits => {
                 let mut out = Vec::with_capacity(text.len() / 3 + 4);
                 nova::token_spans_into(text, &mut out)?;
-                Ok(out)
+                out
             }
             Engine::HfBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
                 Error::Unsupported(format!(
                     "token byte spans are unavailable when normalization may rewrite the source for {}",
                     self.model.id
                 ))
-            }),
+            })?,
             Engine::HfMetaspaceBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
                 Error::Unsupported(format!(
                     "token byte spans require identity space-replacement normalization for {}",
                     self.model.id
                 ))
-            }),
+            })?,
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) => sp.token_spans(text)?.ok_or_else(|| {
                 Error::Unsupported(format!(
                     "token byte spans require identity-space SentencePiece BPE for {}",
                     self.model.id
                 ))
-            }),
+            })?,
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::Gemini4(sp) => backends::gemini4::token_spans(sp, text)?.ok_or_else(|| {
                 Error::Unsupported(format!(
                     "token byte spans are unavailable for {}",
                     self.model.id
                 ))
-            }),
-            _ => Err(Error::Unsupported(format!(
-                "token byte spans are not supported for {} ({})",
-                self.model.id, self.method
-            ))),
-        }
+            })?,
+            _ => {
+                return Err(Error::Unsupported(format!(
+                    "token byte spans are not supported for {} ({})",
+                    self.model.id, self.method
+                )));
+            }
+        };
+        Ok(flat)
     }
 
     /// Return exact UTF-8 byte spans for every token, reusing `out`'s allocation.
@@ -1946,6 +1971,192 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::Kimi(bpe) => ranked::kimi_count_from(bpe, text, state),
             _ => unreachable!("count_kimi_tail called on non-Kimi engine"),
+        }
+    }
+}
+
+/// Chunked or flat storage for exact token byte spans so `chunk_with` avoids a serial O(N)
+/// flatten copy after parallel `token_spans` computation.
+pub(crate) enum TokenSpans {
+    Flat(Vec<std::ops::Range<usize>>),
+    #[cfg(feature = "parallel")]
+    Chunked {
+        parts: Vec<Vec<std::ops::Range<usize>>>,
+        part_starts: Vec<usize>,
+        part_end_bytes: Vec<usize>,
+    },
+}
+
+impl TokenSpans {
+    #[cfg(feature = "parallel")]
+    fn from_parts(raw_parts: Vec<Vec<std::ops::Range<usize>>>) -> Self {
+        let mut parts = Vec::with_capacity(raw_parts.len());
+        let mut part_starts = Vec::with_capacity(raw_parts.len() + 1);
+        let mut part_end_bytes = Vec::with_capacity(raw_parts.len());
+        let mut acc = 0usize;
+        for part in raw_parts {
+            if let Some(last) = part.last() {
+                part_starts.push(acc);
+                part_end_bytes.push(last.end);
+                acc += part.len();
+                parts.push(part);
+            }
+        }
+        part_starts.push(acc);
+        Self::Chunked {
+            parts,
+            part_starts,
+            part_end_bytes,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Flat(v) => v.len(),
+            #[cfg(feature = "parallel")]
+            Self::Chunked { part_starts, .. } => *part_starts.last().unwrap_or(&0),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, idx: usize) -> Option<&std::ops::Range<usize>> {
+        match self {
+            Self::Flat(v) => v.get(idx),
+            #[cfg(feature = "parallel")]
+            Self::Chunked {
+                parts, part_starts, ..
+            } => {
+                if idx >= *part_starts.last().unwrap_or(&0) {
+                    return None;
+                }
+                let p = part_starts.partition_point(|&s| s <= idx).saturating_sub(1);
+                parts.get(p).and_then(|v| v.get(idx - part_starts[p]))
+            }
+        }
+    }
+
+    /// Fused exact-boundary check: returns `Some(idx)` iff `span[idx - 1].end == pos` and
+    /// `span[idx].start == pos` within `lo..hi`, avoiding separate `get()` lookups in chunked mode.
+    #[inline]
+    pub(crate) fn exact_boundary_at(&self, lo: usize, hi: usize, pos: usize) -> Option<usize> {
+        if lo >= hi {
+            return None;
+        }
+        match self {
+            Self::Flat(v) => {
+                let idx = lo + v[lo..hi].partition_point(|r| r.end <= pos);
+                (idx > 0 && v[idx - 1].end == pos && v.get(idx).is_some_and(|r| r.start == pos))
+                    .then_some(idx)
+            }
+            #[cfg(feature = "parallel")]
+            Self::Chunked {
+                parts,
+                part_starts,
+                part_end_bytes,
+            } => {
+                let p = part_end_bytes.partition_point(|&eb| eb <= pos);
+                if p == parts.len() {
+                    return None;
+                }
+                let p_start = part_starts[p];
+                let p_end = part_starts[p + 1];
+                if p_end <= lo || p_start > hi {
+                    return None;
+                }
+                let local_lo = lo.saturating_sub(p_start);
+                let local_hi = hi.min(p_end) - p_start;
+                let local_idx =
+                    local_lo + parts[p][local_lo..local_hi].partition_point(|r| r.end <= pos);
+                let idx = p_start + local_idx;
+                if idx == 0 {
+                    return None;
+                }
+                let prev_end = if local_idx > 0 {
+                    parts[p][local_idx - 1].end
+                } else {
+                    part_end_bytes[p - 1]
+                };
+                if prev_end != pos {
+                    return None;
+                }
+                let cur_start = if local_idx < parts[p].len() {
+                    parts[p][local_idx].start
+                } else {
+                    parts.get(p + 1).and_then(|next| next.first())?.start
+                };
+                (cur_start == pos).then_some(idx)
+            }
+        }
+    }
+
+    /// First global index in `lo..hi` whose span has `r.end > pos` (or `hi` if all `<= pos`).
+    #[inline]
+    pub(crate) fn partition_point_end(&self, lo: usize, hi: usize, pos: usize) -> usize {
+        if lo >= hi {
+            return lo;
+        }
+        match self {
+            Self::Flat(v) => lo + v[lo..hi].partition_point(|r| r.end <= pos),
+            #[cfg(feature = "parallel")]
+            Self::Chunked {
+                parts,
+                part_starts,
+                part_end_bytes,
+            } => {
+                let p = part_end_bytes.partition_point(|&eb| eb <= pos);
+                if p == parts.len() {
+                    return hi;
+                }
+                let p_start = part_starts[p];
+                let p_end = part_starts[p + 1];
+                if p_end <= lo {
+                    return lo;
+                }
+                if p_start >= hi {
+                    return hi;
+                }
+                let local_lo = lo.saturating_sub(p_start);
+                let local_hi = hi.min(p_end) - p_start;
+                p_start + local_lo + parts[p][local_lo..local_hi].partition_point(|r| r.end <= pos)
+            }
+        }
+    }
+
+    /// Advance `cursor` to the first span index `>= cursor` with `span.start >= start_byte`.
+    #[inline]
+    pub(crate) fn advance_start_cursor(&self, cursor: usize, start_byte: usize) -> usize {
+        let len = self.len();
+        if cursor >= len {
+            return len;
+        }
+        match self {
+            Self::Flat(v) => cursor + v[cursor..].partition_point(|r| r.start < start_byte),
+            #[cfg(feature = "parallel")]
+            Self::Chunked {
+                parts,
+                part_starts,
+                part_end_bytes,
+            } => {
+                // Any part with `part_end_bytes[p] <= start_byte` has all `r.start < r.end <= start_byte`.
+                let mut p = part_end_bytes.partition_point(|&eb| eb <= start_byte);
+                while p < parts.len() {
+                    let p_start = part_starts[p];
+                    let p_end = part_starts[p + 1];
+                    if p_end <= cursor {
+                        p += 1;
+                        continue;
+                    }
+                    let local_lo = cursor.saturating_sub(p_start);
+                    let rel = parts[p][local_lo..].partition_point(|r| r.start < start_byte);
+                    let idx = p_start + local_lo + rel;
+                    if idx < p_end {
+                        return idx;
+                    }
+                    p += 1;
+                }
+                len
+            }
         }
     }
 }
@@ -2826,9 +3037,16 @@ impl Counter {
         base_idx: usize,
         dst: &mut [u64],
     ) -> Result<(), Error> {
-        if let Engine::HfUnigram(uni) = self.engine.as_ref() {
-            uni.count_seam_segments_into(text, seams, base_idx, dst);
-            return Ok(());
+        match self.engine.as_ref() {
+            Engine::HfUnigram(uni) => {
+                uni.count_seam_segments_into(text, seams, base_idx, dst);
+                return Ok(());
+            }
+            Engine::ClaudeModern(tokenizer) => {
+                tokenizer.count_seam_segments_into(text, seams, base_idx, dst);
+                return Ok(());
+            }
+            _ => {}
         }
         for (off, slot) in dst.iter_mut().enumerate() {
             let k = base_idx + off;

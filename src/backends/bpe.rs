@@ -360,7 +360,7 @@ impl<'a> SpanCache<'a> {
     pub(super) fn new() -> Self {
         Self {
             entries: [None; MERGE_CACHE_LEN],
-            lens: Vec::with_capacity(512),
+            lens: Vec::new(),
         }
     }
 

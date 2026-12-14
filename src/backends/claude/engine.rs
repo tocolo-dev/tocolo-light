@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::constants::{BOW, EOW, SHIFT};
 use super::model::{FamilyConfig, FrameTail, State, Vocabulary, char_cost, scalar_only};
-use super::normalize::normalize;
+use super::normalize::normalize_with_ascii;
 use super::stream::raw_head_space;
 #[cfg(test)]
 use super::stream::stream_normalized;
@@ -36,7 +36,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                     if i > 0 && i < last_idx {
                         return count_interior(chunk, config, vocabulary);
                     }
-                    let norm = normalize(chunk);
+                    let (norm, known_ascii) = normalize_with_ascii(chunk);
                     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
                     let (cfg, hs) = if i == 0 {
                         (first_config, head_space)
@@ -50,7 +50,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
                             false,
                         )
                     };
-                    let dfa_tokens = emit_and_count(&norm, cfg, hs, vocabulary);
+                    let dfa_tokens = emit_and_count(&norm, cfg, hs, known_ascii, vocabulary);
                     let tail_cost = if i == last_idx {
                         frame_tail_cost(trailing_nl)
                     } else if trailing_nl > 0 {
@@ -69,6 +69,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
         &prepared.normalized,
         config,
         raw_head_space(text),
+        prepared.known_ascii,
         vocabulary,
     );
     dfa_tokens + frame_tail_cost(trailing_newlines) as u64
@@ -168,9 +169,9 @@ pub(crate) fn count_interior(text: &str, config: FamilyConfig, vocabulary: &Voca
         frame_tail: FrameTail::Keep,
         ..config
     };
-    let norm = normalize(text);
+    let (norm, known_ascii) = normalize_with_ascii(text);
     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
-    let dfa_tokens = emit_and_count(&norm, inner_config, false, vocabulary);
+    let dfa_tokens = emit_and_count(&norm, inner_config, false, known_ascii, vocabulary);
     let tail_cost = if trailing_nl > 0 {
         whitespace_cost(b'\n', trailing_nl)
     } else {
@@ -195,15 +196,17 @@ pub(crate) fn count_interior_with_cache<'a>(
         frame_tail: FrameTail::Keep,
         ..config
     };
-    let norm = normalize(text);
+    let (norm, known_ascii) = normalize_with_ascii(text);
     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
     let dfa_tokens = match norm {
         std::borrow::Cow::Borrowed(s) => {
             let mut counter = Counter::new(vocabulary, RefCache(&mut cache.entries));
-            emit_normalized(s, inner_config, false, &mut counter);
+            emit_normalized(s, inner_config, false, known_ascii, &mut counter);
             counter.finish()
         }
-        std::borrow::Cow::Owned(s) => emit_and_count(&s, inner_config, false, vocabulary),
+        std::borrow::Cow::Owned(s) => {
+            emit_and_count(&s, inner_config, false, known_ascii, vocabulary)
+        }
     };
     let tail_cost = if trailing_nl > 0 {
         whitespace_cost(b'\n', trailing_nl)
@@ -235,7 +238,7 @@ pub(crate) fn count_stream_chunk(
     } else {
         text
     };
-    let norm = normalize(stripped);
+    let (norm, known_ascii) = normalize_with_ascii(stripped);
     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
     let (cfg, hs) = if is_first {
         (
@@ -255,7 +258,7 @@ pub(crate) fn count_stream_chunk(
             false,
         )
     };
-    let dfa_tokens = emit_and_count(&norm, cfg, hs, vocabulary);
+    let dfa_tokens = emit_and_count(&norm, cfg, hs, known_ascii, vocabulary);
     let tail_cost = if is_last {
         frame_tail_cost(trailing_nl)
     } else if trailing_nl > 0 {
@@ -288,11 +291,11 @@ fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     })
 }
 
-// Direct-mapped 1,024-slot root-transition cache (24 KiB on stack, zeroed only for inputs >= 8 KiB).
+// Direct-mapped 1,024-slot root-transition cache (24 KiB on stack, zeroed only for inputs >= 16 KiB).
 // Handles Wordy (`tag = 0`, len >= 3), Hard (`tag = 1`, len >= 2), and multi-byte Punct
 // (`tag = 4 | (left_bow << 1) | right_eow`, len >= 2, covering JSON `":` / `",` and code `::` / `->`).
 const CACHE_SLOTS: usize = 1024;
-const CACHE_THRESHOLD_BYTES: usize = 8_192;
+const CACHE_THRESHOLD_BYTES: usize = 16_384;
 
 #[derive(Clone, Copy)]
 struct CacheEntry<'a> {
@@ -406,11 +409,12 @@ fn emit_and_count_cached(
     norm: &str,
     config: FamilyConfig,
     raw_head_space: bool,
+    known_ascii: bool,
     vocabulary: &Vocabulary,
 ) -> u64 {
     let mut entries = [CacheEntry::default(); CACHE_SLOTS];
     let mut counter = Counter::new(vocabulary, RefCache(&mut entries));
-    emit_normalized(norm, config, raw_head_space, &mut counter);
+    emit_normalized(norm, config, raw_head_space, known_ascii, &mut counter);
     counter.finish()
 }
 
@@ -419,13 +423,14 @@ fn emit_and_count(
     norm: &str,
     config: FamilyConfig,
     raw_head_space: bool,
+    known_ascii: bool,
     vocabulary: &Vocabulary,
 ) -> u64 {
     if norm.len() >= CACHE_THRESHOLD_BYTES {
-        emit_and_count_cached(norm, config, raw_head_space, vocabulary)
+        emit_and_count_cached(norm, config, raw_head_space, known_ascii, vocabulary)
     } else {
         let mut counter = Counter::new(vocabulary, NoCache);
-        emit_normalized(norm, config, raw_head_space, &mut counter);
+        emit_normalized(norm, config, raw_head_space, known_ascii, &mut counter);
         counter.finish()
     }
 }
@@ -671,13 +676,13 @@ impl<'a, C: CacheStore<'a>> Output<'a> for Counter<'_, C> {
         }
         debug_assert!(!fused);
         self.absorb_space();
-        if let Some(cost) = super::model::short_word_cost(body) {
+        let vocab = self.dfa.vocabulary;
+        if let Some(cost) = vocab.short_word_cost(body) {
             self.dfa.total += cost as i64;
             self.dfa.state = State::ROOT;
             self.after_eow = true;
             return;
         }
-        let vocab = self.dfa.vocabulary;
         let (_, cost) = self.cache.lookup_or_insert(body.as_bytes(), 0, || {
             (State::ROOT, word_cost(body, vocab) as i64)
         });
@@ -754,7 +759,26 @@ impl Output<'_> for DfaCounter<'_> {
     }
 }
 
+#[inline]
 fn word_cost(body: &str, vocabulary: &Vocabulary) -> u64 {
+    let bytes = body.as_bytes();
+    if bytes.is_ascii() && !bytes.is_empty() {
+        let shifted = super::normalize::ascii_case_marked(body, false);
+        let (mut st, delta) = if shifted {
+            vocabulary.root_shift_bow_ascii(bytes[0])
+        } else {
+            vocabulary.root_bow_ascii(bytes[0])
+        };
+        let mut total = i64::from(delta);
+        for &b in &bytes[1..] {
+            let (ns, d) = vocabulary.step(st, b);
+            st = ns;
+            total += i64::from(d);
+        }
+        let (_, d) = vocabulary.step(st, super::constants::EOW as u8);
+        total += i64::from(d);
+        return u64::try_from(total).expect("DFA token count cannot be negative");
+    }
     let mut counter = DfaCounter::new(vocabulary);
     mark_word(&mut counter, body, false, true);
     counter.token_count()
@@ -763,6 +787,7 @@ fn word_cost(body: &str, vocabulary: &Vocabulary) -> u64 {
 struct PreparedText<'a> {
     normalized: Cow<'a, str>,
     trailing_newlines: usize,
+    known_ascii: bool,
 }
 
 fn prepare(text: &str, config: FamilyConfig) -> PreparedText<'_> {
@@ -770,7 +795,7 @@ fn prepare(text: &str, config: FamilyConfig) -> PreparedText<'_> {
     // newline from this step; after normalization that newline still pays the ordinary ladder.
     // Folded spaces (e.g. NBSP) are likewise never absorbed as raw ASCII whitespace.
     let text = trim_frame_tail(text, config.frame_tail);
-    let normalized = normalize(text);
+    let (normalized, known_ascii) = normalize_with_ascii(text);
     let trailing_newlines = normalized
         .bytes()
         .rev()
@@ -779,6 +804,7 @@ fn prepare(text: &str, config: FamilyConfig) -> PreparedText<'_> {
     PreparedText {
         normalized,
         trailing_newlines,
+        known_ascii,
     }
 }
 
@@ -822,7 +848,7 @@ mod tests {
                     word.push(char::from(b));
                 }
                 assert_eq!(
-                    super::super::model::short_word_cost(&word).map(|c| c as u64),
+                    vocabulary().short_word_cost(&word).map(|c| c as u64),
                     Some(word_cost(&word, vocabulary())),
                     "{word:?}"
                 );
@@ -917,7 +943,7 @@ mod tests {
                 if i > 0 && i < last_idx {
                     split_sum += count_interior(chunk, config, vocabulary);
                 } else {
-                    let norm = normalize(chunk);
+                    let (norm, known_ascii) = normalize_with_ascii(chunk);
                     let trailing_nl = norm.bytes().rev().take_while(|&b| b == b'\n').count();
                     let mut entries = [CacheEntry::default(); CACHE_SLOTS];
                     let mut counter = Counter::new(vocabulary, RefCache(&mut entries));
@@ -933,7 +959,7 @@ mod tests {
                             false,
                         )
                     };
-                    emit_normalized(&norm, cfg, hs, &mut counter);
+                    emit_normalized(&norm, cfg, hs, known_ascii, &mut counter);
                     let tail_cost = if i == last_idx {
                         frame_tail_cost(trailing_nl)
                     } else if trailing_nl > 0 {
@@ -1163,6 +1189,7 @@ mod tests {
                 &prepared.normalized,
                 config,
                 raw_head_space(&sample),
+                prepared.known_ascii,
                 vocabulary,
             );
             let mut uncached = Counter::new(vocabulary, NoCache);
@@ -1170,6 +1197,7 @@ mod tests {
                 &prepared.normalized,
                 config,
                 raw_head_space(&sample),
+                prepared.known_ascii,
                 &mut uncached,
             );
             assert_eq!(

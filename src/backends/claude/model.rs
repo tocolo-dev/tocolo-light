@@ -3,21 +3,6 @@ use std::sync::{LazyLock, OnceLock};
 use super::ClaudeVersion;
 use super::compression::{decode, decode_array};
 
-static ASCII_WORDS: LazyLock<Box<[u8; 128 + 128 * 128]>> =
-    LazyLock::new(|| decode_array(include_bytes!("data/ascii_words.bin.zst")));
-
-/// Costs include the word boundaries and any title-case marker.
-pub(super) fn short_word_cost(body: &str) -> Option<usize> {
-    let key = match *body.as_bytes() {
-        [a] if a.is_ascii_alphabetic() => a as usize,
-        [a, b] if a.is_ascii_alphabetic() && b.is_ascii_alphabetic() => {
-            128 + a as usize * 128 + b as usize
-        }
-        _ => return None,
-    };
-    Some(ASCII_WORDS[key] as usize)
-}
-
 static FLOOR_BITS: LazyLock<Box<[u8; 16_384]>> =
     LazyLock::new(|| decode_array(include_bytes!("data/floor_v4_7.bin.zst")));
 // The first bitmap contains one-token BMP scalars; the second contains two-byte UTF-8 prefixes.
@@ -68,11 +53,18 @@ impl FamilyConfig {
 
 pub(crate) struct Vocabulary {
     dfa: Vec<u32>,
+    /// Precomputed 1–2 ASCII-letter word costs embedded directly on `Vocabulary` to avoid
+    /// `LazyLock` atomic checks in the hot word loop.
+    ascii_words: Box<[u8; 128 + 128 * 128]>,
     /// Precomputed transition from `State::ROOT` on `' '` (used when flushing deferred spaces).
     root_space: (State, i8),
     /// Precomputed 1-byte ASCII transitions from `State::ROOT`, indexed by
     /// `((left_bow as usize) << 8) | ((right_eow as usize) << 7) | (b as usize)`.
     ascii_punct_root: Box<[(State, i8); 512]>,
+    /// Precomputed `ROOT -> BOW -> b` transition for uncached ASCII words (`b < 128`).
+    root_bow_ascii: Box<[(State, i16); 128]>,
+    /// Precomputed `ROOT -> SHIFT -> BOW -> b.to_ascii_lowercase()` for shifted TitleCase ASCII words.
+    root_shift_bow_ascii: Box<[(State, i16); 128]>,
 }
 
 /// Only the root and validated table transitions can construct a row offset.
@@ -121,15 +113,35 @@ impl Vocabulary {
                 })
             })
             .collect();
-        let mut dfa = Vec::with_capacity(states * 256);
-        for index in data[16..split].as_chunks::<2>().0 {
-            let block = u16::from_le_bytes(*index) as usize;
-            dfa.extend_from_slice(&blocks[block]);
+        let indices = data[16..split].as_chunks::<2>().0;
+        let mut dfa = vec![0u32; states * 256];
+        #[cfg(feature = "parallel")]
+        if states >= 1024 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            dfa.par_chunks_mut(16)
+                .zip(indices.par_iter())
+                .for_each(|(dst, idx)| {
+                    let block = u16::from_le_bytes(*idx) as usize;
+                    dst.copy_from_slice(&blocks[block]);
+                });
+        } else {
+            for (dst, idx) in dfa.as_chunks_mut::<16>().0.iter_mut().zip(indices.iter()) {
+                let block = u16::from_le_bytes(*idx) as usize;
+                *dst = blocks[block];
+            }
+        }
+        #[cfg(not(feature = "parallel"))]
+        for (dst, idx) in dfa.as_chunks_mut::<16>().0.iter_mut().zip(indices.iter()) {
+            let block = u16::from_le_bytes(*idx) as usize;
+            *dst = blocks[block];
         }
         let mut vocab = Self {
             dfa,
+            ascii_words: decode_array(include_bytes!("data/ascii_words.bin.zst")),
             root_space: (State::ROOT, 0),
             ascii_punct_root: Box::new([(State::ROOT, 0); 512]),
+            root_bow_ascii: Box::new([(State::ROOT, 0); 128]),
+            root_shift_bow_ascii: Box::new([(State::ROOT, 0); 128]),
         };
         vocab.root_space = vocab.step(State::ROOT, b' ');
         let mut tbl = [(State::ROOT, 0i8); 512];
@@ -156,7 +168,39 @@ impl Vocabulary {
             }
         }
         *vocab.ascii_punct_root = tbl;
+        let (bow_st, bow_d) = vocab.step(State::ROOT, super::constants::BOW as u8);
+        let (sh_st, sh_d) = vocab.step(State::ROOT, super::constants::SHIFT as u8);
+        let (sh_bow_st, sh_bow_d) = vocab.step(sh_st, super::constants::BOW as u8);
+        for b in 0u8..128 {
+            let (ns, d) = vocab.step(bow_st, b);
+            vocab.root_bow_ascii[b as usize] = (ns, i16::from(bow_d) + i16::from(d));
+            let (sns, sd) = vocab.step(sh_bow_st, b.to_ascii_lowercase());
+            vocab.root_shift_bow_ascii[b as usize] =
+                (sns, i16::from(sh_d) + i16::from(sh_bow_d) + i16::from(sd));
+        }
         vocab
+    }
+
+    #[inline(always)]
+    pub(super) fn short_word_cost(&self, body: &str) -> Option<usize> {
+        let key = match *body.as_bytes() {
+            [a] if a.is_ascii_alphabetic() => a as usize,
+            [a, b] if a.is_ascii_alphabetic() && b.is_ascii_alphabetic() => {
+                128 + a as usize * 128 + b as usize
+            }
+            _ => return None,
+        };
+        Some(self.ascii_words[key] as usize)
+    }
+
+    #[inline(always)]
+    pub(super) fn root_bow_ascii(&self, byte: u8) -> (State, i16) {
+        self.root_bow_ascii[byte as usize]
+    }
+
+    #[inline(always)]
+    pub(super) fn root_shift_bow_ascii(&self, byte: u8) -> (State, i16) {
+        self.root_shift_bow_ascii[byte as usize]
     }
 
     #[inline(always)]
