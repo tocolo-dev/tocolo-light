@@ -820,7 +820,7 @@ impl MetaspaceBpe {
         if let Some(sec) = crate::backends::hf_json::extract_hf_model_sections(bytes)
             && let Some(merges_raw) = sec.merges_raw
             && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
-            && let Some(vocab) = crate::backends::hf_json::parse_vocab_map(sec.vocab_raw)
+            && let Some(vocab) = crate::backends::hf_json::parse_fast_vocab(sec.vocab_raw)
             && let Some(chunks) = crate::backends::hf_json::split_merges_chunks(merges_raw)
             && let Some(res) =
                 Self::build_from_parts(meta, vocab, MsMergesInput::JsonChunks(chunks))?
@@ -852,7 +852,7 @@ impl MetaspaceBpe {
         };
         Ok(Self::build_from_parts(
             meta,
-            parsed.model.vocab,
+            crate::backends::hf_json::FastVocab::from_fx_map(parsed.model.vocab),
             MsMergesInput::Parsed(&parsed.model.merges),
         )?
         .flatten())
@@ -860,7 +860,7 @@ impl MetaspaceBpe {
 
     fn build_from_parts<'a>(
         parsed: RawTokenizerMeta,
-        vocab: FxHashMap<Cow<'a, str>, u32>,
+        vocab: crate::backends::hf_json::FastVocab<'a>,
         merges_input: MsMergesInput<'a>,
     ) -> Result<Option<Option<Self>>, Error> {
         if parsed.model.kind.as_deref().is_some_and(|k| k != "BPE") {
@@ -1062,14 +1062,14 @@ impl MetaspaceBpe {
         let added_space_safe_runtime = !raw_has_sp_lit && can_stream_norm;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
-        if vocab.values().any(|&id| id == NONE) {
+        if vocab.iter().any(|(_, id)| id == NONE) {
             return Err(Error::Artifact(
                 "tokenizer vocabulary ID u32::MAX is reserved".into(),
             ));
         }
         let mut ascii_ids = [NONE; 128];
         let mut char_ids = FxHashMap::with_capacity_and_hasher(vocab.len() / 8, Default::default());
-        for (piece, &id) in &vocab {
+        for (piece, id) in vocab.iter() {
             let mut chars = piece.chars();
             if let Some(ch) = chars.next()
                 && chars.next().is_none()
@@ -1083,7 +1083,7 @@ impl MetaspaceBpe {
         }
 
         let unk_token_str = parsed.model.unk_token.as_deref().filter(|s| !s.is_empty());
-        let unk_id = unk_token_str.and_then(|u| vocab.get(u).copied());
+        let unk_id = unk_token_str.and_then(|u| vocab.get(u));
         if unk_token_str.is_some() && unk_id.is_none() {
             return Ok(Some(None));
         }
@@ -1095,7 +1095,7 @@ impl MetaspaceBpe {
             let mut all_valid_utf8_present = true;
             for (b, slot) in ids.iter_mut().enumerate() {
                 let key = format!("<0x{b:02X}>");
-                if let Some(&id) = vocab.get(key.as_str()) {
+                if let Some(id) = vocab.get(key.as_str()) {
                     *slot = id;
                     any_present = true;
                 } else if b != 0xC0 && b != 0xC1 && b < 0xF5 {
@@ -1158,16 +1158,16 @@ impl MetaspaceBpe {
                            local_sp2_mixed: &mut bool,
                            local_max_pure_sp: &mut Option<u32>,
                            local_min_mixed_sp: &mut u32| {
-            let Some(&left_id) = vocab.get(left) else {
+            let Some(left_id) = vocab.get(left) else {
                 return;
             };
-            let Some(&right_id) = vocab.get(right) else {
+            let Some(right_id) = vocab.get(right) else {
                 return;
             };
             concat.clear();
             concat.push_str(left);
             concat.push_str(right);
-            let Some(&merged_id) = vocab.get(concat.as_str()) else {
+            let Some(merged_id) = vocab.get(concat.as_str()) else {
                 return;
             };
             let rank = rel_rank as u32;
@@ -1388,37 +1388,27 @@ impl MetaspaceBpe {
             .zip(bases.iter().copied())
             .map(|(c, base)| (c.entries.as_slice(), base))
             .collect();
-        let iter_all = || {
-            chunk_refs.iter().flat_map(|&(entries, base)| {
-                entries
-                    .iter()
-                    .map(move |&(l, r, rel, m)| (l, r, base + rel, m))
-            })
-        };
         let merges = MergeTable::build_from_chunks(total_resolved, &chunk_refs)?;
-        let merge_tree = if total_resolved <= vocab.len() + vocab.len() / 4 {
-            merges.verify_merge_tree(
-                vocab.len(),
-                vocab.values().copied(),
-                ascii_ids
-                    .iter()
-                    .copied()
-                    .filter(|&id| id != NONE)
-                    .chain(char_ids.values().copied()),
-                iter_all(),
-            )
-        } else {
-            None
-        };
-        // When `merge_tree` is unavailable (multi-origin merge graphs like Gemma 4 / Ergo /
-        // Nemotron-3.5 / Sarvam), track which dense vocab IDs appear as any merge output so we can
-        // skip unmerged multi-char tokens (e.g. ~26K `<unused...>` entries) before verification.
+        let merge_tree = merges.verify_merge_tree(
+            vocab.len(),
+            vocab.iter().map(|(_, id)| id),
+            ascii_ids
+                .iter()
+                .copied()
+                .filter(|&id| id != NONE)
+                .chain(char_ids.values().copied()),
+            &chunk_refs,
+        );
+        // Fallback when `merge_tree` is unavailable (non-dense or duplicate vocab IDs): track
+        // which dense vocab IDs appear as any merge output to skip unmerged tokens.
         let has_merge_output: Option<Vec<bool>> = if merge_tree.is_none() {
             let cap = vocab.len().saturating_mul(2).max(4096);
             let mut flags = vec![false; cap];
-            for (_, _, _, mid) in iter_all() {
-                if let Some(slot) = flags.get_mut(mid as usize) {
-                    *slot = true;
+            for &(entries, _) in &chunk_refs {
+                for &(_, _, _, mid) in entries {
+                    if let Some(slot) = flags.get_mut(mid as usize) {
+                        *slot = true;
+                    }
                 }
             }
             Some(flags)
@@ -1601,7 +1591,7 @@ impl MetaspaceBpe {
             && (!fuse_unk || unk_id.is_none() || all_utf8_byte_fallback)
         {
             // Literal `'▁'` is 3 UTF-8 bytes (>= 1-byte `' '`), so `k.len()` upper-bounds raw bytes.
-            let max_vocab = vocab.keys().map(|k| k.len() as u64).max().unwrap_or(1);
+            let max_vocab = vocab.iter().map(|(k, _)| k.len() as u64).max().unwrap_or(1);
             let max_added = raw_entries
                 .iter()
                 .chain(norm_entries.iter())
@@ -1841,8 +1831,7 @@ impl MetaspaceBpe {
         let verified_with_id: Vec<(u32, &str)> = if let Some(tree) = merge_tree {
             let mut verified_keys: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
             let mut uncertain: Vec<(&str, u32)> = Vec::new();
-            for (key, &id) in &vocab {
-                let k = key.as_ref();
+            for (k, id) in vocab.iter() {
                 if !qualifies_verified(k) {
                     continue;
                 }
@@ -1892,21 +1881,30 @@ impl MetaspaceBpe {
             #[cfg(feature = "parallel")]
             {
                 use rayon::prelude::*;
-                let keys: Vec<(&str, u32)> = vocab
-                    .iter()
-                    .filter(|(k, _)| qualifies_verified(k))
-                    .map(|(k, &id)| (k.as_ref(), id))
-                    .collect();
-                keys.par_iter()
-                    .filter_map(|&(key, id)| may_be_single(key, id).then_some((id, key)))
-                    .collect()
+                if let Some(slice) = vocab.as_unique_slice() {
+                    slice
+                        .par_iter()
+                        .filter_map(|(k, id)| {
+                            let key = k.as_ref();
+                            (qualifies_verified(key) && may_be_single(key, *id))
+                                .then_some((*id, key))
+                        })
+                        .collect()
+                } else {
+                    let keys: Vec<(&str, u32)> = vocab
+                        .iter()
+                        .filter(|&(k, _)| qualifies_verified(k))
+                        .collect();
+                    keys.par_iter()
+                        .filter_map(|&(key, id)| may_be_single(key, id).then_some((id, key)))
+                        .collect()
+                }
             }
             #[cfg(not(feature = "parallel"))]
             {
                 vocab
                     .iter()
-                    .filter_map(|(key, &id)| {
-                        let k = key.as_ref();
+                    .filter_map(|(k, id)| {
                         (qualifies_verified(k) && may_be_single(k, id)).then_some((id, k))
                     })
                     .collect()

@@ -380,14 +380,14 @@ fn parse_f64(s: &str, pos: usize) -> Option<(f64, usize)> {
 }
 
 /// Find pretty-printed `\n` split positions where the last non-whitespace byte before `\n`
-/// is `,` (and when `require_bracket` is true, preceded by `]`). In RFC-8259 JSON, `\n` never
+/// is `,` (and when `preceding` is `Some(ch)`, preceded by `ch`). In RFC-8259 JSON, `\n` never
 /// appears inside a string literal, so every returned byte offset is an exact entry boundary
 /// and a guaranteed UTF-8 char boundary.
 #[cfg(feature = "parallel")]
 fn find_pretty_entry_splits(
     inner: &[u8],
     min_chunk_bytes: usize,
-    require_bracket: bool,
+    preceding: Option<u8>,
 ) -> Vec<usize> {
     let n = inner.len();
     let threads = rayon::current_num_threads();
@@ -418,12 +418,12 @@ fn find_pretty_entry_splits(
             }
             if p > 0 && inner[p - 1] == b',' {
                 let mut ok = true;
-                if require_bracket {
+                if let Some(req) = preceding {
                     let mut q = p - 1;
                     while q > 0 && matches!(inner[q - 1], b' ' | b'\t' | b'\r') {
                         q -= 1;
                     }
-                    ok = q > 0 && inner[q - 1] == b']';
+                    ok = q > 0 && inner[q - 1] == req;
                 }
                 if ok {
                     found = Some(nl + 1);
@@ -443,7 +443,344 @@ fn find_pretty_entry_splits(
     splits
 }
 
-#[cfg(feature = "parallel")]
+#[inline(always)]
+fn hash_vocab_key(bytes: &[u8], seed: u64) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = seed ^ (bytes.len() as u64).wrapping_mul(K);
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for &c in chunks {
+        let w = u64::from_le_bytes(c);
+        h = (h ^ w).wrapping_mul(K);
+        h ^= h >> 33;
+    }
+    if !rem.is_empty() {
+        let mut tail = 0u64;
+        for (i, &b) in rem.iter().enumerate() {
+            tail |= (b as u64) << (i * 8);
+        }
+        h = (h ^ tail).wrapping_mul(K);
+        h ^= h >> 33;
+    }
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^ (h >> 33)
+}
+
+#[inline(always)]
+fn pack_vocab_slot(hash: u64, entry_idx: usize) -> u64 {
+    (hash & 0xffff_ffff_0000_0000) | ((entry_idx as u64) + 1)
+}
+
+/// Compact read-only vocabulary lookup (`&str -> u32`) built from parallel JSON chunks via
+/// 16-bucket open addressing and all-zero `calloc` slot storage (~4 MB for 262K tokens vs ~17 MB
+/// for `FxHashMap`), preserving exact last-key-wins semantics on duplicate keys.
+pub(crate) struct FastVocab<'a> {
+    entries: Vec<(Cow<'a, str>, u32)>,
+    /// High 32 bits = hash tag, low 32 bits = `entry_idx + 1` (`0` = empty slot).
+    slots: Vec<u64>,
+    mask: usize,
+    seed: u64,
+    has_duplicates: bool,
+    live_len: usize,
+}
+
+impl<'a> FastVocab<'a> {
+    pub(crate) fn empty() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: vec![0u64; 16],
+            mask: 15,
+            seed: crate::backends::bpe::random_hash_seed(),
+            has_duplicates: false,
+            live_len: 0,
+        }
+    }
+
+    pub(crate) fn from_fx_map(map: FxHashMap<Cow<'a, str>, u32>) -> Self {
+        let entries: Vec<(Cow<'a, str>, u32)> = map.into_iter().collect();
+        Self::from_entries_serial(entries)
+    }
+
+    fn from_entries_serial(entries: Vec<(Cow<'a, str>, u32)>) -> Self {
+        if entries.is_empty() {
+            return Self::empty();
+        }
+        let cap = entries
+            .len()
+            .saturating_mul(8)
+            .checked_div(5)
+            .unwrap_or(16)
+            .max(16)
+            .next_power_of_two();
+        let mask = cap - 1;
+        let seed = crate::backends::bpe::random_hash_seed();
+        let mut slots = vec![0u64; cap];
+        let mut has_duplicates = false;
+        let mut live_len = 0usize;
+        for (idx, (key, _)) in entries.iter().enumerate() {
+            let h = hash_vocab_key(key.as_bytes(), seed);
+            let tag_slot = pack_vocab_slot(h, idx);
+            let tag = tag_slot & 0xffff_ffff_0000_0000;
+            let mut pos = (h as usize) & mask;
+            loop {
+                let s = slots[pos];
+                if s == 0 {
+                    slots[pos] = tag_slot;
+                    live_len += 1;
+                    break;
+                }
+                if (s & 0xffff_ffff_0000_0000) == tag {
+                    let prev_idx = ((s as u32) - 1) as usize;
+                    if entries[prev_idx].0.as_ref() == key.as_ref() {
+                        slots[pos] = tag_slot;
+                        has_duplicates = true;
+                        break;
+                    }
+                }
+                pos = (pos + 1) & mask;
+            }
+        }
+        Self {
+            entries,
+            slots,
+            mask,
+            seed,
+            has_duplicates,
+            live_len,
+        }
+    }
+
+    #[cfg(feature = "parallel")]
+    fn from_chunks_parallel(chunks: Vec<Vec<(Cow<'a, str>, u32)>>) -> Self {
+        use rayon::prelude::*;
+        let total: usize = chunks.iter().map(Vec::len).sum();
+        if total == 0 {
+            return Self::empty();
+        }
+        if total < 32_768 || chunks.len() < 2 || rayon::current_num_threads() <= 1 {
+            let mut entries = Vec::with_capacity(total);
+            for chunk in chunks {
+                entries.extend(chunk);
+            }
+            return Self::from_entries_serial(entries);
+        }
+        let cap = total
+            .saturating_mul(8)
+            .checked_div(5)
+            .unwrap_or(16)
+            .max(16)
+            .next_power_of_two();
+        let mask = cap - 1;
+        let seed = crate::backends::bpe::random_hash_seed();
+        const BUCKETS: usize = 16;
+        const BUCKET_BITS: u32 = 4;
+        let shift = cap.ilog2() - BUCKET_BITS;
+        let bucket_cap = cap >> BUCKET_BITS;
+
+        let mut bases = Vec::with_capacity(chunks.len());
+        let mut running = 0usize;
+        for chunk in &chunks {
+            bases.push(running);
+            running += chunk.len();
+        }
+
+        type BucketEntry = (u64, u32, usize);
+        let per_chunk: Vec<[Vec<BucketEntry>; BUCKETS]> = chunks
+            .par_iter()
+            .zip(bases.par_iter().copied())
+            .map(|(chunk, base)| {
+                let est = (chunk.len() / BUCKETS).max(16);
+                let mut buckets: [Vec<BucketEntry>; BUCKETS] =
+                    std::array::from_fn(|_| Vec::with_capacity(est));
+                for (i, (key, _)) in chunk.iter().enumerate() {
+                    let h = hash_vocab_key(key.as_bytes(), seed);
+                    let pos = (h as usize) & mask;
+                    let b = pos >> shift;
+                    buckets[b].push((h, (base + i) as u32, pos - (b << shift)));
+                }
+                buckets
+            })
+            .collect();
+
+        let mut entries = Vec::with_capacity(total);
+        for chunk in chunks {
+            entries.extend(chunk);
+        }
+
+        let mut slots = vec![0u64; cap];
+        let entries_ref = &entries;
+        type BucketOut = (usize, bool, Vec<(u64, u32)>);
+        let bucket_results: Vec<BucketOut> = slots
+            .par_chunks_mut(bucket_cap)
+            .enumerate()
+            .map(|(b, slice)| {
+                let mut live = 0usize;
+                let mut dup = false;
+                let mut overflow = Vec::new();
+                for chunk_buckets in &per_chunk {
+                    for &(h, idx_u32, mut pos) in &chunk_buckets[b] {
+                        let idx = idx_u32 as usize;
+                        let key = entries_ref[idx].0.as_ref();
+                        let tag_slot = pack_vocab_slot(h, idx);
+                        let tag = tag_slot & 0xffff_ffff_0000_0000;
+                        loop {
+                            if pos == bucket_cap {
+                                overflow.push((h, idx_u32));
+                                break;
+                            }
+                            let s = slice[pos];
+                            if s == 0 {
+                                slice[pos] = tag_slot;
+                                live += 1;
+                                break;
+                            }
+                            if (s & 0xffff_ffff_0000_0000) == tag {
+                                let prev_idx = ((s as u32) - 1) as usize;
+                                if entries_ref[prev_idx].0.as_ref() == key {
+                                    slice[pos] = tag_slot;
+                                    dup = true;
+                                    break;
+                                }
+                            }
+                            pos += 1;
+                        }
+                    }
+                }
+                (live, dup, overflow)
+            })
+            .collect();
+
+        let mut live_len = 0usize;
+        let mut has_duplicates = false;
+        let mut all_overflow = Vec::new();
+        for (live, dup, ov) in bucket_results {
+            live_len += live;
+            has_duplicates |= dup;
+            all_overflow.extend(ov);
+        }
+        if !all_overflow.is_empty() {
+            all_overflow.sort_unstable_by_key(|&(_, idx)| idx);
+            for (h, idx_u32) in all_overflow {
+                let idx = idx_u32 as usize;
+                let key = entries[idx].0.as_ref();
+                let tag_slot = pack_vocab_slot(h, idx);
+                let tag = tag_slot & 0xffff_ffff_0000_0000;
+                let mut pos = (h as usize) & mask;
+                loop {
+                    let s = slots[pos];
+                    if s == 0 {
+                        slots[pos] = tag_slot;
+                        live_len += 1;
+                        break;
+                    }
+                    if (s & 0xffff_ffff_0000_0000) == tag {
+                        let prev_idx = ((s as u32) - 1) as usize;
+                        if entries[prev_idx].0.as_ref() == key {
+                            slots[pos] = tag_slot;
+                            has_duplicates = true;
+                            break;
+                        }
+                    }
+                    pos = (pos + 1) & mask;
+                }
+            }
+        }
+        Self {
+            entries,
+            slots,
+            mask,
+            seed,
+            has_duplicates,
+            live_len,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn len(&self) -> usize {
+        self.live_len
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, key: &str) -> Option<u32> {
+        if self.live_len == 0 {
+            return None;
+        }
+        let h = hash_vocab_key(key.as_bytes(), self.seed);
+        let tag = h & 0xffff_ffff_0000_0000;
+        let mut pos = (h as usize) & self.mask;
+        loop {
+            let s = self.slots[pos];
+            if s == 0 {
+                return None;
+            }
+            if (s & 0xffff_ffff_0000_0000) == tag {
+                let idx = ((s as u32) - 1) as usize;
+                let (ref k, id) = self.entries[idx];
+                if k.as_ref() == key {
+                    return Some(id);
+                }
+            }
+            pos = (pos + 1) & self.mask;
+        }
+    }
+
+    /// Returns the flat backing slice when no duplicate keys exist (enabling zero-copy `par_iter`).
+    #[cfg(feature = "parallel")]
+    #[inline]
+    pub(crate) fn as_unique_slice(&self) -> Option<&[(Cow<'a, str>, u32)]> {
+        (!self.has_duplicates).then_some(&self.entries)
+    }
+
+    pub(crate) fn iter(&self) -> FastVocabIter<'_, 'a> {
+        FastVocabIter {
+            vocab: self,
+            pos: 0,
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<(Cow<'a, str>, u32)> {
+        if !self.has_duplicates {
+            return self.entries;
+        }
+        let mut out = Vec::with_capacity(self.live_len);
+        for &s in &self.slots {
+            if s != 0 {
+                let idx = ((s as u32) - 1) as usize;
+                let (ref k, id) = self.entries[idx];
+                out.push((k.clone(), id));
+            }
+        }
+        out
+    }
+}
+
+pub(crate) struct FastVocabIter<'v, 'a> {
+    vocab: &'v FastVocab<'a>,
+    pos: usize,
+}
+
+impl<'v, 'a> Iterator for FastVocabIter<'v, 'a> {
+    type Item = (&'v str, u32);
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        if !self.vocab.has_duplicates {
+            let (k, id) = self.vocab.entries.get(self.pos)?;
+            self.pos += 1;
+            return Some((k.as_ref(), *id));
+        }
+        while self.pos < self.vocab.slots.len() {
+            let s = self.vocab.slots[self.pos];
+            self.pos += 1;
+            if s != 0 {
+                let idx = ((s as u32) - 1) as usize;
+                let (ref k, id) = self.vocab.entries[idx];
+                return Some((k.as_ref(), id));
+            }
+        }
+        None
+    }
+}
+
 fn parse_vocab_chunk(
     chunk: &[u8],
     expect_trailing_comma: bool,
@@ -476,19 +813,19 @@ fn parse_vocab_chunk(
     None
 }
 
-/// Parse a `"vocab": { "token": id, ... }` JSON object into `FxHashMap<Cow<'_, str>, u32>`.
-/// Validates UTF-8 and every JSON token in parallel on pretty-printed multi-MB vocabularies.
-pub(crate) fn parse_vocab_map(vocab_raw: &[u8]) -> Option<FxHashMap<Cow<'_, str>, u32>> {
+/// Parse a `"vocab": { "token": id, ... }` JSON object directly into a compact [`FastVocab`].
+/// Validates UTF-8, parses entries, and populates hash buckets in parallel on large vocabularies.
+pub(crate) fn parse_fast_vocab(vocab_raw: &[u8]) -> Option<FastVocab<'_>> {
     if vocab_raw.len() < 2 || vocab_raw[0] != b'{' || vocab_raw[vocab_raw.len() - 1] != b'}' {
         return None;
     }
     let inner = trim_ws(&vocab_raw[1..vocab_raw.len() - 1]);
     if inner.is_empty() {
-        return Some(FxHashMap::default());
+        return Some(FastVocab::empty());
     }
     #[cfg(feature = "parallel")]
     {
-        let splits = find_pretty_entry_splits(inner, 65_536, false);
+        let splits = find_pretty_entry_splits(inner, 65_536, None);
         if splits.len() >= 3 {
             use rayon::prelude::*;
             type VocabEntry<'a> = (Cow<'a, str>, u32);
@@ -498,44 +835,11 @@ pub(crate) fn parse_vocab_map(vocab_raw: &[u8]) -> Option<FxHashMap<Cow<'_, str>
                 .map(|c| parse_vocab_chunk(&inner[splits[c]..splits[c + 1]], c + 1 < num_chunks))
                 .collect();
             let chunks = parsed_chunks?;
-            let total: usize = chunks.iter().map(Vec::len).sum();
-            let mut map = FxHashMap::with_capacity_and_hasher(total, Default::default());
-            for chunk in chunks {
-                for (k, v) in chunk {
-                    map.insert(k, v);
-                }
-            }
-            return Some(map);
+            return Some(FastVocab::from_chunks_parallel(chunks));
         }
     }
-    let s = std::str::from_utf8(inner).ok()?;
-    let bytes = s.as_bytes();
-    let mut map = FxHashMap::with_capacity_and_hasher(
-        (bytes.len() / 20).clamp(16, 262_144),
-        Default::default(),
-    );
-    let mut i = 0usize;
-    loop {
-        let (key, next) = parse_json_str(s, i)?;
-        i = skip_ws(bytes, next);
-        if bytes.get(i) != Some(&b':') {
-            return None;
-        }
-        i = skip_ws(bytes, i + 1);
-        let (val, next) = parse_u32(bytes, i)?;
-        map.insert(key, val);
-        i = skip_ws(bytes, next);
-        if i == bytes.len() {
-            return Some(map);
-        }
-        if bytes[i] != b',' {
-            return None;
-        }
-        i = skip_ws(bytes, i + 1);
-        if i == bytes.len() {
-            return None;
-        }
-    }
+    let entries = parse_vocab_chunk(inner, false)?;
+    Some(FastVocab::from_entries_serial(entries))
 }
 
 /// Partition a `"merges": [...]` JSON array into independent chunks for fused zero-copy
@@ -555,7 +859,7 @@ pub(crate) fn split_merges_chunks(merges_raw: &[u8]) -> Option<Vec<MergeChunk<'_
     };
     #[cfg(feature = "parallel")]
     {
-        let splits = find_pretty_entry_splits(inner, 65_536, pair_mode);
+        let splits = find_pretty_entry_splits(inner, 65_536, pair_mode.then_some(b']'));
         if splits.len() >= 3 {
             let num_chunks = splits.len() - 1;
             let chunks = (0..num_chunks)
@@ -689,7 +993,7 @@ pub(crate) fn parse_unigram_vocab(vocab_raw: &[u8]) -> Option<Vec<(Cow<'_, str>,
     }
     #[cfg(feature = "parallel")]
     {
-        let splits = find_pretty_entry_splits(inner, 65_536, true);
+        let splits = find_pretty_entry_splits(inner, 65_536, Some(b']'));
         if splits.len() >= 3 {
             use rayon::prelude::*;
             type UniEntry<'a> = (Cow<'a, str>, f64);
@@ -708,6 +1012,425 @@ pub(crate) fn parse_unigram_vocab(vocab_raw: &[u8]) -> Option<Vec<(Cow<'_, str>,
         }
     }
     parse_unigram_chunk(inner, false)
+}
+
+/// Extract top-level `"vocab"` array from a Mistral Tekken JSON payload, replacing `"vocab"` with
+/// `[]` in `meta_json` so `serde_json` parses `config` and `special_tokens` with full fidelity.
+pub(crate) fn extract_tekken_sections(bytes: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    let mut i = skip_ws(bytes, 0);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i = skip_ws(bytes, i + 1);
+    if bytes.get(i) == Some(&b'}') {
+        return None;
+    }
+    let mut vocab_span: Option<(usize, usize)> = None;
+    loop {
+        let key_pos = i;
+        let (key, v_start) = read_unescaped_key(bytes, i)?;
+        let v_end = if key == b"vocab" {
+            if vocab_span.is_some() || bytes.get(v_start) != Some(&b'[') {
+                return None;
+            }
+            let end = find_section_end(bytes, key_pos, v_start, b']')?;
+            vocab_span = Some((v_start, end));
+            end
+        } else {
+            skip_value(bytes, v_start)?
+        };
+        i = skip_ws(bytes, v_end);
+        match *bytes.get(i)? {
+            b',' => i = skip_ws(bytes, i + 1),
+            b'}' => {
+                if skip_ws(bytes, i + 1) != bytes.len() {
+                    return None;
+                }
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let (vs, ve) = vocab_span?;
+    let mut meta_json = Vec::with_capacity(bytes.len().saturating_sub(ve - vs) + 4);
+    meta_json.extend_from_slice(&bytes[..vs]);
+    meta_json.extend_from_slice(b"[]");
+    meta_json.extend_from_slice(&bytes[ve..]);
+    Some((meta_json, &bytes[vs..ve]))
+}
+
+struct TekkenChunkOut {
+    entries_seen: usize,
+    first_rank: Option<u32>,
+    arena: Vec<u8>,
+    spans: Vec<(u32, u32, u32)>,
+}
+
+fn parse_tekken_chunk(
+    chunk: &[u8],
+    count: usize,
+    expect_trailing_comma: bool,
+) -> Option<TekkenChunkOut> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let s = std::str::from_utf8(chunk).ok()?;
+    let bytes = s.as_bytes();
+    let mut i = skip_ws(bytes, 0);
+    let mut entries_seen = 0usize;
+    let mut first_rank: Option<u32> = None;
+    let mut expected_rank: Option<u32> = None;
+    let mut arena = Vec::with_capacity((bytes.len() / 16).max(64));
+    let mut spans = Vec::with_capacity((bytes.len() / 90).max(16));
+    while i < bytes.len() {
+        if bytes[i] != b'{' {
+            return None;
+        }
+        i = skip_ws(bytes, i + 1);
+        let mut rank: Option<u32> = None;
+        let mut token_bytes: Option<Cow<'_, str>> = None;
+        if bytes.get(i) == Some(&b'}') {
+            return None;
+        }
+        loop {
+            let (k, v_start) = read_unescaped_key(bytes, i)?;
+            let v_end = if k == b"rank" {
+                if rank.is_some() {
+                    return None;
+                }
+                let (r, end) = parse_u32(bytes, v_start)?;
+                rank = Some(r);
+                end
+            } else if k == b"token_bytes" {
+                if token_bytes.is_some() {
+                    return None;
+                }
+                let (tb, end) = parse_json_str(s, v_start)?;
+                token_bytes = Some(tb);
+                end
+            } else {
+                skip_value(bytes, v_start)?
+            };
+            i = skip_ws(bytes, v_end);
+            match *bytes.get(i)? {
+                b',' => i = skip_ws(bytes, i + 1),
+                b'}' => {
+                    i = skip_ws(bytes, i + 1);
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        let r = rank?;
+        let tb = token_bytes?;
+        if first_rank.is_none() {
+            first_rank = Some(r);
+        }
+        if (r as usize) < count {
+            if let Some(exp) = expected_rank
+                && r != exp
+            {
+                return None;
+            }
+            expected_rank = r.checked_add(1);
+            let start = arena.len();
+            STANDARD.decode_vec(tb.as_bytes(), &mut arena).ok()?;
+            let end = arena.len();
+            if end == start {
+                return None;
+            }
+            spans.push((u32::try_from(start).ok()?, u32::try_from(end).ok()?, r));
+        }
+        entries_seen += 1;
+        if i == bytes.len() {
+            return (!expect_trailing_comma).then_some(TekkenChunkOut {
+                entries_seen,
+                first_rank,
+                arena,
+                spans,
+            });
+        }
+        if bytes[i] != b',' {
+            return None;
+        }
+        i = skip_ws(bytes, i + 1);
+        if i == bytes.len() {
+            return expect_trailing_comma.then_some(TekkenChunkOut {
+                entries_seen,
+                first_rank,
+                arena,
+                spans,
+            });
+        }
+    }
+    None
+}
+
+pub(crate) type RankedArenaSpans = (Vec<u8>, Vec<(u32, u32, u32)>);
+
+/// Parse and base64-decode the active `0..count` prefix of a Tekken `"vocab"` JSON array in parallel.
+/// Returns `None` on any unexpected syntax, empty token, or out-of-order rank so the caller falls
+/// back cleanly to `serde_json` for exact error diagnostics.
+pub(crate) fn parse_tekken_vocab(vocab_raw: &[u8], count: usize) -> Option<RankedArenaSpans> {
+    if vocab_raw.len() < 2 || vocab_raw[0] != b'[' || vocab_raw[vocab_raw.len() - 1] != b']' {
+        return None;
+    }
+    let inner = trim_ws(&vocab_raw[1..vocab_raw.len() - 1]);
+    if inner.is_empty() {
+        return (count == 0).then(|| (Vec::new(), Vec::new()));
+    }
+    #[cfg(feature = "parallel")]
+    {
+        let splits = find_pretty_entry_splits(inner, 65_536, Some(b'}'));
+        if splits.len() >= 3 {
+            use rayon::prelude::*;
+            let num_chunks = splits.len() - 1;
+            let chunks: Option<Vec<TekkenChunkOut>> = (0..num_chunks)
+                .into_par_iter()
+                .map(|c| {
+                    parse_tekken_chunk(&inner[splits[c]..splits[c + 1]], count, c + 1 < num_chunks)
+                })
+                .collect();
+            let chunks = chunks?;
+            let mut seen_before = 0usize;
+            let mut total_arena = 0usize;
+            let mut total_spans = 0usize;
+            for ch in &chunks {
+                if seen_before < count {
+                    let first_r = ch.first_rank?;
+                    if first_r as usize != seen_before {
+                        return None;
+                    }
+                }
+                seen_before += ch.entries_seen;
+                total_arena += ch.arena.len();
+                total_spans += ch.spans.len();
+            }
+            if seen_before < count || total_spans != count {
+                return None;
+            }
+            let mut arena = Vec::with_capacity(total_arena);
+            let mut spans = Vec::with_capacity(total_spans);
+            for ch in chunks {
+                let off = u32::try_from(arena.len()).ok()?;
+                arena.extend_from_slice(&ch.arena);
+                for (s, e, r) in ch.spans {
+                    spans.push((s.checked_add(off)?, e.checked_add(off)?, r));
+                }
+            }
+            return Some((arena, spans));
+        }
+    }
+    let ch = parse_tekken_chunk(inner, count, false)?;
+    if ch.entries_seen < count || ch.spans.len() != count || (count > 0 && ch.first_rank != Some(0))
+    {
+        return None;
+    }
+    Some((ch.arena, ch.spans))
+}
+
+struct GrokChunkOut {
+    arena: Vec<u8>,
+    spans: Vec<(u32, u32, u32)>,
+}
+
+fn parse_grok_chunk(chunk: &[u8], expect_trailing_comma: bool) -> Option<GrokChunkOut> {
+    let mut i = skip_ws(chunk, 0);
+    let mut arena = Vec::with_capacity((chunk.len() / 8).max(64));
+    let mut spans = Vec::with_capacity((chunk.len() / 64).max(16));
+    let mut tmp = Vec::with_capacity(64);
+    while i < chunk.len() {
+        if chunk[i] != b'{' {
+            return None;
+        }
+        i = skip_ws(chunk, i + 1);
+        if chunk.get(i) == Some(&b'}') {
+            return None;
+        }
+        let mut token: Option<u32> = None;
+        let mut saw_bytes = false;
+        let mut all_ascii_word = true;
+        tmp.clear();
+        loop {
+            let (k, v_start) = read_unescaped_key(chunk, i)?;
+            let v_end = if k == b"bytes" {
+                if saw_bytes || chunk.get(v_start) != Some(&b'[') {
+                    return None;
+                }
+                saw_bytes = true;
+                let mut bi = skip_ws(chunk, v_start + 1);
+                if chunk.get(bi) == Some(&b']') {
+                    // Empty token falls back to serde_json/HashMap path.
+                    return None;
+                }
+                loop {
+                    let (v, next) = parse_u32(chunk, bi)?;
+                    if v > 255 {
+                        return None;
+                    }
+                    let b = v as u8;
+                    if all_ascii_word {
+                        if b.is_ascii_alphabetic() || b == b' ' {
+                            tmp.push(b);
+                        } else {
+                            all_ascii_word = false;
+                        }
+                    }
+                    bi = skip_ws(chunk, next);
+                    match *chunk.get(bi)? {
+                        b',' => bi = skip_ws(chunk, bi + 1),
+                        b']' => break bi + 1,
+                        _ => return None,
+                    }
+                }
+            } else if k == b"token" {
+                if token.is_some() {
+                    return None;
+                }
+                let (t, next) = parse_u32(chunk, v_start)?;
+                token = Some(t);
+                next
+            } else {
+                skip_value(chunk, v_start)?
+            };
+            i = skip_ws(chunk, v_end);
+            match *chunk.get(i)? {
+                b',' => i = skip_ws(chunk, i + 1),
+                b'}' => {
+                    i = skip_ws(chunk, i + 1);
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        let tok = token?;
+        if !saw_bytes {
+            return None;
+        }
+        if all_ascii_word && !tmp.is_empty() {
+            let start = u32::try_from(arena.len()).ok()?;
+            arena.extend_from_slice(&tmp);
+            let end = u32::try_from(arena.len()).ok()?;
+            spans.push((start, end, tok));
+        }
+        if i == chunk.len() {
+            return (!expect_trailing_comma).then_some(GrokChunkOut { arena, spans });
+        }
+        if chunk[i] != b',' {
+            return None;
+        }
+        i = skip_ws(chunk, i + 1);
+        if i == chunk.len() {
+            return expect_trailing_comma.then_some(GrokChunkOut { arena, spans });
+        }
+    }
+    None
+}
+
+/// Fast zero-HashMap parser for xAI Grok `tokenizer.tok.json` `"regular_tokens"`, filtering
+/// ASCII alphabetic/space word-rank entries directly into a flat arena + spans (in parallel on
+/// large payloads). Returns `None` on any unexpected syntax so caller falls back to `serde_json`.
+pub(crate) fn parse_grok_word_ranks(bytes: &[u8]) -> Option<RankedArenaSpans> {
+    let mut i = skip_ws(bytes, 0);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i = skip_ws(bytes, i + 1);
+    if bytes.get(i) == Some(&b'}') {
+        return None;
+    }
+    let mut reg_span: Option<(usize, usize)> = None;
+    loop {
+        let key_pos = i;
+        let (key, v_start) = read_unescaped_key(bytes, i)?;
+        let v_end = if key == b"regular_tokens" {
+            if reg_span.is_some() || bytes.get(v_start) != Some(&b'[') {
+                return None;
+            }
+            let first_inner = skip_ws(bytes, v_start + 1);
+            let end = if bytes.get(first_inner) == Some(&b']') {
+                first_inner + 1
+            } else if let Some(rel) = memchr::memmem::find(&bytes[v_start + 1..], b"}]") {
+                v_start + 1 + rel + 2
+            } else {
+                find_section_end(bytes, key_pos, v_start, b']')?
+            };
+            reg_span = Some((v_start, end));
+            end
+        } else {
+            skip_value(bytes, v_start)?
+        };
+        i = skip_ws(bytes, v_end);
+        match *bytes.get(i)? {
+            b',' => i = skip_ws(bytes, i + 1),
+            b'}' => {
+                if skip_ws(bytes, i + 1) != bytes.len() {
+                    return None;
+                }
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let (rs, re) = reg_span?;
+    // Validate all JSON outside `"regular_tokens"` via `serde_json` (typically < 10 KiB).
+    let mut meta_json = Vec::with_capacity(bytes.len().saturating_sub(re - rs) + 4);
+    meta_json.extend_from_slice(&bytes[..rs]);
+    meta_json.extend_from_slice(b"[]");
+    meta_json.extend_from_slice(&bytes[re..]);
+    serde_json::from_slice::<serde::de::IgnoredAny>(&meta_json).ok()?;
+
+    let reg_raw = &bytes[rs..re];
+    if reg_raw.len() < 2 || reg_raw[0] != b'[' || reg_raw[reg_raw.len() - 1] != b']' {
+        return None;
+    }
+    let inner = trim_ws(&reg_raw[1..reg_raw.len() - 1]);
+    if inner.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+    #[cfg(feature = "parallel")]
+    if inner.len() >= 262_144 && rayon::current_num_threads() > 1 {
+        use rayon::prelude::*;
+        let threads = rayon::current_num_threads().min(16);
+        let chunk_target = (inner.len() / threads).max(131_072);
+        let mut splits = Vec::with_capacity(threads + 1);
+        splits.push(0usize);
+        let mut cursor = chunk_target;
+        while cursor + 64 < inner.len() {
+            let Some(rel) = memchr::memmem::find(&inner[cursor..], b"},") else {
+                break;
+            };
+            let cut = cursor + rel + 2;
+            let next = skip_ws(inner, cut);
+            if inner.get(next) == Some(&b'{') {
+                splits.push(cut);
+                cursor = cut + chunk_target;
+            } else {
+                cursor = cut;
+            }
+        }
+        splits.push(inner.len());
+        if splits.len() >= 3 {
+            let num_chunks = splits.len() - 1;
+            let chunks: Option<Vec<GrokChunkOut>> = (0..num_chunks)
+                .into_par_iter()
+                .map(|c| parse_grok_chunk(&inner[splits[c]..splits[c + 1]], c + 1 < num_chunks))
+                .collect();
+            let chunks = chunks?;
+            let total_arena: usize = chunks.iter().map(|c| c.arena.len()).sum();
+            let total_spans: usize = chunks.iter().map(|c| c.spans.len()).sum();
+            let mut arena = Vec::with_capacity(total_arena);
+            let mut spans = Vec::with_capacity(total_spans);
+            for ch in chunks {
+                let off = u32::try_from(arena.len()).ok()?;
+                arena.extend_from_slice(&ch.arena);
+                for (s, e, r) in ch.spans {
+                    spans.push((s.checked_add(off)?, e.checked_add(off)?, r));
+                }
+            }
+            return Some((arena, spans));
+        }
+    }
+    let ch = parse_grok_chunk(inner, false)?;
+    Some((ch.arena, ch.spans))
 }
 
 #[cfg(test)]
@@ -746,11 +1469,11 @@ mod tests {
         assert_eq!(meta["model"]["vocab"], serde_json::json!({}));
         assert_eq!(meta["model"]["merges"], serde_json::json!([]));
 
-        let vocab = parse_vocab_map(sec.vocab_raw).expect("vocab map");
+        let vocab = parse_fast_vocab(sec.vocab_raw).expect("vocab map");
         assert_eq!(vocab.len(), 3);
-        assert_eq!(vocab.get("a"), Some(&0));
-        assert_eq!(vocab.get("b"), Some(&1));
-        assert_eq!(vocab.get("a\"b\\c\n\x1f😀"), Some(&2));
+        assert_eq!(vocab.get("a"), Some(0));
+        assert_eq!(vocab.get("b"), Some(1));
+        assert_eq!(vocab.get("a\"b\\c\n\x1f😀"), Some(2));
 
         let chunks = split_merges_chunks(sec.merges_raw.unwrap()).expect("merge chunks");
         let mut pairs = Vec::new();
@@ -772,9 +1495,9 @@ mod tests {
         // Compact string merges + Unigram vocab.
         let compact = br#"{"model":{"type":"BPE","vocab":{"x":10,"y":20},"merges":["x y"]}}"#;
         let sec2 = extract_hf_model_sections(compact).expect("extract compact");
-        let v2 = parse_vocab_map(sec2.vocab_raw).expect("compact vocab");
-        assert_eq!(v2.get("x"), Some(&10));
-        assert_eq!(v2.get("y"), Some(&20));
+        let v2 = parse_fast_vocab(sec2.vocab_raw).expect("compact vocab");
+        assert_eq!(v2.get("x"), Some(10));
+        assert_eq!(v2.get("y"), Some(20));
         let ch2 = split_merges_chunks(sec2.merges_raw.unwrap()).expect("compact merges");
         let mut p2 = Vec::new();
         ch2[0]
@@ -812,11 +1535,11 @@ mod tests {
     #[test]
     fn rejects_malformed_json_controls_trailing_commas_and_duplicates() {
         // Unescaped control byte inside string must fail fast parser (triggering serde_json error).
-        assert!(parse_vocab_map(b"{\"a\x01b\": 0}").is_none());
+        assert!(parse_fast_vocab(b"{\"a\x01b\": 0}").is_none());
         // Trailing comma must be rejected.
-        assert!(parse_vocab_map(b"{\"a\": 0,}").is_none());
+        assert!(parse_fast_vocab(b"{\"a\": 0,}").is_none());
         // Leading zero integer must be rejected.
-        assert!(parse_vocab_map(b"{\"a\": 01}").is_none());
+        assert!(parse_fast_vocab(b"{\"a\": 01}").is_none());
         // Duplicate vocab key inside model triggers fallback.
         assert!(
             extract_hf_model_sections(br#"{"model":{"vocab":{"a":0},"vocab":{"b":1}}}"#).is_none()
@@ -849,9 +1572,16 @@ mod tests {
         merges_buf.push_str("    ]");
         uni_buf.push_str("    ]");
 
-        let vocab = parse_vocab_map(vocab_buf.as_bytes()).expect("large vocab");
+        let vocab = parse_fast_vocab(vocab_buf.as_bytes()).expect("large vocab");
         assert_eq!(vocab.len(), 8_000);
-        assert_eq!(vocab.get("tok_07999"), Some(&7_999));
+        assert_eq!(vocab.get("tok_07999"), Some(7_999));
+
+        // Duplicate keys across chunks must preserve last-key-wins semantics and exact iter() count.
+        let dup_vocab = parse_fast_vocab(br#"{"dup": 1, "keep": 2, "dup": 99}"#).unwrap();
+        assert_eq!(dup_vocab.len(), 2);
+        assert_eq!(dup_vocab.get("dup"), Some(99));
+        assert_eq!(dup_vocab.get("keep"), Some(2));
+        assert_eq!(dup_vocab.iter().count(), 2);
 
         let chunks = split_merges_chunks(merges_buf.as_bytes()).expect("large merges");
         let mut total = 0usize;
@@ -863,5 +1593,61 @@ mod tests {
         let uvocab = parse_unigram_vocab(uni_buf.as_bytes()).expect("large unigram");
         assert_eq!(uvocab.len(), 8_000);
         assert_eq!(uvocab[7_999].0.as_ref(), "▁tok_07999");
+    }
+
+    #[test]
+    fn extracts_and_parses_tekken_and_grok_payloads() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let mut tekken = String::from(
+            "{\n  \"config\": {\"default_vocab_size\": 4002, \"default_num_special_tokens\": 2, \"pattern\": \"(?s).+\"},\n  \"vocab\": [\n",
+        );
+        for i in 0..4_005u32 {
+            let b64 = STANDARD.encode(format!("tok_{i:04}").as_bytes());
+            let comma = if i + 1 < 4_005 { "," } else { "" };
+            tekken.push_str(&format!(
+                "    {{\"rank\": {i}, \"token_bytes\": \"{b64}\", \"token_str\": \"ignored\\\"{i}\"}}{comma}\n"
+            ));
+        }
+        tekken.push_str("  ],\n  \"special_tokens\": [{\"rank\": 0, \"token_str\": \"<unk>\"}]\n}");
+        let (meta_json, vocab_raw) =
+            extract_tekken_sections(tekken.as_bytes()).expect("extract tekken");
+        let meta: serde_json::Value = serde_json::from_slice(&meta_json).expect("tekken meta");
+        assert_eq!(meta["vocab"], serde_json::json!([]));
+        assert_eq!(meta["config"]["default_vocab_size"], 4002);
+        let (arena, spans) = parse_tekken_vocab(vocab_raw, 4000).expect("parse tekken");
+        assert_eq!(spans.len(), 4000);
+        assert_eq!(
+            &arena[spans[0].0 as usize..spans[0].1 as usize],
+            b"tok_0000"
+        );
+        assert_eq!(spans[3999].2, 3999);
+        assert_eq!(
+            &arena[spans[3999].0 as usize..spans[3999].1 as usize],
+            b"tok_3999"
+        );
+        // Out-of-order rank must return None (triggering serde_json fallback error).
+        assert!(
+            parse_tekken_vocab(
+                br#"[{"rank": 0, "token_bytes": "YQ=="}, {"rank": 2, "token_bytes": "Yg=="}]"#,
+                2
+            )
+            .is_none()
+        );
+
+        let grok = br#"{"reserved_tokens": 2, "regular_tokens": [{"bytes": [0], "token": 10}, {"bytes": [32, 72, 105], "token": 11}, {"bytes": [97, 98, 99], "token": 12}, {"bytes": [49, 50], "token": 13}], "vocab_size": 4}"#;
+        let (g_arena, g_spans) = parse_grok_word_ranks(grok).expect("parse grok");
+        assert_eq!(g_spans.len(), 2);
+        assert_eq!(
+            &g_arena[g_spans[0].0 as usize..g_spans[0].1 as usize],
+            b" Hi"
+        );
+        assert_eq!(g_spans[0].2, 11);
+        assert_eq!(
+            &g_arena[g_spans[1].0 as usize..g_spans[1].1 as usize],
+            b"abc"
+        );
+        assert_eq!(g_spans[1].2, 12);
+        // Invalid trailing JSON must fail fast path.
+        assert!(parse_grok_word_ranks(br#"{"regular_tokens": [], "bad": }"#).is_none());
     }
 }

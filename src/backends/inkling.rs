@@ -92,10 +92,11 @@ impl Encoder {
         if lengths.len() != size {
             return Err(bad());
         }
-        let ranks = RankTable::from_entries(
+        let ranks = RankTable::from_unique_entries(
             size,
             (0..size).map(|i| (&raw_arena[offsets[i]..offsets[i + 1]], i as Rank)),
-        )?;
+        )
+        .map_err(|_| bad())?;
         if !ranks.all_single_bytes() {
             return Err(bad());
         }
@@ -106,24 +107,139 @@ impl Encoder {
         let mut prefix = vec![None; size];
         let mut splits: Vec<Pair> = (0..size as Rank).map(|id| (id, id)).collect();
         let mut merges = MergeTable::with_capacity(size)?;
-        for id in 0..size as Rank {
-            let tok = &raw_arena[offsets[id as usize]..offsets[id as usize + 1]];
-            // Duplicate check: RankTable keeps the lowest rank for any duplicate byte sequence.
-            if ranks.get(tok) != Some(id) {
-                return Err(bad());
+        let lookup_slice = |slice: &[u8]| -> Option<Rank> {
+            let len = slice.len();
+            if len == 1 {
+                return Some(single_ranks[slice[0] as usize]);
             }
-            for cut in (1..tok.len()).rev() {
-                let Some(left) = ranks.get(&tok[..cut]) else {
+            let pmax = max_by_pair[u16::from_le_bytes([slice[0], slice[1]]) as usize] as usize;
+            if pmax == 0 || (pmax < 255 && len > pmax) {
+                return None;
+            }
+            ranks.get(slice)
+        };
+        #[cfg(feature = "parallel")]
+        let use_par = size >= 16_384 && rayon::current_num_threads() > 1;
+        #[cfg(not(feature = "parallel"))]
+        let use_par = false;
+        if use_par {
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                const CHUNK: usize = 8_192;
+                let num_chunks = size.div_ceil(CHUNK);
+                // Phase 1 (parallel): resolve read-only `prefix[id]` and descending candidate
+                // `(left, right)` pairs (`left < id && right < id`) into flat per-chunk buffers.
+                struct ChunkCands {
+                    start: usize,
+                    prefixes: Vec<Option<Rank>>,
+                    cand_ends: Vec<u32>,
+                    cands: Vec<Pair>,
+                }
+                let chunks: Vec<ChunkCands> = (0..num_chunks)
+                    .into_par_iter()
+                    .map(|c| {
+                        let start = c * CHUNK;
+                        let end = (start + CHUNK).min(size);
+                        let len = end - start;
+                        let mut prefixes = vec![None; len];
+                        let mut cand_ends = Vec::with_capacity(len);
+                        let mut cands = Vec::with_capacity(len * 2);
+                        for id in start..end {
+                            let id_r = id as Rank;
+                            let tok = &raw_arena[offsets[id]..offsets[id + 1]];
+                            if tok.len() == 2 {
+                                let left = single_ranks[tok[0] as usize];
+                                let right = single_ranks[tok[1] as usize];
+                                prefixes[id - start] = Some(left);
+                                if left < id_r && right < id_r {
+                                    cands.push((left, right));
+                                }
+                            } else if tok.len() > 2 {
+                                let mut pref = None;
+                                for cut in (1..tok.len()).rev() {
+                                    let Some(left) = lookup_slice(&tok[..cut]) else {
+                                        continue;
+                                    };
+                                    pref.get_or_insert(left);
+                                    if left >= id_r {
+                                        continue;
+                                    }
+                                    let Some(right) = lookup_slice(&tok[cut..]) else {
+                                        continue;
+                                    };
+                                    if right < id_r {
+                                        cands.push((left, right));
+                                    }
+                                }
+                                prefixes[id - start] = pref;
+                            }
+                            cand_ends.push(cands.len() as u32);
+                        }
+                        ChunkCands {
+                            start,
+                            prefixes,
+                            cand_ends,
+                            cands,
+                        }
+                    })
+                    .collect();
+                // Phase 2 (serial): validate candidates against evolving `splits` / `merges`.
+                for ch in chunks {
+                    prefix[ch.start..ch.start + ch.prefixes.len()].copy_from_slice(&ch.prefixes);
+                    let mut prev_end = 0usize;
+                    for (local_i, &end_u32) in ch.cand_ends.iter().enumerate() {
+                        let id = ch.start + local_i;
+                        let end_i = end_u32 as usize;
+                        if end_i > prev_end {
+                            let id_r = id as Rank;
+                            if offsets[id + 1] - offsets[id] == 2 {
+                                let (left, right) = ch.cands[prev_end];
+                                merges.insert_first(left, right, id_r, id_r);
+                                splits[id] = (left, right);
+                            } else {
+                                for &(left, right) in &ch.cands[prev_end..end_i] {
+                                    if Self::valid_table(&splits, &merges, left, right) {
+                                        merges.insert_first(left, right, id_r, id_r);
+                                        splits[id] = (left, right);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        prev_end = end_i;
+                    }
+                }
+            }
+        } else {
+            for id in 0..size as Rank {
+                let tok = &raw_arena[offsets[id as usize]..offsets[id as usize + 1]];
+                if tok.len() == 2 {
+                    let left = single_ranks[tok[0] as usize];
+                    let right = single_ranks[tok[1] as usize];
+                    prefix[id as usize] = Some(left);
+                    if left < id && right < id {
+                        merges.insert_first(left, right, id, id);
+                        splits[id as usize] = (left, right);
+                    }
                     continue;
-                };
-                prefix[id as usize].get_or_insert(left);
-                let Some(right) = ranks.get(&tok[cut..]) else {
-                    continue;
-                };
-                if left < id && right < id && Self::valid_table(&splits, &merges, left, right) {
-                    merges.insert_first(left, right, id, id);
-                    splits[id as usize] = (left, right);
-                    break;
+                }
+                for cut in (1..tok.len()).rev() {
+                    let Some(left) = lookup_slice(&tok[..cut]) else {
+                        continue;
+                    };
+                    prefix[id as usize].get_or_insert(left);
+                    if left >= id {
+                        continue;
+                    }
+                    let Some(right) = lookup_slice(&tok[cut..]) else {
+                        continue;
+                    };
+                    if right < id && Self::valid_table(&splits, &merges, left, right) {
+                        merges.insert_first(left, right, id, id);
+                        splits[id as usize] = (left, right);
+                        break;
+                    }
                 }
             }
         }

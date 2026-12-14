@@ -180,6 +180,18 @@ struct GrokEntry {
 }
 
 pub(crate) fn word_ranks(bytes: &[u8]) -> Result<CoreBPE, crate::Error> {
+    if let Some((arena, spans)) = crate::backends::hf_json::parse_grok_word_ranks(bytes)
+        && let Ok(bpe) = CoreBPE::from_unique_entries(
+            spans.len(),
+            spans
+                .iter()
+                .map(|&(s, e, rank)| (&arena[s as usize..e as usize], rank)),
+            Default::default(),
+            "(?s).+",
+        )
+    {
+        return Ok(bpe);
+    }
     let file: GrokFile =
         serde_json::from_slice(bytes).map_err(|e| crate::Error::Artifact(e.to_string()))?;
     // Only these byte sequences can participate in a merge inside an ASCII word.

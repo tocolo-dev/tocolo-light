@@ -5,6 +5,13 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
+struct TekkenMeta {
+    config: TekkenConfig,
+    #[serde(default)]
+    special_tokens: Vec<TekkenSpecial>,
+}
+
+#[derive(Deserialize)]
 struct Tekken<'a> {
     config: TekkenConfig,
     #[serde(borrow)]
@@ -56,42 +63,71 @@ fn push_decoded(
 }
 
 pub(crate) fn load(bytes: &[u8], pin: &Artifact) -> Result<CoreBPE, Error> {
-    let mut arena = Vec::with_capacity((bytes.len() / 3).min(64 * 1024 * 1024));
+    let mut arena = Vec::new();
     let mut spans: Vec<(u32, u32, u32)> = Vec::new();
     let mut specials = std::collections::HashMap::default();
     let pattern = if pin.format.as_deref() == Some("tekken") {
-        let file: Tekken =
-            serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
-        let count = file
-            .config
-            .default_vocab_size
-            .checked_sub(file.config.default_num_special_tokens)
-            .ok_or_else(|| Error::Artifact("invalid Tekken vocabulary size".into()))?;
-        let active = file
-            .vocab
-            .get(..count)
-            .ok_or_else(|| Error::Artifact("truncated Tekken vocabulary".into()))?;
-        spans.reserve(active.len());
-        for (index, token) in active.iter().enumerate() {
-            if index != token.rank as usize {
-                return Err(Error::Artifact("out-of-order Tekken ranks".into()));
+        let fast = if let Some((meta_json, vocab_raw)) =
+            crate::backends::hf_json::extract_tekken_sections(bytes)
+            && let Ok(meta) = serde_json::from_slice::<TekkenMeta>(&meta_json)
+            && let Some(count) = meta
+                .config
+                .default_vocab_size
+                .checked_sub(meta.config.default_num_special_tokens)
+            && let Some((fast_arena, fast_spans)) =
+                crate::backends::hf_json::parse_tekken_vocab(vocab_raw, count)
+        {
+            Some((meta, fast_arena, fast_spans))
+        } else {
+            None
+        };
+        if let Some((meta, fast_arena, fast_spans)) = fast {
+            arena = fast_arena;
+            spans = fast_spans;
+            for sp in meta.special_tokens {
+                if let Some(tok) = sp.token_str
+                    && !tok.is_empty()
+                {
+                    specials.insert(tok, sp.rank);
+                }
             }
-            push_decoded(
-                &mut arena,
-                &mut spans,
-                token.token_bytes.0.as_ref(),
-                token.rank,
-            )?;
-        }
-        for sp in file.special_tokens {
-            if let Some(tok) = sp.token_str
-                && !tok.is_empty()
-            {
-                specials.insert(tok, sp.rank);
+            meta.config.pattern
+        } else {
+            arena.reserve((bytes.len() / 3).min(64 * 1024 * 1024));
+            let file: Tekken =
+                serde_json::from_slice(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
+            let count = file
+                .config
+                .default_vocab_size
+                .checked_sub(file.config.default_num_special_tokens)
+                .ok_or_else(|| Error::Artifact("invalid Tekken vocabulary size".into()))?;
+            let active = file
+                .vocab
+                .get(..count)
+                .ok_or_else(|| Error::Artifact("truncated Tekken vocabulary".into()))?;
+            spans.reserve(active.len());
+            for (index, token) in active.iter().enumerate() {
+                if index != token.rank as usize {
+                    return Err(Error::Artifact("out-of-order Tekken ranks".into()));
+                }
+                push_decoded(
+                    &mut arena,
+                    &mut spans,
+                    token.token_bytes.0.as_ref(),
+                    token.rank,
+                )?;
             }
+            for sp in file.special_tokens {
+                if let Some(tok) = sp.token_str
+                    && !tok.is_empty()
+                {
+                    specials.insert(tok, sp.rank);
+                }
+            }
+            file.config.pattern
         }
-        file.config.pattern
     } else {
+        arena.reserve((bytes.len() / 3).min(64 * 1024 * 1024));
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Artifact(e.to_string()))?;
         spans.reserve((bytes.len() / 16).min(262_144));
         for line in text.lines() {

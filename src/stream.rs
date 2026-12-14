@@ -738,52 +738,52 @@ mod tests {
         );
     }
 
+    fn assert_stream_exact_and_bounded(c: &Counter, text: &str, max_tail: usize) {
+        let exact = c.text_tokens(text).unwrap();
+        for step in [1usize, 3, 7, 19] {
+            let mut sc_push = c.stream();
+            let mut sc_feed = c.stream();
+            let mut peak_tail = 0usize;
+            let mut pos = 0usize;
+            while pos < text.len() {
+                let end = text.ceil_char_boundary((pos + step).min(text.len()));
+                let delta = &text[pos..end];
+                let running = sc_push.push(delta).unwrap();
+                assert_eq!(
+                    running,
+                    c.text_tokens(&text[..end]).unwrap(),
+                    "running push mismatch at step={step} end={end} ({})",
+                    c.model().id
+                );
+                peak_tail = peak_tail.max(sc_push.state.tail.len());
+                sc_feed.feed(delta).unwrap();
+                pos = end;
+            }
+            assert_eq!(
+                sc_push.finish().unwrap().tokens,
+                exact,
+                "push finish mismatch at step={step} ({})",
+                c.model().id
+            );
+            assert_eq!(
+                sc_feed.finish().unwrap().tokens,
+                exact,
+                "feed finish mismatch at step={step} ({})",
+                c.model().id
+            );
+            if step == 19 {
+                assert!(
+                    peak_tail <= max_tail,
+                    "tail failed to flush (peak={peak_tail} > {max_tail}) for {}",
+                    c.model().id
+                );
+            }
+        }
+    }
+
     #[test]
     fn runtime_blocking_and_indented_stream_seams_stay_exact_and_bounded() {
         use crate::CustomFormat;
-
-        fn assert_stream_exact_and_bounded(c: &Counter, text: &str, max_tail: usize) {
-            let exact = c.text_tokens(text).unwrap();
-            for step in [1usize, 3, 7, 19] {
-                let mut sc_push = c.stream();
-                let mut sc_feed = c.stream();
-                let mut peak_tail = 0usize;
-                let mut pos = 0usize;
-                while pos < text.len() {
-                    let end = text.ceil_char_boundary((pos + step).min(text.len()));
-                    let delta = &text[pos..end];
-                    let running = sc_push.push(delta).unwrap();
-                    assert_eq!(
-                        running,
-                        c.text_tokens(&text[..end]).unwrap(),
-                        "running push mismatch at step={step} end={end} ({})",
-                        c.model().id
-                    );
-                    peak_tail = peak_tail.max(sc_push.state.tail.len());
-                    sc_feed.feed(delta).unwrap();
-                    pos = end;
-                }
-                assert_eq!(
-                    sc_push.finish().unwrap().tokens,
-                    exact,
-                    "push finish mismatch at step={step} ({})",
-                    c.model().id
-                );
-                assert_eq!(
-                    sc_feed.finish().unwrap().tokens,
-                    exact,
-                    "feed finish mismatch at step={step} ({})",
-                    c.model().id
-                );
-                if step == 19 {
-                    assert!(
-                        peak_tail <= max_tail,
-                        "tail failed to flush (peak={peak_tail} > {max_tail}) for {}",
-                        c.model().id
-                    );
-                }
-            }
-        }
 
         // 1. WordPiece with raw lstrip `<mask>` + normalized `<unk>` (MPNet-style).
         let wp_json = serde_json::json!({
@@ -928,6 +928,37 @@ mod tests {
         );
         assert_stream_exact_and_bounded(&retrieval, &retrieval_text, 128);
 
+        // Synthetic HfBpe with space/quote-bearing raw added tokens (MiniMax/pplx/Midm pattern):
+        // single-line prose must flush via local-window inline seams without ever splitting markers.
+        let inline_raw_json = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": o200k_pretok,
+            "added_tokens": [
+                {"id": 900, "content": "]<]start of speech[>[", "lstrip": false, "rstrip": false, "single_word": false, "normalized": false, "special": true},
+                {"id": 901, "content": "[Q] ", "lstrip": false, "rstrip": false, "single_word": false, "normalized": false, "special": true},
+                {"id": 902, "content": "</tfoot>\"", "lstrip": false, "rstrip": false, "single_word": false, "normalized": false, "special": true}
+            ],
+            "model": {
+                "type": "BPE",
+                "vocab": gpt2_byte_vocab(&["le", "let", "Ġlet", "fo", "foo", "Ġfoo"]),
+                "merges": ["l e", "le t", "Ġ let", "f o", "fo o", "Ġ foo"]
+            }
+        });
+        let inline_raw = Counter::from_tokenizer_bytes(
+            "inline-raw-test",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&inline_raw_json).unwrap(),
+        )
+        .unwrap();
+        let inline_raw_text = format!(
+            "{} ]<]start of speech[>[ {} [Q] {} </tfoot>\" {}",
+            "let foo bar, let foo; ".repeat(6),
+            "let foo bar, let foo; ".repeat(6),
+            "let foo bar, let foo; ".repeat(6),
+            "let foo bar, let foo; ".repeat(6),
+        );
+        assert_stream_exact_and_bounded(&inline_raw, &inline_raw_text, 96);
+
         // 3. MetaspaceBpe with Prepend("▁") + Replace(" ", "▁") + rstrip `</s>` (Phi-3.5-style).
         let phi_json = serde_json::json!({
             "normalizer": {
@@ -1032,6 +1063,9 @@ mod tests {
             "UCSC-VLAA/OpenEmbed-4B",
             "nvidia/parakeet-tdt-0.6b-v3",
             "BAAI/bge-m3",
+            "perplexity-ai/pplx-embed-v2-context-9b",
+            "MiniMax-M3.1-Flash",
+            "K-intelligence/Midm-2.0-Base-Instruct",
             #[cfg(feature = "portable-spm")]
             "gemini-2.5-pro",
             #[cfg(feature = "portable-spm")]
@@ -1103,11 +1137,27 @@ mod tests {
         for model in [
             "claude-fable-5-2",
             "claude-haiku-4-5",
-            "perplexity-ai/pplx-embed-v2-context-9b",
-            "MiniMax-M3.1-Flash",
             "LGAI-EXAONE/EXAONE-4.5-33B",
         ] {
             exercise_multiline_stream(&Counter::new(model, options).unwrap());
+        }
+        // Verify runtime inline space seams never split across rare space/quote-bearing raw added
+        // tokens even when those tokens arrive piecemeal in tiny single-line streaming deltas.
+        for (model, marker) in [
+            ("MiniMax-M3.1-Flash", "]<]start of speech[>["),
+            ("perplexity-ai/pplx-embed-v2-context-9b", "[Q] "),
+            ("K-intelligence/Midm-2.0-Base-Instruct", "</tfoot>\""),
+        ] {
+            let counter = Counter::new(model, options).unwrap();
+            let sample = format!(
+                "{} {} {} {} {}",
+                "alpha beta gamma delta epsilon, zeta; ".repeat(6),
+                marker,
+                "lorem ipsum dolor sit amet, consectetur adipiscing elit; ".repeat(6),
+                marker,
+                "trailing prose without newlines"
+            );
+            assert_stream_exact_and_bounded(&counter, &sample, 96);
         }
     }
 }

@@ -1874,6 +1874,14 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::WordPiece(wp) if !wp.can_ws_split() => wp.blocking_max_len().saturating_add(4),
             Engine::HfBpe(bpe)
+                if bpe.can_nl_split()
+                    && !bpe.can_inline_split()
+                    && bpe.blocking_inline_max_len() > 0
+                    && bpe.blocking_inline_max_len() <= 128 =>
+            {
+                bpe.blocking_inline_max_len().saturating_add(4)
+            }
+            Engine::HfBpe(bpe)
                 if !bpe.can_nl_split()
                     && !bpe.can_nfkc_nl_split()
                     && !bpe.can_gpt2_nl_split()
@@ -2137,7 +2145,52 @@ impl Counter {
                         && matches!(next, b',' | b':' | b'}' | b']'))
             }),
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
-                find_bpe_seam(bpe.can_inline_split(), bpe.stages_nl_safe(), false, hi)
+                if bpe.can_inline_split() {
+                    find_bpe_seam(true, bpe.stages_nl_safe(), false, hi)
+                } else if bpe.blocking_inline_max_len() > 0 && bpe.blocking_inline_max_len() <= 128
+                {
+                    let indented_nl = bpe.stages_nl_safe();
+                    let inline_margin = bpe.blocking_inline_max_len().saturating_add(4);
+                    let inline_lim = if whole_doc_verified {
+                        hi
+                    } else {
+                        hi.min(bytes.len().saturating_sub(inline_margin))
+                    };
+                    (lo..=hi).rev().find(|&pos| {
+                        let prev = bytes[pos - 1];
+                        if prev == b'\n' {
+                            if is_safe_nl_next(pos) {
+                                return true;
+                            }
+                            if indented_nl && bytes[pos] == b' ' {
+                                let mut p = pos + 1;
+                                let lim = (pos + 64).min(bytes.len());
+                                while p < lim && bytes[p] == b' ' {
+                                    p += 1;
+                                }
+                                return p < bytes.len()
+                                    && bytes[p] < 0x80
+                                    && !is_ascii_ws(bytes[p])
+                                    && bytes[p] != b'/';
+                            }
+                            return false;
+                        }
+                        if pos > inline_lim || pos + 1 >= bytes.len() {
+                            return false;
+                        }
+                        let next = bytes[pos + 1];
+                        bytes[pos] == b' '
+                            && (prev.is_ascii_alphabetic()
+                                || matches!(prev, b',' | b';' | b')' | b']' | b'}' | b':'))
+                            && next < 0x80
+                            && !is_ascii_ws(next)
+                            && next != b'/'
+                            && next != b'\''
+                            && bpe.can_inline_split_local_raw(local_window(pos, inline_margin))
+                    })
+                } else {
+                    find_bpe_seam(false, bpe.stages_nl_safe(), false, hi)
+                }
             }
             Engine::HfBpe(bpe) if bpe.can_nfkc_nl_split() => {
                 let stages_nl = bpe.stages_nl_safe();

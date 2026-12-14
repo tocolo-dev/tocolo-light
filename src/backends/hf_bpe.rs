@@ -242,20 +242,21 @@ impl MergeTable {
 
     /// Exact bottom-up BPE merge-tree verification across dense, unique vocab IDs.
     ///
-    /// Given `atomic_ids` (single-byte or single-char base symbols) and `ranked_merges` in
-    /// strictly increasing rank order, a merge `r: (L, R) -> T` with already-verified children
-    /// `L, R` reduces `atoms(L) ++ atoms(R)` to `[T]` iff walking `right_spine(L)` and
-    /// `left_spine(R)` from leaves to roots in chronological death-rank order finds no active
-    /// seam pair `(u, v)` whose merge rank beats `min(death(u), death(v))`. That two-pointer
-    /// sweep does only `|rs| + |ls| - 2` probes (~2–3 on average) with zero false negatives on
-    /// single-origin trees and verifies each height level in parallel.
-    /// Returns `None` if vocab IDs are sparse, duplicated, or `ranked_merges` is out of order.
+    /// Supports both single-origin merge trees (verified level-by-level in parallel) and
+    /// multi-origin SentencePiece-exported merge graphs (Gemma 4, Ergo, Nemotron-3.5, Sarvam —
+    /// verified chronologically in a single pass with ~99–99.99% coverage).
+    ///
+    /// A merge `r: (L, R) -> T` with already-verified children `L, R` reduces `atoms(L) ++ atoms(R)`
+    /// to `[T]` iff walking `right_spine(L)` and `left_spine(R)` from leaves to roots in chronological
+    /// death-rank order finds no active seam pair `(u, v)` whose merge rank beats `L`'s merge (`< dl`)
+    /// or beats/ties `R`'s merge (`<= dr`, preserving exact left-to-right tie-breaking).
+    /// Returns `None` if vocab IDs are sparse, duplicated, or merge chunks are out of order.
     pub(crate) fn verify_merge_tree(
         &self,
         vocab_len: usize,
         vocab_ids: impl Iterator<Item = u32>,
         atomic_ids: impl IntoIterator<Item = u32>,
-        ranked_merges: impl IntoIterator<Item = (u32, u32, u32, u32)>,
+        chunks: &[(&[MergeEntry], u32)],
     ) -> Option<VerifiedMergeTree> {
         const MAX_TREE_HEIGHT: u8 = 24;
         const UNSET_HEIGHT: u8 = u8::MAX;
@@ -298,6 +299,83 @@ impl MergeTable {
             }
         }
 
+        let check_pair =
+            |l: u32, r: u32, rank: u32, id: u32, flags: &[u8], origins: &[MergeOrigin]| -> bool {
+                let fl = flags[l as usize];
+                let fr = flags[r as usize];
+                if (fl & VerifiedMergeTree::FLAG_VERIFIED) == 0
+                    || (fr & VerifiedMergeTree::FLAG_VERIFIED) == 0
+                {
+                    return false;
+                }
+                if self.has_duplicate_pairs && self.get(l, r) != Some((rank, id)) {
+                    return false;
+                }
+                if ((fl & fr) & FLAG_ATOMIC) != 0 {
+                    return true;
+                }
+                let mut rs = [0u32; MAX_TREE_HEIGHT as usize + 1];
+                let mut rs_death = [0u32; MAX_TREE_HEIGHT as usize + 1];
+                let mut rs_len = 0usize;
+                let mut cur = l;
+                let mut death = rank;
+                loop {
+                    rs[rs_len] = cur;
+                    rs_death[rs_len] = death;
+                    rs_len += 1;
+                    if (flags[cur as usize] & FLAG_ATOMIC) != 0 {
+                        break;
+                    }
+                    let co = origins[cur as usize];
+                    if co.rank >= death {
+                        return false;
+                    }
+                    death = co.rank;
+                    cur = co.right;
+                }
+                let mut ls = [0u32; MAX_TREE_HEIGHT as usize + 1];
+                let mut ls_death = [0u32; MAX_TREE_HEIGHT as usize + 1];
+                let mut ls_len = 0usize;
+                let mut cur = r;
+                let mut death = rank;
+                loop {
+                    ls[ls_len] = cur;
+                    ls_death[ls_len] = death;
+                    ls_len += 1;
+                    if (flags[cur as usize] & FLAG_ATOMIC) != 0 {
+                        break;
+                    }
+                    let co = origins[cur as usize];
+                    if co.rank >= death {
+                        return false;
+                    }
+                    death = co.rank;
+                    cur = co.left;
+                }
+                // Chronological two-pointer sweep along the seam from atomic leaves up to `(l, r)`.
+                // Left-to-right tie-breaking: `L`'s merge (`dl`) sits left of the seam so it wins ties
+                // (`cross_rank < dl`), while the seam sits left of `R`'s merge (`dr`) so it wins ties
+                // against `R` (`cross_rank <= dr`).
+                let mut i = rs_len - 1;
+                let mut j = ls_len - 1;
+                while i > 0 || j > 0 {
+                    let dl = rs_death[i];
+                    let dr = ls_death[j];
+                    if let Some((cross_rank, _)) = self.get(rs[i], ls[j])
+                        && cross_rank < dl
+                        && cross_rank <= dr
+                    {
+                        return false;
+                    }
+                    if dl <= dr {
+                        i -= 1;
+                    } else {
+                        j -= 1;
+                    }
+                }
+                true
+            };
+
         let mut origins = vec![
             MergeOrigin {
                 left: u32::MAX,
@@ -306,141 +384,236 @@ impl MergeTable {
             };
             n
         ];
-        let mut levels: [Vec<u32>; MAX_TREE_HEIGHT as usize + 1] =
-            std::array::from_fn(|_| Vec::new());
-
+        let total_merges: usize = chunks.iter().map(|&(e, _)| e.len()).sum();
         let multi_origin_limit = vocab_len / 8;
-        let mut multi_origin_count = 0usize;
-        let mut prev_rank: Option<u32> = None;
-        for (left, right, rank, merged_id) in ranked_merges {
-            if prev_rank.is_some_and(|p| rank <= p) {
-                return None;
-            }
-            prev_rank = Some(rank);
-            let m = merged_id as usize;
-            let l = left as usize;
-            let r = right as usize;
-            if m >= n || l >= n || r >= n {
-                continue;
-            }
-            if (flags[m] & VerifiedMergeTree::FLAG_MERGE_OUTPUT) != 0 {
-                multi_origin_count += 1;
-                if multi_origin_count > multi_origin_limit {
-                    // SentencePiece-exported BPE (e.g. Gemma 4, Ergo) lists many alternative splits
-                    // per piece and out-of-order parent ranks; skip the single-origin tree early.
-                    return None;
+        let mut use_chronological = total_merges > vocab_len + vocab_len / 4;
+
+        if !use_chronological {
+            let mut levels: [Vec<u32>; MAX_TREE_HEIGHT as usize + 1] =
+                std::array::from_fn(|_| Vec::new());
+            let mut multi_origin_count = 0usize;
+            let mut prev_rank: Option<u32> = None;
+            'single: for &(entries, base) in chunks {
+                for &(left, right, rel, merged_id) in entries {
+                    let rank = base + rel;
+                    if prev_rank.is_some_and(|p| rank <= p) {
+                        return None;
+                    }
+                    prev_rank = Some(rank);
+                    let m = merged_id as usize;
+                    let l = left as usize;
+                    let r = right as usize;
+                    if m >= n || l >= n || r >= n {
+                        continue;
+                    }
+                    if (flags[m] & VerifiedMergeTree::FLAG_MERGE_OUTPUT) != 0 {
+                        multi_origin_count += 1;
+                        if multi_origin_count > multi_origin_limit {
+                            use_chronological = true;
+                            break 'single;
+                        }
+                    }
+                    flags[m] |= VerifiedMergeTree::FLAG_MERGE_OUTPUT;
+                    if (flags[m] & FLAG_ATOMIC) != 0
+                        || origins[m].rank != u32::MAX
+                        || left == merged_id
+                        || right == merged_id
+                    {
+                        continue;
+                    }
+                    let hl = height[l];
+                    let hr = height[r];
+                    if hl < MAX_TREE_HEIGHT && hr < MAX_TREE_HEIGHT {
+                        let h = 1 + hl.max(hr);
+                        origins[m] = MergeOrigin { left, right, rank };
+                        height[m] = h;
+                        levels[h as usize].push(merged_id);
+                    }
                 }
             }
-            flags[m] |= VerifiedMergeTree::FLAG_MERGE_OUTPUT;
-            if (flags[m] & FLAG_ATOMIC) != 0
-                || origins[m].rank != u32::MAX
-                || left == merged_id
-                || right == merged_id
-            {
-                continue;
+
+            if !use_chronological {
+                for level in &levels[1..] {
+                    if level.is_empty() {
+                        continue;
+                    }
+                    #[cfg(feature = "parallel")]
+                    if level.len() >= 1024 && rayon::current_num_threads() > 1 {
+                        use rayon::prelude::*;
+                        let passed: Vec<u32> = level
+                            .par_iter()
+                            .copied()
+                            .filter(|&id| {
+                                let o = origins[id as usize];
+                                check_pair(o.left, o.right, o.rank, id, &flags, &origins)
+                            })
+                            .collect();
+                        verified_count += passed.len();
+                        for id in passed {
+                            flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
+                        }
+                        continue;
+                    }
+                    for &id in level {
+                        let o = origins[id as usize];
+                        if check_pair(o.left, o.right, o.rank, id, &flags, &origins) {
+                            flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
+                            verified_count += 1;
+                        }
+                    }
+                }
+                return Some(VerifiedMergeTree {
+                    flags,
+                    verified_count,
+                });
             }
-            let hl = height[l];
-            let hr = height[r];
-            if hl < MAX_TREE_HEIGHT && hr < MAX_TREE_HEIGHT {
-                let h = 1 + hl.max(hr);
-                origins[m] = MergeOrigin { left, right, rank };
-                height[m] = h;
-                levels[h as usize].push(merged_id);
+            // Reset partial single-origin state before chronological multi-origin sweep.
+            for i in 0..n {
+                flags[i] &= FLAG_SEEN | FLAG_ATOMIC;
+                if (flags[i] & FLAG_ATOMIC) != 0 {
+                    flags[i] |= VerifiedMergeTree::FLAG_VERIFIED;
+                    height[i] = 0;
+                } else {
+                    height[i] = UNSET_HEIGHT;
+                }
+                origins[i].rank = u32::MAX;
             }
         }
 
-        let check_node = |id: u32, flags: &[u8]| -> bool {
-            let orig = origins[id as usize];
-            let l = orig.left;
-            let r = orig.right;
-            let rank = orig.rank;
-            let fl = flags[l as usize];
-            let fr = flags[r as usize];
-            if (fl & VerifiedMergeTree::FLAG_VERIFIED) == 0
-                || (fr & VerifiedMergeTree::FLAG_VERIFIED) == 0
-            {
-                return false;
+        // Chronological multi-origin verification.
+        // Because BPE is deterministic on each unique vocab string and `check_pair` is sound,
+        // a token's unique valid final merge can be resolved in parallel wavefronts once both of
+        // its children are verified (preserving exact rank order via ordered `par_iter().collect()`).
+        #[cfg(feature = "parallel")]
+        if total_merges >= 16_384 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            let mut pending: Vec<MergeEntry> = Vec::with_capacity(total_merges);
+            let mut prev_rank: Option<u32> = None;
+            for &(entries, base) in chunks {
+                for &(left, right, rel, merged_id) in entries {
+                    let rank = base + rel;
+                    if prev_rank.is_some_and(|p| rank <= p) {
+                        return None;
+                    }
+                    prev_rank = Some(rank);
+                    let m = merged_id as usize;
+                    let l = left as usize;
+                    let r = right as usize;
+                    if m >= n || l >= n || r >= n {
+                        continue;
+                    }
+                    flags[m] |= VerifiedMergeTree::FLAG_MERGE_OUTPUT;
+                    if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) != 0
+                        || left == merged_id
+                        || right == merged_id
+                    {
+                        continue;
+                    }
+                    if ((flags[l] & flags[r]) & FLAG_ATOMIC) != 0 {
+                        if !self.has_duplicate_pairs
+                            || self.get(left, right) == Some((rank, merged_id))
+                        {
+                            origins[m] = MergeOrigin { left, right, rank };
+                            height[m] = 1;
+                            flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
+                            verified_count += 1;
+                        }
+                    } else {
+                        pending.push((left, right, rank, merged_id));
+                    }
+                }
             }
-            if self.has_duplicate_pairs && self.get(l, r) != Some((rank, id)) {
-                return false;
-            }
-            if ((fl & fr) & FLAG_ATOMIC) != 0 {
-                return true;
-            }
-            let mut rs = [0u32; MAX_TREE_HEIGHT as usize + 1];
-            let mut rs_death = [0u32; MAX_TREE_HEIGHT as usize + 1];
-            let mut rs_len = 0usize;
-            let mut cur = l;
-            let mut death = rank;
-            loop {
-                rs[rs_len] = cur;
-                rs_death[rs_len] = death;
-                rs_len += 1;
-                if (flags[cur as usize] & FLAG_ATOMIC) != 0 {
+            let mut ready: Vec<MergeEntry> = Vec::new();
+            let mut next_pending: Vec<MergeEntry> = Vec::new();
+            while !pending.is_empty() {
+                ready.clear();
+                next_pending.clear();
+                for &(left, right, rank, merged_id) in &pending {
+                    let m = merged_id as usize;
+                    if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
+                        continue;
+                    }
+                    let l = left as usize;
+                    let r = right as usize;
+                    if (flags[l] & flags[r] & VerifiedMergeTree::FLAG_VERIFIED) != 0 {
+                        if height[l] < MAX_TREE_HEIGHT && height[r] < MAX_TREE_HEIGHT {
+                            ready.push((left, right, rank, merged_id));
+                        }
+                    } else {
+                        next_pending.push((left, right, rank, merged_id));
+                    }
+                }
+                if ready.is_empty() {
                     break;
                 }
-                let co = origins[cur as usize];
-                death = co.rank;
-                cur = co.right;
-            }
-            let mut ls = [0u32; MAX_TREE_HEIGHT as usize + 1];
-            let mut ls_death = [0u32; MAX_TREE_HEIGHT as usize + 1];
-            let mut ls_len = 0usize;
-            let mut cur = r;
-            let mut death = rank;
-            loop {
-                ls[ls_len] = cur;
-                ls_death[ls_len] = death;
-                ls_len += 1;
-                if (flags[cur as usize] & FLAG_ATOMIC) != 0 {
-                    break;
-                }
-                let co = origins[cur as usize];
-                death = co.rank;
-                cur = co.left;
-            }
-            // Chronological two-pointer sweep along the seam from atomic leaves up to `(l, r)`.
-            let mut i = rs_len - 1;
-            let mut j = ls_len - 1;
-            while i > 0 || j > 0 {
-                let dl = rs_death[i];
-                let dr = ls_death[j];
-                let limit = dl.min(dr);
-                if let Some((cross_rank, _)) = self.get(rs[i], ls[j])
-                    && cross_rank < limit
-                {
-                    return false;
-                }
-                if dl <= dr {
-                    i -= 1;
+                let passed: Vec<MergeEntry> = if ready.len() >= 1024 {
+                    ready
+                        .par_iter()
+                        .copied()
+                        .filter(|&(left, right, rank, merged_id)| {
+                            check_pair(left, right, rank, merged_id, &flags, &origins)
+                        })
+                        .collect()
                 } else {
-                    j -= 1;
+                    ready
+                        .iter()
+                        .copied()
+                        .filter(|&(left, right, rank, merged_id)| {
+                            check_pair(left, right, rank, merged_id, &flags, &origins)
+                        })
+                        .collect()
+                };
+                if passed.is_empty() {
+                    break;
                 }
+                for (left, right, rank, merged_id) in passed {
+                    let m = merged_id as usize;
+                    if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) == 0 {
+                        origins[m] = MergeOrigin { left, right, rank };
+                        height[m] = 1 + height[left as usize].max(height[right as usize]);
+                        flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
+                        verified_count += 1;
+                    }
+                }
+                std::mem::swap(&mut pending, &mut next_pending);
             }
-            true
-        };
+            return Some(VerifiedMergeTree {
+                flags,
+                verified_count,
+            });
+        }
 
-        for level in &levels[1..] {
-            if level.is_empty() {
-                continue;
-            }
-            #[cfg(feature = "parallel")]
-            if level.len() >= 1024 && rayon::current_num_threads() > 1 {
-                use rayon::prelude::*;
-                let passed: Vec<u32> = level
-                    .par_iter()
-                    .copied()
-                    .filter(|&id| check_node(id, &flags))
-                    .collect();
-                verified_count += passed.len();
-                for id in passed {
-                    flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
+        // Serial chronological multi-origin verification (zero extra buffers on 1-core / small vocabs).
+        let mut prev_rank: Option<u32> = None;
+        for &(entries, base) in chunks {
+            for &(left, right, rel, merged_id) in entries {
+                let rank = base + rel;
+                if prev_rank.is_some_and(|p| rank <= p) {
+                    return None;
                 }
-                continue;
-            }
-            for &id in level {
-                if check_node(id, &flags) {
-                    flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
+                prev_rank = Some(rank);
+                let m = merged_id as usize;
+                let l = left as usize;
+                let r = right as usize;
+                if m >= n || l >= n || r >= n {
+                    continue;
+                }
+                flags[m] |= VerifiedMergeTree::FLAG_MERGE_OUTPUT;
+                if (flags[m] & VerifiedMergeTree::FLAG_VERIFIED) != 0
+                    || left == merged_id
+                    || right == merged_id
+                {
+                    continue;
+                }
+                let hl = height[l];
+                let hr = height[r];
+                if hl < MAX_TREE_HEIGHT
+                    && hr < MAX_TREE_HEIGHT
+                    && check_pair(left, right, rank, merged_id, &flags, &origins)
+                {
+                    origins[m] = MergeOrigin { left, right, rank };
+                    height[m] = 1 + hl.max(hr);
+                    flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
                     verified_count += 1;
                 }
             }
@@ -1631,6 +1804,11 @@ pub(crate) struct ByteLevelBpe {
     added_blocking_norm: Option<AddedMatcher>,
     /// Max raw byte length of blocking added tokens (for runtime streaming tail margin).
     blocking_max_len: usize,
+    /// Subset of raw added tokens containing `' '` or `'"'` (e.g. MiniMax's 9 multimodal tags,
+    /// pplx's `[Q] `/`[D] `, Midm's `</tfoot>"`), enabling runtime inline space/JSON seams when
+    /// none of those rare tokens appear in the input.
+    added_blocking_inline_raw: Option<AddedMatcher>,
+    blocking_inline_max_len: usize,
     /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
     stages_inline_safe: bool,
     /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
@@ -1657,7 +1835,7 @@ impl ByteLevelBpe {
         if let Some(sec) = crate::backends::hf_json::extract_hf_model_sections(bytes)
             && let Some(merges_raw) = sec.merges_raw
             && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
-            && let Some(vocab) = crate::backends::hf_json::parse_vocab_map(sec.vocab_raw)
+            && let Some(vocab) = crate::backends::hf_json::parse_fast_vocab(sec.vocab_raw)
             && let Some(chunks) = crate::backends::hf_json::split_merges_chunks(merges_raw)
             && let Some(res) = Self::build_from_parts(
                 meta,
@@ -1694,7 +1872,7 @@ impl ByteLevelBpe {
         };
         Ok(Self::build_from_parts(
             meta,
-            parsed.model.vocab,
+            crate::backends::hf_json::FastVocab::from_fx_map(parsed.model.vocab),
             BpeMergesInput::Parsed(&parsed.model.merges),
             extra_special,
             split_pattern,
@@ -1706,7 +1884,7 @@ impl ByteLevelBpe {
     /// to full `serde_json` deserialization; returns `Ok(Some(res))` with the definitive load result.
     fn build_from_parts<'a>(
         parsed: RawTokenizerMeta,
-        vocab: FxHashMap<Cow<'a, str>, u32>,
+        vocab: crate::backends::hf_json::FastVocab<'a>,
         merges_input: BpeMergesInput<'a>,
         extra_special: Option<&str>,
         split_pattern: Option<&str>,
@@ -1851,7 +2029,7 @@ impl ByteLevelBpe {
         }
 
         // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
-        if vocab.values().any(|&id| id == u32::MAX) {
+        if vocab.iter().any(|(_, id)| id == u32::MAX) {
             return Err(Error::Artifact(
                 "tokenizer vocabulary ID u32::MAX is reserved".into(),
             ));
@@ -1862,7 +2040,7 @@ impl ByteLevelBpe {
         let mut char_buf = [0u8; 4];
         for b in 0..256usize {
             let s = b2u[b].encode_utf8(&mut char_buf);
-            if let Some(&id) = vocab.get(s) {
+            if let Some(id) = vocab.get(s) {
                 byte_ids[b] = id;
             } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
                 // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
@@ -1889,16 +2067,16 @@ impl ByteLevelBpe {
                         let mut local = Vec::with_capacity(chunk.estimated_entries());
                         let mut concat = String::with_capacity(64);
                         let count = chunk.for_each_pair(|rel_rank, left, right| {
-                            let Some(&left_id) = vocab.get(left) else {
+                            let Some(left_id) = vocab.get(left) else {
                                 return true;
                             };
-                            let Some(&right_id) = vocab.get(right) else {
+                            let Some(right_id) = vocab.get(right) else {
                                 return true;
                             };
                             concat.clear();
                             concat.push_str(left);
                             concat.push_str(right);
-                            if let Some(&merged_id) = vocab.get(concat.as_str()) {
+                            if let Some(merged_id) = vocab.get(concat.as_str()) {
                                 local.push((left_id, right_id, rel_rank as u32, merged_id));
                             }
                             true
@@ -1939,13 +2117,9 @@ impl ByteLevelBpe {
                 let tree = if !ignore_merges {
                     merges.verify_merge_tree(
                         vocab.len(),
-                        vocab.values().copied(),
+                        vocab.iter().map(|(_, id)| id),
                         byte_ids.iter().copied().filter(|&id| id != u32::MAX),
-                        chunk_refs.iter().flat_map(|&(entries, base)| {
-                            entries
-                                .iter()
-                                .map(move |&(l, r, rel, m)| (l, r, base + rel, m))
-                        }),
+                        &chunk_refs,
                     )
                 } else {
                     None
@@ -1962,16 +2136,16 @@ impl ByteLevelBpe {
                     let Some((left, right)) = entry.as_pair() else {
                         return Ok(Some(None));
                     };
-                    let Some(&left_id) = vocab.get(left) else {
+                    let Some(left_id) = vocab.get(left) else {
                         continue;
                     };
-                    let Some(&right_id) = vocab.get(right) else {
+                    let Some(right_id) = vocab.get(right) else {
                         continue;
                     };
                     concat.clear();
                     concat.push_str(left);
                     concat.push_str(right);
-                    let Some(&merged_id) = vocab.get(concat.as_str()) else {
+                    let Some(merged_id) = vocab.get(concat.as_str()) else {
                         continue;
                     };
                     merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
@@ -1979,11 +2153,12 @@ impl ByteLevelBpe {
                 let merges =
                     MergeTable::build_iter(merge_entries.len(), merge_entries.iter().copied())?;
                 let tree = if !ignore_merges {
+                    let slice = [(merge_entries.as_slice(), 0u32)];
                     merges.verify_merge_tree(
                         vocab.len(),
-                        vocab.values().copied(),
+                        vocab.iter().map(|(_, id)| id),
                         byte_ids.iter().copied().filter(|&id| id != u32::MAX),
-                        merge_entries.iter().copied(),
+                        &slice,
                     )
                 } else {
                     None
@@ -2018,12 +2193,11 @@ impl ByteLevelBpe {
             #[cfg(feature = "parallel")]
             let use_par = vocab.len() >= 16_384
                 && rayon::current_num_threads() > 1
-                && vocab.keys().all(|k| k.len() <= u16::MAX as usize);
+                && vocab.iter().all(|(k, _)| k.len() <= u16::MAX as usize);
             #[cfg(not(feature = "parallel"))]
             let use_par = false;
             if use_par {
-                let entries: Vec<(&str, u32)> =
-                    vocab.iter().map(|(k, &id)| (k.as_ref(), id)).collect();
+                let entries: Vec<(&str, u32)> = vocab.iter().collect();
                 PieceSet::build_from_slice(&entries, entries.len(), true, |&(key, id), push| {
                     let mut scratch = [0u8; 64];
                     if key.len() <= 64 {
@@ -2043,10 +2217,8 @@ impl ByteLevelBpe {
                 let mut builder =
                     PieceSetBuilder::with_capacity(vocab.len(), vocab.len().saturating_mul(8))?;
                 let mut scratch = Vec::with_capacity(64);
-                for (key, &id) in &vocab {
-                    if decode_gpt2_bytes_into(key.as_ref(), &u2b, &mut scratch)
-                        && scratch.len() >= 2
-                    {
+                for (key, id) in vocab.iter() {
+                    if decode_gpt2_bytes_into(key, &u2b, &mut scratch) && scratch.len() >= 2 {
                         if scratch.len() > u16::MAX as usize {
                             return Ok(Some(None));
                         }
@@ -2063,11 +2235,11 @@ impl ByteLevelBpe {
             if use_par {
                 let mut verified_keys: Vec<(&str, u32)> = Vec::with_capacity(tree.verified_count());
                 let mut uncertain: Vec<(&str, u32)> = Vec::new();
-                for (key, &id) in &vocab {
+                for (key, id) in vocab.iter() {
                     if tree.is_verified(id) {
-                        verified_keys.push((key.as_ref(), id));
+                        verified_keys.push((key, id));
                     } else if tree.has_merge_output(id) {
-                        uncertain.push((key.as_ref(), id));
+                        uncertain.push((key, id));
                     }
                 }
                 if !uncertain.is_empty() {
@@ -2131,9 +2303,9 @@ impl ByteLevelBpe {
                     PieceSetBuilder::with_capacity(expected, expected.saturating_mul(8))?;
                 let mut uncertain: Vec<(&str, u32)> = Vec::new();
                 let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                for (key, &id) in &vocab {
+                for (key, id) in vocab.iter() {
                     if tree.is_verified(id) {
-                        if let Some(n) = decode_gpt2_bytes_stack(key.as_ref(), &u2b, &mut buf)
+                        if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
                             && n >= 3
                             && (!sparse_bytes
                                 || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
@@ -2142,7 +2314,7 @@ impl ByteLevelBpe {
                                 .insert_unique_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
                         }
                     } else if tree.has_merge_output(id) {
-                        uncertain.push((key.as_ref(), id));
+                        uncertain.push((key, id));
                     }
                 }
                 for (key, id) in uncertain {
@@ -2161,31 +2333,38 @@ impl ByteLevelBpe {
             #[cfg(feature = "parallel")]
             let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
                 use rayon::prelude::*;
-                let entries: Vec<(&str, u32)> =
-                    vocab.iter().map(|(k, &id)| (k.as_ref(), id)).collect();
-                entries
-                    .par_iter()
-                    .filter_map(|&(key, id)| {
-                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
-                        if n >= 3
-                            && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
-                            && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
-                        {
-                            Some((id, buf, n as u8))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
+                let check = |key: &str, id: u32| {
+                    let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                    let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
+                    if n >= 3
+                        && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
+                        && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
+                    {
+                        Some((id, buf, n as u8))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(slice) = vocab.as_unique_slice() {
+                    slice
+                        .par_iter()
+                        .filter_map(|(k, id)| check(k.as_ref(), *id))
+                        .collect()
+                } else {
+                    let entries: Vec<(&str, u32)> = vocab.iter().collect();
+                    entries
+                        .par_iter()
+                        .filter_map(|&(k, id)| check(k, id))
+                        .collect()
+                }
             };
             #[cfg(not(feature = "parallel"))]
             let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
                 vocab
                     .iter()
-                    .filter_map(|(key, &id)| {
+                    .filter_map(|(key, id)| {
                         let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        let n = decode_gpt2_bytes_stack(key.as_ref(), &u2b, &mut buf)?;
+                        let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
                         if n >= 3
                             && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
                             && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
@@ -2299,11 +2478,29 @@ impl ByteLevelBpe {
             .map(|&(s, _)| s.len())
             .max()
             .unwrap_or(0);
-        let added_no_space_or_quote = raw_entries
+        let norm_no_space_or_quote = norm_entries
             .iter()
-            .chain(norm_entries.iter())
             .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
+        let added_no_space_or_quote = norm_no_space_or_quote
+            && raw_entries
+                .iter()
+                .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
         let added_inline_safe = added_nl_safe && stages_inline_safe && added_no_space_or_quote;
+        let (added_blocking_inline_raw, blocking_inline_max_len) = if added_nl_safe
+            && stages_inline_safe
+            && !added_no_space_or_quote
+            && norm_no_space_or_quote
+        {
+            let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                .iter()
+                .copied()
+                .filter(|&(s, _)| s.contains(' ') || s.contains('"'))
+                .collect();
+            let max_len = blocking.iter().map(|&(s, _)| s.len()).max().unwrap_or(0);
+            (AddedMatcher::build(&blocking)?, max_len)
+        } else {
+            (None, 0)
+        };
         let added_single_space_safe = raw_entries
             .iter()
             .chain(norm_entries.iter())
@@ -2329,8 +2526,8 @@ impl ByteLevelBpe {
         {
             // Every char in a GPT-2 ByteLevel vocab key maps 1:1 to a single raw byte.
             let max_vocab = vocab
-                .keys()
-                .map(|k| k.chars().count() as u64)
+                .iter()
+                .map(|(k, _)| k.chars().count() as u64)
                 .max()
                 .unwrap_or(1);
             let max_raw = raw_entries
@@ -2382,6 +2579,8 @@ impl ByteLevelBpe {
             added_blocking_raw,
             added_blocking_norm,
             blocking_max_len,
+            added_blocking_inline_raw,
+            blocking_inline_max_len,
             stages_inline_safe,
             max_token_bytes,
         })))
@@ -2913,6 +3112,32 @@ impl ByteLevelBpe {
         self.stages_inline_safe && self.added_inline_safe
     }
 
+    /// True when inline space/JSON seams are safe inside `text` (either statically, or dynamically
+    /// because no space/quote-bearing raw added token appears anywhere in `text`).
+    #[inline]
+    pub(crate) fn can_inline_split_in(&self, text: &str) -> bool {
+        self.can_inline_split()
+            || self
+                .added_blocking_inline_raw
+                .as_ref()
+                .is_some_and(|m| !m.has_any_match(text))
+    }
+
+    /// True when `window` around an inline space seam contains no space/quote-bearing raw added
+    /// token (valid only when `added_blocking_inline_raw` is present, which guarantees all
+    /// blocking inline tokens are flag-free raw literals and `norm_entries` have no `' '`/`'"'`).
+    #[inline]
+    pub(crate) fn can_inline_split_local_raw(&self, window: &str) -> bool {
+        self.added_blocking_inline_raw
+            .as_ref()
+            .is_some_and(|m| !m.has_any_match(window))
+    }
+
+    #[inline]
+    pub(crate) fn blocking_inline_max_len(&self) -> usize {
+        self.blocking_inline_max_len
+    }
+
     #[inline]
     pub(crate) fn added_single_space_safe(&self) -> bool {
         self.added_single_space_safe
@@ -2949,7 +3174,7 @@ impl ByteLevelBpe {
             if static_ok || runtime_no_blocking {
                 use rayon::prelude::*;
                 let nfkc = self.normalization == Normalization::Nfkc;
-                let allow_inline = !nfkc && self.added_inline_safe;
+                let allow_inline = !nfkc && self.can_inline_split_in(text);
                 // Prefer newline splits, falling back to inline ASCII/JSON seams when safe.
                 let splits = if self.stages_gpt2_safe || nfkc {
                     crate::backends::bpe::find_constrained_bpe_splits(
@@ -2994,6 +3219,7 @@ impl ByteLevelBpe {
         if normalizer == Normalization::Nfc && text.len() > NFC_SERIAL_CHUNK && self.can_nl_split()
         {
             let bytes = text.as_bytes();
+            let allow_inline = self.can_inline_split_in(text);
             let mut total = 0u64;
             let mut start = 0usize;
             while start < bytes.len() {
@@ -3003,7 +3229,7 @@ impl ByteLevelBpe {
                         bytes,
                         target,
                         (target + NFC_SERIAL_CHUNK).min(bytes.len()),
-                        self.added_inline_safe,
+                        allow_inline,
                     )
                     .unwrap_or(bytes.len())
                 } else {
@@ -5978,7 +6204,14 @@ mod unit_tests {
         let id_deep_ok = add_merge(id_inte, id_abab, &mut vocab);
         let id_deep_bad = add_merge(id_pqxy, id_ef, &mut vocab);
 
-        // 6. Unmerged vocab entry (never a merge output).
+        // 6. Left-to-right same-rank tie-break ("ggg"):
+        //    ("g","g")=15, ("g","gg")=16 (NO ("gg","g") merge!).
+        //    In [g, g, g], the leftmost pair (g, g) wins the rank-15 tie -> [(gg), g] = 2 tokens,
+        //    NOT 1! `verify_merge_tree` MUST NOT verify `id_ggg`.
+        let id_gg = add_merge(b'g' as u32, b'g' as u32, &mut vocab);
+        let id_ggg = add_merge(b'g' as u32, id_gg, &mut vocab);
+
+        // 7. Unmerged vocab entry (never a merge output).
         let id_unmerged = next_id;
         vocab.push((b"zzzz".to_vec(), id_unmerged));
 
@@ -5991,12 +6224,13 @@ mod unit_tests {
                 }
             }
         }
+        let chunks = [(merges_in.as_slice(), 0u32)];
         let tree = table
             .verify_merge_tree(
                 vocab.len(),
                 vocab.iter().map(|&(_, id)| id),
                 0..256u32,
-                merges_in.iter().copied(),
+                &chunks,
             )
             .expect("dense unique vocab must build tree");
 
@@ -6018,6 +6252,10 @@ mod unit_tests {
         );
         assert!(tree.is_verified(id_deep_ok));
         assert!(!tree.is_verified(id_deep_bad));
+        assert!(
+            !tree.is_verified(id_ggg),
+            "left-to-right tie-break on (g, gg) must NOT verify"
+        );
         assert!(!tree.is_verified(id_unmerged));
         assert!(!tree.has_merge_output(id_unmerged));
 
@@ -6032,17 +6270,73 @@ mod unit_tests {
             }
         }
 
+        // Multi-origin chronological verification (SentencePiece-exported BPE pattern):
+        // "abcd" has TWO merge origins: earlier ("ab","cd") blocked by ("b","c") steal,
+        // and later ("a","bcd") where ("b","c")->"bc" + ("bc","d")->"bcd" IS reachable!
+        let mut mv: Vec<(Vec<u8>, u32)> = (0..256u32).map(|b| (vec![b as u8], b)).collect();
+        let mut mm: Vec<MergeEntry> = Vec::new();
+        let mut mrank = 0u32;
+        let mut mid_next = 256u32;
+        let mut push_m = |l: u32, r: u32, mid: u32| {
+            mm.push((l, r, mrank, mid));
+            mrank += 1;
+        };
+        let mut new_tok = |bytes: &[u8]| -> u32 {
+            let id = mid_next;
+            mid_next += 1;
+            mv.push((bytes.to_vec(), id));
+            id
+        };
+        let id_bc = new_tok(b"bc");
+        let id_bcd = new_tok(b"bcd");
+        let id_ab = new_tok(b"ab");
+        let id_cd = new_tok(b"cd");
+        let id_abcd = new_tok(b"abcd");
+        push_m(b'b' as u32, b'c' as u32, id_bc); // rank 0
+        push_m(id_bc, b'd' as u32, id_bcd); // rank 1
+        push_m(b'a' as u32, b'b' as u32, id_ab); // rank 2
+        push_m(b'c' as u32, b'd' as u32, id_cd); // rank 3
+        // Earlier origin for id_abcd fails seam check because ("b","c") at rank 0 steals from (ab, cd).
+        push_m(id_ab, id_cd, id_abcd); // rank 4
+        // Later origin ("a","bcd") succeeds cleanly!
+        push_m(b'a' as u32, id_bcd, id_abcd); // rank 5
+        // Duplicate extra merges so multi-origin path triggers explicitly.
+        for _ in 0..80 {
+            push_m(id_ab, id_cd, id_abcd);
+        }
+        let mtable = MergeTable::build_iter(mm.len(), mm.iter().copied()).unwrap();
+        let mut mascii = Box::new([(u32::MAX, 0u32); ASCII_PAIR_KEYS]);
+        for b0 in 0..128usize {
+            for b1 in 0..128usize {
+                if let Some(e) = mtable.get(b0 as u32, b1 as u32) {
+                    mascii[(b0 << 7) | b1] = e;
+                }
+            }
+        }
+        let mchunks = [(mm.as_slice(), 0u32)];
+        let mtree = mtable
+            .verify_merge_tree(mv.len(), mv.iter().map(|&(_, id)| id), 0..256u32, &mchunks)
+            .expect("multi-origin tree");
+        assert!(
+            mtree.is_verified(id_abcd),
+            "chronological multi-origin must verify id_abcd via second valid origin"
+        );
+        for (bytes, id) in &mv {
+            let exact = merge_small_count(&byte_ids, &mtable, &mascii, bytes) == 1;
+            if mtree.is_verified(*id) {
+                assert!(
+                    exact,
+                    "multi-origin false positive on id={id} bytes={bytes:?}"
+                );
+            }
+        }
+
         // Duplicate vocab IDs must safely return `None`.
         let mut dup_ids: Vec<u32> = vocab.iter().map(|&(_, id)| id).collect();
         dup_ids.push(id_in);
         assert!(
             table
-                .verify_merge_tree(
-                    dup_ids.len(),
-                    dup_ids.into_iter(),
-                    0..256u32,
-                    merges_in.iter().copied(),
-                )
+                .verify_merge_tree(dup_ids.len(), dup_ids.into_iter(), 0..256u32, &chunks)
                 .is_none()
         );
     }

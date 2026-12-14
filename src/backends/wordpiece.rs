@@ -116,12 +116,12 @@ pub(crate) struct WordPiece {
 
 impl WordPiece {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let (parsed, vocab): (RawTokenizerMeta, FxHashMap<Cow<'_, str>, u32>) = if let Some(sec) =
+        let (parsed, vocab_entries): (RawTokenizerMeta, Vec<(Cow<'_, str>, u32)>) = if let Some(sec) =
             crate::backends::hf_json::extract_hf_model_sections(bytes)
             && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
-            && let Some(vocab) = crate::backends::hf_json::parse_vocab_map(sec.vocab_raw)
+            && let Some(vocab) = crate::backends::hf_json::parse_fast_vocab(sec.vocab_raw)
         {
-            (meta, vocab)
+            (meta, vocab.into_vec())
         } else {
             let raw: RawTokenizer = match deserialize_hf_json(bytes) {
                 Ok(p) => p,
@@ -142,7 +142,7 @@ impl WordPiece {
                         max_input_chars_per_word: raw.model.max_input_chars_per_word,
                     },
                 },
-                raw.model.vocab,
+                raw.model.vocab.into_iter().collect(),
             )
         };
         if parsed.model.kind.as_deref() != Some("WordPiece") {
@@ -154,7 +154,10 @@ impl WordPiece {
                 "WordPiece max_input_chars_per_word ({max_input_chars_per_word}) exceeds limit ({MAX_WORDPIECE_WORD_CHARS})"
             )));
         }
-        if vocab.keys().any(|k| k.len() > MAX_WORDPIECE_TOKEN_BYTES) {
+        if vocab_entries
+            .iter()
+            .any(|(k, _)| k.len() > MAX_WORDPIECE_TOKEN_BYTES)
+        {
             return Err(Error::Artifact(format!(
                 "WordPiece vocab piece exceeds {MAX_WORDPIECE_TOKEN_BYTES}-byte safety limit"
             )));
@@ -219,7 +222,7 @@ impl WordPiece {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
         let mut vocab_items: Vec<(u32, Cow<'_, str>)> =
-            vocab.into_iter().map(|(k, id)| (id, k)).collect();
+            vocab_entries.into_iter().map(|(k, id)| (id, k)).collect();
         // Insert descending by vocab ID so lowest-ID (most frequent) tokens win L1 `hot_short`.
         vocab_items.sort_unstable_by_key(|&(id, _)| std::cmp::Reverse(id));
         let prefix = parsed
