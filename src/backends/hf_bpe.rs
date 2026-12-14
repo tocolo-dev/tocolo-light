@@ -4656,18 +4656,34 @@ impl ByteLevelBpe {
             },
         ] = self.stages.as_slice()
         {
-            const SIMD_NONE: u8 = 0;
-            const SIMD_SPLIT: u8 = 1;
-            const SIMD_LEADING: u8 = 2;
-            const SIMD_GPT2: u8 = 3;
             let lazy = (pattern.as_str(), regex);
+            // Hoist the SIMD length gate once before the scalar match so short segments
+            // (e.g. EXAONE-4.0 indented lines split by `"    "` added tokens) keep the exact
+            // compact scalar frame without duplicating SIMD dispatch across all 6 arms.
+            let min_simd_len = match *fast_ascii {
+                AsciiFastPath::Gpt2ByteLevel => 128,
+                AsciiFastPath::SplitCase { .. } | AsciiFastPath::LeadingContraction { .. } => 64,
+                _ => usize::MAX,
+            };
+            if super::simd_scan::SimdLevel::is_compiled()
+                && text.len() >= min_simd_len
+                && let Some(total) = self.try_count_single_split_simd_cached(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    cache.as_deref_mut(),
+                )
+            {
+                return total;
+            }
             return match *fast_ascii {
                 AsciiFastPath::SplitCase {
                     contractions: true,
                     digits: DigitMode::UpTo3,
                     slash_after_punct: true,
                     split_han: false,
-                } => self.count_scanned_cached::<SIMD_SPLIT, _>(
+                } => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4680,7 +4696,7 @@ impl ByteLevelBpe {
                     digits,
                     slash_after_punct,
                     ..
-                } => self.count_scanned_cached::<SIMD_SPLIT, _>(
+                } => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4694,7 +4710,7 @@ impl ByteLevelBpe {
                     digits: DigitMode::UpTo3,
                     eof_ws_first: false,
                     ..
-                } => self.count_scanned_cached::<SIMD_LEADING, _>(
+                } => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4706,7 +4722,7 @@ impl ByteLevelBpe {
                     digits: DigitMode::Single,
                     eof_ws_first: false,
                     ..
-                } => self.count_scanned_cached::<SIMD_LEADING, _>(
+                } => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4718,7 +4734,7 @@ impl ByteLevelBpe {
                     digits,
                     eof_ws_first,
                     ..
-                } => self.count_scanned_cached::<SIMD_LEADING, _>(
+                } => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4736,7 +4752,7 @@ impl ByteLevelBpe {
                     });
                     total
                 }
-                AsciiFastPath::Gpt2ByteLevel => self.count_scanned_cached::<SIMD_GPT2, _>(
+                AsciiFastPath::Gpt2ByteLevel => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4744,7 +4760,7 @@ impl ByteLevelBpe {
                     gpt2_bytelevel_ascii_next_safe,
                     cache,
                 ),
-                AsciiFastPath::Exaone45 => self.count_scanned_cached::<SIMD_NONE, _>(
+                AsciiFastPath::Exaone45 => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4752,7 +4768,7 @@ impl ByteLevelBpe {
                     exaone45_ascii_next_safe,
                     cache,
                 ),
-                AsciiFastPath::Motif3 => self.count_scanned_cached::<SIMD_NONE, _>(
+                AsciiFastPath::Motif3 => self.count_scanned_cached(
                     text,
                     lazy,
                     *fast_ascii,
@@ -4779,7 +4795,7 @@ impl ByteLevelBpe {
         text: &'a str,
         mut cache: Option<&mut MergeCache<'a>>,
     ) -> u64 {
-        let level = super::simd_scan::SimdLevel::detect();
+        let level = super::simd_scan::SimdLevel::detect_if(text.len() >= 64);
         // Fast fused single-pass path for `[Digits(individual), Gpt2ByteLevel]` (Command-A family),
         // handling both pure ASCII and mixed ASCII/Unicode without multi-stage overhead on ASCII spans.
         if let [
@@ -5291,8 +5307,106 @@ fn visit_ascii_vs_unicode_spans<'a>(text: &'a str, mut on_span: impl FnMut(&'a s
 }
 
 impl ByteLevelBpe {
+    #[inline(never)]
+    fn try_count_single_split_simd_cached<'a>(
+        &self,
+        text: &'a str,
+        lazy: (&str, &OnceLock<Regex>),
+        fast_ascii: AsciiFastPath,
+        isolated_gaps: bool,
+        cache: Option<&mut MergeCache<'a>>,
+    ) -> Option<u64> {
+        let level = super::simd_scan::SimdLevel::detect();
+        if !level.is_active() {
+            return None;
+        }
+        const SIMD_SPLIT: u8 = 1;
+        const SIMD_LEADING: u8 = 2;
+        const SIMD_GPT2: u8 = 3;
+        let total = match fast_ascii {
+            AsciiFastPath::SplitCase {
+                contractions: true,
+                digits: DigitMode::UpTo3,
+                slash_after_punct: true,
+                split_han: false,
+            } => self.count_scanned_simd_cached::<SIMD_SPLIT, _>(
+                level,
+                text,
+                lazy,
+                fast_ascii,
+                isolated_gaps,
+                o200k_ascii_next_safe,
+                cache,
+            ),
+            AsciiFastPath::SplitCase {
+                contractions,
+                digits,
+                slash_after_punct,
+                ..
+            } => self.count_scanned_simd_cached::<SIMD_SPLIT, _>(
+                level,
+                text,
+                lazy,
+                fast_ascii,
+                isolated_gaps,
+                |s, p| split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct),
+                cache,
+            ),
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::UpTo3,
+                eof_ws_first: false,
+                ..
+            } => self.count_scanned_simd_cached::<SIMD_LEADING, _>(
+                level,
+                text,
+                lazy,
+                fast_ascii,
+                isolated_gaps,
+                |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, false),
+                cache,
+            ),
+            AsciiFastPath::LeadingContraction {
+                digits: DigitMode::Single,
+                eof_ws_first: false,
+                ..
+            } => self.count_scanned_simd_cached::<SIMD_LEADING, _>(
+                level,
+                text,
+                lazy,
+                fast_ascii,
+                isolated_gaps,
+                |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false),
+                cache,
+            ),
+            AsciiFastPath::LeadingContraction {
+                digits,
+                eof_ws_first,
+                ..
+            } => self.count_scanned_simd_cached::<SIMD_LEADING, _>(
+                level,
+                text,
+                lazy,
+                fast_ascii,
+                isolated_gaps,
+                |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
+                cache,
+            ),
+            AsciiFastPath::Gpt2ByteLevel => self.count_scanned_simd_cached::<SIMD_GPT2, _>(
+                level,
+                text,
+                lazy,
+                fast_ascii,
+                isolated_gaps,
+                gpt2_bytelevel_ascii_next_safe,
+                cache,
+            ),
+            _ => return None,
+        };
+        Some(total)
+    }
+
     #[inline(always)]
-    fn count_scanned_cached<'a, const SIMD_KIND: u8, F: Fn(&[u8], usize) -> Option<usize>>(
+    fn count_scanned_cached<'a, F: Fn(&[u8], usize) -> Option<usize>>(
         &self,
         text: &'a str,
         lazy_regex: (&str, &OnceLock<Regex>),
@@ -5302,24 +5416,6 @@ impl ByteLevelBpe {
         mut cache: Option<&mut MergeCache<'a>>,
     ) -> u64 {
         let bytes = text.as_bytes();
-        // GPT-2 ByteLevel models with indentation added tokens (e.g. EXAONE-4.0 `"    "`)
-        // frequently emit 64–120 byte lines; require >= 128 bytes (2 blocks) for GPT-2 SIMD
-        // to amortize the outlined call and guard tail. Check length before detecting SIMD level.
-        let min_simd_len = if SIMD_KIND == 3 { 128 } else { 64 };
-        if SIMD_KIND != 0 && bytes.len() >= min_simd_len {
-            let level = super::simd_scan::SimdLevel::detect();
-            if level.is_active() {
-                return self.count_scanned_simd_cached::<SIMD_KIND, F>(
-                    level,
-                    text,
-                    lazy_regex,
-                    fast_ascii,
-                    isolated_gaps,
-                    scan,
-                    cache,
-                );
-            }
-        }
         let right_group3 = matches!(
             fast_ascii,
             AsciiFastPath::SplitCase {

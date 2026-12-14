@@ -24,16 +24,41 @@ use super::bpe::{DigitMode, match_contraction};
 #[derive(Clone, Copy)]
 pub(crate) struct SimdLevel {
     #[cfg(feature = "simd")]
-    level: fearless_simd::Level,
+    level: Option<fearless_simd::Level>,
 }
 
 impl SimdLevel {
+    /// Compile-time check whether the `simd` Cargo feature is enabled.
+    #[inline(always)]
+    pub(crate) const fn is_compiled() -> bool {
+        cfg!(feature = "simd")
+    }
+
     /// Detect the best SIMD level available on the current CPU (zero-cost no-op without `simd`).
     #[inline(always)]
     pub(crate) fn detect() -> Self {
         Self {
             #[cfg(feature = "simd")]
-            level: fearless_simd::Level::new(),
+            level: {
+                let lv = fearless_simd::Level::new();
+                (!lv.is_fallback()).then_some(lv)
+            },
+        }
+    }
+
+    /// Detect SIMD only when `enable` is true; otherwise return the inactive level
+    /// without executing any runtime CPU-feature probe.
+    #[inline(always)]
+    pub(crate) fn detect_if(enable: bool) -> Self {
+        let _ = enable;
+        Self {
+            #[cfg(feature = "simd")]
+            level: if enable {
+                let lv = fearless_simd::Level::new();
+                (!lv.is_fallback()).then_some(lv)
+            } else {
+                None
+            },
         }
     }
 
@@ -42,7 +67,7 @@ impl SimdLevel {
     pub(crate) fn is_active(self) -> bool {
         #[cfg(feature = "simd")]
         {
-            !self.level.is_fallback()
+            self.level.is_some()
         }
         #[cfg(not(feature = "simd"))]
         {
@@ -390,10 +415,10 @@ mod arch {
         level: SimdLevel,
         chunk: &[u8; 64],
     ) -> Result<SplitMasks5, usize> {
-        if level.level.is_fallback() {
+        let Some(lv) = level.level else {
             return Err(64);
-        }
-        dispatch!(level.level, simd => classify_split_simd(simd, chunk))
+        };
+        dispatch!(lv, simd => classify_split_simd(simd, chunk))
     }
 
     #[inline(always)]
@@ -401,10 +426,8 @@ mod arch {
         level: SimdLevel,
         chunk: &[u8; 64],
     ) -> Option<SplitMasks5> {
-        if level.level.is_fallback() {
-            return None;
-        }
-        Some(dispatch!(level.level, simd => classify_split_ascii_simd(simd, chunk)))
+        let lv = level.level?;
+        Some(dispatch!(lv, simd => classify_split_ascii_simd(simd, chunk)))
     }
 
     #[inline(always)]
@@ -412,10 +435,10 @@ mod arch {
         level: SimdLevel,
         chunk: &[u8; 64],
     ) -> Result<LeadingMasks4, usize> {
-        if level.level.is_fallback() {
+        let Some(lv) = level.level else {
             return Err(64);
-        }
-        dispatch!(level.level, simd => classify_leading_simd(simd, chunk))
+        };
+        dispatch!(lv, simd => classify_leading_simd(simd, chunk))
     }
 
     #[inline(always)]
@@ -423,10 +446,10 @@ mod arch {
         level: SimdLevel,
         chunk: &[u8; 64],
     ) -> Result<Gpt2Masks3, usize> {
-        if level.level.is_fallback() {
+        let Some(lv) = level.level else {
             return Err(64);
-        }
-        dispatch!(level.level, simd => classify_gpt2_simd(simd, chunk))
+        };
+        dispatch!(lv, simd => classify_gpt2_simd(simd, chunk))
     }
 
     #[inline(always)]
@@ -434,10 +457,8 @@ mod arch {
         level: SimdLevel,
         chunk: &[u8; 64],
     ) -> Option<DeepSeekMasks5> {
-        if level.level.is_fallback() {
-            return None;
-        }
-        Some(dispatch!(level.level, simd => classify_deepseek_ascii_simd(simd, chunk)))
+        let lv = level.level?;
+        Some(dispatch!(lv, simd => classify_deepseek_ascii_simd(simd, chunk)))
     }
 
     #[inline(always)]
@@ -445,38 +466,40 @@ mod arch {
         level: SimdLevel,
         chunk: &[u8; 64],
     ) -> Option<ClaudeAsciiMasks4> {
-        if level.level.is_fallback() {
-            return None;
-        }
-        Some(dispatch!(level.level, simd => classify_claude_ascii_simd(simd, chunk)))
+        let lv = level.level?;
+        Some(dispatch!(lv, simd => classify_claude_ascii_simd(simd, chunk)))
     }
 
     #[inline(always)]
     pub(super) fn claude_ascii_norm_flags(bytes: &[u8]) -> Option<u8> {
-        let level = Level::new();
-        if bytes.len() < 64 || level.is_fallback() {
-            if !bytes.is_ascii() {
-                return None;
+        if bytes.len() >= 64 {
+            let level = Level::new();
+            if !level.is_fallback() {
+                return dispatch!(level, simd => claude_ascii_norm_flags_simd(simd, bytes));
             }
-            return Some(bytes.iter().fold(0u8, |flags, &byte| {
-                flags
-                    | u8::from(byte == b'\r')
-                    | (u8::from(matches!(byte, 0..=8 | 11..=12 | 14..=31 | 127)) << 1)
-            }));
         }
-        dispatch!(level, simd => claude_ascii_norm_flags_simd(simd, bytes))
+        if !bytes.is_ascii() {
+            return None;
+        }
+        Some(bytes.iter().fold(0u8, |flags, &byte| {
+            flags
+                | u8::from(byte == b'\r')
+                | (u8::from(matches!(byte, 0..=8 | 11..=12 | 14..=31 | 127)) << 1)
+        }))
     }
 
     #[inline(always)]
     pub(super) fn find_first_claude_special(bytes: &[u8]) -> usize {
-        let level = Level::new();
-        if bytes.len() < 64 || level.is_fallback() {
-            return bytes
-                .iter()
-                .position(|&b| !matches!(b, b'\t' | b'\n' | 0x20..=0x7e))
-                .unwrap_or(bytes.len());
+        if bytes.len() >= 64 {
+            let level = Level::new();
+            if !level.is_fallback() {
+                return dispatch!(level, simd => find_first_claude_special_simd(simd, bytes));
+            }
         }
-        dispatch!(level, simd => find_first_claude_special_simd(simd, bytes))
+        bytes
+            .iter()
+            .position(|&b| !matches!(b, b'\t' | b'\n' | 0x20..=0x7e))
+            .unwrap_or(bytes.len())
     }
 
     #[inline(always)]
@@ -486,10 +509,8 @@ mod arch {
         clean_text: bool,
         lowercase: bool,
     ) -> Option<BertAsciiMasks3> {
-        if level.level.is_fallback() {
-            return None;
-        }
-        dispatch!(level.level, simd => classify_bert_ascii_simd(simd, chunk, clean_text, lowercase))
+        let lv = level.level?;
+        dispatch!(lv, simd => classify_bert_ascii_simd(simd, chunk, clean_text, lowercase))
     }
 }
 
