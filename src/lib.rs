@@ -3029,7 +3029,7 @@ impl Counter {
     }
 
     /// Count a batch of consecutive seam-delimited segments into `dst`, hoisting a per-group
-    /// cache on engines where short inter-seam slices would otherwise miss cache thresholds.
+    /// `SampleCache` across all engines that support it when the group spans >= 4 KiB.
     pub(crate) fn count_seam_segments_into(
         &self,
         text: &str,
@@ -3037,20 +3037,30 @@ impl Counter {
         base_idx: usize,
         dst: &mut [u64],
     ) -> Result<(), Error> {
-        match self.engine.as_ref() {
-            Engine::HfUnigram(uni) => {
-                uni.count_seam_segments_into(text, seams, base_idx, dst);
-                return Ok(());
-            }
-            Engine::ClaudeModern(tokenizer) => {
-                tokenizer.count_seam_segments_into(text, seams, base_idx, dst);
-                return Ok(());
-            }
-            _ => {}
+        if dst.is_empty() {
+            return Ok(());
+        }
+        let span_bytes = seams[base_idx + dst.len()].saturating_sub(seams[base_idx]);
+        if dst.len() >= 2 && span_bytes >= 4_096 {
+            return self.with_sample_cache(|cache| {
+                let use_cache = !matches!(cache, SampleCache::None);
+                for (off, slot) in dst.iter_mut().enumerate() {
+                    let k = base_idx + off;
+                    let start = seams[k];
+                    let seg = &text[start..seams[k + 1]];
+                    *slot = if start == 0 || !use_cache {
+                        self.count_stream_segment(seg, start == 0, false)?
+                    } else {
+                        self.count_interior_with_cache(seg, cache)?
+                    };
+                }
+                Ok(())
+            });
         }
         for (off, slot) in dst.iter_mut().enumerate() {
             let k = base_idx + off;
-            *slot = self.count_stream_segment(&text[seams[k]..seams[k + 1]], k == 0, false)?;
+            let start = seams[k];
+            *slot = self.count_stream_segment(&text[start..seams[k + 1]], start == 0, false)?;
         }
         Ok(())
     }

@@ -96,8 +96,10 @@ impl Snapshot {
         // a suffix that starts with a space may lose its seam if punctuation is
         // inserted before it. Never assume an arbitrary UTF-8 or token cut is safe.
         let bytes = text.as_bytes();
+        let seams_ready = dashscope.is_none() && counter.stream_seams_ready(text);
         let find_cut = |lo, hi| match dashscope {
             Some(_) => bpe::find_bpe_cut(bytes, lo, hi + 1, true),
+            None if seams_ready => counter.find_stream_flush_cut_checked(text, lo, hi),
             None => counter.find_stream_flush_cut(text, lo, hi),
         };
         // Revalidate whole parts, not just their endpoints. A moved DashScope
@@ -170,7 +172,8 @@ impl Snapshot {
             first -= 1;
             left -= self.parts[first].len;
         }
-        let mut middle = Vec::new();
+        let mut seams = Vec::with_capacity((right - left) / BLOCK + 2);
+        seams.push(left);
         let mut pos = left;
         while pos < right {
             // Search disjoint windows. Long runs with no safe seams stay intact.
@@ -184,13 +187,56 @@ impl Snapshot {
                 }
                 lo = hi + 1;
             }
+            seams.push(end);
+            pos = end;
+        }
+        let seg_count = seams.len().saturating_sub(1);
+        let mut middle = Vec::with_capacity(seg_count);
+        if seg_count == 1 {
             let tokens =
-                counter.count_stream_segment(&text[pos..end], pos == 0, end == text.len())?;
+                counter.count_stream_segment(&text[left..right], left == 0, right == text.len())?;
             middle.push(Part {
-                len: end - pos,
+                len: right - left,
                 tokens,
             });
-            pos = end;
+        } else if seg_count > 1 {
+            let has_doc_tail = right == text.len();
+            let interior_count = if has_doc_tail {
+                seg_count - 1
+            } else {
+                seg_count
+            };
+            let mut counts = vec![0u64; seg_count];
+            #[cfg(feature = "parallel")]
+            if right - left >= 32_768 && interior_count >= 8 && rayon::current_num_threads() > 1 {
+                use rayon::prelude::*;
+                let group_size =
+                    (interior_count / rayon::current_num_threads().max(1)).clamp(4, 64);
+                counts[..interior_count]
+                    .par_chunks_mut(group_size)
+                    .enumerate()
+                    .try_for_each(|(g, dst)| {
+                        counter.count_seam_segments_into(text, &seams, g * group_size, dst)
+                    })?;
+            } else {
+                counter.count_seam_segments_into(text, &seams, 0, &mut counts[..interior_count])?;
+            }
+            #[cfg(not(feature = "parallel"))]
+            counter.count_seam_segments_into(text, &seams, 0, &mut counts[..interior_count])?;
+            if has_doc_tail {
+                let last_start = seams[seg_count - 1];
+                counts[seg_count - 1] = counter.count_stream_segment(
+                    &text[last_start..right],
+                    last_start == 0,
+                    true,
+                )?;
+            }
+            for k in 0..seg_count {
+                middle.push(Part {
+                    len: seams[k + 1] - seams[k],
+                    tokens: counts[k],
+                });
+            }
         }
         self.parts.splice(first..last, middle);
         self.tokens = self.parts.iter().map(|p| p.tokens).sum();

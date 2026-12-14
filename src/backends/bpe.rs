@@ -511,7 +511,7 @@ impl RankTable {
         let bucket_cap = cap >> BUCKET_BITS;
         let bucket_mask = bucket_cap - 1;
         let threads = rayon::current_num_threads();
-        let chunk_len = (count / (threads * 2).max(1)).max(4_096);
+        let chunk_len = (count / threads.max(1)).max(8_192);
 
         struct BucketBuf {
             /// `(local_idx, key_or_rel_off, rank_plus_1, len_tag)`

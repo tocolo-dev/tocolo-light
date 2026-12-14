@@ -312,9 +312,9 @@ fn eval_window_in_slice<'a>(
         let rel_start = start - h_start;
         let rel_end = end - h_start;
         // Split along two proven zero-crossing seams near `rel_start` and `rel_end` when a hoisted
-        // `SampleCache` is active (or on wide >= 2 KiB windows) so `token_spans_into` only runs on
-        // the tiny halo edges (~32-80 B) while the ~90% interior uses fast cached counting.
-        if (!matches!(cache, crate::SampleCache::None) || rel_end - rel_start >= 2048)
+        // `SampleCache` is active (or on >= 512 B windows) so `token_spans_into` only runs on
+        // the tiny halo edges (~32-80 B) while the ~85% interior uses fast counting.
+        if (!matches!(cache, crate::SampleCache::None) || rel_end - rel_start >= 512)
             && rel_end - rel_start >= 256
             && counter.supports_edge_seam_split(window)
         {
@@ -791,9 +791,10 @@ impl Counter {
                     #[cfg(feature = "parallel")]
                     if multi_thread && targets.len() >= 16 {
                         use rayon::prelude::*;
-                        let per_worker_min = 24usize;
-                        if targets.len() >= num_threads.saturating_mul(per_worker_min) {
-                            let chunk_len = (targets.len() / num_threads.saturating_mul(2)).max(12);
+                        let min_strata_for_cache = 4_096usize.div_ceil(win.max(1)).clamp(4, 16);
+                        if targets.len() >= min_strata_for_cache * 2 {
+                            let chunk_len =
+                                (targets.len() / num_threads.max(1)).max(min_strata_for_cache);
                             let parts: Result<Vec<Vec<StratumSample>>, Error> = targets
                                 .par_chunks(chunk_len)
                                 .map(|chunk| {
@@ -826,7 +827,7 @@ impl Counter {
                             .par_iter()
                             .with_min_len(4)
                             .map_init(
-                                || span_buffer(use_halo, win, false),
+                                || span_buffer(use_halo, win, win >= 512),
                                 |buf, &(raw_s, raw_e)| {
                                     let (s, e) =
                                         align_window(text, raw_s as usize, raw_e as usize, limit);

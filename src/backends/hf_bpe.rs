@@ -1020,7 +1020,7 @@ impl PieceSet {
             }
 
             let threads = rayon::current_num_threads();
-            let chunk_len = (items.len() / (threads * 2).max(1)).max(2048);
+            let chunk_len = (items.len() / threads.max(1)).max(8_192);
             let chunks: Vec<ChunkOut> = items
                 .par_chunks(chunk_len)
                 .map(|chunk| {

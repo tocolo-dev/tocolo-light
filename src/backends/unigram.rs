@@ -1280,28 +1280,6 @@ impl HfUnigram {
         self.count_serial(text, 0)
     }
 
-    /// Count a batch of consecutive seam-delimited segments into `dst`, hoisting one `MergeCache`
-    /// across all zero-copy `Cow::Borrowed` segments in the group (used by `chunk_with_seams`).
-    pub(crate) fn count_seam_segments_into(
-        &self,
-        text: &str,
-        seams: &[usize],
-        base_idx: usize,
-        dst: &mut [u64],
-    ) {
-        let mut cache = MergeCache::<u64>::new();
-        for (off, slot) in dst.iter_mut().enumerate() {
-            let k = base_idx + off;
-            let seg = &text[seams[k]..seams[k + 1]];
-            let base_offset = usize::from(k > 0);
-            *slot = if seg.is_empty() {
-                0
-            } else {
-                self.count_serial_with_cache(seg, base_offset, Some(&mut cache))
-            };
-        }
-    }
-
     fn count_serial(&self, text: &str, base_offset: usize) -> u64 {
         self.count_serial_with_cache(text, base_offset, None)
     }

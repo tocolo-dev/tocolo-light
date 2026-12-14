@@ -12,10 +12,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Flush thresholds for the boundary-preserving tail buffer.
 const EAGER_FLUSH_THRESHOLD_BYTES: usize = 10;
-const LAZY_FLUSH_THRESHOLD_BYTES: usize = 512;
+const LAZY_FLUSH_THRESHOLD_BYTES: usize = 2_048;
 const KEEP_TAIL_BYTES: usize = 64;
 const SHRINK_TAIL_CAPACITY_BYTES: usize = 65_536;
 const UNCACHED: u64 = u64::MAX;
+
+/// True when `count_stream_segment(tail, is_first, true)` is guaranteed equal to
+/// `count_stream_segment(tail, is_first, false)` (either engine is `is_last`-insensitive, or
+/// Claude's tail ends on printable non-whitespace ASCII where no frame tail/newline applies).
+#[inline]
+fn stream_tail_last_insensitive(counter: &Counter, tail: &str) -> bool {
+    !counter.stream_is_last_sensitive()
+        || tail
+            .as_bytes()
+            .last()
+            .is_some_and(|&b| (0x21..=0x7e).contains(&b))
+}
 
 struct StreamState {
     confirmed_tokens: u64,
@@ -358,10 +370,13 @@ impl StreamState {
                         debug_assert!(hard.is_none());
                         kimi_next = next_state;
                         Ok(counter.count_kimi_ordinary(&active[..cut]))
-                    } else if cut == self.last_counted_len
-                        && cut > 0
-                        && !counter.stream_is_last_sensitive()
-                    {
+                    } else if cut == self.last_counted_len && cut > 0 {
+                        debug_assert_eq!(
+                            counter
+                                .count_stream_segment(&active[..cut], !self.has_flushed, false)
+                                .ok(),
+                            Some(self.last_counted_tokens)
+                        );
                         Ok(self.last_counted_tokens)
                     } else {
                         counter.count_stream_segment(&active[..cut], !self.has_flushed, false)
@@ -412,7 +427,7 @@ impl StreamState {
                 self.has_flushed = true;
                 self.kimi = kimi_next;
                 self.last_seam_scan_pos = scan_floor.saturating_sub(drain_end);
-                if !is_kimi && !counter.stream_is_last_sensitive() {
+                if !is_kimi && stream_tail_last_insensitive(counter, self.active_tail()) {
                     self.last_counted_len = self.active_tail_len();
                     self.last_counted_tokens = pending;
                 } else {
@@ -437,7 +452,7 @@ impl StreamState {
             (None, true) => match self.compute_tokens(counter) {
                 Ok(t) => {
                     self.last_seam_scan_pos = new_scan_pos;
-                    if !is_kimi && !counter.stream_is_last_sensitive() {
+                    if !is_kimi && stream_tail_last_insensitive(counter, self.active_tail()) {
                         self.last_counted_len = self.active_tail_len();
                         self.last_counted_tokens = t.saturating_sub(self.confirmed_tokens);
                     } else {
