@@ -79,7 +79,7 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
 
 /// Return true when a `<(/?)/?antml:(?:/?antml:)*([^<>])` namespace match could straddle `pos`.
 #[inline]
-fn may_cross_antml(bytes: &[u8], pos: usize) -> bool {
+pub(crate) fn may_cross_antml(bytes: &[u8], pos: usize) -> bool {
     let mut p = pos;
     while p > 0 {
         let b = bytes[p - 1];

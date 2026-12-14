@@ -4080,70 +4080,6 @@ impl ByteLevelBpe {
                     leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first)
                 }),
                 AsciiFastPath::Gapped(pattern) => {
-                    // Fast fused single-pass ASCII path for the 6-stage ERNIE-5.5 pipeline:
-                    // `[Digits(false), RightGroupDecimal(g % 3 == 0, !wb), LeadingDecimalMod3, LeadingDecimal3, NonAsciiRun, DeepSeek]`.
-                    if text.is_ascii()
-                        && let [
-                            PreTokStage::Digits {
-                                individual_digits: false,
-                            },
-                            PreTokStage::RightGroupDecimal {
-                                group,
-                                require_word_boundary: false,
-                            },
-                            PreTokStage::LeadingDecimalMod3,
-                            PreTokStage::LeadingDecimal3,
-                            PreTokStage::NonAsciiRun,
-                            PreTokStage::Split {
-                                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
-                                isolated_gaps: true,
-                                ..
-                            },
-                        ] = self.stages.as_slice()
-                        && *group >= 3
-                        && group.is_multiple_of(3)
-                    {
-                        let bytes = text.as_bytes();
-                        return MergeCache::with_for_len(bytes.len(), |mut cache| {
-                            let mut total = 0u64;
-                            let mut i = 0usize;
-                            let n = bytes.len();
-                            while i < n {
-                                if bytes[i].is_ascii_digit() {
-                                    let start = i;
-                                    i += 1;
-                                    while i < n && bytes[i].is_ascii_digit() {
-                                        i += 1;
-                                    }
-                                    let mut cur = start;
-                                    let mut rem = (i - start - 1) % 3 + 1;
-                                    while cur < i {
-                                        let next = cur + rem;
-                                        total += self.count_piece_cached(
-                                            &bytes[cur..next],
-                                            cache.as_deref_mut(),
-                                        ) as u64;
-                                        cur = next;
-                                        rem = 3;
-                                    }
-                                } else {
-                                    let start = i;
-                                    i += 1;
-                                    while i < n && !bytes[i].is_ascii_digit() {
-                                        i += 1;
-                                    }
-                                    GapPattern::DeepSeek.visit(&text[start..i], true, |s, e| {
-                                        total += self.count_piece_cached(
-                                            &bytes[start + s..start + e],
-                                            cache.as_deref_mut(),
-                                        ) as u64;
-                                        true
-                                    });
-                                }
-                            }
-                            total
-                        });
-                    }
                     MergeCache::with_for_len(text.len(), |mut cache| {
                         let mut total = 0;
                         pattern.visit(text, *isolated_gaps, |start, end| {
@@ -4544,75 +4480,186 @@ impl ByteLevelBpe {
 
     /// Heap-based fallback for pieces > 64 bytes, matching `tokenizers::models::bpe::Word::merge_all`.
     fn merge_large(&self, bytes: &[u8]) -> usize {
-        let ids: Vec<u32> = bytes.iter().map(|&b| self.byte_ids[b as usize]).collect();
-        merge_large_ids(&self.merges, &ids)
+        merge_large_bytes(&self.byte_ids, &self.merges, &self.ascii_pairs, bytes)
     }
+}
+
+#[derive(Clone, Copy)]
+struct LargeHeapSym {
+    id: u32,
+    prev: u32,
+    next: u32,
+    alive: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct LargeCand {
+    rank: u32,
+    pos: u32,
+    left: u32,
+    right: u32,
+    mid: u32,
+}
+
+impl Ord for LargeCand {
+    #[inline(always)]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .rank
+            .cmp(&self.rank)
+            .then_with(|| other.pos.cmp(&self.pos))
+    }
+}
+
+impl PartialOrd for LargeCand {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[inline]
+fn finish_large_heap(
+    merges: &MergeTable,
+    syms: &mut [LargeHeapSym],
+    mut heap: BinaryHeap<LargeCand>,
+) -> usize {
+    const NONE_IDX: u32 = u32::MAX;
+    let mut count = syms.len();
+    while let Some(cand) = heap.pop() {
+        let p = cand.pos as usize;
+        if !syms[p].alive || syms[p].id != cand.left {
+            continue;
+        }
+        let np_u32 = syms[p].next;
+        if np_u32 == NONE_IDX {
+            continue;
+        }
+        let np = np_u32 as usize;
+        if !syms[np].alive || syms[np].id != cand.right {
+            continue;
+        }
+        let new_id = cand.mid;
+        syms[p].id = new_id;
+        syms[np].alive = false;
+        let after_u32 = syms[np].next;
+        syms[p].next = after_u32;
+        if after_u32 != NONE_IDX {
+            syms[after_u32 as usize].prev = cand.pos;
+        }
+        count -= 1;
+        let prev_u32 = syms[p].prev;
+        if prev_u32 != NONE_IDX {
+            let prev_id = syms[prev_u32 as usize].id;
+            if let Some((rank, mid)) = merges.get(prev_id, new_id) {
+                heap.push(LargeCand {
+                    rank,
+                    pos: prev_u32,
+                    left: prev_id,
+                    right: new_id,
+                    mid,
+                });
+            }
+        }
+        if after_u32 != NONE_IDX {
+            let after_id = syms[after_u32 as usize].id;
+            if let Some((rank, mid)) = merges.get(new_id, after_id) {
+                heap.push(LargeCand {
+                    rank,
+                    pos: cand.pos,
+                    left: new_id,
+                    right: after_id,
+                    mid,
+                });
+            }
+        }
+    }
+    count
+}
+
+/// Heap-based BPE merge counter for `ByteLevelBpe` pieces > 64 bytes: seeds initial ASCII pairs
+/// directly from `ascii_pairs` (zero intermediate `Vec<u32>` and zero hash reprobe on `heap.pop()`).
+fn merge_large_bytes(
+    byte_ids: &[u32; 256],
+    merges: &MergeTable,
+    ascii_pairs: &[(u32, u32); ASCII_PAIR_KEYS],
+    bytes: &[u8],
+) -> usize {
+    const NONE_IDX: u32 = u32::MAX;
+    let n = bytes.len();
+    if n <= 1 {
+        return n;
+    }
+    assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
+    let mut syms = Vec::with_capacity(n);
+    for (i, &b) in bytes.iter().enumerate() {
+        syms.push(LargeHeapSym {
+            id: byte_ids[b as usize],
+            prev: if i == 0 { NONE_IDX } else { (i - 1) as u32 },
+            next: if i + 1 < n { (i + 1) as u32 } else { NONE_IDX },
+            alive: true,
+        });
+    }
+    let mut heap: BinaryHeap<LargeCand> = BinaryHeap::with_capacity(n);
+    for i in 0..n - 1 {
+        let b0 = bytes[i];
+        let b1 = bytes[i + 1];
+        if (b0 | b1) < 128 {
+            let (rank, mid) = ascii_pairs[((b0 as usize) << 7) | (b1 as usize)];
+            if rank != u32::MAX {
+                heap.push(LargeCand {
+                    rank,
+                    pos: i as u32,
+                    left: syms[i].id,
+                    right: syms[i + 1].id,
+                    mid,
+                });
+            }
+        } else if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
+            heap.push(LargeCand {
+                rank,
+                pos: i as u32,
+                left: syms[i].id,
+                right: syms[i + 1].id,
+                mid,
+            });
+        }
+    }
+    finish_large_heap(merges, &mut syms, heap)
 }
 
 /// Heap-based BPE merge counter shared by `ByteLevelBpe` and `MetaspaceBpe` for pieces > 64 symbols.
 pub(crate) fn merge_large_ids(merges: &MergeTable, initial: &[u32]) -> usize {
-    const NONE_IDX: usize = usize::MAX;
+    const NONE_IDX: u32 = u32::MAX;
     let n = initial.len();
     if n <= 1 {
         return n;
     }
-    struct HeapSym {
-        id: u32,
-        prev: usize,
-        next: usize,
-        alive: bool,
-    }
+    assert!(n < NONE_IDX as usize, "BPE piece exceeds u32 index limit");
     let mut syms = Vec::with_capacity(n);
     for (i, &id) in initial.iter().enumerate() {
-        syms.push(HeapSym {
+        syms.push(LargeHeapSym {
             id,
-            prev: i.wrapping_sub(1),
-            next: if i + 1 < n { i + 1 } else { NONE_IDX },
+            prev: if i == 0 { NONE_IDX } else { (i - 1) as u32 },
+            next: if i + 1 < n { (i + 1) as u32 } else { NONE_IDX },
             alive: true,
         });
     }
-    let mut heap: BinaryHeap<Reverse<(u32, usize, u32)>> = BinaryHeap::with_capacity(n);
+    let mut heap: BinaryHeap<LargeCand> = BinaryHeap::with_capacity(n);
     for i in 0..n - 1 {
-        if let Some((rank, mid)) = merges.get(syms[i].id, syms[i + 1].id) {
-            heap.push(Reverse((rank, i, mid)));
+        let left = syms[i].id;
+        let right = syms[i + 1].id;
+        if let Some((rank, mid)) = merges.get(left, right) {
+            heap.push(LargeCand {
+                rank,
+                pos: i as u32,
+                left,
+                right,
+                mid,
+            });
         }
     }
-    let mut count = n;
-    while let Some(Reverse((pop_rank, p, new_id))) = heap.pop() {
-        if !syms[p].alive {
-            continue;
-        }
-        let np = syms[p].next;
-        if np == NONE_IDX || !syms[np].alive {
-            continue;
-        }
-        if merges
-            .get(syms[p].id, syms[np].id)
-            .is_none_or(|(r, mid)| r != pop_rank || mid != new_id)
-        {
-            continue;
-        }
-        syms[p].id = new_id;
-        syms[np].alive = false;
-        let after = syms[np].next;
-        syms[p].next = after;
-        if after != NONE_IDX {
-            syms[after].prev = p;
-        }
-        count -= 1;
-        let prev = syms[p].prev;
-        if prev != NONE_IDX
-            && let Some((rank, mid)) = merges.get(syms[prev].id, new_id)
-        {
-            heap.push(Reverse((rank, prev, mid)));
-        }
-        if after != NONE_IDX
-            && let Some((rank, mid)) = merges.get(new_id, syms[after].id)
-        {
-            heap.push(Reverse((rank, p, mid)));
-        }
-    }
-    count
+    finish_large_heap(merges, &mut syms, heap)
 }
 
 /// Zero-allocation recursive stage runner for chained `Split` / `Digits` pre-tokenizers.
@@ -5273,6 +5320,8 @@ fn merge_small_count(
 ) -> usize {
     if bytes.len() <= 16 {
         merge_small_count_n::<16>(byte_ids, merges, ascii_pairs, bytes)
+    } else if bytes.len() <= 32 {
+        merge_small_count_n::<32>(byte_ids, merges, ascii_pairs, bytes)
     } else {
         merge_small_count_n::<SMALL_PIECE_MAX_BYTES>(byte_ids, merges, ascii_pairs, bytes)
     }
@@ -7500,6 +7549,89 @@ mod unit_tests {
                 }
                 assert_eq!(got, expected, "{label} for_each_part mismatch on {text:?}");
             }
+        }
+    }
+
+    #[test]
+    fn merge_small_3tier_and_large_zero_reprobe_match_naive_bpe() {
+        let mut byte_ids = [0u32; 256];
+        for (i, slot) in byte_ids.iter_mut().enumerate() {
+            *slot = i as u32;
+        }
+        // Build a synthetic merge hierarchy with overlapping / stale-candidate patterns
+        // spanning ASCII + non-ASCII bytes and multi-level merges (`ab`, `bc`, `abc`, `aa`, `aaaa`, `éa`).
+        let merge_defs: &[(u32, u32, u32, u32)] = &[
+            (u32::from(b'a'), u32::from(b'b'), 0, 256),
+            (u32::from(b'b'), u32::from(b'c'), 1, 257),
+            (256, u32::from(b'c'), 2, 258),
+            (u32::from(b'a'), u32::from(b'a'), 3, 259),
+            (259, 259, 4, 260),
+            (258, 258, 5, 261),
+            (u32::from(b'c'), u32::from(b'a'), 6, 262),
+            (0xc3, 0xa9, 7, 263),
+            (263, u32::from(b'a'), 8, 264),
+            (260, 260, 9, 265),
+        ];
+        let mut table = MergeTable::with_capacity(merge_defs.len()).unwrap();
+        let mut ascii_pairs = [(u32::MAX, 0u32); ASCII_PAIR_KEYS];
+        for &(l, r, rank, mid) in merge_defs {
+            table.insert_first(l, r, rank, mid);
+            if l < 128 && r < 128 {
+                ascii_pairs[((l as usize) << 7) | (r as usize)] = (rank, mid);
+            }
+        }
+        let naive = |bytes: &[u8]| -> usize {
+            let mut ids: Vec<u32> = bytes.iter().map(|&b| byte_ids[b as usize]).collect();
+            loop {
+                let mut best: Option<(u32, usize, u32)> = None;
+                for i in 0..ids.len().saturating_sub(1) {
+                    if let Some((rank, mid)) = table.get(ids[i], ids[i + 1])
+                        && best.is_none_or(|(br, _, _)| rank < br)
+                    {
+                        best = Some((rank, i, mid));
+                    }
+                }
+                let Some((_, idx, mid)) = best else {
+                    break;
+                };
+                ids[idx] = mid;
+                ids.remove(idx + 1);
+            }
+            ids.len()
+        };
+
+        let samples: Vec<Vec<u8>> = vec![
+            b"abcabcabc".to_vec(),
+            b"a".repeat(20),                                   // 17..=32 tier
+            b"abcabcaaabcbcaaaabcab".to_vec(),                 // 17..=32 tier
+            "abcabcéaaabcbcaa".repeat(3).into_bytes(),         // 33..=64 tier
+            "abcabcéaaabcbcaaaabcbcaa".repeat(8).into_bytes(), // > 64B large tier
+            b"a".repeat(137),                                  // odd power-of-two cascade > 64B
+            b"abcbcabcbcaaaabcbc".repeat(10),                  // frequent stale heap entries
+        ];
+        for bytes in &samples {
+            let expected = naive(bytes);
+            if bytes.len() <= SMALL_PIECE_MAX_BYTES {
+                assert_eq!(
+                    merge_small_count(&byte_ids, &table, &ascii_pairs, bytes),
+                    expected,
+                    "merge_small_count mismatch for len={}",
+                    bytes.len()
+                );
+            }
+            assert_eq!(
+                merge_large_bytes(&byte_ids, &table, &ascii_pairs, bytes),
+                expected,
+                "merge_large_bytes mismatch for len={}",
+                bytes.len()
+            );
+            let ids: Vec<u32> = bytes.iter().map(|&b| byte_ids[b as usize]).collect();
+            assert_eq!(
+                merge_large_ids(&table, &ids),
+                expected,
+                "merge_large_ids mismatch for len={}",
+                bytes.len()
+            );
         }
     }
 }

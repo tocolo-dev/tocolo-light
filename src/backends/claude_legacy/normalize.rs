@@ -139,14 +139,18 @@ const fn ascii_needs_fold(b: u8) -> bool {
 /// exist in a Rust `str`; the JS boundary has already folded them to U+FFFD
 /// exactly as the Python port does.
 pub fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
     if text.is_ascii() {
         // ASCII is closed under every rule here except control stripping, and
-        // is always in NFC.
-        if !text.bytes().any(ascii_needs_fold) {
+        // is always in NFC. OR-reduction auto-vectorizes across clean ASCII.
+        let dirty = bytes
+            .iter()
+            .fold(0u8, |acc, &b| acc | u8::from(ascii_needs_fold(b)));
+        if dirty == 0 {
             return Cow::Borrowed(text);
         }
         let mut out = String::with_capacity(text.len());
-        for b in text.bytes() {
+        for &b in bytes {
             match b {
                 0x00 => out.push(' '),
                 b if ascii_needs_fold(b) => {}
@@ -155,16 +159,90 @@ pub fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
         }
         return Cow::Owned(out);
     }
-    if is_nfc(text) {
-        // Quick-check: composing is a no-op; avoid allocating when no fold rule fires either.
-        if !needs_post_nfc_fold(text, fold_quotes) {
+    // Fast span check for mostly-ASCII UTF-8: clean ASCII bytes have NFC_QC=Yes,
+    // ccc=0, and trigger no fold rules, so only maximal non-ASCII spans (plus 1
+    // preceding ASCII starter for combining marks) need NFC/fold inspection.
+    let mut i = 0usize;
+    let mut all_nfc = true;
+    let mut needs_fold = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            if ascii_needs_fold(b) {
+                needs_fold = true;
+            }
+            i += 1;
+            continue;
+        }
+        let span_start = if i > 0 && bytes[i - 1] < 0x80 {
+            i - 1
+        } else {
+            i
+        };
+        while i < bytes.len() && bytes[i] >= 0x80 {
+            i += 1;
+        }
+        let span = &text[span_start..i];
+        if !is_nfc(span) {
+            all_nfc = false;
+            break;
+        }
+        if !needs_fold && needs_post_nfc_fold(span, fold_quotes) {
+            needs_fold = true;
+        }
+    }
+    if all_nfc {
+        if !needs_fold {
             return Cow::Borrowed(text);
         }
-        return Cow::Owned(fold_chars(text.chars(), fold_quotes, text.len()));
+        return Cow::Owned(fold_str(text, fold_quotes));
     }
     let composed = text.to_nfc();
-    let folded = fold_chars(composed.chars(), fold_quotes, composed.len());
-    Cow::Owned(folded)
+    Cow::Owned(fold_str(&composed, fold_quotes))
+}
+
+/// Bulk-copying post-NFC fold over an already-composed `&str`: copies clean ASCII runs
+/// with `push_str` instead of decoding every ASCII byte char-by-char.
+fn fold_str(text: &str, fold_quotes: bool) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut prev_was_nikhahit = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 && !ascii_needs_fold(b) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && bytes[i] < 0x80 && !ascii_needs_fold(bytes[i]) {
+                i += 1;
+            }
+            out.push_str(&text[start..i]);
+            prev_was_nikhahit = false;
+            continue;
+        }
+        let c = text[i..].chars().next().expect("valid UTF-8");
+        i += c.len_utf8();
+        if is_stripped_control(c) {
+            prev_was_nikhahit = false;
+            continue;
+        }
+        let c = if c == '\0' { ' ' } else { c };
+        if c == '\u{0e32}' && prev_was_nikhahit {
+            out.pop();
+            out.push('\u{0e33}');
+            prev_was_nikhahit = false;
+            continue;
+        }
+        if is_stripped_private(c) {
+            prev_was_nikhahit = false;
+            continue;
+        }
+        let c = if fold_quotes { fold_quote(c) } else { c };
+        let emitted = if is_funny_space(c) { ' ' } else { c };
+        out.push(emitted);
+        prev_was_nikhahit = emitted == '\u{0e4d}';
+    }
+    out
 }
 
 fn needs_post_nfc_fold(text: &str, fold_quotes: bool) -> bool {
@@ -182,38 +260,6 @@ fn needs_post_nfc_fold(text: &str, fold_quotes: bool) -> bool {
         prev_was_nikhahit = c == '\u{0e4d}';
     }
     false
-}
-
-/// The post-NFC folding loop over an already-composed codepoint stream:
-/// every fold [`nfc`] documents. `cap` is a capacity hint in bytes.
-fn fold_chars(chars: impl Iterator<Item = char>, fold_quotes: bool, cap: usize) -> String {
-    let mut out = String::with_capacity(cap);
-    let mut prev_was_nikhahit = false;
-    for c in chars {
-        if is_stripped_control(c) {
-            prev_was_nikhahit = false;
-            continue;
-        }
-        let c = if c == '\0' { ' ' } else { c };
-        // Claude composes decomposed Thai SARA AM, whose compatibility
-        // decomposition NFC leaves alone. Lao SARA AM does not fold, and
-        // stripped control/private characters break adjacency.
-        if c == '\u{0e32}' && prev_was_nikhahit {
-            out.pop();
-            out.push('\u{0e33}');
-            prev_was_nikhahit = false;
-            continue;
-        }
-        if is_stripped_private(c) {
-            prev_was_nikhahit = false;
-            continue;
-        }
-        let c = if fold_quotes { fold_quote(c) } else { c };
-        let emitted = if is_funny_space(c) { ' ' } else { c };
-        out.push(emitted);
-        prev_was_nikhahit = emitted == '\u{0e4d}';
-    }
-    out
 }
 
 /// Whether a codepoint uses the isolated character path for letters.
@@ -509,7 +555,7 @@ fn hard_sub_end(s: &str, start: usize, end: usize) -> usize {
 /// runs are never collected.
 struct Runs<'a> {
     s: &'a str,
-    chars: std::str::CharIndices<'a>,
+    pos: usize,
     /// The open run's start and class; `None` once the text is exhausted.
     open: Option<(usize, Class)>,
     /// A closed HARD run's remainder still to split into sub-runs.
@@ -518,8 +564,13 @@ struct Runs<'a> {
 
 impl<'a> Runs<'a> {
     fn new(s: &'a str) -> Self {
-        let mut chars = s.char_indices();
-        let open = chars.next().map(|(_, first)| {
+        let bytes = s.as_bytes();
+        let (open, pos) = if bytes.is_empty() {
+            (None, 0)
+        } else if bytes[0] < 0x80 {
+            (Some((0, ASCII_CLASS[usize::from(bytes[0])])), 1)
+        } else {
+            let first = s.chars().next().expect("non-empty str");
             let cls = classify(first);
             // Nothing in front of it, so no letter can be its base.
             let cls = if cls == Class::Wordy && is_stray_mark(first) {
@@ -527,11 +578,11 @@ impl<'a> Runs<'a> {
             } else {
                 cls
             };
-            (0, cls)
-        });
+            (Some((0, cls)), first.len_utf8())
+        };
         Self {
             s,
-            chars,
+            pos,
             open,
             hard: None,
         }
@@ -560,14 +611,32 @@ impl Iterator for Runs<'_> {
             return Some(self.close(Class::Hard, start, end));
         }
         let (start, cls) = self.open?;
-        while let Some((i, ch)) = self.chars.next() {
+        let bytes = self.s.as_bytes();
+        let n = bytes.len();
+        let mut pos = self.pos;
+        while pos < n {
+            let b = bytes[pos];
+            if b < 0x80 {
+                let c = ASCII_CLASS[usize::from(b)];
+                if c == cls {
+                    pos += 1;
+                    continue;
+                }
+                self.pos = pos + 1;
+                self.open = Some((pos, c));
+                return Some(self.close(cls, start, pos));
+            }
+            let ch = self.s[pos..].chars().next().expect("valid UTF-8");
+            let ch_len = ch.len_utf8();
             let c = classify(ch);
             // Consecutive unattached marks are one regex-style run; an accent
             // riding a separator run opens a stray word like any other.
             if cls == Class::StrayMark && c == Class::Wordy && is_stray_mark(ch) {
+                pos += ch_len;
                 continue;
             }
             if c == cls {
+                pos += ch_len;
                 continue;
             }
             let next = if c == Class::Wordy && cls != Class::Wordy && is_stray_mark(ch) {
@@ -575,11 +644,13 @@ impl Iterator for Runs<'_> {
             } else {
                 c
             };
-            self.open = Some((i, next));
-            return Some(self.close(cls, start, i));
+            self.pos = pos + ch_len;
+            self.open = Some((pos, next));
+            return Some(self.close(cls, start, pos));
         }
+        self.pos = n;
         self.open = None;
-        Some(self.close(cls, start, self.s.len()))
+        Some(self.close(cls, start, n))
     }
 }
 
@@ -979,6 +1050,531 @@ pub fn stream_norm(norm: &str, p: &FrameParams, raw_head_space: bool, sink: impl
         next = runs.next();
     }
     (stream.sink)(&stream.out);
+}
+
+/// Direct zero-allocation min-cost token counter over already-normalized text,
+/// using dynamically proven vocabulary isolation (`eow_strict_suffix`,
+/// `bow_strict_prefix`, `digits_exact_3`, `spaces_exact_16`, `tabs_exact_16`) to
+/// bypass intermediate byte buffering, score standalone ASCII words and punct in
+/// stack registers with per-scan caching, and price ASCII digits/spaces/tabs in O(1).
+/// Falls back transparently to [`stream_norm`] + [`super::engine::Tiler`] if a
+/// vocabulary does not satisfy those invariants.
+pub fn count_fast(
+    vocab: &super::engine::VocabCore,
+    norm: &str,
+    p: &FrameParams,
+    raw_head_space: bool,
+) -> u64 {
+    if !vocab.word_fast_path_safe() {
+        let mut tiler = vocab.tiler();
+        stream_norm(norm, p, raw_head_space, |chunk| tiler.push(chunk));
+        return tiler.finish();
+    }
+
+    let mut s = norm;
+    if p.ladder {
+        s = s.trim_end_matches('\n');
+    }
+    if p.frame_bow
+        && raw_head_space
+        && s.as_bytes().first() == Some(&b' ')
+        && s.as_bytes().get(1) != Some(&b' ')
+    {
+        s = &s[1..];
+    }
+    if s.is_empty() {
+        return u64::from(p.frame_bow);
+    }
+
+    struct FastCounter<'a> {
+        vocab: &'a super::engine::VocabCore,
+        tiler: Option<super::engine::Tiler<'a>>,
+        /// Stack staging buffer for `<= 64`-byte ASCII/marker runs (e.g. `"\n"`, `";\n"`, `"'s"`),
+        /// avoiding 2 KiB `Tiler` ring initialization on short streaming chunks and clean ASCII.
+        /// Invariant: whenever `small_len > 0`, `tiler` is `None` or empty.
+        small_buf: [u8; 64],
+        small_len: usize,
+        total: u64,
+        last_was_eow: bool,
+        pending_space: bool,
+    }
+
+    impl<'a> FastCounter<'a> {
+        #[inline]
+        fn new(vocab: &'a super::engine::VocabCore) -> Self {
+            Self {
+                vocab,
+                tiler: None,
+                small_buf: [0; 64],
+                small_len: 0,
+                total: 0,
+                last_was_eow: false,
+                pending_space: false,
+            }
+        }
+
+        #[inline]
+        fn tiler_is_empty(&self) -> bool {
+            self.small_len == 0
+                && self
+                    .tiler
+                    .as_ref()
+                    .is_none_or(super::engine::Tiler::is_empty)
+        }
+
+        #[inline]
+        fn flush_tiler(&mut self) {
+            if self.small_len > 0 {
+                let n = self.small_len;
+                self.small_len = 0;
+                self.total += self.vocab.tile_ascii_small(&self.small_buf[..n]);
+            } else if let Some(t) = self.tiler.as_mut() {
+                self.total += t.flush_and_reset();
+            }
+        }
+
+        #[inline]
+        fn ensure_tiler(&mut self) -> &mut super::engine::Tiler<'a> {
+            let tiler = self.tiler.get_or_insert_with(|| self.vocab.tiler());
+            if self.small_len > 0 {
+                tiler.push(&self.small_buf[..self.small_len]);
+                self.small_len = 0;
+            }
+            tiler
+        }
+
+        #[inline]
+        fn push_tiler(&mut self, bytes: &[u8]) {
+            if self
+                .tiler
+                .as_ref()
+                .is_none_or(super::engine::Tiler::is_empty)
+                && self.small_len + bytes.len() <= self.small_buf.len()
+                && bytes.is_ascii()
+            {
+                self.small_buf[self.small_len..self.small_len + bytes.len()].copy_from_slice(bytes);
+                self.small_len += bytes.len();
+                return;
+            }
+            self.ensure_tiler().push(bytes);
+        }
+
+        #[inline]
+        fn flush_pending_space(&mut self) {
+            if self.pending_space {
+                self.pending_space = false;
+                self.flush_tiler();
+                self.total += 1;
+            }
+        }
+
+        #[inline]
+        fn push_space_run(&mut self, body: &[u8]) {
+            if body == b" " && self.last_was_eow {
+                self.pending_space = true;
+                self.last_was_eow = false;
+                return;
+            }
+            self.flush_pending_space();
+            self.last_was_eow = false;
+            let mut i = 0usize;
+            while i < body.len() {
+                let b = body[i];
+                if b == b' ' || b == b'\t' {
+                    let start = i;
+                    i += 1;
+                    while i < body.len() && body[i] == b {
+                        i += 1;
+                    }
+                    self.flush_tiler();
+                    self.total += (i - start).div_ceil(16) as u64;
+                } else {
+                    let start = i;
+                    i += 1;
+                    while i < body.len() && body[i] != b' ' && body[i] != b'\t' {
+                        i += 1;
+                    }
+                    self.push_tiler(&body[start..i]);
+                }
+            }
+        }
+
+        #[inline]
+        fn finish(mut self) -> u64 {
+            self.flush_pending_space();
+            self.flush_tiler();
+            self.total
+        }
+    }
+
+    fn push_case_body_tiler(tiler: &mut super::engine::Tiler<'_>, span: &str, form: &CaseForm) {
+        let keep_exceptional = match form {
+            CaseForm::Literal => {
+                tiler.push(span.as_bytes());
+                return;
+            }
+            CaseForm::Shift | CaseForm::Caps => false,
+            CaseForm::ShiftKeepExceptional => true,
+        };
+        let mut stack = [0u8; 256];
+        let mut len = 0usize;
+        let mut push_ch = |c: char, tiler: &mut super::engine::Tiler<'_>| {
+            let mut ch_buf = [0u8; 4];
+            let enc = c.encode_utf8(&mut ch_buf).as_bytes();
+            if len + enc.len() > stack.len() {
+                tiler.push(&stack[..len]);
+                len = 0;
+            }
+            stack[len..len + enc.len()].copy_from_slice(enc);
+            len += enc.len();
+        };
+        for c in span.chars() {
+            if keep_exceptional && matches!(c, 'İ' | 'ẞ') {
+                push_ch(c, tiler);
+            } else if let Some(l) = new_case_lower(c) {
+                push_ch(l, tiler);
+            } else {
+                for l in c.to_lowercase() {
+                    push_ch(l, tiler);
+                }
+            }
+        }
+        if len > 0 {
+            tiler.push(&stack[..len]);
+        }
+    }
+
+    let bytes = s.as_bytes();
+    crate::backends::bpe::MergeCache::<u64>::with_for_len(bytes.len(), |mut cache| {
+        let mut fc = FastCounter::new(vocab);
+        if s.is_ascii() {
+            #[inline(always)]
+            fn next_ascii_run(bytes: &[u8], start: usize) -> Option<Run> {
+                if start >= bytes.len() {
+                    return None;
+                }
+                let cls = ASCII_CLASS[usize::from(bytes[start])];
+                let mut end = start + 1;
+                while end < bytes.len() && ASCII_CLASS[usize::from(bytes[end])] == cls {
+                    end += 1;
+                }
+                Some(Run { cls, start, end })
+            }
+
+            let mut cur = next_ascii_run(bytes, 0).expect("non-empty ascii");
+            let mut next = next_ascii_run(bytes, cur.end);
+            let mut prev2: Option<Run> = None;
+            let mut prev: Option<Run> = None;
+
+            let head_quote = cur.cls == Class::Punct
+                && cur.end - cur.start == 1
+                && bytes[cur.start] == b'\''
+                && next.is_some_and(|n| n.cls == Class::Wordy);
+            let has_own_bow = !head_quote
+                && (matches!(cur.cls, Class::Wordy | Class::Punct)
+                    || (cur.cls == Class::Space && bytes[cur.start] == b' '));
+            if !has_own_bow && p.frame_bow {
+                if head_quote {
+                    fc.total += 1;
+                } else {
+                    fc.push_tiler(&[BOW]);
+                }
+            }
+
+            loop {
+                let body = &bytes[cur.start..cur.end];
+                match cur.cls {
+                    Class::Wordy => {
+                        let is_contraction = prev.is_some_and(|pr| {
+                            pr.cls == Class::Punct
+                                && pr.end - pr.start == 1
+                                && bytes[pr.start] == b'\''
+                        }) && is_contraction_suffix(body)
+                            && prev2.is_none_or(|p2| p2.cls != Class::Punct);
+                        if !is_contraction {
+                            fc.pending_space = false;
+                            fc.flush_tiler();
+                            if p.allcaps_min == vocab.allcaps_min
+                                && vocab.is_single_ascii_word(body)
+                            {
+                                fc.total += 1;
+                            } else {
+                                let word_str = &s[cur.start..cur.end];
+                                let cost = if let Some(c) = cache.as_deref_mut() {
+                                    c.count(body, || vocab.tile_ascii_word(word_str, p.allcaps_min))
+                                } else {
+                                    vocab.tile_ascii_word(word_str, p.allcaps_min)
+                                };
+                                fc.total += cost;
+                            }
+                        } else {
+                            fc.flush_pending_space();
+                            fc.push_tiler(body);
+                            fc.push_tiler(&[EOW]);
+                            fc.flush_tiler();
+                        }
+                        fc.last_was_eow = true;
+                    }
+                    Class::Digit => {
+                        fc.flush_pending_space();
+                        fc.flush_tiler();
+                        fc.total += (cur.end - cur.start).div_ceil(3) as u64;
+                        fc.last_was_eow = false;
+                    }
+                    Class::Space => {
+                        fc.push_space_run(body);
+                    }
+                    Class::Punct => {
+                        let opens = body == b"'" && next.is_some_and(|n| n.cls == Class::Wordy);
+                        let borders_left = match prev {
+                            None => p.frame_bow,
+                            Some(pr) => pr.cls == Class::Space && bytes[pr.end - 1] == b' ',
+                        };
+                        let takes_bow = borders_left && !opens;
+                        let takes_eow = next.is_some_and(|nx| {
+                            nx.cls == Class::Space
+                                && bytes[nx.start] == b' '
+                                && (nx.end - nx.start < 2 || bytes[nx.start + 1] != b' ')
+                        });
+                        if takes_bow {
+                            fc.pending_space = false;
+                            fc.flush_tiler();
+                        } else {
+                            fc.flush_pending_space();
+                        }
+                        let next_isolates = takes_eow
+                            || match next {
+                                None => true,
+                                Some(nx) => match nx.cls {
+                                    Class::Wordy => body != b"'",
+                                    Class::Digit => true,
+                                    Class::Space => matches!(bytes[nx.start], b' ' | b'\t'),
+                                    _ => false,
+                                },
+                            };
+                        if fc.tiler_is_empty() && next_isolates {
+                            fc.total += vocab.tile_ascii_punct(body, takes_bow, takes_eow);
+                        } else {
+                            if takes_bow {
+                                fc.push_tiler(&[BOW]);
+                            }
+                            fc.push_tiler(body);
+                            if takes_eow {
+                                fc.push_tiler(&[EOW]);
+                                fc.flush_tiler();
+                            }
+                        }
+                        fc.last_was_eow = takes_eow;
+                    }
+                    Class::Hard | Class::StrayMark => {
+                        fc.flush_pending_space();
+                        fc.push_tiler(body);
+                        fc.last_was_eow = false;
+                    }
+                }
+                let Some(n) = next else {
+                    break;
+                };
+                prev2 = prev;
+                prev = Some(cur);
+                cur = n;
+                next = next_ascii_run(bytes, cur.end);
+            }
+            return fc.finish();
+        }
+
+        let mut runs = Runs::new(s);
+        let Some(first) = runs.next() else {
+            return u64::from(p.frame_bow);
+        };
+        let borders_space = |neighbor: Option<&Run>, side: isize| -> bool {
+            let Some(r) = neighbor else {
+                return side < 0 && p.frame_bow;
+            };
+            if r.cls != Class::Space {
+                return false;
+            }
+            if side < 0 {
+                bytes[r.end - 1] == b' '
+            } else {
+                bytes[r.start] == b' ' && (r.end - r.start < 2 || bytes[r.start + 1] != b' ')
+            }
+        };
+
+        let (mut prev2, mut prev): (Option<Run>, Option<Run>) = (None, None);
+        let mut cur = first;
+        let mut next = runs.next();
+
+        let head_quote = opens_word(s, &cur, next.as_ref());
+        let first_body = &s[cur.start..cur.end];
+        let has_own_bow = !head_quote
+            && (matches!(cur.cls, Class::Wordy | Class::Punct | Class::StrayMark)
+                || hard_bow(first_body)
+                || (matches!(cur.cls, Class::Digit | Class::Hard) && digit_bow(first_body))
+                || (cur.cls == Class::Space && bytes[cur.start] == b' '));
+        if !has_own_bow && p.frame_bow {
+            if head_quote {
+                fc.total += 1;
+            } else {
+                fc.push_tiler(&[BOW]);
+            }
+        }
+
+        loop {
+            let r = &cur;
+            let body = &s[r.start..r.end];
+            match r.cls {
+                Class::Wordy => {
+                    let fused = prev.is_some_and(|left| left.cls == Class::StrayMark);
+                    let is_contraction =
+                        !fused && contraction_seam(s, r, prev.as_ref(), prev2.as_ref());
+                    if !fused && !is_contraction {
+                        fc.pending_space = false;
+                        fc.flush_tiler();
+                        if body.is_ascii() {
+                            let b = body.as_bytes();
+                            if p.allcaps_min == vocab.allcaps_min && vocab.is_single_ascii_word(b) {
+                                fc.total += 1;
+                            } else {
+                                let cost = if let Some(c) = cache.as_deref_mut() {
+                                    c.count(b, || vocab.tile_ascii_word(body, p.allcaps_min))
+                                } else {
+                                    vocab.tile_ascii_word(body, p.allcaps_min)
+                                };
+                                fc.total += cost;
+                            }
+                        } else {
+                            let form = case_form(body, p.allcaps_min, false);
+                            let tiler = fc.ensure_tiler();
+                            match form {
+                                CaseForm::Shift | CaseForm::ShiftKeepExceptional => {
+                                    tiler.push(&[SHIFT, BOW]);
+                                }
+                                CaseForm::Caps => tiler.push(&[CAPS, BOW]),
+                                CaseForm::Literal => tiler.push(&[BOW]),
+                            }
+                            push_case_body_tiler(tiler, body, &form);
+                            tiler.push(&[EOW]);
+                            fc.flush_tiler();
+                        }
+                    } else {
+                        fc.flush_pending_space();
+                        if body.is_ascii() && is_contraction {
+                            fc.push_tiler(body.as_bytes());
+                            fc.push_tiler(&[EOW]);
+                            fc.flush_tiler();
+                        } else {
+                            let form = case_form(body, p.allcaps_min, fused);
+                            let tiler = fc.ensure_tiler();
+                            match form {
+                                CaseForm::Shift | CaseForm::ShiftKeepExceptional => {
+                                    tiler.push(&[SHIFT]);
+                                }
+                                CaseForm::Caps => tiler.push(&[CAPS]),
+                                CaseForm::Literal => {}
+                            }
+                            push_case_body_tiler(tiler, body, &form);
+                            tiler.push(&[EOW]);
+                            fc.flush_tiler();
+                        }
+                    }
+                    fc.last_was_eow = true;
+                }
+                Class::StrayMark => {
+                    fc.pending_space = false;
+                    fc.flush_tiler();
+                    fc.push_tiler(&[BOW]);
+                    fc.push_tiler(body.as_bytes());
+                    if !next.is_some_and(|n| n.cls == Class::Wordy) {
+                        fc.push_tiler(&[EOW]);
+                        fc.flush_tiler();
+                        fc.last_was_eow = true;
+                    } else {
+                        fc.last_was_eow = false;
+                    }
+                }
+                _ if r.cls == Class::Punct || hard_bow(body) || hard_eow(body) => {
+                    let takes_bow = borders_space(prev.as_ref(), -1)
+                        && !opens_word(s, r, next.as_ref())
+                        && (r.cls == Class::Punct || hard_bow(body));
+                    let takes_eow = borders_space(next.as_ref(), 1)
+                        && (r.cls == Class::Punct || hard_eow(body));
+                    if takes_bow {
+                        fc.pending_space = false;
+                        fc.flush_tiler();
+                    } else {
+                        fc.flush_pending_space();
+                    }
+                    let b = body.as_bytes();
+                    let next_isolates = r.cls == Class::Punct
+                        && body.is_ascii()
+                        && (takes_eow
+                            || match next {
+                                None => true,
+                                Some(nx) => match nx.cls {
+                                    Class::Wordy => b != b"'",
+                                    Class::Digit => s[nx.start..nx.end].is_ascii(),
+                                    Class::Space => matches!(bytes[nx.start], b' ' | b'\t'),
+                                    _ => false,
+                                },
+                            });
+                    if fc.tiler_is_empty() && next_isolates {
+                        fc.total += vocab.tile_ascii_punct(b, takes_bow, takes_eow);
+                    } else {
+                        if takes_bow {
+                            fc.push_tiler(&[BOW]);
+                        }
+                        fc.push_tiler(b);
+                        if takes_eow {
+                            fc.push_tiler(&[EOW]);
+                            fc.flush_tiler();
+                        }
+                    }
+                    fc.last_was_eow = takes_eow;
+                }
+                Class::Digit | Class::Hard if is_digit_run(body) => {
+                    if r.cls == Class::Digit && body.is_ascii() {
+                        fc.flush_pending_space();
+                        fc.flush_tiler();
+                        fc.total += body.len().div_ceil(3) as u64;
+                        fc.last_was_eow = false;
+                    } else {
+                        let takes_bow = digit_bow(body) && borders_space(prev.as_ref(), -1);
+                        let takes_eow = digit_eow(body) && borders_space(next.as_ref(), 1);
+                        if takes_bow {
+                            fc.pending_space = false;
+                            fc.flush_tiler();
+                            fc.push_tiler(&[BOW]);
+                        } else {
+                            fc.flush_pending_space();
+                        }
+                        fc.push_tiler(body.as_bytes());
+                        if takes_eow {
+                            fc.push_tiler(&[EOW]);
+                            fc.flush_tiler();
+                        }
+                        fc.last_was_eow = takes_eow;
+                    }
+                }
+                Class::Space => {
+                    fc.push_space_run(body.as_bytes());
+                }
+                _ => {
+                    fc.flush_pending_space();
+                    fc.push_tiler(body.as_bytes());
+                    fc.last_was_eow = false;
+                }
+            }
+            let Some(n) = next else {
+                break;
+            };
+            prev2 = prev;
+            prev = Some(cur);
+            cur = n;
+            next = runs.next();
+        }
+        fc.finish()
+    })
 }
 
 #[cfg(test)]

@@ -45,6 +45,14 @@ pub struct PieceMatcher {
     /// Dense transitions out of the root, which is the hottest state by far.
     /// Zero (the root itself) where no piece starts with that byte.
     root_goto: [u32; 256],
+    /// State reached from the root on `BOW` (0 if absent), plus its dense
+    /// transition table (over half of all `ctok_v3` pieces begin with `BOW`).
+    bow_state: u32,
+    bow_goto: [u32; 256],
+    /// States reached on `[SHIFT, BOW]` and `[CAPS, BOW]` (0 if absent), for
+    /// single-token title-case and all-caps word lookups.
+    shift_bow_state: u32,
+    caps_bow_state: u32,
     /// Byte length of the longest piece: how far back the tiling DP reads.
     max_len: usize,
 }
@@ -137,6 +145,10 @@ impl Builder {
             edge_bytes,
             edge_targets,
             root_goto: [0; 256],
+            bow_state: 0,
+            bow_goto: [0; 256],
+            shift_bow_state: 0,
+            caps_bow_state: 0,
             max_len: 0,
         };
         matcher.link(&self.terminal, &self.depth);
@@ -156,6 +168,23 @@ impl PieceMatcher {
             let child = self.edge_targets[i];
             self.root_goto[usize::from(self.edge_bytes[i])] = child;
             queue.push_back(child);
+        }
+        let bow = self.root_goto[usize::from(super::constants::BOW)];
+        self.bow_state = bow;
+        if bow != 0 {
+            let bst = &self.states[bow as usize];
+            let (bstart, bcount) = (bst.edge_start as usize, usize::from(bst.edge_count));
+            for i in bstart..bstart + bcount {
+                self.bow_goto[usize::from(self.edge_bytes[i])] = self.edge_targets[i];
+            }
+        }
+        let shift = self.root_goto[usize::from(super::constants::SHIFT)];
+        if shift != 0 {
+            self.shift_bow_state = self.goto(shift, super::constants::BOW).unwrap_or(0);
+        }
+        let caps = self.root_goto[usize::from(super::constants::CAPS)];
+        if caps != 0 {
+            self.caps_bow_state = self.goto(caps, super::constants::BOW).unwrap_or(0);
         }
         while let Some(u) = queue.pop_front() {
             let fail = self.states[u as usize].fail;
@@ -213,6 +242,14 @@ impl PieceMatcher {
         loop {
             if at == 0 {
                 return self.root_goto[usize::from(b)];
+            }
+            if at == self.bow_state {
+                let next = self.bow_goto[usize::from(b)];
+                if next != 0 {
+                    return next;
+                }
+                at = self.states[at as usize].fail;
+                continue;
             }
             if let Some(next) = self.goto(at, b) {
                 return next;
@@ -272,7 +309,9 @@ impl Iterator for Matches<'_> {
 /// only when no piece spells that character alone: any piece ending here covers
 /// at least the final character (a piece cannot start mid-character), and the
 /// character's own piece costs 1, never more than its floor.
-const STACK_RING_CAP: usize = 128;
+// `ctok_v3` has `max_len == 128`, whose ring mask is `(128 + 1).next_power_of_two() - 1 == 255`,
+// so 256 keeps the ring buffer completely stack-allocated with zero heap allocations.
+const STACK_RING_CAP: usize = 256;
 
 #[allow(clippy::large_enum_variant)]
 enum RingBuf {
@@ -331,6 +370,18 @@ impl Tiler<'_> {
         for &b in bytes {
             state = vocab.advance(state, b);
             end += 1;
+            if b < 0x80 {
+                // Valid UTF-8 never has an ASCII byte mid-character, and every
+                // single-byte character or marker has a guaranteed 1-token floor.
+                ch_len = 0;
+                ch_need = 0;
+                let mut cost = best[(end.wrapping_sub(1) as usize) & mask] + 1;
+                for len in vocab.matches(state) {
+                    cost = cost.min(best[(end.wrapping_sub(len as u64) as usize) & mask] + 1);
+                }
+                best[(end as usize) & mask] = cost;
+                continue;
+            }
             if !is_continuation(b) {
                 ch_len = 0;
                 ch_need = match b {
@@ -363,6 +414,28 @@ impl Tiler<'_> {
         }
         (self.state, self.end) = (state, end);
         (self.ch, self.ch_len, self.ch_need) = (ch, ch_len, ch_need);
+    }
+
+    /// Whether no bytes are buffered since construction or the last reset.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.end == 0
+    }
+
+    /// Return the token count accumulated since the last reset and reset the DP
+    /// to an empty stream at root state in O(1) (only valid at a proven tile boundary).
+    #[inline]
+    pub fn flush_and_reset(&mut self) -> u64 {
+        if self.end == 0 {
+            return 0;
+        }
+        let cost = self.finish();
+        self.state = 0;
+        self.end = 0;
+        self.best.as_mut_slice()[0] = 0;
+        self.ch_len = 0;
+        self.ch_need = 0;
+        cost
     }
 
     /// Token count of everything pushed (0 for an empty stream).
@@ -500,6 +573,26 @@ pub struct VocabCore {
     nl_crosses_word: bool,
     /// `nl_after_cross[b]` is true iff some piece contains `'\n'` immediately before byte `b`.
     nl_after_cross: [bool; 256],
+    /// True iff no vocabulary piece contains `EOW` before its final byte, so every
+    /// `EOW` enforces an exact tile boundary to its right.
+    eow_strict_suffix: bool,
+    /// True iff `SHIFT`/`CAPS` only ever occur at byte 0 and `BOW` only at byte 0
+    /// or byte 1 after `SHIFT`/`CAPS`, so every word-opening marker enforces an exact
+    /// tile boundary to its left.
+    bow_strict_prefix: bool,
+    /// True iff no piece mixes ASCII digits with non-digits and all 1,110 1..=3-digit
+    /// ASCII runs exist (and no longer digit pieces), so any ASCII digit run of length
+    /// `L` decouples on both sides and costs `L.div_ceil(3)`.
+    digits_exact_3: bool,
+    /// True iff no piece mixes `' '` with any other byte and pure `' '` pieces exist
+    /// for exactly lengths `1..=16`, so unabsorbed `' '` runs cost `L.div_ceil(16)`.
+    spaces_exact_16: bool,
+    /// True iff no piece mixes `'\t'` with any other byte and pure `'\t'` pieces exist
+    /// for exactly lengths `1..=16`, so `'\t'` runs cost `L.div_ceil(16)`.
+    tabs_exact_16: bool,
+    /// Open-addressed inline-7B hash set (with L1 `hot_short` cache) of every standalone
+    /// ASCII `Class::Wordy` run that tiles to a single token under `self.allcaps_min`.
+    single_ascii_words: crate::backends::hf_bpe::PieceSet,
     floor: ByteFloor,
 }
 
@@ -536,6 +629,21 @@ impl VocabCore {
         let mut newline_ladder = Vec::new();
         let mut nl_crosses_word = false;
         let mut nl_after_cross = [false; 256];
+        let mut eow_strict_suffix = true;
+        let mut bow_strict_prefix = true;
+        let mut digit_mixed = false;
+        let mut digit_max_len = 0usize;
+        let mut digit_1_3_bits = [0u64; 18];
+        let mut space_mixed = false;
+        let mut space_max_len = 0usize;
+        let mut space_mask = 0u32;
+        let mut tab_mixed = false;
+        let mut tab_max_len = 0usize;
+        let mut tab_mask = 0u32;
+        let mut single_words =
+            crate::backends::hf_bpe::PieceSetBuilder::with_capacity(24_576, 128 * 1024)
+                .expect("ctok single-word set");
+        let mut word_buf = [0u8; 128];
         let mut scratch: Vec<u8> = Vec::with_capacity(64);
         for _ in 0..piece_count {
             let shared = cur.varint();
@@ -552,6 +660,114 @@ impl VocabCore {
                 std::str::from_utf8(&scratch).is_ok(),
                 "ctok piece should be UTF-8"
             );
+            if scratch.len() > 1 && scratch[..scratch.len() - 1].contains(&super::constants::EOW) {
+                eow_strict_suffix = false;
+            }
+            for (idx, &b) in scratch.iter().enumerate() {
+                let bad_case_marker =
+                    (b == super::constants::SHIFT || b == super::constants::CAPS) && idx > 0;
+                let bad_bow = b == super::constants::BOW
+                    && idx > 0
+                    && !(idx == 1
+                        && matches!(scratch[0], super::constants::SHIFT | super::constants::CAPS));
+                if bad_case_marker || bad_bow {
+                    bow_strict_prefix = false;
+                }
+            }
+            if scratch.iter().any(u8::is_ascii_digit) {
+                if scratch.iter().all(u8::is_ascii_digit) {
+                    digit_max_len = digit_max_len.max(scratch.len());
+                    if (1..=3).contains(&scratch.len()) {
+                        let slot = match scratch.len() {
+                            1 => usize::from(scratch[0] - b'0'),
+                            2 => {
+                                10 + usize::from(scratch[0] - b'0') * 10
+                                    + usize::from(scratch[1] - b'0')
+                            }
+                            _ => {
+                                110 + usize::from(scratch[0] - b'0') * 100
+                                    + usize::from(scratch[1] - b'0') * 10
+                                    + usize::from(scratch[2] - b'0')
+                            }
+                        };
+                        digit_1_3_bits[slot >> 6] |= 1u64 << (slot & 63);
+                    }
+                } else {
+                    digit_mixed = true;
+                }
+            }
+            if scratch.contains(&b' ') {
+                if scratch.iter().all(|&b| b == b' ') {
+                    space_max_len = space_max_len.max(scratch.len());
+                    if (1..=16).contains(&scratch.len()) {
+                        space_mask |= 1u32 << (scratch.len() - 1);
+                    }
+                } else {
+                    space_mixed = true;
+                }
+            }
+            if scratch.contains(&b'\t') {
+                if scratch.iter().all(|&b| b == b'\t') {
+                    tab_max_len = tab_max_len.max(scratch.len());
+                    if (1..=16).contains(&scratch.len()) {
+                        tab_mask |= 1u32 << (scratch.len() - 1);
+                    }
+                } else {
+                    tab_mixed = true;
+                }
+            }
+            // Populate O(1) single-token lookup for standalone ASCII words (`Literal`, `Shift`, `Caps`).
+            if scratch.len() >= 3 && scratch[scratch.len() - 1] == super::constants::EOW {
+                if scratch[0] == super::constants::BOW {
+                    let body = &scratch[1..scratch.len() - 1];
+                    if !body.is_empty() && body.iter().all(u8::is_ascii_alphabetic) {
+                        let first_upper = body[0].is_ascii_uppercase();
+                        let any_upper_after_0 = body[1..].iter().any(u8::is_ascii_uppercase);
+                        let any_lower =
+                            !first_upper || body[1..].iter().any(u8::is_ascii_lowercase);
+                        let is_caps =
+                            !any_lower && allcaps_min.is_some_and(|min| body.len() >= min);
+                        let is_shift = !is_caps && first_upper && !any_upper_after_0;
+                        if !is_caps && !is_shift {
+                            // Prefer shorter lowercase words in the L1 hot_short cache.
+                            let prio = if !first_upper && !any_upper_after_0 {
+                                1_000_000u64.saturating_sub(body.len() as u64)
+                            } else {
+                                1_000u64.saturating_sub(body.len() as u64)
+                            };
+                            let _ = single_words.insert_with_priority(body, prio);
+                        }
+                    }
+                } else if scratch.len() >= 4
+                    && scratch[1] == super::constants::BOW
+                    && matches!(scratch[0], super::constants::SHIFT | super::constants::CAPS)
+                {
+                    let body = &scratch[2..scratch.len() - 1];
+                    if !body.is_empty()
+                        && body.len() <= word_buf.len()
+                        && body.iter().all(u8::is_ascii_lowercase)
+                    {
+                        if scratch[0] == super::constants::SHIFT
+                            && !(body.len() == 1 && allcaps_min == Some(1))
+                        {
+                            word_buf[..body.len()].copy_from_slice(body);
+                            word_buf[0] = body[0].to_ascii_uppercase();
+                            let prio = 10_000u64.saturating_sub(body.len() as u64);
+                            let _ =
+                                single_words.insert_with_priority(&word_buf[..body.len()], prio);
+                        } else if scratch[0] == super::constants::CAPS
+                            && allcaps_min.is_some_and(|min| body.len() >= min)
+                        {
+                            for (dst, &b) in word_buf[..body.len()].iter_mut().zip(body) {
+                                *dst = b.to_ascii_uppercase();
+                            }
+                            let prio = 5_000u64.saturating_sub(body.len() as u64);
+                            let _ =
+                                single_words.insert_with_priority(&word_buf[..body.len()], prio);
+                        }
+                    }
+                }
+            }
             for w in scratch.windows(2) {
                 if w[0] == b'\n' {
                     nl_after_cross[w[1] as usize] = true;
@@ -587,6 +803,10 @@ impl VocabCore {
         tokens.sort_unstable();
         let (ladder_dp, ladder_period_start, ladder_max_coin) =
             precompute_ladder_dp(&newline_ladder);
+        let digit_1_3_unique: u32 = digit_1_3_bits.iter().map(|w| w.count_ones()).sum();
+        let digits_exact_3 = !digit_mixed && digit_max_len == 3 && digit_1_3_unique == 1_110;
+        let spaces_exact_16 = !space_mixed && space_max_len == 16 && space_mask == 0xffff;
+        let tabs_exact_16 = !tab_mixed && tab_max_len == 16 && tab_mask == 0xffff;
 
         Self {
             message_overhead,
@@ -600,8 +820,21 @@ impl VocabCore {
             ladder_max_coin,
             nl_crosses_word,
             nl_after_cross,
+            eow_strict_suffix,
+            bow_strict_prefix,
+            digits_exact_3,
+            spaces_exact_16,
+            tabs_exact_16,
+            single_ascii_words: single_words.finish(),
             floor: ByteFloor { tokens, max_len },
         }
+    }
+
+    /// True when a standalone ASCII `Class::Wordy` run (`!fused && !contraction_seam`)
+    /// is guaranteed to tile to exactly 1 token under `self.allcaps_min`.
+    #[inline(always)]
+    pub fn is_single_ascii_word(&self, word: &[u8]) -> bool {
+        self.single_ascii_words.contains(word)
     }
 
     pub const fn nl_crosses_word(&self) -> bool {
@@ -611,6 +844,250 @@ impl VocabCore {
     #[inline(always)]
     pub const fn nl_after_cross(&self, b: u8) -> bool {
         self.nl_after_cross[b as usize]
+    }
+
+    /// True when vocabulary-proven isolation holds for inline and absorbed-space seams.
+    #[inline(always)]
+    pub const fn inline_seams_safe(&self) -> bool {
+        self.eow_strict_suffix
+            && self.bow_strict_prefix
+            && self.digits_exact_3
+            && self.spaces_exact_16
+            && !self.nl_crosses_word
+    }
+
+    /// True when vocabulary-proven isolation holds for the zero-allocation fast counter
+    /// (isolated word/punct tiling + O(1) ASCII digits/spaces/tabs).
+    #[inline(always)]
+    pub const fn word_fast_path_safe(&self) -> bool {
+        self.eow_strict_suffix
+            && self.bow_strict_prefix
+            && self.digits_exact_3
+            && self.spaces_exact_16
+            && self.tabs_exact_16
+    }
+
+    /// Exact min-cost tiling of a short single-byte marked slice (`<= 67` ASCII/marker bytes)
+    /// using stack registers alone.
+    #[inline(always)]
+    fn tile_ascii_marked(&self, marked: &[u8]) -> u32 {
+        debug_assert!(marked.len() <= 67);
+        let mut best = [0u32; 68];
+        let mut state = 0u32;
+        for (idx, &b) in marked.iter().enumerate() {
+            state = self.vocab.advance(state, b);
+            let end = idx + 1;
+            let mut cost = best[end - 1] + 1;
+            for len in self.vocab.matches(state) {
+                cost = cost.min(best[end - len] + 1);
+            }
+            best[end] = cost;
+        }
+        best[marked.len()]
+    }
+
+    /// Exact token count of a standalone ASCII `Class::Wordy` run (`!fused && !contraction_seam`),
+    /// using a pure single-token trie probe before falling back to stack DP (or `Tiler` for >64B).
+    #[inline]
+    pub fn tile_ascii_word(&self, word: &str, allcaps_min: Option<usize>) -> u64 {
+        use super::constants::{BOW, CAPS, EOW, SHIFT};
+        let bytes = word.as_bytes();
+        let n = bytes.len();
+        debug_assert!(n > 0);
+        let first_upper = bytes[0].is_ascii_uppercase();
+        let mut any_upper_after_0 = false;
+        let mut any_lower = !first_upper;
+        for &b in &bytes[1..] {
+            if b.is_ascii_uppercase() {
+                any_upper_after_0 = true;
+            } else {
+                any_lower = true;
+            }
+        }
+        // Single-token exact trie probe: if `[prefix] + body + EOW` exists as one piece,
+        // minimum tiling cost is guaranteed to be 1 without running any DP.
+        let is_caps = !any_lower && allcaps_min.is_some_and(|min| n >= min);
+        let is_shift = !is_caps && first_upper && !any_upper_after_0;
+        if !is_caps && !is_shift {
+            if self.vocab.bow_state != 0 {
+                let mut st = self.vocab.bow_goto[usize::from(bytes[0])];
+                if st != 0 {
+                    let mut ok = true;
+                    for &b in &bytes[1..] {
+                        if let Some(next) = self.vocab.goto(st, b) {
+                            st = next;
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok
+                        && let Some(end_st) = self.vocab.goto(st, EOW)
+                        && usize::from(self.vocab.states[end_st as usize].out_len) == n + 2
+                    {
+                        return 1;
+                    }
+                }
+            }
+            if n <= 64 {
+                let mut buf = [0u8; 67];
+                buf[0] = BOW;
+                buf[1..1 + n].copy_from_slice(bytes);
+                buf[1 + n] = EOW;
+                return u64::from(self.tile_ascii_marked(&buf[..n + 2]));
+            }
+            let mut tiler = self.tiler();
+            tiler.push(&[BOW]);
+            tiler.push(bytes);
+            tiler.push(&[EOW]);
+            return tiler.finish();
+        }
+        let start_state = if is_caps {
+            self.vocab.caps_bow_state
+        } else {
+            self.vocab.shift_bow_state
+        };
+        if start_state != 0 {
+            let mut st = start_state;
+            let mut ok = true;
+            for &b in bytes {
+                if let Some(next) = self.vocab.goto(st, b | 0x20) {
+                    st = next;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok
+                && let Some(end_st) = self.vocab.goto(st, EOW)
+                && usize::from(self.vocab.states[end_st as usize].out_len) == n + 3
+            {
+                return 1;
+            }
+        }
+        let marker = if is_caps { CAPS } else { SHIFT };
+        if n <= 64 {
+            let mut buf = [0u8; 67];
+            buf[0] = marker;
+            buf[1] = BOW;
+            for (dst, &b) in buf[2..2 + n].iter_mut().zip(bytes) {
+                *dst = b | 0x20;
+            }
+            buf[2 + n] = EOW;
+            return u64::from(self.tile_ascii_marked(&buf[..n + 3]));
+        }
+        let mut tiler = self.tiler();
+        tiler.push(&[marker, BOW]);
+        let mut chunk = [0u8; 256];
+        for part in bytes.chunks(chunk.len()) {
+            for (dst, &b) in chunk[..part.len()].iter_mut().zip(part) {
+                *dst = b | 0x20;
+            }
+            tiler.push(&chunk[..part.len()]);
+        }
+        tiler.push(&[EOW]);
+        tiler.finish()
+    }
+
+    /// Exact token count of a short (`<= 64`-byte) already-marked ASCII/marker slice
+    /// without constructing a 2 KiB `Tiler` ring buffer.
+    #[inline]
+    pub fn tile_ascii_small(&self, marked: &[u8]) -> u64 {
+        let n = marked.len();
+        if n <= 1 {
+            return n as u64;
+        }
+        if n == 2 {
+            let st = self.vocab.root_goto[usize::from(marked[0])];
+            if st != 0
+                && let Some(end_st) = self.vocab.goto(st, marked[1])
+                && self.vocab.states[end_st as usize].out_len == 2
+            {
+                return 1;
+            }
+            return 2;
+        }
+        // Single-token exact trie probe.
+        let mut st = self.vocab.root_goto[usize::from(marked[0])];
+        if st != 0 {
+            let mut ok = true;
+            for &b in &marked[1..] {
+                if let Some(next) = self.vocab.goto(st, b) {
+                    st = next;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && usize::from(self.vocab.states[st as usize].out_len) == n {
+                return 1;
+            }
+        }
+        u64::from(self.tile_ascii_marked(marked))
+    }
+
+    /// Exact token count of an isolated ASCII punctuation run (known not to merge across either edge).
+    #[inline]
+    pub fn tile_ascii_punct(&self, body: &[u8], takes_bow: bool, takes_eow: bool) -> u64 {
+        use super::constants::{BOW, EOW};
+        let n = body.len();
+        debug_assert!(n > 0);
+        let total_len = n + usize::from(takes_bow) + usize::from(takes_eow);
+        // Single-token exact trie probe.
+        let mut st = if takes_bow {
+            if self.vocab.bow_state == 0 {
+                0
+            } else {
+                self.vocab.bow_goto[usize::from(body[0])]
+            }
+        } else {
+            self.vocab.root_goto[usize::from(body[0])]
+        };
+        if st != 0 {
+            let mut ok = true;
+            for &b in &body[1..] {
+                if let Some(next) = self.vocab.goto(st, b) {
+                    st = next;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && takes_eow {
+                if let Some(end_st) = self.vocab.goto(st, EOW) {
+                    st = end_st;
+                } else {
+                    ok = false;
+                }
+            }
+            if ok && usize::from(self.vocab.states[st as usize].out_len) == total_len {
+                return 1;
+            }
+        }
+        if n <= 64 {
+            let mut buf = [0u8; 67];
+            let mut p = 0usize;
+            if takes_bow {
+                buf[p] = BOW;
+                p += 1;
+            }
+            buf[p..p + n].copy_from_slice(body);
+            p += n;
+            if takes_eow {
+                buf[p] = EOW;
+                p += 1;
+            }
+            return u64::from(self.tile_ascii_marked(&buf[..p]));
+        }
+        let mut tiler = self.tiler();
+        if takes_bow {
+            tiler.push(&[BOW]);
+        }
+        tiler.push(body);
+        if takes_eow {
+            tiler.push(&[EOW]);
+        }
+        tiler.finish()
     }
 
     /// One character standing where the vocabulary covers nothing: markers and

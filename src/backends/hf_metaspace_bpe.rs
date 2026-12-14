@@ -20,6 +20,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const NONE: u32 = u32::MAX;
 const SMALL_CHUNK_MAX_SYMS: usize = 64;
+const MID_CHUNK_MAX_SYMS: usize = 32;
 const COMPACT_CHUNK_MAX_SYMS: usize = 16;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const ASCII_PAIR_KEYS: usize = 128 * 128;
@@ -73,6 +74,49 @@ impl PrecompiledCharsmap {
             .decode(encoded)
             .map_err(|e| Error::Artifact(format!("invalid precompiled_charsmap base64: {e}")))?;
         Self::from_bytes(&raw)
+    }
+
+    /// Lightweight safety validator used during `validate_hf_json_safety` before the backend
+    /// decodes the trie itself: checks size caps, trie bounds, UTF-8 replacement pool, and
+    /// per-entry expansion without allocating or scanning `trie: Vec<u32>`.
+    pub(crate) fn validate_base64_expansion(encoded: &str) -> Result<usize, Error> {
+        const MAX_PRECOMPILED_B64_BYTES: usize = 6 * 1024 * 1024;
+        const MAX_PRECOMPILED_RAW_BYTES: usize = 4 * 1024 * 1024;
+        const MAX_PRECOMPILED_ENTRY_BYTES: usize = 64;
+        if encoded.len() > MAX_PRECOMPILED_B64_BYTES {
+            return Err(Error::Artifact(
+                "precompiled_charsmap base64 exceeds 6 MiB safety limit".into(),
+            ));
+        }
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|e| Error::Artifact(format!("invalid precompiled_charsmap base64: {e}")))?;
+        if raw.len() > MAX_PRECOMPILED_RAW_BYTES {
+            return Err(Error::Artifact(
+                "precompiled_charsmap exceeds 4 MiB safety limit".into(),
+            ));
+        }
+        if raw.len() < 4 {
+            return Err(Error::Artifact("truncated precompiled_charsmap".into()));
+        }
+        let trie_bytes = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
+        if !trie_bytes.is_multiple_of(4) || trie_bytes > raw.len() - 4 {
+            return Err(Error::Artifact(
+                "malformed precompiled_charsmap trie".into(),
+            ));
+        }
+        let normalized = std::str::from_utf8(&raw[4 + trie_bytes..])
+            .map_err(|e| Error::Artifact(format!("invalid UTF-8 in charsmap: {e}")))?;
+        let mut max_entry_len = 1usize;
+        for entry in normalized.split('\0') {
+            if entry.len() > MAX_PRECOMPILED_ENTRY_BYTES {
+                return Err(Error::Artifact(format!(
+                    "precompiled_charsmap entry exceeds {MAX_PRECOMPILED_ENTRY_BYTES}-byte safety limit"
+                )));
+            }
+            max_entry_len = max_entry_len.max(entry.len());
+        }
+        Ok(max_entry_len)
     }
 
     pub(crate) fn from_bytes(raw: &[u8]) -> Result<Self, Error> {
@@ -3539,6 +3583,12 @@ impl MetaspaceBpe {
                     {
                         return cnt as u64;
                     }
+                } else if total_len <= MID_CHUNK_MAX_SYMS {
+                    if let Some(cnt) =
+                        self.count_ascii_raw_n::<MID_CHUNK_MAX_SYMS>(bytes, extra == 1)
+                    {
+                        return cnt as u64;
+                    }
                 } else if let Some(cnt) =
                     self.count_ascii_raw_n::<SMALL_CHUNK_MAX_SYMS>(bytes, extra == 1)
                 {
@@ -3557,6 +3607,10 @@ impl MetaspaceBpe {
                     if let Some(cnt) =
                         self.count_ascii_raw_n::<COMPACT_CHUNK_MAX_SYMS>(rest, has_sp)
                     {
+                        return cnt as u64;
+                    }
+                } else if total_len <= MID_CHUNK_MAX_SYMS {
+                    if let Some(cnt) = self.count_ascii_raw_n::<MID_CHUNK_MAX_SYMS>(rest, has_sp) {
                         return cnt as u64;
                     }
                 } else if let Some(cnt) =
@@ -3689,6 +3743,19 @@ impl MetaspaceBpe {
                 }
             }
             return self.finish_small_merges(&mut small, &mut ranks, &mut merged_ids, len);
+        }
+        if len <= MID_CHUNK_MAX_SYMS {
+            let mut mid_buf = [0u32; MID_CHUNK_MAX_SYMS];
+            mid_buf[..len].copy_from_slice(&ids[..len]);
+            let mut ranks = [NONE; MID_CHUNK_MAX_SYMS];
+            let mut merged_ids = [0u32; MID_CHUNK_MAX_SYMS];
+            for i in 0..len - 1 {
+                if let Some((rank, mid)) = self.merges.get(mid_buf[i], mid_buf[i + 1]) {
+                    ranks[i] = rank;
+                    merged_ids[i] = mid;
+                }
+            }
+            return self.finish_small_merges(&mut mid_buf, &mut ranks, &mut merged_ids, len);
         }
         let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
         let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
@@ -4670,5 +4737,35 @@ mod unit_tests {
             &[("▁▁a", 11)],
         );
         assert_eq!(mixed_sp2.bpe_sp_runs, 0);
+    }
+
+    #[test]
+    fn precompiled_validate_base64_expansion_matches_from_base64() {
+        // Valid charsmap blob: 4-byte trie_bytes (4) + 1 u32 trie node + NUL-delimited UTF-8 pool.
+        let mut valid_raw = Vec::new();
+        valid_raw.extend_from_slice(&4u32.to_le_bytes());
+        valid_raw.extend_from_slice(&0u32.to_le_bytes());
+        valid_raw.extend_from_slice(b"a\0hello world\0\x00");
+        let valid_b64 = base64::engine::general_purpose::STANDARD.encode(&valid_raw);
+        let full = PrecompiledCharsmap::from_base64(&valid_b64).unwrap();
+        assert_eq!(
+            PrecompiledCharsmap::validate_base64_expansion(&valid_b64).unwrap(),
+            full.max_expansion_factor()
+        );
+        assert_eq!(full.max_expansion_factor(), 11);
+
+        // Oversized entry (> 64 bytes) rejected identically.
+        let mut big_entry = Vec::new();
+        big_entry.extend_from_slice(&0u32.to_le_bytes());
+        big_entry.extend_from_slice(&[b'x'; 65]);
+        let big_b64 = base64::engine::general_purpose::STANDARD.encode(&big_entry);
+        assert!(PrecompiledCharsmap::from_base64(&big_b64).is_err());
+        assert!(PrecompiledCharsmap::validate_base64_expansion(&big_b64).is_err());
+
+        // Malformed trie_bytes and invalid UTF-8 rejected identically.
+        let bad_trie = base64::engine::general_purpose::STANDARD.encode([3u8, 0, 0, 0, 0, 0, 0]);
+        assert!(PrecompiledCharsmap::validate_base64_expansion(&bad_trie).is_err());
+        let bad_utf8 = base64::engine::general_purpose::STANDARD.encode([0u8, 0, 0, 0, 0xff]);
+        assert!(PrecompiledCharsmap::validate_base64_expansion(&bad_utf8).is_err());
     }
 }

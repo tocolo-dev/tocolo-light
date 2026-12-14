@@ -656,8 +656,9 @@ fn validate_hf_json_safety(
             Some("Precompiled") => {
                 *steps += 1;
                 if let Some(b64) = obj.get("precompiled_charsmap").and_then(|v| v.as_str()) {
-                    let map = hf_metaspace_bpe::PrecompiledCharsmap::from_base64(b64)?;
-                    *expansion = expansion.saturating_mul(map.max_expansion_factor());
+                    let max_exp =
+                        hf_metaspace_bpe::PrecompiledCharsmap::validate_base64_expansion(b64)?;
+                    *expansion = expansion.saturating_mul(max_exp);
                     if *expansion > MAX_EXPANSION {
                         return Err(Error::Artifact(
                             "PrecompiledCharsmap normalizer expansion exceeds safety limit".into(),
@@ -1938,9 +1939,9 @@ impl Counter {
         self.find_stream_flush_cut_inner(buf, min_cut, max_cut, false)
     }
 
-    /// Like [`Self::find_stream_flush_cut`], also allowing Claude Modern's absorbed single-space
-    /// word boundary (`<alpha> | ' ' | <alpha>`) which returns `(cut, 1)` so the streaming tail
-    /// drains the absorbed space at `cut`.
+    /// Like [`Self::find_stream_flush_cut`], also allowing Claude Modern and Legacy's absorbed
+    /// single-space word boundary (`<alpha> | ' ' | <alpha>`) which returns `(cut, 1)` so the
+    /// streaming tail drains the absorbed space at `cut`.
     pub(crate) fn find_stream_flush_cut_with_skip(
         &self,
         buf: &str,
@@ -1959,6 +1960,23 @@ impl Counter {
                     return Some((pos, 0));
                 }
                 if claude::ClaudeTokenizer::is_absorbed_space_seam(bytes, pos) {
+                    return Some((pos, 1));
+                }
+            }
+            return None;
+        }
+        if matches!(self.engine.as_ref(), Engine::ClaudeLegacy) {
+            let bytes = buf.as_bytes();
+            let hi = max_cut.min(bytes.len().saturating_sub(1));
+            let lo = min_cut.max(2);
+            if hi < lo {
+                return None;
+            }
+            for pos in (lo..=hi).rev() {
+                if backends::claude_legacy::is_safe_seam(bytes, pos) {
+                    return Some((pos, 0));
+                }
+                if backends::claude_legacy::is_absorbed_space_seam(bytes, pos) {
                     return Some((pos, 1));
                 }
             }

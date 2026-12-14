@@ -24,6 +24,7 @@ use std::error::Error;
 use std::fmt;
 
 pub(super) use constants::is_ideographic_punctuation;
+pub(crate) use engine::may_cross_antml;
 use model::{FamilyConfig, vocabulary};
 
 /// Byte boundary of raw whitespace absorbed by a StripWhitespace frame.

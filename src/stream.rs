@@ -11,7 +11,7 @@ use crate::{CostEstimate, Count, CountUnit, Counter, Error, PriceSheet, Usage};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Flush thresholds for the boundary-preserving tail buffer.
-const EAGER_FLUSH_THRESHOLD_BYTES: usize = 16;
+const EAGER_FLUSH_THRESHOLD_BYTES: usize = 10;
 const LAZY_FLUSH_THRESHOLD_BYTES: usize = 512;
 const KEEP_TAIL_BYTES: usize = 64;
 const SHRINK_TAIL_CAPACITY_BYTES: usize = 65_536;
@@ -267,13 +267,13 @@ impl StreamState {
                     if memchr::memchr(b'<', self.tail.as_bytes()).is_some() {
                         16
                     } else {
-                        4
+                        3
                     }
                 } else {
                     KEEP_TAIL_BYTES
                 }
             } else if eager_count {
-                4
+                3
             } else {
                 16
             };
@@ -1173,6 +1173,37 @@ mod tests {
                 "trailing prose without newlines"
             );
             assert_stream_exact_and_bounded(&counter, &sample, 96);
+        }
+    }
+
+    #[test]
+    fn claude_legacy_inline_and_absorbed_space_streaming_stays_exact_and_bounded() {
+        let counter = Counter::new("claude-haiku-4-5", crate::Options::default()).unwrap();
+        let samples = [
+            "{\"id\":123456,\"model\":\"claude-haiku-4-5\",\"msg\":\"it's fine, really! HTML CSS API <antml:fn>call</antml:fn>\",\"tags\":[\"a\",\"b\"]}".repeat(24),
+            "The quick brown fox jumps over the lazy dog's fence! ‘curly’ “quotes”  two spaces 1234567890 <antml:tag>inner</antml:tag> end. ".repeat(24),
+            "fn main() {\n    let x = \"<antml:x>a\";\n    println!(\"it's {}\", x);\n}\n\n".repeat(16),
+        ];
+        for sample in &samples {
+            let expected = counter.text_tokens(sample).unwrap();
+            for chunk_bytes in [1usize, 3, 4, 7, 20] {
+                let mut stream = counter.stream();
+                let mut pos = 0usize;
+                while pos < sample.len() {
+                    let end = sample.ceil_char_boundary((pos + chunk_bytes).min(sample.len()));
+                    let running = stream.push(&sample[pos..end]).unwrap();
+                    if end == sample.len() {
+                        assert_eq!(running, expected);
+                    }
+                    pos = end;
+                }
+                assert_eq!(
+                    stream.finish().unwrap().tokens,
+                    expected,
+                    "claude-haiku-4-5 stream mismatch at chunk_bytes={chunk_bytes}"
+                );
+            }
+            assert_stream_exact_and_bounded(&counter, sample, 96);
         }
     }
 }
