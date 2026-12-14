@@ -31,6 +31,14 @@ pub(crate) struct PrecompiledCharsmap {
     normalized: String,
     /// `ascii_identity[b]` is true when `[b]` is unchanged by `first_prefix_match`.
     ascii_identity: [bool; 128],
+    /// `ascii_fast_id[b]` is true iff `b < 128 && ascii_identity[b] && (crlf_identity || b != b'\r')`.
+    ascii_fast_id: [bool; 256],
+    /// Precomputed `(start, len)` span in `normalized` for each non-identity ASCII byte
+    /// (`start == u32::MAX` when no replacement exists). Eliminates DoubleArray trie walks on
+    /// `\n`, `\t`, `\r`, and ASCII controls in `normalize`.
+    ascii_repl: [(u32, u8); 128],
+    /// Precomputed `(start, len)` span in `normalized` for `"\r\n"` when matched by `first_prefix_match`.
+    crlf_repl: Option<(u32, u8)>,
     /// `spm_ascii_standalone` bitset (`[u64; 2]` for `0..128`): bit `b` is set when NO trie
     /// entry starts with ASCII byte `b` (proving SentencePiece `longest_prefix_match` leaves
     /// `b` untouched regardless of following bytes).
@@ -104,6 +112,9 @@ impl PrecompiledCharsmap {
             trie,
             normalized,
             ascii_identity: [true; 128],
+            ascii_fast_id: [false; 256],
+            ascii_repl: [(u32::MAX, 0); 128],
+            crlf_repl: None,
             spm_ascii_standalone: [u64::MAX, u64::MAX],
             #[cfg(feature = "portable-spm")]
             spm_ascii_no_ascii_child: [u64::MAX, u64::MAX],
@@ -161,18 +172,31 @@ impl PrecompiledCharsmap {
         }
         for b in 0..128u8 {
             let single = [b];
-            if let Some(norm) = map.first_prefix_match(&single)
-                && norm.as_bytes() != single
-            {
-                map.ascii_identity[b as usize] = false;
+            if let Some((start, len)) = map.first_prefix_match_span(&single) {
+                let norm = &map.normalized.as_bytes()[start..start + len];
+                if norm != single {
+                    map.ascii_identity[b as usize] = false;
+                }
+                if let (Ok(s), Ok(l)) = (u32::try_from(start), u8::try_from(len)) {
+                    map.ascii_repl[b as usize] = (s, l);
+                }
             }
+        }
+        if let Some((start, len)) = map.first_prefix_match_span(b"\r\n")
+            && let (Ok(s), Ok(l)) = (u32::try_from(start), u8::try_from(len))
+        {
+            map.crlf_repl = Some((s, l));
         }
         map.crlf_identity = map.ascii_identity[b'\r' as usize]
             && map.ascii_identity[b'\n' as usize]
-            && match map.first_prefix_match(b"\r\n") {
+            && match map.crlf_repl {
                 None => true,
-                Some(norm) => norm == "\r\n",
+                Some((s, l)) => &map.normalized[s as usize..s as usize + l as usize] == "\r\n",
             };
+        for b in 0..128usize {
+            map.ascii_fast_id[b] =
+                map.ascii_identity[b] && (map.crlf_identity || b != b'\r' as usize);
+        }
         Ok(map)
     }
 
@@ -205,10 +229,10 @@ impl PrecompiledCharsmap {
         })
     }
 
-    /// Returns the first prefix match (`common_prefix_search(key)[0]`), intentionally
-    /// matching HuggingFace `spm_precompiled::Precompiled::transform` semantics.
+    /// Returns the first prefix match (`common_prefix_search(key)[0]`) as `(start, len)` in
+    /// `self.normalized`, intentionally matching `spm_precompiled::Precompiled::transform`.
     #[inline]
-    fn first_prefix_match(&self, key: &[u8]) -> Option<&str> {
+    fn first_prefix_match_span(&self, key: &[u8]) -> Option<(usize, usize)> {
         if self.trie.is_empty() {
             return None;
         }
@@ -237,10 +261,17 @@ impl PrecompiledCharsmap {
                 while end < bytes.len() && bytes[end] != 0 {
                     end += 1;
                 }
-                return self.normalized.get(start..end);
+                self.normalized.get(start..end)?;
+                return Some((start, end - start));
             }
         }
         None
+    }
+
+    #[inline]
+    fn first_prefix_match(&self, key: &[u8]) -> Option<&str> {
+        let (start, len) = self.first_prefix_match_span(key)?;
+        Some(&self.normalized[start..start + len])
     }
 
     /// True when no trie rule starts with ASCII byte `b`, so SentencePiece normalization
@@ -374,49 +405,72 @@ impl PrecompiledCharsmap {
     }
 
     /// Normalize `text` matching `spm_precompiled::Precompiled::normalize_string`.
-    /// Bulk-skips identity runs and returns `Cow::Borrowed` whenever no character changes.
+    /// Single-pass ASCII fast path uses precomputed O(1) `ascii_repl`/`crlf_repl` spans (zero
+    /// DoubleArray trie walks on ASCII) and hands off seamlessly to grapheme segmentation on the
+    /// first non-ASCII byte, returning `Cow::Borrowed` whenever no character changes.
     pub(crate) fn normalize<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let bytes = text.as_bytes();
         let n = bytes.len();
-        if text.is_ascii() {
-            let mut out: Option<String> = None;
-            let mut copied = 0;
-            let mut i = 0;
-            while i < n {
-                let b = bytes[i];
-                if self.ascii_identity[b as usize]
-                    && (self.crlf_identity || b != b'\r' || !bytes[i..].starts_with(b"\r\n"))
-                {
-                    i += 1;
-                    continue;
+        let mut out: Option<String> = None;
+        let mut copied = 0usize;
+        let mut i = 0usize;
+        while i < n {
+            while i < n && self.ascii_fast_id[bytes[i] as usize] {
+                i += 1;
+            }
+            if i == n {
+                return match out {
+                    Some(mut buf) => {
+                        buf.push_str(&text[copied..]);
+                        Cow::Owned(buf)
+                    }
+                    None => Cow::Borrowed(text),
+                };
+            }
+            let b = bytes[i];
+            if b >= 0x80 {
+                // Step back one non-control ASCII byte so UAX #29 clusters like `e + U+0301`
+                // are segmented intact by the Unicode loop below.
+                if i > copied && !bytes[i - 1].is_ascii_control() {
+                    i -= 1;
                 }
-                // Copy identity runs in bulk, even after a changed byte.
+                break;
+            }
+            if b == b'\r'
+                && i + 1 < n
+                && bytes[i + 1] == b'\n'
+                && let Some((s, l)) = self.crlf_repl
+            {
                 let buf = out.get_or_insert_with(|| String::with_capacity(n));
                 buf.push_str(&text[copied..i]);
-                if b == b'\r'
-                    && bytes[i..].starts_with(b"\r\n")
-                    && let Some(norm) = self.first_prefix_match(b"\r\n")
-                {
-                    buf.push_str(norm);
-                    i += 2;
-                } else {
-                    buf.push_str(self.first_prefix_match(&[b]).unwrap_or(&text[i..i + 1]));
-                    i += 1;
-                }
+                buf.push_str(&self.normalized[s as usize..s as usize + l as usize]);
+                i += 2;
                 copied = i;
+                continue;
             }
-            if let Some(mut buf) = out {
-                buf.push_str(&text[copied..]);
-                return Cow::Owned(buf);
+            // Only replace non-identity ASCII directly when the next byte cannot extend its
+            // UAX #29 grapheme cluster (ASCII next, EOF, or ASCII control per GB4/GB5).
+            if i + 1 < n && bytes[i + 1] >= 0x80 && !b.is_ascii_control() {
+                break;
             }
-            return Cow::Borrowed(text);
+            if self.ascii_identity[b as usize] {
+                i += 1;
+                continue;
+            }
+            let buf = out.get_or_insert_with(|| String::with_capacity(n));
+            buf.push_str(&text[copied..i]);
+            let (s, l) = self.ascii_repl[b as usize];
+            if s != u32::MAX {
+                buf.push_str(&self.normalized[s as usize..s as usize + l as usize]);
+            } else {
+                buf.push(b as char);
+            }
+            i += 1;
+            copied = i;
         }
 
         // spm_precompiled only probes a whole cluster below six UTF-8 bytes.
         const MAX_GRAPHEME_BYTES: usize = 5;
-        let mut out: Option<String> = None;
-        let mut copied = 0usize;
-        let mut i = 0usize;
         while i < n {
             let b = bytes[i];
             if b < 0x80 {
@@ -434,9 +488,9 @@ impl PrecompiledCharsmap {
                     }
                     let buf = out.get_or_insert_with(|| String::with_capacity(n));
                     buf.push_str(&text[copied..i]);
-                    let single = [b];
-                    if let Some(norm) = self.first_prefix_match(&single) {
-                        buf.push_str(norm);
+                    let (s, l) = self.ascii_repl[b as usize];
+                    if s != u32::MAX {
+                        buf.push_str(&self.normalized[s as usize..s as usize + l as usize]);
                     } else {
                         buf.push(b as char);
                     }
@@ -579,8 +633,8 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
                 }
             }
             NormStep::ReplaceRegex { regex, to } => {
-                if regex.as_str() == " {2,}" && to == " " {
-                    if let Some(collapsed) = collapse_multi_spaces(&cur) {
+                if regex.as_str() == " {2,}" {
+                    if let Some(collapsed) = collapse_multi_spaces(&cur, to) {
                         cur = Cow::Owned(collapsed);
                     }
                 } else if regex.as_str() == r"\s{2,}|[\n\r\t]" && to == " " && cur.is_ascii() {
@@ -640,37 +694,25 @@ pub(crate) fn apply_norm_steps_tracked<'a>(
     (cur, stripped_leading)
 }
 
-fn collapse_multi_spaces(text: &str) -> Option<String> {
+fn collapse_multi_spaces(text: &str, to: &str) -> Option<String> {
     let bytes = text.as_bytes();
-    let mut pos = 0usize;
-    let mut first_run = None;
-    while let Some(rel) = memchr::memchr(b' ', &bytes[pos..]) {
-        let idx = pos + rel;
-        if idx + 1 < bytes.len() && bytes[idx + 1] == b' ' {
-            first_run = Some(idx);
-            break;
-        }
-        pos = idx + 1;
-    }
-    let start_run = first_run?;
+    let finder = memchr::memmem::Finder::new(b"  ");
+    let first_run = finder.find(bytes)?;
     let mut out = String::with_capacity(text.len());
-    out.push_str(&text[..start_run]);
-    let mut i = start_run;
-    while i < bytes.len() {
-        if bytes[i] == b' ' {
-            out.push(' ');
-            while i < bytes.len() && bytes[i] == b' ' {
-                i += 1;
-            }
-        } else {
-            let seg_start = i;
-            if let Some(rel) = memchr::memchr(b' ', &bytes[i..]) {
-                i += rel;
-            } else {
-                i = bytes.len();
-            }
-            out.push_str(&text[seg_start..i]);
+    out.push_str(&text[..first_run]);
+    let mut pos = first_run;
+    loop {
+        out.push_str(to);
+        pos += 2;
+        while pos < bytes.len() && bytes[pos] == b' ' {
+            pos += 1;
         }
+        let Some(rel) = finder.find(&bytes[pos..]) else {
+            out.push_str(&text[pos..]);
+            break;
+        };
+        out.push_str(&text[pos..pos + rel]);
+        pos += rel;
     }
     Some(out)
 }
@@ -2885,28 +2927,10 @@ impl MetaspaceBpe {
                 .as_ref()
                 .is_none_or(|m| !m.has_any_match(text))
         {
-            // `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` (parakeet-tdt-0.6b-v3,
-            // cohere-transcribe): normalize once (zero-copy on ASCII) then stream in parallel.
+            // `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` (cohere-transcribe): split on safe
+            // raw space seams first so `map.normalize` itself runs in parallel across all cores,
+            // falling back to serial normalize + metaspace splits when space seams are scarce.
             if let Some(NormStep::Precompiled(map)) = self.norm_steps.first() {
-                if self.nl_safe_split {
-                    let pre = map.normalize(text);
-                    let splits = find_safe_metaspace_splits(
-                        &pre,
-                        &self.sp_cross_prev,
-                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                        true,
-                    );
-                    if splits.len() >= 3 {
-                        use rayon::prelude::*;
-                        return (0..splits.len() - 1)
-                            .into_par_iter()
-                            .map(|i| {
-                                self.count_streaming_plain(&pre[splits[i]..splits[i + 1]], i == 0)
-                            })
-                            .sum();
-                    }
-                    return self.count_streaming_plain(&pre, true);
-                }
                 if map.can_spm_space_seam() {
                     let splits = crate::backends::find_parallel_splits(
                         text,
@@ -2937,6 +2961,25 @@ impl MetaspaceBpe {
                             })
                             .sum();
                     }
+                }
+                if self.nl_safe_split {
+                    let pre = map.normalize(text);
+                    let splits = find_safe_metaspace_splits(
+                        &pre,
+                        &self.sp_cross_prev,
+                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                        true,
+                    );
+                    if splits.len() >= 3 {
+                        use rayon::prelude::*;
+                        return (0..splits.len() - 1)
+                            .into_par_iter()
+                            .map(|i| {
+                                self.count_streaming_plain(&pre[splits[i]..splits[i + 1]], i == 0)
+                            })
+                            .sum();
+                    }
+                    return self.count_streaming_plain(&pre, true);
                 }
             }
         }
@@ -2981,19 +3024,48 @@ impl MetaspaceBpe {
                         .into_par_iter()
                         .map(|i| {
                             let chunk = &text[splits[i]..splits[i + 1]];
-                            AddedMatcher::count_with(
-                                self.added_raw.as_ref(),
-                                chunk,
-                                |seg, start| {
-                                    self.count_after_raw(seg, splits[i] + start, start, i == 0)
-                                },
-                            )
+                            self.count_metaspace_chunk_cached(chunk, splits[i], i == 0)
                         })
                         .sum();
                 }
             }
         }
         self.count_serial_with_prepend(text, true)
+    }
+
+    fn count_metaspace_chunk_cached(
+        &self,
+        chunk: &str,
+        base_orig: usize,
+        allow_prepend_at_zero: bool,
+    ) -> u64 {
+        if self.added_raw.is_some()
+            && self.added_normalized.is_none()
+            && matches!(
+                self.pre_tok,
+                MetaspacePreTok::Metaspace {
+                    replacement: '▁',
+                    split: true,
+                    ..
+                }
+            )
+            && self.sp_id != NONE
+        {
+            return MergeCache::with_for_len(chunk.len(), |mut cache| {
+                AddedMatcher::count_with(self.added_raw.as_ref(), chunk, |seg, start| {
+                    self.count_after_raw_cached(
+                        seg,
+                        base_orig + start,
+                        start,
+                        allow_prepend_at_zero,
+                        cache.as_deref_mut(),
+                    )
+                })
+            });
+        }
+        AddedMatcher::count_with(self.added_raw.as_ref(), chunk, |seg, start| {
+            self.count_after_raw(seg, base_orig + start, start, allow_prepend_at_zero)
+        })
     }
 
     fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {
@@ -3013,8 +3085,47 @@ impl MetaspaceBpe {
                 })
             });
         }
-        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, start, start, allow_prepend_at_zero)
+        self.count_metaspace_chunk_cached(text, 0, allow_prepend_at_zero)
+    }
+
+    fn count_after_raw_cached<'a>(
+        &self,
+        segment: &'a str,
+        orig_start: usize,
+        seg_start: usize,
+        allow_prepend_at_zero: bool,
+        cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
+        if segment.is_empty() {
+            return 0;
+        }
+        let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
+        if normalized.is_empty() {
+            return 0;
+        }
+        let base = orig_start.max(usize::from(stripped_leading));
+        if let MetaspacePreTok::Metaspace {
+            replacement: '▁',
+            prepend,
+            split: true,
+        } = self.pre_tok
+            && self.added_normalized.is_none()
+            && self.sp_id != NONE
+        {
+            return match normalized {
+                Cow::Borrowed(s) => prepend.count_raw_cached(s, base, cache, |word, prefix| {
+                    self.count_raw_chunk_ex(word, prefix)
+                }),
+                Cow::Owned(ref s) => {
+                    prepend.count_raw_with_ro_cache(s, base, cache.as_deref(), |word, prefix| {
+                        self.count_raw_chunk_ex(word, prefix)
+                    })
+                }
+            };
+        }
+        let _ = (seg_start, allow_prepend_at_zero);
+        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
+            self.count_pretokenized(seg, base + start)
         })
     }
 
@@ -4298,12 +4409,14 @@ mod unit_tests {
             "   leading   and   trailing   ",
             "café  日本語   🚀    end",
         ] {
-            let expected = re.replace_all(s, regex::NoExpand(" "));
-            let actual = match collapse_multi_spaces(s) {
-                Some(owned) => Cow::Owned(owned),
-                None => Cow::Borrowed(s),
-            };
-            assert_eq!(actual, expected, "collapse_multi_spaces on {s:?}");
+            for to in [" ", "▁"] {
+                let expected = re.replace_all(s, regex::NoExpand(to));
+                let actual = match collapse_multi_spaces(s, to) {
+                    Some(owned) => Cow::Owned(owned),
+                    None => Cow::Borrowed(s),
+                };
+                assert_eq!(actual, expected, "collapse_multi_spaces({to:?}) on {s:?}");
+            }
         }
 
         // Synthetic Mistral-style `[Prepend("▁"), Replace(" ", "▁")]` MetaspaceBpe.

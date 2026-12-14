@@ -127,6 +127,12 @@ impl Vocabulary {
             i8::from_le_bytes([edge.to_le_bytes()[0]]),
         )
     }
+
+    #[cfg(test)]
+    pub(super) fn all_states_reset_to_root_on(&self, byte: u8) -> bool {
+        let states = self.dfa.len() / 256;
+        (0..states).all(|s| self.step(State(s << 8), byte).0.0 == State::ROOT.0)
+    }
 }
 
 pub(super) fn scalar_only(ch: char) -> bool {

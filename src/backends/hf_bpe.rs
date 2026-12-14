@@ -1241,6 +1241,15 @@ enum AddedPrefilter {
     FirstByte1(u8, Box<[u64; 4]>),
     FirstByte2(u8, u8, Box<[[u64; 4]; 2]>),
     FirstByte3(u8, u8, u8, Box<[[u64; 4]; 3]>),
+    /// Strictly O(N) composite prefilter covering mixed added-token sets that combine rare control
+    /// prefixes (`<`, `[`, `PI:`) with either a long shared-prefix bucket (`reserved_special_token_`
+    /// on `IFM/K2-Horizon-*`) or a tiny residual word set (`<= 32` literals on `EXAONE-4.5` /
+    /// `K-EXAONE-236B`, scanned once by `aho-corasick`'s Teddy prefilter).
+    Composite {
+        fast: Box<AddedPrefilter>,
+        prefix: Option<memchr::memmem::Finder<'static>>,
+        small_ac: Option<Box<AhoCorasick>>,
+    },
 }
 
 impl AddedPrefilter {
@@ -1269,50 +1278,141 @@ impl AddedPrefilter {
                 );
             }
         }
-        let mut unique = [0u8; 3];
-        let mut masks = [[0u64; 4]; 3];
-        let mut count = 0usize;
-        for lit in literals {
+        // Bucket literals by first byte so we can select either a pure FirstByte1/2/3 prefilter
+        // or a Composite prefilter (up to 3 largest rare first-byte buckets + 1 long-prefix
+        // bucket >= 4B + <= 32 residual literals).
+        let mut group_idx = [u16::MAX; 256];
+        let mut groups: Vec<(u8, Vec<&str>, [u64; 4])> = Vec::new();
+        for &lit in literals {
             let b = lit.as_bytes();
             let b0 = b[0];
-            if b0.is_ascii_lowercase() || b0.is_ascii_digit() || b0 == b' ' {
-                return Self::None;
-            }
-            let slot = if let Some(pos) = unique[..count].iter().position(|&u| u == b0) {
-                pos
-            } else {
-                if count == 3 {
-                    return Self::None;
-                }
-                let pos = count;
-                unique[pos] = b0;
-                count += 1;
-                pos
-            };
             let b1 = b[1];
-            masks[slot][(b1 >> 6) as usize] |= 1u64 << (b1 & 63);
+            let gi = if group_idx[b0 as usize] == u16::MAX {
+                let idx = groups.len();
+                group_idx[b0 as usize] = idx as u16;
+                groups.push((b0, Vec::new(), [0u64; 4]));
+                idx
+            } else {
+                group_idx[b0 as usize] as usize
+            };
+            groups[gi].1.push(lit);
+            groups[gi].2[(b1 >> 6) as usize] |= 1u64 << (b1 & 63);
         }
-        // Only accept an ASCII uppercase first byte (e.g. `PI:` in EXAONE) when its second-byte
-        // mask is very sparse (<= 2 possible bytes), keeping `memchr` false-hit checks near zero.
-        for slot in 0..count {
-            if unique[slot].is_ascii_uppercase() {
-                let bits: u32 = masks[slot].iter().map(|w| w.count_ones()).sum();
+        let is_rare_group = |b0: u8, mask: &[u64; 4]| -> bool {
+            if b0.is_ascii_lowercase() || b0.is_ascii_digit() || b0.is_ascii_whitespace() {
+                return false;
+            }
+            if b0.is_ascii_uppercase() {
+                let bits: u32 = mask.iter().map(|w| w.count_ones()).sum();
                 if bits > 2 {
-                    return Self::None;
+                    return false;
                 }
             }
+            true
+        };
+        if groups.len() <= 3 && groups.iter().all(|(b0, _, m)| is_rare_group(*b0, m)) {
+            return match groups.len() {
+                1 => Self::FirstByte1(groups[0].0, Box::new(groups[0].2)),
+                2 => Self::FirstByte2(
+                    groups[0].0,
+                    groups[1].0,
+                    Box::new([groups[0].2, groups[1].2]),
+                ),
+                3 => Self::FirstByte3(
+                    groups[0].0,
+                    groups[1].0,
+                    groups[2].0,
+                    Box::new([groups[0].2, groups[1].2, groups[2].2]),
+                ),
+                _ => Self::None,
+            };
         }
-        match count {
-            1 => Self::FirstByte1(unique[0], Box::new(masks[0])),
-            2 => Self::FirstByte2(unique[0], unique[1], Box::new([masks[0], masks[1]])),
-            3 => Self::FirstByte3(unique[0], unique[1], unique[2], Box::new(masks)),
+        // Sort by descending literal count so the largest rare buckets claim the 3 memchr slots
+        // and the largest long-prefix bucket claims the memmem slot.
+        groups.sort_unstable_by_key(|a| std::cmp::Reverse(a.1.len()));
+        let mut rare_bytes = [0u8; 3];
+        let mut rare_masks = [[0u64; 4]; 3];
+        let mut rare_count = 0usize;
+        let mut prefix: Option<memchr::memmem::Finder<'static>> = None;
+        let mut small_tail: Vec<&str> = Vec::new();
+        for (b0, lits, mask) in groups {
+            if rare_count < 3 && is_rare_group(b0, &mask) {
+                rare_bytes[rare_count] = b0;
+                rare_masks[rare_count] = mask;
+                rare_count += 1;
+                continue;
+            }
+            if prefix.is_none() && lits.len() >= 4 {
+                let first = lits[0].as_bytes();
+                let mut lcp = first.len();
+                for &s in &lits[1..] {
+                    let sb = s.as_bytes();
+                    let lim = lcp.min(sb.len());
+                    let mut k = 0;
+                    while k < lim && first[k] == sb[k] {
+                        k += 1;
+                    }
+                    lcp = k;
+                    if lcp < 4 {
+                        break;
+                    }
+                }
+                if lcp >= 4 {
+                    prefix = Some(memchr::memmem::Finder::new(&first[..lcp]).into_owned());
+                    continue;
+                }
+            }
+            small_tail.extend_from_slice(&lits);
+        }
+        if (rare_count == 0 && prefix.is_none()) || small_tail.len() > 32 {
+            return Self::None;
+        }
+        let small_ac = if small_tail.is_empty() {
+            None
+        } else {
+            let Ok(ac) = AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(&small_tail)
+            else {
+                return Self::None;
+            };
+            Some(Box::new(ac))
+        };
+        let fast = match rare_count {
+            1 => Self::FirstByte1(rare_bytes[0], Box::new(rare_masks[0])),
+            2 => Self::FirstByte2(
+                rare_bytes[0],
+                rare_bytes[1],
+                Box::new([rare_masks[0], rare_masks[1]]),
+            ),
+            3 => Self::FirstByte3(
+                rare_bytes[0],
+                rare_bytes[1],
+                rare_bytes[2],
+                Box::new(rare_masks),
+            ),
             _ => Self::None,
+        };
+        Self::Composite {
+            fast: Box::new(fast),
+            prefix,
+            small_ac,
         }
     }
 
     #[inline(always)]
     fn is_some(&self) -> bool {
         !matches!(self, Self::None)
+    }
+
+    #[inline(always)]
+    fn cursor(&self) -> PrefilterCursor<'_> {
+        PrefilterCursor {
+            prefilter: self,
+            next_fast: Some(usize::MAX),
+            next_prefix: Some(usize::MAX),
+            next_small: Some(usize::MAX),
+        }
     }
 
     #[inline(always)]
@@ -1367,6 +1467,85 @@ impl AddedPrefilter {
                 }
                 None
             }
+            Self::Composite {
+                ref fast,
+                ref prefix,
+                ref small_ac,
+            } => {
+                let mut best = if fast.is_some() {
+                    fast.find_next(haystack)
+                } else {
+                    None
+                };
+                if let Some(ref finder) = *prefix
+                    && let Some(p) = finder.find(haystack)
+                {
+                    best = Some(best.map_or(p, |b| b.min(p)));
+                }
+                if let Some(ref ac) = *small_ac
+                    && let Some(m) = ac.find(haystack)
+                {
+                    let s = m.start();
+                    best = Some(best.map_or(s, |b| b.min(s)));
+                }
+                best
+            }
+        }
+    }
+}
+
+/// Strictly O(N) cursor over an [`AddedPrefilter`] that merges `Composite` sub-streams without
+/// rescanning exhausted or far-ahead sub-matchers on false-positive hits.
+struct PrefilterCursor<'a> {
+    prefilter: &'a AddedPrefilter,
+    next_fast: Option<usize>,
+    next_prefix: Option<usize>,
+    next_small: Option<usize>,
+}
+
+impl PrefilterCursor<'_> {
+    #[inline(always)]
+    fn next_at(&mut self, bytes: &[u8], pos: usize) -> Option<usize> {
+        if pos >= bytes.len() {
+            return None;
+        }
+        match self.prefilter {
+            AddedPrefilter::Composite {
+                fast,
+                prefix,
+                small_ac,
+            } => {
+                if fast.is_some() {
+                    if matches!(self.next_fast, Some(p) if p == usize::MAX || p < pos) {
+                        self.next_fast = fast.find_next(&bytes[pos..]).map(|rel| pos + rel);
+                    }
+                } else {
+                    self.next_fast = None;
+                }
+                if let Some(finder) = prefix {
+                    if matches!(self.next_prefix, Some(p) if p == usize::MAX || p < pos) {
+                        self.next_prefix = finder.find(&bytes[pos..]).map(|rel| pos + rel);
+                    }
+                } else {
+                    self.next_prefix = None;
+                }
+                if let Some(ac) = small_ac {
+                    if matches!(self.next_small, Some(p) if p == usize::MAX || p < pos) {
+                        self.next_small = ac.find(&bytes[pos..]).map(|m| pos + m.start());
+                    }
+                } else {
+                    self.next_small = None;
+                }
+                let mut best = self.next_fast;
+                if let Some(p) = self.next_prefix {
+                    best = Some(best.map_or(p, |b| b.min(p)));
+                }
+                if let Some(p) = self.next_small {
+                    best = Some(best.map_or(p, |b| b.min(p)));
+                }
+                best
+            }
+            other => other.find_next(&bytes[pos..]).map(|rel| pos + rel),
         }
     }
 }
@@ -1743,22 +1922,25 @@ impl AddedMatcher {
             has_any_flags |= f.single_word || f.lstrip || f.rstrip;
             max_pattern_len = max_pattern_len.max(lit.len());
         }
-        let mut prefilter = AddedPrefilter::build(&literals);
         let mut split_runs = None;
-        if !has_any_flags
+        let prefilter = if !has_any_flags
             && literals.len() > 16
-            && !prefilter.is_some()
             && let Some((runs, rest)) = DisjointRunMatcher::try_from_flag_free(&literals)
         {
-            prefilter = AddedPrefilter::build(&rest);
+            let pf = AddedPrefilter::build(&rest);
             literals = rest;
             flags.clear();
             split_runs = Some(runs);
-        }
+            pf
+        } else {
+            AddedPrefilter::build(&literals)
+        };
         let mut builder = AhoCorasick::builder();
         builder.match_kind(MatchKind::LeftmostLongest);
         if prefilter.is_some() {
-            builder.start_kind(StartKind::Both);
+            // Prefiltered matchers only ever execute anchored probes at candidate offsets; skip
+            // building the unused unanchored failure-link automaton and internal AC prefilter.
+            builder.start_kind(StartKind::Anchored).prefilter(false);
         }
         let ac = builder
             .build(literals)
@@ -1785,12 +1967,10 @@ impl AddedMatcher {
     pub(crate) fn has_any_match(&self, text: &str) -> bool {
         let bytes = text.as_bytes();
         let rest_hit = if self.prefilter.is_some() {
+            let mut cursor = self.prefilter.cursor();
             let mut search = 0usize;
             let mut found = false;
-            while search < bytes.len()
-                && let Some(rel) = self.prefilter.find_next(&bytes[search..])
-            {
-                let hit = search + rel;
+            while let Some(hit) = cursor.next_at(bytes, search) {
                 if self
                     .ac
                     .find(
@@ -1821,12 +2001,10 @@ impl AddedMatcher {
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         let bytes = text.as_bytes();
         if let Some(runs) = &self.split_runs {
+            let mut pf_cursor = self.prefilter.cursor();
             let mut search = 0usize;
             let mut cursor = 0usize;
-            while search < bytes.len()
-                && let Some(rel) = self.prefilter.find_next(&bytes[search..])
-            {
-                let hit = search + rel;
+            while let Some(hit) = pf_cursor.next_at(bytes, search) {
                 if let Some(m) = self.ac.find(
                     Input::new(bytes)
                         .span(hit..bytes.len())
@@ -1853,13 +2031,11 @@ impl AddedMatcher {
             return;
         }
         if self.prefilter.is_some() {
+            let mut pf_cursor = self.prefilter.cursor();
             let mut search = 0usize;
             let mut cursor = 0usize;
             if !self.has_any_flags {
-                while search < bytes.len()
-                    && let Some(rel) = self.prefilter.find_next(&bytes[search..])
-                {
-                    let hit = search + rel;
+                while let Some(hit) = pf_cursor.next_at(bytes, search) {
                     if let Some(m) = self.ac.find(
                         Input::new(bytes)
                             .span(hit..bytes.len())
@@ -1884,10 +2060,7 @@ impl AddedMatcher {
                 }
                 return;
             }
-            while search < bytes.len()
-                && let Some(rel) = self.prefilter.find_next(&bytes[search..])
-            {
-                let hit = search + rel;
+            while let Some(hit) = pf_cursor.next_at(bytes, search) {
                 let Some(m) = self.ac.find(
                     Input::new(bytes)
                         .span(hit..bytes.len())
@@ -6555,7 +6728,12 @@ mod unit_tests {
 
         let make_unfiltered = |entries: &[(&str, AddedFlags)]| -> AddedMatcher {
             let mut m = AddedMatcher::build(entries).unwrap().unwrap();
+            m.ac = AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(entries.iter().map(|&(lit, _)| lit))
+                .unwrap();
             m.prefilter = AddedPrefilter::None;
+            m.split_runs = None;
             m
         };
 
@@ -6713,8 +6891,12 @@ mod unit_tests {
                     )),
                     _ => unreachable!(),
                 }
+                let ref_ac = AhoCorasick::builder()
+                    .match_kind(MatchKind::LeftmostLongest)
+                    .build(lits)
+                    .unwrap();
                 for text in haystacks {
-                    let has_raw = matcher.ac.is_match(text.as_bytes());
+                    let has_raw = ref_ac.is_match(text.as_bytes());
                     let got = matcher.has_any_match(text);
                     assert_eq!(got, has_raw, "{name} has_any_match mismatch on {text:?}");
                     let mut saw_added = false;
@@ -7206,6 +7388,118 @@ mod unit_tests {
                 "ERNIE fused ASCII mismatch on len={}",
                 sample.len()
             );
+        }
+    }
+
+    #[test]
+    fn composite_added_prefilter_matches_leftmost_longest_aho_corasick() {
+        let no_flags = AddedFlags {
+            single_word: false,
+            lstrip: false,
+            rstrip: false,
+        };
+        // Case 1: K2-Horizon style (rare `<...` + long shared-prefix `reserved_special_token_*`).
+        let mut k2_lits: Vec<String> = (0..24).map(|i| format!("<|ifm|tok_{i}|>")).collect();
+        k2_lits.extend((0..30).map(|i| format!("reserved_special_token_{i}")));
+        let k2_entries: Vec<(&str, AddedFlags)> =
+            k2_lits.iter().map(|s| (s.as_str(), no_flags)).collect();
+        let k2_matcher = AddedMatcher::build(&k2_entries).unwrap().unwrap();
+        assert!(matches!(
+            k2_matcher.prefilter,
+            AddedPrefilter::Composite {
+                prefix: Some(_),
+                small_ac: None,
+                ..
+            }
+        ));
+        assert!(k2_matcher.split_runs.is_none());
+
+        // Case 2: EXAONE-4.5 style (whitespace runs + `<...` + `[...` + `PI:` + small word tail).
+        let mut ex_lits: Vec<String> = (2..=12).map(|n| " ".repeat(n)).collect();
+        ex_lits.extend((2..=6).map(|n| "\n".repeat(n)));
+        ex_lits.extend((2..=6).map(|n| "\t".repeat(n)));
+        ex_lits.extend((0..24).map(|i| format!("<|tag_{i}|>")));
+        ex_lits.extend(
+            ["[PAD]", "[BOS]", "[EOS]", "[UNK]"]
+                .into_iter()
+                .map(String::from),
+        );
+        ex_lits.extend(
+            ["PI:EMAIL", "PI:PHONE", "PI:NAME"]
+                .into_iter()
+                .map(String::from),
+        );
+        ex_lits.extend(
+            [
+                "Dongkeun Yoon",
+                "Hangul",
+                "K-",
+                "South Korea",
+                "hanbok",
+                "kimchi",
+                "taekwondo",
+                "獨島",
+                "훈민정음",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
+        let ex_entries: Vec<(&str, AddedFlags)> =
+            ex_lits.iter().map(|s| (s.as_str(), no_flags)).collect();
+        let ex_matcher = AddedMatcher::build(&ex_entries).unwrap().unwrap();
+        assert!(ex_matcher.split_runs.is_some());
+        assert!(matches!(
+            ex_matcher.prefilter,
+            AddedPrefilter::Composite {
+                small_ac: Some(_),
+                ..
+            }
+        ));
+
+        let stress_lt = "<".repeat(256) + "reserved_special_token_7" + &"<".repeat(128) + "kimchi";
+        let haystacks = [
+            "",
+            "plain prose without any markers at all",
+            "<<<<< Vec<Option<Result<u32, Error>>> [0] [1] P0 PA PI:EMAIL",
+            "hello reserved_special_token_0 and <|ifm|tok_3|> reserved_special_token_29",
+            "   South Korea  kimchi\t\t\t[BOS]<|tag_5|>K-pop  hanbok  獨島  훈민정음\n\n\nPI:NAME",
+            "    indented code    line 1\n\n    fn foo<T>(x: Vec<T>) -> [T; 2] {}",
+            stress_lt.as_str(),
+        ];
+
+        for (label, lits, matcher) in [
+            ("k2", &k2_lits, &k2_matcher),
+            ("exaone45", &ex_lits, &ex_matcher),
+        ] {
+            let ref_ac = AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(lits)
+                .unwrap();
+            for text in haystacks {
+                assert_eq!(
+                    matcher.has_any_match(text),
+                    ref_ac.is_match(text.as_bytes()),
+                    "{label} has_any_match mismatch on {text:?}"
+                );
+                let mut got = Vec::new();
+                matcher.for_each_part(text, |is_added, s, e| {
+                    got.push((is_added, s, e));
+                    true
+                });
+                let mut expected = Vec::new();
+                let mut cursor = 0usize;
+                for m in ref_ac.find_iter(text.as_bytes()) {
+                    if m.start() > cursor {
+                        expected.push((false, cursor, m.start()));
+                    }
+                    expected.push((true, m.start(), m.end()));
+                    cursor = m.end();
+                }
+                if cursor < text.len() {
+                    expected.push((false, cursor, text.len()));
+                }
+                assert_eq!(got, expected, "{label} for_each_part mismatch on {text:?}");
+            }
         }
     }
 }

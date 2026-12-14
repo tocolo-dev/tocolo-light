@@ -225,7 +225,7 @@ impl StreamState {
         self.tail.push_str(second);
         self.cached_total.store(UNCACHED, Ordering::Relaxed);
 
-        let mut flush_plan: Option<(usize, usize, u64)> = None;
+        let mut flush_plan: Option<(usize, usize, usize, u64)> = None;
         let mut new_scan_pos = self.last_seam_scan_pos;
         let is_kimi = counter.is_kimi();
         let mut kimi_next = self.kimi;
@@ -255,58 +255,72 @@ impl StreamState {
         } else {
             LAZY_FLUSH_THRESHOLD_BYTES
         };
-        let base_keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
-            if eager_count { 16 } else { KEEP_TAIL_BYTES }
-        } else if eager_count {
-            4
-        } else {
-            16
-        };
-        let keep_tail = base_keep_tail.max(counter.stream_blocking_tail_margin());
 
         // On Kimi, only seam-flush when well clear (>= 64 B) of a 400k window or 25k run reset.
         let seam_allowed = !is_kimi || self.kimi.safe_for_seam(self.tail.len(), 64);
 
-        if seam_allowed && self.tail.len() >= flush_threshold && self.tail.len() > keep_tail {
-            let max_cut = self.tail.floor_char_boundary(self.tail.len() - keep_tail);
-            // Because `keep_tail` preserves lookahead bytes beyond `max_cut`, only `last_seam_scan_pos`
-            // itself (plus 1 byte for boundary lookahead) can become newly flushable.
-            let min_cut = self.last_seam_scan_pos.saturating_sub(1).max(1);
-            if min_cut <= max_cut
-                && let Some(cut) = counter.find_stream_flush_cut(&self.tail, min_cut, max_cut)
-            {
-                let res = if is_kimi {
-                    let (hard, next_state) = self.kimi.step_chunk(&self.tail[..cut]);
-                    debug_assert!(hard.is_none());
-                    kimi_next = next_state;
-                    Ok(counter.count_kimi_ordinary(&self.tail[..cut]))
+        if seam_allowed && self.tail.len() >= flush_threshold {
+            let base_keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
+                // Claude only needs 16B lookahead when `<antml:` could start in the active tail;
+                // on lazy `feed` (`512B` threshold), keep 64B unconditionally to avoid per-chunk scans.
+                if eager_count {
+                    if memchr::memchr(b'<', self.tail.as_bytes()).is_some() {
+                        16
+                    } else {
+                        4
+                    }
                 } else {
-                    counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false)
-                };
-                match res {
-                    Ok(seg_tokens) => {
-                        flush_plan = Some((cut, max_cut, seg_tokens));
-                    }
-                    Err(e) => {
-                        self.tail.truncate(old_tail_len);
-                        self.cached_total.store(old_cached, Ordering::Relaxed);
-                        return Err(e);
-                    }
+                    KEEP_TAIL_BYTES
                 }
+            } else if eager_count {
+                4
             } else {
-                new_scan_pos = max_cut;
+                16
+            };
+            let keep_tail = base_keep_tail.max(counter.stream_blocking_tail_margin());
+            if self.tail.len() > keep_tail {
+                let max_cut = self.tail.floor_char_boundary(self.tail.len() - keep_tail);
+                // Because `keep_tail` preserves lookahead bytes beyond `max_cut`, only `last_seam_scan_pos`
+                // itself (plus 1 byte for boundary lookahead) can become newly flushable.
+                let min_cut = self.last_seam_scan_pos.saturating_sub(1).max(1);
+                if min_cut <= max_cut
+                    && let Some((cut, skip)) =
+                        counter.find_stream_flush_cut_with_skip(&self.tail, min_cut, max_cut)
+                {
+                    let res = if is_kimi {
+                        let (hard, next_state) = self.kimi.step_chunk(&self.tail[..cut]);
+                        debug_assert!(hard.is_none());
+                        kimi_next = next_state;
+                        Ok(counter.count_kimi_ordinary(&self.tail[..cut]))
+                    } else {
+                        counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false)
+                    };
+                    match res {
+                        Ok(seg_tokens) => {
+                            flush_plan = Some((cut, skip, max_cut, seg_tokens));
+                        }
+                        Err(e) => {
+                            self.tail.truncate(old_tail_len);
+                            self.cached_total.store(old_cached, Ordering::Relaxed);
+                            return Err(e);
+                        }
+                    }
+                } else {
+                    new_scan_pos = max_cut;
+                }
             }
         }
 
         // Compute the post-push total BEFORE mutating confirmed_tokens / tail / has_flushed so
         // any error leaves StreamState 100% unchanged.
         let total = match (flush_plan, eager_count) {
-            (Some((cut, max_cut, seg_tokens)), true) => {
-                let pending = if cut < self.tail.len() {
+            (Some((cut, skip, max_cut, seg_tokens)), true) => {
+                let drain_end = cut + skip;
+                let pending = if drain_end < self.tail.len() {
                     let res = if is_kimi {
-                        Ok(counter.count_kimi_tail(&self.tail[cut..], kimi_next))
+                        Ok(counter.count_kimi_tail(&self.tail[drain_end..], kimi_next))
                     } else {
-                        counter.count_stream_segment(&self.tail[cut..], false, true)
+                        counter.count_stream_segment(&self.tail[drain_end..], false, true)
                     };
                     match res {
                         Ok(n) => n,
@@ -321,25 +335,26 @@ impl StreamState {
                 };
                 let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
                 self.confirmed_tokens = next_confirmed;
-                self.tail.drain(..cut);
+                self.tail.drain(..drain_end);
                 if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
                     self.tail.shrink_to(1024);
                 }
                 self.has_flushed = true;
                 self.kimi = kimi_next;
-                self.last_seam_scan_pos = max_cut.saturating_sub(cut);
+                self.last_seam_scan_pos = max_cut.saturating_sub(drain_end);
                 Some(next_confirmed.saturating_add(pending))
             }
-            (Some((cut, max_cut, seg_tokens)), false) => {
+            (Some((cut, skip, max_cut, seg_tokens)), false) => {
+                let drain_end = cut + skip;
                 let next_confirmed = self.confirmed_tokens.saturating_add(seg_tokens);
                 self.confirmed_tokens = next_confirmed;
-                self.tail.drain(..cut);
+                self.tail.drain(..drain_end);
                 if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
                     self.tail.shrink_to(1024);
                 }
                 self.has_flushed = true;
                 self.kimi = kimi_next;
-                self.last_seam_scan_pos = max_cut.saturating_sub(cut);
+                self.last_seam_scan_pos = max_cut.saturating_sub(drain_end);
                 if self.tail.is_empty() && next_confirmed != UNCACHED {
                     self.cached_total.store(next_confirmed, Ordering::Relaxed);
                 }

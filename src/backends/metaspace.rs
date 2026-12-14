@@ -82,10 +82,22 @@ impl PrependScheme {
     /// Stream words without materializing the normalized document. Each space
     /// or literal marker starts a word, including consecutive and trailing ones.
     /// The callback must return a pure count. Identical words can reuse a result.
-    pub(super) fn count_raw<'a>(
+    pub(super) fn count_raw(
+        self,
+        text: &str,
+        orig_start: usize,
+        count: impl FnMut(&str, bool) -> u64,
+    ) -> u64 {
+        MergeCache::with_for_len(text.len(), |cache| {
+            self.count_raw_cached(text, orig_start, cache, count)
+        })
+    }
+
+    pub(super) fn count_raw_cached<'a>(
         self,
         text: &'a str,
         orig_start: usize,
+        mut cache: Option<&mut MergeCache<'a, u64>>,
         mut count: impl FnMut(&str, bool) -> u64,
     ) -> u64 {
         let bytes = text.as_bytes();
@@ -93,24 +105,58 @@ impl PrependScheme {
             return 0;
         }
         let prepend = self.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
-        MergeCache::with_for_len(text.len(), |mut cache| {
-            let mut count = |word: &'a str, prefix: bool| {
-                if !prefix && let Some(cache) = cache.as_deref_mut() {
-                    return cache.count(word.as_bytes(), || count(word, false));
-                }
-                count(word, prefix)
-            };
-            let mut total = 0;
-            let mut start = 0;
-            for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
-                let i = i + 1;
-                if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
-                    total += count(&text[start..i], start == 0 && prepend);
-                    start = i;
-                }
+        let mut count_word = |word: &'a str, prefix: bool| {
+            if !prefix && let Some(cache) = cache.as_deref_mut() {
+                return cache.count(word.as_bytes(), || count(word, false));
             }
-            total + count(&text[start..], start == 0 && prepend)
-        })
+            count(word, prefix)
+        };
+        let mut total = 0;
+        let mut start = 0;
+        for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
+            let i = i + 1;
+            if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
+                total += count_word(&text[start..i], start == 0 && prepend);
+                start = i;
+            }
+        }
+        total + count_word(&text[start..], start == 0 && prepend)
+    }
+
+    pub(super) fn count_raw_with_ro_cache(
+        self,
+        text: &str,
+        orig_start: usize,
+        ro_cache: Option<&MergeCache<'_, u64>>,
+        mut count: impl FnMut(&str, bool) -> u64,
+    ) -> u64 {
+        if text.len() >= 4096 || ro_cache.is_none() {
+            return self.count_raw(text, orig_start, count);
+        }
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return 0;
+        }
+        let prepend = self.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
+        let mut count_word = |word: &str, prefix: bool| {
+            if !prefix
+                && let Some(cache) = ro_cache
+                && let Some(hit) = cache.get(word.as_bytes())
+            {
+                return hit;
+            }
+            count(word, prefix)
+        };
+        let mut total = 0;
+        let mut start = 0;
+        for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
+            let i = i + 1;
+            if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
+                total += count_word(&text[start..i], start == 0 && prepend);
+                start = i;
+            }
+        }
+        total + count_word(&text[start..], start == 0 && prepend)
     }
 
     /// Fallback for custom replacement characters, unsplit input and BPEs

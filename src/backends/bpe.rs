@@ -239,6 +239,23 @@ impl<'a, T: Copy> MergeCache<'a, T> {
         value
     }
 
+    /// Read-only probe accepting any slice lifetime (e.g. owned normalized strings reusing
+    /// entries populated by zero-copy borrowed segments).
+    #[inline]
+    pub(super) fn get(&self, piece: &[u8]) -> Option<T> {
+        let len = piece.len();
+        if len < 3 {
+            return None;
+        }
+        let prefix = u16::from_le_bytes([piece[0], piece[1]]) as u32;
+        let suffix = u16::from_le_bytes([piece[len - 2], piece[len - 1]]) as u32;
+        let hash = ((prefix << 16) | suffix)
+            .wrapping_add(len as u32)
+            .wrapping_mul(0x9e37_79b9);
+        let slot = self.entries[(hash >> (32 - MERGE_CACHE_LEN.ilog2())) as usize];
+        slot.and_then(|(prev, count)| (prev == piece).then_some(count))
+    }
+
     #[inline]
     pub(super) fn try_count<E>(
         &mut self,

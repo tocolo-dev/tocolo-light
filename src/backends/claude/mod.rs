@@ -232,6 +232,11 @@ impl ClaudeTokenizer {
         engine::is_safe_claude_seam(bytes, pos)
     }
 
+    #[inline]
+    pub(crate) fn is_absorbed_space_seam(bytes: &[u8], pos: usize) -> bool {
+        engine::is_claude_absorbed_space_seam(bytes, pos)
+    }
+
     /// Counts one user message, including the family-specific message frame.
     #[must_use]
     pub fn token_count(self, text: &str) -> u64 {

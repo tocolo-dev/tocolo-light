@@ -488,7 +488,7 @@ fn decode_tokenizer_payload(repo: &str, pin: &Artifact, bytes: &[u8]) -> Result<
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     if pin.format.as_deref() == Some("gemini4_spm_v1") {
         use std::io::Read;
-        let mut decoded = Vec::new();
+        let mut decoded = Vec::with_capacity(bytes.len().saturating_mul(4));
         ruzstd::decoding::StreamingDecoder::new(bytes)
             .map_err(|e| Error::Artifact(e.to_string()))?
             .read_to_end(&mut decoded)?;
@@ -1936,6 +1936,36 @@ impl Counter {
         max_cut: usize,
     ) -> Option<usize> {
         self.find_stream_flush_cut_inner(buf, min_cut, max_cut, false)
+    }
+
+    /// Like [`Self::find_stream_flush_cut`], also allowing Claude Modern's absorbed single-space
+    /// word boundary (`<alpha> | ' ' | <alpha>`) which returns `(cut, 1)` so the streaming tail
+    /// drains the absorbed space at `cut`.
+    pub(crate) fn find_stream_flush_cut_with_skip(
+        &self,
+        buf: &str,
+        min_cut: usize,
+        max_cut: usize,
+    ) -> Option<(usize, usize)> {
+        if let Engine::ClaudeModern(_) = self.engine.as_ref() {
+            let bytes = buf.as_bytes();
+            let hi = max_cut.min(bytes.len().saturating_sub(1));
+            let lo = min_cut.max(2);
+            if hi < lo {
+                return None;
+            }
+            for pos in (lo..=hi).rev() {
+                if claude::ClaudeTokenizer::is_safe_seam(bytes, pos) {
+                    return Some((pos, 0));
+                }
+                if claude::ClaudeTokenizer::is_absorbed_space_seam(bytes, pos) {
+                    return Some((pos, 1));
+                }
+            }
+            return None;
+        }
+        self.find_stream_flush_cut_inner(buf, min_cut, max_cut, false)
+            .map(|cut| (cut, 0))
     }
 
     /// Find a stream flush seam in `[min_cut, max_cut]` when the caller already verified

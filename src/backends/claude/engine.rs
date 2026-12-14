@@ -77,24 +77,87 @@ pub(crate) fn count(text: &str, config: FamilyConfig, vocabulary: &Vocabulary) -
     dfa_tokens + frame_tail_cost(trailing_newlines) as u64
 }
 
-/// Return true when `pos` sits immediately after a `<printable-ascii>\n` boundary followed by
-/// zero or more ASCII spaces and a printable ASCII byte — a proven zero-crossing seam where
-/// Claude's normalization, `Class::Space` run accounting, BOW/EOW markers, and DFA state reset.
+/// Return true when a `<(/?)/?antml:(?:/?antml:)*([^<>])` namespace match could straddle `pos`.
+#[inline]
+fn may_cross_antml(bytes: &[u8], pos: usize) -> bool {
+    let mut p = pos;
+    while p > 0 {
+        let b = bytes[p - 1];
+        if b == b'<' {
+            return true;
+        }
+        if !matches!(b, b'/' | b':' | b'a'..=b'z' | b'A'..=b'Z') {
+            return false;
+        }
+        p -= 1;
+    }
+    false
+}
+
+/// Return true when `pos` sits at a proven zero-crossing boundary where Claude's namespace
+/// stripping, NFC/control normalization, `Class::Space` run accounting, BOW/EOW markers, and
+/// DFA state decouple cleanly without dropping any byte:
+/// - `<printable-ascii>\n[ ]*<printable-ascii>` (newline seam)
+/// - `<ascii-alpha> | <ascii-punct except '\'' and '<'>` followed by ASCII
+/// - `<ascii-digit-run> | <ascii-alpha or ascii-punct except '\'' and '<'>` followed by ASCII
+/// - `<space><space> | <ascii-alpha>` followed by ASCII
 #[inline]
 pub(crate) fn is_safe_claude_seam(bytes: &[u8], pos: usize) -> bool {
-    if pos < 2 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {
+    if pos < 2 || pos >= bytes.len() {
         return false;
     }
-    let prev = bytes[pos - 2];
-    if !(0x21..=0x7e).contains(&prev) {
+    let prev = bytes[pos - 1];
+    if prev == b'\n' {
+        let before = bytes[pos - 2];
+        if !(0x21..=0x7e).contains(&before) || may_cross_antml(bytes, pos) {
+            return false;
+        }
+        let mut p = pos;
+        let max_scan = (pos + 64).min(bytes.len());
+        while p < max_scan && bytes[p] == b' ' {
+            p += 1;
+        }
+        return p < bytes.len() && (0x21..=0x7e).contains(&bytes[p]);
+    }
+    if pos + 1 >= bytes.len() || bytes[pos + 1] >= 0x80 {
         return false;
     }
-    let mut p = pos;
-    let max_scan = (pos + 64).min(bytes.len());
-    while p < max_scan && bytes[p] == b' ' {
-        p += 1;
+    let cur = bytes[pos];
+    if prev.is_ascii_alphabetic() {
+        return cur.is_ascii_punctuation()
+            && cur != b'\''
+            && cur != b'<'
+            && !may_cross_antml(bytes, pos);
     }
-    p < bytes.len() && (0x21..=0x7e).contains(&bytes[p])
+    if prev.is_ascii_digit() {
+        if !(cur.is_ascii_alphabetic()
+            || (cur.is_ascii_punctuation() && cur != b'\'' && cur != b'<'))
+        {
+            return false;
+        }
+        // Confirm the digit run ending at `pos - 1` is pure ASCII (not prefixed by a non-ASCII digit).
+        let mut p = pos - 1;
+        while p > 0 && bytes[p - 1].is_ascii_digit() {
+            p -= 1;
+        }
+        return (p == 0 || bytes[p - 1] < 0x80) && !may_cross_antml(bytes, pos);
+    }
+    prev == b' ' && bytes[pos - 2] == b' ' && cur.is_ascii_alphabetic()
+}
+
+/// Return true when `pos` sits at an `<ascii-alpha> | ' ' | <ascii-alpha>` boundary (followed by
+/// ASCII at `pos + 2` and clear of `<antml:`). The word ending at `pos` closes with `EOW` and
+/// resets the DFA to `State::ROOT`, while the word starting at `pos + 1` opens with `BOW` and
+/// absorbs the single space at `pos`, so `count(A + " " + B) == count_first(A) + count_last(B)`.
+#[inline]
+pub(crate) fn is_claude_absorbed_space_seam(bytes: &[u8], pos: usize) -> bool {
+    pos >= 2
+        && pos + 2 < bytes.len()
+        && bytes[pos] == b' '
+        && bytes[pos - 1].is_ascii_alphabetic()
+        && bytes[pos + 1].is_ascii_alphabetic()
+        && bytes[pos + 2] < 0x80
+        && !may_cross_antml(bytes, pos)
 }
 
 /// Count an interior chunk (between two safe seams, or inside a larger document) without
@@ -189,7 +252,8 @@ fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
             }
             scan = pos;
         }
-        None
+        // Fallback for newline-free documents (minified JSON, single-line prose/code).
+        (start.max(2)..lim).find(|&pos| is_safe_claude_seam(bytes, pos))
     })
 }
 
@@ -679,5 +743,133 @@ mod tests {
                 ],
             ]
         );
+    }
+
+    #[test]
+    fn inline_and_absorbed_space_seams_match_unsplit_across_all_versions() {
+        let vocab = vocabulary();
+        // Verify that every inline zero-skip seam AND every absorbed-space seam matches
+        // whole-document counting across all 5 Claude versions, including contractions,
+        // uppercase shifts, <antml: namespaces, combining marks, digits, and trailing whitespace.
+        let samples = [
+            "the quick brown fox jumps over the lazy dog",
+            "The Quick Brown Fox Jumps Over The Lazy Dog!",
+            "don't won't can't I'm you're we've they'll it's fine, really.",
+            "foo_bar(baz, 12345, \"hello\": [1, 2, 3]);",
+            "a b c A B C x's y't z'll w're foo,'s bar's(baz)",
+            "{\"key\":\"value\",\"count\":42,\"nested\":{\"arr\":[true,false,null]}}",
+            "  leading  double  spaces  and  words  trailing   ",
+            " a(bar) 's(baz) 123foo 456,bar 789(qux) \u{0660}123foo",
+            "<antml:foo> bar <antml: baz </antml:test> a <antml:antml:x> y",
+            "café world e\u{0301} test \u{0301}a world a\u{0301}b (c) \x07foo(bar)\n\n",
+            "foo!\n\n  bar   \t\n",
+        ];
+        for version in [
+            ClaudeVersion::V4_7,
+            ClaudeVersion::V4_8,
+            ClaudeVersion::V5,
+            ClaudeVersion::FableV5_1,
+            ClaudeVersion::V5_5,
+        ] {
+            let config = FamilyConfig::for_version(version);
+            let tok = super::super::ClaudeTokenizer::new(version);
+            for sample in samples {
+                let expected = tok.content_count(sample);
+                let bytes = sample.as_bytes();
+                for pos in 1..bytes.len() {
+                    if is_safe_claude_seam(bytes, pos) {
+                        let left = tok.stream_chunk_count(&sample[..pos], true, false);
+                        let right = tok.stream_chunk_count(&sample[pos..], false, true);
+                        assert_eq!(
+                            left + right,
+                            expected,
+                            "zero-skip seam mismatch ({version:?}) at pos={pos} in {sample:?}: left={:?} ({left}) right={:?} ({right}) expected={expected}",
+                            &sample[..pos],
+                            &sample[pos..],
+                        );
+                    }
+                    if is_claude_absorbed_space_seam(bytes, pos) {
+                        let left = tok.stream_chunk_count(&sample[..pos], true, false);
+                        let right = tok.stream_chunk_count(&sample[pos + 1..], false, true);
+                        assert_eq!(
+                            left + right,
+                            expected,
+                            "absorbed-space seam mismatch ({version:?}) at pos={pos} in {sample:?}: left={:?} ({left}) right={:?} ({right}) expected={expected}",
+                            &sample[..pos],
+                            &sample[pos + 1..],
+                        );
+                    }
+                }
+                // Also verify chunking across every consecutive inline/absorbed seam.
+                let mut total = 0u64;
+                let mut start = 0usize;
+                let mut is_first = true;
+                let mut pos = 2usize;
+                while pos < bytes.len() {
+                    if is_safe_claude_seam(bytes, pos) {
+                        total += tok.stream_chunk_count(&sample[start..pos], is_first, false);
+                        is_first = false;
+                        start = pos;
+                        pos += 2;
+                    } else if is_claude_absorbed_space_seam(bytes, pos) {
+                        total += tok.stream_chunk_count(&sample[start..pos], is_first, false);
+                        is_first = false;
+                        start = pos + 1;
+                        pos = start + 2;
+                    } else {
+                        pos += 1;
+                    }
+                }
+                total += tok.stream_chunk_count(&sample[start..], is_first, true);
+                assert_eq!(
+                    total, expected,
+                    "multi-seam mismatch ({version:?}) on {sample:?} (cfg={config:?})"
+                );
+            }
+        }
+        assert!(
+            vocab.all_states_reset_to_root_on(EOW as u8),
+            "every DFA state must reset to State::ROOT on EOW"
+        );
+        // Also verify inline & absorbed-space seams across all 39,850 Claude corpus cases under
+        // release builds (checking up to 8 seams per input to keep `--include-ignored` brisk).
+        #[cfg(not(debug_assertions))]
+        crate::backends::claude::test_cases::visit(|sample| {
+            let bytes = sample.as_bytes();
+            if bytes.len() < 4 {
+                return;
+            }
+            for version in [ClaudeVersion::V4_7, ClaudeVersion::V5] {
+                let tok = super::super::ClaudeTokenizer::new(version);
+                let mut expected: Option<u64> = None;
+                let mut checked = 0usize;
+                for pos in 2..bytes.len() {
+                    if is_safe_claude_seam(bytes, pos) {
+                        let exp = *expected.get_or_insert_with(|| tok.content_count(sample));
+                        let left = tok.stream_chunk_count(&sample[..pos], true, false);
+                        let right = tok.stream_chunk_count(&sample[pos..], false, true);
+                        assert_eq!(
+                            left + right,
+                            exp,
+                            "corpus zero-skip seam mismatch ({version:?}) at pos={pos} in {sample:?}"
+                        );
+                        checked += 1;
+                    } else if is_claude_absorbed_space_seam(bytes, pos) {
+                        let exp = *expected.get_or_insert_with(|| tok.content_count(sample));
+                        let left = tok.stream_chunk_count(&sample[..pos], true, false);
+                        let right = tok.stream_chunk_count(&sample[pos + 1..], false, true);
+                        assert_eq!(
+                            left + right,
+                            exp,
+                            "corpus absorbed-space seam mismatch ({version:?}) at pos={pos} in {sample:?}"
+                        );
+                        checked += 1;
+                    }
+                    if checked >= 8 {
+                        break;
+                    }
+                }
+            }
+        });
     }
 }
