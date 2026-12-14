@@ -2383,10 +2383,13 @@ impl Counter {
                             && bytes[pos] != b'/';
                     }
                     single_sp
-                        && prev.is_ascii_alphabetic()
                         && bytes[pos] == b' '
-                        && pos + 1 < bytes.len()
-                        && bytes[pos + 1].is_ascii_alphabetic()
+                        && prev < 0x80
+                        && !is_ascii_ws(prev)
+                        && pos + 2 < bytes.len()
+                        && (bytes[pos + 1].is_ascii_alphabetic()
+                            || (bytes[pos + 1].is_ascii_punctuation() && bytes[pos + 1] != b'\''))
+                        && bytes[pos + 2] < 0x80
                 })
             }
             Engine::HfBpe(bpe) => {
@@ -2405,10 +2408,14 @@ impl Counter {
                                     && bytes[pos] != b'/';
                             }
                             single_sp
-                                && prev.is_ascii_alphabetic()
                                 && bytes[pos] == b' '
-                                && pos + 1 < bytes.len()
-                                && bytes[pos + 1].is_ascii_alphabetic()
+                                && prev < 0x80
+                                && !is_ascii_ws(prev)
+                                && pos + 2 < bytes.len()
+                                && (bytes[pos + 1].is_ascii_alphabetic()
+                                    || (bytes[pos + 1].is_ascii_punctuation()
+                                        && bytes[pos + 1] != b'\''))
+                                && bytes[pos + 2] < 0x80
                         })
                     } else {
                         find_bpe_seam(
@@ -2441,10 +2448,14 @@ impl Counter {
                             && bytes[pos] != b'/'
                     } else {
                         single_sp
-                            && prev.is_ascii_alphabetic()
                             && bytes[pos] == b' '
-                            && pos + 1 < bytes.len()
-                            && bytes[pos + 1].is_ascii_alphabetic()
+                            && prev < 0x80
+                            && !is_ascii_ws(prev)
+                            && pos + 2 < bytes.len()
+                            && (bytes[pos + 1].is_ascii_alphabetic()
+                                || (bytes[pos + 1].is_ascii_punctuation()
+                                    && bytes[pos + 1] != b'\''))
+                            && bytes[pos + 2] < 0x80
                     };
                     safe_pos && bpe.can_nl_split_local_raw(local_window(pos, margin))
                 })

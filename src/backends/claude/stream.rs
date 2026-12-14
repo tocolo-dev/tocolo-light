@@ -314,13 +314,9 @@ fn emit_general<'a>(protected: &'a str, config: FamilyConfig, output: &mut impl 
                 }
             }
             Class::Punct => {
-                if borders_space(-1) && !opens(run, next) {
-                    output.bow();
-                }
-                output.push_str(run.body);
-                if borders_space(1) {
-                    output.push(EOW);
-                }
+                let left_bow = borders_space(-1) && !opens(run, next);
+                let right_eow = borders_space(1);
+                output.punct(run.body, left_bow, right_eow);
             }
             Class::Hard if hard_bow(run.body) || hard_eow(run.body) => {
                 if borders_space(-1) && !opens(run, next) && hard_bow(run.body) {
@@ -403,17 +399,13 @@ fn emit_ascii<'a>(text: &'a str, config: FamilyConfig, output: &mut impl Output<
                 let left_space = previous.map_or(config.frame_bow, |prev| {
                     prev.class == Class::Space && prev.body.ends_with(' ')
                 });
-                if left_space && !ascii_opens_word(run, next) {
-                    output.bow();
-                }
-                output.push_str(body);
-                if next.is_some_and(|next| {
+                let left_bow = left_space && !ascii_opens_word(run, next);
+                let right_eow = next.is_some_and(|next| {
                     next.class == Class::Space
                         && next.body.starts_with(' ')
                         && !next.body.starts_with("  ")
-                }) {
-                    output.push(EOW);
-                }
+                });
+                output.punct(body, left_bow, right_eow);
             }
             Class::Space => output.space(body),
             Class::Digit => output.digits(body),
@@ -437,7 +429,16 @@ pub(super) trait Output<'a> {
     fn push(&mut self, ch: char);
     fn push_str(&mut self, text: &str);
     fn bow(&mut self);
-    fn hard(&mut self, body: &str) {
+    fn punct(&mut self, body: &'a str, left_bow: bool, right_eow: bool) {
+        if left_bow {
+            self.bow();
+        }
+        self.push_str(body);
+        if right_eow {
+            self.push(EOW);
+        }
+    }
+    fn hard(&mut self, body: &'a str) {
         self.push_str(body);
     }
     fn space(&mut self, body: &str) {

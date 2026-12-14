@@ -2192,7 +2192,7 @@ pub(crate) fn cl100k_base_singleton() -> Result<&'static CoreBPE, Error> {
 }
 
 #[inline]
-fn is_ascii_ws(b: u8) -> bool {
+pub(crate) fn is_ascii_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
@@ -2296,27 +2296,41 @@ fn find_bpe_cut_inner(
         scan = pos;
     }
     if allow_inline_fallback {
-        let mut pos = start.max(1);
-        let inline_limit =
-            lim.min(
-                bytes
-                    .len()
-                    .saturating_sub(if require_ascii_after_nl { 2 } else { 1 }),
-            );
+        let mut pos = start.max(if require_ascii_after_nl { 2 } else { 1 });
+        let inline_limit = lim.min(bytes.len().saturating_sub(
+            if require_isolated_nl || require_ascii_after_nl {
+                2
+            } else {
+                1
+            },
+        ));
         while pos < inline_limit {
-            if bytes[pos - 1].is_ascii_alphabetic() {
-                let b = bytes[pos];
-                let next = bytes[pos + 1];
-                if (b == b' '
-                    && next.is_ascii_alphabetic()
-                    && (!require_ascii_after_nl || bytes[pos + 2] < 0x80))
-                    || (!require_isolated_nl
-                        && !require_ascii_after_nl
-                        && b == b'"'
-                        && matches!(next, b',' | b':' | b'}' | b']'))
+            let prev = bytes[pos - 1];
+            let b = bytes[pos];
+            let next = bytes[pos + 1];
+            if require_isolated_nl {
+                // GPT-2 ByteLevel regex (` ?\p{L}+ | ?[^\s\p{L}\p{N}]+`) never crosses a single
+                // space between a non-ws ASCII byte and an ASCII letter or non-apostrophe punct
+                // (covering JSON `": \""`, code `"= "`, and prose words without touching digits).
+                if b == b' '
+                    && prev < 0x80
+                    && !is_ascii_ws(prev)
+                    && (next.is_ascii_alphabetic()
+                        || (next.is_ascii_punctuation() && next != b'\''))
+                    && bytes[pos + 2] < 0x80
+                    && (!require_ascii_after_nl || bytes[pos - 2] < 0x80)
                 {
                     return Some(pos);
                 }
+            } else if prev.is_ascii_alphabetic()
+                && ((b == b' '
+                    && next.is_ascii_alphabetic()
+                    && (!require_ascii_after_nl || bytes[pos + 2] < 0x80))
+                    || (!require_ascii_after_nl
+                        && b == b'"'
+                        && matches!(next, b',' | b':' | b'}' | b']')))
+            {
+                return Some(pos);
             }
             pos += 1;
         }
@@ -2882,7 +2896,35 @@ pub(crate) fn deepseek_digits_ascii_next(
 ) -> Option<usize> {
     let n = s.len();
     let b0 = s[pos];
-    if b0.is_ascii_digit() {
+    // Hot path: leading single space followed by ASCII letters or punctuation (~70-80% of prose/code).
+    if b0 == b' ' {
+        if pos + 1 < n {
+            let b1 = s[pos + 1];
+            if b1.is_ascii_alphabetic() {
+                let mut i = pos + 2;
+                while i < n && s[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                return Some(i);
+            }
+            if b1.is_ascii_punctuation() {
+                let mut i = pos + 2;
+                while i < n && s[i].is_ascii_punctuation() {
+                    i += 1;
+                }
+                while i < n && matches!(s[i], b'\r' | b'\n') {
+                    i += 1;
+                }
+                return Some(i);
+            }
+        }
+    } else if b0.is_ascii_alphabetic() {
+        let mut i = pos + 1;
+        while i < n && s[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        return Some(i);
+    } else if b0.is_ascii_digit() {
         if single_digits {
             return Some(pos + 1);
         }
@@ -2892,37 +2934,29 @@ pub(crate) fn deepseek_digits_ascii_next(
             i += 1;
         }
         return Some(i);
-    }
-
-    // Branch 1: `[ASCII punct][A-Za-z]+`
-    if b0.is_ascii_punctuation() && pos + 1 < n && s[pos + 1].is_ascii_alphabetic() {
-        let mut i = pos + 2;
-        while i < n && s[i].is_ascii_alphabetic() {
-            i += 1;
+    } else if b0.is_ascii_punctuation() {
+        // Branch 1: `[ASCII punct][A-Za-z]+`, else Branch 3: `[\p{P}\p{S}]+[\r\n]*`.
+        if pos + 1 < n && s[pos + 1].is_ascii_alphabetic() {
+            let mut i = pos + 2;
+            while i < n && s[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            return Some(i);
         }
-        return Some(i);
-    }
-
-    // Branch 2: `[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+` (digits already handled above).
-    let has_prefix =
-        b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic() && !b0.is_ascii_punctuation();
-    let alpha_start = pos + usize::from(has_prefix);
-    if alpha_start < n && s[alpha_start].is_ascii_alphabetic() {
-        let mut i = alpha_start + 1;
-        while i < n && s[i].is_ascii_alphabetic() {
-            i += 1;
-        }
-        return Some(i);
-    }
-
-    // Branch 3: ` ?[\p{P}\p{S}]+[\r\n]*`
-    let punct_start = pos + usize::from(b0 == b' ');
-    if punct_start < n && s[punct_start].is_ascii_punctuation() {
-        let mut i = punct_start + 1;
+        let mut i = pos + 1;
         while i < n && s[i].is_ascii_punctuation() {
             i += 1;
         }
         while i < n && matches!(s[i], b'\r' | b'\n') {
+            i += 1;
+        }
+        return Some(i);
+    }
+
+    // Remaining Branch 2: non-space, non-CR/LF control/tab prefix before `[A-Za-z]+`.
+    if b0 != b'\r' && b0 != b'\n' && pos + 1 < n && s[pos + 1].is_ascii_alphabetic() {
+        let mut i = pos + 2;
+        while i < n && s[i].is_ascii_alphabetic() {
             i += 1;
         }
         return Some(i);

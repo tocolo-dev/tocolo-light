@@ -116,6 +116,7 @@ fn count_serial(
 }
 
 fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64, Error> {
+    let skip_user = ordinary_only || !sp.has_user_non_space_in(text);
     MergeCache::with_for_len(text.len(), |mut cache| {
         let bytes = text.as_bytes();
         let n = bytes.len();
@@ -135,6 +136,7 @@ fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64,
                         count += sp.count_streaming_segment_cached(
                             &text[start..i],
                             ordinary_only,
+                            skip_user,
                             cache.as_deref_mut(),
                         )?;
                     }
@@ -149,6 +151,7 @@ fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64,
                         count += sp.count_streaming_segment_cached(
                             &text[start..i],
                             ordinary_only,
+                            skip_user,
                             cache.as_deref_mut(),
                         )?;
                     }
@@ -164,6 +167,7 @@ fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64,
                         count += sp.count_streaming_segment_cached(
                             &text[start..i],
                             ordinary_only,
+                            skip_user,
                             cache.as_deref_mut(),
                         )?;
                     }
@@ -178,6 +182,7 @@ fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64,
                             count += sp.count_streaming_segment_cached(
                                 &text[start..i],
                                 ordinary_only,
+                                skip_user,
                                 cache.as_deref_mut(),
                             )?;
                         }
@@ -189,7 +194,8 @@ fn count_serial_cached(sp: &Spm, text: &str, ordinary_only: bool) -> Result<u64,
             }
         }
         if start < n {
-            count += sp.count_streaming_segment_cached(&text[start..], ordinary_only, cache)?;
+            count +=
+                sp.count_streaming_segment_cached(&text[start..], ordinary_only, skip_user, cache)?;
         }
         Ok(count)
     })

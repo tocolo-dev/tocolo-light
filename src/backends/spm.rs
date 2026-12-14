@@ -25,6 +25,7 @@ const LEN_MASK: u32 = (1 << TAG_SHIFT) - 1;
 const LEN_TAG_MASK: u32 = !VERIFIED_SINGLE_BIT;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 const SMALL_CHUNK_MAX_CHARS: usize = 64;
+const MEDIUM_CHUNK_MAX_CHARS: usize = 32;
 const COMPACT_CHUNK_MAX_CHARS: usize = 16;
 const ASCII_PAIR_KEYS: usize = 128 * 128;
 
@@ -810,12 +811,8 @@ impl PieceTable {
     }
 
     #[inline(always)]
-    fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
+    fn lookup_raw_hashed(&self, bytes: &[u8], h: u64) -> Option<u32> {
         let len = bytes.len();
-        if len == 0 || len > LEN_MASK as usize {
-            return None;
-        }
-        let h = hash_bytes(bytes, self.seed);
         let target = pack_len_tag(len, h);
         let mut idx = (h as usize) & self.mask;
         if len <= 8 {
@@ -844,6 +841,16 @@ impl PieceTable {
             }
             idx = (idx + 1) & self.mask;
         }
+    }
+
+    #[inline(always)]
+    fn lookup_raw(&self, bytes: &[u8]) -> Option<u32> {
+        let len = bytes.len();
+        if len == 0 || len > LEN_MASK as usize {
+            return None;
+        }
+        let h = hash_bytes(bytes, self.seed);
+        self.lookup_raw_hashed(bytes, h)
     }
 
     #[inline(always)]
@@ -905,6 +912,12 @@ impl PieceTable {
             let total = 2 + slice.len();
             if total > self.max_normal_len {
                 return None;
+            }
+            if total <= 8 {
+                let mut buf = [0u8; 8];
+                buf[..3].copy_from_slice(SP_BYTES);
+                buf[3..total].copy_from_slice(&slice[1..]);
+                return self.normal_score_key(&buf[..total]);
             }
             let mut buf = [0u8; SMALL_CHUNK_MAX_CHARS + 4];
             buf[..3].copy_from_slice(SP_BYTES);
@@ -2351,12 +2364,22 @@ impl Processor {
         self.bpe_table.is_some() && self.identity_spaces && self.user_pieces_streamable
     }
 
+    #[inline]
+    pub(super) fn has_user_non_space_in(&self, text: &str) -> bool {
+        self.user_non_space
+            .as_ref()
+            .is_some_and(|m| m.has_any_match(text))
+    }
+
     /// Count a raw streaming segment reusing a caller-owned `MergeCache` across pre-splits
     /// (used by Gemini 4 so camelCase splits within a chunk share one cache).
+    /// When `skip_user_non_space` is true, the caller has already proven no space-free
+    /// user-defined pieces match in `text` (or is counting in `ordinary_only` mode).
     pub(super) fn count_streaming_segment_cached<'a>(
         &self,
         text: &'a str,
         ordinary_only: bool,
+        skip_user_non_space: bool,
         mut cache: Option<&mut MergeCache<'a, (u64, bool)>>,
     ) -> Result<u64, Error> {
         let Some(table) = &self.bpe_table else {
@@ -2391,7 +2414,7 @@ impl Processor {
                 cache,
             );
         }
-        if let Some(matcher) = &self.user_non_space {
+        if !skip_user_non_space && let Some(matcher) = &self.user_non_space {
             let raw_bytes = text.as_bytes();
             let mut total = 0u64;
             let mut err: Option<Error> = None;
@@ -2787,6 +2810,8 @@ impl Processor {
             *was_unknown = false;
             return Ok(if n <= COMPACT_CHUNK_MAX_CHARS {
                 count_ascii_raw_known_n::<{ COMPACT_CHUNK_MAX_CHARS + 1 }>(table, bytes)
+            } else if n <= MEDIUM_CHUNK_MAX_CHARS {
+                count_ascii_raw_known_n::<{ MEDIUM_CHUNK_MAX_CHARS + 1 }>(table, bytes)
             } else {
                 count_ascii_raw_known_n::<{ SMALL_CHUNK_MAX_CHARS + 1 }>(table, bytes)
             });

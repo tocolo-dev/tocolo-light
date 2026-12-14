@@ -1,7 +1,4 @@
 use std::borrow::Cow;
-use std::hash::Hasher;
-
-use rustc_hash::FxHasher;
 
 use super::constants::{BOW, EOW, SHIFT};
 use super::model::{FamilyConfig, FrameTail, State, Vocabulary, char_cost, scalar_only};
@@ -257,10 +254,43 @@ fn find_safe_claude_splits(text: &str, min_chunk_bytes: usize) -> Vec<usize> {
     })
 }
 
-// Direct-mapped word cache, scoped to one normalized document >= 12 KiB.
-// Short prompts and 8 KiB parallel chunks skip the 24 KiB stack frame and zeroing completely.
+// Direct-mapped 1,024-slot root-transition cache (24 KiB on stack, zeroed only for inputs >= 8 KiB).
+// Handles Wordy (`tag = 0`, len >= 3), Hard (`tag = 1`, len >= 2), and multi-byte Punct
+// (`tag = 4 | (left_bow << 1) | right_eow`, len >= 2, covering JSON `":` / `",` and code `::` / `->`).
 const CACHE_SLOTS: usize = 1024;
-const CACHE_THRESHOLD_BYTES: usize = 12_288;
+const CACHE_THRESHOLD_BYTES: usize = 8_192;
+
+#[derive(Clone, Copy)]
+struct CacheEntry<'a> {
+    key: &'a [u8],
+    state: State,
+    /// Packed `(delta << 3) | (tag & 7)`; `key.is_empty()` denotes an empty slot.
+    delta_tag: i32,
+}
+
+impl Default for CacheEntry<'_> {
+    #[inline(always)]
+    fn default() -> Self {
+        Self {
+            key: &[],
+            state: State::ROOT,
+            delta_tag: 0,
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<CacheEntry<'_>>() == 24);
+
+#[inline(always)]
+fn cache_slot_index(bytes: &[u8], tag: u8) -> usize {
+    let len = bytes.len();
+    let prefix = u16::from_le_bytes([bytes[0], bytes[1]]) as u32;
+    let suffix = u16::from_le_bytes([bytes[len - 2], bytes[len - 1]]) as u32;
+    let hash = ((prefix << 16) | suffix)
+        .wrapping_add(((len as u32) << 3) | u32::from(tag))
+        .wrapping_mul(0x9e37_79b9);
+    (hash >> (32 - CACHE_SLOTS.ilog2())) as usize
+}
 
 #[inline(never)]
 fn emit_and_count_cached(
@@ -271,7 +301,7 @@ fn emit_and_count_cached(
 ) -> u64 {
     let mut counter = Counter::<CACHE_SLOTS>::new(vocabulary);
     emit_normalized(norm, config, raw_head_space, &mut counter);
-    counter.dfa.token_count()
+    counter.finish()
 }
 
 #[inline]
@@ -286,26 +316,102 @@ fn emit_and_count(
     } else {
         let mut counter = Counter::<0>::new(vocabulary);
         emit_normalized(norm, config, raw_head_space, &mut counter);
-        counter.dfa.token_count()
+        counter.finish()
     }
 }
 
 struct Counter<'a, 'v, const SLOTS: usize> {
     dfa: DfaCounter<'v>,
-    // Checkpoint after EOW, before space + SHIFT*. A following BOW absorbs that
-    // space; restoring the state also restores the exact segmentation cost.
-    space: Option<(State, i64, usize)>,
-    cache: [Option<(&'a str, u64)>; SLOTS],
+    /// Deferred single space after EOW: absorbed at zero cost if the next emission opens with
+    /// BOW, or flushed through `root_space` / `dfa` before any non-BOW emission or EOF.
+    pending_space: bool,
+    pending_shifts: u32,
+    cache: [CacheEntry<'a>; SLOTS],
     after_eow: bool,
 }
 
-impl<'v, const SLOTS: usize> Counter<'_, 'v, SLOTS> {
+impl<'a, 'v, const SLOTS: usize> Counter<'a, 'v, SLOTS> {
+    #[inline]
     fn new(vocabulary: &'v Vocabulary) -> Self {
         Self {
             dfa: DfaCounter::new(vocabulary),
-            space: None,
-            cache: [None; SLOTS],
+            pending_space: false,
+            pending_shifts: 0,
+            cache: [CacheEntry {
+                key: &[],
+                state: State::ROOT,
+                delta_tag: 0,
+            }; SLOTS],
             after_eow: false,
+        }
+    }
+
+    #[inline(always)]
+    fn cache_lookup_or_insert(
+        &mut self,
+        bytes: &'a [u8],
+        tag: u8,
+        compute: impl FnOnce() -> (State, i64),
+    ) -> (State, i64) {
+        if SLOTS == 0 || bytes.len() < 2 || bytes.len() > 64 {
+            return compute();
+        }
+        let idx = cache_slot_index(bytes, tag);
+        let entry = self.cache[idx];
+        if (entry.delta_tag & 7) as u8 == tag && entry.key == bytes {
+            return (entry.state, i64::from(entry.delta_tag >> 3));
+        }
+        let (st, delta) = compute();
+        if let Ok(d32) = i32::try_from(delta)
+            && d32.abs() < (1 << 27)
+        {
+            self.cache[idx] = CacheEntry {
+                key: bytes,
+                state: st,
+                delta_tag: (d32 << 3) | i32::from(tag),
+            };
+        }
+        (st, delta)
+    }
+
+    #[inline(always)]
+    fn finish(mut self) -> u64 {
+        self.flush_pending_space();
+        self.dfa.token_count()
+    }
+
+    #[inline(always)]
+    fn flush_pending_space(&mut self) {
+        if self.pending_space {
+            self.pending_space = false;
+            if self.dfa.state == State::ROOT {
+                let (st, d) = self.dfa.vocabulary.root_space();
+                self.dfa.state = st;
+                self.dfa.total += i64::from(d);
+            } else {
+                self.dfa.byte(b' ');
+            }
+            let shifts = self.pending_shifts;
+            if shifts > 0 {
+                self.pending_shifts = 0;
+                for _ in 0..shifts {
+                    self.dfa.byte(SHIFT as u8);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn absorb_space(&mut self) {
+        if self.pending_space {
+            self.pending_space = false;
+            let shifts = self.pending_shifts;
+            if shifts > 0 {
+                self.pending_shifts = 0;
+                for _ in 0..shifts {
+                    self.dfa.byte(SHIFT as u8);
+                }
+            }
         }
     }
 
@@ -324,71 +430,145 @@ impl<'v, const SLOTS: usize> Counter<'_, 'v, SLOTS> {
         if cost > 0 {
             self.dfa.total += cost as i64;
             self.dfa.state = State::ROOT;
-            self.space = None;
             self.after_eow = false;
         }
         remaining
     }
-
-    fn absorb_space(&mut self) {
-        if let Some((state, total, shifts)) = self.space.take() {
-            self.dfa.state = state;
-            self.dfa.total = total;
-            for _ in 0..shifts {
-                self.dfa.byte(SHIFT as u8);
-            }
-        }
-    }
 }
 
 impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
+    #[inline]
     fn push(&mut self, ch: char) {
-        if ch == SHIFT {
-            if let Some((_, _, shifts)) = &mut self.space {
-                *shifts += 1;
-            }
-        } else {
-            self.space =
-                (ch == ' ' && self.after_eow).then_some((self.dfa.state, self.dfa.total, 0));
+        if ch == SHIFT && self.pending_space {
+            self.pending_shifts += 1;
+            self.after_eow = false;
+            return;
         }
+        if ch == ' ' && self.after_eow {
+            self.pending_space = true;
+            self.pending_shifts = 0;
+            self.after_eow = false;
+            return;
+        }
+        self.flush_pending_space();
         self.after_eow = ch == EOW;
         self.dfa.push(ch);
     }
+    #[inline]
     fn push_str(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.space = (text == " " && self.after_eow).then_some((self.dfa.state, self.dfa.total, 0));
+        if text == " " && self.after_eow {
+            self.pending_space = true;
+            self.pending_shifts = 0;
+            self.after_eow = false;
+            return;
+        }
+        self.flush_pending_space();
         self.after_eow = text.ends_with(EOW);
         self.dfa.push_str(text);
     }
+    #[inline]
     fn bow(&mut self) {
         self.absorb_space();
         self.dfa.byte(BOW as u8);
         self.after_eow = false;
     }
+    #[inline]
+    fn punct(&mut self, body: &'a str, left_bow: bool, right_eow: bool) {
+        if left_bow {
+            self.absorb_space();
+        } else {
+            self.flush_pending_space();
+        }
+        if self.dfa.state == State::ROOT {
+            let bytes = body.as_bytes();
+            if bytes.len() == 1 && bytes[0] < 128 {
+                let (st, d) = self
+                    .dfa
+                    .vocabulary
+                    .root_ascii_punct(bytes[0], left_bow, right_eow);
+                self.dfa.state = st;
+                self.dfa.total += i64::from(d);
+                self.after_eow = right_eow;
+                return;
+            }
+            if SLOTS > 0 && bytes.len() >= 2 && bytes.len() <= 64 {
+                let tag = 4 | (u8::from(left_bow) << 1) | u8::from(right_eow);
+                let vocab = self.dfa.vocabulary;
+                let (st, delta) = self.cache_lookup_or_insert(bytes, tag, || {
+                    let mut d = DfaCounter::new(vocab);
+                    if left_bow {
+                        d.byte(BOW as u8);
+                    }
+                    d.push_str(body);
+                    if right_eow {
+                        d.byte(EOW as u8);
+                    }
+                    (d.state, d.total)
+                });
+                self.dfa.state = st;
+                self.dfa.total += delta;
+                self.after_eow = right_eow;
+                return;
+            }
+        }
+        if left_bow {
+            self.dfa.byte(BOW as u8);
+        }
+        self.dfa.push_str(body);
+        if right_eow {
+            self.dfa.byte(EOW as u8);
+            self.after_eow = true;
+        } else {
+            self.after_eow = false;
+        }
+    }
+    #[inline]
     fn digits(&mut self, body: &str) {
+        self.flush_pending_space();
         // ASCII digits never share a vocabulary piece with another class, and
         // every one-, two- and three-digit sequence is present.
         self.dfa.total += body.len().div_ceil(3) as i64;
         self.dfa.state = State::ROOT;
-        self.space = None;
         self.after_eow = false;
     }
     #[inline]
-    fn hard(&mut self, body: &str) {
+    fn hard(&mut self, body: &'a str) {
+        self.flush_pending_space();
+        if SLOTS > 0 && self.dfa.state == State::ROOT && body.len() >= 2 && body.len() <= 64 {
+            let vocab = self.dfa.vocabulary;
+            let (st, delta) =
+                self.cache_lookup_or_insert(body.as_bytes(), 1, || hard_root_cost(body, vocab));
+            self.dfa.state = st;
+            self.dfa.total += delta;
+            self.after_eow = false;
+            return;
+        }
         // An extra scalar scan costs more than a few DFA transitions on short runs.
         let remaining = if body.len() >= 16 {
             self.independent_scalars(body)
         } else {
             body
         };
-        self.push_str(remaining);
+        if !remaining.is_empty() {
+            self.after_eow = remaining.ends_with(EOW);
+            self.dfa.push_str(remaining);
+        }
     }
+    #[inline]
     fn space(&mut self, body: &str) {
-        if !body.is_ascii() || body == " " && self.after_eow {
-            // Keep the checkpoint for a single space that a following BOW may absorb.
-            self.push_str(body);
+        if body == " " && self.after_eow {
+            self.pending_space = true;
+            self.pending_shifts = 0;
+            self.after_eow = false;
+            return;
+        }
+        self.flush_pending_space();
+        if !body.is_ascii() {
+            self.after_eow = body.ends_with(EOW);
+            self.dfa.push_str(body);
             return;
         }
         let bytes = body.as_bytes();
@@ -402,9 +582,9 @@ impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
             self.dfa.total += whitespace_cost(byte, offset - start) as i64;
         }
         self.dfa.state = State::ROOT;
-        self.space = None;
         self.after_eow = false;
     }
+    #[inline]
     fn word(&mut self, body: &'a str, fused: bool, bow: bool) {
         if !bow {
             mark_word(self, body, fused, bow);
@@ -418,29 +598,35 @@ impl<'a, const SLOTS: usize> Output<'a> for Counter<'a, '_, SLOTS> {
             self.after_eow = true;
             return;
         }
-        let cost = if SLOTS == 0 {
-            word_cost(body, self.dfa.vocabulary)
-        } else {
-            let mut hash = FxHasher::default();
-            hash.write(body.as_bytes());
-            let slot = (hash.finish() as usize) & (SLOTS - 1);
-            if let Some((key, cost)) = self.cache[slot]
-                && key == body
-            {
-                cost
-            } else {
-                let cost = word_cost(body, self.dfa.vocabulary);
-                self.cache[slot] = Some((body, cost));
-                cost
-            }
-        };
+        let vocab = self.dfa.vocabulary;
+        let (_, cost) = self.cache_lookup_or_insert(body.as_bytes(), 0, || {
+            (State::ROOT, word_cost(body, vocab) as i64)
+        });
         // No vocabulary piece crosses a BOW except its own leading SHIFT, and
         // EOW only occurs at piece ends. Thus this whole marked word is an
         // independent segmentation, even beside punctuation or another word.
-        self.dfa.total += cost as i64;
+        self.dfa.total += cost;
         self.dfa.state = State::ROOT;
         self.after_eow = true;
     }
+}
+
+fn hard_root_cost(body: &str, vocabulary: &Vocabulary) -> (State, i64) {
+    let mut cost = 0i64;
+    let mut remaining = "";
+    for (offset, ch) in body.char_indices() {
+        if !scalar_only(ch) {
+            remaining = &body[offset..];
+            break;
+        }
+        cost += char_cost(ch) as i64;
+    }
+    if remaining.is_empty() {
+        return (State::ROOT, cost);
+    }
+    let mut d = DfaCounter::new(vocabulary);
+    d.push_str(remaining);
+    (d.state, cost + d.total)
 }
 
 /// A counting cursor also serves as the sink for an independently marked word.
@@ -675,7 +861,7 @@ mod tests {
                     } else {
                         0
                     };
-                    split_sum += counter.dfa.token_count() + tail_cost as u64;
+                    split_sum += counter.finish() + tail_cost as u64;
                 }
             }
             assert_eq!(
@@ -871,5 +1057,54 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn tagged_cache_l1_punct_and_deferred_space_match_uncached_dfa() {
+        let vocabulary = vocabulary();
+        let sample = format!(
+            "{}{}{}",
+            "{\"id\": \"claude-opus-5-5\", \"items\": [1, 2, 3], \"tag\": \"value\"},\n"
+                .repeat(120),
+            "fn foo(a: &str) -> Result<usize> { let x = a::b(); x + 1 } // Café 東京 🚀\n"
+                .repeat(120),
+            "The quick brown fox jumps over the lazy dog. Don't stop!   12345  日本語 한국어\n"
+                .repeat(120),
+        );
+        for version in [
+            ClaudeVersion::V4_7,
+            ClaudeVersion::V4_8,
+            ClaudeVersion::V5,
+            ClaudeVersion::V5_5,
+        ] {
+            let config = FamilyConfig::for_version(version);
+            let prepared = prepare(&sample, config);
+            let cached = emit_and_count_cached(
+                &prepared.normalized,
+                config,
+                raw_head_space(&sample),
+                vocabulary,
+            );
+            let mut uncached = Counter::<0>::new(vocabulary);
+            emit_normalized(
+                &prepared.normalized,
+                config,
+                raw_head_space(&sample),
+                &mut uncached,
+            );
+            assert_eq!(
+                cached,
+                uncached.finish(),
+                "cached vs uncached mismatch for {version:?}"
+            );
+            let mut raw_dfa = DfaCounter::new(vocabulary);
+            let marked = stream_normalized(&prepared.normalized, config, raw_head_space(&sample));
+            raw_dfa.push_str(&marked);
+            assert_eq!(
+                cached,
+                raw_dfa.token_count(),
+                "cached vs raw marked DFA mismatch for {version:?}"
+            );
+        }
     }
 }

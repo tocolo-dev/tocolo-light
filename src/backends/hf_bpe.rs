@@ -4276,18 +4276,73 @@ impl ByteLevelBpe {
                 }
             };
         }
-        // Fast fused single-pass ASCII path for the 3-stage DeepSeek / Hy4 / Nex-N3 / Step-5 /
-        // HyperCLOVAX pipeline (`[DigitsUpTo3 | Digits(individual), NonAsciiRun, DeepSeek]`).
-        if text.is_ascii()
-            && let [
-                stage0,
-                PreTokStage::NonAsciiRun,
-                PreTokStage::Split {
-                    fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
-                    isolated_gaps: true,
-                    ..
-                },
-            ] = self.stages.as_slice()
+        // Fast fused single-pass path for `[Digits(individual), Gpt2ByteLevel]` (Command-A family),
+        // handling both pure ASCII and mixed ASCII/Unicode without multi-stage overhead on ASCII spans.
+        if let [
+            PreTokStage::Digits {
+                individual_digits: true,
+            },
+            PreTokStage::Split {
+                fast_ascii: AsciiFastPath::Gpt2ByteLevel,
+                isolated_gaps: true,
+                ..
+            },
+        ] = self.stages.as_slice()
+        {
+            let mut total = 0u64;
+            visit_ascii_vs_unicode_spans(text, |seg, is_ascii| {
+                if !is_ascii {
+                    visit_stages(&self.stages, seg, 0, &mut |s, e| {
+                        total += self
+                            .count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut())
+                            as u64;
+                        true
+                    });
+                    return;
+                }
+                let bytes = seg.as_bytes();
+                let n = bytes.len();
+                let mut i = 0usize;
+                while i < n {
+                    if bytes[i].is_ascii_digit() {
+                        let d_start = i;
+                        i += 1;
+                        while i < n && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        total += (i - d_start) as u64;
+                    } else {
+                        let s_start = i;
+                        i += 1;
+                        while i < n && !bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let sub = &bytes[s_start..i];
+                        let mut p = 0usize;
+                        while p < sub.len() {
+                            let end = gpt2_bytelevel_ascii_next_safe(sub, p)
+                                .expect("ASCII non-digit slice always matches GPT-2 scanner");
+                            total +=
+                                self.count_piece_cached(&sub[p..end], cache.as_deref_mut()) as u64;
+                            p = end;
+                        }
+                    }
+                }
+            });
+            return total;
+        }
+        // Fast fused single-pass path for the 3-stage DeepSeek / Hy4 / Nex-N3 / Step-5 /
+        // HyperCLOVAX pipeline (`[DigitsUpTo3 | Digits(individual), NonAsciiRun, DeepSeek]`),
+        // running the fused ASCII scanner on all ASCII spans even in mixed-Unicode documents.
+        if let [
+            stage0,
+            PreTokStage::NonAsciiRun,
+            PreTokStage::Split {
+                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+                isolated_gaps: true,
+                ..
+            },
+        ] = self.stages.as_slice()
             && let Some(single_digits) = match stage0 {
                 PreTokStage::DigitsUpTo3 => Some(false),
                 PreTokStage::Digits {
@@ -4296,113 +4351,139 @@ impl ByteLevelBpe {
                 _ => None,
             }
         {
-            let bytes = text.as_bytes();
-            let mut pos = 0usize;
-            let mut gap_start = 0usize;
             let mut total = 0u64;
-            while pos < bytes.len() {
-                if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single_digits) {
-                    if gap_start < pos {
+            visit_ascii_vs_unicode_spans(text, |seg, is_ascii| {
+                if !is_ascii {
+                    visit_stages(&self.stages, seg, 0, &mut |s, e| {
                         total += self
-                            .count_piece_cached(&bytes[gap_start..pos], cache.as_deref_mut())
+                            .count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut())
                             as u64;
-                    }
-                    if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
-                        let mut d_end = end;
-                        while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
-                            d_end += 1;
-                        }
-                        total += (d_end - pos) as u64;
-                        pos = d_end;
-                        gap_start = d_end;
-                    } else {
-                        total +=
-                            self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut()) as u64;
-                        pos = end;
-                        gap_start = end;
-                    }
-                } else {
-                    pos += 1;
+                        true
+                    });
+                    return;
                 }
-            }
-            if gap_start < bytes.len() {
-                total += self.count_piece_cached(&bytes[gap_start..], cache) as u64;
-            }
-            return total;
-        }
-        // Fast fused single-pass ASCII path for the 6-stage ERNIE-5.5 pipeline:
-        // `[Digits(false), RightGroupDecimal(g % 3 == 0, !wb), LeadingDecimalMod3, LeadingDecimal3, NonAsciiRun, DeepSeek]`.
-        if text.is_ascii()
-            && let [
-                PreTokStage::Digits {
-                    individual_digits: false,
-                },
-                PreTokStage::RightGroupDecimal {
-                    group,
-                    require_word_boundary: false,
-                },
-                PreTokStage::LeadingDecimalMod3,
-                PreTokStage::LeadingDecimal3,
-                PreTokStage::NonAsciiRun,
-                PreTokStage::Split {
-                    fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
-                    isolated_gaps: true,
-                    ..
-                },
-            ] = self.stages.as_slice()
-            && *group >= 3
-            && group.is_multiple_of(3)
-        {
-            let bytes = text.as_bytes();
-            let mut total = 0u64;
-            let mut i = 0usize;
-            let n = bytes.len();
-            while i < n {
-                if bytes[i].is_ascii_digit() {
-                    let start = i;
-                    i += 1;
-                    while i < n && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    let mut cur = start;
-                    let mut rem = (i - start - 1) % 3 + 1;
-                    while cur < i {
-                        let next = cur + rem;
-                        total +=
-                            self.count_piece_cached(&bytes[cur..next], cache.as_deref_mut()) as u64;
-                        cur = next;
-                        rem = 3;
-                    }
-                } else {
-                    let start = i;
-                    i += 1;
-                    while i < n && !bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    let sub = &bytes[start..i];
-                    let mut pos = 0usize;
-                    let mut gap_start = 0usize;
-                    while pos < sub.len() {
-                        if let Some(end) = deepseek_digits_ascii_next(sub, pos, false) {
-                            if gap_start < pos {
-                                total += self
-                                    .count_piece_cached(&sub[gap_start..pos], cache.as_deref_mut())
-                                    as u64;
+                let bytes = seg.as_bytes();
+                let mut pos = 0usize;
+                let mut gap_start = 0usize;
+                while pos < bytes.len() {
+                    if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single_digits) {
+                        if gap_start < pos {
+                            total += self
+                                .count_piece_cached(&bytes[gap_start..pos], cache.as_deref_mut())
+                                as u64;
+                        }
+                        if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                            let mut d_end = end;
+                            while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                                d_end += 1;
                             }
-                            total += self.count_piece_cached(&sub[pos..end], cache.as_deref_mut())
+                            total += (d_end - pos) as u64;
+                            pos = d_end;
+                            gap_start = d_end;
+                        } else {
+                            total += self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut())
                                 as u64;
                             pos = end;
                             gap_start = end;
-                        } else {
-                            pos += 1;
                         }
-                    }
-                    if gap_start < sub.len() {
-                        total +=
-                            self.count_piece_cached(&sub[gap_start..], cache.as_deref_mut()) as u64;
+                    } else {
+                        pos += 1;
                     }
                 }
-            }
+                if gap_start < bytes.len() {
+                    total +=
+                        self.count_piece_cached(&bytes[gap_start..], cache.as_deref_mut()) as u64;
+                }
+            });
+            return total;
+        }
+        // Fast fused single-pass path for the 6-stage ERNIE-5.5 pipeline:
+        // `[Digits(false), RightGroupDecimal(g % 3 == 0, !wb), LeadingDecimalMod3, LeadingDecimal3, NonAsciiRun, DeepSeek]`.
+        if let [
+            PreTokStage::Digits {
+                individual_digits: false,
+            },
+            PreTokStage::RightGroupDecimal {
+                group,
+                require_word_boundary: false,
+            },
+            PreTokStage::LeadingDecimalMod3,
+            PreTokStage::LeadingDecimal3,
+            PreTokStage::NonAsciiRun,
+            PreTokStage::Split {
+                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
+                isolated_gaps: true,
+                ..
+            },
+        ] = self.stages.as_slice()
+            && *group >= 3
+            && group.is_multiple_of(3)
+        {
+            let mut total = 0u64;
+            visit_ascii_vs_unicode_spans(text, |seg, is_ascii| {
+                if !is_ascii {
+                    visit_stages(&self.stages, seg, 0, &mut |s, e| {
+                        total += self
+                            .count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut())
+                            as u64;
+                        true
+                    });
+                    return;
+                }
+                let bytes = seg.as_bytes();
+                let mut i = 0usize;
+                let n = bytes.len();
+                while i < n {
+                    if bytes[i].is_ascii_digit() {
+                        let start = i;
+                        i += 1;
+                        while i < n && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let mut cur = start;
+                        let mut rem = (i - start - 1) % 3 + 1;
+                        while cur < i {
+                            let next = cur + rem;
+                            total += self
+                                .count_piece_cached(&bytes[cur..next], cache.as_deref_mut())
+                                as u64;
+                            cur = next;
+                            rem = 3;
+                        }
+                    } else {
+                        let start = i;
+                        i += 1;
+                        while i < n && !bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let sub = &bytes[start..i];
+                        let mut pos = 0usize;
+                        let mut gap_start = 0usize;
+                        while pos < sub.len() {
+                            if let Some(end) = deepseek_digits_ascii_next(sub, pos, false) {
+                                if gap_start < pos {
+                                    total += self.count_piece_cached(
+                                        &sub[gap_start..pos],
+                                        cache.as_deref_mut(),
+                                    ) as u64;
+                                }
+                                total += self
+                                    .count_piece_cached(&sub[pos..end], cache.as_deref_mut())
+                                    as u64;
+                                pos = end;
+                                gap_start = end;
+                            } else {
+                                pos += 1;
+                            }
+                        }
+                        if gap_start < sub.len() {
+                            total += self
+                                .count_piece_cached(&sub[gap_start..], cache.as_deref_mut())
+                                as u64;
+                        }
+                    }
+                }
+            });
             return total;
         }
         let mut total = 0u64;
@@ -4412,7 +4493,76 @@ impl ByteLevelBpe {
         });
         total
     }
+}
 
+/// Partition `text` into pure-ASCII spans and minimal non-ASCII spans at proven zero-crossing
+/// boundaries (`<non-ws-ASCII>\n<non-ws-ASCII>` or `<non-ws-ASCII> | ' ' | <ASCII-alpha>`) that
+/// decouple `Digits`, `RightGroupDecimal`, `NonAsciiRun`, `DeepSeek`, and `Gpt2ByteLevel` stages.
+#[inline]
+fn visit_ascii_vs_unicode_spans<'a>(text: &'a str, mut on_span: impl FnMut(&'a str, bool)) {
+    if text.is_ascii() {
+        on_span(text, true);
+        return;
+    }
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let is_safe_cut = |cut: usize| -> bool {
+        if cut < 2 || cut >= n {
+            return false;
+        }
+        let prev = bytes[cut - 1];
+        let cur = bytes[cut];
+        if prev == b'\n' {
+            bytes[cut - 2] < 0x80
+                && !crate::backends::bpe::is_ascii_ws(bytes[cut - 2])
+                && cur < 0x80
+                && !crate::backends::bpe::is_ascii_ws(cur)
+        } else {
+            cur == b' '
+                && prev < 0x80
+                && !crate::backends::bpe::is_ascii_ws(prev)
+                && cut + 1 < n
+                && bytes[cut + 1].is_ascii_alphabetic()
+        }
+    };
+    let mut pos = 0usize;
+    while pos < n {
+        let mut scan = pos;
+        while scan + 64 <= n && bytes[scan..scan + 64].is_ascii() {
+            scan += 64;
+        }
+        while scan < n && bytes[scan] < 0x80 {
+            scan += 1;
+        }
+        if scan == n {
+            on_span(&text[pos..n], true);
+            break;
+        }
+        let mut uni_start = pos;
+        let mut back = scan;
+        while back > pos {
+            if is_safe_cut(back) {
+                uni_start = back;
+                break;
+            }
+            back -= 1;
+        }
+        if uni_start > pos {
+            on_span(&text[pos..uni_start], true);
+        }
+        let mut uni_end = scan + 1;
+        while uni_end < n {
+            if bytes[uni_end] < 0x80 && is_safe_cut(uni_end) {
+                break;
+            }
+            uni_end += 1;
+        }
+        on_span(&text[uni_start..uni_end], false);
+        pos = uni_end;
+    }
+}
+
+impl ByteLevelBpe {
     #[inline(always)]
     fn count_scanned_cached<'a>(
         &self,
@@ -8501,5 +8651,81 @@ mod unit_tests {
         assert!(!built_huge.can_merge_enabled);
         assert_eq!(built_huge.get(huge, 4), Some((1, huge + 1)));
         assert_eq!(built_huge.get(1, 2), Some((0, 10)));
+    }
+
+    #[test]
+    fn mixed_ascii_unicode_fused_pipelines_and_gpt2_space_seams_match_reference() {
+        let (byte_to_char, _) = gpt2_byte_maps();
+        let mut vocab = serde_json::Map::new();
+        for (b, &ch) in byte_to_char.iter().enumerate() {
+            vocab.insert(ch.to_string(), (b as u32).into());
+        }
+        for (i, tok) in ["Ġt", "Ġth", "Ġthe", "\":", "\",", "::", "->"]
+            .into_iter()
+            .enumerate()
+        {
+            vocab.insert(tok.to_owned(), (256u32 + i as u32).into());
+        }
+        let make = |pre_tokenizer: serde_json::Value| -> ByteLevelBpe {
+            let spec = serde_json::json!({
+                "normalizer": {"type": "NFC"},
+                "pre_tokenizer": pre_tokenizer,
+                "model": {
+                    "type": "BPE",
+                    "vocab": vocab,
+                    "merges": [
+                        ["Ġ", "t"], ["Ġt", "h"], ["Ġth", "e"],
+                        ["\"", ":"], ["\"", ","], [":", ":"], ["-", ">"]
+                    ]
+                }
+            });
+            ByteLevelBpe::try_load(&serde_json::to_vec(&spec).unwrap(), None)
+                .unwrap()
+                .unwrap()
+        };
+
+        // 1. Command-A style `[Digits(individual), ByteLevel(use_regex=true)]`
+        let cmd_a = make(serde_json::json!({
+            "type": "Sequence",
+            "pretokenizers": [
+                {"type": "Digits", "individual_digits": true},
+                {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": true}
+            ]
+        }));
+        // 2. DeepSeek-V3.2 style `[DigitsUpTo3, NonAsciiRun, DeepSeek]`
+        let deepseek = make(serde_json::json!({
+            "type": "Sequence",
+            "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": r"\p{N}{1,3}"}, "behavior": "Isolated", "invert": false},
+                {"type": "Split", "pattern": {"Regex": "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+"}, "behavior": "Isolated", "invert": false},
+                {"type": "Split", "pattern": {"Regex": r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"##}, "behavior": "Isolated", "invert": false},
+                {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}
+            ]
+        }));
+
+        let corpus = [
+            "{\"id\": \"gpt-6.3\", \"count\": 12345, \"note\": \"Café 東京 🚀\"}",
+            "fn foo(x: usize) -> Result<()> {\n    let y = 12345; // — comment ▁ é\n    x + y\n}\n",
+            "don't can't 's   12345   the   quick  brown\tfox\r\nCafé naïve résumé e\u{0301} 東京!\n",
+            &"{\"key\": \"the value\", \"n\": 987654, \"u\": \"Café 東京\"}\n".repeat(400),
+        ];
+        for bpe in [&cmd_a, &deepseek] {
+            for text in &corpus {
+                let mut ref_total = 0u64;
+                visit_stages(&bpe.stages, text, 0, &mut |s, e| {
+                    ref_total += bpe.count_piece(&text.as_bytes()[s..e]) as u64;
+                    true
+                });
+                assert_eq!(
+                    bpe.count_pretokenized_serial(text),
+                    ref_total,
+                    "fused mixed-ASCII/Unicode mismatch on {text:?}"
+                );
+            }
+        }
+        // Verify GPT-2 inline space seams on JSON and indented code match unsplit counts.
+        let json_doc =
+            "{\"id\": \"the\", \"val\": \"the\", \"n\": 42, \"q\": \"a 's\"}\n".repeat(1200);
+        assert_eq!(cmd_a.count(&json_doc), cmd_a.count_serial(&json_doc, false));
     }
 }

@@ -68,11 +68,23 @@ impl FamilyConfig {
 
 pub(crate) struct Vocabulary {
     dfa: Vec<u32>,
+    /// Precomputed transition from `State::ROOT` on `' '` (used when flushing deferred spaces).
+    root_space: (State, i8),
+    /// Precomputed 1-byte ASCII transitions from `State::ROOT`, indexed by
+    /// `((left_bow as usize) << 8) | ((right_eow as usize) << 7) | (b as usize)`.
+    ascii_punct_root: Box<[(State, i8); 512]>,
 }
 
 /// Only the root and validated table transitions can construct a row offset.
-#[derive(Clone, Copy)]
-pub(super) struct State(usize);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct State(u32);
+
+impl Default for State {
+    #[inline(always)]
+    fn default() -> Self {
+        Self::ROOT
+    }
+}
 
 impl State {
     pub(super) const ROOT: Self = Self(0);
@@ -92,7 +104,7 @@ impl Vocabulary {
         assert_eq!(&data[..8], b"TOKDFA01");
         let read_u32 = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
         let states = read_u32(&data[8..12]) as usize;
-        assert!(states > 0);
+        assert!(states > 0 && states <= (1 << 24));
         let block_count = read_u32(&data[12..16]) as usize;
         let split = 16 + states * 16 * 2;
         assert_eq!(data.len(), split + block_count * 16 * 4);
@@ -114,16 +126,62 @@ impl Vocabulary {
             let block = u16::from_le_bytes(*index) as usize;
             dfa.extend_from_slice(&blocks[block]);
         }
-        Self { dfa }
+        let mut vocab = Self {
+            dfa,
+            root_space: (State::ROOT, 0),
+            ascii_punct_root: Box::new([(State::ROOT, 0); 512]),
+        };
+        vocab.root_space = vocab.step(State::ROOT, b' ');
+        let mut tbl = [(State::ROOT, 0i8); 512];
+        for flags in 0usize..4 {
+            let left_bow = (flags & 2) != 0;
+            let right_eow = (flags & 1) != 0;
+            for b in 0u8..128 {
+                let mut st = State::ROOT;
+                let mut delta = 0i16;
+                if left_bow {
+                    let (ns, d) = vocab.step(st, super::constants::BOW as u8);
+                    st = ns;
+                    delta += i16::from(d);
+                }
+                let (ns, d) = vocab.step(st, b);
+                st = ns;
+                delta += i16::from(d);
+                if right_eow {
+                    let (ns, d) = vocab.step(st, super::constants::EOW as u8);
+                    st = ns;
+                    delta += i16::from(d);
+                }
+                tbl[(flags << 7) | (b as usize)] = (st, delta as i8);
+            }
+        }
+        *vocab.ascii_punct_root = tbl;
+        vocab
+    }
+
+    #[inline(always)]
+    pub(super) fn root_space(&self) -> (State, i8) {
+        self.root_space
+    }
+
+    #[inline(always)]
+    pub(super) fn root_ascii_punct(
+        &self,
+        byte: u8,
+        left_bow: bool,
+        right_eow: bool,
+    ) -> (State, i8) {
+        let idx = ((left_bow as usize) << 8) | ((right_eow as usize) << 7) | (byte as usize);
+        self.ascii_punct_root[idx]
     }
 
     #[inline]
     pub(super) fn step(&self, state: State, byte: u8) -> (State, i8) {
         // SAFETY: load() checks every destination row. Callers begin at row zero and only
         // use a returned edge's upper bits as the next row, so this index is valid.
-        let edge = unsafe { *self.dfa.get_unchecked(state.0 | byte as usize) };
+        let edge = unsafe { *self.dfa.get_unchecked((state.0 as usize) | byte as usize) };
         (
-            State((edge & !255) as usize),
+            State(edge & !255),
             i8::from_le_bytes([edge.to_le_bytes()[0]]),
         )
     }
@@ -131,7 +189,7 @@ impl Vocabulary {
     #[cfg(test)]
     pub(super) fn all_states_reset_to_root_on(&self, byte: u8) -> bool {
         let states = self.dfa.len() / 256;
-        (0..states).all(|s| self.step(State(s << 8), byte).0.0 == State::ROOT.0)
+        (0..states).all(|s| self.step(State((s as u32) << 8), byte).0 == State::ROOT)
     }
 }
 

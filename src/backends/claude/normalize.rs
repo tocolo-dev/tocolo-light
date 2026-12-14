@@ -35,27 +35,64 @@ pub(crate) fn normalize(text: &str) -> Cow<'_, str> {
     // A scalar with NFC_QC=Yes and combining class zero starts an independent NFC
     // segment. Only normalize the spans containing exceptional scalars, retaining
     // the preceding starter so composition and canonical ordering remain exact.
+    // Fast-skip clean ASCII bytes (`0x20..=0x7E`, `\t`, `\n`) without UTF-8 decoding or
+    // `CharacterTable` lookups; all of them have `normal() == true` and cannot be `\u{0e4d}`.
     let mut output = String::new();
-    let mut copied = 0;
-    let mut previous_offset = 0;
+    let mut copied = 0usize;
+    let mut previous_offset = 0usize;
     let mut previous = '\0';
     let mut dirty = None;
     let characters = super::character::table();
-    for (offset, ch) in text.char_indices() {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i < n {
+        let b = bytes[i];
+        if b < 0x80 {
+            if matches!(b, b'\t' | b'\n' | 0x20..=0x7e) {
+                if let Some(start) = dirty.take() {
+                    rewrite_into(nfc(&text[start..i]), &mut output);
+                    copied = i;
+                }
+                i += 1;
+                while i < n && matches!(bytes[i], b'\t' | b'\n' | 0x20..=0x7e) {
+                    i += 1;
+                }
+                previous_offset = i - 1;
+                previous = bytes[i - 1] as char;
+                continue;
+            }
+            // Control ASCII byte (`\r`, `\0`, C0/DEL) needs rewriting.
+            if dirty.is_none() {
+                let start = previous_offset;
+                if output.capacity() == 0 {
+                    output.reserve(n);
+                }
+                output.push_str(&text[copied..start]);
+                dirty = Some(start);
+            }
+            previous_offset = i;
+            previous = b as char;
+            i += 1;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        let clen = ch.len_utf8();
         let safe = characters.get(ch).normal() && !(previous == '\u{e4d}' && ch == '\u{e32}');
         if !safe && dirty.is_none() {
             let start = previous_offset;
             if output.capacity() == 0 {
-                output.reserve(text.len());
+                output.reserve(n);
             }
             output.push_str(&text[copied..start]);
             dirty = Some(start);
         } else if safe && let Some(start) = dirty.take() {
-            rewrite_into(nfc(&text[start..offset]), &mut output);
-            copied = offset;
+            rewrite_into(nfc(&text[start..i]), &mut output);
+            copied = i;
         }
-        previous_offset = offset;
+        previous_offset = i;
         previous = ch;
+        i += clen;
     }
     if let Some(start) = dirty {
         rewrite_into(nfc(&text[start..]), &mut output);
