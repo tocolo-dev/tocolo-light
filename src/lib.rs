@@ -2700,9 +2700,7 @@ impl Counter {
                 if has_non_ws_in_prefix(cand, lim) && bpe.can_nl_split_in(buf) {
                     return Some(cand);
                 }
-                if !bpe.can_local_raw_nl_fallback() {
-                    return None;
-                }
+                let need_left_non_ws = !bpe.can_local_raw_nl_fallback();
                 (lo..=lim).rev().find(|&pos| {
                     let prev = bytes[pos - 1];
                     let b = bytes[pos];
@@ -2717,7 +2715,16 @@ impl Counter {
                             && bytes[pos + 1] < 0x80
                             && !is_ascii_ws(bytes[pos + 1])
                     };
-                    safe_pos && bpe.can_nl_split_local_raw(local_window(pos, margin))
+                    if !safe_pos {
+                        return false;
+                    }
+                    if need_left_non_ws && prev == b'\n' {
+                        let win_lo = buf.floor_char_boundary(pos.saturating_sub(margin));
+                        if !buf[win_lo..pos].chars().any(|c| !c.is_whitespace()) {
+                            return false;
+                        }
+                    }
+                    bpe.can_nl_split_local_raw(local_window(pos, margin))
                 })
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
