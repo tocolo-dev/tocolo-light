@@ -11,7 +11,7 @@ use crate::{CostEstimate, Count, CountUnit, Counter, Error, PriceSheet, Usage};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Flush thresholds for the boundary-preserving tail buffer.
-const EAGER_FLUSH_THRESHOLD_BYTES: usize = 128;
+const EAGER_FLUSH_THRESHOLD_BYTES: usize = 32;
 const LAZY_FLUSH_THRESHOLD_BYTES: usize = 512;
 const KEEP_TAIL_BYTES: usize = 64;
 const SHRINK_TAIL_CAPACITY_BYTES: usize = 65_536;
@@ -229,11 +229,14 @@ impl StreamState {
         } else {
             LAZY_FLUSH_THRESHOLD_BYTES
         };
-        let keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
-            KEEP_TAIL_BYTES
+        let base_keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
+            if eager_count { 16 } else { KEEP_TAIL_BYTES }
+        } else if eager_count {
+            8
         } else {
             16
         };
+        let keep_tail = base_keep_tail.max(counter.stream_blocking_tail_margin());
 
         if self.tail.len() >= flush_threshold && self.tail.len() > keep_tail {
             let max_cut = self.tail.floor_char_boundary(self.tail.len() - keep_tail);
@@ -655,6 +658,24 @@ mod tests {
         );
     }
 
+    fn exercise_multiline_stream(c: &Counter) {
+        let mut text = "Heading\n".to_owned() + &"    a paragraph of text\n".repeat(150);
+        let mut stream = c.stream();
+        stream.feed(&text).unwrap();
+        assert!(stream.state.tail.len() < 128, "{}", c.model().id);
+        assert_eq!(stream.tokens().unwrap(), c.text_tokens(&text).unwrap());
+        for i in 1..=40 {
+            let delta = format!("aB{}▁ 🙃 한글\n    next line {i}\n", " ".repeat(i % 8));
+            text.push_str(&delta);
+            let expected = c.text(&text).unwrap();
+            assert_eq!(stream.push(&delta).unwrap(), expected.tokens);
+            assert_eq!(c.recount(&text).unwrap(), expected);
+        }
+        assert_eq!(
+            stream.finish().unwrap().tokens,
+            c.text_tokens(&text).unwrap()
+        );
+    }
     #[cfg(feature = "bundled-openai")]
     #[test]
     fn flush_keeps_only_the_active_paragraph_tail() {
@@ -672,6 +693,241 @@ mod tests {
     }
 
     #[test]
+    fn runtime_blocking_and_indented_stream_seams_stay_exact_and_bounded() {
+        use crate::CustomFormat;
+
+        fn assert_stream_exact_and_bounded(c: &Counter, text: &str, max_tail: usize) {
+            let exact = c.text_tokens(text).unwrap();
+            for step in [1usize, 3, 7, 19] {
+                let mut sc_push = c.stream();
+                let mut sc_feed = c.stream();
+                let mut peak_tail = 0usize;
+                let mut pos = 0usize;
+                while pos < text.len() {
+                    let end = text.ceil_char_boundary((pos + step).min(text.len()));
+                    let delta = &text[pos..end];
+                    let running = sc_push.push(delta).unwrap();
+                    assert_eq!(
+                        running,
+                        c.text_tokens(&text[..end]).unwrap(),
+                        "running push mismatch at step={step} end={end} ({})",
+                        c.model().id
+                    );
+                    peak_tail = peak_tail.max(sc_push.state.tail.len());
+                    sc_feed.feed(delta).unwrap();
+                    pos = end;
+                }
+                assert_eq!(
+                    sc_push.finish().unwrap().tokens,
+                    exact,
+                    "push finish mismatch at step={step} ({})",
+                    c.model().id
+                );
+                assert_eq!(
+                    sc_feed.finish().unwrap().tokens,
+                    exact,
+                    "feed finish mismatch at step={step} ({})",
+                    c.model().id
+                );
+                if step == 19 {
+                    assert!(
+                        peak_tail <= max_tail,
+                        "tail failed to flush (peak={peak_tail} > {max_tail}) for {}",
+                        c.model().id
+                    );
+                }
+            }
+        }
+
+        // 1. WordPiece with raw lstrip `<mask>` + normalized `<unk>` (MPNet-style).
+        let wp_json = serde_json::json!({
+            "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "lowercase": true},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "added_tokens": [
+                {"id": 10, "content": "<mask>", "lstrip": true, "rstrip": false, "single_word": false, "normalized": false, "special": true},
+                {"id": 11, "content": "<unk>", "lstrip": false, "rstrip": false, "single_word": false, "normalized": true, "special": true}
+            ],
+            "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, "hello": 1, "world": 2, "foo": 3, "##bar": 4, "cafe": 5}}
+        });
+        let wp = Counter::from_tokenizer_bytes(
+            "mpnet-test",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&wp_json).unwrap(),
+        )
+        .unwrap();
+        let wp_text = format!(
+            "hello   <mask>   world <UNK> Café {}",
+            "hello world foobar ".repeat(40)
+        );
+        assert_stream_exact_and_bounded(&wp, &wp_text, 128);
+
+        // Helper building a complete 256-byte GPT-2 ByteLevel vocab plus extra merged tokens.
+        fn gpt2_byte_vocab(extra: &[&str]) -> serde_json::Map<String, serde_json::Value> {
+            let mut map = serde_json::Map::new();
+            let mut extra_cp = 0u32;
+            let mut next_id = 0u32;
+            for b in 0u32..256 {
+                let ch = if (33..=126).contains(&b)
+                    || (161..=172).contains(&b)
+                    || (174..=255).contains(&b)
+                {
+                    char::from_u32(b).unwrap()
+                } else {
+                    let c = char::from_u32(256 + extra_cp).unwrap();
+                    extra_cp += 1;
+                    c
+                };
+                map.insert(ch.to_string(), serde_json::json!(next_id));
+                next_id += 1;
+            }
+            for tok in extra {
+                map.insert((*tok).to_owned(), serde_json::json!(next_id));
+                next_id += 1;
+            }
+            map
+        }
+
+        // 2. Gpt2ByteLevel BPE with `[MASK]` (lstrip) + pure multi-space runs (Granite-small-style).
+        let gpt2_json = serde_json::json!({
+            "normalizer": {"type": "NFC"},
+            "pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": true},
+            "added_tokens": [
+                {"id": 300, "content": "[MASK]", "lstrip": true, "rstrip": false, "single_word": false, "normalized": false, "special": true},
+                {"id": 301, "content": "    ", "lstrip": false, "rstrip": false, "single_word": false, "normalized": true, "special": false}
+            ],
+            "model": {
+                "type": "BPE",
+                "vocab": gpt2_byte_vocab(&["le", "let", "Ġlet", "fo", "foo", "Ġfoo"]),
+                "merges": ["l e", "le t", "Ġ let", "f o", "fo o", "Ġ foo"]
+            }
+        });
+        let gpt2 = Counter::from_tokenizer_bytes(
+            "gpt2-mask-test",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&gpt2_json).unwrap(),
+        )
+        .unwrap();
+        let gpt2_text = format!(
+            "    let foo [MASK]\n{}",
+            "    let foo = bar;\n    let bar = foo;\n".repeat(20)
+        );
+        assert_stream_exact_and_bounded(&gpt2, &gpt2_text, 128);
+
+        // 2b. LineEndsThenNfc (OpenEmbed-4B-style) + RetrievalUnescape (Nemotron-3.5-Embed-style).
+        let o200k_pretok = serde_json::json!({
+            "type": "Sequence",
+            "pretokenizers": [
+                {
+                    "type": "Split",
+                    "pattern": {"Regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},
+                    "behavior": "Isolated",
+                    "invert": false
+                },
+                {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+            ]
+        });
+        let open_embed_json = serde_json::json!({
+            "normalizer": {
+                "type": "Sequence",
+                "normalizers": [
+                    {"type": "Replace", "pattern": {"Regex": "\\n$"}, "content": ""},
+                    {"type": "NFC"}
+                ]
+            },
+            "pre_tokenizer": o200k_pretok,
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "vocab": gpt2_byte_vocab(&["le", "let", "Ġlet", "fo", "foo", "Ġfoo"]),
+                "merges": ["l e", "le t", "Ġ let", "f o", "fo o", "Ġ foo"]
+            }
+        });
+        let open_embed = Counter::from_tokenizer_bytes(
+            "open-embed-test",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&open_embed_json).unwrap(),
+        )
+        .unwrap();
+        let open_embed_text = format!(
+            "let foo\n\n{}\n\n\n",
+            "  let foo = bar, foo;\n\n".repeat(20)
+        );
+        assert_stream_exact_and_bounded(&open_embed, &open_embed_text, 128);
+
+        let retrieval_json = serde_json::json!({
+            "normalizer": {
+                "type": "Sequence",
+                "normalizers": [
+                    {"type": "Replace", "pattern": {"String": "[\u{200c}"}, "content": "["},
+                    {"type": "Replace", "pattern": {"String": "<\u{200c}"}, "content": "<"}
+                ]
+            },
+            "pre_tokenizer": o200k_pretok,
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "vocab": gpt2_byte_vocab(&["le", "let", "Ġlet", "fo", "foo", "Ġfoo"]),
+                "merges": ["l e", "le t", "Ġ let", "f o", "fo o", "Ġ foo"]
+            }
+        });
+        let retrieval = Counter::from_tokenizer_bytes(
+            "retrieval-unescape-test",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&retrieval_json).unwrap(),
+        )
+        .unwrap();
+        let retrieval_text = format!(
+            "[\u{200c}let <\u{200c}foo\n{}",
+            "  let foo = [\u{200c}bar];\n".repeat(20)
+        );
+        assert_stream_exact_and_bounded(&retrieval, &retrieval_text, 128);
+
+        // 3. MetaspaceBpe with Prepend("▁") + Replace(" ", "▁") + rstrip `</s>` (Phi-3.5-style).
+        let phi_json = serde_json::json!({
+            "normalizer": {
+                "type": "Sequence",
+                "normalizers": [
+                    {"type": "Prepend", "prepend": "▁"},
+                    {"type": "Replace", "pattern": {"String": " "}, "content": "▁"}
+                ]
+            },
+            "pre_tokenizer": null,
+            "added_tokens": [
+                {"id": 2, "content": "</s>", "lstrip": false, "rstrip": true, "single_word": false, "normalized": false, "special": true}
+            ],
+            "model": {
+                "type": "BPE",
+                "unk_token": "<unk>",
+                "byte_fallback": false,
+                "vocab": {
+                    "<unk>": 0, "▁": 1, "</s>": 2, "\n": 3, "a": 4, "b": 5, "e": 6, "f": 7, "l": 8, "o": 9, "r": 10, "t": 11,
+                    "▁let": 12, "le": 13, "let": 14, "▁foo": 15, "fo": 16, "foo": 17, "▁▁": 18
+                },
+                "merges": ["l e", "le t", "▁ let", "f o", "fo o", "▁ foo", "▁ ▁"]
+            }
+        });
+        let phi = Counter::from_tokenizer_bytes(
+            "phi-rstrip-test",
+            CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&phi_json).unwrap(),
+        )
+        .unwrap();
+        let phi_text = format!(
+            "let foo</s>   \n{}",
+            "  let foo bar\n  foo let bar\n".repeat(25)
+        );
+        assert_stream_exact_and_bounded(&phi, &phi_text, 128);
+
+        // 4. Claude with indented JSON, `<antml:` namespace stripping, and trailing whitespace.
+        let claude = Counter::new("claude-fable-5-2", Options::default()).unwrap();
+        let claude_text = format!(
+            "{{\n  \"tag\": \"<antml:item>\",\n  \"split\": \"<antml:\nnext\",\n{}\n}}   \n\n",
+            "  \"key\": \"hello world, foo bar\",\n".repeat(25)
+        );
+        assert_stream_exact_and_bounded(&claude, &claude_text, 128);
+    }
+
+    #[test]
     #[ignore = "requires pinned tokenizer assets"]
     fn flush_preserves_added_space_runs_and_control_tokens() {
         let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
@@ -683,6 +939,13 @@ mod tests {
             "Qwen/Qwen3-0.6B",
             "Amazon-FMR/Ergo",
             "google/gemma-4-12B-it",
+            "sentence-transformers/all-mpnet-base-v2",
+            "microsoft/Phi-3.5-mini-instruct",
+            "ibm-granite/granite-embedding-small-english-r2",
+            "nvidia/Nemotron-3.5-Embed-8B-BF16",
+            "UCSC-VLAA/OpenEmbed-4B",
+            "nvidia/parakeet-tdt-0.6b-v3",
+            "BAAI/bge-m3",
             #[cfg(feature = "portable-spm")]
             "gemini-2.5-pro",
             #[cfg(feature = "portable-spm")]
@@ -691,6 +954,9 @@ mod tests {
             "gemini-4-argon",
         ] {
             exercise_stream(&Counter::new(model, options).unwrap());
+        }
+        for model in ["claude-fable-5-2", "perplexity-ai/pplx-embed-v2-context-9b"] {
+            exercise_multiline_stream(&Counter::new(model, options).unwrap());
         }
     }
 }

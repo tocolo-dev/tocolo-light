@@ -997,6 +997,9 @@ impl Counter {
         options: ChunkOptions,
     ) -> Result<Option<Vec<Chunk<'a>>>, Error> {
         let len = text.len();
+        if !self.stream_seams_ready(text) {
+            return Ok(None);
+        }
         let bytes = text.as_bytes();
         // Collect proven flush seams spaced ~256 B apart (quick exit if engine has no seams).
         const SEAM_STEP: usize = 128;
@@ -1010,7 +1013,7 @@ impl Counter {
             for step in [SEAM_STEP, 256, 512, 1024, 2048, MAX_SEAM_GAP] {
                 let hi = (from + step).min(len - 1);
                 if hi > prev_hi {
-                    if let Some(cut) = self.find_stream_flush_cut(text, prev_hi + 1, hi) {
+                    if let Some(cut) = self.find_stream_flush_cut_checked(text, prev_hi + 1, hi) {
                         return Some(cut);
                     }
                     prev_hi = hi;

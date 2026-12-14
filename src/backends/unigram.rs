@@ -64,10 +64,12 @@ impl ByteTrie {
         }
         #[cfg(not(feature = "parallel"))]
         sorted.sort_unstable();
-        let mut labels = vec![0]; // root
-        let mut nodes = Vec::with_capacity(sorted.len());
+        let mut labels = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
+        labels.push(0); // root
+        let mut nodes = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
         let mut dense = Vec::new();
-        let mut queue = std::collections::VecDeque::from([(sorted.as_slice(), 0)]);
+        let mut queue = std::collections::VecDeque::with_capacity((sorted.len() / 2).max(16));
+        queue.push_back((sorted.as_slice(), 0));
         while let Some((mut group, depth)) = queue.pop_front() {
             let mut terminal = None;
             let mut score = 0.0;
@@ -193,14 +195,12 @@ pub(crate) struct HfUnigram {
     norm_steps: Vec<NormStep>,
     pre_tok: UnigramPreTok,
     can_parallel_space_split: bool,
-    #[cfg(feature = "parallel")]
     can_parallel_norm_ok: bool,
     /// Only the subset of added tokens blocking `can_parallel_space_split` (e.g. `▁<extra_id_*>`
     /// on mDeBERTa), so documents containing `[UNK]`/`[CLS]` without those markers still parallelize.
-    #[cfg(feature = "parallel")]
     added_blocking_raw: Option<AddedMatcher>,
-    #[cfg(feature = "parallel")]
     added_blocking_norm: Option<AddedMatcher>,
+    blocking_max_len: usize,
     added_lstrip_ascii: [bool; 128],
 }
 
@@ -217,7 +217,8 @@ impl HfUnigram {
         if parsed.model.kind.as_deref() != Some("Unigram") {
             return Ok(None);
         }
-        let min_score = Self::validate_vocab(&parsed.model.vocab, parsed.model.unk_id)?;
+        let (min_score, max_score) =
+            Self::validate_vocab(&parsed.model.vocab, parsed.model.unk_id)?;
         if parsed.model.byte_fallback.unwrap_or(false) {
             return Ok(None);
         }
@@ -243,6 +244,7 @@ impl HfUnigram {
             &parsed.model.vocab,
             unk_id,
             min_score,
+            max_score,
             &parsed.added_tokens,
             norm_steps,
             pre_tok,
@@ -306,12 +308,15 @@ impl HfUnigram {
             prepend: PrependScheme::Always,
             split: true,
         };
-        let min_score = Self::validate_vocab(&vocab, Some(3))?;
-        Self::build(&vocab, 3, min_score, &added, norm, pre)?
+        let (min_score, max_score) = Self::validate_vocab(&vocab, Some(3))?;
+        Self::build(&vocab, 3, min_score, max_score, &added, norm, pre)?
             .ok_or_else(|| Error::Artifact("unsupported DeBERTa vocabulary".into()))
     }
 
-    fn validate_vocab(vocab: &[(Cow<'_, str>, f64)], unk_id: Option<u32>) -> Result<f64, Error> {
+    fn validate_vocab(
+        vocab: &[(Cow<'_, str>, f64)],
+        unk_id: Option<u32>,
+    ) -> Result<(f64, f64), Error> {
         if vocab.is_empty() {
             return Err(Error::Artifact("empty Unigram vocabulary".into()));
         }
@@ -323,6 +328,7 @@ impl HfUnigram {
             ));
         }
         let mut min_score = f64::INFINITY;
+        let mut max_score = f64::NEG_INFINITY;
         for (piece, s) in vocab {
             if piece.len() > MAX_UNIGRAM_PIECE_BYTES {
                 return Err(Error::Artifact(format!(
@@ -337,14 +343,18 @@ impl HfUnigram {
             if *s < min_score {
                 min_score = *s;
             }
+            if *s > max_score {
+                max_score = *s;
+            }
         }
-        Ok(min_score)
+        Ok((min_score, max_score))
     }
 
     fn build(
         vocab: &[(Cow<'_, str>, f64)],
         unk_id: u32,
         min_score: f64,
+        max_score: f64,
         added_tokens: &[RawAddedToken],
         norm_steps: Vec<NormStep>,
         pre_tok: UnigramPreTok,
@@ -397,7 +407,6 @@ impl HfUnigram {
             .iter()
             .chain(norm_entries.iter())
             .all(|&(s, fl)| !is_blocking(s, fl));
-        #[cfg(feature = "parallel")]
         let added_blocking_raw = if !added_safe {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
                 .iter()
@@ -408,7 +417,6 @@ impl HfUnigram {
         } else {
             None
         };
-        #[cfg(feature = "parallel")]
         let added_blocking_norm = if !added_safe {
             let blocking: Vec<(&str, AddedFlags)> = norm_entries
                 .iter()
@@ -418,6 +426,17 @@ impl HfUnigram {
             AddedMatcher::build(&blocking)?
         } else {
             None
+        };
+        let blocking_max_len = if !added_safe {
+            raw_entries
+                .iter()
+                .chain(norm_entries.iter())
+                .filter(|&&(s, fl)| is_blocking(s, fl))
+                .map(|&(s, _)| s.len())
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
         };
         let can_parallel_norm_ok = matches!(
             pre_tok,
@@ -468,12 +487,10 @@ impl HfUnigram {
             norm_steps,
             pre_tok,
             can_parallel_space_split,
-            #[cfg(feature = "parallel")]
             can_parallel_norm_ok,
-            #[cfg(feature = "parallel")]
             added_blocking_raw,
-            #[cfg(feature = "parallel")]
             added_blocking_norm,
+            blocking_max_len,
             added_lstrip_ascii,
         };
         let uses_sp_split = matches!(
@@ -488,26 +505,50 @@ impl HfUnigram {
                 ..
             }
         );
+        let norm_emits_sp = model.norm_steps.iter().any(|s| match s {
+            NormStep::Prepend(p) => p.contains('▁'),
+            NormStep::ReplaceString { to, .. } | NormStep::ReplaceRegex { to, .. } => {
+                to.contains('▁')
+            }
+            _ => false,
+        });
+        let raw_only_verified = uses_sp_split && !norm_emits_sp;
         #[cfg(feature = "parallel")]
         use rayon::prelude::*;
         #[cfg(feature = "parallel")]
         let pieces = vocab.par_iter();
         #[cfg(not(feature = "parallel"))]
         let pieces = vocab.iter();
+        let nonpos_scores = max_score <= 0.0;
         let single_with_score: Vec<_> = pieces
             .filter_map(|(piece, score)| {
                 let b = piece.as_bytes();
-                ((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len())
-                    && model.viterbi_count_bytes_uncached(b) == 1)
-                    .then_some((*score, piece.as_ref()))
+                if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()) {
+                    return None;
+                }
+                // Any single UTF-8 scalar (2..=4 bytes) always encodes as exactly 1 token.
+                let is_single = if b.len() <= 4 && piece.chars().nth(1).is_none() {
+                    true
+                } else if nonpos_scores {
+                    model.viterbi_is_single_nonpos(b)
+                } else if b.len() > 3 && &b[..3] == SP_BYTES {
+                    model.viterbi_count_sp_raw(&b[3..]) == 1
+                } else {
+                    model.viterbi_count_bytes_uncached(b) == 1
+                };
+                is_single.then_some((*score, piece.as_ref()))
             })
             .collect();
         if !single_with_score.is_empty() {
             let mut builder = PieceSetBuilder::with_capacity(
                 single_with_score
                     .len()
-                    .saturating_mul(if uses_sp_split { 2 } else { 1 }),
-                single_with_score.len().saturating_mul(16),
+                    .saturating_mul(if uses_sp_split && !raw_only_verified {
+                        2
+                    } else {
+                        1
+                    }),
+                single_with_score.len().saturating_mul(10),
             )?;
             let mut raw_buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
             for (score, piece) in single_with_score {
@@ -522,16 +563,22 @@ impl HfUnigram {
                 if uses_sp_split {
                     // Exclude pieces containing literal ASCII `' '` so raw pre-escape probes
                     // (`" word"` representing `"▁word"`) can hit L1 `hot_short` directly.
+                    // When the normalizer never emits `'▁'`, insert only the raw `" word"` form
+                    // (halving `verified_single` RAM and load time; literal U+2581 falls back to Viterbi).
                     if b.contains(&b' ') {
                         continue;
                     }
-                    builder.insert_with_priority(b, prio)?;
                     if b.len() >= 3 && &b[..3] == SP_BYTES && !piece[3..].contains('▁') {
+                        if !raw_only_verified {
+                            builder.insert_with_priority(b, prio)?;
+                        }
                         let rest = &b[3..];
                         let raw_len = 1 + rest.len();
                         raw_buf[0] = b' ';
                         raw_buf[1..raw_len].copy_from_slice(rest);
                         builder.insert_with_priority(&raw_buf[..raw_len], prio)?;
+                    } else {
+                        builder.insert_with_priority(b, prio)?;
                     }
                 } else {
                     builder.insert_with_priority(b, prio)?;
@@ -546,8 +593,29 @@ impl HfUnigram {
     }
 
     #[inline]
-    pub(crate) fn is_safe_seam_at(&self, bytes: &[u8], pos: usize) -> bool {
+    pub(crate) fn can_seam_split_static(&self) -> bool {
         self.can_parallel_space_split
+    }
+
+    #[inline]
+    pub(crate) fn can_seam_split_in(&self, text: &str) -> bool {
+        self.can_parallel_space_split
+            || (self.can_parallel_norm_ok
+                && self.added_blocking_norm.is_none()
+                && self
+                    .added_blocking_raw
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text)))
+    }
+
+    #[inline]
+    pub(crate) fn blocking_max_len(&self) -> usize {
+        self.blocking_max_len
+    }
+
+    #[inline]
+    pub(crate) fn is_safe_seam_at(&self, bytes: &[u8], pos: usize) -> bool {
+        self.can_parallel_norm_ok
             && pos >= 1
             && pos + 1 < bytes.len()
             && bytes[pos] == b' '
@@ -572,47 +640,38 @@ impl HfUnigram {
         #[cfg(feature = "parallel")]
         if self.can_parallel_norm_ok
             && let Some(_permit) = crate::backends::split_permit(text.len().saturating_mul(2))
+            && self.can_seam_split_in(text)
         {
-            // When only a subset of added tokens (e.g. mDeBERTa `▁<extra_id_*>`) blocked static
-            // parallelism, check only those blocking literals so normal text parallelizes cleanly.
-            let runtime_no_blocking = !self.can_parallel_space_split
-                && self.added_blocking_norm.is_none()
-                && self
-                    .added_blocking_raw
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text));
-            if self.can_parallel_space_split || runtime_no_blocking {
-                let splits = crate::backends::find_parallel_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    |bytes, start, limit| {
-                        let lim = limit.min(bytes.len().saturating_sub(1));
-                        let mut pos = start.max(1);
-                        while pos < lim {
-                            let Some(rel) = memchr::memchr(b' ', &bytes[pos..lim]) else {
-                                break;
-                            };
-                            let idx = pos + rel;
-                            let prev = bytes[idx - 1];
-                            let next = bytes[idx + 1];
-                            if (0x21..=0x7e).contains(&prev)
-                                && (0x21..=0x7e).contains(&next)
-                                && !self.added_lstrip_ascii[next as usize]
-                            {
-                                return Some(idx);
-                            }
-                            pos = idx + 1;
+            let splits = crate::backends::find_parallel_splits(
+                text,
+                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                |bytes, start, limit| {
+                    let lim = limit.min(bytes.len().saturating_sub(1));
+                    let mut pos = start.max(1);
+                    while pos < lim {
+                        let Some(rel) = memchr::memchr(b' ', &bytes[pos..lim]) else {
+                            break;
+                        };
+                        let idx = pos + rel;
+                        let prev = bytes[idx - 1];
+                        let next = bytes[idx + 1];
+                        if (0x21..=0x7e).contains(&prev)
+                            && (0x21..=0x7e).contains(&next)
+                            && !self.added_lstrip_ascii[next as usize]
+                        {
+                            return Some(idx);
                         }
-                        None
-                    },
-                );
-                if splits.len() >= 3 {
-                    use rayon::prelude::*;
-                    return (0..splits.len() - 1)
-                        .into_par_iter()
-                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], splits[i]))
-                        .sum();
-                }
+                        pos = idx + 1;
+                    }
+                    None
+                },
+            );
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], splits[i]))
+                    .sum();
             }
         }
         self.count_serial(text, 0)
@@ -1054,6 +1113,89 @@ impl HfUnigram {
         }
         best[bytes.len() & MASK].tokens & !UNKNOWN
     }
+
+    /// Branch-and-bound single-token verification for vocab pieces (`2..=VERIFIED_SINGLE_MAX_BYTES`)
+    /// when all vocabulary scores are non-positive (`max_score <= 0.0`, i.e. log-probabilities).
+    ///
+    /// Because every edge weight in the Viterbi DAG is `<= 0.0` and `unk_score < min_score <= target`,
+    /// any intermediate prefix with `score <= target` can never reach the end with strictly higher
+    /// score than the 1-token path `target`, allowing ~85-95% of trie lookups to be pruned safely.
+    fn viterbi_is_single_nonpos(&self, b: &[u8]) -> bool {
+        debug_assert!((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()));
+        let mut best = [f64::NEG_INFINITY; VERIFIED_SINGLE_MAX_BYTES + 1];
+        let (rest, base, total) = if b.len() > 3
+            && &b[..3] == SP_BYTES
+            && let Some(sp_node) = self.trie.sp_root
+        {
+            let rest = &b[3..];
+            let sp = &self.trie.nodes[sp_node];
+            best[1] = if sp.terminal.is_some() {
+                sp.score
+            } else {
+                self.unk_score
+            };
+            self.trie
+                .common_prefix_search_from(sp_node, rest, |len, _unknown, score| {
+                    let slot = &mut best[1 + len];
+                    if score > *slot {
+                        *slot = score;
+                    }
+                });
+            (rest, 1usize, 1 + rest.len())
+        } else {
+            self.trie.common_prefix_search(b, |len, _unknown, score| {
+                let slot = &mut best[len];
+                if score > *slot {
+                    *slot = score;
+                }
+            });
+            (b, 0usize, b.len())
+        };
+        let target = best[total];
+        if !target.is_finite() {
+            return self.viterbi_count_bytes_uncached(b) == 1;
+        }
+        let mut pos = if base == 0 {
+            match rest[0] {
+                0..=0x7f => 1,
+                0x80..=0xdf => 2,
+                0xe0..=0xef => 3,
+                _ => 4,
+            }
+        } else {
+            0
+        };
+        while pos < rest.len() {
+            let idx = base + pos;
+            let width = match rest[pos] {
+                0..=0x7f => 1,
+                0x80..=0xdf => 2,
+                0xe0..=0xef => 3,
+                _ => 4,
+            };
+            let prev = best[idx];
+            if prev > target {
+                let mut beaten = false;
+                self.trie
+                    .common_prefix_search(&rest[pos..], |len, _unknown, score| {
+                        let cand = prev + score;
+                        if cand > target {
+                            let dest = idx + len;
+                            if dest == total {
+                                beaten = true;
+                            } else if cand > best[dest] {
+                                best[dest] = cand;
+                            }
+                        }
+                    });
+                if beaten {
+                    return false;
+                }
+            }
+            pos += width;
+        }
+        true
+    }
 }
 
 fn parse_metaspace_fields(pt: &RawPreTok) -> Option<(char, PrependScheme, bool)> {
@@ -1324,6 +1466,35 @@ mod window_tests {
         assert_eq!(u.viterbi_count("BB"), 1); // Last B score wins.
         assert_eq!(u.viterbi_count("AqAzb"), 3);
         assert_eq!(u.viterbi_count("!!?BB?!"), 3); // Unknown runs fuse.
+    }
+
+    #[test]
+    fn viterbi_is_single_nonpos_matches_exact_viterbi() {
+        let vocab = vec![
+            ("<unk>".into(), 0.0),
+            ("▁".into(), -1.5),
+            ("a".into(), -1.0),
+            ("b".into(), -1.0),
+            ("ab".into(), -2.0),   // exact tie with a+b -> 1 token wins
+            ("ba".into(), -2.5),   // worse than b+a (-2.0) -> 2 tokens win
+            ("▁a".into(), -2.0),   // beats ▁+a (-2.5) -> 1 token
+            ("▁ab".into(), -3.0),  // beats ▁+a+b (-3.5) and ▁a+b (-3.0 tie -> 1 wins!)
+            ("▁ba".into(), -4.0),  // worse than ▁+b+a (-3.5) -> 3 tokens win
+            ("▁aba".into(), -4.5), // worse than ▁ab+a (-4.0) -> 2 tokens win
+            ("▁ababa".into(), -5.0),
+        ];
+        let u = tokenizer(vocab.clone());
+        for (piece, _) in &vocab {
+            let b = piece.as_bytes();
+            if b.len() >= 2 && piece != "<unk>" {
+                let exact = u.viterbi_count_bytes_uncached(b) == 1;
+                assert_eq!(
+                    u.viterbi_is_single_nonpos(b),
+                    exact,
+                    "mismatch on piece {piece:?}"
+                );
+            }
+        }
     }
 }
 

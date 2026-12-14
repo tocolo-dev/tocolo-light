@@ -723,24 +723,24 @@ pub(crate) struct MetaspaceBpe {
     added_no_nl: bool,
     /// No added token crosses the start of an ASCII space run.
     added_space_safe: bool,
+    /// No added token literal contains `' '` or mixed `'▁'` (space splits are safe whenever
+    /// runtime blocking tokens like `lstrip`/`rstrip` are absent).
+    added_space_safe_runtime: bool,
     /// Subset of raw added tokens blocking newline/space parallelism (flags or mixed `\n`),
     /// so models like Granite-311M (`<mask>` `lstrip` + 6,414 safe tokens) still parallelize.
-    #[cfg(feature = "parallel")]
     added_blocking_nl_raw: Option<AddedMatcher>,
-    #[cfg(feature = "parallel")]
     added_blocking_nl_norm: Option<AddedMatcher>,
+    /// Max raw byte length of blocking newline/flag added tokens (for streaming tail margin).
+    blocking_max_len: usize,
     /// True when `norm_steps` is `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` with
     /// `pre_tok == None` and no normalized added tokens (`parakeet-tdt-0.6b-v3`, `cohere-transcribe`).
     precompiled_prepend_replace: bool,
     /// True when `Metaspace(replacement='▁', split=true)` can parallel-split at
     /// `printable_ascii | ' ' | printable_ascii` seams (statically, or at runtime when no blocking token matches).
-    #[cfg(feature = "parallel")]
     parallel_metaspace_norm_ok: bool,
-    #[cfg(feature = "parallel")]
     parallel_metaspace_added_static: bool,
     #[cfg(feature = "parallel")]
     parallel_metaspace_blocking_raw: Option<AddedMatcher>,
-    #[cfg(feature = "parallel")]
     added_lstrip_ascii: [bool; 128],
     /// Upper bound on raw UTF-8 source bytes consumed per token when input is byte-bounded and
     /// cannot collapse arbitrary unknown/whitespace runs, enabling O(1) `exceeds_byte_capacity`.
@@ -866,13 +866,11 @@ impl MetaspaceBpe {
         let raw_has_nl = raw_entries
             .iter()
             .any(|&(lit, fl)| is_raw_nl_blocking(lit, fl));
-        let raw_has_sp = raw_entries.iter().any(|(lit, fl)| {
-            fl.lstrip
-                || fl.rstrip
-                || lit.contains(' ')
+        let raw_has_sp_lit = raw_entries.iter().any(|(lit, fl)| {
+            lit.contains(' ')
                 || (lit.contains('▁') && (fl.single_word || !lit.chars().all(|c| c == '▁')))
         });
-        #[cfg(feature = "parallel")]
+        let raw_has_sp = raw_has_sp_lit || raw_entries.iter().any(|(_, fl)| fl.lstrip || fl.rstrip);
         let added_blocking_nl_raw = if raw_has_nl {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
                 .iter()
@@ -883,20 +881,31 @@ impl MetaspaceBpe {
         } else {
             None
         };
-        #[cfg(feature = "parallel")]
+        let is_norm_nl_blocking = |lit: &str, fl: AddedFlags| -> bool {
+            fl.lstrip
+                || fl.rstrip
+                || fl.single_word
+                || (lit.contains('\n') && !lit.bytes().all(|b| b == b'\n'))
+        };
         let added_blocking_nl_norm = {
             let blocking: Vec<(&str, AddedFlags)> = norm_entries
                 .iter()
                 .copied()
-                .filter(|&(lit, fl)| {
-                    fl.lstrip
-                        || fl.rstrip
-                        || fl.single_word
-                        || (lit.contains('\n') && !lit.bytes().all(|b| b == b'\n'))
-                })
+                .filter(|&(lit, fl)| is_norm_nl_blocking(lit, fl))
                 .collect();
             AddedMatcher::build(&blocking)?
         };
+        let blocking_max_len = raw_entries
+            .iter()
+            .filter(|&&(lit, fl)| is_raw_nl_blocking(lit, fl))
+            .chain(
+                norm_entries
+                    .iter()
+                    .filter(|&&(lit, fl)| is_norm_nl_blocking(lit, fl)),
+            )
+            .map(|&(lit, _)| lit.len())
+            .max()
+            .unwrap_or(0);
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
         let mut added_norm_sp_runs = 0u64;
@@ -946,6 +955,7 @@ impl MetaspaceBpe {
         // The only normalized tokens containing spaces under can_stream_norm are
         // pure ▁ runs. A cut before the first space preserves each run intact.
         let added_space_safe = !raw_has_sp && can_stream_norm;
+        let added_space_safe_runtime = !raw_has_sp_lit && can_stream_norm;
 
         // 4. Single-char vocab lookup + optional <0xXX> byte fallback table.
         if parsed.model.vocab.values().any(|&id| id == NONE) {
@@ -954,7 +964,8 @@ impl MetaspaceBpe {
             ));
         }
         let mut ascii_ids = [NONE; 128];
-        let mut char_ids = FxHashMap::default();
+        let mut char_ids =
+            FxHashMap::with_capacity_and_hasher(parsed.model.vocab.len() / 8, Default::default());
         for (piece, &id) in &parsed.model.vocab {
             let mut chars = piece.chars();
             if let Some(ch) = chars.next()
@@ -1325,13 +1336,10 @@ impl MetaspaceBpe {
                         ..
                     }
                 ));
-        #[cfg(feature = "parallel")]
-        let (
-            parallel_metaspace_norm_ok,
-            parallel_metaspace_added_static,
-            parallel_metaspace_blocking_raw,
-            added_lstrip_ascii,
-        ) = {
+        let is_ms_blocking = |s: &str, fl: AddedFlags| -> bool {
+            fl.rstrip || fl.single_word || s.contains(' ') || s.contains('▁') || s.contains('\n')
+        };
+        let (parallel_metaspace_norm_ok, parallel_metaspace_added_static, added_lstrip_ascii) = {
             let mut lstrip_ascii = [false; 128];
             let mut has_non_ascii_lstrip = false;
             for (s, fl) in raw_entries.iter().chain(norm_entries.iter()) {
@@ -1345,27 +1353,10 @@ impl MetaspaceBpe {
                     }
                 }
             }
-            let is_ms_blocking = |s: &str, fl: AddedFlags| -> bool {
-                fl.rstrip
-                    || fl.single_word
-                    || s.contains(' ')
-                    || s.contains('▁')
-                    || s.contains('\n')
-            };
             let added_static = raw_entries
                 .iter()
                 .chain(norm_entries.iter())
                 .all(|&(s, fl)| !is_ms_blocking(s, fl));
-            let blocking_raw = if !added_static && norm_entries.is_empty() {
-                let blocking: Vec<(&str, AddedFlags)> = raw_entries
-                    .iter()
-                    .copied()
-                    .filter(|&(s, fl)| is_ms_blocking(s, fl))
-                    .collect();
-                AddedMatcher::build(&blocking)?
-            } else {
-                None
-            };
             let norm_ok = sp_id != NONE
                 && matches!(
                     pre_tok,
@@ -1395,8 +1386,20 @@ impl MetaspaceBpe {
                         map.printable_ascii_space_split_safe(&lstrip_ascii, has_non_ascii_lstrip)
                     }
                 });
-            (norm_ok, added_static, blocking_raw, lstrip_ascii)
+            (norm_ok, added_static, lstrip_ascii)
         };
+        #[cfg(feature = "parallel")]
+        let parallel_metaspace_blocking_raw =
+            if !parallel_metaspace_added_static && norm_entries.is_empty() {
+                let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                    .iter()
+                    .copied()
+                    .filter(|&(s, fl)| is_ms_blocking(s, fl))
+                    .collect();
+                AddedMatcher::build(&blocking)?
+            } else {
+                None
+            };
         let all_utf8_byte_fallback = byte_fallback_ids.as_ref().is_some_and(|bf| {
             bf.iter()
                 .enumerate()
@@ -1485,18 +1488,15 @@ impl MetaspaceBpe {
             bpe_sp_runs: 0,
             added_no_nl,
             added_space_safe,
-            #[cfg(feature = "parallel")]
+            added_space_safe_runtime,
             added_blocking_nl_raw,
-            #[cfg(feature = "parallel")]
             added_blocking_nl_norm,
+            blocking_max_len,
             precompiled_prepend_replace,
-            #[cfg(feature = "parallel")]
             parallel_metaspace_norm_ok,
-            #[cfg(feature = "parallel")]
             parallel_metaspace_added_static,
             #[cfg(feature = "parallel")]
             parallel_metaspace_blocking_raw,
-            #[cfg(feature = "parallel")]
             added_lstrip_ascii,
             max_token_bytes,
             norm_steps,
@@ -1519,10 +1519,39 @@ impl MetaspaceBpe {
         }
         // Check raw (space-unescaped) byte length so multi-space indentation tokens such as
         // Gemma 4's `▁`×11..31 (33..93 UTF-8 bytes, 11..31 raw bytes) are indexed in `verified_single`.
+        // When `simple_replace_space` is true, every hot lookup probes raw space-unescaped bytes
+        // (`count_raw_chunk_ex` / `push_raw_chunk_spans`) and never `count_bpe_chunk`, so we only
+        // index raw space-unescaped forms (halving `verified_single` RAM and load inserts).
+        let raw_only_verified = simple_replace_space;
+        let skip_ascii_pair_verified = raw_only_verified && stream_prepend == StreamPrepend::None;
         let qualifies_verified = |k: &str| -> bool {
             let len = k.len();
             if len < 2 {
                 return false;
+            }
+            if raw_only_verified && k.contains(' ') {
+                return false;
+            }
+            if skip_ascii_pair_verified {
+                let b = k.as_bytes();
+                if len == 2
+                    && (b[0] | b[1]) < 128
+                    && model.ascii_sp_ids[b[0] as usize] != NONE
+                    && model.ascii_sp_ids[b[1] as usize] != NONE
+                {
+                    return false;
+                }
+                if len == 3 && b == SP_BYTES && model.sp_id != NONE {
+                    return false;
+                }
+                if len == 4
+                    && &b[..3] == SP_BYTES
+                    && b[3] < 128
+                    && model.sp_id != NONE
+                    && model.ascii_sp_ids[b[3] as usize] != NONE
+                {
+                    return false;
+                }
             }
             if len <= VERIFIED_SINGLE_MAX_BYTES {
                 return true;
@@ -1544,6 +1573,38 @@ impl MetaspaceBpe {
             let raw_len = len - 2 * sp_count;
             (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw_len)
         };
+        let is_verified_single = |key: &str| -> bool {
+            let mut chars = key.chars();
+            let Some(c0) = chars.next() else {
+                return false;
+            };
+            let Some(c1) = chars.next() else {
+                // Every single-scalar vocab key is in `ascii_ids` / `char_ids` (including `sp_id`).
+                return true;
+            };
+            if chars.next().is_none() {
+                let id0 = if (c0 as u32) < 128 {
+                    model.ascii_ids[c0 as usize]
+                } else if c0 == '▁' {
+                    model.sp_id
+                } else {
+                    model.char_ids.get(&c0).copied().unwrap_or(NONE)
+                };
+                if id0 != NONE {
+                    let id1 = if (c1 as u32) < 128 {
+                        model.ascii_ids[c1 as usize]
+                    } else if c1 == '▁' {
+                        model.sp_id
+                    } else {
+                        model.char_ids.get(&c1).copied().unwrap_or(NONE)
+                    };
+                    if id1 != NONE {
+                        return model.merges.get(id0, id1).is_some();
+                    }
+                }
+            }
+            model.count_bpe_chunk_uncached(key, false, false) == 1
+        };
         #[cfg(feature = "parallel")]
         let verified_with_id: Vec<(u32, &str)> = {
             use rayon::prelude::*;
@@ -1555,9 +1616,7 @@ impl MetaspaceBpe {
                 .map(|(k, &id)| (k.as_ref(), id))
                 .collect();
             keys.par_iter()
-                .filter_map(|&(key, id)| {
-                    (model.count_bpe_chunk_uncached(key, false, false) == 1).then_some((id, key))
-                })
+                .filter_map(|&(key, id)| is_verified_single(key).then_some((id, key)))
                 .collect()
         };
         #[cfg(not(feature = "parallel"))]
@@ -1566,9 +1625,7 @@ impl MetaspaceBpe {
             .vocab
             .iter()
             .filter_map(|(key, &id)| {
-                if qualifies_verified(key.as_ref())
-                    && model.count_bpe_chunk_uncached(key.as_ref(), false, false) == 1
-                {
+                if qualifies_verified(key.as_ref()) && is_verified_single(key.as_ref()) {
                     Some((id, key.as_ref()))
                 } else {
                     None
@@ -1576,11 +1633,14 @@ impl MetaspaceBpe {
             })
             .collect();
         if !verified_with_id.is_empty() {
+            let dual_entries = index_raw_spaces && !raw_only_verified;
             let mut builder = PieceSetBuilder::with_capacity(
                 verified_with_id
                     .len()
-                    .saturating_mul(if index_raw_spaces { 2 } else { 1 }),
-                verified_with_id.len().saturating_mul(16),
+                    .saturating_mul(if dual_entries { 2 } else { 1 }),
+                verified_with_id
+                    .len()
+                    .saturating_mul(if dual_entries { 16 } else { 8 }),
             )?;
             let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
             for &(id, key) in &verified_with_id {
@@ -1589,14 +1649,24 @@ impl MetaspaceBpe {
                 // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
                 if !index_raw_spaces || !key.contains(' ') {
                     let prio = u64::from(u32::MAX - id);
-                    if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
-                        builder.insert_with_priority(key.as_bytes(), prio)?;
-                    }
-                    if index_raw_spaces
-                        && replace_sp_bytes_into(key.as_bytes(), &mut scratch)
-                        && scratch.len() <= VERIFIED_SINGLE_MAX_BYTES
-                    {
-                        builder.insert_with_priority(&scratch, prio)?;
+                    if raw_only_verified {
+                        if replace_sp_bytes_into(key.as_bytes(), &mut scratch) {
+                            if scratch.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                                builder.insert_with_priority(&scratch, prio)?;
+                            }
+                        } else if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                            builder.insert_with_priority(key.as_bytes(), prio)?;
+                        }
+                    } else {
+                        if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                            builder.insert_with_priority(key.as_bytes(), prio)?;
+                        }
+                        if index_raw_spaces
+                            && replace_sp_bytes_into(key.as_bytes(), &mut scratch)
+                            && scratch.len() <= VERIFIED_SINGLE_MAX_BYTES
+                        {
+                            builder.insert_with_priority(&scratch, prio)?;
+                        }
                     }
                 }
             }
@@ -1851,6 +1921,70 @@ impl MetaspaceBpe {
             && self.added_no_nl
     }
 
+    /// True when stream/seam splits (which pass `is_first` via `count` vs `count_interior`)
+    /// are statically safe regardless of `stream_prepend`.
+    #[inline]
+    pub(crate) fn can_stream_split_static(&self) -> bool {
+        self.simple_replace_space && self.nl_safe_split && self.added_no_nl
+    }
+
+    /// True when `Metaspace(replacement='▁', split=true)` statically supports
+    /// `printable_ascii | ' ' | printable_ascii` seams (e.g. `parakeet-tdt-0.6b-v3`).
+    #[inline]
+    pub(crate) fn can_metaspace_seam_static(&self) -> bool {
+        self.parallel_metaspace_norm_ok && self.parallel_metaspace_added_static
+    }
+
+    #[inline]
+    pub(crate) fn is_metaspace_seam_at(&self, bytes: &[u8], pos: usize) -> bool {
+        if !self.parallel_metaspace_norm_ok || pos == 0 || pos + 1 >= bytes.len() {
+            return false;
+        }
+        bytes[pos] == b' '
+            && (0x21..=0x7e).contains(&bytes[pos - 1])
+            && (0x21..=0x7e).contains(&bytes[pos + 1])
+            && !self.added_lstrip_ascii[bytes[pos + 1] as usize]
+    }
+
+    /// True when newline/space splits are safe inside `text` (either statically, or
+    /// dynamically because no blocking added token matches anywhere in `text`).
+    #[inline]
+    pub(crate) fn can_nl_split_in(&self, text: &str) -> bool {
+        if self.can_metaspace_seam_static() {
+            return true;
+        }
+        if !self.simple_replace_space || !self.nl_safe_split {
+            return false;
+        }
+        self.added_no_nl
+            || (self
+                .added_blocking_nl_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(text))
+                && self
+                    .added_blocking_nl_norm
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text)))
+    }
+
+    /// True when no normalized blocking tokens exist and `window` around a `\n | non-ws` seam
+    /// contains no raw blocking token literal.
+    #[inline]
+    pub(crate) fn can_nl_split_local_raw(&self, window: &str) -> bool {
+        self.simple_replace_space
+            && self.nl_safe_split
+            && self.added_blocking_nl_norm.is_none()
+            && self
+                .added_blocking_nl_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(window))
+    }
+
+    #[inline]
+    pub(crate) fn blocking_max_len(&self) -> usize {
+        self.blocking_max_len
+    }
+
     pub(crate) fn is_byte_bounded(&self) -> bool {
         self.simple_replace_space
             && self.stream_prepend == StreamPrepend::None
@@ -1863,7 +1997,12 @@ impl MetaspaceBpe {
     }
 
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
-        (self.is_nl_safe_split() && self.added_space_safe).then_some(&self.sp_cross_prev)
+        (self.can_stream_split_static() && self.added_space_safe).then_some(&self.sp_cross_prev)
+    }
+
+    pub(crate) fn stream_space_cross_prev_runtime(&self) -> Option<&[bool; 256]> {
+        (self.simple_replace_space && self.nl_safe_split && self.added_space_safe_runtime)
+            .then_some(&self.sp_cross_prev)
     }
 
     /// Return exact contiguous UTF-8 source byte spans for each token when the tokenizer
@@ -2415,7 +2554,11 @@ impl MetaspaceBpe {
                     text,
                     &self.sp_cross_prev,
                     crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    self.added_space_safe,
+                    if self.added_no_nl {
+                        self.added_space_safe
+                    } else {
+                        self.added_space_safe_runtime
+                    },
                 );
                 if splits.len() >= 3 {
                     return (0..splits.len() - 1)

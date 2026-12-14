@@ -507,7 +507,6 @@ impl AddedMatcher {
     /// Fast conservative check returning `false` only when ZERO added-token literals occur
     /// anywhere in `text` (proving no added token—including `lstrip`/`rstrip`/`single_word`
     /// or newline-bearing markers—can match anywhere inside `text`).
-    #[cfg(any(feature = "parallel", test))]
     #[inline]
     pub(crate) fn has_any_match(&self, text: &str) -> bool {
         let bytes = text.as_bytes();
@@ -888,9 +887,10 @@ pub(crate) struct ByteLevelBpe {
     /// True when every Split stage has a proven zero-crossing `\n` boundary.
     stages_nl_safe: bool,
     /// True when stages include `Gpt2ByteLevel` and all stages respect isolated `\n` / inline seams.
-    #[cfg(feature = "parallel")]
     stages_gpt2_safe: bool,
     /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
+    added_no_nl_or_flags: bool,
+    /// True when `added_no_nl_or_flags` and normalization preserves `\n` seams (`Identity`, `Nfc`, `RetrievalUnescape`).
     added_nl_safe: bool,
     /// True for `NFKC` models whose added tokens contain no `\n` or flags, permitting 4-ASCII-byte
     /// newline parallel cuts where NFKC is guaranteed identity on both sides.
@@ -898,13 +898,16 @@ pub(crate) struct ByteLevelBpe {
     added_nfkc_nl_safe: bool,
     /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
     added_inline_safe: bool,
+    /// True when no added token contains a single isolated `' '` (only zero-space or pure `>=2`-space runs),
+    /// enabling `alpha | ' ' | alpha` seams on `Gpt2ByteLevel` models (e.g. Granite-small, Cohere, Whisper).
+    added_single_space_safe: bool,
     /// Subset of raw added tokens that actually block newline parallelism (flags or mixed `\n`),
     /// so documents without those few markers (e.g. `[MASK]`) still parallelize across all cores.
-    #[cfg(feature = "parallel")]
     added_blocking_raw: Option<AddedMatcher>,
     /// Subset of normalized added tokens that actually block newline parallelism.
-    #[cfg(feature = "parallel")]
     added_blocking_norm: Option<AddedMatcher>,
+    /// Max raw byte length of blocking added tokens (for runtime streaming tail margin).
+    blocking_max_len: usize,
     /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
     stages_inline_safe: bool,
     /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
@@ -1354,7 +1357,6 @@ impl ByteLevelBpe {
         }
         let stages_nl_safe = all_stages_nl_or_gpt2 && has_nl_safe_split && !has_gpt2_split;
         let stages_inline_safe = stages_nl_safe && !has_space_bridged;
-        #[cfg(feature = "parallel")]
         let stages_gpt2_safe = all_stages_nl_or_gpt2 && has_gpt2_split;
         // Pure flag-free `\n`-runs (`\n`, `\n\n`, ..., e.g. EXAONE-4.5 / K-EXAONE) never cross a
         // `\n | non-\n` cut, so they remain safe for newline-delimited parallelism.
@@ -1368,11 +1370,12 @@ impl ByteLevelBpe {
             .iter()
             .chain(norm_entries.iter())
             .all(|&(s, fl)| !is_nl_blocking(s, fl));
-        let added_nl_safe = matches!(normalization, Normalization::Identity | Normalization::Nfc)
-            && added_no_nl_or_flags;
+        let added_nl_safe = matches!(
+            normalization,
+            Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
+        ) && added_no_nl_or_flags;
         #[cfg(feature = "parallel")]
         let added_nfkc_nl_safe = normalization == Normalization::Nfkc && added_no_nl_or_flags;
-        #[cfg(feature = "parallel")]
         let added_blocking_raw = if !added_no_nl_or_flags {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
                 .iter()
@@ -1383,7 +1386,6 @@ impl ByteLevelBpe {
         } else {
             None
         };
-        #[cfg(feature = "parallel")]
         let added_blocking_norm = if !added_no_nl_or_flags {
             let blocking: Vec<(&str, AddedFlags)> = norm_entries
                 .iter()
@@ -1394,12 +1396,23 @@ impl ByteLevelBpe {
         } else {
             None
         };
+        let blocking_max_len = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .filter(|&&(s, fl)| is_nl_blocking(s, fl))
+            .map(|&(s, _)| s.len())
+            .max()
+            .unwrap_or(0);
         let added_inline_safe = added_nl_safe
             && stages_inline_safe
             && raw_entries
                 .iter()
                 .chain(norm_entries.iter())
                 .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
+        let added_single_space_safe = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .all(|(s, _)| !s.contains(' ') || (s.len() >= 2 && s.bytes().all(|b| b == b' ')));
         let has_strip_added = raw_entries
             .iter()
             .chain(norm_entries.iter())
@@ -1466,16 +1479,16 @@ impl ByteLevelBpe {
             marker_lookahead,
             normalization,
             stages_nl_safe,
-            #[cfg(feature = "parallel")]
             stages_gpt2_safe,
+            added_no_nl_or_flags,
             added_nl_safe,
             #[cfg(feature = "parallel")]
             added_nfkc_nl_safe,
             added_inline_safe,
-            #[cfg(feature = "parallel")]
+            added_single_space_safe,
             added_blocking_raw,
-            #[cfg(feature = "parallel")]
             added_blocking_norm,
+            blocking_max_len,
             stages_inline_safe,
             max_token_bytes,
         }))
@@ -1903,9 +1916,88 @@ impl ByteLevelBpe {
         self.stages_nl_safe && self.added_nl_safe
     }
 
+    /// True when `LineEndsThenNfc` can safely cut at inline single-space seams (`non-ws | ' ' | non-ws`):
+    /// neither side starts or ends with `\n`, so `trim_end_matches('\n')` and internal `\n\n`
+    /// collapsing stay 100% identical across the split.
+    #[inline]
+    pub(crate) fn can_line_ends_inline_split(&self) -> bool {
+        self.normalization == Normalization::LineEndsThenNfc
+            && self.stages_inline_safe
+            && self.added_no_nl_or_flags
+            && self.added_single_space_safe
+    }
+
+    #[inline]
+    pub(crate) fn stages_inline_safe(&self) -> bool {
+        self.stages_inline_safe
+    }
+
+    #[inline]
+    pub(crate) fn is_gpt2_safe(&self) -> bool {
+        self.stages_gpt2_safe
+            && matches!(
+                self.normalization,
+                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
+            )
+    }
+
+    #[inline]
+    pub(crate) fn can_gpt2_nl_split(&self) -> bool {
+        self.is_gpt2_safe() && self.added_nl_safe
+    }
+
+    /// True when newline splits (isolated `\n` for `Gpt2ByteLevel`) are safe inside `text`
+    /// (either statically, or dynamically because no blocking added token matches anywhere in `text`).
+    #[inline]
+    pub(crate) fn can_nl_split_in(&self, text: &str) -> bool {
+        if !(self.stages_nl_safe || self.stages_gpt2_safe)
+            || !matches!(
+                self.normalization,
+                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
+            )
+        {
+            return false;
+        }
+        self.added_nl_safe
+            || (self
+                .added_blocking_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(text))
+                && self.added_blocking_norm.as_ref().is_none_or(|m| {
+                    (self.normalization == Normalization::Identity || text.is_ascii())
+                        && !m.has_any_match(text)
+                }))
+    }
+
+    /// True when no normalized blocking tokens exist and `window` around a `\n | non-ws` seam
+    /// contains no raw blocking token literal.
+    #[inline]
+    pub(crate) fn can_nl_split_local_raw(&self, window: &str) -> bool {
+        (self.stages_nl_safe || self.stages_gpt2_safe)
+            && matches!(
+                self.normalization,
+                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
+            )
+            && self.added_blocking_norm.is_none()
+            && self
+                .added_blocking_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(window))
+    }
+
+    #[inline]
+    pub(crate) fn blocking_max_len(&self) -> usize {
+        self.blocking_max_len
+    }
+
     #[inline]
     pub(crate) fn can_inline_split(&self) -> bool {
         self.stages_inline_safe && self.added_inline_safe
+    }
+
+    #[inline]
+    pub(crate) fn added_single_space_safe(&self) -> bool {
+        self.added_single_space_safe
     }
 
     /// Count tokens matching `tokenizers::Tokenizer::encode_fast(text, false).len()`.
@@ -1917,7 +2009,10 @@ impl ByteLevelBpe {
         if (self.stages_nl_safe || self.stages_gpt2_safe)
             && matches!(
                 self.normalization,
-                Normalization::Identity | Normalization::Nfc | Normalization::Nfkc
+                Normalization::Identity
+                    | Normalization::Nfc
+                    | Normalization::Nfkc
+                    | Normalization::RetrievalUnescape
             )
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
@@ -3430,7 +3525,7 @@ where
         ) -> Result<Self::Value, A::Error> {
             let cap = map
                 .size_hint()
-                .unwrap_or_else(|| (json_bytes_hint() / 96).min(262_144));
+                .unwrap_or_else(|| (json_bytes_hint() / 72).min(262_144));
             let mut out = FxHashMap::with_capacity_and_hasher(cap, Default::default());
             while let Some((BorrowedStr(k), v)) = map.next_entry::<BorrowedStr<'de>, u32>()? {
                 out.insert(k, v);

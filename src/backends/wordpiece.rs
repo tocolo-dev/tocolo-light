@@ -106,10 +106,9 @@ pub(crate) struct WordPiece {
     /// proving zero normalized added-token matches without allocating `self.normalize(text)`.
     added_norm_fast_guard: Option<AhoCorasick>,
     added_no_ws: bool,
-    #[cfg(feature = "parallel")]
     added_blocking_raw: Option<AddedMatcher>,
-    #[cfg(feature = "parallel")]
     added_blocking_norm_any: bool,
+    blocking_max_len: usize,
     added_after_start: u128,
     added_before_end: u128,
     added_ascii_only: bool,
@@ -246,7 +245,6 @@ impl WordPiece {
             .iter()
             .chain(norm_entries.iter())
             .all(|&(s, fl)| !is_ws_blocking(s, fl));
-        #[cfg(feature = "parallel")]
         let added_blocking_raw = if !added_no_ws {
             let blocking: Vec<(&str, AddedFlags)> = raw_entries
                 .iter()
@@ -257,9 +255,15 @@ impl WordPiece {
         } else {
             None
         };
-        #[cfg(feature = "parallel")]
         let added_blocking_norm_any =
             !added_no_ws && norm_entries.iter().any(|&(s, fl)| is_ws_blocking(s, fl));
+        let blocking_max_len = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .filter(|&&(s, fl)| is_ws_blocking(s, fl))
+            .map(|&(s, _)| s.len())
+            .max()
+            .unwrap_or(0);
         let added_norm_fast_guard = if !nfc && !norm_entries.is_empty() {
             let mut anchors: Vec<&str> = Vec::with_capacity(norm_entries.len());
             let mut all_anchored = true;
@@ -322,10 +326,9 @@ impl WordPiece {
             added_normalized,
             added_norm_fast_guard,
             added_no_ws,
-            #[cfg(feature = "parallel")]
             added_blocking_raw,
-            #[cfg(feature = "parallel")]
             added_blocking_norm_any,
+            blocking_max_len,
             added_after_start,
             added_before_end,
             added_ascii_only,
@@ -335,6 +338,34 @@ impl WordPiece {
     #[inline]
     pub(crate) fn can_ws_split(&self) -> bool {
         self.added_no_ws
+    }
+
+    /// True when ASCII whitespace splits are safe inside `text` (either statically, or
+    /// dynamically because no blocking added token matches anywhere in `text`).
+    #[inline]
+    pub(crate) fn can_ws_split_in(&self, text: &str) -> bool {
+        self.added_no_ws
+            || (self
+                .added_blocking_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(text))
+                && (!self.added_blocking_norm_any || self.norm_added_absent(text)))
+    }
+
+    /// True when no normalized blocking tokens exist and `window` around a whitespace boundary
+    /// contains no raw blocking token literal (letting streams flush past earlier `<mask>` markers).
+    #[inline]
+    pub(crate) fn can_ws_split_local_raw(&self, window: &str) -> bool {
+        !self.added_blocking_norm_any
+            && self
+                .added_blocking_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(window))
+    }
+
+    #[inline]
+    pub(crate) fn blocking_max_len(&self) -> usize {
+        self.blocking_max_len
     }
 
     /// Look past the word length limit. One Hangul syllable can occupy nine
@@ -524,22 +555,16 @@ impl WordPiece {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if let Some(_permit) = crate::backends::split_permit(text.len()) {
-            let parallel_ok = self.added_no_ws
-                || (self
-                    .added_blocking_raw
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text))
-                    && (!self.added_blocking_norm_any || self.norm_added_absent(text)));
-            if parallel_ok {
-                let splits = find_safe_ws_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
-                if splits.len() >= 3 {
-                    use rayon::prelude::*;
-                    return (0..splits.len() - 1)
-                        .into_par_iter()
-                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
-                        .sum();
-                }
+        if let Some(_permit) = crate::backends::split_permit(text.len())
+            && self.can_ws_split_in(text)
+        {
+            let splits = find_safe_ws_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
+            if splits.len() >= 3 {
+                use rayon::prelude::*;
+                return (0..splits.len() - 1)
+                    .into_par_iter()
+                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]]))
+                    .sum();
             }
         }
         self.count_serial(text)
@@ -607,6 +632,46 @@ impl WordPiece {
         if self.norm_added_absent(segment) {
             return self.count_ordinary(segment);
         }
+        // When no normalized added token crosses ASCII whitespace or carries strip/word flags
+        // (e.g. MPNet `<unk>`), isolate contiguous ASCII runs from non-ASCII runs at `' '`/`'\n'`
+        // so a single accented word in a large document never forces full-document normalization.
+        if !self.added_blocking_norm_any && !segment.is_ascii() && segment.len() > 64 {
+            const MIN_RUN: usize = 64;
+            let mut total = 0;
+            let mut start = 0;
+            let mut ascii = false;
+            let mut pos = 0;
+            while pos < segment.len() {
+                let end = segment
+                    .as_bytes()
+                    .get(pos + MIN_RUN..)
+                    .and_then(|bytes| memchr::memchr2(b' ', b'\n', bytes))
+                    .map_or(segment.len(), |i| pos + MIN_RUN + i + 1);
+                let is_ascii = segment.as_bytes()[pos..end].is_ascii();
+                if ascii != is_ascii {
+                    if start < pos {
+                        total += self.count_after_raw_run(&segment[start..pos], ascii);
+                    }
+                    start = pos;
+                    ascii = is_ascii;
+                }
+                pos = end;
+            }
+            return total + self.count_after_raw_run(&segment[start..], ascii);
+        }
+        self.count_after_raw_normalized(segment)
+    }
+
+    #[inline]
+    fn count_after_raw_run(&self, run: &str, ascii: bool) -> u64 {
+        if ascii && self.norm_added_absent(run) {
+            self.count_ascii_streaming(run.as_bytes())
+        } else {
+            self.count_after_raw_normalized(run)
+        }
+    }
+
+    fn count_after_raw_normalized(&self, segment: &str) -> u64 {
         let normalized = self.normalize(segment);
         if normalized.is_empty() {
             return 0;
@@ -1388,6 +1453,18 @@ mod unit_tests {
         assert_eq!(
             mpnet.count(&big_with_mask),
             mpnet.count_serial(&big_with_mask)
+        );
+        // Mixed-Unicode chunked `count_after_raw` must match full normalization exactly even
+        // when accented scalars, `<UNK>`, and NFD-decomposing `≮unk>` appear alongside ASCII.
+        let mixed_uni = format!(
+            "{} Café naïve <UNK> {} \u{226E}unk> 東京 {}",
+            "Hello world foobar 12345 ".repeat(20),
+            "hello world foobar ".repeat(20),
+            "Hello world ".repeat(20)
+        );
+        assert_eq!(
+            mpnet.count_after_raw(&mixed_uni),
+            mpnet.count_after_raw_normalized(&mixed_uni)
         );
 
         // 2. KURE-style: normalized `[Q] ` / `[D] `, lowercase=false, strip_accents=false, clean_text=true.
