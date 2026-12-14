@@ -1529,3 +1529,31 @@ fn muse_ember_direct_tier_counts_cached_tokens_and_reprices_the_whole_request() 
         );
     }
 }
+
+#[test]
+fn merge_preserves_distinct_canonical_and_gateway_keys_from_same_overlay() {
+    let mut sheet = PriceSheet::bundled().clone();
+    let overlay = PriceSheet::from_json(
+        r#"{"source":"overlay","models":{
+            "gpt-4o": {"input": 2500000, "output": 10000000},
+            "openrouter/openai/gpt-4o": {"input": 3000000, "output": 12000000}
+        }}"#,
+    )
+    .unwrap();
+    sheet.merge(overlay);
+    let unit = Usage {
+        input: 1_000_000,
+        ..Default::default()
+    };
+    assert_eq!(
+        sheet.estimate("gpt-4o", &unit).unwrap().total_trillionths(),
+        2_500_000_000_000
+    );
+    assert_eq!(
+        sheet
+            .estimate("openrouter/openai/gpt-4o", &unit)
+            .unwrap()
+            .total_trillionths(),
+        3_000_000_000_000
+    );
+}

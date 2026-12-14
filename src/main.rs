@@ -1234,17 +1234,20 @@ fn has_anthropic_specific_markers(value: &Value) -> bool {
     }
     if value.get("system").is_some_and(|s| s.is_string())
         || !value["thread"].is_null()
-        || value["context_management"].is_object()
+        || !value["context_management"].is_null()
         || !value["mcp_servers"].is_null()
         || !value["output_config"].is_null()
         || !value["output_format"].is_null()
         || !value["cache_control"].is_null()
+        || !value["betas"].is_null()
+        || !value["anthropic_beta"].is_null()
     {
         return true;
     }
     let has_anthropic_block = |parts: &[Value]| {
         parts.iter().any(|p| {
             p.get("cache_control").is_some_and(|v| v.is_object())
+                || p.get("citations").is_some_and(|v| !v.is_null())
                 || matches!(
                     p.get("type").and_then(|t| t.as_str()),
                     Some(

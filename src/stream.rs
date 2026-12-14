@@ -1374,4 +1374,134 @@ mod tests {
             assert_stream_exact_and_bounded(&counter, sample, 96);
         }
     }
+
+    #[test]
+    fn stream_matches_direct_for_literal_stages_partial_lstrip_and_rstrip_prepend() {
+        let mut bpe_vocab = serde_json::Map::new();
+        let byte_chars: Vec<char> = {
+            let mut bs: Vec<u8> = (b'!'..=b'~')
+                .chain(0xa1..=0xac)
+                .chain(0xae..=0xff)
+                .collect();
+            let mut cs: Vec<u32> = bs.iter().map(|&b| u32::from(b)).collect();
+            let mut n = 0u32;
+            for b in 0u8..=255 {
+                if !bs.contains(&b) {
+                    bs.push(b);
+                    cs.push(256 + n);
+                    n += 1;
+                }
+            }
+            let mut table = ['\0'; 256];
+            for (b, c) in bs.into_iter().zip(cs) {
+                table[b as usize] = char::from_u32(c).unwrap();
+            }
+            table.into_iter().collect()
+        };
+        for (id, ch) in byte_chars.iter().enumerate() {
+            bpe_vocab.insert(ch.to_string(), serde_json::json!(id));
+        }
+        bpe_vocab.insert("<mask>".into(), serde_json::json!(256));
+
+        // 1. HfBpe with `PreTokStage::Literal(": ", Removed)` must not cut inside `": "`.
+        let o200k_pat = "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
+        let lit_json = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"String": ": "}, "behavior": "Removed", "invert": false},
+                    {"type": "Split", "pattern": {"Regex": o200k_pat}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+                ]
+            },
+            "added_tokens": [],
+            "model": {"type": "BPE", "vocab": bpe_vocab, "merges": []}
+        });
+        let lit_counter = Counter::from_tokenizer_bytes(
+            "lit-test",
+            crate::CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&lit_json).unwrap(),
+        )
+        .unwrap();
+        let lit_sample = "x: a".repeat(600);
+        let mut sc = lit_counter.stream();
+        for ch in lit_sample.as_bytes().chunks(37) {
+            sc.push(std::str::from_utf8(ch).unwrap()).unwrap();
+        }
+        assert_eq!(
+            sc.finish().unwrap().tokens,
+            lit_counter.text_tokens(&lit_sample).unwrap()
+        );
+
+        // 2. HfBpe with `lstrip: true` `<mask>`: partial `"<ma"` in trailing margin must not flush `\n`.
+        let lstrip_json = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"Regex": o200k_pat}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+                ]
+            },
+            "added_tokens": [
+                {"id": 256, "content": "<mask>", "lstrip": true, "rstrip": false, "single_word": false, "normalized": false, "special": true}
+            ],
+            "model": {"type": "BPE", "vocab": bpe_vocab, "merges": []}
+        });
+        let lstrip_counter = Counter::from_tokenizer_bytes(
+            "lstrip-test",
+            crate::CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&lstrip_json).unwrap(),
+        )
+        .unwrap();
+        let p1 = format!("hello\n{}<ma", " ".repeat(20));
+        let p2 = "sk>";
+        let full = format!("{p1}{p2}");
+        let mut sc = lstrip_counter.stream();
+        sc.push(&p1).unwrap();
+        sc.push(p2).unwrap();
+        assert_eq!(
+            sc.finish().unwrap().tokens,
+            lstrip_counter.text_tokens(&full).unwrap()
+        );
+
+        // 3. HfMetaspaceBpe with `rstrip: true` `</s>` + `Prepend("▁")` + `Replace(" ", "▁")`.
+        let rstrip_meta = serde_json::json!({
+            "normalizer": {
+                "type": "Sequence",
+                "normalizers": [
+                    {"type": "Prepend", "prepend": "▁"},
+                    {"type": "Replace", "pattern": {"String": " "}, "content": "▁"}
+                ]
+            },
+            "pre_tokenizer": null,
+            "added_tokens": [
+                {"id": 9, "content": "</s>", "lstrip": false, "rstrip": true, "single_word": false, "normalized": false, "special": true}
+            ],
+            "model": {
+                "type": "BPE",
+                "byte_fallback": false,
+                "vocab": {
+                    "<unk>": 0, "▁": 1, "h": 2, "i": 3, "▁hi": 4, "hi": 5, "\n": 6, "a": 7, "b": 8, "</s>": 9
+                },
+                "merges": ["▁ h", "▁h i", "h i"]
+            }
+        });
+        let meta_counter = Counter::from_tokenizer_bytes(
+            "rstrip-meta",
+            crate::CustomFormat::HuggingFaceJson,
+            &serde_json::to_vec(&rstrip_meta).unwrap(),
+        )
+        .unwrap();
+        let m_full = format!("</s>{}hi{}", "\n".repeat(12), " ab".repeat(40));
+        let mut sc = meta_counter.stream();
+        for ch in m_full.as_bytes().chunks(24) {
+            sc.push(std::str::from_utf8(ch).unwrap()).unwrap();
+        }
+        assert_eq!(
+            sc.finish().unwrap().tokens,
+            meta_counter.text_tokens(&m_full).unwrap()
+        );
+    }
 }

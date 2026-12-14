@@ -1111,7 +1111,11 @@ impl Counter {
                 // proven zero-crossing prefix slice in parallel proves `tokens(text) > eff_limit`
                 // 3-5x faster than a single-threaded ~450 KB `budget_prefix_hint` scan.
                 #[cfg(feature = "parallel")]
-                if eff_limit >= 16_384 && rayon::current_num_threads() > 1 && est.tokens > 0 {
+                if eff_limit >= 16_384
+                    && text.len() >= 131_072
+                    && rayon::current_num_threads() > 1
+                    && est.tokens > 0
+                {
                     let est_bytes = (eff_limit as f64 / (est.tokens as f64 / byte_bound as f64)
                         * 1.25)
                         .ceil() as usize;

@@ -1419,7 +1419,11 @@ impl CoreBPE {
     }
 
     #[inline(always)]
-    fn count_piece_cached<'a>(&self, piece: &'a [u8], cache: Option<&mut MergeCache<'a>>) -> usize {
+    pub(crate) fn count_piece_cached<'a>(
+        &self,
+        piece: &'a [u8],
+        cache: Option<&mut MergeCache<'a>>,
+    ) -> usize {
         if piece.is_empty() {
             0
         } else if self.table.is_single_token_fast(piece) {
@@ -1461,6 +1465,7 @@ impl CoreBPE {
             if SIMD_KIND != 0
                 && level.is_active()
                 && pos >= simd_resume
+                && pos >= digit_run_end
                 && bytes[pos] < 0x80
                 && pos + 64 <= bytes.len()
             {
@@ -1956,6 +1961,7 @@ impl CoreBPE {
             if SIMD_KIND != 0
                 && level.is_active()
                 && pos >= simd_resume
+                && pos >= digit_run_end
                 && bytes[pos] < 0x80
                 && pos + 64 <= bytes.len()
             {

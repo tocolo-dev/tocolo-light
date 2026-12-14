@@ -2711,3 +2711,71 @@ fn raw_cost_with_currency_pricing_prints_bare_scalar_total() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.trim(), "6.000000000000");
 }
+
+#[test]
+fn anthropic_betas_and_citations_are_not_silently_dropped_by_profile_autodetect() {
+    let dir = tempfile::tempdir().unwrap();
+    let beta_file = dir.path().join("beta.json");
+    std::fs::write(
+        &beta_file,
+        r#"{"betas":["context-1m-2025-08-07"],"messages":[{"role":"user","content":"hello world"}]}"#,
+    )
+    .unwrap();
+    let out = cmd()
+        .args(["profile", "gpt-4o", "--file"])
+        .arg(&beta_file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let warnings: Vec<&str> = v["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w.as_str())
+        .collect();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("anthropic_beta_configuration_not_counted")),
+        "expected beta warning, got {warnings:?}"
+    );
+
+    let cit_file = dir.path().join("citations.json");
+    std::fs::write(
+        &cit_file,
+        r#"{"messages":[{"role":"assistant","content":[{"type":"text","text":"hi","citations":[{"type":"char_location","cited_text":"source","document_index":0,"start_char_index":0,"end_char_index":6}]}]}]}"#,
+    )
+    .unwrap();
+    let out = cmd()
+        .args(["profile", "gpt-4o", "--file"])
+        .arg(&cit_file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let warnings: Vec<&str> = v["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w.as_str())
+        .collect();
+    assert!(
+        warnings.iter().any(|w| w.contains("citation")),
+        "expected citation warning, got {warnings:?}"
+    );
+
+    // Mixed Anthropic (`betas`) + Chat (`response_format`) must be rejected, not silently routed to Chat.
+    let mixed_file = dir.path().join("mixed.json");
+    std::fs::write(
+        &mixed_file,
+        r#"{"betas":["context-1m-2025-08-07"],"response_format":{"type":"json_object"},"messages":[{"role":"user","content":"hi"}]}"#,
+    )
+    .unwrap();
+    let out = cmd()
+        .args(["profile", "claude-sonnet-4-6", "--file"])
+        .arg(&mixed_file)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "expected mixed payload rejection");
+}

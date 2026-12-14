@@ -915,6 +915,9 @@ pub(crate) struct MetaspaceBpe {
     added_blocking_nl_norm: Option<AddedMatcher>,
     /// Max raw byte length of blocking newline/flag added tokens (for streaming tail margin).
     blocking_max_len: usize,
+    /// True when any raw added token has `rstrip: true` (disables local raw `\n` fallback under
+    /// `AlwaysRawSegment`/`MetaspaceAlways` so long post-token whitespace cannot drop a prepend).
+    has_rstrip_raw_added: bool,
     /// True when `norm_steps` is `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` with
     /// `pre_tok == None` and no normalized added tokens (`parakeet-tdt-0.6b-v3`, `cohere-transcribe`).
     precompiled_prepend_replace: bool,
@@ -1135,6 +1138,7 @@ impl MetaspaceBpe {
             .map(|&(lit, _)| lit.len())
             .max()
             .unwrap_or(0);
+        let has_rstrip_raw_added = raw_entries.iter().any(|(_, fl)| fl.rstrip);
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
         let mut added_norm_sp_runs = 0u64;
@@ -1884,6 +1888,7 @@ impl MetaspaceBpe {
             added_blocking_nl_raw,
             added_blocking_nl_norm,
             blocking_max_len,
+            has_rstrip_raw_added,
             precompiled_prepend_replace,
             metaspace_redundant_replace_space,
             ascii_asr_metaspace,
@@ -2569,6 +2574,15 @@ impl MetaspaceBpe {
     #[inline]
     pub(crate) fn blocking_max_len(&self) -> usize {
         self.blocking_max_len
+    }
+
+    #[inline]
+    pub(crate) fn can_local_raw_nl_fallback(&self) -> bool {
+        !(self.has_rstrip_raw_added
+            && matches!(
+                self.stream_prepend,
+                StreamPrepend::AlwaysRawSegment | StreamPrepend::MetaspaceAlways
+            ))
     }
 
     pub(crate) fn is_byte_bounded(&self) -> bool {
@@ -3373,10 +3387,10 @@ impl MetaspaceBpe {
             && self.sp_id != NONE
         {
             return AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-                self.count_after_raw_cached(seg, start, start, false, Some(cache))
+                self.count_after_raw_cached(seg, 1 + start, start, false, Some(cache))
             });
         }
-        self.count_serial_with_prepend(text, false)
+        self.count_interior(text)
     }
 
     fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {
@@ -3396,7 +3410,11 @@ impl MetaspaceBpe {
                 })
             });
         }
-        self.count_metaspace_chunk_cached(text, 0, allow_prepend_at_zero)
+        self.count_metaspace_chunk_cached(
+            text,
+            usize::from(!allow_prepend_at_zero),
+            allow_prepend_at_zero,
+        )
     }
 
     /// Zero-alloc ASCII streaming counter for `[Precompiled(ws->space), Strip(right),
@@ -5460,5 +5478,33 @@ mod unit_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn count_interior_with_cache_suppresses_first_prepend_prefix() {
+        let spec = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "first", "split": true},
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "byte_fallback": false,
+                "vocab": {
+                    "<unk>": 0, "▁": 1, "h": 2, "e": 3, "l": 4, "o": 5, "w": 6,
+                    "he": 7, "ll": 8, "hell": 9, "hello": 10, "▁w": 11
+                },
+                "merges": ["h e", "l l", "he ll", "hell o", "▁ w"]
+            }
+        });
+        let bpe = MetaspaceBpe::try_load(&serde_json::to_vec(&spec).unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(!bpe.simple_replace_space);
+        let text = "hello w";
+        let interior = bpe.count_interior(text);
+        let mut cache = crate::backends::bpe::MergeCache::new();
+        assert_eq!(bpe.count_interior_with_cache(text, &mut cache), interior);
+        // Full document prepends '▁' before "hello" (adding 1 token since "▁hello" is not merged).
+        assert_eq!(bpe.count(text), interior + 1);
     }
 }

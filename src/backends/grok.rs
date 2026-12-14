@@ -9,30 +9,32 @@ fn atomic_symbol(ch: char) -> bool {
 fn ordinary_count_serial(bpe: &CoreBPE, text: &str) -> usize {
     // Stream pieces with O(1) working memory: only pieces containing a UTF-8 lead byte
     // for box-drawing (0xE2) or math-alphanumerics (0xF0) inspect token byte spans.
-    let mut count = 0usize;
     let mut spans = Vec::new();
-    bpe.for_each_piece(text, |p_start, p_end| {
-        let slice = &text[p_start..p_end];
-        let bytes = slice.as_bytes();
-        let may_have_atomic = bytes.iter().any(|&b| b == 0xE2 || b == 0xF0);
-        if !may_have_atomic || !slice.chars().any(atomic_symbol) {
-            count += bpe.count_piece(bytes);
-            return true;
-        }
-        spans.clear();
-        bpe.push_piece_spans(p_start, bytes, &mut spans);
-        count += spans.len();
-        for r in &spans {
-            if !text.is_char_boundary(r.end) {
-                let start = text.floor_char_boundary(r.end);
-                if text[start..].chars().next().is_some_and(atomic_symbol) {
-                    count -= 1;
+    bpe::MergeCache::with_for_len(text.len(), |mut cache| {
+        let mut count = 0usize;
+        bpe.for_each_piece(text, |p_start, p_end| {
+            let slice = &text[p_start..p_end];
+            let bytes = slice.as_bytes();
+            let may_have_atomic = bytes.iter().any(|&b| b == 0xE2 || b == 0xF0);
+            if !may_have_atomic || !slice.chars().any(atomic_symbol) {
+                count += bpe.count_piece_cached(bytes, cache.as_deref_mut());
+                return true;
+            }
+            spans.clear();
+            bpe.push_piece_spans(p_start, bytes, &mut spans);
+            count += spans.len();
+            for r in &spans {
+                if !text.is_char_boundary(r.end) {
+                    let start = text.floor_char_boundary(r.end);
+                    if text[start..].chars().next().is_some_and(atomic_symbol) {
+                        count -= 1;
+                    }
                 }
             }
-        }
-        true
-    });
-    count
+            true
+        });
+        count
+    })
 }
 
 fn ordinary_count(text: &str) -> Result<usize, crate::Error> {
@@ -203,19 +205,23 @@ pub(crate) fn word_ranks(bytes: &[u8]) -> Result<CoreBPE, crate::Error> {
 }
 
 fn count_with_word_ranks_serial(words: &CoreBPE, generic: &CoreBPE, text: &str) -> u64 {
-    let mut tokens = 0u64;
-    generic.for_each_piece(text, |start, end| {
-        let piece = &text[start..end];
-        let word = piece.strip_prefix(' ').unwrap_or(piece);
-        let encoder = if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()) {
-            words
-        } else {
-            generic
-        };
-        tokens += encoder.count_piece(piece.as_bytes()) as u64;
-        true
-    });
-    tokens
+    // Keys routed to `words` (`[optional ' '] + [A-Za-z]+`) and `generic` (everything else)
+    // are strictly disjoint, so one hoisted `MergeCache` serves both without collisions.
+    bpe::MergeCache::with_for_len(text.len(), |mut cache| {
+        let mut tokens = 0u64;
+        generic.for_each_piece(text, |start, end| {
+            let piece = &text[start..end];
+            let word = piece.strip_prefix(' ').unwrap_or(piece);
+            let encoder = if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()) {
+                words
+            } else {
+                generic
+            };
+            tokens += encoder.count_piece_cached(piece.as_bytes(), cache.as_deref_mut()) as u64;
+            true
+        });
+        tokens
+    })
 }
 
 /// Public Grok 4.20 and 4.3 streams support Grok 2 ranks within ASCII words.

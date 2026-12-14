@@ -59,12 +59,13 @@ impl Counter {
             drop(guard);
             return self.text(text);
         }
-        // Taking the entry first also discards incomplete work on error or panic.
+        // Taking the entry first discards incomplete work on error/panic and lets us release
+        // the mutex before running normalization and tokenization so concurrent callers do not block.
         let mut snapshot = guard.take().unwrap_or_default();
+        drop(guard);
         let tokens = if matches!(self.engine.as_ref(), Engine::DashScope(_)) {
             let (normalized, windows) = ranked::dashscope_layout(text);
             if !(BLOCK * 2..=MAX_BYTES).contains(&normalized.len()) {
-                drop(guard);
                 return self.text(&normalized);
             }
             snapshot.update(self, &normalized, Some(&windows))?
@@ -72,6 +73,7 @@ impl Counter {
             snapshot.update(self, text, None)?
         };
         if snapshot.parts.len() > 1 {
+            let mut guard = self.revisions.0.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(snapshot);
         }
         Ok(Count {
@@ -90,9 +92,6 @@ impl Snapshot {
         text: &str,
         dashscope: Option<&[std::ops::Range<usize>]>,
     ) -> Result<u64, Error> {
-        if self.source == text {
-            return Ok(self.tokens);
-        }
         // Reuse only whole parts whose outer seam survives the edit. In particular,
         // a suffix that starts with a space may lose its seam if punctuation is
         // inserted before it. Never assume an arbitrary UTF-8 or token cut is safe.
@@ -121,12 +120,22 @@ impl Snapshot {
         let mut first = 0;
         for part in &self.parts {
             let end = left + part.len;
+            if bytes.get(left..end) != Some(&old[left..end]) {
+                break;
+            }
             // A former tail cannot become an interior piece. Claude changes
             // framing at both ends and Unigram may synthesize a leading space.
-            if end == old.len()
-                || bytes.get(left..end) != Some(&old[left..end])
-                || !valid(left, end, end)
-            {
+            // Detect exact whole-document equality in this single prefix scan.
+            if end == old.len() {
+                if bytes.len() == old.len() {
+                    return Ok(self.tokens);
+                }
+                break;
+            }
+            if !valid(left, end, end) {
+                if bytes.len() == old.len() && bytes[end..] == old[end..] {
+                    return Ok(self.tokens);
+                }
                 break;
             }
             first += 1;

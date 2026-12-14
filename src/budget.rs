@@ -237,6 +237,10 @@ impl Counter {
             self.engine.as_ref(),
             crate::Engine::ClaudeModern(_) | crate::Engine::ClaudeLegacy
         );
+        // On Kimi models > 400k scalars / 25k-run boundaries, bare BPE seams reset window state;
+        // disable seam anchoring unless the entire input fits in a single Kimi chunk.
+        let allow_seam_anchor = !matches!(self.engine.as_ref(), crate::Engine::Kimi(_))
+            || crate::backends::ranked::kimi_single_chunk(text);
         let count_prefix = |pos: usize, anchor: Option<(usize, u64)>| -> Result<u64, Error> {
             if let Some((a, a_tok)) = anchor
                 && pos > a
@@ -308,9 +312,10 @@ impl Counter {
                     // Build a flush-seam anchor inside `&text[..h]` once so `next_char`,
                     // `word_end_after`, and subsequent binary-search probes only tokenize the
                     // short tail after the seam instead of re-counting all `0..h` bytes.
-                    if h >= 512
+                    if allow_seam_anchor
+                        && h >= 512
                         && known_tokens.is_none()
-                        && let Some(seam) = self.find_stream_flush_cut(&text[..h], 1, h - 1)
+                        && let Some(seam) = self.find_stream_flush_cut(text, 1, h - 1)
                         && let Ok(t) = self.count_stream_segment(&text[..seam], true, false)
                     {
                         anchor = Some((seam, t));
@@ -383,19 +388,23 @@ impl Counter {
             }
         } else {
             // General fallback (non-streamable custom models, HF fallback, or non-NFC pieces):
-            // verify the whole-input invariant first so `fits(s, b) => truncate(s, b) == s`.
-            let whole = self.text_tokens(text)?;
-            if whole <= budget {
-                return Ok((text, whole));
+            // verify the whole-input invariant first so `fits(s, b) => truncate(s, b) == s`,
+            // skipping the O(N) tail scan whenever byte capacity already proves `tokens > budget`.
+            if !self.exceeds_byte_capacity(len as u64, budget) {
+                let whole = self.text_tokens(text)?;
+                if whole <= budget {
+                    return Ok((text, whole));
+                }
             }
             high_bound = None;
         }
 
         // Anchor subsequent prefix probes at the rightmost proven zero-crossing seam inside
         // `&text[..low]` when not already anchored above.
-        if anchor.is_none()
+        if allow_seam_anchor
+            && anchor.is_none()
             && low >= 512
-            && let Some(seam) = self.find_stream_flush_cut(&text[..low], 1, low - 1)
+            && let Some(seam) = self.find_stream_flush_cut(text, 1, low - 1)
             && let Ok(t) = self.count_stream_segment(&text[..seam], true, false)
         {
             anchor = Some((seam, t));
@@ -432,12 +441,10 @@ impl Counter {
                 if low == len {
                     return Ok((text, tokens));
                 }
-                if low >= anchor.map_or(512, |(a, _)| a.saturating_add(512))
-                    && let Some(seam) = self.find_stream_flush_cut(
-                        &text[..low],
-                        anchor.map_or(1, |(a, _)| a + 1),
-                        low - 1,
-                    )
+                if allow_seam_anchor
+                    && low >= anchor.map_or(512, |(a, _)| a.saturating_add(512))
+                    && let Some(seam) =
+                        self.find_stream_flush_cut(text, anchor.map_or(1, |(a, _)| a + 1), low - 1)
                 {
                     let seg_tok = if let Some((a, a_tok)) = anchor {
                         self.count_stream_segment(&text[a..seam], false, false)

@@ -454,7 +454,7 @@ mod arch {
     #[inline(always)]
     pub(super) fn claude_ascii_norm_flags(bytes: &[u8]) -> Option<u8> {
         let level = Level::new();
-        if level.is_fallback() {
+        if bytes.len() < 64 || level.is_fallback() {
             if !bytes.is_ascii() {
                 return None;
             }
@@ -470,7 +470,7 @@ mod arch {
     #[inline(always)]
     pub(super) fn find_first_claude_special(bytes: &[u8]) -> usize {
         let level = Level::new();
-        if level.is_fallback() {
+        if bytes.len() < 64 || level.is_fallback() {
             return bytes
                 .iter()
                 .position(|&b| !matches!(b, b'\t' | b'\n' | 0x20..=0x7e))

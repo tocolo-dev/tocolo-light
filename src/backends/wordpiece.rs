@@ -812,169 +812,172 @@ impl WordPiece {
         let mut total = 0u64;
         let n = bytes.len();
         let mut i = 0usize;
-        let clean_text = self.clean_text;
-        let lowercase = self.lowercase;
-        let level = crate::backends::simd_scan::SimdLevel::detect();
-        if level.is_active() && n >= 64 {
-            while i + 64 <= n {
-                let Some(chunk) = bytes
-                    .get(i..i + 64)
-                    .and_then(|s| <&[u8; 64]>::try_from(s).ok())
-                else {
-                    break;
-                };
-                let Some(m) = crate::backends::simd_scan::classify_bert_ascii_64(
-                    level, chunk, clean_text, lowercase,
-                ) else {
-                    break;
-                };
-                let mut bpos = 0usize;
-                while bpos < 64 {
-                    let start = bpos + ((!m.delim) >> bpos).trailing_zeros() as usize;
-                    if start >= 64 {
-                        bpos = 64;
+        if n >= 64 {
+            let level = crate::backends::simd_scan::SimdLevel::detect();
+            if level.is_active() {
+                let clean_text = self.clean_text;
+                let lowercase = self.lowercase;
+                while i + 64 <= n {
+                    let Some(chunk) = bytes
+                        .get(i..i + 64)
+                        .and_then(|s| <&[u8; 64]>::try_from(s).ok())
+                    else {
                         break;
-                    }
-                    let wlen = (m.delim >> start).trailing_zeros() as usize;
-                    let end = start + wlen;
-                    if end >= 64 {
-                        bpos = start;
-                        break;
-                    }
-                    if wlen <= 1 || wlen > max_w {
-                        total += u64::from(wlen > 0);
-                    } else {
-                        let word = &bytes[i + start..i + end];
-                        let needs_fold =
-                            lowercase && (m.upper & (((1u64 << wlen) - 1) << start)) != 0;
-                        total += if let Some(c) = cache.as_deref_mut() {
-                            c.count(word, || self.count_ascii_word(word, needs_fold))
-                        } else {
-                            self.count_ascii_word(word, needs_fold)
-                        };
-                    }
-                    bpos = end + 1;
-                }
-                if bpos > 0 {
-                    let consumed_mask = if bpos == 64 {
-                        u64::MAX
-                    } else {
-                        (1u64 << bpos) - 1
                     };
-                    total += u64::from((m.punct & consumed_mask).count_ones());
-                    i += bpos;
-                } else {
-                    // Single word exceeds 64 bytes: process it via scalar then continue SIMD.
-                    let start = i;
-                    let mut needs_fold = false;
-                    while i < n {
-                        let c = class[bytes[i] as usize];
-                        if c == 0 {
-                            i += 1;
-                        } else if c == 1 {
-                            needs_fold = true;
-                            i += 1;
-                        } else {
+                    let Some(m) = crate::backends::simd_scan::classify_bert_ascii_64(
+                        level, chunk, clean_text, lowercase,
+                    ) else {
+                        // Rare ignored BERT control byte (`\x0b`, `\x0c`, C0/DEL) inside this
+                        // 64-byte block: process through the block in scalar, then resume SIMD.
+                        let block_end = i + 64;
+                        while i < block_end {
+                            total += self.count_ascii_scalar_step(
+                                bytes,
+                                &mut i,
+                                max_w,
+                                class,
+                                cache.as_deref_mut(),
+                            );
+                        }
+                        continue;
+                    };
+                    let mut bpos = 0usize;
+                    while bpos < 64 {
+                        let start = bpos + ((!m.delim) >> bpos).trailing_zeros() as usize;
+                        if start >= 64 {
+                            bpos = 64;
                             break;
                         }
-                    }
-                    let end = i;
-                    if i < n && class[bytes[i] as usize] == 4 {
-                        // Control byte inside long word: hand back to scalar loop below.
-                        i = start;
-                        break;
-                    }
-                    let wlen = end - start;
-                    total += match wlen {
-                        0 => 0,
-                        1 => 1,
-                        _ if wlen > max_w => 1,
-                        _ => {
-                            let word = &bytes[start..end];
-                            if let Some(c) = cache.as_deref_mut() {
+                        let wlen = (m.delim >> start).trailing_zeros() as usize;
+                        let end = start + wlen;
+                        if end >= 64 {
+                            bpos = start;
+                            break;
+                        }
+                        if wlen <= 1 || wlen > max_w {
+                            total += u64::from(wlen > 0);
+                        } else {
+                            let word = &bytes[i + start..i + end];
+                            let needs_fold =
+                                lowercase && (m.upper & (((1u64 << wlen) - 1) << start)) != 0;
+                            total += if let Some(c) = cache.as_deref_mut() {
                                 c.count(word, || self.count_ascii_word(word, needs_fold))
                             } else {
                                 self.count_ascii_word(word, needs_fold)
-                            }
+                            };
                         }
-                    };
+                        bpos = end + 1;
+                    }
+                    if bpos > 0 {
+                        let consumed_mask = if bpos == 64 {
+                            u64::MAX
+                        } else {
+                            (1u64 << bpos) - 1
+                        };
+                        total += u64::from((m.punct & consumed_mask).count_ones());
+                        i += bpos;
+                    } else {
+                        total += self.count_ascii_scalar_step(
+                            bytes,
+                            &mut i,
+                            max_w,
+                            class,
+                            cache.as_deref_mut(),
+                        );
+                    }
                 }
             }
         }
         while i < n {
-            let c0 = class[bytes[i] as usize];
-            if c0 >= 2 {
-                total += u64::from(c0 == 3);
+            total +=
+                self.count_ascii_scalar_step(bytes, &mut i, max_w, class, cache.as_deref_mut());
+        }
+        total
+    }
+
+    #[inline(always)]
+    fn count_ascii_scalar_step<'a>(
+        &self,
+        bytes: &'a [u8],
+        pos: &mut usize,
+        max_w: usize,
+        class: &[u8; 128],
+        cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
+        let n = bytes.len();
+        let mut i = *pos;
+        let c0 = class[bytes[i] as usize];
+        if c0 >= 2 {
+            *pos = i + 1;
+            return u64::from(c0 == 3);
+        }
+        let start = i;
+        let mut needs_fold = c0 == 1;
+        i += 1;
+        while i < n {
+            let c = class[bytes[i] as usize];
+            if c == 0 {
                 i += 1;
-                continue;
+            } else if c == 1 {
+                needs_fold = true;
+                i += 1;
+            } else {
+                break;
             }
-            let start = i;
-            let mut needs_fold = c0 == 1;
-            i += 1;
-            while i < n {
-                let c = class[bytes[i] as usize];
-                if c == 0 {
-                    i += 1;
-                } else if c == 1 {
-                    needs_fold = true;
-                    i += 1;
-                } else {
+        }
+        let end = i;
+        if i < n && class[bytes[i] as usize] == 4 {
+            // Rare ignored ASCII control byte inside a word: collect filtered bytes.
+            let mut buf = [0u8; MAX_WORDPIECE_WORD_CHARS];
+            let mut wlen = 0usize;
+            let mut j = start;
+            while j < n {
+                let cj = class[bytes[j] as usize];
+                if cj == 2 || cj == 3 {
                     break;
                 }
-            }
-            let end = i;
-            if i < n && class[bytes[i] as usize] == 4 {
-                // Rare ignored ASCII control byte inside a word: collect filtered bytes.
-                let mut buf = [0u8; MAX_WORDPIECE_WORD_CHARS];
-                let mut wlen = 0usize;
-                let mut j = start;
-                while j < n {
-                    let cj = class[bytes[j] as usize];
-                    if cj == 2 || cj == 3 {
-                        break;
+                if cj != 4 {
+                    if wlen < max_w {
+                        buf[wlen] = if cj == 1 { bytes[j] + 32 } else { bytes[j] };
                     }
-                    if cj != 4 {
-                        if wlen < max_w {
-                            buf[wlen] = if cj == 1 { bytes[j] + 32 } else { bytes[j] };
-                        }
-                        wlen += 1;
-                    }
-                    j += 1;
+                    wlen += 1;
                 }
-                i = j;
-                total += match wlen {
-                    0 => 0,
-                    1 => 1,
-                    _ if wlen > max_w => 1,
-                    _ => {
-                        let slice = &buf[..wlen];
-                        if let Some(hit) = cache.as_deref().and_then(|c| c.get(slice)) {
-                            hit
-                        } else {
-                            self.count_pieces(slice)
-                        }
+                j += 1;
+            }
+            *pos = j;
+            return match wlen {
+                0 => 0,
+                1 => 1,
+                _ if wlen > max_w => 1,
+                _ => {
+                    let slice = &buf[..wlen];
+                    if let Some(hit) = cache.as_deref().and_then(|c| c.get(slice)) {
+                        hit
+                    } else {
+                        self.count_pieces(slice)
                     }
-                };
-                continue;
-            }
-            // Include trailing delimiter count immediately when present.
-            if i < n {
-                total += u64::from(class[bytes[i] as usize] == 3);
-                i += 1;
-            }
-            let wlen = end - start;
-            if wlen <= 1 || wlen > max_w {
-                total += u64::from(wlen > 0);
-            } else {
-                let word = &bytes[start..end];
-                total += if let Some(c) = cache.as_deref_mut() {
+                }
+            };
+        }
+        // Include trailing delimiter count immediately when present.
+        let mut tokens = 0u64;
+        if i < n {
+            tokens += u64::from(class[bytes[i] as usize] == 3);
+            i += 1;
+        }
+        *pos = i;
+        let wlen = end - start;
+        if wlen <= 1 || wlen > max_w {
+            tokens + u64::from(wlen > 0)
+        } else {
+            let word = &bytes[start..end];
+            tokens
+                + if let Some(c) = cache {
                     c.count(word, || self.count_ascii_word(word, needs_fold))
                 } else {
                     self.count_ascii_word(word, needs_fold)
-                };
-            }
+                }
         }
-        total
     }
 
     #[inline(always)]
@@ -1873,5 +1876,36 @@ mod unit_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wordpiece_simd_resumes_cleanly_after_bert_control_bytes() {
+        let spec = serde_json::json!({
+            "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "lowercase": true},
+            "pre_tokenizer": {"type": "BertPreTokenizer"},
+            "added_tokens": [],
+            "model": {
+                "type": "WordPiece",
+                "vocab": {"[UNK]": 0, "hello": 1, "world": 2, "!": 3, ",": 4, "foo": 5, "##bar": 6}
+            }
+        });
+        let wp = WordPiece::try_load(&serde_json::to_vec(&spec).unwrap())
+            .unwrap()
+            .unwrap();
+        let text = format!(
+            "{}\x0c{}\x0b{}\x07{}",
+            "Hello, world! ".repeat(8),
+            "foobar, world! ".repeat(10),
+            "Hello, foobar! ".repeat(10),
+            "world! ".repeat(12),
+        );
+        let got = wp.count_ascii_streaming(text.as_bytes());
+        // Reference: strip \x0c/\x0b/\x07 (BERT clean_text deletes C0 controls except \t/\n/\r).
+        let cleaned: String = text
+            .chars()
+            .filter(|&c| !matches!(c, '\x0c' | '\x0b' | '\x07'))
+            .collect();
+        let expected = wp.count_ascii_streaming(cleaned.as_bytes());
+        assert_eq!(got, expected);
     }
 }

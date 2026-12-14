@@ -2526,3 +2526,28 @@ fn gpt_oss_harmony_controls_are_explicit_and_isolated_from_o200k_base() {
     assert!(Counter::new("anthropic/gpt-oss-20b", strict).is_err());
     assert!(Counter::new("openai/gpt-oss-20b-2099-01-01", strict).is_err());
 }
+
+#[test]
+fn sampled_context_gate_does_not_panic_between_64k_and_128k_bytes() {
+    let gpt = Counter::new("gpt-4o", Options::default()).unwrap();
+    // 70,000 bytes (> 16,384 * 4 = 65,536, < 131,072 so text.len() / 2 < 65,536).
+    let text = "a ".repeat(35_000);
+    let res = gpt
+        .check_context_sampled(
+            &text,
+            0,
+            Some(tocolo::ModelLimits {
+                context_window: Some(16_384),
+                ..Default::default()
+            }),
+            tocolo::SampleOptions {
+                window_bytes: 256,
+                min_strata: 4,
+                max_sample_fraction: 0.25,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(res.context.fits, Some(false));
+    assert!(res.estimate.tokens > 16_384);
+}

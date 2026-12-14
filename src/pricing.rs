@@ -368,33 +368,24 @@ impl PriceSheet {
         if overlay.models.is_empty() {
             return;
         }
-        let mut winning_canon: rustc_hash::FxHashMap<&'static str, String> =
-            rustc_hash::FxHashMap::default();
-        let mut entries: Vec<(String, Rates, Option<&'static str>)> =
-            Vec::with_capacity(overlay.models.len());
-        for (k, v) in overlay.models {
-            let canon_id = match crate::catalog::resolve_model(&k) {
-                Some((canon, false)) => {
-                    winning_canon.insert(canon.id.as_str(), k.clone());
-                    Some(canon.id.as_str())
-                }
-                _ => None,
-            };
-            entries.push((k, v, canon_id));
+        let mut overridden_canons: rustc_hash::FxHashSet<&'static str> =
+            rustc_hash::FxHashSet::default();
+        for k in overlay.models.keys() {
+            if let Some((canon, false)) = crate::catalog::resolve_model(k) {
+                overridden_canons.insert(canon.id.as_str());
+            }
         }
-        if !winning_canon.is_empty() {
+        if !overridden_canons.is_empty() {
             self.models.retain(|existing, _| {
                 !matches!(
                     crate::catalog::resolve_model(existing),
-                    Some((em, false)) if winning_canon.contains_key(em.id.as_str())
+                    Some((em, false)) if overridden_canons.contains(em.id.as_str())
                 )
             });
         }
-        for (k, v, canon_id) in entries {
-            if canon_id.is_none_or(|cid| winning_canon.get(cid).is_some_and(|w| w == &k)) {
-                self.models.insert(k, v);
-            }
-        }
+        // Preserve every distinct key from `overlay` (e.g. direct `"gpt-4o"` alongside gateway
+        // `"openrouter/openai/gpt-4o"`) rather than collapsing them to the lexicographically last key.
+        self.models.extend(overlay.models);
     }
 
     /// Compute an exact [`CostEstimate`] for `id` and `usage`.

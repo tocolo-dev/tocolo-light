@@ -3529,10 +3529,14 @@ impl ByteLevelBpe {
             && norm_no_space_or_quote
             && !any_cross_alpha
             && !any_cross_punct_digit;
-        let punct_space_static_safe =
-            added_nl_safe && stages_nl_safe && norm_no_space_or_quote && !any_cross_punct_digit;
+        let punct_space_static_safe = added_nl_safe
+            && stages_nl_safe
+            && !has_literal_stage
+            && norm_no_space_or_quote
+            && !any_cross_punct_digit;
         let (added_blocking_inline_raw, blocking_inline_max_len) = if added_nl_safe
             && stages_nl_safe
+            && !has_literal_stage
             && !added_no_space_or_quote
             && norm_no_space_or_quote
         {
@@ -4180,8 +4184,8 @@ impl ByteLevelBpe {
     }
 
     #[inline]
-    pub(crate) fn added_single_space_safe(&self) -> bool {
-        self.added_single_space_safe
+    pub(crate) fn can_gpt2_single_space_split(&self) -> bool {
+        !self.has_literal_stage && self.added_single_space_safe
     }
 
     /// Count tokens matching `tokenizers::Tokenizer::encode_fast(text, false).len()`.
@@ -4558,7 +4562,8 @@ impl ByteLevelBpe {
         {
             use rayon::prelude::*;
             // Fires for single-line/minified-JSON inputs, NFKC models, or when added_nl_safe was false.
-            let allow_inline = !self.has_literal_stage;
+            let allow_inline =
+                !self.has_literal_stage && (self.stages_inline_safe || self.stages_gpt2_safe);
             let splits = if self.stages_gpt2_safe {
                 crate::backends::bpe::find_constrained_bpe_splits(
                     text,
@@ -5086,7 +5091,7 @@ impl ByteLevelBpe {
                     });
                     return;
                 }
-                visit_cohere_o200k_ascii_pieces(seg.as_bytes(), |s, e| {
+                visit_cohere_o200k_ascii_pieces(level, seg.as_bytes(), |s, e| {
                     total +=
                         self.count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut()) as u64;
                 });
@@ -5105,8 +5110,11 @@ impl ByteLevelBpe {
 /// Single-pass fused ASCII splitter for `[RightGroupDecimal(3, wb=true), o200k SplitCase]`,
 /// using 64-byte SIMD when active and matching two-stage `visit_stages` on every ASCII input.
 #[inline]
-fn visit_cohere_o200k_ascii_pieces(bytes: &[u8], mut emit: impl FnMut(usize, usize)) {
-    let level = super::simd_scan::SimdLevel::detect();
+fn visit_cohere_o200k_ascii_pieces(
+    level: super::simd_scan::SimdLevel,
+    bytes: &[u8],
+    mut emit: impl FnMut(usize, usize),
+) {
     let n = bytes.len();
     let mut pos = 0usize;
     while pos < n {
@@ -5294,17 +5302,23 @@ impl ByteLevelBpe {
         mut cache: Option<&mut MergeCache<'a>>,
     ) -> u64 {
         let bytes = text.as_bytes();
-        let level = super::simd_scan::SimdLevel::detect();
-        if SIMD_KIND != 0 && level.is_active() && bytes.len() >= 64 {
-            return self.count_scanned_simd_cached::<SIMD_KIND, F>(
-                level,
-                text,
-                lazy_regex,
-                fast_ascii,
-                isolated_gaps,
-                scan,
-                cache,
-            );
+        // GPT-2 ByteLevel models with indentation added tokens (e.g. EXAONE-4.0 `"    "`)
+        // frequently emit 64–120 byte lines; require >= 128 bytes (2 blocks) for GPT-2 SIMD
+        // to amortize the outlined call and guard tail. Check length before detecting SIMD level.
+        let min_simd_len = if SIMD_KIND == 3 { 128 } else { 64 };
+        if SIMD_KIND != 0 && bytes.len() >= min_simd_len {
+            let level = super::simd_scan::SimdLevel::detect();
+            if level.is_active() {
+                return self.count_scanned_simd_cached::<SIMD_KIND, F>(
+                    level,
+                    text,
+                    lazy_regex,
+                    fast_ascii,
+                    isolated_gaps,
+                    scan,
+                    cache,
+                );
+            }
         }
         let right_group3 = matches!(
             fast_ascii,
@@ -5430,7 +5444,11 @@ impl ByteLevelBpe {
         let mut backtrack_errors = 0usize;
         let mut simd_resume = 0usize;
         while pos < bytes.len() {
-            if pos >= simd_resume && bytes[pos] < 0x80 && pos + 64 <= bytes.len() {
+            if pos >= simd_resume
+                && pos >= digit_run_end
+                && bytes[pos] < 0x80
+                && pos + 64 <= bytes.len()
+            {
                 use super::simd_scan::{
                     BlockOutcome, SimdEmit, scan_gpt2_block64, scan_leading_contraction_block64,
                     scan_split_case_block64, skip_non_ascii_run,
@@ -6937,6 +6955,7 @@ fn visit_stages(
                 while pos < bytes.len() {
                     if level.is_active()
                         && pos >= simd_resume
+                        && pos >= digit_run_end
                         && bytes[pos] < 0x80
                         && pos + 64 <= bytes.len()
                     {
@@ -9501,9 +9520,13 @@ mod unit_tests {
                     true
                 });
                 let mut got_pieces = Vec::new();
-                visit_cohere_o200k_ascii_pieces(sample.as_bytes(), |s, e| {
-                    got_pieces.push((s, e));
-                });
+                visit_cohere_o200k_ascii_pieces(
+                    crate::backends::simd_scan::SimdLevel::detect(),
+                    sample.as_bytes(),
+                    |s, e| {
+                        got_pieces.push((s, e));
+                    },
+                );
                 assert_eq!(got_pieces, ref_pieces, "piece mismatch on {sample:?}");
             }
             let mut staged = 0u64;
@@ -9537,12 +9560,63 @@ mod unit_tests {
                     true
                 });
                 let mut got_pieces = Vec::new();
-                visit_cohere_o200k_ascii_pieces(s.as_bytes(), |a, b| {
-                    got_pieces.push((a, b));
-                });
+                visit_cohere_o200k_ascii_pieces(
+                    crate::backends::simd_scan::SimdLevel::detect(),
+                    s.as_bytes(),
+                    |a, b| {
+                        got_pieces.push((a, b));
+                    },
+                );
                 assert_eq!(got_pieces, ref_pieces, "fuzz mismatch on {s:?}");
             }
         }
+    }
+
+    #[test]
+    fn space_bridged_superbpe_parallel_single_line_matches_serial() {
+        let mut vocab = serde_json::Map::new();
+        let (b2u, _) = gpt2_byte_maps();
+        let mut next_id = 0u32;
+        for ch in b2u {
+            vocab.insert(ch.to_string(), serde_json::json!(next_id));
+            next_id += 1;
+        }
+        // Cross-space SuperBPE merges ("ab" + "Ġ" + "cd" -> "abĠcd") that break if split on ' '.
+        for extra in ["ab", "cd", "abĠ", "abĠcd"] {
+            vocab.insert(extra.to_owned(), serde_json::json!(next_id));
+            next_id += 1;
+        }
+        let exaone45_pat = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?(?:\p{L}\p{M}*(?: \p{L}\p{M}*)*)+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]?|\s*[\r\n]|\s+(?!\S)|\s+";
+        let spec = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"Regex": exaone45_pat}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+                ]
+            },
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "vocab": vocab,
+                "merges": ["a b", "c d", "ab Ġ", "abĠ cd"]
+            }
+        });
+        let bpe = ByteLevelBpe::try_load(&serde_json::to_vec(&spec).unwrap(), None)
+            .unwrap()
+            .unwrap();
+        assert!(bpe.stages_nl_safe && !bpe.stages_inline_safe);
+        // > 64 KiB single-line text without `\n` triggers `count_pretokenized(..., true)`.
+        let single_line = "ab cd ".repeat(14_000);
+        assert_eq!(
+            bpe.count(&single_line),
+            bpe.count_pretokenized_serial(&single_line)
+        );
+        assert_eq!(
+            bpe.count_ordinary(&single_line),
+            bpe.count_pretokenized_serial(&single_line)
+        );
     }
 
     #[test]

@@ -76,19 +76,78 @@ impl Spm {
     fn count_serial(&self, text: &str) -> Result<u64, Error> {
         self.count(text)
     }
-    fn token_spans_into(
+    fn count_interior(&self, text: &str) -> Result<u64, Error> {
+        self.count(text)
+    }
+    fn count_interior_with_cache<'a>(
+        &self,
+        text: &'a str,
+        _cache: &mut backends::bpe::MergeCache<'a, (u64, bool)>,
+    ) -> Result<u64, Error> {
+        self.count(text)
+    }
+    fn count_streaming_segment_cached<'a>(
+        &self,
+        text: &'a str,
+        ordinary_only: bool,
+        _skip_user_non_space: bool,
+        _cache: Option<&mut backends::bpe::MergeCache<'a, (u64, bool)>>,
+    ) -> Result<u64, Error> {
+        if ordinary_only {
+            self.count_ordinary(text)
+        } else {
+            self.count_serial(text)
+        }
+    }
+    fn supports_token_spans(&self) -> bool {
+        false
+    }
+    fn append_token_spans_into(
         &self,
         _text: &str,
-        out: &mut Vec<std::ops::Range<usize>>,
+        _base: usize,
+        _out: &mut Vec<std::ops::Range<usize>>,
     ) -> Result<bool, Error> {
-        out.clear();
+        Ok(false)
+    }
+    fn append_token_spans_cached<'a>(
+        &self,
+        _text: &'a str,
+        _base: usize,
+        _cache: Option<&mut backends::bpe::SpanCache<'a>>,
+        _out: &mut Vec<std::ops::Range<usize>>,
+    ) -> Result<bool, Error> {
         Ok(false)
     }
     fn is_byte_bounded(&self) -> bool {
         false
     }
+    fn max_token_bytes(&self) -> Option<u64> {
+        None
+    }
+    fn can_stream_fast(&self) -> bool {
+        false
+    }
+    fn has_user_non_space_in(&self, _text: &str) -> bool {
+        false
+    }
+    fn can_stream_seam(&self) -> bool {
+        false
+    }
+    fn can_stream_metaspace(&self) -> bool {
+        false
+    }
     fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
         None
+    }
+    fn stream_space_cross_prev_all(&self) -> Option<&[bool; 256]> {
+        None
+    }
+    fn can_stream_precompiled_bpe(&self) -> bool {
+        false
+    }
+    fn is_precompiled_bpe_seam(&self, _bytes: &[u8], _pos: usize) -> bool {
+        false
     }
     fn budget_prefix_hint(&self, _text: &str, _budget: u64) -> Option<PrefixHint> {
         None
@@ -2004,6 +2063,8 @@ impl Counter {
             Engine::ClaudeLegacy => Ok(backends::claude_legacy::count_interior(text)),
             Engine::HfMetaspaceBpe(bpe) => Ok(bpe.count_interior(text)),
             Engine::HfUnigram(uni) => Ok(uni.count_interior(text)),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => sp.count_interior(text),
             _ => self.text_tokens(text),
         }
     }
@@ -2153,12 +2214,16 @@ impl Counter {
             return None;
         }
         let is_ascii_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
-        let has_non_ws_after = |pos: usize| -> bool {
+        let has_non_ws_in_prefix = |pos: usize, max_pos: usize| -> bool {
+            if pos > max_pos {
+                return false;
+            }
             let b = bytes[pos];
             if b < 0x80 && !is_ascii_ws(b) {
                 return true;
             }
-            buf[pos..].chars().any(|c| !c.is_whitespace())
+            let end = buf.floor_char_boundary(max_pos.saturating_add(1).min(bytes.len()));
+            pos < end && buf[pos..end].chars().any(|c| !c.is_whitespace())
         };
         let is_safe_nl_next = |pos: usize| -> bool {
             let b = bytes[pos];
@@ -2521,7 +2586,7 @@ impl Counter {
                 })
             }
             Engine::HfBpe(bpe) if bpe.can_gpt2_nl_split() => {
-                let single_sp = bpe.added_single_space_safe();
+                let single_sp = bpe.can_gpt2_single_space_split();
                 (lo..=hi).rev().find(|&pos| {
                     let prev = bytes[pos - 1];
                     if prev == b'\n' {
@@ -2544,8 +2609,8 @@ impl Counter {
             }
             Engine::HfBpe(bpe) => {
                 let gpt2 = bpe.is_gpt2_safe();
-                let single_sp = gpt2 && bpe.added_single_space_safe();
-                let find_cand = |max_pos: usize| {
+                let single_sp = gpt2 && bpe.can_gpt2_single_space_split();
+                let find_cand = |max_pos: usize, allow_indented_nl: bool| {
                     if gpt2 {
                         (lo..=max_pos).rev().find(|&pos| {
                             let prev = bytes[pos - 1];
@@ -2570,21 +2635,23 @@ impl Counter {
                     } else {
                         find_bpe_seam(
                             bpe.can_inline_split_runtime(),
-                            bpe.stages_nl_safe(),
+                            allow_indented_nl && bpe.stages_nl_safe(),
                             false,
                             max_pos,
                         )
                     }
                 };
                 if whole_doc_verified {
-                    return find_cand(hi);
+                    return find_cand(hi, true);
                 }
                 let margin = bpe.blocking_max_len().saturating_add(4);
                 let lim = hi.min(bytes.len().saturating_sub(margin));
                 if lim < lo {
                     return None;
                 }
-                let cand = find_cand(lim)?;
+                // Forbid scanning past `lim` across spaces into unverified trailing bytes where
+                // an incomplete `lstrip: true` token prefix could later consume the `\n`.
+                let cand = find_cand(lim, false)?;
                 if bpe.can_nl_split_in(buf) {
                     return Some(cand);
                 }
@@ -2630,8 +2697,11 @@ impl Counter {
                 }
                 let crosses = bpe.stream_space_cross_prev_runtime();
                 let cand = find_metaspace_seam(crosses, lim)?;
-                if has_non_ws_after(cand) && bpe.can_nl_split_in(buf) {
+                if has_non_ws_in_prefix(cand, lim) && bpe.can_nl_split_in(buf) {
                     return Some(cand);
+                }
+                if !bpe.can_local_raw_nl_fallback() {
+                    return None;
                 }
                 (lo..=lim).rev().find(|&pos| {
                     let prev = bytes[pos - 1];
@@ -2689,7 +2759,7 @@ impl Counter {
                 let cand = (lo..=lim).rev().find(|&pos| {
                     matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
                         && buf.is_char_boundary(pos)
-                        && has_non_ws_after(pos)
+                        && has_non_ws_in_prefix(pos, lim)
                 })?;
                 if wp.can_ws_split_in(buf) {
                     return Some(cand);
@@ -3072,9 +3142,7 @@ impl Counter {
             Engine::HfBpe(bpe) => !bpe.can_erase_input(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_byte_bounded(),
-            #[cfg(feature = "hf-tokenizers")]
-            Engine::HuggingFace(_) => true,
+            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.supports_token_spans(),
             _ => false,
         }
     }
