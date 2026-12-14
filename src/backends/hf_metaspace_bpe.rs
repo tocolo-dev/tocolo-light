@@ -6,10 +6,10 @@
 //! normalizer shared with the native HF-Unigram backend.
 use crate::Error;
 use crate::backends::hf_bpe::{
-    AddedFlags, AddedMatcher, MergeTable, PieceSet, PieceSetBuilder, RawAddedToken, RawMerge,
-    deserialize_hf_json, deserialize_merges_vec, deserialize_vocab_map,
+    AddedFlags, AddedMatcher, MergeTable, PieceSet, RawAddedToken, RawMerge, deserialize_hf_json,
+    deserialize_merges_vec, deserialize_vocab_map,
 };
-use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_into};
+use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_stack};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
 use base64::Engine as _;
 use regex::Regex;
@@ -36,6 +36,15 @@ pub(crate) struct PrecompiledCharsmap {
     /// `b` untouched regardless of following bytes).
     #[cfg(feature = "portable-spm")]
     spm_ascii_standalone: [u64; 2],
+    /// True when NO non-leaf trie slot has edge label `b' '` (`0x20`), proving no charsmap rule
+    /// can start with or consume an ASCII space.
+    #[cfg(feature = "portable-spm")]
+    spm_space_free: bool,
+    /// Bit `b` (`0..128`) is set when some trie rule ends on ASCII byte `b` (or `b == 0`).
+    /// When `spm_space_free` holds and bit `b` is clear, `b` followed by `' '` is guaranteed to
+    /// normalize verbatim as `b`, then `' '` verbatim, with zero cross-boundary charsmap rules.
+    #[cfg(feature = "portable-spm")]
+    spm_ascii_rule_end: [u64; 2],
     /// True when `"\r\n"` is unchanged by both grapheme and per-char matching.
     crlf_identity: bool,
     /// Maximum byte length of any single NUL-delimited replacement entry in `normalized`.
@@ -95,6 +104,10 @@ impl PrecompiledCharsmap {
             ascii_identity: [true; 128],
             #[cfg(feature = "portable-spm")]
             spm_ascii_standalone: [u64::MAX, u64::MAX],
+            #[cfg(feature = "portable-spm")]
+            spm_space_free: true,
+            #[cfg(feature = "portable-spm")]
+            spm_ascii_rule_end: [1u64, 0u64],
             crlf_identity: true,
             max_entry_len,
         };
@@ -110,6 +123,18 @@ impl PrecompiledCharsmap {
                     map.spm_ascii_standalone[(b >> 6) as usize] &= !(1u64 << (b & 63));
                 }
             }
+            for &u in &map.trie[1..] {
+                if (u & (1u32 << 31)) == 0 {
+                    let label = (u & 0xFF) as u8;
+                    if label == b' ' {
+                        map.spm_space_free = false;
+                    }
+                    if label < 128 && da_has_leaf(u as usize) {
+                        map.spm_ascii_rule_end[(label >> 6) as usize] |= 1u64 << (label & 63);
+                    }
+                }
+            }
+            map.spm_space_free &= map.is_spm_ascii_standalone(b' ');
         }
         for b in 0..128u8 {
             let single = [b];
@@ -201,6 +226,23 @@ impl PrecompiledCharsmap {
     #[inline(always)]
     pub(crate) fn is_spm_ascii_standalone(&self, b: u8) -> bool {
         b < 128 && ((self.spm_ascii_standalone[(b >> 6) as usize] >> (b & 63)) & 1) != 0
+    }
+
+    /// True when no charsmap trie rule starts with or consumes ASCII `' '`.
+    #[cfg(feature = "portable-spm")]
+    #[inline(always)]
+    pub(crate) fn can_spm_space_seam(&self) -> bool {
+        self.spm_space_free
+    }
+
+    /// True when ASCII byte `prev` (`!= ' '`) cannot end any charsmap rule, so `prev | ' '`
+    /// (under `can_spm_space_seam()`) emits verbatim `prev` before `' '` with zero crossing rules.
+    #[cfg(feature = "portable-spm")]
+    #[inline(always)]
+    pub(crate) fn is_spm_space_seam_prev(&self, prev: u8) -> bool {
+        prev < 128
+            && prev != b' '
+            && ((self.spm_ascii_rule_end[(prev >> 6) as usize] >> (prev & 63)) & 1) == 0
     }
 
     /// Returns the longest prefix match (`max_by_key(len)` over `common_prefix_search(key)`),
@@ -1081,58 +1123,80 @@ impl MetaspaceBpe {
                 let r_pure = is_pure_sp(right);
                 if l_pure && r_pure {
                     local_max_pure_sp = Some(local_max_pure_sp.map_or(rank, |m| m.max(rank)));
-                } else {
-                    if l_pure || r_pure {
-                        local_min_mixed_sp = local_min_mixed_sp.min(rank);
-                    }
-                    if !local_sp2_mixed && concat.contains("▁▁") {
-                        local_sp2_mixed = true;
-                    }
+                } else if l_pure || r_pure {
+                    local_min_mixed_sp = local_min_mixed_sp.min(rank);
                 }
-                // Mark every adjacent (char(a), char(b)) pair appearing inside any merged vocab token.
-                let mut prev_mapped: Option<u8> = None;
-                for ch in concat.chars() {
-                    let cur = if ch == '▁' {
-                        Some(b' ')
-                    } else if (ch as u32) < 128 && ch != ' ' {
-                        Some(ch as u8)
-                    } else {
-                        None
-                    };
-                    if let (Some(a), Some(b)) = (prev_mapped, cur) {
-                        local_cross[((a as usize) << 1) | ((b as usize) >> 6)] |= 1u64 << (b & 63);
-                    }
-                    prev_mapped = cur;
-                }
+                // Single UTF-8 byte pass computing `ascii_cross`, `sp_cross_prev`,
+                // `nl_isolated`, and `has_sp2_mixed` without extra scans or `chars()` decoding.
                 let cbytes = concat.as_bytes();
-                if cbytes.len() > 3 {
-                    let mut pos = 1usize;
-                    while pos + 3 <= cbytes.len() {
-                        if &cbytes[pos..pos + 3] == SP_BYTES {
-                            if pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES {
-                                local_sp[cbytes[pos - 1] as usize] = true;
-                                if let Some(ref bf) = byte_fallback_ids
-                                    && pos >= 6
-                                    && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
-                                    && bf[fb as usize] != NONE
-                                {
-                                    local_sp[fb as usize] = true;
-                                }
-                                if let Some(unk) = unk_token_str
-                                    && cbytes[..pos].ends_with(unk.as_bytes())
-                                {
-                                    local_sp = [true; 256];
-                                }
-                            }
-                            pos += 3;
+                let clen = cbytes.len();
+                let mut prev_mapped: u8 = 0xFF;
+                let mut has_nl = false;
+                let mut has_non_nl = false;
+                let mut has_lt = false;
+                let mut pos = 0usize;
+                while pos < clen {
+                    let b = cbytes[pos];
+                    if b < 128 {
+                        if b == b'\n' {
+                            has_nl = true;
                         } else {
-                            pos += 1;
+                            has_non_nl = true;
+                            if b == b'<' {
+                                has_lt = true;
+                            }
                         }
+                        let cur = if b != b' ' { b } else { 0xFF };
+                        if prev_mapped != 0xFF && cur != 0xFF {
+                            local_cross[((prev_mapped as usize) << 1) | ((cur as usize) >> 6)] |=
+                                1u64 << (cur & 63);
+                        }
+                        prev_mapped = cur;
+                        pos += 1;
+                    } else if b == SP_BYTES[0]
+                        && pos + 3 <= clen
+                        && cbytes[pos + 1] == SP_BYTES[1]
+                        && cbytes[pos + 2] == SP_BYTES[2]
+                    {
+                        has_non_nl = true;
+                        if prev_mapped != 0xFF {
+                            local_cross[((prev_mapped as usize) << 1) | ((b' ' as usize) >> 6)] |=
+                                1u64 << (b' ' & 63);
+                            if prev_mapped == b' ' && !(l_pure && r_pure) {
+                                local_sp2_mixed = true;
+                            }
+                        }
+                        if pos >= 1 && (pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES) {
+                            local_sp[cbytes[pos - 1] as usize] = true;
+                            if let Some(ref bf) = byte_fallback_ids
+                                && pos >= 6
+                                && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
+                                && bf[fb as usize] != NONE
+                            {
+                                local_sp[fb as usize] = true;
+                            }
+                            if let Some(unk) = unk_token_str
+                                && cbytes[..pos].ends_with(unk.as_bytes())
+                            {
+                                local_sp = [true; 256];
+                            }
+                        }
+                        prev_mapped = b' ';
+                        pos += 3;
+                    } else {
+                        has_non_nl = true;
+                        prev_mapped = 0xFF;
+                        pos += match b {
+                            0x80..=0xDF => 2,
+                            0xE0..=0xEF => 3,
+                            _ => 4,
+                        };
                     }
                 }
                 if local_nl
-                    && ((cbytes.contains(&b'\n') && cbytes.iter().any(|&b| b != b'\n'))
+                    && ((has_nl && has_non_nl)
                         || (has_nl_fallback
+                            && has_lt
                             && concat.contains("<0x0A>")
                             && !concat.replace("<0x0A>", "").is_empty()))
                 {
@@ -1151,7 +1215,7 @@ impl MetaspaceBpe {
             })
         };
 
-        let (merges, mut sp_cross_prev, nl_isolated, sp_runs_dominant) = {
+        let (merges, merge_tree, mut sp_cross_prev, nl_isolated, sp_runs_dominant) = {
             #[cfg(feature = "parallel")]
             let resolved_chunks =
                 if parsed.model.merges.len() >= 16_384 && rayon::current_num_threads() > 1 {
@@ -1196,15 +1260,25 @@ impl MetaspaceBpe {
                     min_mixed_sp = min_mixed_sp.min(chunk.min_mixed_sp_rank);
                 }
                 let dominant = !has_sp2_mixed && max_pure_sp.is_some_and(|r| r < min_mixed_sp);
-                (
-                    MergeTable::build_iter(
-                        total,
+                let merges = MergeTable::build_iter(
+                    total,
+                    chunks.iter().flat_map(|c| c.entries.iter().copied()),
+                )?;
+                let tree = if total <= parsed.model.vocab.len() + parsed.model.vocab.len() / 4 {
+                    merges.verify_merge_tree(
+                        parsed.model.vocab.len(),
+                        parsed.model.vocab.values().copied(),
+                        ascii_ids
+                            .iter()
+                            .copied()
+                            .filter(|&id| id != NONE)
+                            .chain(char_ids.values().copied()),
                         chunks.iter().flat_map(|c| c.entries.iter().copied()),
-                    )?,
-                    sp_cross_prev,
-                    nl_isolated,
-                    dominant,
-                )
+                    )
+                } else {
+                    None
+                };
+                (merges, tree, sp_cross_prev, nl_isolated, dominant)
             } else {
                 let Some(res) = resolve_slice(&parsed.model.merges, 0) else {
                     return Ok(None);
@@ -1216,12 +1290,25 @@ impl MetaspaceBpe {
                     && res
                         .max_pure_sp_rank
                         .is_some_and(|r| r < res.min_mixed_sp_rank);
-                (
-                    MergeTable::build(res.entries)?,
-                    res.sp_cross_prev,
-                    res.nl_isolated,
-                    dominant,
-                )
+                let merges =
+                    MergeTable::build_iter(res.entries.len(), res.entries.iter().copied())?;
+                let tree = if res.entries.len()
+                    <= parsed.model.vocab.len() + parsed.model.vocab.len() / 4
+                {
+                    merges.verify_merge_tree(
+                        parsed.model.vocab.len(),
+                        parsed.model.vocab.values().copied(),
+                        ascii_ids
+                            .iter()
+                            .copied()
+                            .filter(|&id| id != NONE)
+                            .chain(char_ids.values().copied()),
+                        res.entries.iter().copied(),
+                    )
+                } else {
+                    None
+                };
+                (merges, tree, res.sp_cross_prev, res.nl_isolated, dominant)
             }
 
             #[cfg(not(feature = "parallel"))]
@@ -1236,12 +1323,25 @@ impl MetaspaceBpe {
                     && res
                         .max_pure_sp_rank
                         .is_some_and(|r| r < res.min_mixed_sp_rank);
-                (
-                    MergeTable::build(res.entries)?,
-                    res.sp_cross_prev,
-                    res.nl_isolated,
-                    dominant,
-                )
+                let merges =
+                    MergeTable::build_iter(res.entries.len(), res.entries.iter().copied())?;
+                let tree = if res.entries.len()
+                    <= parsed.model.vocab.len() + parsed.model.vocab.len() / 4
+                {
+                    merges.verify_merge_tree(
+                        parsed.model.vocab.len(),
+                        parsed.model.vocab.values().copied(),
+                        ascii_ids
+                            .iter()
+                            .copied()
+                            .filter(|&id| id != NONE)
+                            .chain(char_ids.values().copied()),
+                        res.entries.iter().copied(),
+                    )
+                } else {
+                    None
+                };
+                (merges, tree, res.sp_cross_prev, res.nl_isolated, dominant)
             }
         };
 
@@ -1573,6 +1673,24 @@ impl MetaspaceBpe {
             let raw_len = len - 2 * sp_count;
             (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw_len)
         };
+        let lookup_char_id = |ch: char| -> u32 {
+            if (ch as u32) < 128 {
+                model.ascii_ids[ch as usize]
+            } else if ch == '▁' {
+                model.sp_id
+            } else {
+                model.char_ids.get(&ch).copied().unwrap_or(NONE)
+            }
+        };
+        let ascii_sp_key = |ch: char| -> Option<usize> {
+            if ch == '▁' {
+                Some(b' ' as usize)
+            } else if (ch as u32) < 128 && ch != ' ' {
+                Some(ch as usize)
+            } else {
+                None
+            }
+        };
         let is_verified_single = |key: &str| -> bool {
             let mut chars = key.chars();
             let Some(c0) = chars.next() else {
@@ -1582,97 +1700,171 @@ impl MetaspaceBpe {
                 // Every single-scalar vocab key is in `ascii_ids` / `char_ids` (including `sp_id`).
                 return true;
             };
-            if chars.next().is_none() {
-                let id0 = if (c0 as u32) < 128 {
-                    model.ascii_ids[c0 as usize]
-                } else if c0 == '▁' {
-                    model.sp_id
-                } else {
-                    model.char_ids.get(&c0).copied().unwrap_or(NONE)
-                };
+            let Some(c2) = chars.next() else {
+                let id0 = lookup_char_id(c0);
                 if id0 != NONE {
-                    let id1 = if (c1 as u32) < 128 {
-                        model.ascii_ids[c1 as usize]
-                    } else if c1 == '▁' {
-                        model.sp_id
-                    } else {
-                        model.char_ids.get(&c1).copied().unwrap_or(NONE)
-                    };
+                    let id1 = lookup_char_id(c1);
                     if id1 != NONE {
                         return model.merges.get(id0, id1).is_some();
+                    }
+                }
+                return model.count_bpe_chunk_uncached(key, false, false) == 1;
+            };
+            if chars.next().is_none() {
+                let id0 = lookup_char_id(c0);
+                if id0 != NONE {
+                    let id1 = lookup_char_id(c1);
+                    if id1 != NONE {
+                        let id2 = lookup_char_id(c2);
+                        if id2 != NONE {
+                            let m0 = match (ascii_sp_key(c0), ascii_sp_key(c1)) {
+                                (Some(a), Some(b)) => {
+                                    let e = model.ascii_sp_pairs[(a << 7) | b];
+                                    (e.0 != NONE).then_some(e)
+                                }
+                                _ => model.merges.get(id0, id1),
+                            };
+                            let m1 = match (ascii_sp_key(c1), ascii_sp_key(c2)) {
+                                (Some(a), Some(b)) => {
+                                    let e = model.ascii_sp_pairs[(a << 7) | b];
+                                    (e.0 != NONE).then_some(e)
+                                }
+                                _ => model.merges.get(id1, id2),
+                            };
+                            return match (m0, m1) {
+                                (None, None) => false,
+                                (Some((_, mid0)), None) => model.merges.get(mid0, id2).is_some(),
+                                (None, Some((_, mid1))) => model.merges.get(id0, mid1).is_some(),
+                                (Some((r0, mid0)), Some((r1, mid1))) => {
+                                    if r0 <= r1 {
+                                        model.merges.get(mid0, id2).is_some()
+                                    } else {
+                                        model.merges.get(id0, mid1).is_some()
+                                    }
+                                }
+                            };
+                        }
                     }
                 }
             }
             model.count_bpe_chunk_uncached(key, false, false) == 1
         };
-        #[cfg(feature = "parallel")]
-        let verified_with_id: Vec<(u32, &str)> = {
-            use rayon::prelude::*;
-            let keys: Vec<(&str, u32)> = parsed
-                .model
-                .vocab
-                .iter()
-                .filter(|(k, _)| qualifies_verified(k))
-                .map(|(k, &id)| (k.as_ref(), id))
-                .collect();
-            keys.par_iter()
-                .filter_map(|&(key, id)| is_verified_single(key).then_some((id, key)))
-                .collect()
-        };
-        #[cfg(not(feature = "parallel"))]
-        let verified_with_id: Vec<(u32, &str)> = parsed
-            .model
-            .vocab
-            .iter()
-            .filter_map(|(key, &id)| {
-                if qualifies_verified(key.as_ref()) && is_verified_single(key.as_ref()) {
-                    Some((id, key.as_ref()))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if !verified_with_id.is_empty() {
-            let dual_entries = index_raw_spaces && !raw_only_verified;
-            let mut builder = PieceSetBuilder::with_capacity(
-                verified_with_id
-                    .len()
-                    .saturating_mul(if dual_entries { 2 } else { 1 }),
-                verified_with_id
-                    .len()
-                    .saturating_mul(if dual_entries { 16 } else { 8 }),
-            )?;
-            let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
-            for &(id, key) in &verified_with_id {
-                // When raw text is probed directly (`index_raw_spaces`), exclude pieces
-                // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
-                // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
-                if !index_raw_spaces || !key.contains(' ') {
-                    let prio = u64::from(u32::MAX - id);
-                    if raw_only_verified {
-                        if replace_sp_bytes_into(key.as_bytes(), &mut scratch) {
-                            if scratch.len() <= VERIFIED_SINGLE_MAX_BYTES {
-                                builder.insert_with_priority(&scratch, prio)?;
-                            }
-                        } else if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
-                            builder.insert_with_priority(key.as_bytes(), prio)?;
-                        }
+        let dual_entries = index_raw_spaces && !raw_only_verified;
+        let verified_with_id: Vec<(u32, &str)> = if let Some(tree) = merge_tree {
+            let mut verified_keys: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
+            let mut uncertain: Vec<(&str, u32)> = Vec::new();
+            let all_chars_direct = |key: &str| -> bool {
+                key.chars().all(|ch| {
+                    if (ch as u32) < 128 {
+                        model.ascii_ids[ch as usize] != NONE
                     } else {
-                        if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
-                            builder.insert_with_priority(key.as_bytes(), prio)?;
-                        }
-                        if index_raw_spaces
-                            && replace_sp_bytes_into(key.as_bytes(), &mut scratch)
-                            && scratch.len() <= VERIFIED_SINGLE_MAX_BYTES
-                        {
-                            builder.insert_with_priority(&scratch, prio)?;
+                        model.char_ids.contains_key(&ch)
+                    }
+                })
+            };
+            for (key, &id) in &parsed.model.vocab {
+                let k = key.as_ref();
+                if !qualifies_verified(k) {
+                    continue;
+                }
+                if tree.is_verified(id) {
+                    verified_keys.push((id, k));
+                } else if tree.has_merge_output(id) || !all_chars_direct(k) {
+                    uncertain.push((k, id));
+                }
+            }
+            if !uncertain.is_empty() {
+                #[cfg(feature = "parallel")]
+                if uncertain.len() >= 512 && rayon::current_num_threads() > 1 {
+                    use rayon::prelude::*;
+                    let extra: Vec<(u32, &str)> = uncertain
+                        .par_iter()
+                        .filter_map(|&(key, id)| is_verified_single(key).then_some((id, key)))
+                        .collect();
+                    verified_keys.extend(extra);
+                } else {
+                    for (key, id) in uncertain {
+                        if is_verified_single(key) {
+                            verified_keys.push((id, key));
                         }
                     }
                 }
+                #[cfg(not(feature = "parallel"))]
+                for (key, id) in uncertain {
+                    if is_verified_single(key) {
+                        verified_keys.push((id, key));
+                    }
+                }
             }
-            if !builder.is_empty() {
-                model.verified_single = Some(builder.finish());
+            verified_keys
+        } else {
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                let keys: Vec<(&str, u32)> = parsed
+                    .model
+                    .vocab
+                    .iter()
+                    .filter(|(k, _)| qualifies_verified(k))
+                    .map(|(k, &id)| (k.as_ref(), id))
+                    .collect();
+                keys.par_iter()
+                    .filter_map(|&(key, id)| is_verified_single(key).then_some((id, key)))
+                    .collect()
             }
+            #[cfg(not(feature = "parallel"))]
+            {
+                parsed
+                    .model
+                    .vocab
+                    .iter()
+                    .filter_map(|(key, &id)| {
+                        if qualifies_verified(key.as_ref()) && is_verified_single(key.as_ref()) {
+                            Some((id, key.as_ref()))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            }
+        };
+        if !verified_with_id.is_empty() {
+            let expected = verified_with_id
+                .len()
+                .saturating_mul(if dual_entries { 2 } else { 1 });
+            model.verified_single = PieceSet::build_from_slice(
+                &verified_with_id,
+                expected,
+                raw_only_verified,
+                |&(id, key), push| {
+                    // When raw text is probed directly (`index_raw_spaces`), exclude pieces
+                    // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
+                    // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
+                    if !index_raw_spaces || !key.contains(' ') {
+                        let prio = u64::from(u32::MAX - id);
+                        let mut scratch = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                        if raw_only_verified {
+                            match replace_sp_bytes_stack(key.as_bytes(), &mut scratch) {
+                                Some(Some(n)) => push(&scratch[..n], prio),
+                                Some(None) if key.len() <= VERIFIED_SINGLE_MAX_BYTES => {
+                                    push(key.as_bytes(), prio);
+                                }
+                                _ => {}
+                            }
+                        } else {
+                            if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                                push(key.as_bytes(), prio);
+                            }
+                            if index_raw_spaces
+                                && let Some(Some(n)) =
+                                    replace_sp_bytes_stack(key.as_bytes(), &mut scratch)
+                            {
+                                push(&scratch[..n], prio);
+                            }
+                        }
+                    }
+                },
+            )?;
         }
 
         Ok(Some(model))

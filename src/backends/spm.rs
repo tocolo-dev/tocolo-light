@@ -2,9 +2,9 @@
 //! BPE uses a heap of adjacent merges, with leftmost tie-breaking and frozen
 //! user-defined pieces. Normalization runs once before the first merge.
 use crate::Error;
-use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder};
+use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet};
 use crate::backends::hf_metaspace_bpe::{PrecompiledCharsmap, visit_special_runs};
-use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_into};
+use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_stack};
 use crate::backends::{SP_BYTES, bpe::MergeCache};
 use aho_corasick::{AhoCorasick, MatchKind};
 use rustc_hash::FxHashSet;
@@ -365,6 +365,35 @@ impl PieceTable {
             let raw_len = len - 2 * sp_count;
             (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw_len)
         };
+        // Fast O(1) verification for 1-, 2-, and 3-scalar `Normal` pieces already in `table`:
+        // - 1-scalar: trivially `contains_normal(slice) == true`.
+        // - 2-scalar: the sole adjacent pair IS `slice` itself (`Normal`), so it always merges.
+        // - 3-scalar `[c0, c1, c2]`: merges to 1 token iff either `(c0, c1)` or `(c1, c2)` is `Normal`
+        //   (the remaining 2-symbol pair is then `slice` itself, which is already `Normal`).
+        let is_verified_normal = |slice: &[u8]| -> bool {
+            let mut n_chars = 0usize;
+            let mut offsets = [0usize; 4];
+            let mut p = 0usize;
+            while p < slice.len() {
+                if n_chars == 3 {
+                    return merges_to_single_known_token(&table, slice);
+                }
+                offsets[n_chars] = p;
+                n_chars += 1;
+                p += match slice[p] {
+                    0..=0x7f => 1,
+                    0x80..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    _ => 4,
+                };
+            }
+            if n_chars <= 2 {
+                return true;
+            }
+            // Exactly 3 scalars: check whether either adjacent 2-scalar prefix/suffix is `Normal`.
+            table.normal_score_key(&slice[..offsets[2]]).is_some()
+                || table.normal_score_key(&slice[offsets[1]..]).is_some()
+        };
         #[cfg(feature = "parallel")]
         let verified: Vec<(u32, usize)> = {
             use rayon::prelude::*;
@@ -381,7 +410,7 @@ impl PieceTable {
                     }
                     let mut inline_buf = [0u8; 8];
                     let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                    (qualifies_verified(slice) && merges_to_single_known_token(&table, slice))
+                    (qualifies_verified(slice) && is_verified_normal(slice))
                         .then_some((slot.score_key, slot_idx))
                 })
                 .collect()
@@ -400,39 +429,48 @@ impl PieceTable {
                         return None;
                     }
                     let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                    (qualifies_verified(slice) && merges_to_single_known_token(&table, slice))
+                    (qualifies_verified(slice) && is_verified_normal(slice))
                         .then_some((slot.score_key, slot_idx))
                 })
                 .collect()
         };
         if !verified.is_empty() {
-            let mut builder = PieceSetBuilder::with_capacity(
-                verified.len().saturating_mul(2),
-                verified.len().saturating_mul(16),
-            )?;
-            let mut scratch = Vec::with_capacity(VERIFIED_SINGLE_MAX_BYTES);
-            let mut inline_buf = [0u8; 8];
-            for &(score_key, slot_idx) in &verified {
-                let slot = table.slots[slot_idx];
+            for &(_, slot_idx) in &verified {
                 table.slots[slot_idx].len_tag |= VERIFIED_SINGLE_BIT;
-                let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                // Exclude pieces containing literal ASCII `' '` from raw pre-escape lookup,
-                // and track priority by `score_key` so highest-frequency pieces win L1 `hot_short`.
-                if !slice.contains(&b' ') {
-                    let prio = u64::from(score_key);
-                    if slice.len() <= VERIFIED_SINGLE_MAX_BYTES {
-                        builder.insert_with_priority(slice, prio)?;
-                    }
-                    if replace_sp_bytes_into(slice, &mut scratch)
-                        && scratch.len() <= VERIFIED_SINGLE_MAX_BYTES
-                    {
-                        builder.insert_with_priority(&scratch, prio)?;
-                    }
-                }
             }
-            if !builder.is_empty() {
-                table.verified_raw_single = Some(builder.finish());
-            }
+            // Normalized `▁` lookups already check `VERIFIED_SINGLE_BIT` in `table.slots`;
+            // `verified_raw_single` is only probed on raw pre-escape bytes (`" word"`), so store
+            // only raw unescaped forms and skip 1-2 byte known ASCII pairs handled by L2 tables.
+            let slots_ref = &table.slots;
+            let arena_ref = &table.arena;
+            let ascii_sp_known = &table.ascii_sp_known;
+            table.verified_raw_single = PieceSet::build_from_slice(
+                &verified,
+                verified.len(),
+                true,
+                |&(score_key, slot_idx), push| {
+                    let slot = slots_ref[slot_idx];
+                    let mut inline_buf = [0u8; 8];
+                    let slice = slot_bytes(slot, arena_ref, &mut inline_buf);
+                    if !slice.contains(&b' ') {
+                        let mut scratch = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                        let raw: &[u8] = match replace_sp_bytes_stack(slice, &mut scratch) {
+                            Some(Some(n)) => &scratch[..n],
+                            Some(None) if slice.len() <= VERIFIED_SINGLE_MAX_BYTES => slice,
+                            _ => return,
+                        };
+                        let skip_l2_ascii =
+                            (raw.len() == 1 && raw[0] < 128 && ascii_sp_known[raw[0] as usize])
+                                || (raw.len() == 2
+                                    && (raw[0] | raw[1]) < 128
+                                    && ascii_sp_known[raw[0] as usize]
+                                    && ascii_sp_known[raw[1] as usize]);
+                        if !skip_l2_ascii {
+                            push(raw, u64::from(score_key));
+                        }
+                    }
+                },
+            )?;
         }
         Ok(table)
     }
@@ -1055,6 +1093,28 @@ impl Processor {
         self.count_with_parallel(text, false)
     }
 
+    /// Count an interior stream/seam segment (`is_first == false`), suppressing `add_dummy_prefix`
+    /// on `identity_dummy_prefix` (Mistral v1 / `mistral-embed`) and `precompiled_bpe` (Parakeet v2).
+    pub(crate) fn count_interior(&self, text: &str) -> Result<u64, Error> {
+        if text.is_empty() {
+            return Ok(0);
+        }
+        if let Some(table) = &self.bpe_table {
+            if self.identity_dummy_prefix && self.user_pieces_streamable {
+                if text.len() >= NONE as usize {
+                    return Err(Error::Invalid(
+                        "input exceeds SentencePiece 4 GiB limit".into(),
+                    ));
+                }
+                return self.count_streaming_top_serial_ex(table, text, false);
+            }
+            if let Some((cm, _)) = &self.precompiled_bpe {
+                return self.count_precompiled_bpe(table, cm, false, text, false);
+            }
+        }
+        self.count(text)
+    }
+
     fn count_with_parallel(&self, text: &str, allow_parallel: bool) -> Result<u64, Error> {
         let Some(table) = &self.bpe_table else {
             #[cfg(feature = "parallel")]
@@ -1328,10 +1388,56 @@ impl Processor {
             && self.bpe_table.as_ref().is_some_and(|t| t.nl_isolated)
     }
 
+    /// True when `SentencePiece` BPE supports zero-crossing metaspace (`\n` / `' '`) stream seams
+    /// (including `identity_dummy_prefix` models such as `mistral-embed` via `count_interior`).
+    pub(crate) fn can_stream_metaspace(&self) -> bool {
+        (self.identity_spaces || self.identity_dummy_prefix)
+            && self.user_pieces_streamable
+            && self.byte_fallback
+            && self.user_non_space_no_nl
+            && self.bpe_table.as_ref().is_some_and(|t| t.nl_isolated)
+    }
+
+    /// True when `precompiled_bpe` (e.g. `nvidia/parakeet-tdt-0.6b-v2`) supports ASCII space seams
+    /// (`prev | ' '` where no charsmap rule consumes `' '` or ends on `prev`).
+    pub(crate) fn can_stream_precompiled_bpe(&self) -> bool {
+        self.bpe_table.is_some()
+            && self
+                .precompiled_bpe
+                .as_ref()
+                .is_some_and(|(cm, _)| cm.can_spm_space_seam())
+    }
+
+    pub(crate) fn can_stream_seam(&self) -> bool {
+        self.can_stream_metaspace() || self.can_stream_precompiled_bpe()
+    }
+
+    #[inline]
+    pub(crate) fn is_precompiled_bpe_seam(&self, bytes: &[u8], pos: usize) -> bool {
+        let (Some(table), Some((cm, _))) = (&self.bpe_table, &self.precompiled_bpe) else {
+            return false;
+        };
+        if pos == 0 || pos >= bytes.len() || bytes[pos] != b' ' || !cm.can_spm_space_seam() {
+            return false;
+        }
+        let prev = bytes[pos - 1];
+        cm.is_spm_space_seam_prev(prev)
+            && !table.sp_cross_prev[prev as usize]
+            && (self.byte_fallback || table.ascii_known[prev as usize])
+    }
+
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
         // Streamable user pieces containing spaces are pure ▁ runs. A cut
         // before a run (never inside it) cannot split one of these pieces.
         if self.is_nl_isolated() {
+            self.bpe_table.as_ref().map(|t| &t.sp_cross_prev)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn stream_space_cross_prev_all(&self) -> Option<&[bool; 256]> {
+        if self.can_stream_metaspace() {
             self.bpe_table.as_ref().map(|t| &t.sp_cross_prev)
         } else {
             None
@@ -1892,14 +1998,14 @@ impl Processor {
         };
         #[cfg(feature = "parallel")]
         if allow_parallel
-            && cm.is_spm_ascii_standalone(b' ')
+            && cm.can_spm_space_seam()
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
             let splits = crate::backends::find_parallel_splits(
                 text,
                 crate::backends::PARALLEL_MIN_CHUNK_BYTES,
                 |bytes, start, limit| {
-                    let lim = limit.min(bytes.len().saturating_sub(1));
+                    let lim = limit.min(bytes.len());
                     let mut scan = start.max(1);
                     while scan < lim {
                         let Some(rel) = memchr::memchr(b' ', &bytes[scan..lim]) else {
@@ -1907,11 +2013,7 @@ impl Processor {
                         };
                         let pos = scan + rel;
                         let prev = bytes[pos - 1];
-                        let next = bytes[pos + 1];
-                        if prev != b' '
-                            && next != b' '
-                            && cm.is_spm_ascii_standalone(prev)
-                            && cm.is_spm_ascii_standalone(next)
+                        if cm.is_spm_space_seam_prev(prev)
                             && !table.sp_cross_prev[prev as usize]
                             && (self.byte_fallback || table.ascii_known[prev as usize])
                         {

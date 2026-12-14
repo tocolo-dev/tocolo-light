@@ -25,6 +25,7 @@ struct StreamState {
     chunk_count: u64,
     has_flushed: bool,
     last_seam_scan_pos: usize,
+    kimi: crate::backends::ranked::KimiStreamState,
     pending_utf8: [u8; 4],
     pending_utf8_len: u8,
     finished: bool,
@@ -40,6 +41,7 @@ impl Default for StreamState {
             chunk_count: 0,
             has_flushed: false,
             last_seam_scan_pos: 0,
+            kimi: crate::backends::ranked::KimiStreamState::default(),
             pending_utf8: [0u8; 4],
             pending_utf8_len: 0,
             finished: false,
@@ -60,6 +62,7 @@ impl StreamState {
         self.chunk_count = 0;
         self.has_flushed = false;
         self.last_seam_scan_pos = 0;
+        self.kimi = crate::backends::ranked::KimiStreamState::default();
         self.pending_utf8_len = 0;
         self.finished = false;
     }
@@ -224,6 +227,29 @@ impl StreamState {
 
         let mut flush_plan: Option<(usize, usize, u64)> = None;
         let mut new_scan_pos = self.last_seam_scan_pos;
+        let is_kimi = counter.is_kimi();
+        let mut kimi_next = self.kimi;
+
+        // For Kimi, flush any completed 400k-scalar window or 25k-scalar run hard resets first
+        // (CoreBPE ordinary counting is infallible so state stays exact across arbitrary lengths).
+        if is_kimi && self.kimi.may_hard_split(self.tail.len()) {
+            while self.kimi.may_hard_split(self.tail.len())
+                && let (Some(cut), next_state) = self.kimi.step_chunk(&self.tail)
+            {
+                let seg_tokens = counter.count_kimi_ordinary(&self.tail[..cut]);
+                self.confirmed_tokens = self.confirmed_tokens.saturating_add(seg_tokens);
+                self.tail.drain(..cut);
+                self.has_flushed = true;
+                self.kimi = next_state;
+                self.last_seam_scan_pos = 0;
+                new_scan_pos = 0;
+            }
+            if self.tail.capacity() > SHRINK_TAIL_CAPACITY_BYTES && self.tail.len() <= 1024 {
+                self.tail.shrink_to(1024);
+            }
+            kimi_next = self.kimi;
+        }
+
         let flush_threshold = if eager_count {
             EAGER_FLUSH_THRESHOLD_BYTES
         } else {
@@ -238,7 +264,10 @@ impl StreamState {
         };
         let keep_tail = base_keep_tail.max(counter.stream_blocking_tail_margin());
 
-        if self.tail.len() >= flush_threshold && self.tail.len() > keep_tail {
+        // On Kimi, only seam-flush when well clear (>= 64 B) of a 400k window or 25k run reset.
+        let seam_allowed = !is_kimi || self.kimi.safe_for_seam(self.tail.len(), 64);
+
+        if seam_allowed && self.tail.len() >= flush_threshold && self.tail.len() > keep_tail {
             let max_cut = self.tail.floor_char_boundary(self.tail.len() - keep_tail);
             // Because `keep_tail` preserves lookahead bytes beyond `max_cut`, only `last_seam_scan_pos`
             // itself (plus 1 byte for boundary lookahead) can become newly flushable.
@@ -246,7 +275,15 @@ impl StreamState {
             if min_cut <= max_cut
                 && let Some(cut) = counter.find_stream_flush_cut(&self.tail, min_cut, max_cut)
             {
-                match counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false) {
+                let res = if is_kimi {
+                    let (hard, next_state) = self.kimi.step_chunk(&self.tail[..cut]);
+                    debug_assert!(hard.is_none());
+                    kimi_next = next_state;
+                    Ok(counter.count_kimi_ordinary(&self.tail[..cut]))
+                } else {
+                    counter.count_stream_segment(&self.tail[..cut], !self.has_flushed, false)
+                };
+                match res {
                     Ok(seg_tokens) => {
                         flush_plan = Some((cut, max_cut, seg_tokens));
                     }
@@ -266,7 +303,12 @@ impl StreamState {
         let total = match (flush_plan, eager_count) {
             (Some((cut, max_cut, seg_tokens)), true) => {
                 let pending = if cut < self.tail.len() {
-                    match counter.count_stream_segment(&self.tail[cut..], false, true) {
+                    let res = if is_kimi {
+                        Ok(counter.count_kimi_tail(&self.tail[cut..], kimi_next))
+                    } else {
+                        counter.count_stream_segment(&self.tail[cut..], false, true)
+                    };
+                    match res {
                         Ok(n) => n,
                         Err(e) => {
                             self.tail.truncate(old_tail_len);
@@ -284,6 +326,7 @@ impl StreamState {
                     self.tail.shrink_to(1024);
                 }
                 self.has_flushed = true;
+                self.kimi = kimi_next;
                 self.last_seam_scan_pos = max_cut.saturating_sub(cut);
                 Some(next_confirmed.saturating_add(pending))
             }
@@ -295,6 +338,7 @@ impl StreamState {
                     self.tail.shrink_to(1024);
                 }
                 self.has_flushed = true;
+                self.kimi = kimi_next;
                 self.last_seam_scan_pos = max_cut.saturating_sub(cut);
                 if self.tail.is_empty() && next_confirmed != UNCACHED {
                     self.cached_total.store(next_confirmed, Ordering::Relaxed);
@@ -335,6 +379,8 @@ impl StreamState {
     fn compute_tokens(&self, counter: &Counter) -> Result<u64, Error> {
         let pending = if self.tail.is_empty() {
             0
+        } else if counter.is_kimi() {
+            counter.count_kimi_tail(&self.tail, self.kimi)
         } else {
             counter.count_stream_segment(&self.tail, !self.has_flushed, true)?
         };
@@ -939,6 +985,7 @@ mod tests {
             "Qwen/Qwen3-0.6B",
             "Amazon-FMR/Ergo",
             "google/gemma-4-12B-it",
+            "moonshotai/Kimi-K3.1-Pro",
             "sentence-transformers/all-mpnet-base-v2",
             "microsoft/Phi-3.5-mini-instruct",
             "ibm-granite/granite-embedding-small-english-r2",
@@ -952,9 +999,42 @@ mod tests {
             "gemini-4-neon",
             #[cfg(feature = "portable-spm")]
             "gemini-4-argon",
+            #[cfg(feature = "portable-spm")]
+            "mistral-embed",
+            #[cfg(feature = "portable-spm")]
+            "nvidia/parakeet-tdt-0.6b-v2",
         ] {
             exercise_stream(&Counter::new(model, options).unwrap());
         }
+        // Exercise Kimi hard boundaries (>400k window + >25k unbroken run) in StreamCounter & spans.
+        let kimi = Counter::new("moonshotai/Kimi-K3.1-Pro", options).unwrap();
+        let mut kimi_long = "hello world, token count check!\n".repeat(12_800); // > 400k scalars
+        kimi_long.push_str("한글é ");
+        kimi_long.push_str(&"a".repeat(26_000));
+        kimi_long.push_str(&" ".repeat(26_000));
+        kimi_long.push_str("tail words\n");
+        let expected_kimi = kimi.text_tokens(&kimi_long).unwrap();
+        let spans = kimi.token_spans(&kimi_long).unwrap();
+        assert_eq!(spans.len() as u64, expected_kimi);
+        assert_eq!(spans.first().map(|r| r.start), Some(0));
+        assert_eq!(spans.last().map(|r| r.end), Some(kimi_long.len()));
+        assert!(spans.windows(2).all(|w| w[0].end == w[1].start));
+        let mut s_push = kimi.stream();
+        let mut s_feed = kimi.stream();
+        let mut pos = 0usize;
+        while pos < kimi_long.len() {
+            let end = kimi_long.floor_char_boundary((pos + 16_384).min(kimi_long.len()));
+            let end = if end == pos {
+                kimi_long.ceil_char_boundary(pos + 1)
+            } else {
+                end
+            };
+            s_push.push(&kimi_long[pos..end]).unwrap();
+            s_feed.feed(&kimi_long[pos..end]).unwrap();
+            pos = end;
+        }
+        assert_eq!(s_push.finish().unwrap().tokens, expected_kimi);
+        assert_eq!(s_feed.finish().unwrap().tokens, expected_kimi);
         for model in ["claude-fable-5-2", "perplexity-ai/pplx-embed-v2-context-9b"] {
             exercise_multiline_stream(&Counter::new(model, options).unwrap());
         }

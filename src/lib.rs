@@ -1598,7 +1598,7 @@ impl Counter {
     /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).
     pub fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, Error> {
         #[cfg(feature = "parallel")]
-        if self.is_span_newline_isolated()
+        if self.is_span_newline_isolated_for(text)
             && let Some(_permit) = backends::split_permit(text.len())
         {
             let splits = match self.engine.as_ref() {
@@ -1607,7 +1607,7 @@ impl Counter {
                     backends::PARALLEL_MIN_CHUNK_BYTES,
                     true,
                 ),
-                Engine::Ranked(bpe) => backends::bpe::find_safe_bpe_splits(
+                Engine::Ranked(bpe) | Engine::Kimi(bpe) => backends::bpe::find_safe_bpe_splits(
                     text,
                     backends::PARALLEL_MIN_CHUNK_BYTES,
                     bpe.is_inline_safe(),
@@ -1675,6 +1675,11 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => Ok(bpe.token_spans(text)),
             Engine::Ranked(bpe) => Ok(bpe.token_spans(text)),
+            Engine::Kimi(bpe) => {
+                let mut out = Vec::with_capacity(text.len() / 3 + 4);
+                ranked::kimi_token_spans_into(bpe, text, &mut out);
+                Ok(out)
+            }
             Engine::HfBpe(bpe) => bpe.token_spans(text).ok_or_else(|| {
                 Error::Unsupported(format!(
                     "token byte spans are unavailable when normalization may rewrite the source for {}",
@@ -1721,6 +1726,10 @@ impl Counter {
             }
             Engine::Ranked(bpe) => {
                 bpe.token_spans_into(text, out);
+                Ok(())
+            }
+            Engine::Kimi(bpe) => {
+                ranked::kimi_token_spans_into(bpe, text, out);
                 Ok(())
             }
             Engine::HfBpe(bpe) => {
@@ -1784,6 +1793,34 @@ impl Counter {
         }
     }
 
+    pub(crate) fn is_span_newline_isolated_for(&self, text: &str) -> bool {
+        match self.engine.as_ref() {
+            Engine::Kimi(bpe) => bpe.is_nl_safe() && ranked::kimi_single_chunk(text),
+            _ => self.is_span_newline_isolated(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_kimi(&self) -> bool {
+        matches!(self.engine.as_ref(), Engine::Kimi(_))
+    }
+
+    #[inline]
+    pub(crate) fn count_kimi_ordinary(&self, text: &str) -> u64 {
+        match self.engine.as_ref() {
+            Engine::Kimi(bpe) => bpe.count_ordinary(text) as u64,
+            _ => unreachable!("count_kimi_ordinary called on non-Kimi engine"),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn count_kimi_tail(&self, text: &str, state: ranked::KimiStreamState) -> u64 {
+        match self.engine.as_ref() {
+            Engine::Kimi(bpe) => ranked::kimi_count_from(bpe, text, state),
+            _ => unreachable!("count_kimi_tail called on non-Kimi engine"),
+        }
+    }
+
     /// Count an interior slice of a larger document without prompt-start framing or synthetic
     /// document-start prefixes (e.g. Claude `frame_bow`/`frame_tail` or Unigram `orig_start == 0`).
     pub(crate) fn count_interior_slice(&self, text: &str) -> Result<u64, Error> {
@@ -1829,12 +1866,15 @@ impl Counter {
         match self.engine.as_ref() {
             Engine::Bpe(bpe) => bpe.is_nl_safe(),
             Engine::Ranked(bpe) => bpe.is_nl_safe(),
+            Engine::Kimi(bpe) => bpe.is_nl_safe() && ranked::kimi_single_chunk(text),
             Engine::GrokUnicode | Engine::GrokWords(_) | Engine::NovaDigits => true,
             Engine::Inkling(enc) => enc.is_o200k_fast(),
             Engine::HfBpe(bpe) => bpe.can_nl_split_in(text) || bpe.can_line_ends_inline_split(),
             Engine::HfMetaspaceBpe(bpe) => bpe.can_nl_split_in(text),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.is_nl_isolated(),
+            Engine::SentencePiece(sp) => sp.can_stream_seam(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::Gemini4(sp) => sp.is_nl_isolated(),
             Engine::WordPiece(wp) => wp.can_ws_split_in(text),
             Engine::ClaudeModern(_) | Engine::ClaudeLegacy => true,
             Engine::HfUnigram(uni) => uni.can_seam_split_in(text),
@@ -1975,6 +2015,10 @@ impl Counter {
             Engine::Ranked(bpe) if bpe.is_nl_safe() => {
                 let inline = bpe.is_inline_safe();
                 find_bpe_seam(inline, inline, true, hi)
+            }
+            Engine::Kimi(bpe) if bpe.is_nl_safe() => {
+                let inline = bpe.is_inline_safe();
+                find_bpe_seam(inline, false, true, hi)
             }
             Engine::GrokUnicode => find_bpe_seam(false, false, false, hi),
             Engine::GrokWords(_) => find_bpe_seam(true, true, true, hi),
@@ -2117,11 +2161,19 @@ impl Counter {
                 })
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-            Engine::SentencePiece(sp) | Engine::Gemini4(sp) if sp.is_nl_isolated() => {
+            Engine::Gemini4(sp) if sp.is_nl_isolated() => {
                 // The extra Gemini 4 boundaries (case changes, CRLF and raw ▁)
                 // do not cross the beginning of an ASCII space run.
                 find_metaspace_seam(sp.stream_space_cross_prev(), hi)
             }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) if sp.can_stream_metaspace() => {
+                find_metaspace_seam(sp.stream_space_cross_prev_all(), hi)
+            }
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) if sp.can_stream_precompiled_bpe() => (lo..=hi)
+                .rev()
+                .find(|&pos| sp.is_precompiled_bpe_seam(bytes, pos)),
             Engine::WordPiece(wp) if wp.can_ws_split() => {
                 for pos in (lo..=hi).rev() {
                     if matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
@@ -2200,6 +2252,14 @@ impl Counter {
             Engine::ClaudeLegacy => Ok(backends::claude_legacy::count_stream_chunk(
                 text, is_first, is_last,
             )),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) => {
+                if is_first {
+                    sp.count(text)
+                } else {
+                    sp.count_interior(text)
+                }
+            }
             Engine::HfMetaspaceBpe(bpe) => Ok(if is_first {
                 bpe.count(text)
             } else {
@@ -2482,7 +2542,7 @@ impl Counter {
     #[inline]
     pub(crate) fn supports_token_spans(&self) -> bool {
         match self.engine.as_ref() {
-            Engine::Bpe(_) | Engine::Ranked(_) => true,
+            Engine::Bpe(_) | Engine::Ranked(_) | Engine::Kimi(_) => true,
             Engine::HfBpe(bpe) => !bpe.can_erase_input(),
             Engine::HfMetaspaceBpe(bpe) => bpe.is_byte_bounded(),
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]

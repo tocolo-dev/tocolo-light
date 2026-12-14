@@ -143,7 +143,7 @@ fn kimi_whitespace(ch: char) -> bool {
 /// entire aligned 12.5k-byte block. Finding both classes within every full
 /// block rules this out. Only probe a short prefix of each block. A missed
 /// transition falls back to the full scanner, never an estimated boundary.
-fn kimi_single_chunk(text: &str) -> bool {
+pub(crate) fn kimi_single_chunk(text: &str) -> bool {
     const BLOCK: usize = KIMI_RUN / 2;
     text.len() < KIMI_RUN
         || (text.len() <= KIMI_WINDOW
@@ -153,6 +153,172 @@ fn kimi_single_chunk(text: &str) -> bool {
                     &text[text.ceil_char_boundary(start)..text.floor_char_boundary(start + 64)];
                 probe.chars().any(kimi_whitespace) && probe.chars().any(|ch| !kimi_whitespace(ch))
             }))
+}
+
+/// Exact incremental window/run tracker for [`Engine::Kimi`] streaming.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct KimiStreamState {
+    window: usize,
+    run: usize,
+    last_space: bool,
+}
+
+impl KimiStreamState {
+    /// True when `buf_len` bytes cannot possibly trigger a Kimi 400k window or 25k run reset
+    /// (with an optional safety margin before the hard boundary).
+    #[inline]
+    pub(crate) fn safe_for_seam(self, buf_len: usize, margin: usize) -> bool {
+        self.window.saturating_add(buf_len).saturating_add(margin) < KIMI_WINDOW
+            && self.run.saturating_add(buf_len).saturating_add(margin) < KIMI_RUN
+    }
+
+    /// True when `buf_len` bytes could reach or cross a Kimi 400k window or 25k run reset.
+    #[inline]
+    pub(crate) fn may_hard_split(self, buf_len: usize) -> bool {
+        self.window.saturating_add(buf_len) >= KIMI_WINDOW
+            || self.run.saturating_add(buf_len) >= KIMI_RUN
+    }
+
+    /// Advance across `text`, returning `Some((cut_byte, post_cut_state))` at the first hard Kimi
+    /// chunk boundary inside `text` (`cut_byte > 0`), or `None` alongside the updated state if
+    /// `text` stays within one Kimi chunk.
+    pub(crate) fn step_chunk(mut self, text: &str) -> (Option<usize>, Self) {
+        const BLOCK: usize = 128;
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let mut pos = 0usize;
+        while pos < n {
+            let safe_skip = (KIMI_WINDOW.saturating_sub(self.window))
+                .saturating_sub(1)
+                .min((KIMI_RUN.saturating_sub(self.run)).saturating_sub(1))
+                .min(4096)
+                .min(n - pos);
+            if safe_skip >= BLOCK && bytes[pos..pos + BLOCK].is_ascii() {
+                let mut skip = BLOCK;
+                while skip + BLOCK <= safe_skip && bytes[pos + skip..pos + skip + BLOCK].is_ascii()
+                {
+                    skip += BLOCK;
+                }
+                let block = &bytes[pos..pos + skip];
+                let end_ws = is_ascii_kimi_ws(block[skip - 1]);
+                let mut tail = 1usize;
+                while tail < skip && is_ascii_kimi_ws(block[skip - 1 - tail]) == end_ws {
+                    tail += 1;
+                }
+                if tail == skip {
+                    self.run = if end_ws == self.last_space {
+                        self.run + skip
+                    } else {
+                        skip
+                    };
+                } else {
+                    self.run = tail;
+                }
+                self.last_space = end_ws;
+                self.window += skip;
+                pos += skip;
+                continue;
+            }
+            let step_until = (pos + BLOCK).min(n);
+            while pos < step_until {
+                let b = bytes[pos];
+                let (space, step) = if b < 128 {
+                    (is_ascii_kimi_ws(b), 1)
+                } else {
+                    let ch = text[pos..].chars().next().unwrap();
+                    (kimi_whitespace(ch), ch.len_utf8())
+                };
+                if self.window == KIMI_WINDOW || (self.run == KIMI_RUN && space == self.last_space)
+                {
+                    if self.window == KIMI_WINDOW {
+                        self.window = 0;
+                    }
+                    self.run = 0;
+                    if pos > 0 {
+                        return (Some(pos), self);
+                    }
+                }
+                if space != self.last_space {
+                    self.run = 0;
+                }
+                self.last_space = space;
+                self.run += 1;
+                self.window += 1;
+                pos += step;
+            }
+        }
+        (None, self)
+    }
+}
+
+/// Count a Kimi streaming tail starting from exact prior `(window, run, last_space)` state.
+pub(crate) fn kimi_count_from(bpe: &CoreBPE, mut text: &str, mut state: KimiStreamState) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    if !state.may_hard_split(text.len()) {
+        return bpe.count_ordinary(text) as u64;
+    }
+    let mut total = 0u64;
+    loop {
+        match state.step_chunk(text) {
+            (Some(cut), next_state) => {
+                total += bpe.count_ordinary(&text[..cut]) as u64;
+                text = &text[cut..];
+                state = next_state;
+            }
+            (None, _) => {
+                total += bpe.count_ordinary(text) as u64;
+                return total;
+            }
+        }
+    }
+}
+
+/// Exact UTF-8 token byte spans for [`Engine::Kimi`], honoring 400k window and 25k run resets.
+pub(crate) fn kimi_token_spans_into(
+    bpe: &CoreBPE,
+    text: &str,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    out.clear();
+    if text.is_empty() {
+        return;
+    }
+    if kimi_single_chunk(text) {
+        bpe.token_spans_into(text, out);
+        return;
+    }
+    let ranges = kimi_chunk_ranges(text);
+    #[cfg(feature = "parallel")]
+    if ranges.len() >= 2 && rayon::current_num_threads() > 1 {
+        use rayon::prelude::*;
+        let parts: Vec<Vec<std::ops::Range<usize>>> = ranges
+            .into_par_iter()
+            .map(|(s, e)| {
+                let mut local = Vec::with_capacity((e - s) / 3 + 4);
+                bpe.token_spans_into(&text[s..e], &mut local);
+                if s > 0 {
+                    for r in &mut local {
+                        r.start += s;
+                        r.end += s;
+                    }
+                }
+                local
+            })
+            .collect();
+        let total: usize = parts.iter().map(Vec::len).sum();
+        out.reserve(total);
+        for part in parts {
+            out.extend(part);
+        }
+        return;
+    }
+    let mut scratch = Vec::new();
+    for (s, e) in ranges {
+        bpe.token_spans_into(&text[s..e], &mut scratch);
+        out.extend(scratch.drain(..).map(|r| r.start + s..r.end + s));
+    }
 }
 
 /// Single-pass prefix hint for Kimi K2/K2.5/K3.
@@ -1192,6 +1358,40 @@ mod tests {
                 .map(|c| c.into_owned())
                 .collect();
             assert_eq!(got, expected, "mixed_long segment windows limit={limit}");
+        }
+
+        // Verify KimiStreamState::step_chunk reproduces exact kimi_chunk_ranges boundaries
+        // across arbitrary incremental chunkings (crossing 400k window + 25k non-ws & ws runs).
+        let expected_ranges = kimi_chunk_ranges(&s);
+        assert!(expected_ranges.len() >= 4);
+        for step in [73usize, 4096, 65_536] {
+            let mut state = KimiStreamState::default();
+            let mut tail = String::new();
+            let mut flushed_end = 0usize;
+            let mut got_ranges = Vec::new();
+            let mut pos = 0usize;
+            while pos < s.len() {
+                let end = s.floor_char_boundary((pos + step).min(s.len()));
+                let end = if end == pos {
+                    s.ceil_char_boundary(pos + 1)
+                } else {
+                    end
+                };
+                tail.push_str(&s[pos..end]);
+                pos = end;
+                while state.may_hard_split(tail.len())
+                    && let (Some(cut), next_state) = state.step_chunk(&tail)
+                {
+                    got_ranges.push((flushed_end, flushed_end + cut));
+                    flushed_end += cut;
+                    tail.drain(..cut);
+                    state = next_state;
+                }
+            }
+            if !tail.is_empty() {
+                got_ranges.push((flushed_end, flushed_end + tail.len()));
+            }
+            assert_eq!(got_ranges, expected_ranges, "kimi step={step}");
         }
     }
 }

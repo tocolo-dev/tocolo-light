@@ -39,6 +39,40 @@ pub(crate) struct MergeTable {
     slots: Vec<MergeSlot>,
     mask: usize,
     seed: u64,
+    has_duplicate_pairs: bool,
+}
+
+/// Result of exact bottom-up BPE merge-tree verification for dense, unique vocab IDs.
+pub(crate) struct VerifiedMergeTree {
+    flags: Vec<u8>,
+    verified_count: usize,
+}
+
+impl VerifiedMergeTree {
+    const FLAG_VERIFIED: u8 = 1 << 0;
+    const FLAG_MERGE_OUTPUT: u8 = 1 << 1;
+
+    #[inline(always)]
+    pub(crate) fn is_verified(&self, id: u32) -> bool {
+        (self.flags[id as usize] & Self::FLAG_VERIFIED) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_merge_output(&self, id: u32) -> bool {
+        (self.flags[id as usize] & Self::FLAG_MERGE_OUTPUT) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn verified_count(&self) -> usize {
+        self.verified_count
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MergeOrigin {
+    left: u32,
+    right: u32,
+    rank: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -57,12 +91,16 @@ impl MergeTable {
         count: usize,
         entries: impl IntoIterator<Item = (u32, u32, u32, u32)>,
     ) -> Result<Self, Error> {
+        // 62.5% max load factor keeps average linear-probe length <= 1.6 (single cache line)
+        // while avoiding 2x RAM cliffs on 262k-327k and 524k-655k merge vocabularies (Llama 3, Ergo).
         let cap = count
-            .checked_mul(2)
+            .checked_mul(8)
+            .map(|n| n / 5)
             .and_then(|n| n.max(16).checked_next_power_of_two())
             .ok_or_else(|| Error::Artifact("BPE merges exceed table capacity".into()))?;
         let mask = cap - 1;
         let seed = random_hash_seed();
+        let mut has_duplicate_pairs = false;
         let mut slots = vec![
             MergeSlot {
                 key: EMPTY_KEY,
@@ -86,12 +124,230 @@ impl MergeTable {
                 }
                 if slot.key == key {
                     // First occurrence in `merges` has the lowest rank; keep it.
+                    has_duplicate_pairs = true;
                     break;
                 }
                 idx = (idx + 1) & mask;
             }
         }
-        Ok(Self { slots, mask, seed })
+        Ok(Self {
+            slots,
+            mask,
+            seed,
+            has_duplicate_pairs,
+        })
+    }
+
+    /// Exact bottom-up BPE merge-tree verification across dense, unique vocab IDs.
+    ///
+    /// Given `atomic_ids` (single-byte or single-char base symbols) and `ranked_merges` in
+    /// strictly increasing rank order, a merge `r: (L, R) -> T` with already-verified children
+    /// `L, R` reduces `atoms(L) ++ atoms(R)` to `[T]` iff walking `right_spine(L)` and
+    /// `left_spine(R)` from leaves to roots in chronological death-rank order finds no active
+    /// seam pair `(u, v)` whose merge rank beats `min(death(u), death(v))`. That two-pointer
+    /// sweep does only `|rs| + |ls| - 2` probes (~2–3 on average) with zero false negatives on
+    /// single-origin trees and verifies each height level in parallel.
+    /// Returns `None` if vocab IDs are sparse, duplicated, or `ranked_merges` is out of order.
+    pub(crate) fn verify_merge_tree(
+        &self,
+        vocab_len: usize,
+        vocab_ids: impl Iterator<Item = u32>,
+        atomic_ids: impl IntoIterator<Item = u32>,
+        ranked_merges: impl IntoIterator<Item = (u32, u32, u32, u32)>,
+    ) -> Option<VerifiedMergeTree> {
+        const MAX_TREE_HEIGHT: u8 = 24;
+        const UNSET_HEIGHT: u8 = u8::MAX;
+        const FLAG_SEEN: u8 = 1 << 2;
+        const FLAG_ATOMIC: u8 = 1 << 3;
+
+        let max_cap = vocab_len.saturating_mul(2).max(4096);
+        let mut flags = vec![0u8; max_cap];
+        let mut max_id = 0usize;
+        let mut any_id = false;
+        for id in vocab_ids {
+            let u = id as usize;
+            if u >= max_cap {
+                return None;
+            }
+            let slot = &mut flags[u];
+            if (*slot & FLAG_SEEN) != 0 {
+                return None;
+            }
+            *slot = FLAG_SEEN;
+            if u > max_id {
+                max_id = u;
+            }
+            any_id = true;
+        }
+        if !any_id {
+            return None;
+        }
+        let n = max_id + 1;
+        flags.truncate(n);
+
+        let mut height = vec![UNSET_HEIGHT; n];
+        let mut verified_count = 0usize;
+        for id in atomic_ids {
+            let u = id as usize;
+            if u < n && (flags[u] & FLAG_SEEN) != 0 && (flags[u] & FLAG_ATOMIC) == 0 {
+                flags[u] |= FLAG_ATOMIC | VerifiedMergeTree::FLAG_VERIFIED;
+                height[u] = 0;
+                verified_count += 1;
+            }
+        }
+
+        let mut origins = vec![
+            MergeOrigin {
+                left: u32::MAX,
+                right: u32::MAX,
+                rank: u32::MAX,
+            };
+            n
+        ];
+        let mut levels: [Vec<u32>; MAX_TREE_HEIGHT as usize + 1] =
+            std::array::from_fn(|_| Vec::new());
+
+        let multi_origin_limit = vocab_len / 8;
+        let mut multi_origin_count = 0usize;
+        let mut prev_rank: Option<u32> = None;
+        for (left, right, rank, merged_id) in ranked_merges {
+            if prev_rank.is_some_and(|p| rank <= p) {
+                return None;
+            }
+            prev_rank = Some(rank);
+            let m = merged_id as usize;
+            let l = left as usize;
+            let r = right as usize;
+            if m >= n || l >= n || r >= n {
+                continue;
+            }
+            if (flags[m] & VerifiedMergeTree::FLAG_MERGE_OUTPUT) != 0 {
+                multi_origin_count += 1;
+                if multi_origin_count > multi_origin_limit {
+                    // SentencePiece-exported BPE (e.g. Gemma 4, Ergo) lists many alternative splits
+                    // per piece and out-of-order parent ranks; skip the single-origin tree early.
+                    return None;
+                }
+            }
+            flags[m] |= VerifiedMergeTree::FLAG_MERGE_OUTPUT;
+            if (flags[m] & FLAG_ATOMIC) != 0
+                || origins[m].rank != u32::MAX
+                || left == merged_id
+                || right == merged_id
+            {
+                continue;
+            }
+            let hl = height[l];
+            let hr = height[r];
+            if hl < MAX_TREE_HEIGHT && hr < MAX_TREE_HEIGHT {
+                let h = 1 + hl.max(hr);
+                origins[m] = MergeOrigin { left, right, rank };
+                height[m] = h;
+                levels[h as usize].push(merged_id);
+            }
+        }
+
+        let check_node = |id: u32, flags: &[u8]| -> bool {
+            let orig = origins[id as usize];
+            let l = orig.left;
+            let r = orig.right;
+            let rank = orig.rank;
+            let fl = flags[l as usize];
+            let fr = flags[r as usize];
+            if (fl & VerifiedMergeTree::FLAG_VERIFIED) == 0
+                || (fr & VerifiedMergeTree::FLAG_VERIFIED) == 0
+            {
+                return false;
+            }
+            if self.has_duplicate_pairs && self.get(l, r) != Some((rank, id)) {
+                return false;
+            }
+            if ((fl & fr) & FLAG_ATOMIC) != 0 {
+                return true;
+            }
+            let mut rs = [0u32; MAX_TREE_HEIGHT as usize + 1];
+            let mut rs_death = [0u32; MAX_TREE_HEIGHT as usize + 1];
+            let mut rs_len = 0usize;
+            let mut cur = l;
+            let mut death = rank;
+            loop {
+                rs[rs_len] = cur;
+                rs_death[rs_len] = death;
+                rs_len += 1;
+                if (flags[cur as usize] & FLAG_ATOMIC) != 0 {
+                    break;
+                }
+                let co = origins[cur as usize];
+                death = co.rank;
+                cur = co.right;
+            }
+            let mut ls = [0u32; MAX_TREE_HEIGHT as usize + 1];
+            let mut ls_death = [0u32; MAX_TREE_HEIGHT as usize + 1];
+            let mut ls_len = 0usize;
+            let mut cur = r;
+            let mut death = rank;
+            loop {
+                ls[ls_len] = cur;
+                ls_death[ls_len] = death;
+                ls_len += 1;
+                if (flags[cur as usize] & FLAG_ATOMIC) != 0 {
+                    break;
+                }
+                let co = origins[cur as usize];
+                death = co.rank;
+                cur = co.left;
+            }
+            // Chronological two-pointer sweep along the seam from atomic leaves up to `(l, r)`.
+            let mut i = rs_len - 1;
+            let mut j = ls_len - 1;
+            while i > 0 || j > 0 {
+                let dl = rs_death[i];
+                let dr = ls_death[j];
+                let limit = dl.min(dr);
+                if let Some((cross_rank, _)) = self.get(rs[i], ls[j])
+                    && cross_rank < limit
+                {
+                    return false;
+                }
+                if dl <= dr {
+                    i -= 1;
+                } else {
+                    j -= 1;
+                }
+            }
+            true
+        };
+
+        for level in &levels[1..] {
+            if level.is_empty() {
+                continue;
+            }
+            #[cfg(feature = "parallel")]
+            if level.len() >= 1024 && rayon::current_num_threads() > 1 {
+                use rayon::prelude::*;
+                let passed: Vec<u32> = level
+                    .par_iter()
+                    .copied()
+                    .filter(|&id| check_node(id, &flags))
+                    .collect();
+                verified_count += passed.len();
+                for id in passed {
+                    flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
+                }
+                continue;
+            }
+            for &id in level {
+                if check_node(id, &flags) {
+                    flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
+                    verified_count += 1;
+                }
+            }
+        }
+
+        Some(VerifiedMergeTree {
+            flags,
+            verified_count,
+        })
     }
 
     #[inline(always)]
@@ -233,6 +489,20 @@ impl PieceSetBuilder {
         piece: &[u8],
         priority: u64,
     ) -> Result<(), Error> {
+        self.insert_inner(piece, priority, false)
+    }
+
+    /// Insert a caller-guaranteed unique `piece`, skipping arena byte comparisons on hash collisions.
+    pub(crate) fn insert_unique_with_priority(
+        &mut self,
+        piece: &[u8],
+        priority: u64,
+    ) -> Result<(), Error> {
+        self.insert_inner(piece, priority, true)
+    }
+
+    #[inline(always)]
+    fn insert_inner(&mut self, piece: &[u8], priority: u64, unique: bool) -> Result<(), Error> {
         let len = piece.len();
         if len == 0 {
             if !self.has_empty {
@@ -262,7 +532,7 @@ impl PieceSetBuilder {
             let h = hash_packed_short(packed, self.seed);
             let mut idx = (h as usize) & self.mask;
             while self.slots[idx] != 0 {
-                if self.slots[idx] == packed {
+                if !unique && self.slots[idx] == packed {
                     return Ok(());
                 }
                 idx = (idx + 1) & self.mask;
@@ -275,11 +545,13 @@ impl PieceSetBuilder {
         let target_lo = pack_arena_lo(len, h);
         let mut idx = (h as usize) & self.mask;
         while self.slots[idx] != 0 {
-            let slot = self.slots[idx];
-            if (slot as u32) == target_lo {
-                let start = (slot >> 32) as usize;
-                if &self.arena[start..start + len] == piece {
-                    return Ok(());
+            if !unique {
+                let slot = self.slots[idx];
+                if (slot as u32) == target_lo {
+                    let start = (slot >> 32) as usize;
+                    if &self.arena[start..start + len] == piece {
+                        return Ok(());
+                    }
                 }
             }
             idx = (idx + 1) & self.mask;
@@ -310,6 +582,300 @@ impl PieceSetBuilder {
 }
 
 impl PieceSet {
+    /// Build a [`PieceSet`] from `items`, sharding across 16 L2-resident table partitions via
+    /// safe `slots.par_chunks_mut` when large and running on multiple threads.
+    ///
+    /// `emit(item, &mut push)` emits 0, 1, or more `(piece_bytes, priority)` entries per item.
+    /// `expected_pieces` should upper-bound the total number of emitted entries for zero-resize
+    /// parallel insertion (falls back safely if exceeded).
+    pub(crate) fn build_from_slice<T: Sync, F>(
+        items: &[T],
+        expected_pieces: usize,
+        unique_keys: bool,
+        emit: F,
+    ) -> Result<Option<Self>, Error>
+    where
+        F: Fn(&T, &mut dyn FnMut(&[u8], u64)) + Sync,
+    {
+        if items.is_empty() {
+            return Ok(None);
+        }
+        #[cfg(feature = "parallel")]
+        if expected_pieces >= 16_384 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            const SHARDS: usize = 16;
+            let cap = expected_pieces
+                .checked_mul(2)
+                .and_then(|n| n.max(32_768).checked_next_power_of_two())
+                .ok_or_else(|| {
+                    Error::Artifact("tokenizer vocabulary exceeds table capacity".into())
+                })?;
+            let mask = cap - 1;
+            let shard_size = cap / SHARDS;
+            let shard_mask = shard_size - 1;
+            let shard_shift = shard_size.trailing_zeros();
+            let seed = random_hash_seed();
+
+            struct ShardBuf {
+                inlines: Vec<u64>,
+                arenas: Vec<(u32, u32, u32)>,
+                arena_bytes: Vec<u8>,
+            }
+            struct ChunkOut {
+                shards: [ShardBuf; SHARDS],
+                hot_short: Box<[u64; HOT_SHORT_SIZE]>,
+                hot_short_prio: Box<[u64; HOT_SHORT_SIZE]>,
+                max_len: usize,
+                has_empty: bool,
+                count: usize,
+                piece_too_long: bool,
+                arena_overflow: bool,
+            }
+
+            let threads = rayon::current_num_threads();
+            let chunk_len = (items.len() / (threads * 2).max(1)).max(2048);
+            let chunks: Vec<ChunkOut> = items
+                .par_chunks(chunk_len)
+                .map(|chunk| {
+                    let per_shard = (chunk.len() / SHARDS).max(64);
+                    let mut shards: [ShardBuf; SHARDS] = std::array::from_fn(|_| ShardBuf {
+                        inlines: Vec::with_capacity(per_shard),
+                        arenas: Vec::with_capacity(per_shard / 2),
+                        arena_bytes: Vec::with_capacity(per_shard * 5),
+                    });
+                    let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
+                    let mut hot_short_prio = Box::new([0u64; HOT_SHORT_SIZE]);
+                    let mut max_len = 0usize;
+                    let mut has_empty = false;
+                    let mut count = 0usize;
+                    let mut piece_too_long = false;
+                    let mut arena_overflow = false;
+                    for item in chunk {
+                        emit(item, &mut |piece: &[u8], prio: u64| {
+                            let len = piece.len();
+                            if len == 0 {
+                                has_empty = true;
+                                return;
+                            }
+                            if len > u16::MAX as usize {
+                                piece_too_long = true;
+                                return;
+                            }
+                            max_len = max_len.max(len);
+                            count += 1;
+                            if len <= 7 {
+                                let packed = pack_short_1_to_7(piece);
+                                if len >= 2 {
+                                    let hs = hot_short_index(packed);
+                                    if prio >= hot_short_prio[hs] {
+                                        hot_short[hs] = packed;
+                                        hot_short_prio[hs] = prio;
+                                    }
+                                }
+                                let h = hash_packed_short(packed, seed);
+                                let shard = ((h as usize) & mask) >> shard_shift;
+                                shards[shard].inlines.push(packed);
+                            } else {
+                                let h = hash_bytes(piece, seed);
+                                let idx = (h as usize) & mask;
+                                let shard = idx >> shard_shift;
+                                let local_idx = (idx & shard_mask) as u32;
+                                let target_lo = pack_arena_lo(len, h);
+                                let sb = &mut shards[shard];
+                                let Ok(off) = u32::try_from(sb.arena_bytes.len()) else {
+                                    arena_overflow = true;
+                                    return;
+                                };
+                                sb.arena_bytes.extend_from_slice(piece);
+                                sb.arenas.push((local_idx, target_lo, off));
+                            }
+                        });
+                    }
+                    ChunkOut {
+                        shards,
+                        hot_short,
+                        hot_short_prio,
+                        max_len,
+                        has_empty,
+                        count,
+                        piece_too_long,
+                        arena_overflow,
+                    }
+                })
+                .collect();
+
+            let mut total_count = 0usize;
+            let mut max_len = 0usize;
+            let mut has_empty = false;
+            for c in &chunks {
+                if c.piece_too_long {
+                    return Err(Error::Artifact(
+                        "tokenizer piece exceeds 65535-byte table limit".into(),
+                    ));
+                }
+                if c.arena_overflow {
+                    return Err(Error::Artifact("tokenizer vocab exceeds 4 GiB".into()));
+                }
+                total_count += c.count;
+                max_len = max_len.max(c.max_len);
+                has_empty |= c.has_empty;
+            }
+            if total_count == 0 && !has_empty {
+                return Ok(None);
+            }
+            if total_count.saturating_mul(2) <= cap {
+                let mut total_arena = 0usize;
+                let mut arena_bases = vec![[0u32; SHARDS]; chunks.len()];
+                for s in 0..SHARDS {
+                    for (ci, chunk) in chunks.iter().enumerate() {
+                        arena_bases[ci][s] = u32::try_from(total_arena)
+                            .map_err(|_| Error::Artifact("tokenizer vocab exceeds 4 GiB".into()))?;
+                        total_arena += chunk.shards[s].arena_bytes.len();
+                    }
+                }
+                let mut arena = Vec::with_capacity(total_arena);
+                for s in 0..SHARDS {
+                    for chunk in &chunks {
+                        arena.extend_from_slice(&chunk.shards[s].arena_bytes);
+                    }
+                }
+                let mut hot_short = Box::new([0u64; HOT_SHORT_SIZE]);
+                let mut hot_short_prio = Box::new([0u64; HOT_SHORT_SIZE]);
+                for chunk in &chunks {
+                    for i in 0..HOT_SHORT_SIZE {
+                        let p = chunk.hot_short[i];
+                        if p != 0 && chunk.hot_short_prio[i] >= hot_short_prio[i] {
+                            hot_short[i] = p;
+                            hot_short_prio[i] = chunk.hot_short_prio[i];
+                        }
+                    }
+                }
+                let mut slots = vec![0u64; cap];
+                let arena_ref: &[u8] = &arena;
+                let overflows: Vec<Vec<(usize, u64)>> = slots
+                    .par_chunks_mut(shard_size)
+                    .enumerate()
+                    .map(|(s, shard_slots)| {
+                        let mut overflow = Vec::new();
+                        let next_start = ((s + 1) * shard_size) & mask;
+                        for (ci, chunk) in chunks.iter().enumerate() {
+                            for &packed in &chunk.shards[s].inlines {
+                                let mut idx =
+                                    (hash_packed_short(packed, seed) as usize) & shard_mask;
+                                loop {
+                                    if idx >= shard_size {
+                                        overflow.push((next_start, packed));
+                                        break;
+                                    }
+                                    let cur = shard_slots[idx];
+                                    if cur == 0 {
+                                        shard_slots[idx] = packed;
+                                        break;
+                                    }
+                                    if !unique_keys && cur == packed {
+                                        break;
+                                    }
+                                    idx += 1;
+                                }
+                            }
+                            let base_off = arena_bases[ci][s];
+                            for &(local_idx, target_lo, rel_off) in &chunk.shards[s].arenas {
+                                let global_off = base_off + rel_off;
+                                let new_slot = u64::from(target_lo) | (u64::from(global_off) << 32);
+                                let mut idx = local_idx as usize;
+                                loop {
+                                    if idx >= shard_size {
+                                        overflow.push((next_start, new_slot));
+                                        break;
+                                    }
+                                    let cur = shard_slots[idx];
+                                    if cur == 0 {
+                                        shard_slots[idx] = new_slot;
+                                        break;
+                                    }
+                                    if !unique_keys && (cur as u32) == target_lo {
+                                        let len = ((target_lo >> 16) & 0xFFFF) as usize;
+                                        let cur_start = (cur >> 32) as usize;
+                                        let new_start = global_off as usize;
+                                        if arena_ref[cur_start..cur_start + len]
+                                            == arena_ref[new_start..new_start + len]
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    idx += 1;
+                                }
+                            }
+                        }
+                        overflow
+                    })
+                    .collect();
+
+                for ov in overflows {
+                    for (start_pos, slot_val) in ov {
+                        let mut idx = start_pos;
+                        loop {
+                            let cur = slots[idx];
+                            if cur == 0 {
+                                slots[idx] = slot_val;
+                                break;
+                            }
+                            if !unique_keys {
+                                if (slot_val & 0x0F) <= 7 {
+                                    if cur == slot_val {
+                                        break;
+                                    }
+                                } else if (cur as u32) == (slot_val as u32) {
+                                    let len = ((slot_val >> 16) & 0xFFFF) as usize;
+                                    let cur_start = (cur >> 32) as usize;
+                                    let new_start = (slot_val >> 32) as usize;
+                                    if arena[cur_start..cur_start + len]
+                                        == arena[new_start..new_start + len]
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            idx = (idx + 1) & mask;
+                        }
+                    }
+                }
+                return Ok(Some(Self {
+                    arena,
+                    slots,
+                    mask,
+                    seed,
+                    max_len,
+                    has_empty,
+                    hot_short,
+                }));
+            }
+        }
+
+        let mut builder = PieceSetBuilder::with_capacity(
+            expected_pieces.max(16),
+            expected_pieces.saturating_mul(8),
+        )?;
+        let mut err: Option<Error> = None;
+        for item in items {
+            emit(item, &mut |piece: &[u8], prio: u64| {
+                if err.is_none() {
+                    let res = if unique_keys {
+                        builder.insert_unique_with_priority(piece, prio)
+                    } else {
+                        builder.insert_with_priority(piece, prio)
+                    };
+                    if let Err(e) = res {
+                        err = Some(e);
+                    }
+                }
+            });
+            if let Some(e) = err {
+                return Err(e);
+            }
+        }
+        Ok((!builder.is_empty()).then(|| builder.finish()))
+    }
     #[inline(always)]
     pub(crate) fn max_len(&self) -> usize {
         self.max_len
@@ -1114,7 +1680,8 @@ impl ByteLevelBpe {
         {
             return Err(Error::Artifact("BPE merges exceed u32".into()));
         }
-        let merges = {
+        let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
+        let (merges, merge_tree) = {
             #[cfg(feature = "parallel")]
             type MergeChunk = Vec<(u32, u32, u32, u32)>;
             #[cfg(feature = "parallel")]
@@ -1162,7 +1729,18 @@ impl ByteLevelBpe {
             #[cfg(feature = "parallel")]
             if let Some(chunks) = resolved_chunks {
                 let total: usize = chunks.iter().map(Vec::len).sum();
-                MergeTable::build_iter(total, chunks.iter().flatten().copied())?
+                let merges = MergeTable::build_iter(total, chunks.iter().flatten().copied())?;
+                let tree = if !ignore_merges {
+                    merges.verify_merge_tree(
+                        parsed.model.vocab.len(),
+                        parsed.model.vocab.values().copied(),
+                        byte_ids.iter().copied().filter(|&id| id != u32::MAX),
+                        chunks.iter().flatten().copied(),
+                    )
+                } else {
+                    None
+                };
+                (merges, tree)
             } else {
                 let mut merge_entries = Vec::with_capacity(parsed.model.merges.len());
                 let mut concat = String::with_capacity(64);
@@ -1184,7 +1762,19 @@ impl ByteLevelBpe {
                     };
                     merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
                 }
-                MergeTable::build(merge_entries)?
+                let merges =
+                    MergeTable::build_iter(merge_entries.len(), merge_entries.iter().copied())?;
+                let tree = if !ignore_merges {
+                    merges.verify_merge_tree(
+                        parsed.model.vocab.len(),
+                        parsed.model.vocab.values().copied(),
+                        byte_ids.iter().copied().filter(|&id| id != u32::MAX),
+                        merge_entries.iter().copied(),
+                    )
+                } else {
+                    None
+                };
+                (merges, tree)
             }
 
             #[cfg(not(feature = "parallel"))]
@@ -1209,7 +1799,19 @@ impl ByteLevelBpe {
                     };
                     merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
                 }
-                MergeTable::build(merge_entries)?
+                let merges =
+                    MergeTable::build_iter(merge_entries.len(), merge_entries.iter().copied())?;
+                let tree = if !ignore_merges {
+                    merges.verify_merge_tree(
+                        parsed.model.vocab.len(),
+                        parsed.model.vocab.values().copied(),
+                        byte_ids.iter().copied().filter(|&id| id != u32::MAX),
+                        merge_entries.iter().copied(),
+                    )
+                } else {
+                    None
+                };
+                (merges, tree)
             }
         };
         let mut ascii_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
@@ -1235,25 +1837,162 @@ impl ByteLevelBpe {
                 }
             }
         }
-        let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
         let whole_vocab = if ignore_merges {
-            let mut builder = PieceSetBuilder::with_capacity(
-                parsed.model.vocab.len(),
-                parsed.model.vocab.len().saturating_mul(8),
-            )?;
-            let mut scratch = Vec::with_capacity(64);
-            for (key, &id) in &parsed.model.vocab {
-                if decode_gpt2_bytes_into(key.as_ref(), &u2b, &mut scratch) && scratch.len() >= 2 {
-                    if scratch.len() > u16::MAX as usize {
-                        return Ok(None);
+            #[cfg(feature = "parallel")]
+            let use_par = parsed.model.vocab.len() >= 16_384
+                && rayon::current_num_threads() > 1
+                && parsed
+                    .model
+                    .vocab
+                    .keys()
+                    .all(|k| k.len() <= u16::MAX as usize);
+            #[cfg(not(feature = "parallel"))]
+            let use_par = false;
+            if use_par {
+                let entries: Vec<(&str, u32)> = parsed
+                    .model
+                    .vocab
+                    .iter()
+                    .map(|(k, &id)| (k.as_ref(), id))
+                    .collect();
+                PieceSet::build_from_slice(&entries, entries.len(), true, |&(key, id), push| {
+                    let mut scratch = [0u8; 64];
+                    if key.len() <= 64 {
+                        if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut scratch)
+                            && n >= 2
+                        {
+                            push(&scratch[..n], u64::from(u32::MAX - id));
+                        }
+                    } else {
+                        let mut heap = Vec::with_capacity(key.len());
+                        if decode_gpt2_bytes_into(key, &u2b, &mut heap) && heap.len() >= 2 {
+                            push(&heap, u64::from(u32::MAX - id));
+                        }
                     }
-                    builder.insert_with_priority(&scratch, u64::from(u32::MAX - id))?;
+                })?
+            } else {
+                let mut builder = PieceSetBuilder::with_capacity(
+                    parsed.model.vocab.len(),
+                    parsed.model.vocab.len().saturating_mul(8),
+                )?;
+                let mut scratch = Vec::with_capacity(64);
+                for (key, &id) in &parsed.model.vocab {
+                    if decode_gpt2_bytes_into(key.as_ref(), &u2b, &mut scratch)
+                        && scratch.len() >= 2
+                    {
+                        if scratch.len() > u16::MAX as usize {
+                            return Ok(None);
+                        }
+                        builder.insert_unique_with_priority(&scratch, u64::from(u32::MAX - id))?;
+                    }
                 }
+                (!builder.is_empty()).then(|| builder.finish())
             }
-            (!builder.is_empty()).then(|| builder.finish())
+        } else if let Some(tree) = merge_tree {
+            #[cfg(feature = "parallel")]
+            let use_par = tree.verified_count() >= 16_384 && rayon::current_num_threads() > 1;
+            #[cfg(not(feature = "parallel"))]
+            let use_par = false;
+            if use_par {
+                let mut verified_keys: Vec<(&str, u32)> = Vec::with_capacity(tree.verified_count());
+                let mut uncertain: Vec<(&str, u32)> = Vec::new();
+                for (key, &id) in &parsed.model.vocab {
+                    if tree.is_verified(id) {
+                        verified_keys.push((key.as_ref(), id));
+                    } else if tree.has_merge_output(id) {
+                        uncertain.push((key.as_ref(), id));
+                    }
+                }
+                if !uncertain.is_empty() {
+                    #[cfg(feature = "parallel")]
+                    if uncertain.len() >= 1024 {
+                        use rayon::prelude::*;
+                        let extra: Vec<(&str, u32)> = uncertain
+                            .par_iter()
+                            .copied()
+                            .filter(|&(key, _)| {
+                                let mut local = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                                decode_gpt2_bytes_stack(key, &u2b, &mut local).is_some_and(|n| {
+                                    n >= 3
+                                        && (!sparse_bytes
+                                            || local[..n]
+                                                .iter()
+                                                .all(|&b| byte_ids[b as usize] != u32::MAX))
+                                        && merge_small_count(
+                                            &byte_ids,
+                                            &merges,
+                                            &ascii_pairs,
+                                            &local[..n],
+                                        ) == 1
+                                })
+                            })
+                            .collect();
+                        verified_keys.extend(extra);
+                    } else {
+                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                        for (key, id) in uncertain {
+                            if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
+                                && n >= 3
+                                && (!sparse_bytes
+                                    || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
+                                && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n])
+                                    == 1
+                            {
+                                verified_keys.push((key, id));
+                            }
+                        }
+                    }
+                }
+                PieceSet::build_from_slice(
+                    &verified_keys,
+                    verified_keys.len(),
+                    true,
+                    |&(key, id), push| {
+                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                        if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
+                            && n >= 3
+                            && (!sparse_bytes
+                                || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
+                        {
+                            push(&buf[..n], u64::from(u32::MAX - id));
+                        }
+                    },
+                )?
+            } else {
+                let expected = tree.verified_count().max(16);
+                let mut builder =
+                    PieceSetBuilder::with_capacity(expected, expected.saturating_mul(8))?;
+                let mut uncertain: Vec<(&str, u32)> = Vec::new();
+                let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                for (key, &id) in &parsed.model.vocab {
+                    if tree.is_verified(id) {
+                        if let Some(n) = decode_gpt2_bytes_stack(key.as_ref(), &u2b, &mut buf)
+                            && n >= 3
+                            && (!sparse_bytes
+                                || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
+                        {
+                            builder
+                                .insert_unique_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
+                        }
+                    } else if tree.has_merge_output(id) {
+                        uncertain.push((key.as_ref(), id));
+                    }
+                }
+                for (key, id) in uncertain {
+                    if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
+                        && n >= 3
+                        && (!sparse_bytes
+                            || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
+                        && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
+                    {
+                        builder.insert_unique_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
+                    }
+                }
+                (!builder.is_empty()).then(|| builder.finish())
+            }
         } else {
             #[cfg(feature = "parallel")]
-            let verified_keys: Vec<(u32, &str)> = {
+            let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
                 use rayon::prelude::*;
                 let entries: Vec<(&str, u32)> = parsed
                     .model
@@ -1270,7 +2009,7 @@ impl ByteLevelBpe {
                             && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
                             && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
                         {
-                            Some((id, key))
+                            Some((id, buf, n as u8))
                         } else {
                             None
                         }
@@ -1278,19 +2017,19 @@ impl ByteLevelBpe {
                     .collect()
             };
             #[cfg(not(feature = "parallel"))]
-            let verified_keys: Vec<(u32, &str)> = {
-                let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+            let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
                 parsed
                     .model
                     .vocab
                     .iter()
                     .filter_map(|(key, &id)| {
+                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
                         let n = decode_gpt2_bytes_stack(key.as_ref(), &u2b, &mut buf)?;
                         if n >= 3
                             && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
                             && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
                         {
-                            Some((id, key.as_ref()))
+                            Some((id, buf, n as u8))
                         } else {
                             None
                         }
@@ -1304,11 +2043,8 @@ impl ByteLevelBpe {
                     verified_keys.len(),
                     verified_keys.len().saturating_mul(8),
                 )?;
-                let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                for (id, key) in verified_keys {
-                    if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf) {
-                        builder.insert_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
-                    }
+                for (id, buf, n) in verified_keys {
+                    builder.insert_with_priority(&buf[..n as usize], u64::from(u32::MAX - id))?;
                 }
                 Some(builder.finish())
             }
@@ -4892,5 +5628,171 @@ mod unit_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn verify_merge_tree_matches_exact_bpe_including_adversarial_seams() {
+        let mut byte_ids = [u32::MAX; 256];
+        for b in 0..256u32 {
+            byte_ids[b as usize] = b;
+        }
+        let mut vocab: Vec<(Vec<u8>, u32)> = (0..256u32).map(|b| (vec![b as u8], b)).collect();
+        let mut merges_in: Vec<(u32, u32, u32, u32)> = Vec::new();
+        let mut next_id = 256u32;
+        let mut next_rank = 0u32;
+        let mut add_merge = |l: u32, r: u32, vocab: &mut Vec<(Vec<u8>, u32)>| -> u32 {
+            let mut bytes = vocab[l as usize].0.clone();
+            bytes.extend_from_slice(&vocab[r as usize].0);
+            let id = next_id;
+            next_id += 1;
+            vocab.push((bytes, id));
+            merges_in.push((l, r, next_rank, id));
+            next_rank += 1;
+            id
+        };
+
+        // 1. Dead-pair non-steal: ("i","n")=0, ("t","e")=1, ("n","t")=2, ("in","te")=3.
+        //    "n" dies at rank 0 < 2, so ("n","t") at rank 2 CANNOT steal -> "inte" MUST verify!
+        let id_in = add_merge(b'i' as u32, b'n' as u32, &mut vocab);
+        let id_te = add_merge(b't' as u32, b'e' as u32, &mut vocab);
+        let _id_nt = add_merge(b'n' as u32, b't' as u32, &mut vocab);
+        let id_inte = add_merge(id_in, id_te, &mut vocab);
+
+        // 2. Live cross-seam steal: ("q","x")=4, ("p","q")=5, ("x","y")=6, ("pq","xy")=7.
+        //    ("q","x") at rank 4 < min(5, 6) STEALS across seam -> "pqxy" MUST NOT verify!
+        let _id_qx = add_merge(b'q' as u32, b'x' as u32, &mut vocab);
+        let id_pq = add_merge(b'p' as u32, b'q' as u32, &mut vocab);
+        let id_xy = add_merge(b'x' as u32, b'y' as u32, &mut vocab);
+        let id_pqxy = add_merge(id_pq, id_xy, &mut vocab);
+
+        // 3. Same-rank tie ("abab") WITHOUT steal: ("a","b")=8, ("ab","ab")=9.
+        let id_ab = add_merge(b'a' as u32, b'b' as u32, &mut vocab);
+        let id_abab = add_merge(id_ab, id_ab, &mut vocab);
+
+        // 4. Same-rank tie ("cdcd") WITH steal: ("c","d")=10, ("cd","c")=11... wait:
+        //    to steal BEFORE right ("c","d"), ("cd","c") must have rank < ("c","d")!
+        //    Here ("e","f")=10, ("f","e")=11 (dead at 10!), ("ef","ef")=12 -> MUST verify!
+        let id_ef = add_merge(b'e' as u32, b'f' as u32, &mut vocab);
+        let _id_fe = add_merge(b'f' as u32, b'e' as u32, &mut vocab);
+        let id_efef = add_merge(id_ef, id_ef, &mut vocab);
+
+        // 5. Deeper tree combining verified tokens: ("inte","abab") and ("pqxy","ef") (unverified child).
+        let id_deep_ok = add_merge(id_inte, id_abab, &mut vocab);
+        let id_deep_bad = add_merge(id_pqxy, id_ef, &mut vocab);
+
+        // 6. Unmerged vocab entry (never a merge output).
+        let id_unmerged = next_id;
+        vocab.push((b"zzzz".to_vec(), id_unmerged));
+
+        let table = MergeTable::build_iter(merges_in.len(), merges_in.iter().copied()).unwrap();
+        let mut ascii_pairs = Box::new([(u32::MAX, 0u32); ASCII_PAIR_KEYS]);
+        for b0 in 0..128usize {
+            for b1 in 0..128usize {
+                if let Some(e) = table.get(b0 as u32, b1 as u32) {
+                    ascii_pairs[(b0 << 7) | b1] = e;
+                }
+            }
+        }
+        let tree = table
+            .verify_merge_tree(
+                vocab.len(),
+                vocab.iter().map(|&(_, id)| id),
+                0..256u32,
+                merges_in.iter().copied(),
+            )
+            .expect("dense unique vocab must build tree");
+
+        assert!(
+            tree.is_verified(id_inte),
+            "dead cross-seam pair must verify"
+        );
+        assert!(
+            !tree.is_verified(id_pqxy),
+            "live cross-seam steal must fail"
+        );
+        assert!(
+            tree.is_verified(id_abab),
+            "same-rank tie without steal must verify"
+        );
+        assert!(
+            tree.is_verified(id_efef),
+            "same-rank tie with dead reverse pair must verify"
+        );
+        assert!(tree.is_verified(id_deep_ok));
+        assert!(!tree.is_verified(id_deep_bad));
+        assert!(!tree.is_verified(id_unmerged));
+        assert!(!tree.has_merge_output(id_unmerged));
+
+        // Exhaustive parity: every token proven `is_verified` MUST reduce to 1 token under exact BPE.
+        for (bytes, id) in &vocab {
+            let exact = merge_small_count(&byte_ids, &table, &ascii_pairs, bytes) == 1;
+            if tree.is_verified(*id) {
+                assert!(exact, "false positive on id={id} bytes={bytes:?}");
+            }
+            if !tree.has_merge_output(*id) && bytes.len() >= 2 {
+                assert!(!exact, "unmerged token unexpectedly reduced on id={id}");
+            }
+        }
+
+        // Duplicate vocab IDs must safely return `None`.
+        let mut dup_ids: Vec<u32> = vocab.iter().map(|&(_, id)| id).collect();
+        dup_ids.push(id_in);
+        assert!(
+            table
+                .verify_merge_tree(
+                    dup_ids.len(),
+                    dup_ids.into_iter(),
+                    0..256u32,
+                    merges_in.iter().copied(),
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn piece_set_parallel_sharded_matches_builder() {
+        let mut items: Vec<(Vec<u8>, u64)> = Vec::with_capacity(24_000);
+        items.push((Vec::new(), 1)); // empty piece
+        for i in 0..22_000u32 {
+            let bytes = if i < 12_000 {
+                // Short 2..=7 byte inline pieces
+                format!("w{i:05}").into_bytes()
+            } else {
+                // Arena 8..=24 byte pieces
+                format!("long_token_piece_{i:06}").into_bytes()
+            };
+            items.push((bytes, u64::from(u32::MAX - i)));
+        }
+        // Test unique_keys = true
+        let ps_unique = PieceSet::build_from_slice(&items, items.len(), true, |(b, p), push| {
+            push(b.as_slice(), *p);
+        })
+        .unwrap()
+        .unwrap();
+        for (b, _) in &items {
+            assert!(ps_unique.contains(b), "missing unique piece {:?}", b);
+        }
+        assert!(!ps_unique.contains(b"not_in_set"));
+        assert!(!ps_unique.contains(b"w99999"));
+        assert!(!ps_unique.contains(b"long_token_piece_999999"));
+
+        // Add intentional duplicates (both short & long) and test unique_keys = false
+        let mut with_dups = items.clone();
+        for i in (0..2_000).step_by(3) {
+            with_dups.push(items[i].clone());
+        }
+        for i in (12_000..14_000).step_by(3) {
+            with_dups.push(items[i].clone());
+        }
+        let ps_dups =
+            PieceSet::build_from_slice(&with_dups, with_dups.len(), false, |(b, p), push| {
+                push(b.as_slice(), *p);
+            })
+            .unwrap()
+            .unwrap();
+        for (b, _) in &items {
+            assert!(ps_dups.contains(b), "missing piece with dups {:?}", b);
+        }
+        assert!(!ps_dups.contains(b"not_in_set_either"));
     }
 }

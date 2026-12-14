@@ -2,8 +2,8 @@
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
 use crate::backends::hf_bpe::{
-    AddedFlags, AddedMatcher, BorrowedStr, PieceSet, PieceSetBuilder, RawAddedToken,
-    deserialize_hf_json, json_bytes_hint,
+    AddedFlags, AddedMatcher, BorrowedStr, PieceSet, RawAddedToken, deserialize_hf_json,
+    json_bytes_hint,
 };
 use crate::backends::hf_metaspace_bpe::{
     NormStep, RawNorm, apply_norm_steps, apply_norm_steps_tracked, parse_norm_steps,
@@ -43,17 +43,27 @@ struct TrieNode {
 
 const _: () = assert!(std::mem::size_of::<TrieNode>() == 16);
 
+type SortedPieces<'a> = Vec<(&'a [u8], u32)>;
+
 impl ByteTrie {
     const DENSE: u16 = 24;
 
-    fn build(vocab: &[(Cow<'_, str>, f64)], unk_id: u32) -> Result<Self, Error> {
+    fn build<'a>(
+        vocab: &'a [(Cow<'_, str>, f64)],
+        unk_id: u32,
+    ) -> Result<(Self, SortedPieces<'a>), Error> {
+        if vocab.len() >= u32::MAX as usize {
+            return Err(Error::Artifact(
+                "Unigram vocabulary exceeds u32 limit".into(),
+            ));
+        }
         // Sorting by original index within equal strings preserves the last
         // vocabulary entry, including whether it is the unknown token.
-        let mut sorted: Vec<_> = vocab
+        let mut sorted: Vec<(&'a [u8], u32)> = vocab
             .iter()
             .enumerate()
             .filter(|(_, (s, _))| !s.is_empty())
-            .map(|(id, (s, _))| (s.as_bytes(), id))
+            .map(|(id, (s, _))| (s.as_bytes(), id as u32))
             .collect();
         #[cfg(feature = "parallel")]
         if sorted.len() >= 16_384 && rayon::current_num_threads() > 1 {
@@ -64,27 +74,106 @@ impl ByteTrie {
         }
         #[cfg(not(feature = "parallel"))]
         sorted.sort_unstable();
+
+        #[derive(Clone, Copy)]
+        struct BfsItem {
+            start: u32,
+            end: u32,
+            depth: u16,
+        }
+
         let mut labels = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
         labels.push(0); // root
         let mut nodes = Vec::with_capacity(sorted.len().saturating_mul(2).max(16));
         let mut dense = Vec::new();
         let mut queue = std::collections::VecDeque::with_capacity((sorted.len() / 2).max(16));
-        queue.push_back((sorted.as_slice(), 0));
-        while let Some((mut group, depth)) = queue.pop_front() {
+        queue.push_back(BfsItem {
+            start: 0,
+            end: sorted.len() as u32,
+            depth: 0,
+        });
+        while let Some(item) = queue.pop_front() {
+            let mut g_start = item.start as usize;
+            let g_end = item.end as usize;
+            let depth = item.depth as usize;
+            // Fast path for the >60% of trie nodes that belong to a single leaf/unary chain.
+            if g_end - g_start == 1 {
+                let (bytes, id) = sorted[g_start];
+                if bytes.len() == depth {
+                    nodes.push(TrieNode {
+                        start: labels.len() as u32,
+                        len: 0,
+                        terminal: Some(id == unk_id),
+                        first_label: 0,
+                        score: vocab[id as usize].1,
+                    });
+                } else {
+                    let edge = bytes[depth];
+                    let start = labels.len();
+                    labels.push(edge);
+                    if labels.len() >= NONE_NODE as usize {
+                        return Err(Error::Artifact("Unigram trie exceeds 4G node limit".into()));
+                    }
+                    queue.push_back(BfsItem {
+                        start: g_start as u32,
+                        end: g_end as u32,
+                        depth: (depth + 1) as u16,
+                    });
+                    nodes.push(TrieNode {
+                        start: start as u32,
+                        len: 1,
+                        terminal: None,
+                        first_label: edge,
+                        score: 0.0,
+                    });
+                }
+                continue;
+            }
             let mut terminal = None;
             let mut score = 0.0;
-            while let Some(&(bytes, id)) = group.first() {
+            while g_start < g_end {
+                let (bytes, id) = sorted[g_start];
                 if bytes.len() != depth {
                     break;
                 }
-                terminal = Some(id == unk_id as usize);
-                score = vocab[id].1;
-                group = &group[1..];
+                terminal = Some(id == unk_id);
+                score = vocab[id as usize].1;
+                g_start += 1;
             }
             let start = labels.len();
-            for children in group.chunk_by(|a, b| a.0[depth] == b.0[depth]) {
-                labels.push(children[0].0[depth]);
-                queue.push_back((children, depth + 1));
+            if g_start < g_end {
+                if g_end - g_start == 1 {
+                    let edge = sorted[g_start].0[depth];
+                    labels.push(edge);
+                    queue.push_back(BfsItem {
+                        start: g_start as u32,
+                        end: g_end as u32,
+                        depth: (depth + 1) as u16,
+                    });
+                } else {
+                    let mut c_start = g_start;
+                    let mut edge = sorted[c_start].0[depth];
+                    for (off, &(bytes, _)) in sorted[g_start + 1..g_end].iter().enumerate() {
+                        let b = bytes[depth];
+                        if b != edge {
+                            let i = g_start + 1 + off;
+                            labels.push(edge);
+                            queue.push_back(BfsItem {
+                                start: c_start as u32,
+                                end: i as u32,
+                                depth: (depth + 1) as u16,
+                            });
+                            c_start = i;
+                            edge = b;
+                        }
+                    }
+                    labels.push(edge);
+                    queue.push_back(BfsItem {
+                        start: c_start as u32,
+                        end: g_end as u32,
+                        depth: (depth + 1) as u16,
+                    });
+                }
             }
             if labels.len() >= NONE_NODE as usize {
                 return Err(Error::Artifact("Unigram trie exceeds 4G node limit".into()));
@@ -116,7 +205,7 @@ impl ByteTrie {
             sp_root: None,
         };
         trie.sp_root = trie.walk(0, SP_BYTES);
-        Ok(trie)
+        Ok((trie, sorted))
     }
 
     #[inline(always)]
@@ -385,7 +474,7 @@ impl HfUnigram {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
         let unk_score = min_score - K_UNK_PENALTY;
-        let trie = ByteTrie::build(vocab, unk_id)?;
+        let (trie, sorted) = ByteTrie::build(vocab, unk_id)?;
 
         let mut added_lstrip_ascii = [false; 128];
         let mut has_non_ascii_lstrip = false;
@@ -513,80 +602,99 @@ impl HfUnigram {
             _ => false,
         });
         let raw_only_verified = uses_sp_split && !norm_emits_sp;
-        #[cfg(feature = "parallel")]
-        use rayon::prelude::*;
-        #[cfg(feature = "parallel")]
-        let pieces = vocab.par_iter();
-        #[cfg(not(feature = "parallel"))]
-        let pieces = vocab.iter();
         let nonpos_scores = max_score <= 0.0;
-        let single_with_score: Vec<_> = pieces
-            .filter_map(|(piece, score)| {
-                let b = piece.as_bytes();
-                if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()) {
-                    return None;
+        let max_first_byte = if nonpos_scores {
+            let mut bounds = [unk_score; 256];
+            for &(b, id) in &sorted {
+                let s = vocab[id as usize].1;
+                let slot = &mut bounds[b[0] as usize];
+                if s > *slot {
+                    *slot = s;
                 }
-                // Any single UTF-8 scalar (2..=4 bytes) always encodes as exactly 1 token.
-                let is_single = if b.len() <= 4 && piece.chars().nth(1).is_none() {
-                    true
-                } else if nonpos_scores {
-                    model.viterbi_is_single_nonpos(b)
-                } else if b.len() > 3 && &b[..3] == SP_BYTES {
-                    model.viterbi_count_sp_raw(&b[3..]) == 1
-                } else {
-                    model.viterbi_count_bytes_uncached(b) == 1
-                };
-                is_single.then_some((*score, piece.as_ref()))
-            })
-            .collect();
+            }
+            bounds
+        } else {
+            [0.0; 256]
+        };
+        let verify_entry = |&(b, id): &(&[u8], u32)| -> Option<(f64, &str)> {
+            if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()) {
+                return None;
+            }
+            let (piece, score) = &vocab[id as usize];
+            // Any single UTF-8 scalar (2..=4 bytes) always encodes as exactly 1 token.
+            let is_single = if b.len() <= 4 && piece.chars().nth(1).is_none() {
+                true
+            } else if nonpos_scores {
+                model.viterbi_is_single_nonpos(b, &max_first_byte)
+            } else if b.len() > 3 && &b[..3] == SP_BYTES {
+                model.viterbi_count_sp_raw(&b[3..]) == 1
+            } else {
+                model.viterbi_count_bytes_uncached(b) == 1
+            };
+            is_single.then_some((*score, piece.as_ref()))
+        };
+        // Iterate lexicographically sorted pieces so prefix lookups stay L1/L2 cache-local.
+        #[cfg(feature = "parallel")]
+        let single_with_score: Vec<(f64, &str)> =
+            if sorted.len() >= 4096 && rayon::current_num_threads() > 1 {
+                use rayon::prelude::*;
+                sorted
+                    .par_chunks(1024)
+                    .flat_map_iter(|chunk| chunk.iter().filter_map(verify_entry))
+                    .collect()
+            } else {
+                sorted.iter().filter_map(verify_entry).collect()
+            };
+        #[cfg(not(feature = "parallel"))]
+        let single_with_score: Vec<(f64, &str)> = sorted.iter().filter_map(verify_entry).collect();
         if !single_with_score.is_empty() {
-            let mut builder = PieceSetBuilder::with_capacity(
+            let expected =
                 single_with_score
                     .len()
                     .saturating_mul(if uses_sp_split && !raw_only_verified {
                         2
                     } else {
                         1
-                    }),
-                single_with_score.len().saturating_mul(10),
-            )?;
-            let mut raw_buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-            for (score, piece) in single_with_score {
-                // Order-preserving IEEE-754 f64 -> u64 key so highest log-prob wins `hot_short`.
-                let bits = score.to_bits();
-                let prio = if (bits as i64) < 0 {
-                    !bits
-                } else {
-                    bits ^ (1u64 << 63)
-                };
-                let b = piece.as_bytes();
-                if uses_sp_split {
-                    // Exclude pieces containing literal ASCII `' '` so raw pre-escape probes
-                    // (`" word"` representing `"▁word"`) can hit L1 `hot_short` directly.
-                    // When the normalizer never emits `'▁'`, insert only the raw `" word"` form
-                    // (halving `verified_single` RAM and load time; literal U+2581 falls back to Viterbi).
-                    if b.contains(&b' ') {
-                        continue;
-                    }
-                    if b.len() >= 3 && &b[..3] == SP_BYTES && !piece[3..].contains('▁') {
-                        if !raw_only_verified {
-                            builder.insert_with_priority(b, prio)?;
-                        }
-                        let rest = &b[3..];
-                        let raw_len = 1 + rest.len();
-                        raw_buf[0] = b' ';
-                        raw_buf[1..raw_len].copy_from_slice(rest);
-                        builder.insert_with_priority(&raw_buf[..raw_len], prio)?;
+                    });
+            model.verified_single = PieceSet::build_from_slice(
+                &single_with_score,
+                expected,
+                false,
+                |&(score, piece), push| {
+                    // Order-preserving IEEE-754 f64 -> u64 key so highest log-prob wins `hot_short`.
+                    let bits = score.to_bits();
+                    let prio = if (bits as i64) < 0 {
+                        !bits
                     } else {
-                        builder.insert_with_priority(b, prio)?;
+                        bits ^ (1u64 << 63)
+                    };
+                    let b = piece.as_bytes();
+                    if uses_sp_split {
+                        // Exclude pieces containing literal ASCII `' '` so raw pre-escape probes
+                        // (`" word"` representing `"▁word"`) can hit L1 `hot_short` directly.
+                        // When the normalizer never emits `'▁'`, insert only the raw `" word"` form
+                        // (halving `verified_single` RAM and load time; literal U+2581 falls back to Viterbi).
+                        if b.contains(&b' ') {
+                            return;
+                        }
+                        if b.len() >= 3 && &b[..3] == SP_BYTES && !piece[3..].contains('▁') {
+                            if !raw_only_verified {
+                                push(b, prio);
+                            }
+                            let rest = &b[3..];
+                            let mut raw_buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                            let raw_len = 1 + rest.len();
+                            raw_buf[0] = b' ';
+                            raw_buf[1..raw_len].copy_from_slice(rest);
+                            push(&raw_buf[..raw_len], prio);
+                        } else {
+                            push(b, prio);
+                        }
+                    } else {
+                        push(b, prio);
                     }
-                } else {
-                    builder.insert_with_priority(b, prio)?;
-                }
-            }
-            if !builder.is_empty() {
-                model.verified_single = Some(builder.finish());
-            }
+                },
+            )?;
         }
 
         Ok(Some(model))
@@ -1120,7 +1228,7 @@ impl HfUnigram {
     /// Because every edge weight in the Viterbi DAG is `<= 0.0` and `unk_score < min_score <= target`,
     /// any intermediate prefix with `score <= target` can never reach the end with strictly higher
     /// score than the 1-token path `target`, allowing ~85-95% of trie lookups to be pruned safely.
-    fn viterbi_is_single_nonpos(&self, b: &[u8]) -> bool {
+    fn viterbi_is_single_nonpos(&self, b: &[u8], max_first_byte: &[f64; 256]) -> bool {
         debug_assert!((2..=VERIFIED_SINGLE_MAX_BYTES).contains(&b.len()));
         let mut best = [f64::NEG_INFINITY; VERIFIED_SINGLE_MAX_BYTES + 1];
         let (rest, base, total) = if b.len() > 3
@@ -1167,14 +1275,17 @@ impl HfUnigram {
         };
         while pos < rest.len() {
             let idx = base + pos;
-            let width = match rest[pos] {
+            let first = rest[pos];
+            let width = match first {
                 0..=0x7f => 1,
                 0x80..=0xdf => 2,
                 0xe0..=0xef => 3,
                 _ => 4,
             };
             let prev = best[idx];
-            if prev > target {
+            // Because IEEE-754 addition is monotone and all weights are `<= 0.0`, no path
+            // starting with `first` can exceed `prev + max_first_byte[first]`.
+            if prev + max_first_byte[first as usize] > target {
                 let mut beaten = false;
                 self.trie
                     .common_prefix_search(&rest[pos..], |len, _unknown, score| {
@@ -1484,14 +1595,25 @@ mod window_tests {
             ("▁ababa".into(), -5.0),
         ];
         let u = tokenizer(vocab.clone());
+        let mut max_first_byte = [u.unk_score; 256];
+        for (piece, score) in &vocab {
+            if let Some(&b0) = piece.as_bytes().first() {
+                max_first_byte[b0 as usize] = max_first_byte[b0 as usize].max(*score);
+            }
+        }
         for (piece, _) in &vocab {
             let b = piece.as_bytes();
             if b.len() >= 2 && piece != "<unk>" {
                 let exact = u.viterbi_count_bytes_uncached(b) == 1;
                 assert_eq!(
-                    u.viterbi_is_single_nonpos(b),
+                    u.viterbi_is_single_nonpos(b, &max_first_byte),
                     exact,
-                    "mismatch on piece {piece:?}"
+                    "tight first-byte bound mismatch on piece {piece:?}"
+                );
+                assert_eq!(
+                    u.viterbi_is_single_nonpos(b, &[0.0; 256]),
+                    exact,
+                    "zero bound mismatch on piece {piece:?}"
                 );
             }
         }

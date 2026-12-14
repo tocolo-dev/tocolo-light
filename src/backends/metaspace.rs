@@ -2,23 +2,33 @@
 use super::{SP_BYTES, bpe::MergeCache};
 use std::borrow::Cow;
 
-/// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into `out`.
-/// Returns `true` if at least one `▁` was replaced.
-pub(super) fn replace_sp_bytes_into(slice: &[u8], out: &mut Vec<u8>) -> bool {
-    out.clear();
+/// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into a stack buffer.
+/// Returns `Some(Some(len))` if at least one `▁` was replaced and fit in `out`, `Some(None)` if no
+/// `▁` appeared, or `None` if the replaced output would exceed `out.len()`.
+#[inline]
+pub(super) fn replace_sp_bytes_stack(slice: &[u8], out: &mut [u8]) -> Option<Option<usize>> {
     let mut i = 0usize;
+    let mut w = 0usize;
     let mut changed = false;
     while i < slice.len() {
         if i + 3 <= slice.len() && &slice[i..i + 3] == SP_BYTES {
-            out.push(b' ');
+            if w >= out.len() {
+                return None;
+            }
+            out[w] = b' ';
+            w += 1;
             i += 3;
             changed = true;
         } else {
-            out.push(slice[i]);
+            if w >= out.len() {
+                return None;
+            }
+            out[w] = slice[i];
+            w += 1;
             i += 1;
         }
     }
-    changed
+    Some(changed.then_some(w))
 }
 
 pub(super) fn escape_spaces(text: &str, replacement: char) -> Cow<'_, str> {
@@ -148,11 +158,17 @@ mod tests {
                 assert_eq!(matches!(escaped, Cow::Borrowed(_)), !text.contains(' '));
             }
         }
-        let mut bytes = Vec::new();
-        assert!(replace_sp_bytes_into("▁▁é▁".as_bytes(), &mut bytes));
-        assert_eq!(bytes, "  é ".as_bytes());
-        assert!(!replace_sp_bytes_into(&[0xff, 0xe2, 0x96], &mut bytes));
-        assert_eq!(bytes, [0xff, 0xe2, 0x96]);
+        let mut buf = [0u8; 32];
+        let n = replace_sp_bytes_stack("▁▁é▁".as_bytes(), &mut buf)
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buf[..n], "  é ".as_bytes());
+        assert_eq!(
+            replace_sp_bytes_stack(&[0xff, 0xe2, 0x96], &mut buf),
+            Some(None)
+        );
+        let mut tiny = [0u8; 2];
+        assert_eq!(replace_sp_bytes_stack("▁▁é▁".as_bytes(), &mut tiny), None);
     }
 
     #[test]

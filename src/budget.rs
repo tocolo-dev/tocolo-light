@@ -550,7 +550,7 @@ impl Counter {
         let has_early_nl = memchr::memchr(b'\n', &bytes[..bytes.len().min(4096)]).is_some();
         let span_fast_worthwhile = text.len() >= 1024
             && self.supports_token_spans()
-            && ((self.is_span_newline_isolated() && has_early_nl) || text.len() <= 65_536);
+            && ((self.is_span_newline_isolated_for(text) && has_early_nl) || text.len() <= 65_536);
         if span_fast_worthwhile && let Ok(spans) = self.token_spans(text) {
             return self.chunk_with_spans(text, options, &spans);
         }
@@ -642,7 +642,7 @@ impl Counter {
         spans: &[std::ops::Range<usize>],
     ) -> Result<Vec<Chunk<'a>>, Error> {
         let bytes = text.as_bytes();
-        let nl_isolated = self.is_span_newline_isolated();
+        let nl_isolated = self.is_span_newline_isolated_for(text);
         let is_clean_nl_seam = |pos: usize| -> bool {
             if !nl_isolated || pos == 0 || pos >= bytes.len() || bytes[pos - 1] != b'\n' {
                 return false;
