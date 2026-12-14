@@ -193,6 +193,14 @@ pub(crate) struct HfUnigram {
     norm_steps: Vec<NormStep>,
     pre_tok: UnigramPreTok,
     can_parallel_space_split: bool,
+    #[cfg(feature = "parallel")]
+    can_parallel_norm_ok: bool,
+    /// Only the subset of added tokens blocking `can_parallel_space_split` (e.g. `▁<extra_id_*>`
+    /// on mDeBERTa), so documents containing `[UNK]`/`[CLS]` without those markers still parallelize.
+    #[cfg(feature = "parallel")]
+    added_blocking_raw: Option<AddedMatcher>,
+    #[cfg(feature = "parallel")]
+    added_blocking_norm: Option<AddedMatcher>,
     added_lstrip_ascii: [bool; 128],
 }
 
@@ -382,56 +390,74 @@ impl HfUnigram {
                 }
             }
         }
+        let is_blocking = |s: &str, fl: AddedFlags| -> bool {
+            fl.rstrip || fl.single_word || s.contains(' ') || s.contains('▁') || s.contains('\n')
+        };
         let added_safe = raw_entries
             .iter()
             .chain(norm_entries.iter())
-            .all(|(s, fl)| {
-                !fl.rstrip
-                    && !fl.single_word
-                    && !s.contains(' ')
-                    && !s.contains('▁')
-                    && !s.contains('\n')
-            });
-        let can_parallel_space_split = added_safe
-            && matches!(
-                pre_tok,
-                UnigramPreTok::Metaspace {
-                    replacement: '▁',
-                    split: true,
-                    ..
-                } | UnigramPreTok::WhitespaceThenMetaspace {
-                    replacement: '▁',
-                    split: true,
-                    ..
-                }
-            )
-            && norm_steps.iter().all(|s| match s {
-                NormStep::Prepend(_) => false,
-                // At `printable_ascii | ' ' | printable_ascii`: `' '` is an ASCII starter (`ccc=0`),
-                // so NFC never composes across it, and right-only stripping is a no-op on the left
-                // chunk (which ends with printable non-whitespace ASCII) while preserving `' '` on the right.
-                NormStep::Nfc => true,
-                NormStep::Strip { left, .. } => !left,
-                NormStep::ReplaceString { from, to } => {
-                    !from.contains(' ')
-                        && !to.is_empty()
-                        && !to.contains(' ')
-                        && !to.contains('▁')
-                        && !to.chars().any(char::is_whitespace)
-                        && match to.as_bytes().first().copied() {
-                            Some(first) if first < 128 => !added_lstrip_ascii[first as usize],
-                            Some(_) => !has_non_ascii_lstrip,
-                            None => false,
-                        }
-                }
-                NormStep::ReplaceRegex { regex, to } => {
-                    (matches!(regex.as_str(), " {2,}" | r"\s{2,}|[\n\r\t]") && to == " ")
-                        || (regex.as_str() == " {2,}" && to == "▁")
-                }
-                NormStep::Precompiled(map) => {
-                    map.printable_ascii_space_split_safe(&added_lstrip_ascii, has_non_ascii_lstrip)
-                }
-            });
+            .all(|&(s, fl)| !is_blocking(s, fl));
+        #[cfg(feature = "parallel")]
+        let added_blocking_raw = if !added_safe {
+            let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                .iter()
+                .copied()
+                .filter(|&(s, fl)| is_blocking(s, fl))
+                .collect();
+            AddedMatcher::build(&blocking)?
+        } else {
+            None
+        };
+        #[cfg(feature = "parallel")]
+        let added_blocking_norm = if !added_safe {
+            let blocking: Vec<(&str, AddedFlags)> = norm_entries
+                .iter()
+                .copied()
+                .filter(|&(s, fl)| is_blocking(s, fl))
+                .collect();
+            AddedMatcher::build(&blocking)?
+        } else {
+            None
+        };
+        let can_parallel_norm_ok = matches!(
+            pre_tok,
+            UnigramPreTok::Metaspace {
+                replacement: '▁',
+                split: true,
+                ..
+            } | UnigramPreTok::WhitespaceThenMetaspace {
+                replacement: '▁',
+                split: true,
+                ..
+            }
+        ) && norm_steps.iter().all(|s| match s {
+            NormStep::Prepend(_) => false,
+            // At `printable_ascii | ' ' | printable_ascii`: `' '` is an ASCII starter (`ccc=0`),
+            // so NFC never composes across it, and right-only stripping is a no-op on the left
+            // chunk (which ends with printable non-whitespace ASCII) while preserving `' '` on the right.
+            NormStep::Nfc => true,
+            NormStep::Strip { left, .. } => !left,
+            NormStep::ReplaceString { from, to } => {
+                !from.contains(' ')
+                    && !to.is_empty()
+                    && !to.contains(' ')
+                    && !to.contains('▁')
+                    && !to.chars().any(char::is_whitespace)
+                    && match to.as_bytes().first().copied() {
+                        Some(first) if first < 128 => !added_lstrip_ascii[first as usize],
+                        Some(_) => !has_non_ascii_lstrip,
+                        None => false,
+                    }
+            }
+            NormStep::ReplaceRegex { regex, to } => {
+                (matches!(regex.as_str(), " {2,}" | r"\s{2,}|[\n\r\t]") && to == " ")
+                    || (regex.as_str() == " {2,}" && to == "▁")
+            }
+            NormStep::Precompiled(map) => {
+                map.printable_ascii_space_split_safe(&added_lstrip_ascii, has_non_ascii_lstrip)
+            }
+        });
+        let can_parallel_space_split = added_safe && can_parallel_norm_ok;
 
         let mut model = Self {
             trie,
@@ -442,6 +468,12 @@ impl HfUnigram {
             norm_steps,
             pre_tok,
             can_parallel_space_split,
+            #[cfg(feature = "parallel")]
+            can_parallel_norm_ok,
+            #[cfg(feature = "parallel")]
+            added_blocking_raw,
+            #[cfg(feature = "parallel")]
+            added_blocking_norm,
             added_lstrip_ascii,
         };
         let uses_sp_split = matches!(
@@ -524,22 +556,6 @@ impl HfUnigram {
             && !self.added_lstrip_ascii[bytes[pos + 1] as usize]
     }
 
-    #[cfg(feature = "parallel")]
-    fn find_seam(&self, bytes: &[u8], start: usize, limit: usize) -> Option<usize> {
-        if !self.can_parallel_space_split {
-            return None;
-        }
-        let lim = limit.min(bytes.len().saturating_sub(1));
-        let mut pos = start.max(1);
-        while pos < lim {
-            if self.is_safe_seam_at(bytes, pos) {
-                return Some(pos);
-            }
-            pos += 1;
-        }
-        None
-    }
-
     /// Count an interior slice of a larger document (`base_offset > 0`), suppressing
     /// `PrependScheme::First` synthetic leading `▁` prefixes.
     pub(crate) fn count_interior(&self, text: &str) -> u64 {
@@ -554,20 +570,49 @@ impl HfUnigram {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.can_parallel_space_split
+        if self.can_parallel_norm_ok
             && let Some(_permit) = crate::backends::split_permit(text.len().saturating_mul(2))
         {
-            let splits = crate::backends::find_parallel_splits(
-                text,
-                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                |bytes, start, limit| self.find_seam(bytes, start, limit),
-            );
-            if splits.len() >= 3 {
-                use rayon::prelude::*;
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], splits[i]))
-                    .sum();
+            // When only a subset of added tokens (e.g. mDeBERTa `▁<extra_id_*>`) blocked static
+            // parallelism, check only those blocking literals so normal text parallelizes cleanly.
+            let runtime_no_blocking = !self.can_parallel_space_split
+                && self.added_blocking_norm.is_none()
+                && self
+                    .added_blocking_raw
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text));
+            if self.can_parallel_space_split || runtime_no_blocking {
+                let splits = crate::backends::find_parallel_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    |bytes, start, limit| {
+                        let lim = limit.min(bytes.len().saturating_sub(1));
+                        let mut pos = start.max(1);
+                        while pos < lim {
+                            let Some(rel) = memchr::memchr(b' ', &bytes[pos..lim]) else {
+                                break;
+                            };
+                            let idx = pos + rel;
+                            let prev = bytes[idx - 1];
+                            let next = bytes[idx + 1];
+                            if (0x21..=0x7e).contains(&prev)
+                                && (0x21..=0x7e).contains(&next)
+                                && !self.added_lstrip_ascii[next as usize]
+                            {
+                                return Some(idx);
+                            }
+                            pos = idx + 1;
+                        }
+                        None
+                    },
+                );
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], splits[i]))
+                        .sum();
+                }
             }
         }
         self.count_serial(text, 0)

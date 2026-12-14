@@ -10,9 +10,10 @@ use crate::Error;
 use crate::backends::bpe::{
     AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, GapPattern, HOT_SHORT_SIZE,
     MAX_REGEX_BACKTRACK_ERRORS, MergeCache, compile_bounded_fancy_regex,
-    deepseek_digits_ascii_next, gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
-    leading_contraction_ascii_next_safe, o200k_ascii_next_safe, pack_short_1_to_7,
-    random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
+    deepseek_digits_ascii_next, exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe,
+    hot_short_index, is_uni_number, leading_contraction_ascii_next_safe, motif3_ascii_next_safe,
+    o200k_ascii_next_safe, pack_short_1_to_7, random_hash_seed, scan_right_group3_cached,
+    scan_utf8_fast_path, split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, Anchored, Input, MatchKind, StartKind};
 use fancy_regex::Regex;
@@ -503,6 +504,38 @@ impl AddedMatcher {
         }))
     }
 
+    /// Fast conservative check returning `false` only when ZERO added-token literals occur
+    /// anywhere in `text` (proving no added token—including `lstrip`/`rstrip`/`single_word`
+    /// or newline-bearing markers—can match anywhere inside `text`).
+    #[cfg(any(feature = "parallel", test))]
+    #[inline]
+    pub(crate) fn has_any_match(&self, text: &str) -> bool {
+        let bytes = text.as_bytes();
+        if self.prefilter.is_some() {
+            let mut search = 0usize;
+            while search < bytes.len()
+                && let Some(rel) = self.prefilter.find_next(&bytes[search..])
+            {
+                let hit = search + rel;
+                if self
+                    .ac
+                    .find(
+                        Input::new(bytes)
+                            .span(hit..bytes.len())
+                            .anchored(Anchored::Yes),
+                    )
+                    .is_some()
+                {
+                    return true;
+                }
+                search = hit + 1;
+            }
+            false
+        } else {
+            self.ac.is_match(bytes)
+        }
+    }
+
     /// Visit `(is_added_token, start_byte, end_byte)` slices covering `text` in order,
     /// matching Hugging Face `AddedVocabulary::find_matches`.
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
@@ -865,6 +898,18 @@ pub(crate) struct ByteLevelBpe {
     added_nfkc_nl_safe: bool,
     /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
     added_inline_safe: bool,
+    /// Subset of raw added tokens that actually block newline parallelism (flags or mixed `\n`),
+    /// so documents without those few markers (e.g. `[MASK]`) still parallelize across all cores.
+    #[cfg(feature = "parallel")]
+    added_blocking_raw: Option<AddedMatcher>,
+    /// Subset of normalized added tokens that actually block newline parallelism.
+    #[cfg(feature = "parallel")]
+    added_blocking_norm: Option<AddedMatcher>,
+    /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
+    stages_inline_safe: bool,
+    /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
+    /// cannot be arbitrarily erased or stripped), enabling O(1) `exceeds_byte_capacity`.
+    max_token_bytes: Option<u64>,
 }
 
 impl ByteLevelBpe {
@@ -1268,6 +1313,7 @@ impl ByteLevelBpe {
 
         let mut has_nl_safe_split = false;
         let mut has_gpt2_split = false;
+        let mut has_space_bridged = false;
         let mut digits_isolated = false;
         let mut all_stages_nl_or_gpt2 = !stages.is_empty();
         for s in &stages {
@@ -1275,6 +1321,9 @@ impl ByteLevelBpe {
                 PreTokStage::Split { fast_ascii, .. } => {
                     if fast_ascii.is_nl_safe() {
                         has_nl_safe_split = true;
+                        if !fast_ascii.is_inline_safe() {
+                            has_space_bridged = true;
+                        }
                     } else if *fast_ascii == AsciiFastPath::Gpt2ByteLevel {
                         has_gpt2_split = true;
                     } else {
@@ -1304,21 +1353,106 @@ impl ByteLevelBpe {
             }
         }
         let stages_nl_safe = all_stages_nl_or_gpt2 && has_nl_safe_split && !has_gpt2_split;
+        let stages_inline_safe = stages_nl_safe && !has_space_bridged;
         #[cfg(feature = "parallel")]
         let stages_gpt2_safe = all_stages_nl_or_gpt2 && has_gpt2_split;
+        // Pure flag-free `\n`-runs (`\n`, `\n\n`, ..., e.g. EXAONE-4.5 / K-EXAONE) never cross a
+        // `\n | non-\n` cut, so they remain safe for newline-delimited parallelism.
+        let is_nl_blocking = |s: &str, fl: AddedFlags| -> bool {
+            fl.lstrip
+                || fl.rstrip
+                || fl.single_word
+                || (s.contains('\n') && !s.bytes().all(|b| b == b'\n'))
+        };
         let added_no_nl_or_flags = raw_entries
             .iter()
             .chain(norm_entries.iter())
-            .all(|(s, fl)| !s.contains('\n') && !fl.lstrip && !fl.rstrip && !fl.single_word);
+            .all(|&(s, fl)| !is_nl_blocking(s, fl));
         let added_nl_safe = matches!(normalization, Normalization::Identity | Normalization::Nfc)
             && added_no_nl_or_flags;
         #[cfg(feature = "parallel")]
         let added_nfkc_nl_safe = normalization == Normalization::Nfkc && added_no_nl_or_flags;
+        #[cfg(feature = "parallel")]
+        let added_blocking_raw = if !added_no_nl_or_flags {
+            let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                .iter()
+                .copied()
+                .filter(|&(s, fl)| is_nl_blocking(s, fl))
+                .collect();
+            AddedMatcher::build(&blocking)?
+        } else {
+            None
+        };
+        #[cfg(feature = "parallel")]
+        let added_blocking_norm = if !added_no_nl_or_flags {
+            let blocking: Vec<(&str, AddedFlags)> = norm_entries
+                .iter()
+                .copied()
+                .filter(|&(s, fl)| is_nl_blocking(s, fl))
+                .collect();
+            AddedMatcher::build(&blocking)?
+        } else {
+            None
+        };
         let added_inline_safe = added_nl_safe
+            && stages_inline_safe
             && raw_entries
                 .iter()
                 .chain(norm_entries.iter())
                 .all(|(s, _)| !s.contains(' ') && !s.contains('"'));
+        let has_strip_added = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .any(|(_, fl)| fl.lstrip || fl.rstrip);
+        let stages_can_erase = sparse_bytes
+            || stages.iter().any(|s| {
+                matches!(
+                    s,
+                    PreTokStage::Literal { removed: true, .. }
+                        | PreTokStage::Split {
+                            isolated_gaps: false,
+                            ..
+                        }
+                )
+            });
+        let max_token_bytes = if !has_strip_added
+            && !stages_can_erase
+            && matches!(normalization, Normalization::Identity | Normalization::Nfc)
+        {
+            // Every char in a GPT-2 ByteLevel vocab key maps 1:1 to a single raw byte.
+            let max_vocab = parsed
+                .model
+                .vocab
+                .keys()
+                .map(|k| k.chars().count() as u64)
+                .max()
+                .unwrap_or(1);
+            let max_raw = raw_entries
+                .iter()
+                .map(|(s, _)| s.len() as u64)
+                .max()
+                .unwrap_or(0);
+            let max_norm = norm_entries
+                .iter()
+                .map(|(s, _)| s.len() as u64)
+                .max()
+                .unwrap_or(0);
+            // NFC canonical composition shrinks UTF-8 byte length by at most 3x across all Unicode.
+            let norm_mult = if normalization == Normalization::Nfc {
+                3u64
+            } else {
+                1u64
+            };
+            Some(
+                max_vocab
+                    .max(max_norm)
+                    .max(1)
+                    .saturating_mul(norm_mult)
+                    .max(max_raw),
+            )
+        } else {
+            None
+        };
         Ok(Some(Self {
             byte_ids,
             sparse_bytes,
@@ -1338,6 +1472,12 @@ impl ByteLevelBpe {
             #[cfg(feature = "parallel")]
             added_nfkc_nl_safe,
             added_inline_safe,
+            #[cfg(feature = "parallel")]
+            added_blocking_raw,
+            #[cfg(feature = "parallel")]
+            added_blocking_norm,
+            stages_inline_safe,
+            max_token_bytes,
         }))
     }
 
@@ -1377,6 +1517,11 @@ impl ByteLevelBpe {
     #[inline]
     pub(crate) fn is_byte_bounded(&self) -> bool {
         self.normalization == Normalization::Identity
+    }
+
+    #[inline]
+    pub(crate) fn max_token_bytes(&self) -> Option<u64> {
+        self.max_token_bytes
     }
 
     pub(crate) fn can_erase_input(&self) -> bool {
@@ -1760,7 +1905,7 @@ impl ByteLevelBpe {
 
     #[inline]
     pub(crate) fn can_inline_split(&self) -> bool {
-        self.stages_nl_safe && self.added_inline_safe
+        self.stages_inline_safe && self.added_inline_safe
     }
 
     /// Count tokens matching `tokenizers::Tokenizer::encode_fast(text, false).len()`.
@@ -1770,31 +1915,50 @@ impl ByteLevelBpe {
         }
         #[cfg(feature = "parallel")]
         if (self.stages_nl_safe || self.stages_gpt2_safe)
-            && (self.added_nl_safe || self.added_nfkc_nl_safe)
+            && matches!(
+                self.normalization,
+                Normalization::Identity | Normalization::Nfc | Normalization::Nfkc
+            )
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
-            use rayon::prelude::*;
-            // Prefer newline splits, falling back to inline ASCII/JSON seams when added tokens allow.
-            let splits = if self.stages_gpt2_safe || self.added_nfkc_nl_safe {
-                crate::backends::bpe::find_constrained_bpe_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    !self.added_nfkc_nl_safe && self.added_inline_safe,
-                    self.stages_gpt2_safe,
-                    self.added_nfkc_nl_safe,
-                )
-            } else {
-                crate::backends::bpe::find_safe_bpe_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    self.added_inline_safe,
-                )
-            };
-            if splits.len() >= 3 {
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
-                    .sum();
+            let static_ok = self.added_nl_safe || self.added_nfkc_nl_safe;
+            // When only a few flagged/mixed-newline tokens (e.g. `[MASK]` with `lstrip` on
+            // ModernBERT / Granite-small) blocked static parallelism, check only those literals.
+            let runtime_no_blocking = !static_ok
+                && self
+                    .added_blocking_raw
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text))
+                && self.added_blocking_norm.as_ref().is_none_or(|m| {
+                    (self.normalization == Normalization::Identity || text.is_ascii())
+                        && !m.has_any_match(text)
+                });
+            if static_ok || runtime_no_blocking {
+                use rayon::prelude::*;
+                let nfkc = self.normalization == Normalization::Nfkc;
+                let allow_inline = !nfkc && self.added_inline_safe;
+                // Prefer newline splits, falling back to inline ASCII/JSON seams when safe.
+                let splits = if self.stages_gpt2_safe || nfkc {
+                    crate::backends::bpe::find_constrained_bpe_splits(
+                        text,
+                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                        allow_inline,
+                        self.stages_gpt2_safe,
+                        nfkc,
+                    )
+                } else {
+                    crate::backends::bpe::find_safe_bpe_splits(
+                        text,
+                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                        allow_inline,
+                    )
+                };
+                if splits.len() >= 3 {
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
+                        .sum();
+                }
             }
         }
         self.count_serial(text, true)
@@ -2013,6 +2177,20 @@ impl ByteLevelBpe {
                     *isolated_gaps,
                     gpt2_bytelevel_ascii_next_safe,
                 ),
+                AsciiFastPath::Exaone45 => self.count_scanned(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    exaone45_ascii_next_safe,
+                ),
+                AsciiFastPath::Motif3 => self.count_scanned(
+                    text,
+                    lazy,
+                    *fast_ascii,
+                    *isolated_gaps,
+                    motif3_ascii_next_safe,
+                ),
                 AsciiFastPath::None => {
                     let compiled = regex.get_or_init(|| {
                         compile_bounded_fancy_regex(pattern).expect("validated split pattern")
@@ -2113,7 +2291,7 @@ impl ByteLevelBpe {
             } | AsciiFastPath::SplitCase {
                 digits: DigitMode::Single,
                 ..
-            }
+            } | AsciiFastPath::Exaone45
         );
         MergeCache::with_for_len(text.len(), |mut cache| {
             let mut digit_run_end = 0usize;
@@ -2720,6 +2898,8 @@ fn visit_stages(
                             ..
                         } => leading_contraction_ascii_next_safe(bytes, pos, digits, eof_ws_first),
                         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(bytes, pos),
+                        AsciiFastPath::Exaone45 => exaone45_ascii_next_safe(bytes, pos),
+                        AsciiFastPath::Motif3 => motif3_ascii_next_safe(bytes, pos),
                         AsciiFastPath::None | AsciiFastPath::Gapped(_) => None,
                     })
                     .or_else(|| scan_utf8_fast_path(*fast_ascii, text, pos));
@@ -4523,6 +4703,97 @@ mod unit_tests {
                         collect(&unfiltered, text),
                         "{name} (flags={with_flags}) mismatch on {text:?}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn added_matcher_has_any_match_matches_for_each_part() {
+        let no_flags = AddedFlags {
+            single_word: false,
+            lstrip: false,
+            rstrip: false,
+        };
+        let single_word = AddedFlags {
+            single_word: true,
+            lstrip: false,
+            rstrip: false,
+        };
+        let small: Vec<String> = vec!["<mask>".into(), "[MASK]".into(), "</s>".into()];
+        let common_prefix: Vec<String> = (0..70).map(|i| format!("<|tok_{i}|>")).collect();
+        let first1: Vec<String> = (0..70)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("<tok_{i}>")
+                } else {
+                    format!("<alt_{i}>")
+                }
+            })
+            .collect();
+        let mut first2: Vec<String> = (0..40).map(|i| format!("<t{i}>")).collect();
+        first2.extend((0..40).map(|i| format!("[s{i}]")));
+        let mut first3: Vec<String> = (0..25).map(|i| format!("<a{i}>")).collect();
+        first3.extend((0..25).map(|i| format!("[b{i}]")));
+        first3.extend((0..25).map(|i| format!("{{c{i}}}")));
+
+        let haystacks = [
+            "",
+            "plain text with no markers at all",
+            "x < y && a[0] < b[1] && {not_a_tok} <<<|tok_999|> [nope]",
+            "prefix <mask> suffix",
+            "word[MASK]word",
+            "trailing <|tok_42|>",
+            "hit <alt_7> inside",
+            "hit [s19] inside",
+            "hit {c12} inside",
+        ];
+
+        for (name, lits, expect_prefilter) in [
+            ("None", &small, 0u8),
+            ("CommonPrefix", &common_prefix, 1u8),
+            ("FirstByte1", &first1, 2u8),
+            ("FirstByte2", &first2, 3u8),
+            ("FirstByte3", &first3, 4u8),
+        ] {
+            for flags in [no_flags, single_word] {
+                let entries: Vec<(&str, AddedFlags)> =
+                    lits.iter().map(|s| (s.as_str(), flags)).collect();
+                let matcher = AddedMatcher::build(&entries).unwrap().unwrap();
+                match expect_prefilter {
+                    0 => assert!(matches!(matcher.prefilter, AddedPrefilter::None)),
+                    1 => assert!(matches!(matcher.prefilter, AddedPrefilter::CommonPrefix(_))),
+                    2 => assert!(matches!(matcher.prefilter, AddedPrefilter::FirstByte1(_))),
+                    3 => assert!(matches!(
+                        matcher.prefilter,
+                        AddedPrefilter::FirstByte2(_, _)
+                    )),
+                    4 => assert!(matches!(
+                        matcher.prefilter,
+                        AddedPrefilter::FirstByte3(_, _, _)
+                    )),
+                    _ => unreachable!(),
+                }
+                for text in haystacks {
+                    let has_raw = matcher.ac.is_match(text.as_bytes());
+                    let got = matcher.has_any_match(text);
+                    assert_eq!(got, has_raw, "{name} has_any_match mismatch on {text:?}");
+                    let mut saw_added = false;
+                    matcher.for_each_part(text, |is_added, _, _| {
+                        if is_added {
+                            saw_added = true;
+                            return false;
+                        }
+                        true
+                    });
+                    if !flags.single_word {
+                        assert_eq!(got, saw_added, "{name} exact parity mismatch on {text:?}");
+                    } else if !got {
+                        assert!(
+                            !saw_added,
+                            "{name} false negative with single_word on {text:?}"
+                        );
+                    }
                 }
             }
         }

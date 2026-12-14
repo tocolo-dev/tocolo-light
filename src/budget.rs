@@ -2339,4 +2339,119 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn exceeds_byte_capacity_soundness_and_fast_fits() {
+        use crate::CustomFormat;
+
+        // 1. CoreBPE (o200k_base): boundary soundness at max_ordinary_token_bytes.
+        let gpt = Counter::new("gpt-4o", crate::Options::default()).unwrap();
+        let big = "a".repeat(20_000);
+        assert!(gpt.exceeds_byte_capacity(big.len() as u64, 4));
+        assert!(!gpt.fits(&big, 4).unwrap());
+        assert!(!gpt.exceeds_byte_capacity(10, 4));
+
+        // Helper: 256-entry GPT-2 ByteLevel vocabulary (single bytes only => max_token_bytes == 1).
+        let mut byte_vocab = serde_json::Map::new();
+        let mut extra = 0u32;
+        for b in 0..=255u8 {
+            let ch = match b {
+                b'!'..=b'~' | 0xA1..=0xAC | 0xAE..=0xFF => char::from(b),
+                _ => {
+                    let c = char::from_u32(256 + extra).unwrap();
+                    extra += 1;
+                    c
+                }
+            };
+            byte_vocab.insert(ch.to_string(), serde_json::json!(b));
+        }
+        let make_hf_bpe =
+            |normalizer: serde_json::Value, added_tokens: serde_json::Value| -> Counter {
+                let spec = serde_json::json!({
+                    "version": "1.0",
+                    "added_tokens": added_tokens,
+                    "normalizer": normalizer,
+                    "pre_tokenizer": {
+                        "type": "ByteLevel",
+                        "add_prefix_space": false,
+                        "trim_offsets": true,
+                        "use_regex": false
+                    },
+                    "model": {
+                        "type": "BPE",
+                        "vocab": byte_vocab,
+                        "merges": []
+                    }
+                });
+                let bytes = serde_json::to_vec(&spec).unwrap();
+                Counter::from_tokenizer_bytes("test-bpe", CustomFormat::HuggingFaceJson, &bytes)
+                    .unwrap()
+            };
+
+        // 2. ByteLevelBpe with Identity normalizer: max_token_bytes == 1.
+        let bpe_id = make_hf_bpe(serde_json::Value::Null, serde_json::json!([]));
+        assert!(bpe_id.exceeds_byte_capacity(5, 4));
+        assert!(!bpe_id.exceeds_byte_capacity(4, 4));
+        assert!(!bpe_id.fits("hello", 4).unwrap());
+        assert!(bpe_id.fits("hell", 4).unwrap());
+
+        // 3. ByteLevelBpe with NFC normalizer: 3x safety factor protects maximum NFD->NFC shrinkage
+        //    (U+0390 decomposes to 6 UTF-8 bytes in NFD and composes to 2 UTF-8 bytes in NFC).
+        let bpe_nfc = make_hf_bpe(serde_json::json!({"type": "NFC"}), serde_json::json!([]));
+        let nfd_max_shrink = "\u{03B9}\u{0308}\u{0301}".repeat(4); // 24 UTF-8 bytes -> 8 bytes NFC (8 tokens)
+        assert_eq!(nfd_max_shrink.len(), 24);
+        assert_eq!(bpe_nfc.text_tokens(&nfd_max_shrink).unwrap(), 8);
+        assert!(!bpe_nfc.exceeds_byte_capacity(nfd_max_shrink.len() as u64, 8));
+        assert!(bpe_nfc.fits(&nfd_max_shrink, 8).unwrap());
+        assert!(bpe_nfc.exceeds_byte_capacity(25, 8));
+
+        // 4. ByteLevelBpe with lstrip added token: disables exceeds_byte_capacity so unlimited
+        //    absorbed whitespace cannot be false-rejected.
+        let bpe_lstrip = make_hf_bpe(
+            serde_json::Value::Null,
+            serde_json::json!([{
+                "id": 256,
+                "content": "<MASK>",
+                "single_word": false,
+                "lstrip": true,
+                "rstrip": false,
+                "normalized": false,
+                "special": true
+            }]),
+        );
+        let ws_absorbed = format!("{}<MASK>", " ".repeat(500));
+        assert!(!bpe_lstrip.exceeds_byte_capacity(ws_absorbed.len() as u64, 1));
+        assert_eq!(bpe_lstrip.text_tokens(&ws_absorbed).unwrap(), 1);
+        assert!(bpe_lstrip.fits(&ws_absorbed, 1).unwrap());
+
+        // 5. HfMetaspaceBpe with fuse_unk=true and no byte fallback: disables exceeds_byte_capacity
+        //    so a long run of unknown scalars fused into 1 <unk> token is never false-rejected.
+        let metaspace_spec = serde_json::json!({
+            "version": "1.0",
+            "added_tokens": [],
+            "normalizer": null,
+            "pre_tokenizer": {
+                "type": "Metaspace",
+                "replacement": "▁",
+                "prepend_scheme": "always",
+                "split": true
+            },
+            "model": {
+                "type": "BPE",
+                "unk_token": "<unk>",
+                "fuse_unk": true,
+                "byte_fallback": false,
+                "vocab": { "<unk>": 0, "▁": 1, "a": 2 },
+                "merges": []
+            }
+        });
+        let ms_bytes = serde_json::to_vec(&metaspace_spec).unwrap();
+        let ms_fuse =
+            Counter::from_tokenizer_bytes("test-ms-fuse", CustomFormat::HuggingFaceJson, &ms_bytes)
+                .unwrap();
+        let unknown_run = "z".repeat(500);
+        assert!(!ms_fuse.exceeds_byte_capacity(unknown_run.len() as u64, 2));
+        assert_eq!(ms_fuse.text_tokens(&unknown_run).unwrap(), 2); // "▁" + single fused "<unk>"
+        assert!(ms_fuse.fits(&unknown_run, 2).unwrap());
+    }
 }

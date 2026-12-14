@@ -46,9 +46,14 @@ pub(crate) struct Processor {
     /// True when every `UserDefined` piece is either space-free or a known pure `▁`-run (`2..=63`).
     user_pieces_streamable: bool,
     identity_spaces: bool,
+    /// True for identity-normalizer BPE models with `add_dummy_prefix=true` and no user pieces
+    /// (e.g. Mistral v1 / `mistral-embed`), enabling zero-copy streaming and parallelization.
+    identity_dummy_prefix: bool,
     byte_fallback: bool,
+    /// Upper bound on raw UTF-8 source bytes per emitted token when `is_byte_bounded() && byte_fallback`.
+    max_token_bytes: Option<u64>,
     /// Safe printable-ASCII set for intra-document parallel splitting of SentencePiece Unigram
-    /// models (e.g. DeBERTa-v2/v3) on `safe_ascii + ' ' + safe_ascii` seams.
+    /// models (e.g. DeBERTa-v2/v3, phonon-31m) on `safe_ascii + ' ' + safe_ascii` seams.
     #[cfg(feature = "parallel")]
     unigram_parallel_ascii: Option<[bool; 128]>,
 }
@@ -334,6 +339,30 @@ impl PieceTable {
                 }
             }
         }
+        let qualifies_verified = |slice: &[u8]| -> bool {
+            let len = slice.len();
+            if len < 2 {
+                return false;
+            }
+            if len <= VERIFIED_SINGLE_MAX_BYTES {
+                return true;
+            }
+            if len > VERIFIED_SINGLE_MAX_BYTES * 3 {
+                return false;
+            }
+            let mut sp_count = 0usize;
+            let mut i = 0usize;
+            while i + 3 <= len {
+                if &slice[i..i + 3] == SP_BYTES {
+                    sp_count += 1;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            let raw_len = len - 2 * sp_count;
+            (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw_len)
+        };
         #[cfg(feature = "parallel")]
         let verified: Vec<(u32, usize)> = {
             use rayon::prelude::*;
@@ -345,12 +374,12 @@ impl PieceTable {
                         return None;
                     }
                     let len = (slot.len_tag & LEN_MASK) as usize;
-                    if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
+                    if !(2..=VERIFIED_SINGLE_MAX_BYTES * 3).contains(&len) {
                         return None;
                     }
                     let mut inline_buf = [0u8; 8];
                     let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                    merges_to_single_known_token(&table, slice)
+                    (qualifies_verified(slice) && merges_to_single_known_token(&table, slice))
                         .then_some((slot.score_key, slot_idx))
                 })
                 .collect()
@@ -365,11 +394,11 @@ impl PieceTable {
                         return None;
                     }
                     let len = (slot.len_tag & LEN_MASK) as usize;
-                    if !(2..=VERIFIED_SINGLE_MAX_BYTES).contains(&len) {
+                    if !(2..=VERIFIED_SINGLE_MAX_BYTES * 3).contains(&len) {
                         return None;
                     }
                     let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                    merges_to_single_known_token(&table, slice)
+                    (qualifies_verified(slice) && merges_to_single_known_token(&table, slice))
                         .then_some((slot.score_key, slot_idx))
                 })
                 .collect()
@@ -389,8 +418,12 @@ impl PieceTable {
                 // and track priority by `score_key` so highest-frequency pieces win L1 `hot_short`.
                 if !slice.contains(&b' ') {
                     let prio = u64::from(score_key);
-                    builder.insert_with_priority(slice, prio)?;
-                    if replace_sp_bytes_into(slice, &mut scratch) {
+                    if slice.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                        builder.insert_with_priority(slice, prio)?;
+                    }
+                    if replace_sp_bytes_into(slice, &mut scratch)
+                        && scratch.len() <= VERIFIED_SINGLE_MAX_BYTES
+                    {
                         builder.insert_with_priority(&scratch, prio)?;
                     }
                 }
@@ -599,8 +632,17 @@ impl Processor {
     pub(crate) fn load(bytes: &[u8]) -> Result<Self, Error> {
         let proto = parse_spm_proto(bytes)?;
         let identity_spaces = proto.spec.identity_spaces();
+        let identity_dummy_prefix_spec = proto.spec.identity_spaces_with_dummy();
+        let has_users = proto
+            .pieces
+            .iter()
+            .any(|p| p.kind == PieceType::UserDefined);
+        let identity_dummy_prefix = proto.model_type == ModelType::Bpe
+            && identity_dummy_prefix_spec
+            && !has_users
+            && !proto.has_denormalizer_charsmap;
         let fast_identity_bpe = proto.model_type == ModelType::Bpe
-            && identity_spaces
+            && (identity_spaces || identity_dummy_prefix)
             && !proto.has_denormalizer_charsmap;
 
         let sp = if fast_identity_bpe {
@@ -703,7 +745,6 @@ impl Processor {
         #[cfg(feature = "parallel")]
         let unigram_parallel_ascii = if bpe_table.is_none()
             && proto.model_type == ModelType::Unigram
-            && user_pieces.is_none()
             && !proto.spec.treat_whitespace_as_suffix
             && proto.spec.add_dummy_prefix
             && proto.spec.escape_whitespaces
@@ -728,6 +769,11 @@ impl Processor {
                     break;
                 }
             }
+            if byte_fallback {
+                for slot in &mut safe_ascii[0x21..=0x7e] {
+                    *slot = true;
+                }
+            }
             let charsmap_safe = match proto.spec.charsmap {
                 None => true,
                 Some(raw) => PrecompiledCharsmap::from_bytes(raw)
@@ -738,7 +784,24 @@ impl Processor {
         } else {
             None
         };
-        let keep_sp = bpe_table.is_none() || !identity_spaces;
+        let max_token_bytes = if identity_spaces
+            && byte_fallback
+            && bpe_table
+                .as_ref()
+                .is_some_and(|t| t.contains_normal(SP_BYTES))
+        {
+            let max_piece = proto
+                .pieces
+                .iter()
+                .filter(|p| matches!(p.kind, PieceType::Normal | PieceType::UserDefined))
+                .map(|p| p.piece.len() as u64)
+                .max()
+                .unwrap_or(1);
+            Some(max_piece.max(1))
+        } else {
+            None
+        };
+        let keep_sp = bpe_table.is_none() || (!identity_spaces && !identity_dummy_prefix);
         Ok(Self {
             sp: if keep_sp { sp } else { None },
             bpe_table,
@@ -758,7 +821,9 @@ impl Processor {
             user_non_space_no_nl,
             user_pieces_streamable,
             identity_spaces,
+            identity_dummy_prefix,
             byte_fallback,
+            max_token_bytes,
             #[cfg(feature = "parallel")]
             unigram_parallel_ascii,
         })
@@ -771,6 +836,11 @@ impl Processor {
                 .bpe_table
                 .as_ref()
                 .is_some_and(|t| t.contains_normal(SP_BYTES))
+    }
+
+    #[inline]
+    pub(crate) fn max_token_bytes(&self) -> Option<u64> {
+        self.max_token_bytes
     }
 
     /// Single-pass prefix hint for `budget` tokens on identity-space BPE SentencePiece models
@@ -933,6 +1003,9 @@ impl Processor {
             // Ordinary mode passes both user-defined run masks as zero.
             return self.count_streaming_raw_span_serial(table, text, &mut was_unknown, false);
         }
+        if self.identity_dummy_prefix {
+            return self.count_streaming_top_serial_ex(table, text, true);
+        }
         let norm = self
             .sp
             .as_ref()
@@ -963,6 +1036,10 @@ impl Processor {
             #[cfg(feature = "parallel")]
             if allow_parallel
                 && let Some(safe_ascii) = &self.unigram_parallel_ascii
+                && self
+                    .user_pieces
+                    .as_ref()
+                    .is_none_or(|ac| !ac.is_match(text.as_bytes()))
                 && let Some(_permit) = crate::backends::split_permit(text.len())
             {
                 let splits = crate::backends::find_parallel_splits(
@@ -1022,7 +1099,7 @@ impl Processor {
                 .map(|x| x.len() as u64)
                 .map_err(|e| Error::Tokenization(e.to_string()));
         };
-        if self.identity_spaces && self.user_pieces_streamable {
+        if (self.identity_spaces || self.identity_dummy_prefix) && self.user_pieces_streamable {
             if text.is_empty() {
                 return Ok(0);
             }
@@ -1052,9 +1129,10 @@ impl Processor {
                             || 0u64,
                             |acc, i| {
                                 Ok(acc
-                                    + self.count_streaming_top_serial(
+                                    + self.count_streaming_top_serial_ex(
                                         table,
                                         &text[splits[i]..splits[i + 1]],
+                                        self.identity_dummy_prefix && i == 0,
                                     )?)
                             },
                         )
@@ -1062,7 +1140,7 @@ impl Processor {
                 }
             }
             let _ = allow_parallel;
-            return self.count_streaming_top_serial(table, text);
+            return self.count_streaming_top_serial_ex(table, text, self.identity_dummy_prefix);
         }
         let norm = if self.identity_spaces {
             escape_spaces(text, '▁')
@@ -1108,6 +1186,57 @@ impl Processor {
             }
         }
         if cursor < norm.len() {
+            #[cfg(feature = "parallel")]
+            if allow_parallel
+                && cursor == 0
+                && table.contains_normal(SP_BYTES)
+                && let Some(_permit) = crate::backends::split_permit(norm.len())
+            {
+                let splits = crate::backends::find_parallel_splits(
+                    &norm,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    |bytes, start, limit| {
+                        let lim = limit.min(bytes.len().saturating_sub(3));
+                        let mut scan = start.max(3);
+                        while scan < lim {
+                            let Some(rel) = memchr::memchr(SP_BYTES[0], &bytes[scan..lim]) else {
+                                break;
+                            };
+                            let i = scan + rel;
+                            if bytes[i + 1] == SP_BYTES[1]
+                                && bytes[i + 2] == SP_BYTES[2]
+                                && !table.sp_cross_prev[bytes[i - 1] as usize]
+                                && &bytes[i - 3..i] != SP_BYTES
+                                && (self.byte_fallback
+                                    || (bytes[i - 1] < 128
+                                        && table.ascii_known[bytes[i - 1] as usize]))
+                            {
+                                return Some(i);
+                            }
+                            scan = i + 1;
+                        }
+                        None
+                    },
+                );
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .try_fold(
+                            || 0u64,
+                            |acc, i| {
+                                let mut unk = false;
+                                Ok(acc
+                                    + self.count_plain_span(
+                                        table,
+                                        &norm[splits[i]..splits[i + 1]],
+                                        &mut unk,
+                                    )?)
+                            },
+                        )
+                        .try_reduce(|| 0u64, |a, b| Ok(a + b));
+                }
+            }
             total += self.count_plain_span(table, &norm[cursor..], &mut was_unknown)?;
         }
         Ok(total)
@@ -1116,38 +1245,52 @@ impl Processor {
     /// Split a user-piece-free normalized span only at mathematically proven zero-crossing
     /// `Normal`-piece boundaries (`▁` after a non-crossing byte, and `\n` transitions when
     /// `\n` is isolated in the vocabulary), then count each independent chunk.
-    fn count_plain_span(
+    fn count_plain_span<'a>(
         &self,
         table: &PieceTable,
-        span: &str,
+        span: &'a str,
         was_unknown: &mut bool,
     ) -> Result<u64, Error> {
-        let bytes = span.as_bytes();
-        let n = bytes.len();
-        let mut total = 0u64;
-        let mut chunk_start = 0usize;
-        let mut i = 1usize;
-        while i < n {
-            let b = bytes[i];
-            let split_sp = b == SP_BYTES[0]
-                && i + 3 <= n
-                && bytes[i + 1] == SP_BYTES[1]
-                && bytes[i + 2] == SP_BYTES[2]
-                && !table.sp_cross_prev[bytes[i - 1] as usize]
-                && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
-            let split_nl = table.nl_isolated && ((b == b'\n') != (bytes[i - 1] == b'\n'));
-            if split_sp || split_nl {
-                total += self.count_plain_chunk(table, &span[chunk_start..i], was_unknown)?;
-                chunk_start = i;
-                i += if split_sp { 3 } else { 1 };
-            } else {
-                i += 1;
+        MergeCache::with_for_len(span.len(), |mut cache| {
+            let bytes = span.as_bytes();
+            let n = bytes.len();
+            let mut total = 0u64;
+            let mut chunk_start = 0usize;
+            let mut i = 1usize;
+            let mut count_piece = |chunk: &'a str, was_unknown: &mut bool| -> Result<u64, Error> {
+                if !*was_unknown && let Some(c) = cache.as_deref_mut() {
+                    let (n, end_unk) = c.try_count(chunk.as_bytes(), || {
+                        let mut unk = false;
+                        self.count_plain_chunk(table, chunk, &mut unk)
+                            .map(|ct| (ct, unk))
+                    })?;
+                    *was_unknown = end_unk;
+                    return Ok(n);
+                }
+                self.count_plain_chunk(table, chunk, was_unknown)
+            };
+            while i < n {
+                let b = bytes[i];
+                let split_sp = b == SP_BYTES[0]
+                    && i + 3 <= n
+                    && bytes[i + 1] == SP_BYTES[1]
+                    && bytes[i + 2] == SP_BYTES[2]
+                    && !table.sp_cross_prev[bytes[i - 1] as usize]
+                    && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+                let split_nl = table.nl_isolated && ((b == b'\n') != (bytes[i - 1] == b'\n'));
+                if split_sp || split_nl {
+                    total += count_piece(&span[chunk_start..i], was_unknown)?;
+                    chunk_start = i;
+                    i += if split_sp { 3 } else { 1 };
+                } else {
+                    i += 1;
+                }
             }
-        }
-        if chunk_start < n {
-            total += self.count_plain_chunk(table, &span[chunk_start..], was_unknown)?;
-        }
-        Ok(total)
+            if chunk_start < n {
+                total += count_piece(&span[chunk_start..], was_unknown)?;
+            }
+            Ok(total)
+        })
     }
 
     pub(crate) fn is_nl_isolated(&self) -> bool {
@@ -1693,8 +1836,57 @@ impl Processor {
         self.count_streaming_raw_span_with_cache(table, text, &mut was_unknown, true, cache)
     }
 
-    fn count_streaming_top_serial(&self, table: &PieceTable, text: &str) -> Result<u64, Error> {
+    fn count_streaming_top_serial_ex(
+        &self,
+        table: &PieceTable,
+        text: &str,
+        dummy_prefix: bool,
+    ) -> Result<u64, Error> {
         let mut was_unknown = false;
+        if dummy_prefix {
+            // `identity_dummy_prefix` has no user pieces: prepend one `' '` (escaped as `'▁'`)
+            // onto the first independent streaming chunk, then stream the rest zero-copy.
+            let mut first_end = text.len();
+            for_each_streaming_raw_chunk(table, text, |_, e| {
+                first_end = e;
+                false
+            });
+            let head_tokens = if first_end < 64 {
+                let mut buf = [0u8; 64];
+                buf[0] = b' ';
+                buf[1..1 + first_end].copy_from_slice(&text.as_bytes()[..first_end]);
+                let prefixed = std::str::from_utf8(&buf[..1 + first_end])
+                    .expect("valid UTF-8 with leading ASCII space");
+                self.count_streaming_raw_span_with_cache(
+                    table,
+                    prefixed,
+                    &mut was_unknown,
+                    false,
+                    None,
+                )?
+            } else {
+                let mut prefixed = String::with_capacity(1 + first_end);
+                prefixed.push(' ');
+                prefixed.push_str(&text[..first_end]);
+                self.count_streaming_raw_span_with_cache(
+                    table,
+                    &prefixed,
+                    &mut was_unknown,
+                    false,
+                    None,
+                )?
+            };
+            if first_end >= text.len() {
+                return Ok(head_tokens);
+            }
+            let tail_tokens = self.count_streaming_raw_span_serial(
+                table,
+                &text[first_end..],
+                &mut was_unknown,
+                false,
+            )?;
+            return Ok(head_tokens + tail_tokens);
+        }
         if let Some(matcher) = &self.user_non_space {
             let raw_bytes = text.as_bytes();
             let mut total = 0u64;
@@ -2401,6 +2593,15 @@ impl SpmSpec<'_> {
             && !self.remove_extra_whitespaces
             && self.escape_whitespaces
     }
+
+    fn identity_spaces_with_dummy(&self) -> bool {
+        (self.name == "identity" || self.name.is_empty())
+            && self.charsmap.is_none()
+            && !self.has_rule_tsv
+            && self.add_dummy_prefix
+            && !self.remove_extra_whitespaces
+            && self.escape_whitespaces
+    }
 }
 
 fn parse_byte_piece(piece: &str) -> Option<u8> {
@@ -2877,6 +3078,15 @@ mod tests {
             for text in cases {
                 let norm = if proc.identity_spaces {
                     escape_spaces(text, '▁')
+                } else if proc.identity_dummy_prefix {
+                    if text.is_empty() {
+                        Cow::Borrowed("")
+                    } else {
+                        let mut s = String::with_capacity(text.len() + 3);
+                        s.push('▁');
+                        s.push_str(&escape_spaces(text, '▁'));
+                        Cow::Owned(s)
+                    }
                 } else {
                     Cow::Owned(proc.sp.as_ref().unwrap().normalize(text).unwrap())
                 };

@@ -253,7 +253,7 @@ pub(super) fn count_open_weight_canonical(
     let ranked_scalar = template.style == TemplateStyle::Qwen4
         && counter.model().id == repo
         && matches!(counter.engine.as_ref(), Engine::Ranked(_));
-    let render = || Rendered {
+    let render = |capture| Rendered {
         counter,
         style: template.style,
         split: need_text_split,
@@ -301,14 +301,14 @@ pub(super) fn count_open_weight_canonical(
             }
             Some(count)
         }
-        TemplateStyle::Ergo => Some(count_ergo(render(), request)),
+        TemplateStyle::Ergo => Some(count_ergo(render(capture), request)),
         TemplateStyle::Qwen | TemplateStyle::LfmChat => Some(count_chatml_family(
-            render(),
+            render(capture),
             request,
             template.fixed_tokens,
         )),
         TemplateStyle::DeepseekV4_1 | TemplateStyle::Glm5Flash => Some(count_tagged_template(
-            render(),
+            render(capture),
             request,
             template.fixed_tokens,
         )),
@@ -330,6 +330,7 @@ pub(super) fn count_open_weight_canonical(
             template.fixed_tokens,
             need_text_split,
             system_form,
+            capture,
         )),
         _ => None,
     }
@@ -564,8 +565,17 @@ pub(in crate::request) fn history_drop_sets(
     let kept_has_user = last_group
         .iter()
         .any(|&i| request.messages[i].role == Role::User);
+    let may_restore_reasoning = match style {
+        TemplateStyle::Gemma4 => request.messages.iter().any(|m| {
+            m.reasoning_content
+                .as_deref()
+                .is_some_and(|r| !r.is_empty())
+        }),
+        TemplateStyle::LfmChat => true,
+        _ => false,
+    };
     let mut cuts = vec![1usize, order.len()];
-    if !kept_has_user {
+    if !kept_has_user && may_restore_reasoning {
         let mut last_user_drop = 0usize;
         for (k, &g) in order.iter().enumerate() {
             if k + 1 == order.len() {
@@ -1335,6 +1345,7 @@ fn count_gemma4(
     fixed_tokens: u64,
     need_text_split: bool,
     system_form: SystemForm,
+    mut capture: Option<&mut super::SectionCapture>,
 ) -> Result<RequestCount, Error> {
     require_hf_engine(counter)?;
     let mut breakdown = CountBreakdown::default();
@@ -1351,17 +1362,20 @@ fn count_gemma4(
     } else {
         (None, 0)
     };
+    let mut sys_section = CountBreakdown::default();
     if let Some(sys) = sys_parts {
         let trimmed = gemma_content(
             counter,
             Role::System,
             system_form,
             sys,
-            &mut breakdown,
+            &mut sys_section,
             &mut warnings,
         )?;
         if need_text_split && !trimmed.is_empty() {
-            add_tokens(&mut raw_text, counter.text_tokens(&trimmed)?)?;
+            let t = counter.text_tokens(&trimmed)?;
+            add_tokens(&mut raw_text, t)?;
+            add_tokens(&mut sys_section.text, t)?;
         }
         rendered.push_str("<|turn>system\n");
         rendered.push_str(&trimmed);
@@ -1379,15 +1393,86 @@ fn count_gemma4(
         }
         for call in &first.tool_calls {
             add_tokens(
-                &mut breakdown.tools,
+                &mut sys_section.tools,
                 count_open_weight_tool_call(counter, TemplateStyle::Gemma4, call)?,
             )?;
+        }
+    }
+    if sys_parts.is_some() {
+        let mut media_tools = sys_section.clone();
+        media_tools.text = 0;
+        super::add_breakdown(&mut breakdown, &media_tools)?;
+    }
+
+    // Gemma 4 turns are strictly additive across `<|turn>...<turn|>\n` boundaries when:
+    // - the engine isolates `\n` and splits on raw added `<|turn>` / `<turn|>` tokens,
+    // - no reasoning content can become newly visible when dropping earlier user turns,
+    // - no consecutive `Assistant` turns exist and the first non-system turn is not `Assistant`
+    //   (so neither `DropOldest` nor `KeepFirstAndLast` can merge two `Assistant` turns).
+    let mut can_additive = capture.is_some()
+        && (is_plain_text_template(request) || !plain_header(request))
+        && matches!(
+            counter.engine.as_ref(),
+            Engine::HfMetaspaceBpe(bpe) if bpe.is_nl_safe_split()
+        )
+        && request
+            .messages
+            .iter()
+            .all(|m| m.reasoning_content.as_deref().is_none_or(str::is_empty));
+    if can_additive {
+        let mut saw_non_sys = false;
+        let mut prev_role = None;
+        for msg in &request.messages[msg_start..] {
+            if matches!(msg.role, Role::System | Role::Developer) && request.system.is_none() {
+                can_additive = false;
+                break;
+            }
+            if !saw_non_sys && !matches!(msg.role, Role::System | Role::Developer) {
+                saw_non_sys = true;
+                if msg.role == Role::Assistant {
+                    can_additive = false;
+                    break;
+                }
+            }
+            if msg.role == Role::Assistant && prev_role == Some(Role::Assistant) {
+                can_additive = false;
+                break;
+            }
+            prev_role = Some(msg.role);
+        }
+    }
+    let turn_close_tok = if can_additive {
+        counter.text_tokens("<turn|>\n")?
+    } else {
+        0
+    };
+    let user_open_tok = if can_additive {
+        counter.text_tokens("<|turn>user\n")?
+    } else {
+        0
+    };
+    let model_open_tok = if can_additive {
+        counter.text_tokens("<|turn>model\n")?
+    } else {
+        0
+    };
+    if let Some(cap) = capture.as_deref_mut() {
+        if request.system.is_some() {
+            cap.system = Some(sys_section.clone());
+        }
+        cap.messages.reserve(request.messages.len());
+        cap.message_extra_framing.reserve(request.messages.len());
+        if msg_start == 1 {
+            cap.messages.push(sys_section);
+            cap.message_extra_framing.push(0);
         }
     }
 
     let reasoning_start = gemma_reasoning_start(request);
     let mut previous = None;
     for (idx, msg) in request.messages.iter().enumerate().skip(msg_start) {
+        let mut msg_bd = CountBreakdown::default();
+        let turn_start = rendered.len();
         if msg.role != Role::Assistant || previous != Some(Role::Assistant) {
             if previous.is_some() {
                 rendered.push_str("<turn|>\n");
@@ -1400,13 +1485,21 @@ fn count_gemma4(
             });
             rendered.push('\n');
         }
+        let body_turn_start =
+            if previous.is_some() && turn_start + "<turn|>\n".len() <= rendered.len() {
+                turn_start + "<turn|>\n".len()
+            } else {
+                turn_start
+            };
         previous = Some(msg.role);
         if let Some(reasoning) = &msg.reasoning_content
             && !reasoning.is_empty()
         {
             if msg.role != Role::Tool && idx >= reasoning_start {
                 if need_text_split {
-                    add_tokens(&mut raw_text, counter.text_tokens(reasoning)?)?;
+                    let rt = counter.text_tokens(reasoning)?;
+                    add_tokens(&mut raw_text, rt)?;
+                    add_tokens(&mut msg_bd.text, rt)?;
                 }
                 rendered.push_str("<|channel>thought\n");
                 rendered.push_str(reasoning);
@@ -1420,7 +1513,7 @@ fn count_gemma4(
             msg.role,
             SystemForm::Body,
             &msg.content,
-            &mut breakdown,
+            &mut msg_bd,
             &mut warnings,
         )?;
         if msg.role == Role::Tool {
@@ -1431,13 +1524,50 @@ fn count_gemma4(
             rendered.push_str(&text);
         }
         if need_text_split && !text.is_empty() {
-            add_tokens(&mut raw_text, counter.text_tokens(&text)?)?;
+            let tt = counter.text_tokens(&text)?;
+            add_tokens(&mut raw_text, tt)?;
+            add_tokens(&mut msg_bd.text, tt)?;
         }
         for call in &msg.tool_calls {
             add_tokens(
-                &mut breakdown.tools,
+                &mut msg_bd.tools,
                 count_open_weight_tool_call(counter, TemplateStyle::Gemma4, call)?,
             )?;
+        }
+        let mut media_tools = msg_bd.clone();
+        media_tools.text = 0;
+        super::add_breakdown(&mut breakdown, &media_tools)?;
+        if let Some(cap) = capture.as_deref_mut() {
+            if can_additive {
+                // `<|turn>{role}\n` ends with isolated `\n` and `text` is trimmed, so for plain
+                // User/Assistant turns `tokens(turn)` equals `open + text + close` without recounting.
+                let turn_total_tok = if need_text_split
+                    && matches!(msg.role, Role::User | Role::Assistant)
+                    && !text.starts_with('\n')
+                    && !text.ends_with('\n')
+                {
+                    let open = if msg.role == Role::Assistant {
+                        model_open_tok
+                    } else {
+                        user_open_tok
+                    };
+                    open.saturating_add(msg_bd.text)
+                        .saturating_add(turn_close_tok)
+                } else {
+                    counter
+                        .text_tokens(&rendered[body_turn_start..])?
+                        .saturating_add(turn_close_tok)
+                };
+                if msg_bd.text > turn_total_tok {
+                    msg_bd.text = turn_total_tok;
+                }
+                let extra_framing = turn_total_tok.saturating_sub(msg_bd.text);
+                cap.messages.push(msg_bd);
+                cap.message_extra_framing.push(extra_framing);
+            } else {
+                cap.messages.push(msg_bd);
+                cap.message_extra_framing.push(0);
+            }
         }
     }
     if previous.is_some() {
@@ -1458,7 +1588,7 @@ fn count_gemma4(
         && is_plain_text_template(request)
         && !ignored_non_assistant_reasoning
         && warnings.is_empty();
-    finalize_rendered(
+    let result = finalize_rendered(
         counter,
         request,
         &rendered,
@@ -1472,7 +1602,15 @@ fn count_gemma4(
             Quality::Estimate
         },
         format!("request:gemma4_chat/{}", counter.text_method()),
-    )
+    )?;
+    if let Some(cap) = capture
+        && can_additive
+        && result.warnings.is_empty()
+        && raw_text <= result.breakdown.text
+    {
+        cap.additive_messages = true;
+    }
+    Ok(result)
 }
 
 impl Counter {

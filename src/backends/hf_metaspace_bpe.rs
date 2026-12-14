@@ -587,6 +587,28 @@ pub(crate) struct MetaspaceBpe {
     added_no_nl: bool,
     /// No added token crosses the start of an ASCII space run.
     added_space_safe: bool,
+    /// Subset of raw added tokens blocking newline/space parallelism (flags or mixed `\n`),
+    /// so models like Granite-311M (`<mask>` `lstrip` + 6,414 safe tokens) still parallelize.
+    #[cfg(feature = "parallel")]
+    added_blocking_nl_raw: Option<AddedMatcher>,
+    #[cfg(feature = "parallel")]
+    added_blocking_nl_norm: Option<AddedMatcher>,
+    /// True when `norm_steps` is `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` with
+    /// `pre_tok == None` and no normalized added tokens (`parakeet-tdt-0.6b-v3`, `cohere-transcribe`).
+    precompiled_prepend_replace: bool,
+    /// True when `Metaspace(replacement='▁', split=true)` can parallel-split at
+    /// `printable_ascii | ' ' | printable_ascii` seams (statically, or at runtime when no blocking token matches).
+    #[cfg(feature = "parallel")]
+    parallel_metaspace_norm_ok: bool,
+    #[cfg(feature = "parallel")]
+    parallel_metaspace_added_static: bool,
+    #[cfg(feature = "parallel")]
+    parallel_metaspace_blocking_raw: Option<AddedMatcher>,
+    #[cfg(feature = "parallel")]
+    added_lstrip_ascii: [bool; 128],
+    /// Upper bound on raw UTF-8 source bytes consumed per token when input is byte-bounded and
+    /// cannot collapse arbitrary unknown/whitespace runs, enabling O(1) `exceeds_byte_capacity`.
+    max_token_bytes: Option<u64>,
     norm_steps: Vec<NormStep>,
     pre_tok: MetaspacePreTok,
 }
@@ -700,17 +722,45 @@ impl MetaspaceBpe {
         // `non-space/non-▁ | ' '` parallel cuts (verified in `find_safe_metaspace_splits` and
         // `find_stream_flush_cut`). This unlocks intra-document parallelism on Gemma-3/Sarvam/
         // Harrier/Breeze-TTS models whose `\n` and `▁` runs are registered with `normalized=false`.
-        let raw_has_nl = raw_entries.iter().any(|(lit, fl)| {
+        let is_raw_nl_blocking = |lit: &str, fl: AddedFlags| -> bool {
             fl.lstrip
                 || fl.rstrip
                 || (lit.contains('\n') && (fl.single_word || !lit.bytes().all(|b| b == b'\n')))
-        });
+        };
+        let raw_has_nl = raw_entries
+            .iter()
+            .any(|&(lit, fl)| is_raw_nl_blocking(lit, fl));
         let raw_has_sp = raw_entries.iter().any(|(lit, fl)| {
             fl.lstrip
                 || fl.rstrip
                 || lit.contains(' ')
                 || (lit.contains('▁') && (fl.single_word || !lit.chars().all(|c| c == '▁')))
         });
+        #[cfg(feature = "parallel")]
+        let added_blocking_nl_raw = if raw_has_nl {
+            let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                .iter()
+                .copied()
+                .filter(|&(lit, fl)| is_raw_nl_blocking(lit, fl))
+                .collect();
+            AddedMatcher::build(&blocking)?
+        } else {
+            None
+        };
+        #[cfg(feature = "parallel")]
+        let added_blocking_nl_norm = {
+            let blocking: Vec<(&str, AddedFlags)> = norm_entries
+                .iter()
+                .copied()
+                .filter(|&(lit, fl)| {
+                    fl.lstrip
+                        || fl.rstrip
+                        || fl.single_word
+                        || (lit.contains('\n') && !lit.bytes().all(|b| b == b'\n'))
+                })
+                .collect();
+            AddedMatcher::build(&blocking)?
+        };
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
         let mut added_norm_sp_runs = 0u64;
@@ -1063,12 +1113,25 @@ impl MetaspaceBpe {
         };
         let simple_replace_space =
             plain_replace_space || prepend_raw_segment || metaspace_unsplit_prepend.is_some();
-        let stream_prepend = if prepend_raw_segment {
+        let precompiled_prepend_replace = !simple_replace_space
+            && added_normalized.is_none()
+            && sp_id != NONE
+            && matches!(pre_tok, MetaspacePreTok::None)
+            && matches!(
+                norm_steps.as_slice(),
+                [
+                    NormStep::Precompiled(_),
+                    NormStep::Prepend(p),
+                    NormStep::ReplaceString { from, to }
+                ] if p == "▁" && from == " " && to == "▁"
+            );
+        let stream_prepend = if prepend_raw_segment || precompiled_prepend_replace {
             StreamPrepend::AlwaysRawSegment
         } else {
             metaspace_unsplit_prepend.unwrap_or(StreamPrepend::None)
         };
         let index_raw_spaces = simple_replace_space
+            || precompiled_prepend_replace
             || (sp_id != NONE
                 && matches!(
                     pre_tok,
@@ -1078,6 +1141,111 @@ impl MetaspaceBpe {
                         ..
                     }
                 ));
+        #[cfg(feature = "parallel")]
+        let (
+            parallel_metaspace_norm_ok,
+            parallel_metaspace_added_static,
+            parallel_metaspace_blocking_raw,
+            added_lstrip_ascii,
+        ) = {
+            let mut lstrip_ascii = [false; 128];
+            let mut has_non_ascii_lstrip = false;
+            for (s, fl) in raw_entries.iter().chain(norm_entries.iter()) {
+                if fl.lstrip
+                    && let Some(&b) = s.as_bytes().first()
+                {
+                    if b < 128 {
+                        lstrip_ascii[b as usize] = true;
+                    } else {
+                        has_non_ascii_lstrip = true;
+                    }
+                }
+            }
+            let is_ms_blocking = |s: &str, fl: AddedFlags| -> bool {
+                fl.rstrip
+                    || fl.single_word
+                    || s.contains(' ')
+                    || s.contains('▁')
+                    || s.contains('\n')
+            };
+            let added_static = raw_entries
+                .iter()
+                .chain(norm_entries.iter())
+                .all(|&(s, fl)| !is_ms_blocking(s, fl));
+            let blocking_raw = if !added_static && norm_entries.is_empty() {
+                let blocking: Vec<(&str, AddedFlags)> = raw_entries
+                    .iter()
+                    .copied()
+                    .filter(|&(s, fl)| is_ms_blocking(s, fl))
+                    .collect();
+                AddedMatcher::build(&blocking)?
+            } else {
+                None
+            };
+            let norm_ok = sp_id != NONE
+                && matches!(
+                    pre_tok,
+                    MetaspacePreTok::Metaspace {
+                        replacement: '▁',
+                        split: true,
+                        ..
+                    }
+                )
+                && norm_steps.iter().all(|s| match s {
+                    NormStep::Prepend(_) => false,
+                    NormStep::Nfc => true,
+                    NormStep::Strip { left, .. } => !left,
+                    NormStep::ReplaceString { from, to } => {
+                        (from == " " && to == "▁")
+                            || (!from.contains(' ')
+                                && !to.is_empty()
+                                && !to.contains(' ')
+                                && !to.contains('▁')
+                                && !to.chars().any(char::is_whitespace))
+                    }
+                    NormStep::ReplaceRegex { regex, to } => {
+                        (matches!(regex.as_str(), " {2,}" | r"\s{2,}|[\n\r\t]") && to == " ")
+                            || (regex.as_str() == " {2,}" && to == "▁")
+                    }
+                    NormStep::Precompiled(map) => {
+                        map.printable_ascii_space_split_safe(&lstrip_ascii, has_non_ascii_lstrip)
+                    }
+                });
+            (norm_ok, added_static, blocking_raw, lstrip_ascii)
+        };
+        let all_utf8_byte_fallback = byte_fallback_ids.as_ref().is_some_and(|bf| {
+            bf.iter()
+                .enumerate()
+                .all(|(b, &id)| id != NONE || b == 0xC0 || b == 0xC1 || b >= 0xF5)
+        });
+        let has_strip_added = raw_entries
+            .iter()
+            .chain(norm_entries.iter())
+            .any(|(_, fl)| fl.lstrip || fl.rstrip);
+        let max_token_bytes = if simple_replace_space
+            && stream_prepend == StreamPrepend::None
+            && sp_id != NONE
+            && !has_strip_added
+            && (!fuse_unk || unk_id.is_none() || all_utf8_byte_fallback)
+        {
+            // Literal `'▁'` is 3 UTF-8 bytes (>= 1-byte `' '`), so `k.len()` upper-bounds raw bytes.
+            let max_vocab = parsed
+                .model
+                .vocab
+                .keys()
+                .map(|k| k.len() as u64)
+                .max()
+                .unwrap_or(1);
+            let max_added = raw_entries
+                .iter()
+                .chain(norm_entries.iter())
+                .map(|(s, _)| s.len() as u64)
+                .max()
+                .unwrap_or(0);
+            Some(max_vocab.max(max_added).max(1))
+        } else {
+            None
+        };
 
         let mut ascii_sp_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
             vec![(NONE, 0u32); ASCII_PAIR_KEYS]
@@ -1132,8 +1300,49 @@ impl MetaspaceBpe {
             },
             added_no_nl,
             added_space_safe,
+            #[cfg(feature = "parallel")]
+            added_blocking_nl_raw,
+            #[cfg(feature = "parallel")]
+            added_blocking_nl_norm,
+            precompiled_prepend_replace,
+            #[cfg(feature = "parallel")]
+            parallel_metaspace_norm_ok,
+            #[cfg(feature = "parallel")]
+            parallel_metaspace_added_static,
+            #[cfg(feature = "parallel")]
+            parallel_metaspace_blocking_raw,
+            #[cfg(feature = "parallel")]
+            added_lstrip_ascii,
+            max_token_bytes,
             norm_steps,
             pre_tok,
+        };
+        // Check raw (space-unescaped) byte length so multi-space indentation tokens such as
+        // Gemma 4's `▁`×11..31 (33..93 UTF-8 bytes, 11..31 raw bytes) are indexed in `verified_single`.
+        let qualifies_verified = |k: &str| -> bool {
+            let len = k.len();
+            if len < 2 {
+                return false;
+            }
+            if len <= VERIFIED_SINGLE_MAX_BYTES {
+                return true;
+            }
+            if !index_raw_spaces || len > VERIFIED_SINGLE_MAX_BYTES * 3 {
+                return false;
+            }
+            let b = k.as_bytes();
+            let mut sp_count = 0usize;
+            let mut i = 0usize;
+            while i + 3 <= b.len() {
+                if &b[i..i + 3] == SP_BYTES {
+                    sp_count += 1;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            let raw_len = len - 2 * sp_count;
+            (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw_len)
         };
         #[cfg(feature = "parallel")]
         let verified_with_id: Vec<(u32, &str)> = {
@@ -1142,7 +1351,7 @@ impl MetaspaceBpe {
                 .model
                 .vocab
                 .iter()
-                .filter(|(k, _)| (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&k.len()))
+                .filter(|(k, _)| qualifies_verified(k))
                 .map(|(k, &id)| (k.as_ref(), id))
                 .collect();
             keys.par_iter()
@@ -1157,7 +1366,7 @@ impl MetaspaceBpe {
             .vocab
             .iter()
             .filter_map(|(key, &id)| {
-                if (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&key.len())
+                if qualifies_verified(key.as_ref())
                     && model.count_bpe_chunk_uncached(key.as_ref(), false, false) == 1
                 {
                     Some((id, key.as_ref()))
@@ -1180,8 +1389,13 @@ impl MetaspaceBpe {
                 // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
                 if !index_raw_spaces || !key.contains(' ') {
                     let prio = u64::from(u32::MAX - id);
-                    builder.insert_with_priority(key.as_bytes(), prio)?;
-                    if index_raw_spaces && replace_sp_bytes_into(key.as_bytes(), &mut scratch) {
+                    if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                        builder.insert_with_priority(key.as_bytes(), prio)?;
+                    }
+                    if index_raw_spaces
+                        && replace_sp_bytes_into(key.as_bytes(), &mut scratch)
+                        && scratch.len() <= VERIFIED_SINGLE_MAX_BYTES
+                    {
                         builder.insert_with_priority(&scratch, prio)?;
                     }
                 }
@@ -1434,6 +1648,11 @@ impl MetaspaceBpe {
             && self.sp_id != NONE
     }
 
+    #[inline]
+    pub(crate) fn max_token_bytes(&self) -> Option<u64> {
+        self.max_token_bytes
+    }
+
     pub(crate) fn stream_space_cross_prev(&self) -> Option<&[bool; 256]> {
         (self.is_nl_safe_split() && self.added_space_safe).then_some(&self.sp_cross_prev)
     }
@@ -1541,34 +1760,47 @@ impl MetaspaceBpe {
                 return;
             }
         } else if n <= VERIFIED_SINGLE_MAX_BYTES
-            && self
-                .verified_single
-                .as_ref()
-                .is_some_and(|vs| vs.contains(bytes))
+            && let Some(vs) = &self.verified_single
         {
-            out.push(base..base + n);
-            return;
+            if vs.contains(bytes) {
+                out.push(base..base + n);
+                return;
+            }
+            if n == 3 {
+                let b0 = bytes[0];
+                let b1 = bytes[1];
+                let b2 = bytes[2];
+                if (b0 | b1 | b2) < 128
+                    && self.ascii_sp_ids[b0 as usize] != NONE
+                    && self.ascii_sp_ids[b1 as usize] != NONE
+                    && self.ascii_sp_ids[b2 as usize] != NONE
+                {
+                    let r0 = self.ascii_sp_pairs[((b0 as usize) << 7) | (b1 as usize)].0;
+                    let r1 = self.ascii_sp_pairs[((b1 as usize) << 7) | (b2 as usize)].0;
+                    if r0 == NONE && r1 == NONE {
+                        out.push(base..base + 1);
+                        out.push(base + 1..base + 2);
+                        out.push(base + 2..base + 3);
+                    } else if r0 <= r1 {
+                        out.push(base..base + 2);
+                        out.push(base + 2..base + 3);
+                    } else {
+                        out.push(base..base + 1);
+                        out.push(base + 1..base + 3);
+                    }
+                    return;
+                }
+            }
         }
 
         // Fast ASCII direct-mapped path using `ascii_sp_ids` + L2 `ascii_sp_pairs` and compact
         // `u8` relative spans (covers ~95% of code/English/JSON chunks with zero char decoding).
         if n <= SMALL_CHUNK_MAX_SYMS && n <= u8::MAX as usize {
-            let mut small_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
-            let mut all_ascii_direct = true;
-            for (i, &b) in bytes.iter().enumerate() {
-                if b >= 128 {
-                    all_ascii_direct = false;
-                    break;
+            if n <= COMPACT_CHUNK_MAX_SYMS {
+                if self.try_merge_small_ascii_spans_n::<COMPACT_CHUNK_MAX_SYMS>(bytes, base, out) {
+                    return;
                 }
-                let id = self.ascii_sp_ids[b as usize];
-                if id == NONE {
-                    all_ascii_direct = false;
-                    break;
-                }
-                small_ids[i] = id;
-            }
-            if all_ascii_direct {
-                self.merge_small_ascii_spans(bytes, &mut small_ids, base, out);
+            } else if self.try_merge_small_ascii_spans_n::<SMALL_CHUNK_MAX_SYMS>(bytes, base, out) {
                 return;
             }
         }
@@ -1706,25 +1938,35 @@ impl MetaspaceBpe {
         }
     }
 
-    fn merge_small_ascii_spans(
+    fn try_merge_small_ascii_spans_n<const N: usize>(
         &self,
         bytes: &[u8],
-        ids: &mut [u32; SMALL_CHUNK_MAX_SYMS],
         base: usize,
         out: &mut Vec<std::ops::Range<usize>>,
-    ) {
+    ) -> bool {
         let mut len = bytes.len();
         if len == 0 {
-            return;
+            return true;
+        }
+        let mut ids = [0u32; N];
+        for (i, &b) in bytes.iter().enumerate() {
+            if b >= 128 {
+                return false;
+            }
+            let id = self.ascii_sp_ids[b as usize];
+            if id == NONE {
+                return false;
+            }
+            ids[i] = id;
         }
         if len == 1 {
             out.push(base..base + 1);
-            return;
+            return true;
         }
-        let mut starts = [0u8; SMALL_CHUNK_MAX_SYMS];
-        let mut ends = [0u8; SMALL_CHUNK_MAX_SYMS];
-        let mut ranks = [NONE; SMALL_CHUNK_MAX_SYMS];
-        let mut merged_ids = [0u32; SMALL_CHUNK_MAX_SYMS];
+        let mut starts = [0u8; N];
+        let mut ends = [0u8; N];
+        let mut ranks = [NONE; N];
+        let mut merged_ids = [0u32; N];
         for i in 0..len {
             starts[i] = i as u8;
             ends[i] = (i + 1) as u8;
@@ -1779,6 +2021,7 @@ impl MetaspaceBpe {
         for i in 0..len {
             out.push(base + starts[i] as usize..base + ends[i] as usize);
         }
+        true
     }
 
     fn merge_small_ids_spans(
@@ -1940,23 +2183,117 @@ impl MetaspaceBpe {
         #[cfg(feature = "parallel")]
         if self.simple_replace_space
             && self.nl_safe_split
-            && self.added_no_nl
             && let Some(_permit) = crate::backends::split_permit(text.len())
         {
-            use rayon::prelude::*;
-            let splits = find_safe_metaspace_splits(
-                text,
-                &self.sp_cross_prev,
-                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                self.added_space_safe,
-            );
-            if splits.len() >= 3 {
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| {
-                        self.count_serial_with_prepend(&text[splits[i]..splits[i + 1]], i == 0)
-                    })
-                    .sum();
+            // When only a few flagged/mixed-newline added tokens (e.g. Phi-3 `rstrip` on `</s>`,
+            // Granite-311M `<mask>` `lstrip`) blocked static parallelism, check only those markers.
+            let runtime_no_blocking = !self.added_no_nl
+                && self
+                    .added_blocking_nl_raw
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text))
+                && self
+                    .added_blocking_nl_norm
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text));
+            if self.added_no_nl || runtime_no_blocking {
+                use rayon::prelude::*;
+                let splits = find_safe_metaspace_splits(
+                    text,
+                    &self.sp_cross_prev,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    self.added_space_safe,
+                );
+                if splits.len() >= 3 {
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| {
+                            self.count_serial_with_prepend(&text[splits[i]..splits[i + 1]], i == 0)
+                        })
+                        .sum();
+                }
+            }
+        }
+        #[cfg(feature = "parallel")]
+        if self.precompiled_prepend_replace
+            && self.nl_safe_split
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+            && self
+                .added_raw
+                .as_ref()
+                .is_none_or(|m| !m.has_any_match(text))
+        {
+            // `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` (parakeet-tdt-0.6b-v3,
+            // cohere-transcribe): normalize once (zero-copy on ASCII) then stream in parallel.
+            if let Some(NormStep::Precompiled(map)) = self.norm_steps.first() {
+                let pre = map.normalize(text);
+                let splits = find_safe_metaspace_splits(
+                    &pre,
+                    &self.sp_cross_prev,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    true,
+                );
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| self.count_streaming_plain(&pre[splits[i]..splits[i + 1]], i == 0))
+                        .sum();
+                }
+                return self.count_streaming_plain(&pre, true);
+            }
+        }
+        #[cfg(feature = "parallel")]
+        if self.parallel_metaspace_norm_ok
+            && let Some(_permit) = crate::backends::split_permit(text.len())
+        {
+            let runtime_no_blocking = !self.parallel_metaspace_added_static
+                && self.added_normalized.is_none()
+                && self
+                    .parallel_metaspace_blocking_raw
+                    .as_ref()
+                    .is_none_or(|m| !m.has_any_match(text));
+            if self.parallel_metaspace_added_static || runtime_no_blocking {
+                let splits = crate::backends::find_parallel_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    |bytes, start, limit| {
+                        let lim = limit.min(bytes.len().saturating_sub(1));
+                        let mut pos = start.max(1);
+                        while pos < lim {
+                            let Some(rel) = memchr::memchr(b' ', &bytes[pos..lim]) else {
+                                break;
+                            };
+                            let idx = pos + rel;
+                            let prev = bytes[idx - 1];
+                            let next = bytes[idx + 1];
+                            if (0x21..=0x7e).contains(&prev)
+                                && (0x21..=0x7e).contains(&next)
+                                && !self.added_lstrip_ascii[next as usize]
+                            {
+                                return Some(idx);
+                            }
+                            pos = idx + 1;
+                        }
+                        None
+                    },
+                );
+                if splits.len() >= 3 {
+                    use rayon::prelude::*;
+                    return (0..splits.len() - 1)
+                        .into_par_iter()
+                        .map(|i| {
+                            let chunk = &text[splits[i]..splits[i + 1]];
+                            AddedMatcher::count_with(
+                                self.added_raw.as_ref(),
+                                chunk,
+                                |seg, start| {
+                                    self.count_after_raw(seg, splits[i] + start, start, i == 0)
+                                },
+                            )
+                        })
+                        .sum();
+                }
             }
         }
         self.count_serial_with_prepend(text, true)
@@ -2017,6 +2354,12 @@ impl MetaspaceBpe {
                     self.count_streaming_plain(seg, prepend_sp)
                 },
             );
+        }
+        if self.precompiled_prepend_replace
+            && let Some(NormStep::Precompiled(map)) = self.norm_steps.first()
+        {
+            let pre = map.normalize(segment);
+            return self.count_streaming_plain(&pre, allow_prepend_at_zero || seg_start > 0);
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
         if normalized.is_empty() {

@@ -983,6 +983,23 @@ impl Counter {
                 if self.exceeds_byte_capacity(byte_bound, eff_limit) {
                     return finish(est);
                 }
+                // On large multi-core over-limit documents (`eff_limit >= 16k`), counting one
+                // proven zero-crossing prefix slice in parallel proves `tokens(text) > eff_limit`
+                // 3-5x faster than a single-threaded ~450 KB `budget_prefix_hint` scan.
+                #[cfg(feature = "parallel")]
+                if eff_limit >= 16_384 && rayon::current_num_threads() > 1 && est.tokens > 0 {
+                    let est_bytes = (eff_limit as f64 / (est.tokens as f64 / byte_bound as f64)
+                        * 1.25)
+                        .ceil() as usize;
+                    let target = est_bytes.clamp(65_536, text.len() / 2);
+                    let search_hi = target.saturating_add(8_192).min(text.len() - 1);
+                    if target < search_hi
+                        && let Some(cut) = self.find_stream_flush_cut(text, target, search_hi)
+                        && self.text_tokens(&text[..cut])? > eff_limit
+                    {
+                        return finish(est);
+                    }
+                }
                 match self.budget_prefix_hint(text, eff_limit) {
                     Some(crate::PrefixHint::Fits(exact)) => {
                         return finish(exact_sampled_count(self, exact, byte_bound));

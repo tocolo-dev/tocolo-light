@@ -37,6 +37,8 @@ pub(super) const LLAMA3_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{
 const LING_PAT_STR: &str = r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]++[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+";
 const K2_HORIZON_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?(?:\p{L}|\p{M}|\u200C|\u200D)+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 const MINICPM5_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}+| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+const EXAONE_4_5_PAT_STR: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?(?:\p{L}\p{M}*(?: \p{L}\p{M}*)*)+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]?|\s*[\r\n]|\s+(?!\S)|\s+";
+const MOTIF_3_PAT_STR: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+)*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*)*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 pub(crate) const DEEPSEEK_STAGE2_PAT_STR: &str = r##"[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"##;
 /// DeepSeek R1/V3/V4, Tencent Hy4, and ERNIE-5.5 embed literal CR/LF bytes inside their JSON regex.
 pub(crate) const DEEPSEEK_STAGE2_LITERAL_PAT_STR: &str = concat!(
@@ -526,6 +528,10 @@ pub(crate) enum AsciiFastPath {
     Gapped(GapPattern),
     /// Standard GPT-2 ByteLevel `use_regex=true` pattern (Cohere Aya/Command-A, Whisper, Granite).
     Gpt2ByteLevel,
+    /// EXAONE-4.5 / K-EXAONE space-bridged word regex (`(?:\p{L}\p{M}*(?: \p{L}\p{M}*)*)+`).
+    Exaone45,
+    /// Motif-3 space-bridged split-case word regex.
+    Motif3,
 }
 
 impl AsciiFastPath {
@@ -535,6 +541,15 @@ impl AsciiFastPath {
     #[inline]
     pub(crate) fn is_nl_safe(self) -> bool {
         !matches!(self, Self::None | Self::Gpt2ByteLevel)
+    }
+
+    /// True when single ASCII spaces never bridge adjacent word tokens (safe for inline space cuts).
+    #[inline]
+    pub(crate) fn is_inline_safe(self) -> bool {
+        matches!(
+            self,
+            Self::SplitCase { .. } | Self::LeadingContraction { .. } | Self::Gapped(_)
+        )
     }
 }
 
@@ -616,6 +631,8 @@ impl CoreBPE {
             }
             FLINT_STAGE2_PAT_STR => AsciiFastPath::Gapped(GapPattern::Flint),
             GPT2_BYTELEVEL_PAT_STR => AsciiFastPath::Gpt2ByteLevel,
+            EXAONE_4_5_PAT_STR => AsciiFastPath::Exaone45,
+            MOTIF_3_PAT_STR => AsciiFastPath::Motif3,
             _ => AsciiFastPath::None,
         }
     }
@@ -761,7 +778,11 @@ impl CoreBPE {
                     false,
                 )
             } else {
-                find_safe_bpe_splits(text, crate::backends::PARALLEL_MIN_CHUNK_BYTES, true)
+                find_safe_bpe_splits(
+                    text,
+                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
+                    self.is_inline_safe(),
+                )
             };
             if splits.len() >= 3 {
                 return (0..splits.len() - 1)
@@ -836,6 +857,12 @@ impl CoreBPE {
             }
             AsciiFastPath::Gpt2ByteLevel => {
                 return self.count_scanned(text, gpt2_bytelevel_ascii_next_safe);
+            }
+            AsciiFastPath::Exaone45 => {
+                return self.count_scanned(text, exaone45_ascii_next_safe);
+            }
+            AsciiFastPath::Motif3 => {
+                return self.count_scanned(text, motif3_ascii_next_safe);
             }
             AsciiFastPath::None => {}
         }
@@ -967,6 +994,8 @@ impl CoreBPE {
             AsciiFastPath::SplitCase { .. }
                 | AsciiFastPath::LeadingContraction { .. }
                 | AsciiFastPath::Gpt2ByteLevel
+                | AsciiFastPath::Exaone45
+                | AsciiFastPath::Motif3
         )
     }
 
@@ -1244,6 +1273,8 @@ impl CoreBPE {
             AsciiFastPath::Gpt2ByteLevel => {
                 self.for_each_scanned(text, gpt2_bytelevel_ascii_next_safe, f)
             }
+            AsciiFastPath::Exaone45 => self.for_each_scanned(text, exaone45_ascii_next_safe, f),
+            AsciiFastPath::Motif3 => self.for_each_scanned(text, motif3_ascii_next_safe, f),
             AsciiFastPath::None => {
                 let bytes = text.as_bytes();
                 let mut pos = 0usize;
@@ -1873,6 +1904,8 @@ fn scan_ascii_piece(mode: AsciiFastPath, text: &str, pos: usize) -> Option<usize
         } => leading_contraction_ascii_next_safe(s, pos, digits, eof_ws_first),
         AsciiFastPath::Gapped(_) => None,
         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(s, pos),
+        AsciiFastPath::Exaone45 => exaone45_ascii_next_safe(s, pos),
+        AsciiFastPath::Motif3 => motif3_ascii_next_safe(s, pos),
         AsciiFastPath::None => None,
     };
     ascii.or_else(|| scan_utf8_fast_path(mode, text, pos))
@@ -2026,6 +2059,196 @@ pub(crate) fn leading_contraction_ascii_next_safe(
     }
 
     scan_ws_safe(s, pos, eof_ws_first)
+}
+
+/// Pure-Rust ASCII scanner for EXAONE-4.5 / K-EXAONE (`(?:\p{L}\p{M}*(?: \p{L}\p{M}*)*)+`).
+#[inline(always)]
+pub(crate) fn exaone45_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+    let n = s.len();
+    let b0 = s[pos];
+    let alpha_start = if b0 == b' ' {
+        pos + 1
+    } else {
+        if b0 >= 0x80 {
+            return None;
+        }
+        if b0.is_ascii_digit() {
+            return Some(pos + 1);
+        }
+        let c_end = match_contraction(s, pos);
+        if c_end > pos {
+            return (c_end == n || s[c_end] < 0x80).then_some(c_end);
+        }
+        let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphabetic();
+        pos + usize::from(has_prefix)
+    };
+    if alpha_start < n {
+        if s[alpha_start] >= 0x80 {
+            return None;
+        }
+        if s[alpha_start].is_ascii_alphabetic() {
+            let mut i = alpha_start + 1;
+            loop {
+                while i < n && s[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                if i < n && s[i] >= 0x80 {
+                    return None;
+                }
+                if i + 1 < n && s[i] == b' ' {
+                    if s[i + 1] >= 0x80 {
+                        return None;
+                    }
+                    if s[i + 1].is_ascii_alphabetic() {
+                        i += 2;
+                        continue;
+                    }
+                }
+                break;
+            }
+            return Some(i);
+        }
+    }
+
+    let punct_start = pos + usize::from(b0 == b' ');
+    if punct_start < n {
+        let bp = s[punct_start];
+        if bp >= 0x80 {
+            return None;
+        }
+        if !is_ascii_ws(bp) && !bp.is_ascii_alphanumeric() {
+            let mut i = punct_start + 1;
+            while i < n && s[i] < 0x80 && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            if i < n && s[i] >= 0x80 {
+                return None;
+            }
+            // `[\r\n/]?` consumes at most one trailing CR/LF (`/` was already consumed above).
+            if i < n && matches!(s[i], b'\r' | b'\n') {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+    }
+
+    scan_ws_safe(s, pos, false)
+}
+
+/// Pure-Rust ASCII scanner for Motif-3 space-bridged split-case words.
+#[inline(always)]
+pub(crate) fn motif3_ascii_next_safe(s: &[u8], pos: usize) -> Option<usize> {
+    let n = s.len();
+    let b0 = s[pos];
+    if b0 >= 0x80 {
+        return None;
+    }
+
+    let has_prefix = b0 != b'\r' && b0 != b'\n' && !b0.is_ascii_alphanumeric();
+    let alpha_start = pos + usize::from(has_prefix);
+    if alpha_start < n {
+        if s[alpha_start] >= 0x80 {
+            return None;
+        }
+        let mut i = alpha_start;
+        while i < n && s[i].is_ascii_uppercase() {
+            i += 1;
+        }
+        let lower_start = i;
+        while i < n && s[i].is_ascii_lowercase() {
+            i += 1;
+        }
+        if i > lower_start {
+            loop {
+                if i < n && s[i] >= 0x80 {
+                    return None;
+                }
+                if i + 1 < n && s[i] == b' ' {
+                    let mut j = i + 1;
+                    if s[j] >= 0x80 {
+                        return None;
+                    }
+                    while j < n && s[j].is_ascii_uppercase() {
+                        j += 1;
+                    }
+                    let jl = j;
+                    while j < n && s[j].is_ascii_lowercase() {
+                        j += 1;
+                    }
+                    if j < n && s[j] >= 0x80 {
+                        return None;
+                    }
+                    if j > jl {
+                        i = j;
+                        continue;
+                    }
+                }
+                break;
+            }
+            let end = match_contraction(s, i);
+            return (end == n || s[end] < 0x80).then_some(end);
+        }
+        if lower_start > alpha_start {
+            if lower_start < n && s[lower_start] >= 0x80 {
+                return None;
+            }
+            let mut i = lower_start;
+            loop {
+                if i < n && s[i] >= 0x80 {
+                    return None;
+                }
+                if i + 1 < n && s[i] == b' ' {
+                    let mut j = i + 1;
+                    if s[j] >= 0x80 {
+                        return None;
+                    }
+                    if s[j].is_ascii_uppercase() {
+                        while j < n && s[j].is_ascii_uppercase() {
+                            j += 1;
+                        }
+                        while j < n && s[j].is_ascii_lowercase() {
+                            j += 1;
+                        }
+                        if j < n && s[j] >= 0x80 {
+                            return None;
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+                break;
+            }
+            let end = match_contraction(s, i);
+            return (end == n || s[end] < 0x80).then_some(end);
+        }
+    }
+
+    if b0.is_ascii_digit() {
+        return scan_digits_safe(s, pos, DigitMode::UpTo3);
+    }
+
+    let punct_start = pos + usize::from(b0 == b' ');
+    if punct_start < n {
+        let bp = s[punct_start];
+        if bp >= 0x80 {
+            return None;
+        }
+        if !is_ascii_ws(bp) && !bp.is_ascii_alphanumeric() {
+            let mut i = punct_start + 1;
+            while i < n && s[i] < 0x80 && !is_ascii_ws(s[i]) && !s[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            if i < n && s[i] >= 0x80 {
+                return None;
+            }
+            while i < n && matches!(s[i], b'\r' | b'\n' | b'/') {
+                i += 1;
+            }
+            return (i == n || s[i] < 0x80).then_some(i);
+        }
+    }
+
+    scan_ws_safe(s, pos, false)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2487,7 +2710,8 @@ pub(crate) fn scan_utf8_fast_path(mode: AsciiFastPath, text: &str, pos: usize) -
         } => leading_contraction_utf8_next(text, pos, digits, eof_ws_first, marks),
         AsciiFastPath::Gapped(pattern) => pattern.next(text, pos),
         AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_utf8_next(text, pos),
-        AsciiFastPath::None => None,
+        AsciiFastPath::Exaone45 => exaone45_utf8_next(text, pos),
+        AsciiFastPath::Motif3 | AsciiFastPath::None => None,
     }
 }
 
@@ -2791,6 +3015,71 @@ fn leading_contraction_utf8_next(
     scan_ws_utf8(text, pos, eof_ws_first, true)
 }
 
+fn exaone45_utf8_next(text: &str, pos: usize) -> Option<usize> {
+    let c_end = match_contraction(text.as_bytes(), pos);
+    if c_end > pos {
+        return Some(c_end);
+    }
+    let (c0, next0) = next_char_at(text, pos)?;
+    let can_prefix = c0 != '\r' && c0 != '\n' && !is_uni_letter(c0) && !is_uni_number(c0);
+    let scan_words = |mut cur: usize| -> usize {
+        loop {
+            while let Some((c, next)) = next_char_at(text, cur) {
+                if is_uni_letter(c) || is_uni_mark(c) {
+                    cur = next;
+                } else {
+                    break;
+                }
+            }
+            if let Some((' ', after_sp)) = next_char_at(text, cur)
+                && let Some((c2, after_c2)) = next_char_at(text, after_sp)
+                && is_uni_letter(c2)
+            {
+                cur = after_c2;
+                continue;
+            }
+            break;
+        }
+        cur
+    };
+    if can_prefix {
+        if let Some((c1, after_c1)) = next_char_at(text, next0)
+            && is_uni_letter(c1)
+        {
+            return Some(scan_words(after_c1));
+        }
+    } else if is_uni_letter(c0) {
+        return Some(scan_words(next0));
+    }
+
+    if is_uni_number(c0) {
+        return Some(next0);
+    }
+
+    let punct_start = if c0 == ' ' { next0 } else { pos };
+    if let Some((cp, mut cur)) = next_char_at(text, punct_start)
+        && !cp.is_whitespace()
+        && !is_uni_letter(cp)
+        && !is_uni_number(cp)
+    {
+        while let Some((c, next)) = next_char_at(text, cur) {
+            if c.is_whitespace() || is_uni_letter(c) || is_uni_number(c) {
+                break;
+            }
+            cur = next;
+        }
+        // `[\r\n/]?` consumes at most one trailing CR/LF (`/` was already consumed above).
+        if let Some((c, next)) = next_char_at(text, cur)
+            && matches!(c, '\r' | '\n')
+        {
+            cur = next;
+        }
+        return Some(cur);
+    }
+
+    scan_ws_utf8(text, pos, false, true)
+}
+
 fn deepseek_stage2_utf8_next(text: &str, pos: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let b0 = bytes[pos];
@@ -3036,6 +3325,8 @@ mod tests {
             ("flint_stage2", FLINT_STAGE2_PAT_STR),
             ("deepseek_stage2_literal", DEEPSEEK_STAGE2_LITERAL_PAT_STR),
             ("gpt2_bytelevel", GPT2_BYTELEVEL_PAT_STR),
+            ("exaone_4_5", EXAONE_4_5_PAT_STR),
+            ("motif_3", MOTIF_3_PAT_STR),
         ];
         let compiled: Vec<(&str, Regex, AsciiFastPath)> = patterns
             .iter()
@@ -3094,6 +3385,12 @@ mod tests {
             "\t! 12345 67",
             "\x0b\x0c\t\r\n   test",
             "fn main() { println!(\"ok\"); }\n",
+            "Hello world FOO Bar's a b c  x\r\n한국어 영어 café",
+            "!\r\n!\n!",
+            "A b C d E F",
+            "foo BAR baz",
+            "FOO BAR's foo bar's",
+            "Hello\u{0301} world\u{0301}",
         ] {
             check(case);
         }

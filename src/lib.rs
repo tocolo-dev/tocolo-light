@@ -1933,17 +1933,23 @@ impl Counter {
         }
     }
 
-    /// These default text paths apply ordinary BPE to every byte exactly
-    /// once (Kimi partitions the input into disjoint windows). No special
-    /// substitution, normalization or postprocessing can hide source bytes.
+    /// Fast O(1) over-budget proof when every source byte is bounded by a finite maximum
+    /// bytes-per-token upper bound and no normalizer, added-token strip flag, or `<unk>` fusion
+    /// can collapse arbitrary runs into one token.
     #[inline]
     pub(crate) fn exceeds_byte_capacity(&self, bytes: u64, budget: u64) -> bool {
-        let bpe: &bpe::CoreBPE = match self.engine.as_ref() {
-            Engine::Bpe(bpe) => bpe,
-            Engine::Ranked(bpe) | Engine::Kimi(bpe) => bpe,
-            _ => return false,
+        let max_per_tok = match self.engine.as_ref() {
+            Engine::Bpe(bpe) if bpe.covers_all_bytes() => Some(bpe.max_ordinary_token_bytes()),
+            Engine::Ranked(bpe) | Engine::Kimi(bpe) if bpe.covers_all_bytes() => {
+                Some(bpe.max_ordinary_token_bytes())
+            }
+            Engine::HfBpe(bpe) => bpe.max_token_bytes(),
+            Engine::HfMetaspaceBpe(bpe) => bpe.max_token_bytes(),
+            #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
+            Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.max_token_bytes(),
+            _ => None,
         };
-        bpe.covers_all_bytes() && bytes > budget.saturating_mul(bpe.max_ordinary_token_bytes())
+        max_per_tok.is_some_and(|m| bytes > budget.saturating_mul(m))
     }
 
     /// True when every non-empty UTF-8 string produces at least 1 token on this engine
