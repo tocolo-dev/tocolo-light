@@ -1,5 +1,6 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
+use crate::backends::bpe::MergeCache;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, deserialize_hf_json,
     deserialize_vocab_map, normalize_nfc,
@@ -14,6 +15,38 @@ use unicode_normalization_alignments::UnicodeNormalization;
 
 const MAX_WORDPIECE_TOKEN_BYTES: usize = 1024;
 const MAX_WORDPIECE_WORD_CHARS: usize = 1024;
+
+/// Single-lookup ASCII classification tables for `count_ascii_streaming`, indexed by
+/// `((clean_text as usize) << 1) | (lowercase as usize)`:
+/// `0 = lower/digit word byte`, `1 = uppercase word byte (needs fold when lowercase)`,
+/// `2 = whitespace`, `3 = punctuation`, `4 = ignored control byte`.
+const ASCII_CLASS_TABLES: [[u8; 128]; 4] = [
+    build_ascii_class_table(false, false),
+    build_ascii_class_table(false, true),
+    build_ascii_class_table(true, false),
+    build_ascii_class_table(true, true),
+];
+
+const fn build_ascii_class_table(clean_text: bool, lowercase: bool) -> [u8; 128] {
+    let mut tbl = [0u8; 128];
+    let mut b = 0u8;
+    while b < 128 {
+        tbl[b as usize] =
+            if clean_text && b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r') {
+                4
+            } else if b.is_ascii_punctuation() {
+                3
+            } else if b.is_ascii_whitespace() || b == 0x0b {
+                2
+            } else if lowercase && b.is_ascii_uppercase() {
+                1
+            } else {
+                0
+            };
+        b += 1;
+    }
+    tbl
+}
 
 /// A two-byte prefix gives exact one- and two-byte hits and bounds on
 /// longer matches. Verify every longer candidate against the byte arena.
@@ -599,11 +632,12 @@ impl WordPiece {
         if text.is_ascii() {
             return self.count_ascii_streaming(text.as_bytes());
         }
-        // NFD and WordPiece both restart at spaces and newlines. Group
+        if !self.nfc {
+            return self.count_mixed_bert(text, false);
+        }
+        // NFC and WordPiece both restart at spaces and newlines. Group
         // contiguous ASCII ranges so a single accent in a document doesn't
         // force Unicode processing on every word.
-        // Scan bytes for the next delimiter, even if the probe offset lies
-        // inside a UTF-8 scalar. Only split the string after the delimiter.
         const MIN_RUN: usize = 64;
         let mut total = 0;
         let mut start = 0;
@@ -628,6 +662,96 @@ impl WordPiece {
         total + self.count_bert_run(&text[start..], ascii)
     }
 
+    /// Zero-copy mixed ASCII/Unicode BERT counter: `' ' | '\t' | '\n' | '\r'` are hard boundaries
+    /// for all `BertNormalizer` flags, so ASCII chunks stay on the zero-alloc ASCII scanner and
+    /// repeated non-ASCII chunks (accented words, CJK, emoji) hit `MergeCache` without normalizing.
+    fn count_mixed_bert(&self, text: &str, check_norm_added: bool) -> u64 {
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let max_w = self.max_input_chars_per_word;
+        let class =
+            &ASCII_CLASS_TABLES[((self.clean_text as usize) << 1) | (self.lowercase as usize)];
+        let mut scratch = String::new();
+        MergeCache::with_for_len(n, |mut cache| {
+            let mut total = 0u64;
+            let mut i = 0usize;
+            while i < n {
+                while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    i += 1;
+                }
+                if i == n {
+                    break;
+                }
+                let start = i;
+                let mut ascii = true;
+                while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    if bytes[i] >= 0x80 {
+                        ascii = false;
+                    }
+                    i += 1;
+                }
+                if ascii {
+                    let chunk = &text[start..i];
+                    if check_norm_added && !self.norm_added_absent(chunk) {
+                        total += self.count_after_raw_normalized(chunk);
+                    } else {
+                        total += self.count_ascii_slice(
+                            &bytes[start..i],
+                            max_w,
+                            class,
+                            cache.as_deref_mut(),
+                        );
+                    }
+                } else {
+                    let chunk = &text[start..i];
+                    total += if let Some(c) = cache.as_deref_mut() {
+                        c.count(chunk.as_bytes(), || {
+                            self.count_non_ascii_bert_chunk(chunk, check_norm_added, &mut scratch)
+                        })
+                    } else {
+                        self.count_non_ascii_bert_chunk(chunk, check_norm_added, &mut scratch)
+                    };
+                }
+            }
+            total
+        })
+    }
+
+    #[inline]
+    fn count_non_ascii_bert_chunk(
+        &self,
+        chunk: &str,
+        check_norm_added: bool,
+        scratch: &mut String,
+    ) -> u64 {
+        scratch.clear();
+        bert_normalize_into(
+            chunk,
+            self.clean_text,
+            self.handle_chinese_chars,
+            self.strip_accents,
+            self.lowercase,
+            scratch,
+        );
+        if scratch.is_empty() {
+            return 0;
+        }
+        if check_norm_added && self.added_normalized.is_some() {
+            return AddedMatcher::count_with(self.added_normalized.as_ref(), scratch, |seg, _| {
+                if seg.len() >= 4096 {
+                    self.count_pretokenized(seg)
+                } else {
+                    self.count_pretokenized_uncached(seg)
+                }
+            });
+        }
+        if scratch.len() >= 4096 {
+            self.count_pretokenized(scratch)
+        } else {
+            self.count_pretokenized_uncached(scratch)
+        }
+    }
+
     #[inline]
     fn count_bert_run(&self, text: &str, ascii: bool) -> u64 {
         if ascii {
@@ -648,42 +772,12 @@ impl WordPiece {
             return self.count_ordinary(segment);
         }
         // When no normalized added token crosses ASCII whitespace or carries strip/word flags
-        // (e.g. MPNet `<unk>`), isolate contiguous ASCII runs from non-ASCII runs at `' '`/`'\n'`
-        // so a single accented word in a large document never forces full-document normalization.
-        if !self.added_blocking_norm_any && !segment.is_ascii() && segment.len() > 64 {
-            const MIN_RUN: usize = 64;
-            let mut total = 0;
-            let mut start = 0;
-            let mut ascii = false;
-            let mut pos = 0;
-            while pos < segment.len() {
-                let end = segment
-                    .as_bytes()
-                    .get(pos + MIN_RUN..)
-                    .and_then(|bytes| memchr::memchr2(b' ', b'\n', bytes))
-                    .map_or(segment.len(), |i| pos + MIN_RUN + i + 1);
-                let is_ascii = segment.as_bytes()[pos..end].is_ascii();
-                if ascii != is_ascii {
-                    if start < pos {
-                        total += self.count_after_raw_run(&segment[start..pos], ascii);
-                    }
-                    start = pos;
-                    ascii = is_ascii;
-                }
-                pos = end;
-            }
-            return total + self.count_after_raw_run(&segment[start..], ascii);
+        // (e.g. MPNet `<unk>`), stream whitespace-delimited chunks with shared `MergeCache` so
+        // ASCII words skip normalization and repeated non-ASCII chunks normalize only once.
+        if !self.added_blocking_norm_any && !self.nfc && !segment.is_ascii() {
+            return self.count_mixed_bert(segment, true);
         }
         self.count_after_raw_normalized(segment)
-    }
-
-    #[inline]
-    fn count_after_raw_run(&self, run: &str, ascii: bool) -> u64 {
-        if ascii && self.norm_added_absent(run) {
-            self.count_ascii_streaming(run.as_bytes())
-        } else {
-            self.count_after_raw_normalized(run)
-        }
     }
 
     fn count_after_raw_normalized(&self, segment: &str) -> u64 {
@@ -696,38 +790,123 @@ impl WordPiece {
         })
     }
 
-    /// ASCII words fit in one byte per character. Once the configured
-    /// limit is exceeded the whole word is [UNK], so stop buffering it.
+    /// ASCII words fit in one byte per character. Uses a single L1 class table, zero-copy slicing
+    /// for already-lowercase words, and a per-scan `MergeCache` (`>= 4 KiB`) for repeated words.
     fn count_ascii_streaming(&self, bytes: &[u8]) -> u64 {
-        let mut total = 0u64;
-        let mut word = [0u8; MAX_WORDPIECE_WORD_CHARS];
-        let mut len = 0usize;
-        let flush = |word: &[u8], len: usize| match len {
-            0 => 0,
-            1 => 1,
-            _ if len > self.max_input_chars_per_word => 1,
-            _ => self.count_pieces(&word[..len]),
-        };
+        let max_w = self.max_input_chars_per_word;
+        let class =
+            &ASCII_CLASS_TABLES[((self.clean_text as usize) << 1) | (self.lowercase as usize)];
+        MergeCache::with_for_len(bytes.len(), |cache| {
+            self.count_ascii_slice(bytes, max_w, class, cache)
+        })
+    }
 
-        for &b in bytes {
-            if self.clean_text && b.is_ascii_control() && !matches!(b, b'\t' | b'\n' | b'\r') {
+    #[inline(always)]
+    fn count_ascii_slice<'a>(
+        &self,
+        bytes: &'a [u8],
+        max_w: usize,
+        class: &[u8; 128],
+        mut cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
+        let mut total = 0u64;
+        let n = bytes.len();
+        let mut i = 0usize;
+        while i < n {
+            let c0 = class[bytes[i] as usize];
+            if c0 >= 2 {
+                total += u64::from(c0 == 3);
+                i += 1;
                 continue;
             }
-            if b.is_ascii_punctuation() || b.is_ascii_whitespace() || b == 0x0b {
-                total += flush(&word, len) + u64::from(b.is_ascii_punctuation());
-                len = 0;
-                continue;
-            }
-            if len < self.max_input_chars_per_word {
-                word[len] = if self.lowercase {
-                    b.to_ascii_lowercase()
+            let start = i;
+            let mut needs_fold = c0 == 1;
+            i += 1;
+            while i < n {
+                let c = class[bytes[i] as usize];
+                if c == 0 {
+                    i += 1;
+                } else if c == 1 {
+                    needs_fold = true;
+                    i += 1;
                 } else {
-                    b
+                    break;
+                }
+            }
+            let end = i;
+            if i < n && class[bytes[i] as usize] == 4 {
+                // Rare ignored ASCII control byte inside a word: collect filtered bytes.
+                let mut buf = [0u8; MAX_WORDPIECE_WORD_CHARS];
+                let mut wlen = 0usize;
+                let mut j = start;
+                while j < n {
+                    let cj = class[bytes[j] as usize];
+                    if cj == 2 || cj == 3 {
+                        break;
+                    }
+                    if cj != 4 {
+                        if wlen < max_w {
+                            buf[wlen] = if cj == 1 { bytes[j] + 32 } else { bytes[j] };
+                        }
+                        wlen += 1;
+                    }
+                    j += 1;
+                }
+                i = j;
+                total += match wlen {
+                    0 => 0,
+                    1 => 1,
+                    _ if wlen > max_w => 1,
+                    _ => {
+                        let slice = &buf[..wlen];
+                        if let Some(hit) = cache.as_deref().and_then(|c| c.get(slice)) {
+                            hit
+                        } else {
+                            self.count_pieces(slice)
+                        }
+                    }
+                };
+                continue;
+            }
+            // Include trailing delimiter count immediately when present.
+            if i < n {
+                total += u64::from(class[bytes[i] as usize] == 3);
+                i += 1;
+            }
+            let wlen = end - start;
+            if wlen <= 1 || wlen > max_w {
+                total += u64::from(wlen > 0);
+            } else {
+                let word = &bytes[start..end];
+                total += if let Some(c) = cache.as_deref_mut() {
+                    c.count(word, || self.count_ascii_word(word, needs_fold))
+                } else {
+                    self.count_ascii_word(word, needs_fold)
                 };
             }
-            len += 1;
         }
-        total + flush(&word, len)
+        total
+    }
+
+    #[inline(always)]
+    fn count_ascii_word(&self, word: &[u8], needs_fold: bool) -> u64 {
+        if !needs_fold {
+            return self.count_pieces(word);
+        }
+        let wlen = word.len();
+        if wlen <= 128 {
+            let mut buf = [0u8; 128];
+            for (dst, &b) in buf[..wlen].iter_mut().zip(word) {
+                *dst = b.to_ascii_lowercase();
+            }
+            self.count_pieces(&buf[..wlen])
+        } else {
+            let mut buf = [0u8; MAX_WORDPIECE_WORD_CHARS];
+            for (dst, &b) in buf[..wlen].iter_mut().zip(word) {
+                *dst = b.to_ascii_lowercase();
+            }
+            self.count_pieces(&buf[..wlen])
+        }
     }
 
     #[inline(always)]
@@ -762,9 +941,41 @@ impl WordPiece {
     }
 
     fn count_pretokenized(&self, text: &str) -> u64 {
+        MergeCache::with_for_len(text.len(), |mut cache| {
+            let mut total = 0u64;
+            // BERT discards whitespace and isolates punctuation. Both boundaries
+            // end a word, so one pass over normalized scalars is sufficient.
+            let mut start = 0;
+            for (i, ch) in text.char_indices() {
+                let whitespace = ch.is_whitespace();
+                if !whitespace && !is_bert_punc(ch) {
+                    continue;
+                }
+                if i > start {
+                    let w = &text[start..i];
+                    total += if let Some(c) = cache.as_deref_mut() {
+                        c.count(w.as_bytes(), || self.count_word(w))
+                    } else {
+                        self.count_word(w)
+                    };
+                }
+                total += u64::from(!whitespace);
+                start = i + ch.len_utf8();
+            }
+            if start < text.len() {
+                let w = &text[start..];
+                total += if let Some(c) = cache {
+                    c.count(w.as_bytes(), || self.count_word(w))
+                } else {
+                    self.count_word(w)
+                };
+            }
+            total
+        })
+    }
+
+    fn count_pretokenized_uncached(&self, text: &str) -> u64 {
         let mut total = 0u64;
-        // BERT discards whitespace and isolates punctuation. Both boundaries
-        // end a word, so one pass over normalized scalars is sufficient.
         let mut start = 0;
         for (i, ch) in text.char_indices() {
             let whitespace = ch.is_whitespace();
@@ -807,6 +1018,26 @@ fn bert_normalize_text(
     strip_accents: bool,
     lowercase: bool,
 ) -> String {
+    let mut out = String::with_capacity(text.len());
+    bert_normalize_into(
+        text,
+        clean_text,
+        handle_chinese_chars,
+        strip_accents,
+        lowercase,
+        &mut out,
+    );
+    out
+}
+
+fn bert_normalize_into(
+    text: &str,
+    clean_text: bool,
+    handle_chinese_chars: bool,
+    strip_accents: bool,
+    lowercase: bool,
+    out: &mut String,
+) {
     // Single-allocation fused pipeline: clean_text -> handle_chinese_chars -> strip_accents -> lowercase.
     #[derive(Clone)]
     struct CleanAndChinese<'a> {
@@ -846,7 +1077,7 @@ fn bert_normalize_text(
         }
     }
 
-    let mut out = String::with_capacity(text.len());
+    let base_len = out.len();
     let stream = CleanAndChinese {
         chars: text.chars(),
         clean_text,
@@ -877,17 +1108,21 @@ fn bert_normalize_text(
 
         let mut needs_order = false;
         for c in stream.clone() {
+            if c.is_ascii() {
+                push_final(out, c);
+                continue;
+            }
             decompose_canonical(c, |ch| {
                 if ch.is_ascii() || !is_bert_nonspacing_mark(ch) {
                     needs_order |= !ch.is_ascii() && canonical_combining_class(ch) != 0;
-                    push_final(&mut out, ch);
+                    push_final(out, ch);
                 }
             });
             if needs_order {
-                out.clear();
+                out.truncate(base_len);
                 for (ch, _) in stream.nfd() {
                     if ch.is_ascii() || !is_bert_nonspacing_mark(ch) {
-                        push_final(&mut out, ch);
+                        push_final(out, ch);
                     }
                 }
                 break;
@@ -895,10 +1130,9 @@ fn bert_normalize_text(
         }
     } else {
         for c in stream {
-            push_final(&mut out, c);
+            push_final(out, c);
         }
     }
-    out
 }
 
 #[inline]
@@ -908,8 +1142,20 @@ fn is_bert_whitespace(c: char) -> bool {
 
 #[inline]
 fn has_ascii_bert_deletable(bytes: &[u8]) -> bool {
-    bytes
-        .iter()
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for &c in chunks {
+        let w = u64::from_ne_bytes(c);
+        let low_or_del = (w.wrapping_sub(0x2020_2020_2020_2020)
+            | w.wrapping_add(0x0101_0101_0101_0101))
+            & 0x8080_8080_8080_8080;
+        if low_or_del != 0
+            && c.iter()
+                .any(|&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
+        {
+            return true;
+        }
+    }
+    tail.iter()
         .any(|&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
 }
 
@@ -1522,5 +1768,21 @@ mod unit_tests {
         assert_eq!(kure.count(&big_uni), kure.count_serial(&big_uni));
         let big_with_q = format!("[Q]\u{00A0}{big_uni}[D] Hello");
         assert_eq!(kure.count(&big_with_q), kure.count_serial(&big_with_q));
+    }
+
+    #[test]
+    fn swar_ascii_deletable_and_mixed_cache_match_reference() {
+        for b in 0u8..128 {
+            let expected = (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f;
+            for pos in 0..16 {
+                let mut buf = [b'a'; 19];
+                buf[pos] = b;
+                assert_eq!(
+                    has_ascii_bert_deletable(&buf),
+                    expected,
+                    "byte 0x{b:02x} at pos {pos}"
+                );
+            }
+        }
     }
 }

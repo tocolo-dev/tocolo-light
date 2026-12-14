@@ -19,6 +19,8 @@ const NONE_NODE: u32 = u32::MAX;
 const STACK_VITERBI_MAX: usize = 127;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
 
+const ASCII_PAIR_KEYS: usize = 128 * 128;
+
 /// Breadth-first byte trie. Children of a node are contiguous, so the
 /// matching byte's position is also its node index. Only high-fanout
 /// branches need a direct lookup table.
@@ -29,6 +31,16 @@ struct ByteTrie {
     /// Pre-resolved node reached after consuming `SP_BYTES` (`▁`) from root, avoiding
     /// 3 trie hops and a stack copy on every leading-space word in Viterbi DP.
     sp_root: Option<usize>,
+    /// L1-resident single-byte ASCII transitions from root (`(score, is_unknown)` with `unk_score`
+    /// fallback baked in), eliminating depth-0/1 trie hops on every ASCII byte in Viterbi DP.
+    ascii_single: Box<[(f64, bool); 128]>,
+    /// L2-resident 2-byte ASCII transition table from root (`NONE_NODE` when absent, else depth-2
+    /// node index), short-circuiting ~70-85% of ASCII Viterbi transitions without touching `nodes`.
+    ascii_pair_nodes: Box<[u32; ASCII_PAIR_KEYS]>,
+    /// L1-resident single-byte ASCII transitions from `sp_root` (`(score, is_unknown, is_terminal)`).
+    sp_ascii_single: Box<[(f64, bool, bool); 128]>,
+    /// L2-resident 2-byte ASCII transition table from `sp_root`.
+    sp_ascii_pair_nodes: Box<[u32; ASCII_PAIR_KEYS]>,
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +63,7 @@ impl ByteTrie {
     fn build<'a>(
         vocab: &'a [(Cow<'_, str>, f64)],
         unk_id: u32,
+        unk_score: f64,
     ) -> Result<(Self, SortedPieces<'a>), Error> {
         if vocab.len() >= u32::MAX as usize {
             return Err(Error::Artifact(
@@ -302,28 +315,105 @@ impl ByteTrie {
                         dense.push(tbl);
                     }
                 }
-                let mut trie = Self {
-                    labels,
-                    nodes,
-                    dense,
-                    sp_root: None,
-                };
-                trie.sp_root = trie.walk(0, SP_BYTES);
-                return Ok((trie, sorted));
+                return Ok((Self::finish_build(labels, nodes, dense, unk_score), sorted));
             }
         }
 
         while let Some(item) = queue.pop_front() {
             step_bfs(item, &mut labels, &mut nodes, &mut dense, &mut queue)?;
         }
+        Ok((Self::finish_build(labels, nodes, dense, unk_score), sorted))
+    }
+
+    fn finish_build(
+        labels: Vec<u8>,
+        nodes: Vec<TrieNode>,
+        dense: Vec<[u32; 256]>,
+        unk_score: f64,
+    ) -> Self {
         let mut trie = Self {
             labels,
             nodes,
             dense,
             sp_root: None,
+            ascii_single: Box::new([(unk_score, true); 128]),
+            ascii_pair_nodes: vec![NONE_NODE; ASCII_PAIR_KEYS]
+                .into_boxed_slice()
+                .try_into()
+                .expect("fixed ASCII pair table length"),
+            sp_ascii_single: Box::new([(f64::NEG_INFINITY, false, false); 128]),
+            sp_ascii_pair_nodes: vec![NONE_NODE; ASCII_PAIR_KEYS]
+                .into_boxed_slice()
+                .try_into()
+                .expect("fixed ASCII pair table length"),
         };
         trie.sp_root = trie.walk(0, SP_BYTES);
-        Ok((trie, sorted))
+        let mut ascii_single = [(unk_score, true); 128];
+        let mut ascii_pair_nodes = vec![NONE_NODE; ASCII_PAIR_KEYS];
+        trie.fill_ascii_pairs(0, &mut ascii_pair_nodes, |b0, n1| {
+            if let Some(is_unk) = n1.terminal {
+                ascii_single[b0] = (n1.score, is_unk);
+            }
+        });
+        *trie.ascii_single = ascii_single;
+        trie.ascii_pair_nodes.copy_from_slice(&ascii_pair_nodes);
+
+        if let Some(sp_node) = trie.sp_root {
+            let mut sp_ascii_single = [(f64::NEG_INFINITY, false, false); 128];
+            let mut sp_ascii_pair_nodes = vec![NONE_NODE; ASCII_PAIR_KEYS];
+            trie.fill_ascii_pairs(sp_node, &mut sp_ascii_pair_nodes, |b0, n1| {
+                if let Some(is_unk) = n1.terminal {
+                    sp_ascii_single[b0] = (n1.score, is_unk, true);
+                }
+            });
+            *trie.sp_ascii_single = sp_ascii_single;
+            trie.sp_ascii_pair_nodes
+                .copy_from_slice(&sp_ascii_pair_nodes);
+        }
+        trie
+    }
+
+    fn fill_ascii_pairs(
+        &self,
+        root_idx: usize,
+        pair_table: &mut [u32],
+        mut on_single: impl FnMut(usize, &TrieNode),
+    ) {
+        for b0 in 0usize..128 {
+            let Some(c1) = self.step(&self.nodes[root_idx], b0 as u8) else {
+                continue;
+            };
+            let n1 = self.nodes[c1];
+            on_single(b0, &n1);
+            let nlen = n1.len;
+            if nlen == 0 {
+                continue;
+            }
+            let row = b0 << 7;
+            let start = n1.start as usize;
+            if nlen == 1 {
+                let b1 = n1.first_label as usize;
+                if b1 < 128 {
+                    pair_table[row | b1] = start as u32;
+                }
+            } else if nlen >= Self::DENSE {
+                let d = &self.dense[start];
+                for b1 in 0usize..128 {
+                    let c2 = d[b1];
+                    if c2 != NONE_NODE {
+                        pair_table[row | b1] = c2;
+                    }
+                }
+            } else {
+                for (off, &edge) in self.labels[start..start + nlen as usize].iter().enumerate() {
+                    if edge < 128 {
+                        pair_table[row | edge as usize] = (start + off) as u32;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     #[inline(always)]
@@ -393,6 +483,22 @@ enum UnigramPreTok {
     },
 }
 
+#[derive(Clone, Copy)]
+enum AsciiFastNorm {
+    None,
+    /// `WhitespaceThenMetaspace('▁', prepend, split=true)` with ASCII-whitespace-only rewrites:
+    /// printable ASCII + `\t/\n/\r` need zero normalization before whitespace splitting.
+    WhitespaceNoOp {
+        prepend: PrependScheme,
+    },
+    /// `Metaspace('▁', prepend, split=true)` where any run of `' ' | '\t' | '\n' | '\r'`
+    /// collapses to a single metaspace boundary, optionally stripping trailing whitespace.
+    CollapseMetaspace {
+        prepend: PrependScheme,
+        strip_right: bool,
+    },
+}
+
 pub(crate) struct HfUnigram {
     trie: ByteTrie,
     verified_single: Option<PieceSet>,
@@ -401,6 +507,7 @@ pub(crate) struct HfUnigram {
     added_normalized: Option<AddedMatcher>,
     norm_steps: Vec<NormStep>,
     pre_tok: UnigramPreTok,
+    ascii_fast_norm: AsciiFastNorm,
     can_parallel_space_split: bool,
     can_parallel_norm_ok: bool,
     /// Only the subset of added tokens blocking `can_parallel_space_split` (e.g. `▁<extra_id_*>`
@@ -612,7 +719,7 @@ impl HfUnigram {
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
         let unk_score = min_score - K_UNK_PENALTY;
-        let (trie, sorted) = ByteTrie::build(vocab, unk_id)?;
+        let (trie, sorted) = ByteTrie::build(vocab, unk_id, unk_score)?;
 
         let mut added_lstrip_ascii = [false; 128];
         let mut has_non_ascii_lstrip = false;
@@ -704,6 +811,7 @@ impl HfUnigram {
             }
         });
         let can_parallel_space_split = added_safe && can_parallel_norm_ok;
+        let ascii_fast_norm = classify_ascii_fast_norm(&norm_steps, &pre_tok);
 
         let mut model = Self {
             trie,
@@ -713,6 +821,7 @@ impl HfUnigram {
             added_normalized,
             norm_steps,
             pre_tok,
+            ascii_fast_norm,
             can_parallel_space_split,
             can_parallel_norm_ok,
             added_blocking_raw,
@@ -732,14 +841,9 @@ impl HfUnigram {
                 ..
             }
         );
-        let norm_emits_sp = model.norm_steps.iter().any(|s| match s {
-            NormStep::Prepend(p) => p.contains('▁'),
-            NormStep::ReplaceString { to, .. } | NormStep::ReplaceRegex { to, .. } => {
-                to.contains('▁')
-            }
-            _ => false,
-        });
-        let raw_only_verified = uses_sp_split && !norm_emits_sp;
+        // `count_unigram_raw_word_cached` strips both `b' '` and `SP_BYTES` (`▁`) before probing
+        // `verified_single` with leading `b' '`, so we only ever need the raw `" word"` form.
+        let raw_only_verified = uses_sp_split;
         let nonpos_scores = max_score <= 0.0;
         let max_first_byte = if nonpos_scores {
             let mut bounds = [unk_score; 256];
@@ -965,6 +1069,11 @@ impl HfUnigram {
         if text.is_empty() {
             return 0;
         }
+        if !matches!(self.ascii_fast_norm, AsciiFastNorm::None)
+            && is_plain_ascii_ws(text.as_bytes())
+        {
+            return self.count_ascii_fast_norm(text.as_bytes(), 0, None);
+        }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, text);
         self.count_pretokenized(&normalized, usize::from(stripped_leading))
     }
@@ -977,6 +1086,12 @@ impl HfUnigram {
     ) -> u64 {
         if segment.is_empty() {
             return 0;
+        }
+        if self.added_normalized.is_none()
+            && !matches!(self.ascii_fast_norm, AsciiFastNorm::None)
+            && is_plain_ascii_ws(segment.as_bytes())
+        {
+            return self.count_ascii_fast_norm(segment.as_bytes(), orig_start, cache);
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
         if normalized.is_empty() {
@@ -993,6 +1108,150 @@ impl HfUnigram {
                 AddedMatcher::count_with(self.added_normalized.as_ref(), &norm, |seg, start| {
                     self.count_pretokenized(seg, base + start)
                 })
+            }
+        }
+    }
+
+    /// Zero-allocation streaming ASCII path for `bge-m3`, `bge-reranker-v2-m3`, `e5-large`, and
+    /// `mdeberta-v3-base` when all bytes are printable ASCII or `\t`/`\n`/`\r`.
+    fn count_ascii_fast_norm<'a>(
+        &self,
+        bytes: &'a [u8],
+        orig_start: usize,
+        ext_cache: Option<&mut MergeCache<'a, u64>>,
+    ) -> u64 {
+        let using_ext_cache = ext_cache.is_some();
+        match self.ascii_fast_norm {
+            AsciiFastNorm::None => unreachable!(),
+            AsciiFastNorm::WhitespaceNoOp { prepend } => {
+                let n = bytes.len();
+                let mut i = 0usize;
+                while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    i += 1;
+                }
+                if i == n {
+                    return 0;
+                }
+                let first_start = i;
+                while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    i += 1;
+                }
+                let first_prefix = prepend.enabled(orig_start + first_start);
+                let prefix = matches!(prepend, PrependScheme::Always);
+                let mut run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
+                    let mut total = self.count_unigram_raw_word_cached(
+                        &bytes[first_start..i],
+                        first_prefix,
+                        first_prefix == prefix,
+                        cache.as_deref_mut(),
+                    );
+                    while i < n {
+                        while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                            i += 1;
+                        }
+                        if i == n {
+                            break;
+                        }
+                        let w_start = i;
+                        while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                            i += 1;
+                        }
+                        total += self.count_unigram_raw_word_cached(
+                            &bytes[w_start..i],
+                            prefix,
+                            true,
+                            cache.as_deref_mut(),
+                        );
+                    }
+                    total
+                };
+                if using_ext_cache {
+                    run(ext_cache)
+                } else {
+                    MergeCache::with_for_len(n, run)
+                }
+            }
+            AsciiFastNorm::CollapseMetaspace {
+                prepend,
+                strip_right,
+            } => {
+                let mut n = bytes.len();
+                if strip_right {
+                    while n > 0 && matches!(bytes[n - 1], b' ' | b'\t' | b'\n' | b'\r') {
+                        n -= 1;
+                    }
+                    if n == 0 {
+                        return 0;
+                    }
+                }
+                let leading_ws = matches!(bytes[0], b' ' | b'\t' | b'\n' | b'\r');
+                let mut i = 0usize;
+                while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    i += 1;
+                }
+                if i == n {
+                    // `!strip_right` and entire segment collapsed to a single `" "` -> `"▁"`.
+                    return 1;
+                }
+                let first_start = i;
+                while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                    i += 1;
+                }
+                let first_prefix = leading_ws || prepend.enabled(orig_start);
+                let trailing_sp =
+                    !strip_right && matches!(bytes[n - 1], b' ' | b'\t' | b'\n' | b'\r');
+                let mut run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
+                    let mut total = if first_start > 0 && bytes[first_start - 1] == b' ' {
+                        self.count_unigram_raw_word_cached(
+                            &bytes[first_start - 1..i],
+                            false,
+                            true,
+                            cache.as_deref_mut(),
+                        )
+                    } else {
+                        self.count_unigram_raw_word_cached(
+                            &bytes[first_start..i],
+                            first_prefix,
+                            !using_ext_cache && first_prefix,
+                            cache.as_deref_mut(),
+                        )
+                    };
+                    while i < n {
+                        while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                            i += 1;
+                        }
+                        if i == n {
+                            break;
+                        }
+                        let w_start = i;
+                        while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                            i += 1;
+                        }
+                        // Reuse the preceding literal `b' '` byte when available so cache keys
+                        // (`b" word"`) are 100% consistent with `count_metaspace_piece`.
+                        if bytes[w_start - 1] == b' ' {
+                            total += self.count_unigram_raw_word_cached(
+                                &bytes[w_start - 1..i],
+                                false,
+                                true,
+                                cache.as_deref_mut(),
+                            );
+                        } else {
+                            total += self.count_unigram_raw_word_cached(
+                                &bytes[w_start..i],
+                                true,
+                                !using_ext_cache,
+                                cache.as_deref_mut(),
+                            );
+                        }
+                    }
+                    total + u64::from(trailing_sp)
+                };
+                if using_ext_cache {
+                    run(ext_cache)
+                } else {
+                    MergeCache::with_for_len(n, run)
+                }
             }
         }
     }
@@ -1171,7 +1430,13 @@ impl HfUnigram {
         if raw.is_empty() {
             return 0;
         }
+        if raw.len() == 1 && !prepend_sp {
+            return 1;
+        }
         let rest = if let Some(rest) = raw.strip_prefix(b" ") {
+            if rest.is_empty() {
+                return 1;
+            }
             if raw.len() <= VERIFIED_SINGLE_MAX_BYTES
                 && self
                     .verified_single
@@ -1181,17 +1446,28 @@ impl HfUnigram {
                 return 1;
             }
             rest
+        } else if let Some(rest) = raw.strip_prefix(SP_BYTES) {
+            if rest.is_empty() {
+                return 1;
+            }
+            if rest.len() < VERIFIED_SINGLE_MAX_BYTES
+                && self
+                    .verified_single
+                    .as_ref()
+                    .is_some_and(|vs| vs.contains_with_leading_byte(b' ', rest))
+            {
+                return 1;
+            }
+            rest
         } else if prepend_sp {
             let raw_len = 1 + raw.len();
             if raw_len <= VERIFIED_SINGLE_MAX_BYTES
-                && let Some(vs) = &self.verified_single
+                && self
+                    .verified_single
+                    .as_ref()
+                    .is_some_and(|vs| vs.contains_with_leading_byte(b' ', raw))
             {
-                let mut probe = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                probe[0] = b' ';
-                probe[1..raw_len].copy_from_slice(raw);
-                if vs.contains(&probe[..raw_len]) {
-                    return 1;
-                }
+                return 1;
             }
             raw
         } else {
@@ -1216,7 +1492,157 @@ impl HfUnigram {
     }
 
     /// Zero-copy Viterbi DP for `"▁" + rest`, starting at pre-resolved `trie.sp_root`.
+    #[inline]
     fn viterbi_count_sp_raw(&self, rest: &[u8]) -> u64 {
+        let total = 1 + rest.len();
+        if rest.is_ascii() {
+            if total < 16 {
+                return self.viterbi_sp_raw_ascii_n::<16>(rest);
+            }
+            if total < 32 {
+                return self.viterbi_sp_raw_ascii_n::<32>(rest);
+            }
+            if total < 64 {
+                return self.viterbi_sp_raw_ascii_n::<64>(rest);
+            }
+            if total <= STACK_VITERBI_MAX {
+                return self.viterbi_sp_raw_ascii_n::<{ STACK_VITERBI_MAX + 1 }>(rest);
+            }
+        }
+        self.viterbi_count_sp_raw_general(rest)
+    }
+
+    #[inline(always)]
+    fn viterbi_sp_raw_ascii_n<const N: usize>(&self, rest: &[u8]) -> u64 {
+        #[derive(Clone, Copy)]
+        struct Path {
+            score: f64,
+            tokens: u64,
+        }
+        const EMPTY: Path = Path {
+            score: f64::NEG_INFINITY,
+            tokens: 0,
+        };
+        const UNKNOWN: u64 = 1 << 63;
+
+        let rlen = rest.len();
+        let total = 1 + rlen;
+        debug_assert!(total < N);
+        let mut best = [EMPTY; N];
+
+        if let Some(sp_node) = self.trie.sp_root {
+            let sp = &self.trie.nodes[sp_node];
+            best[1] = if let Some(unknown) = sp.terminal {
+                Path {
+                    score: sp.score,
+                    tokens: if unknown { UNKNOWN | 1 } else { 1 },
+                }
+            } else {
+                Path {
+                    score: self.unk_score,
+                    tokens: UNKNOWN | 1,
+                }
+            };
+            if rlen > 0 {
+                let b0 = rest[0] as usize;
+                let (s1, u1, t1) = self.trie.sp_ascii_single[b0];
+                if t1 {
+                    best[2] = Path {
+                        score: s1,
+                        tokens: if u1 { UNKNOWN | 1 } else { 1 },
+                    };
+                }
+                if rlen > 1 {
+                    let b1 = rest[1] as usize;
+                    let n2_idx = self.trie.sp_ascii_pair_nodes[(b0 << 7) | b1];
+                    if n2_idx != NONE_NODE {
+                        let n2 = &self.trie.nodes[n2_idx as usize];
+                        if let Some(unknown) = n2.terminal {
+                            best[3] = Path {
+                                score: n2.score,
+                                tokens: if unknown { UNKNOWN | 1 } else { 1 },
+                            };
+                        }
+                        if n2.len > 0 && rlen > 2 {
+                            self.trie.common_prefix_search_from(
+                                n2_idx as usize,
+                                &rest[2..],
+                                |extra, unknown, score| {
+                                    let slot = &mut best[3 + extra];
+                                    if score > slot.score {
+                                        *slot = Path {
+                                            score,
+                                            tokens: if unknown { UNKNOWN | 1 } else { 1 },
+                                        };
+                                    }
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        } else {
+            best[1] = Path {
+                score: self.unk_score,
+                tokens: UNKNOWN | 1,
+            };
+        }
+
+        let ascii_single = &*self.trie.ascii_single;
+        let ascii_pairs = &*self.trie.ascii_pair_nodes;
+        let nodes = &self.trie.nodes;
+        for pos in 0..rlen {
+            let idx = 1 + pos;
+            let previous = best[idx];
+            let count = previous.tokens & !UNKNOWN;
+            let next_unknown = UNKNOWN | (count + u64::from(previous.tokens & UNKNOWN == 0));
+            let b0 = rest[pos] as usize;
+            let (s1, u1) = ascii_single[b0];
+            let sc1 = previous.score + s1;
+            if sc1 > best[idx + 1].score {
+                best[idx + 1] = Path {
+                    score: sc1,
+                    tokens: if u1 { next_unknown } else { count + 1 },
+                };
+            }
+            if pos + 1 < rlen {
+                let b1 = rest[pos + 1] as usize;
+                let n2_idx = ascii_pairs[(b0 << 7) | b1];
+                if n2_idx != NONE_NODE {
+                    let n2 = &nodes[n2_idx as usize];
+                    if let Some(unknown) = n2.terminal {
+                        let sc2 = previous.score + n2.score;
+                        if sc2 > best[idx + 2].score {
+                            best[idx + 2] = Path {
+                                score: sc2,
+                                tokens: if unknown { next_unknown } else { count + 1 },
+                            };
+                        }
+                    }
+                    if n2.len > 0 && pos + 2 < rlen {
+                        self.trie.common_prefix_search_from(
+                            n2_idx as usize,
+                            &rest[pos + 2..],
+                            |extra, unknown, score| {
+                                let slot = &mut best[idx + 2 + extra];
+                                let sc = previous.score + score;
+                                if sc > slot.score {
+                                    *slot = Path {
+                                        score: sc,
+                                        tokens: if unknown { next_unknown } else { count + 1 },
+                                    };
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        best[total].tokens & !UNKNOWN
+    }
+
+    #[inline(never)]
+    fn viterbi_count_sp_raw_general(&self, rest: &[u8]) -> u64 {
         #[derive(Clone, Copy)]
         struct Path {
             score: f64,
@@ -1346,7 +1772,98 @@ impl HfUnigram {
         self.viterbi_count_bytes_uncached(bytes)
     }
 
+    #[inline]
     fn viterbi_count_bytes_uncached(&self, bytes: &[u8]) -> u64 {
+        let len = bytes.len();
+        if bytes.is_ascii() {
+            if len < 16 {
+                return self.viterbi_bytes_ascii_n::<16>(bytes);
+            }
+            if len < 32 {
+                return self.viterbi_bytes_ascii_n::<32>(bytes);
+            }
+            if len < 64 {
+                return self.viterbi_bytes_ascii_n::<64>(bytes);
+            }
+            if len <= STACK_VITERBI_MAX {
+                return self.viterbi_bytes_ascii_n::<{ STACK_VITERBI_MAX + 1 }>(bytes);
+            }
+        }
+        self.viterbi_count_bytes_general(bytes)
+    }
+
+    #[inline(always)]
+    fn viterbi_bytes_ascii_n<const N: usize>(&self, bytes: &[u8]) -> u64 {
+        #[derive(Clone, Copy)]
+        struct Path {
+            score: f64,
+            tokens: u64,
+        }
+        const EMPTY: Path = Path {
+            score: f64::NEG_INFINITY,
+            tokens: 0,
+        };
+        const UNKNOWN: u64 = 1 << 63;
+
+        let n = bytes.len();
+        debug_assert!(n < N);
+        let mut best = [EMPTY; N];
+        best[0].score = 0.0;
+
+        let ascii_single = &*self.trie.ascii_single;
+        let ascii_pairs = &*self.trie.ascii_pair_nodes;
+        let nodes = &self.trie.nodes;
+        for pos in 0..n {
+            let previous = best[pos];
+            let count = previous.tokens & !UNKNOWN;
+            let next_unknown = UNKNOWN | (count + u64::from(previous.tokens & UNKNOWN == 0));
+            let b0 = bytes[pos] as usize;
+            let (s1, u1) = ascii_single[b0];
+            let sc1 = previous.score + s1;
+            if sc1 > best[pos + 1].score {
+                best[pos + 1] = Path {
+                    score: sc1,
+                    tokens: if u1 { next_unknown } else { count + 1 },
+                };
+            }
+            if pos + 1 < n {
+                let b1 = bytes[pos + 1] as usize;
+                let n2_idx = ascii_pairs[(b0 << 7) | b1];
+                if n2_idx != NONE_NODE {
+                    let n2 = &nodes[n2_idx as usize];
+                    if let Some(unknown) = n2.terminal {
+                        let sc2 = previous.score + n2.score;
+                        if sc2 > best[pos + 2].score {
+                            best[pos + 2] = Path {
+                                score: sc2,
+                                tokens: if unknown { next_unknown } else { count + 1 },
+                            };
+                        }
+                    }
+                    if n2.len > 0 && pos + 2 < n {
+                        self.trie.common_prefix_search_from(
+                            n2_idx as usize,
+                            &bytes[pos + 2..],
+                            |extra, unknown, score| {
+                                let slot = &mut best[pos + 2 + extra];
+                                let sc = previous.score + score;
+                                if sc > slot.score {
+                                    *slot = Path {
+                                        score: sc,
+                                        tokens: if unknown { next_unknown } else { count + 1 },
+                                    };
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        best[n].tokens & !UNKNOWN
+    }
+
+    #[inline(never)]
+    fn viterbi_count_bytes_general(&self, bytes: &[u8]) -> u64 {
         // Each start can reach at most MAX_UNIGRAM_PIECE_BYTES ahead.
         // Retain the winning path's count and final unknown flag in that
         // window instead of storing a backpointer per byte for the whole word.
@@ -1509,6 +2026,107 @@ impl HfUnigram {
         }
         true
     }
+}
+
+fn classify_ascii_fast_norm(norm_steps: &[NormStep], pre_tok: &UnigramPreTok) -> AsciiFastNorm {
+    match *pre_tok {
+        UnigramPreTok::WhitespaceThenMetaspace {
+            replacement: '▁',
+            prepend,
+            split: true,
+        } => {
+            let ok = match norm_steps {
+                [] | [NormStep::Nfc] => true,
+                [NormStep::Precompiled(map)] => map.is_ascii_ws_to_space(),
+                _ => false,
+            };
+            if ok {
+                AsciiFastNorm::WhitespaceNoOp { prepend }
+            } else {
+                AsciiFastNorm::None
+            }
+        }
+        UnigramPreTok::Metaspace {
+            replacement: '▁',
+            prepend,
+            split: true,
+        } => match norm_steps {
+            [
+                NormStep::Precompiled(map),
+                NormStep::ReplaceRegex { regex, to },
+            ] if map.is_ascii_ws_to_space()
+                && regex.as_str() == " {2,}"
+                && matches!(to.as_str(), " " | "▁") =>
+            {
+                AsciiFastNorm::CollapseMetaspace {
+                    prepend,
+                    strip_right: false,
+                }
+            }
+            [
+                NormStep::Precompiled(map),
+                NormStep::Strip {
+                    left: false,
+                    right: true,
+                },
+                NormStep::ReplaceRegex { regex, to },
+            ] if map.is_ascii_ws_to_space()
+                && regex.as_str() == " {2,}"
+                && matches!(to.as_str(), " " | "▁") =>
+            {
+                AsciiFastNorm::CollapseMetaspace {
+                    prepend,
+                    strip_right: true,
+                }
+            }
+            [
+                NormStep::ReplaceRegex { regex, to },
+                NormStep::Nfc,
+                NormStep::Strip {
+                    left: false,
+                    right: true,
+                },
+            ] if regex.as_str() == r"\s{2,}|[\n\r\t]" && to == " " => {
+                AsciiFastNorm::CollapseMetaspace {
+                    prepend,
+                    strip_right: true,
+                }
+            }
+            [NormStep::ReplaceRegex { regex, to }]
+                if regex.as_str() == r"\s{2,}|[\n\r\t]" && to == " " =>
+            {
+                AsciiFastNorm::CollapseMetaspace {
+                    prepend,
+                    strip_right: false,
+                }
+            }
+            _ => AsciiFastNorm::None,
+        },
+        _ => AsciiFastNorm::None,
+    }
+}
+
+/// True iff every byte is printable ASCII (`0x20..=0x7E`) or `\t`/`\n`/`\r`, checked 8 bytes at a time.
+#[inline]
+fn is_plain_ascii_ws(bytes: &[u8]) -> bool {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for &c in chunks {
+        let w = u64::from_ne_bytes(c);
+        if (w & 0x8080_8080_8080_8080) != 0 {
+            return false;
+        }
+        let low_or_del = (w.wrapping_sub(0x2020_2020_2020_2020)
+            | w.wrapping_add(0x0101_0101_0101_0101))
+            & 0x8080_8080_8080_8080;
+        if low_or_del != 0
+            && c.iter()
+                .any(|&b| !matches!(b, b'\t' | b'\n' | b'\r' | 0x20..=0x7e))
+        {
+            return false;
+        }
+    }
+    tail.iter()
+        .all(|&b| matches!(b, b'\t' | b'\n' | b'\r' | 0x20..=0x7e))
 }
 
 fn parse_metaspace_fields(pt: &RawPreTok) -> Option<(char, PrependScheme, bool)> {
@@ -1712,7 +2330,7 @@ mod window_tests {
             let suffix = i / 17_576;
             vocab.push((Cow::Owned(format!("▁{c0}{c1}{c2}{suffix}")), -2.5));
         }
-        let (trie, _) = ByteTrie::build(&vocab, 0).unwrap();
+        let (trie, _) = ByteTrie::build(&vocab, 0, -10.0).unwrap();
         assert!(trie.sp_root.is_some());
         for (piece, score) in vocab.iter().skip(2).step_by(97) {
             let node_idx = trie.walk(0, piece.as_bytes()).expect("piece in trie");
@@ -1859,6 +2477,145 @@ mod window_tests {
                     exact,
                     "zero bound mismatch on piece {piece:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_fast_norm_viterbi_tables_and_leading_byte_lookup_match_general() {
+        for b in 0u8..=255 {
+            let expected = matches!(b, b'\t' | b'\n' | b'\r' | 0x20..=0x7e);
+            for pos in 0..16 {
+                let mut buf = [b'a'; 19];
+                buf[pos] = b;
+                assert_eq!(
+                    is_plain_ascii_ws(&buf),
+                    expected,
+                    "byte 0x{b:02x} at pos {pos}"
+                );
+            }
+        }
+
+        let vocab = serde_json::json!([
+            ["<unk>", 0.0],
+            ["▁", -1.2],
+            ["a", -2.5],
+            ["b", -2.5],
+            ["ab", -1.8],
+            ["▁a", -1.4],
+            ["▁ab", -1.1],
+            ["▁hello", -0.8],
+            ["▁world", -0.9],
+            ["▁abcdefghij", -0.7],
+            ["cde", -1.5],
+            ["fgh", -1.6],
+            ["▁fn", -1.0],
+        ]);
+        // Exercise CollapseMetaspace (strip_right = false & true) and ASCII Viterbi vs general.
+        for (strip_right, prepend) in [
+            (false, "always"),
+            (true, "always"),
+            (false, "first"),
+            (true, "never"),
+        ] {
+            let mut normalizers = vec![serde_json::json!({
+                "type": "Replace",
+                "pattern": {"Regex": r"\s{2,}|[\n\r\t]"},
+                "content": " "
+            })];
+            if strip_right {
+                normalizers.push(serde_json::json!({"type": "NFC"}));
+                normalizers.push(serde_json::json!({
+                    "type": "Strip",
+                    "strip_left": false,
+                    "strip_right": true
+                }));
+            }
+            let spec = serde_json::json!({
+                "normalizer": {"type": "Sequence", "normalizers": normalizers},
+                "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": prepend, "split": true},
+                "model": {"type": "Unigram", "unk_id": 0, "vocab": vocab}
+            });
+            let u = HfUnigram::try_load(&serde_json::to_vec(&spec).unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                u.ascii_fast_norm,
+                AsciiFastNorm::CollapseMetaspace { strip_right: sr, .. } if sr == strip_right
+            ));
+
+            // Verify PieceSet::contains_with_leading_byte on 0..=16 byte suffixes.
+            if let Some(vs) = &u.verified_single {
+                for probe in [
+                    "",
+                    "a",
+                    "ab",
+                    "hello",
+                    "world",
+                    "abcdefghij",
+                    "fn",
+                    "missing",
+                    "longmissingword",
+                ] {
+                    let mut full = Vec::with_capacity(1 + probe.len());
+                    full.push(b' ');
+                    full.extend_from_slice(probe.as_bytes());
+                    assert_eq!(
+                        vs.contains_with_leading_byte(b' ', probe.as_bytes()),
+                        vs.contains(&full),
+                        "leading_byte mismatch on {probe:?}"
+                    );
+                }
+            }
+
+            // Verify ASCII Viterbi fast paths match general Viterbi across lengths 1..=70.
+            let samples = [
+                "a",
+                "ab",
+                "z",
+                "zz",
+                "abcdefghij",
+                "hello_world_xyz_1234567890",
+                &"abcdezfgh".repeat(7),
+            ];
+            for s in samples {
+                assert_eq!(
+                    u.viterbi_count_sp_raw(s.as_bytes()),
+                    u.viterbi_count_sp_raw_general(s.as_bytes()),
+                    "sp_raw mismatch on {s:?}"
+                );
+                assert_eq!(
+                    u.viterbi_count_bytes_uncached(s.as_bytes()),
+                    u.viterbi_count_bytes_general(s.as_bytes()),
+                    "bytes mismatch on {s:?}"
+                );
+            }
+
+            let texts = [
+                " ",
+                "   \t\r\n  ",
+                "hello",
+                " hello",
+                "   hello",
+                "hello   ",
+                "  hello   world\t\nfn  abcdefghij  ",
+                "a\tb\nc\r\nd   e",
+                &"hello   world\n    fn ab cde fgh zzz  ".repeat(200),
+            ];
+            for orig_start in [0usize, 5] {
+                for &text in &texts {
+                    let fast = u.count_ascii_fast_norm(text.as_bytes(), orig_start, None);
+                    let (norm, stripped) = apply_norm_steps_tracked(&u.norm_steps, text);
+                    let reference = if norm.is_empty() {
+                        0
+                    } else {
+                        u.count_pretokenized(&norm, orig_start.max(usize::from(stripped)))
+                    };
+                    assert_eq!(
+                        fast, reference,
+                        "strip_right={strip_right} prepend={prepend} orig_start={orig_start} text={text:?}"
+                    );
+                }
             }
         }
     }

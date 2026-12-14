@@ -1256,6 +1256,47 @@ impl PieceSet {
             idx = (idx + 1) & self.mask;
         }
     }
+
+    /// Zero-copy membership check for `[lead, rest...]` without staging into a stack buffer for
+    /// `1..=6`-byte suffixes (packs directly into a `u64` register and probes L1 `hot_short`).
+    #[inline(always)]
+    pub(crate) fn contains_with_leading_byte(&self, lead: u8, rest: &[u8]) -> bool {
+        let len = 1 + rest.len();
+        if len > self.max_len {
+            return false;
+        }
+        if len <= 7 {
+            let packed = if rest.is_empty() {
+                (u64::from(lead) << 8) | 1
+            } else {
+                ((pack_short_1_to_7(rest) & !0xFF) << 8) | (u64::from(lead) << 8) | len as u64
+            };
+            if len >= 2 && self.hot_short[hot_short_index(packed)] == packed {
+                return true;
+            }
+            let mut idx = (hash_packed_short(packed, self.seed) as usize) & self.mask;
+            loop {
+                let slot = self.slots[idx];
+                if slot == packed {
+                    return true;
+                }
+                if slot == 0 {
+                    return false;
+                }
+                idx = (idx + 1) & self.mask;
+            }
+        }
+        if len <= 64 {
+            let mut buf = [0u8; 64];
+            buf[0] = lead;
+            buf[1..len].copy_from_slice(rest);
+            return self.contains(&buf[..len]);
+        }
+        let mut buf = Vec::with_capacity(len);
+        buf.push(lead);
+        buf.extend_from_slice(rest);
+        self.contains(&buf)
+    }
 }
 
 #[inline(always)]

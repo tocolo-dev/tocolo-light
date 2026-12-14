@@ -252,6 +252,30 @@ impl PrecompiledCharsmap {
         self.max_entry_len.max(1)
     }
 
+    /// True when every printable ASCII byte (`0x20..=0x7E`) is identity and `\t`, `\n`, `\r`,
+    /// and `\r\n` all normalize strictly to ASCII spaces (`" "` or `"  "`), letting Unigram
+    /// stream ASCII segments without allocating a normalized copy.
+    pub(crate) fn is_ascii_ws_to_space(&self) -> bool {
+        let printable_id = (0x20u8..=0x7eu8).all(|b| self.ascii_identity[b as usize]);
+        if !printable_id {
+            return false;
+        }
+        let is_space_repl = |b: u8| -> bool {
+            let (s, l) = self.ascii_repl[b as usize];
+            s != u32::MAX && &self.normalized[s as usize..s as usize + l as usize] == " "
+        };
+        if !is_space_repl(b'\t') || !is_space_repl(b'\n') || !is_space_repl(b'\r') {
+            return false;
+        }
+        self.crlf_identity
+            || self.crlf_repl.is_some_and(|(s, l)| {
+                matches!(
+                    &self.normalized[s as usize..s as usize + l as usize],
+                    " " | "  "
+                )
+            })
+    }
+
     /// True when no printable non-space ASCII byte (`0x21..=0x7E`) normalizes to `""`,
     /// whitespace / `'▁'`, or an `lstrip` added-token prefix (needed to keep isolated-space
     /// parallel/stream splits sound).
