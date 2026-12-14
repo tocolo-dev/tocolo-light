@@ -13,37 +13,142 @@ struct Run<'a> {
 }
 
 struct AsciiRuns<'a> {
-    remaining: &'a str,
+    text: &'a str,
+    pos: usize,
+    block_end: usize,
+    block_start: usize,
+    wordy: u64,
+    digit: u64,
+    space: u64,
+    punct: u64,
+    level: crate::backends::simd_scan::SimdLevel,
+}
+
+impl<'a> AsciiRuns<'a> {
+    #[inline(always)]
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            pos: 0,
+            block_end: 0,
+            block_start: 0,
+            wordy: 0,
+            digit: 0,
+            space: 0,
+            punct: 0,
+            level: crate::backends::simd_scan::SimdLevel::detect(),
+        }
+    }
+
+    #[inline(always)]
+    fn refill_block(&mut self) -> bool {
+        if !self.level.is_active() {
+            return false;
+        }
+        let bytes = self.text.as_bytes();
+        let Some(chunk) = bytes
+            .get(self.pos..self.pos + 64)
+            .and_then(|s| <&[u8; 64]>::try_from(s).ok())
+        else {
+            return false;
+        };
+        let Some(m) = crate::backends::simd_scan::classify_claude_ascii_64(self.level, chunk)
+        else {
+            return false;
+        };
+        self.block_start = self.pos;
+        self.block_end = self.pos + 64;
+        self.wordy = m.wordy;
+        self.digit = m.digit;
+        self.space = m.space;
+        self.punct = m.punct;
+        true
+    }
 }
 
 impl<'a> Iterator for AsciiRuns<'a> {
     type Item = Run<'a>;
 
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        let bytes = self.remaining.as_bytes();
-        let &first = bytes.first()?;
-        let class = classify_ascii(first);
-        let mut end = 1;
+        let bytes = self.text.as_bytes();
+        let n = bytes.len();
+        if self.pos >= n {
+            return None;
+        }
+        let start = self.pos;
+        if start >= self.block_end && self.refill_block() {
+            // Refilled 64-byte SIMD block starting at `start`.
+        }
+        if start < self.block_end {
+            let bit_off = start - self.block_start;
+            let bit = 1u64 << bit_off;
+            let (class, mask) = if (self.wordy & bit) != 0 {
+                (Class::Wordy, self.wordy)
+            } else if (self.space & bit) != 0 {
+                (Class::Space, self.space)
+            } else if (self.punct & bit) != 0 {
+                (Class::Punct, self.punct)
+            } else if (self.digit & bit) != 0 {
+                (Class::Digit, self.digit)
+            } else {
+                (
+                    Class::Hard,
+                    !(self.wordy | self.space | self.punct | self.digit),
+                )
+            };
+            let run_in_block = (!(mask >> bit_off)).trailing_zeros() as usize;
+            let mut end = start + run_in_block;
+            if end == self.block_end {
+                // Run reached the 64-byte block boundary: extend across subsequent bytes.
+                match class {
+                    Class::Wordy => {
+                        while end < n && bytes[end].is_ascii_alphabetic() {
+                            end += 1;
+                        }
+                    }
+                    Class::Digit => {
+                        while end < n && bytes[end].is_ascii_digit() {
+                            end += 1;
+                        }
+                    }
+                    _ => {
+                        while end < n && classify_ascii(bytes[end]) == class {
+                            end += 1;
+                        }
+                    }
+                }
+            }
+            self.pos = end;
+            return Some(Run {
+                class,
+                body: &self.text[start..end],
+            });
+        }
+        let class = classify_ascii(bytes[start]);
+        let mut end = start + 1;
         match class {
             Class::Wordy => {
-                while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+                while end < n && bytes[end].is_ascii_alphabetic() {
                     end += 1;
                 }
             }
             Class::Digit => {
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                while end < n && bytes[end].is_ascii_digit() {
                     end += 1;
                 }
             }
             _ => {
-                while end < bytes.len() && classify_ascii(bytes[end]) == class {
+                while end < n && classify_ascii(bytes[end]) == class {
                     end += 1;
                 }
             }
         }
-        let (body, remaining) = self.remaining.split_at(end);
-        self.remaining = remaining;
-        Some(Run { class, body })
+        self.pos = end;
+        Some(Run {
+            class,
+            body: &self.text[start..end],
+        })
     }
 }
 
@@ -361,7 +466,7 @@ fn stream_ascii(text: &str, config: FamilyConfig) -> String {
 fn emit_ascii<'a>(text: &'a str, config: FamilyConfig, output: &mut impl Output<'a>) {
     // Only two preceding runs and one following run affect ASCII boundaries. Keep that window
     // instead of allocating and revisiting a run array proportional to the whole document.
-    let mut runs = AsciiRuns { remaining: text };
+    let mut runs = AsciiRuns::new(text);
     let Some(mut run) = runs.next() else {
         if config.frame_bow {
             output.bow();

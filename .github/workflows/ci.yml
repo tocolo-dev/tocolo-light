@@ -69,6 +69,7 @@ jobs:
           cargo check --locked --no-default-features --features cli
           cargo check --locked --no-default-features --features ffi --lib
           cargo check --locked --no-default-features --features bundled-openai --lib
+          cargo check --locked --no-default-features --features simd --lib
           cargo check --locked --features parallel --lib
       - name: Check the native SentencePiece reference without the portable backend
         if: runner.os == 'Linux'

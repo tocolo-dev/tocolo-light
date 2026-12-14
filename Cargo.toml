@@ -50,7 +50,7 @@ include = [
 ]
 
 [package.metadata.docs.rs]
-features = ["fs", "media", "portable-spm", "bundled-openai", "parallel", "hf-tokenizers"]
+features = ["fs", "media", "portable-spm", "bundled-openai", "parallel", "hf-tokenizers", "simd"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
@@ -66,8 +66,9 @@ name = "bench_suite"
 required-features = ["fs"]
 
 [features]
-default = ["fs", "media", "portable-spm", "bundled-openai"]
+default = ["fs", "media", "portable-spm", "bundled-openai", "simd"]
 bundled-openai = []
+simd = ["dep:fearless_simd"]
 hf-tokenizers = ["dep:tokenizers"]
 fs = ["dep:libc"]
 cli = ["fs", "dep:clap", "dep:tempfile", "media", "parallel"]
@@ -113,6 +114,7 @@ imagesize = { version = "0.14", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11"
+fearless_simd = { version = "1.3", optional = true }
 thiserror = "2"
 regex = "1"
 fancy-regex = "0.19"

@@ -8,14 +8,9 @@ use super::properties::{is_folded_space, is_stripped_control};
 /// Claude applies NFC, removes most control/BMP-private-use characters, and folds a small measured
 /// set of separators to ASCII space. Thai SARA AM is the one composition NFC itself does not make.
 pub(crate) fn normalize(text: &str) -> Cow<'_, str> {
-    if text.is_ascii() {
-        // OR reduction lets the compiler scan clean ASCII in vector-sized blocks.
+    if let Some(flags) = crate::backends::simd_scan::claude_ascii_norm_flags(text.as_bytes()) {
+        // Single-pass SIMD check verified all bytes are ASCII and classified CR/control flags.
         // CRLF source files need only a bulk-copy rewrite, not scalar-by-scalar NFC.
-        let flags = text.bytes().fold(0u8, |flags, byte| {
-            flags
-                | u8::from(byte == b'\r')
-                | (u8::from(matches!(byte, 0..=8 | 11..=12 | 14..=31 | 127)) << 1)
-        });
         return match flags {
             0 => Cow::Borrowed(text),
             1 => {
@@ -54,10 +49,7 @@ pub(crate) fn normalize(text: &str) -> Cow<'_, str> {
                     rewrite_into(nfc(&text[start..i]), &mut output);
                     copied = i;
                 }
-                i += 1;
-                while i < n && matches!(bytes[i], b'\t' | b'\n' | 0x20..=0x7e) {
-                    i += 1;
-                }
+                i += 1 + crate::backends::simd_scan::find_first_claude_special(&bytes[i + 1..]);
                 previous_offset = i - 1;
                 previous = bytes[i - 1] as char;
                 continue;

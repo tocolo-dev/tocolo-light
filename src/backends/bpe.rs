@@ -1276,20 +1276,30 @@ impl CoreBPE {
     ) -> usize {
         // Dispatch once per call; the hottest OpenAI configurations get monomorphized
         // scanners with their pattern flags folded in as compile-time constants.
+        const SIMD_NONE: u8 = 0;
+        const SIMD_SPLIT: u8 = 1;
+        const SIMD_LEADING: u8 = 2;
+        const SIMD_GPT2: u8 = 3;
         match self.fast_ascii {
             AsciiFastPath::SplitCase {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
                 split_han: false,
-            } => return self.count_scanned_with_cache(text, o200k_ascii_next_safe, cache),
+            } => {
+                return self.count_scanned_with_cache::<SIMD_SPLIT, _>(
+                    text,
+                    o200k_ascii_next_safe,
+                    cache,
+                );
+            }
             AsciiFastPath::SplitCase {
                 contractions,
                 digits,
                 slash_after_punct,
                 ..
             } => {
-                return self.count_scanned_with_cache(
+                return self.count_scanned_with_cache::<SIMD_SPLIT, _>(
                     text,
                     |s, p| {
                         split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct)
@@ -1302,7 +1312,7 @@ impl CoreBPE {
                 eof_ws_first: true,
                 ..
             } => {
-                return self.count_scanned_with_cache(
+                return self.count_scanned_with_cache::<SIMD_LEADING, _>(
                     text,
                     |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true),
                     cache,
@@ -1313,7 +1323,7 @@ impl CoreBPE {
                 eof_ws_first: false,
                 ..
             } => {
-                return self.count_scanned_with_cache(
+                return self.count_scanned_with_cache::<SIMD_LEADING, _>(
                     text,
                     |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::Single, false),
                     cache,
@@ -1324,7 +1334,7 @@ impl CoreBPE {
                 eof_ws_first,
                 ..
             } => {
-                return self.count_scanned_with_cache(
+                return self.count_scanned_with_cache::<SIMD_LEADING, _>(
                     text,
                     |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
                     cache,
@@ -1340,13 +1350,25 @@ impl CoreBPE {
                 return total;
             }
             AsciiFastPath::Gpt2ByteLevel => {
-                return self.count_scanned_with_cache(text, gpt2_bytelevel_ascii_next_safe, cache);
+                return self.count_scanned_with_cache::<SIMD_GPT2, _>(
+                    text,
+                    gpt2_bytelevel_ascii_next_safe,
+                    cache,
+                );
             }
             AsciiFastPath::Exaone45 => {
-                return self.count_scanned_with_cache(text, exaone45_ascii_next_safe, cache);
+                return self.count_scanned_with_cache::<SIMD_NONE, _>(
+                    text,
+                    exaone45_ascii_next_safe,
+                    cache,
+                );
             }
             AsciiFastPath::Motif3 => {
-                return self.count_scanned_with_cache(text, motif3_ascii_next_safe, cache);
+                return self.count_scanned_with_cache::<SIMD_NONE, _>(
+                    text,
+                    motif3_ascii_next_safe,
+                    cache,
+                );
             }
             AsciiFastPath::None => {}
         }
@@ -1415,10 +1437,10 @@ impl CoreBPE {
     /// Fast-path loop: scan verified ASCII pieces inline, then pure-Rust UTF-8 scanner,
     /// falling back to `fancy_regex` only for specialized patterns (e.g. Kimi Han).
     #[inline(always)]
-    fn count_scanned_with_cache<'a>(
+    fn count_scanned_with_cache<'a, const SIMD_KIND: u8, F: Fn(&[u8], usize) -> Option<usize>>(
         &self,
         text: &'a str,
-        scan: impl Fn(&[u8], usize) -> Option<usize>,
+        scan: F,
         mut cache: Option<&mut MergeCache<'a>>,
     ) -> usize {
         let bytes = text.as_bytes();
@@ -1429,11 +1451,91 @@ impl CoreBPE {
                 ..
             }
         );
+        let level = super::simd_scan::SimdLevel::detect();
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut total = 0usize;
         let mut backtrack_errors = 0usize;
+        let mut simd_resume = 0usize;
         while pos < bytes.len() {
+            if SIMD_KIND != 0
+                && level.is_active()
+                && pos >= simd_resume
+                && bytes[pos] < 0x80
+                && pos + 64 <= bytes.len()
+            {
+                use super::simd_scan::{
+                    BlockOutcome, SimdEmit, scan_gpt2_block64, scan_leading_contraction_block64,
+                    scan_split_case_block64, skip_non_ascii_run,
+                };
+                let outcome = match SIMD_KIND {
+                    1 => match self.fast_ascii {
+                        AsciiFastPath::SplitCase {
+                            contractions,
+                            digits,
+                            slash_after_punct,
+                            ..
+                        } => scan_split_case_block64(
+                            level,
+                            bytes,
+                            pos,
+                            contractions,
+                            digits,
+                            slash_after_punct,
+                            |s, e| {
+                                total +=
+                                    self.count_piece_cached(&bytes[s..e], cache.as_deref_mut());
+                                true
+                            },
+                        ),
+                        _ => BlockOutcome::TooShort,
+                    },
+                    2 => match self.fast_ascii {
+                        AsciiFastPath::LeadingContraction { digits, .. } => {
+                            scan_leading_contraction_block64(
+                                level,
+                                bytes,
+                                pos,
+                                digits,
+                                false,
+                                |ev| {
+                                    if let SimdEmit::Piece(s, e) = ev {
+                                        total += self
+                                            .count_piece_cached(&bytes[s..e], cache.as_deref_mut());
+                                    }
+                                    true
+                                },
+                            )
+                        }
+                        _ => BlockOutcome::TooShort,
+                    },
+                    3 => scan_gpt2_block64(level, bytes, pos, false, |ev| {
+                        if let SimdEmit::Piece(s, e) = ev {
+                            total += self.count_piece_cached(&bytes[s..e], cache.as_deref_mut());
+                        }
+                        true
+                    }),
+                    _ => BlockOutcome::TooShort,
+                };
+                match outcome {
+                    BlockOutcome::Consumed(n) => {
+                        pos += n;
+                        continue;
+                    }
+                    BlockOutcome::PartialNonAscii {
+                        consumed,
+                        non_ascii_off,
+                    } => {
+                        simd_resume = skip_non_ascii_run(bytes, pos + non_ascii_off);
+                        pos += consumed;
+                        continue;
+                    }
+                    BlockOutcome::NonAscii(off) => {
+                        simd_resume = skip_non_ascii_run(bytes, pos + off);
+                    }
+                    BlockOutcome::Stopped | BlockOutcome::LongPiece | BlockOutcome::TooShort => {}
+                }
+            }
             let end = if right_group3
                 && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
             {
@@ -1733,19 +1835,23 @@ impl CoreBPE {
     }
 
     pub(crate) fn for_each_piece(&self, text: &str, mut f: impl FnMut(usize, usize) -> bool) {
+        const SIMD_NONE: u8 = 0;
+        const SIMD_SPLIT: u8 = 1;
+        const SIMD_LEADING: u8 = 2;
+        const SIMD_GPT2: u8 = 3;
         match self.fast_ascii {
             AsciiFastPath::SplitCase {
                 contractions: true,
                 digits: DigitMode::UpTo3,
                 slash_after_punct: true,
                 split_han: false,
-            } => self.for_each_scanned(text, o200k_ascii_next_safe, f),
+            } => self.for_each_scanned::<SIMD_SPLIT, _>(text, o200k_ascii_next_safe, f),
             AsciiFastPath::SplitCase {
                 contractions,
                 digits,
                 slash_after_punct,
                 ..
-            } => self.for_each_scanned(
+            } => self.for_each_scanned::<SIMD_SPLIT, _>(
                 text,
                 |s, p| split_case_ascii_next_safe(s, p, contractions, digits, slash_after_punct),
                 f,
@@ -1754,7 +1860,7 @@ impl CoreBPE {
                 digits: DigitMode::UpTo3,
                 eof_ws_first: true,
                 ..
-            } => self.for_each_scanned(
+            } => self.for_each_scanned::<SIMD_LEADING, _>(
                 text,
                 |s, p| leading_contraction_ascii_next_safe(s, p, DigitMode::UpTo3, true),
                 f,
@@ -1763,7 +1869,7 @@ impl CoreBPE {
                 digits,
                 eof_ws_first,
                 ..
-            } => self.for_each_scanned(
+            } => self.for_each_scanned::<SIMD_LEADING, _>(
                 text,
                 |s, p| leading_contraction_ascii_next_safe(s, p, digits, eof_ws_first),
                 f,
@@ -1772,10 +1878,14 @@ impl CoreBPE {
                 pattern.visit(text, false, f);
             }
             AsciiFastPath::Gpt2ByteLevel => {
-                self.for_each_scanned(text, gpt2_bytelevel_ascii_next_safe, f)
+                self.for_each_scanned::<SIMD_GPT2, _>(text, gpt2_bytelevel_ascii_next_safe, f)
             }
-            AsciiFastPath::Exaone45 => self.for_each_scanned(text, exaone45_ascii_next_safe, f),
-            AsciiFastPath::Motif3 => self.for_each_scanned(text, motif3_ascii_next_safe, f),
+            AsciiFastPath::Exaone45 => {
+                self.for_each_scanned::<SIMD_NONE, _>(text, exaone45_ascii_next_safe, f)
+            }
+            AsciiFastPath::Motif3 => {
+                self.for_each_scanned::<SIMD_NONE, _>(text, motif3_ascii_next_safe, f)
+            }
             AsciiFastPath::None => {
                 let bytes = text.as_bytes();
                 let mut pos = 0usize;
@@ -1823,10 +1933,10 @@ impl CoreBPE {
     }
 
     #[inline(always)]
-    fn for_each_scanned(
+    fn for_each_scanned<const SIMD_KIND: u8, F: Fn(&[u8], usize) -> Option<usize>>(
         &self,
         text: &str,
-        scan: impl Fn(&[u8], usize) -> Option<usize>,
+        scan: F,
         mut f: impl FnMut(usize, usize) -> bool,
     ) {
         let bytes = text.as_bytes();
@@ -1837,10 +1947,82 @@ impl CoreBPE {
                 ..
             }
         );
+        let level = super::simd_scan::SimdLevel::detect();
         let mut digit_run_end = 0usize;
         let mut pos = 0usize;
         let mut backtrack_errors = 0usize;
+        let mut simd_resume = 0usize;
         while pos < bytes.len() {
+            if SIMD_KIND != 0
+                && level.is_active()
+                && pos >= simd_resume
+                && bytes[pos] < 0x80
+                && pos + 64 <= bytes.len()
+            {
+                use super::simd_scan::{
+                    BlockOutcome, SimdEmit, scan_gpt2_block64, scan_leading_contraction_block64,
+                    scan_split_case_block64, skip_non_ascii_run,
+                };
+                let outcome = match SIMD_KIND {
+                    1 => match self.fast_ascii {
+                        AsciiFastPath::SplitCase {
+                            contractions,
+                            digits,
+                            slash_after_punct,
+                            ..
+                        } => scan_split_case_block64(
+                            level,
+                            bytes,
+                            pos,
+                            contractions,
+                            digits,
+                            slash_after_punct,
+                            &mut f,
+                        ),
+                        _ => BlockOutcome::TooShort,
+                    },
+                    2 => match self.fast_ascii {
+                        AsciiFastPath::LeadingContraction { digits, .. } => {
+                            scan_leading_contraction_block64(
+                                level,
+                                bytes,
+                                pos,
+                                digits,
+                                false,
+                                |ev| match ev {
+                                    SimdEmit::Piece(s, e) => f(s, e),
+                                    SimdEmit::DigitRun(s, e) => (s..e).all(|i| f(i, i + 1)),
+                                },
+                            )
+                        }
+                        _ => BlockOutcome::TooShort,
+                    },
+                    3 => scan_gpt2_block64(level, bytes, pos, false, |ev| match ev {
+                        SimdEmit::Piece(s, e) => f(s, e),
+                        SimdEmit::DigitRun(s, e) => (s..e).all(|i| f(i, i + 1)),
+                    }),
+                    _ => BlockOutcome::TooShort,
+                };
+                match outcome {
+                    BlockOutcome::Consumed(n) => {
+                        pos += n;
+                        continue;
+                    }
+                    BlockOutcome::PartialNonAscii {
+                        consumed,
+                        non_ascii_off,
+                    } => {
+                        simd_resume = skip_non_ascii_run(bytes, pos + non_ascii_off);
+                        pos += consumed;
+                        continue;
+                    }
+                    BlockOutcome::Stopped => return,
+                    BlockOutcome::NonAscii(off) => {
+                        simd_resume = skip_non_ascii_run(bytes, pos + off);
+                    }
+                    BlockOutcome::LongPiece | BlockOutcome::TooShort => {}
+                }
+            }
             let end = if right_group3
                 && let Some(e) = scan_right_group3_cached(text, pos, &mut digit_run_end)
             {
@@ -2422,7 +2604,7 @@ fn find_bpe_cut_inner(
 }
 
 #[inline]
-fn match_contraction(s: &[u8], i: usize) -> usize {
+pub(crate) fn match_contraction(s: &[u8], i: usize) -> usize {
     if i + 1 >= s.len() || s[i] != b'\'' {
         return i;
     }

@@ -812,6 +812,95 @@ impl WordPiece {
         let mut total = 0u64;
         let n = bytes.len();
         let mut i = 0usize;
+        let clean_text = self.clean_text;
+        let lowercase = self.lowercase;
+        let level = crate::backends::simd_scan::SimdLevel::detect();
+        if level.is_active() && n >= 64 {
+            while i + 64 <= n {
+                let Some(chunk) = bytes
+                    .get(i..i + 64)
+                    .and_then(|s| <&[u8; 64]>::try_from(s).ok())
+                else {
+                    break;
+                };
+                let Some(m) = crate::backends::simd_scan::classify_bert_ascii_64(
+                    level, chunk, clean_text, lowercase,
+                ) else {
+                    break;
+                };
+                let mut bpos = 0usize;
+                while bpos < 64 {
+                    let start = bpos + ((!m.delim) >> bpos).trailing_zeros() as usize;
+                    if start >= 64 {
+                        bpos = 64;
+                        break;
+                    }
+                    let wlen = (m.delim >> start).trailing_zeros() as usize;
+                    let end = start + wlen;
+                    if end >= 64 {
+                        bpos = start;
+                        break;
+                    }
+                    if wlen <= 1 || wlen > max_w {
+                        total += u64::from(wlen > 0);
+                    } else {
+                        let word = &bytes[i + start..i + end];
+                        let needs_fold =
+                            lowercase && (m.upper & (((1u64 << wlen) - 1) << start)) != 0;
+                        total += if let Some(c) = cache.as_deref_mut() {
+                            c.count(word, || self.count_ascii_word(word, needs_fold))
+                        } else {
+                            self.count_ascii_word(word, needs_fold)
+                        };
+                    }
+                    bpos = end + 1;
+                }
+                if bpos > 0 {
+                    let consumed_mask = if bpos == 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << bpos) - 1
+                    };
+                    total += u64::from((m.punct & consumed_mask).count_ones());
+                    i += bpos;
+                } else {
+                    // Single word exceeds 64 bytes: process it via scalar then continue SIMD.
+                    let start = i;
+                    let mut needs_fold = false;
+                    while i < n {
+                        let c = class[bytes[i] as usize];
+                        if c == 0 {
+                            i += 1;
+                        } else if c == 1 {
+                            needs_fold = true;
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let end = i;
+                    if i < n && class[bytes[i] as usize] == 4 {
+                        // Control byte inside long word: hand back to scalar loop below.
+                        i = start;
+                        break;
+                    }
+                    let wlen = end - start;
+                    total += match wlen {
+                        0 => 0,
+                        1 => 1,
+                        _ if wlen > max_w => 1,
+                        _ => {
+                            let word = &bytes[start..end];
+                            if let Some(c) = cache.as_deref_mut() {
+                                c.count(word, || self.count_ascii_word(word, needs_fold))
+                            } else {
+                                self.count_ascii_word(word, needs_fold)
+                            }
+                        }
+                    };
+                }
+            }
+        }
         while i < n {
             let c0 = class[bytes[i] as usize];
             if c0 >= 2 {

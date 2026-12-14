@@ -13,6 +13,8 @@ pub(crate) mod inkling;
 mod metaspace;
 pub(crate) mod nova;
 pub(crate) mod ranked;
+#[forbid(unsafe_code)]
+pub(crate) mod simd_scan;
 #[cfg(feature = "portable-spm")]
 pub(crate) mod spm;
 mod unicode16;
