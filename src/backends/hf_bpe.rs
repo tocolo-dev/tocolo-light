@@ -4969,12 +4969,153 @@ impl ByteLevelBpe {
             });
             return total;
         }
+        // Fast fused single-pass path for Cohere 2026 tokenizers (Command-A-Plus, North-Mini-Code,
+        // North-Small-Translate, Embed-v5-Pro, Tiny-Aya):
+        // `[RightGroupDecimal(3, wb=true), o200k SplitCase]`.
+        if let [
+            PreTokStage::RightGroupDecimal {
+                group: 3,
+                require_word_boundary: true,
+            },
+            PreTokStage::Split {
+                fast_ascii:
+                    AsciiFastPath::SplitCase {
+                        contractions: true,
+                        digits: DigitMode::UpTo3,
+                        slash_after_punct: true,
+                        split_han: false,
+                    },
+                isolated_gaps: true,
+                ..
+            },
+        ] = self.stages.as_slice()
+        {
+            let mut total = 0u64;
+            visit_ascii_vs_unicode_spans(text, |seg, is_ascii| {
+                if !is_ascii {
+                    visit_stages(&self.stages, seg, 0, &mut |s, e| {
+                        total += self
+                            .count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut())
+                            as u64;
+                        true
+                    });
+                    return;
+                }
+                visit_cohere_o200k_ascii_pieces(seg.as_bytes(), |s, e| {
+                    total +=
+                        self.count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut()) as u64;
+                });
+            });
+            return total;
+        }
         let mut total = 0u64;
         visit_stages(&self.stages, text, 0, &mut |s, e| {
             total += self.count_piece_cached(&text.as_bytes()[s..e], cache.as_deref_mut()) as u64;
             true
         });
         total
+    }
+}
+
+/// Pure-Rust single-pass fused ASCII splitter for `[RightGroupDecimal(3, wb=true), o200k SplitCase]`,
+/// matching two-stage `visit_stages` on every ASCII input without intermediate stage dispatch.
+#[inline]
+fn visit_cohere_o200k_ascii_pieces(bytes: &[u8], mut emit: impl FnMut(usize, usize)) {
+    let n = bytes.len();
+    let mut pos = 0usize;
+    while pos < n {
+        let b = bytes[pos];
+        if b.is_ascii_digit() {
+            let start = pos;
+            let mut d_end = pos + 1;
+            while d_end < n && bytes[d_end].is_ascii_digit() {
+                d_end += 1;
+            }
+            let word_after =
+                d_end < n && (bytes[d_end].is_ascii_alphabetic() || bytes[d_end] == b'_');
+            if word_after {
+                let mut cur = start;
+                while cur < d_end {
+                    let next = (cur + 3).min(d_end);
+                    emit(cur, next);
+                    cur = next;
+                }
+            } else {
+                let mut cur = start;
+                let mut rem = (d_end - start - 1) % 3 + 1;
+                while cur < d_end {
+                    let next = cur + rem;
+                    emit(cur, next);
+                    cur = next;
+                    rem = 3;
+                }
+            }
+            pos = d_end;
+        } else if crate::backends::bpe::is_ascii_ws(b) && b != b' ' {
+            // Non-space whitespace run: handle `\s*[\r\n]+` or `\s+(?!\S)` before an isolated digit run.
+            let end = o200k_ascii_next_safe(bytes, pos).unwrap_or(pos + 1);
+            let mut ws_end = pos;
+            let mut has_nl = false;
+            while ws_end < n && crate::backends::bpe::is_ascii_ws(bytes[ws_end]) {
+                has_nl |= matches!(bytes[ws_end], b'\r' | b'\n');
+                ws_end += 1;
+            }
+            let actual_end = if !has_nl && ws_end < n && bytes[ws_end].is_ascii_digit() {
+                let mut d_end = ws_end + 1;
+                while d_end < n && bytes[d_end].is_ascii_digit() {
+                    d_end += 1;
+                }
+                let word_after =
+                    d_end < n && (bytes[d_end].is_ascii_alphabetic() || bytes[d_end] == b'_');
+                if !word_after { ws_end } else { end }
+            } else {
+                end
+            };
+            emit(pos, actual_end);
+            pos = actual_end;
+        } else if b == b' '
+            && (pos + 1 == n
+                || crate::backends::bpe::is_ascii_ws(bytes[pos + 1])
+                || bytes[pos + 1].is_ascii_digit())
+        {
+            let mut ws_end = pos + 1;
+            let mut last_nl = None;
+            while ws_end < n && crate::backends::bpe::is_ascii_ws(bytes[ws_end]) {
+                if matches!(bytes[ws_end], b'\r' | b'\n') {
+                    last_nl = Some(ws_end + 1);
+                }
+                ws_end += 1;
+            }
+            let actual_end = if let Some(e) = last_nl {
+                e
+            } else if ws_end == n {
+                ws_end
+            } else if bytes[ws_end].is_ascii_digit() {
+                let mut d_end = ws_end + 1;
+                while d_end < n && bytes[d_end].is_ascii_digit() {
+                    d_end += 1;
+                }
+                let word_after =
+                    d_end < n && (bytes[d_end].is_ascii_alphabetic() || bytes[d_end] == b'_');
+                if !word_after {
+                    ws_end
+                } else if ws_end - pos >= 2 {
+                    ws_end - 1
+                } else {
+                    ws_end
+                }
+            } else if ws_end - pos >= 2 {
+                ws_end - 1
+            } else {
+                ws_end
+            };
+            emit(pos, actual_end);
+            pos = actual_end;
+        } else {
+            let end = o200k_ascii_next_safe(bytes, pos).unwrap_or(pos + 1);
+            emit(pos, end);
+            pos = end;
+        }
     }
 }
 
@@ -5000,6 +5141,7 @@ fn visit_ascii_vs_unicode_spans<'a>(text: &'a str, mut on_span: impl FnMut(&'a s
                 && !crate::backends::bpe::is_ascii_ws(bytes[cut - 2])
                 && cur < 0x80
                 && !crate::backends::bpe::is_ascii_ws(cur)
+                && cur != b'/'
         } else {
             cur == b' '
                 && prev < 0x80
@@ -8948,6 +9090,105 @@ mod unit_tests {
                 "ERNIE fused ASCII mismatch on len={}",
                 sample.len()
             );
+        }
+    }
+
+    #[test]
+    fn cohere_o200k_fused_ascii_matches_staged_splitter() {
+        let mut vocab = serde_json::Map::new();
+        let (b2u, _) = gpt2_byte_maps();
+        for (next_id, ch) in b2u.into_iter().enumerate() {
+            vocab.insert(ch.to_string(), serde_json::json!(next_id));
+        }
+        let cohere_o200k_pat = "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
+        let cohere_json = serde_json::json!({
+            "normalizer": null,
+            "pre_tokenizer": {
+                "type": "Sequence",
+                "pretokenizers": [
+                    {"type": "Split", "pattern": {"Regex": "\\d{1,3}(?=(?:\\d{3})*\\b)"}, "behavior": "Isolated", "invert": false},
+                    {"type": "Split", "pattern": {"Regex": cohere_o200k_pat}, "behavior": "Isolated", "invert": false},
+                    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false}
+                ]
+            },
+            "added_tokens": [],
+            "model": {
+                "type": "BPE",
+                "vocab": vocab,
+                "merges": []
+            }
+        });
+        let bpe = ByteLevelBpe::try_load(&serde_json::to_vec(&cohere_json).unwrap(), None)
+            .unwrap()
+            .unwrap();
+        let corpus = [
+            "   123",
+            "   1234",
+            "   1234a",
+            "   1234_",
+            "\t\t1234",
+            "\t\t1234a",
+            "\t\n 1234",
+            " \r\n 1234",
+            " !1234",
+            " !1234a",
+            "!\n/1234",
+            "foo123456bar!12345's",
+            " \t123a \t123 ",
+            "a\n/é 123456\n/foo",
+            "café!\n/1234567   890123_x",
+        ];
+        for sample in corpus {
+            if sample.is_ascii() {
+                let mut ref_pieces = Vec::new();
+                visit_stages(&bpe.stages, sample, 0, &mut |s, e| {
+                    if s < e {
+                        ref_pieces.push((s, e));
+                    }
+                    true
+                });
+                let mut got_pieces = Vec::new();
+                visit_cohere_o200k_ascii_pieces(sample.as_bytes(), |s, e| {
+                    got_pieces.push((s, e));
+                });
+                assert_eq!(got_pieces, ref_pieces, "piece mismatch on {sample:?}");
+            }
+            let mut staged = 0u64;
+            visit_stages(&bpe.stages, sample, 0, &mut |s, e| {
+                staged += bpe.count_piece(&sample.as_bytes()[s..e]) as u64;
+                true
+            });
+            assert_eq!(
+                bpe.count_pretokenized_serial(sample),
+                staged,
+                "count mismatch on {sample:?}"
+            );
+        }
+        // Exhaustive pseudo-random fuzzing over tricky ASCII tokens.
+        let alphabet = b" \t\r\n/!_'aA019st";
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for len in 1..=28 {
+            for _ in 0..80 {
+                let mut s = String::with_capacity(len);
+                for _ in 0..len {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    s.push(alphabet[(seed as usize) % alphabet.len()] as char);
+                }
+                let mut ref_pieces = Vec::new();
+                visit_stages(&bpe.stages, &s, 0, &mut |a, b| {
+                    if a < b {
+                        ref_pieces.push((a, b));
+                    }
+                    true
+                });
+                let mut got_pieces = Vec::new();
+                visit_cohere_o200k_ascii_pieces(s.as_bytes(), |a, b| {
+                    got_pieces.push((a, b));
+                });
+                assert_eq!(got_pieces, ref_pieces, "fuzz mismatch on {s:?}");
+            }
         }
     }
 

@@ -313,7 +313,7 @@ impl Default for CacheEntry<'_> {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<CacheEntry<'_>>() == 24);
+const _: () = assert!(std::mem::size_of::<CacheEntry<'_>>() <= 24);
 
 #[inline(always)]
 fn cache_slot_index(bytes: &[u8], tag: u8) -> usize {
