@@ -11,10 +11,10 @@ use std::borrow::Cow;
 /// byte fallback can still be separated from any directly known symbol.
 pub(super) fn guard_ascii_pairs(
     ascii_cross: &mut [u64; 256],
-    known: &[bool; 128],
+    direct: &[bool; 128],
     isolated_newline: bool,
 ) {
-    for (c, &known) in known.iter().enumerate() {
+    for (c, &known) in direct.iter().enumerate() {
         if !known {
             ascii_cross[c << 1] = u64::MAX;
             ascii_cross[(c << 1) | 1] = u64::MAX;
@@ -25,11 +25,11 @@ pub(super) fn guard_ascii_pairs(
             }
         }
     }
-    if isolated_newline && !known[b'\n' as usize] {
+    if isolated_newline && !direct[b'\n' as usize] {
         let nl = b'\n' as usize;
         let nl_hi = nl >> 6;
         let nl_bit = 1u64 << (nl & 63);
-        for (c, &known) in known.iter().enumerate() {
+        for (c, &known) in direct.iter().enumerate() {
             if c != nl && known {
                 ascii_cross[(c << 1) | nl_hi] &= !nl_bit;
                 ascii_cross[(nl << 1) | (c >> 6)] &= !(1u64 << (c & 63));

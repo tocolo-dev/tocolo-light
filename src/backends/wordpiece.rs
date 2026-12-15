@@ -1,6 +1,7 @@
 //! Pure-Rust WordPiece counter for Hugging Face `tokenizer.json` (BERT / BGE / E5 / MiniLM / MPNet).
 use crate::Error;
 use crate::backends::bpe::MergeCache;
+use crate::backends::hf_bpe::load::AddedEntries;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, PieceSet, PieceSetBuilder, RawAddedToken, deserialize_hf_json,
     deserialize_vocab_map, normalize_nfc,
@@ -149,35 +150,35 @@ pub(crate) struct WordPiece {
 
 impl WordPiece {
     pub(crate) fn try_load(bytes: &[u8]) -> Result<Option<Self>, Error> {
-        let (parsed, vocab_entries): (RawTokenizerMeta, Vec<(Cow<'_, str>, u32)>) = if let Some(sec) =
-            crate::backends::hf_json::extract_hf_model_sections(bytes)
-            && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
-            && let Some(vocab) = crate::backends::hf_json::parse_fast_vocab(sec.vocab_raw)
-        {
-            (meta, vocab.into_vec())
-        } else {
-            let raw: RawTokenizer = match deserialize_hf_json(bytes) {
-                Ok(p) => p,
-                Err(_) => {
-                    serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
-                        .map_err(|e| Error::Artifact(e.to_string()))?;
-                    return Ok(None);
-                }
-            };
-            (
-                RawTokenizerMeta {
-                    added_tokens: raw.added_tokens,
-                    normalizer: raw.normalizer,
-                    pre_tokenizer: raw.pre_tokenizer,
-                    model: RawModelMeta {
-                        kind: raw.model.kind,
-                        continuing_subword_prefix: raw.model.continuing_subword_prefix,
-                        max_input_chars_per_word: raw.model.max_input_chars_per_word,
+        let (mut parsed, vocab_entries): (RawTokenizerMeta, Vec<(Cow<'_, str>, u32)>) =
+            if let Some(sec) = crate::backends::hf_json::extract_hf_model_sections(bytes)
+                && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
+                && let Some(vocab) = crate::backends::hf_json::parse_fast_vocab(sec.vocab_raw)
+            {
+                (meta, vocab.into_vec())
+            } else {
+                let raw: RawTokenizer = match deserialize_hf_json(bytes) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
+                            .map_err(|e| Error::Artifact(e.to_string()))?;
+                        return Ok(None);
+                    }
+                };
+                (
+                    RawTokenizerMeta {
+                        added_tokens: raw.added_tokens,
+                        normalizer: raw.normalizer,
+                        pre_tokenizer: raw.pre_tokenizer,
+                        model: RawModelMeta {
+                            kind: raw.model.kind,
+                            continuing_subword_prefix: raw.model.continuing_subword_prefix,
+                            max_input_chars_per_word: raw.model.max_input_chars_per_word,
+                        },
                     },
-                },
-                raw.model.vocab.into_iter().collect(),
-            )
-        };
+                    raw.model.vocab.into_iter().collect(),
+                )
+            };
         if parsed.model.kind.as_deref() != Some("WordPiece") {
             return Ok(None);
         }
@@ -219,41 +220,23 @@ impl WordPiece {
         let lowercase = !nfc && norm.lowercase.unwrap_or(true);
         let strip_accents = !nfc && norm.strip_accents.unwrap_or(lowercase);
 
-        let mut raw_entries = Vec::new();
-        let mut norm_owned: Vec<(String, AddedFlags)> = Vec::new();
-        for at in &parsed.added_tokens {
-            if at.content.is_empty() {
-                return Ok(None);
-            }
-            let fl = AddedFlags {
-                single_word: at.single_word,
-                lstrip: at.lstrip,
-                rstrip: at.rstrip,
-            };
-            if at.is_normalized() {
-                let normed = if nfc {
-                    normalize_nfc(&at.content).into_owned()
-                } else {
-                    bert_normalize_text(
-                        &at.content,
-                        clean_text,
-                        handle_chinese_chars,
-                        strip_accents,
-                        lowercase,
-                    )
-                };
-                if normed.is_empty() {
-                    return Ok(None);
-                }
-                norm_owned.push((normed, fl));
+        let Some(added) = AddedEntries::prepare(&mut parsed.added_tokens, false, |s| {
+            if nfc {
+                normalize_nfc(s)
             } else {
-                raw_entries.push((at.content.as_str(), fl));
+                Cow::Owned(bert_normalize_text(
+                    s,
+                    clean_text,
+                    handle_chinese_chars,
+                    strip_accents,
+                    lowercase,
+                ))
             }
-        }
-        let norm_entries: Vec<(&str, AddedFlags)> =
-            norm_owned.iter().map(|(s, fl)| (s.as_str(), *fl)).collect();
-        let added_raw = AddedMatcher::build(&raw_entries)?;
-        let added_normalized = AddedMatcher::build(&norm_entries)?;
+        })?
+        else {
+            return Ok(None);
+        };
+        let (added_raw, added_normalized) = added.matchers()?;
         let mut vocab_items: Vec<(u32, Cow<'_, str>)> =
             vocab_entries.into_iter().map(|(k, id)| (id, k)).collect();
         // Insert descending by vocab ID so lowest-ID (most frequent) tokens win L1 `hot_short`.
@@ -289,12 +272,14 @@ impl WordPiece {
                 || fl.single_word
                 || s.bytes().any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
         };
-        let added_no_ws = raw_entries
+        let added_no_ws = added
+            .raw
             .iter()
-            .chain(norm_entries.iter())
+            .chain(added.normalized.iter())
             .all(|&(s, fl)| !is_ws_blocking(s, fl));
         let added_blocking_raw = if !added_no_ws {
-            let blocking: Vec<(&str, AddedFlags)> = raw_entries
+            let blocking: Vec<(&str, AddedFlags)> = added
+                .raw
                 .iter()
                 .copied()
                 .filter(|&(s, fl)| is_ws_blocking(s, fl))
@@ -303,19 +288,23 @@ impl WordPiece {
         } else {
             None
         };
-        let added_blocking_norm_any =
-            !added_no_ws && norm_entries.iter().any(|&(s, fl)| is_ws_blocking(s, fl));
-        let blocking_max_len = raw_entries
+        let added_blocking_norm_any = !added_no_ws
+            && added
+                .normalized
+                .iter()
+                .any(|&(s, fl)| is_ws_blocking(s, fl));
+        let blocking_max_len = added
+            .raw
             .iter()
-            .chain(norm_entries.iter())
+            .chain(added.normalized.iter())
             .filter(|&&(s, fl)| is_ws_blocking(s, fl))
             .map(|&(s, _)| s.len())
             .max()
             .unwrap_or(0);
-        let added_norm_fast_guard = if !nfc && !norm_entries.is_empty() {
-            let mut anchors: Vec<&str> = Vec::with_capacity(norm_entries.len());
+        let added_norm_fast_guard = if !nfc && !added.normalized.is_empty() {
+            let mut anchors: Vec<&str> = Vec::with_capacity(added.normalized.len());
             let mut all_anchored = true;
-            for &(s, _) in &norm_entries {
+            for &(s, _) in &added.normalized {
                 let best = s
                     .split(|c: char| c.is_ascii_whitespace())
                     .filter(|part| {
@@ -348,7 +337,7 @@ impl WordPiece {
         let mut added_after_start = 0u128;
         let mut added_before_end = 0u128;
         let mut added_ascii_only = true;
-        for (s, _) in raw_entries.iter().chain(norm_entries.iter()) {
+        for (s, _) in added.raw.iter().chain(added.normalized.iter()) {
             added_ascii_only &= s.is_ascii();
             for (i, b) in s.bytes().enumerate() {
                 if b.is_ascii_punctuation() {

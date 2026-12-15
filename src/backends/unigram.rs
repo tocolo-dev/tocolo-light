@@ -1,6 +1,7 @@
 //! Pure-Rust Hugging Face Unigram (Viterbi DP) counter for `tokenizer.json`
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
+use crate::backends::hf_bpe::load::AddedEntries;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, BorrowedStr, PieceSet, RawAddedToken, SplitBlockers,
     deserialize_hf_json, json_bytes_hint,
@@ -815,7 +816,7 @@ impl HfUnigram {
             unk_id,
             min_score,
             max_score,
-            &meta.added_tokens,
+            meta.added_tokens,
             norm_steps,
             pre_tok,
         )
@@ -879,7 +880,7 @@ impl HfUnigram {
             split: true,
         };
         let (min_score, max_score) = Self::validate_vocab(&vocab, Some(3))?;
-        Self::build(&vocab, 3, min_score, max_score, &added, norm, pre)?
+        Self::build(&vocab, 3, min_score, max_score, added, norm, pre)?
             .ok_or_else(|| Error::Artifact("unsupported DeBERTa vocabulary".into()))
     }
 
@@ -925,44 +926,26 @@ impl HfUnigram {
         unk_id: u32,
         min_score: f64,
         max_score: f64,
-        added_tokens: &[RawAddedToken],
+        mut added_tokens: Vec<RawAddedToken>,
         norm_steps: Vec<NormStep>,
         pre_tok: UnigramPreTok,
     ) -> Result<Option<Self>, Error> {
-        let mut raw_entries = Vec::new();
-        let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
-        for at in added_tokens {
-            if at.content.is_empty() {
-                return Ok(None);
-            }
-            let fl = AddedFlags {
-                single_word: at.single_word,
-                lstrip: at.lstrip,
-                rstrip: at.rstrip,
-            };
-            if at.is_normalized() {
-                let normed = apply_norm_steps(&norm_steps, &at.content);
-                if normed.is_empty() {
-                    return Ok(None);
-                }
-                norm_owned.push((normed, fl));
-            } else {
-                raw_entries.push((at.content.as_str(), fl));
-            }
-        }
-        let norm_entries: Vec<(&str, AddedFlags)> =
-            norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
-        let added_raw = AddedMatcher::build(&raw_entries)?;
-        let added_normalized = AddedMatcher::build(&norm_entries)?;
+        let Some(added) = AddedEntries::prepare(&mut added_tokens, false, |s| {
+            apply_norm_steps(&norm_steps, s)
+        })?
+        else {
+            return Ok(None);
+        };
+        let (added_raw, added_normalized) = added.matchers()?;
         let unk_score = min_score - K_UNK_PENALTY;
         let (trie, sorted) = ByteTrie::build(vocab, unk_id, unk_score)?;
 
         let (added_lstrip_ascii, has_non_ascii_lstrip) =
-            metaspace::lstrip_starts(&raw_entries, &norm_entries);
+            metaspace::lstrip_starts(&added.raw, &added.normalized);
         let is_blocking = |s: &str, fl: AddedFlags| -> bool {
             fl.rstrip || fl.single_word || s.contains(' ') || s.contains('▁') || s.contains('\n')
         };
-        let blockers = SplitBlockers::new(&raw_entries, &norm_entries, is_blocking, is_blocking)?;
+        let blockers = SplitBlockers::new(&added.raw, &added.normalized, is_blocking, is_blocking)?;
         let can_parallel_norm_ok = matches!(
             pre_tok,
             UnigramPreTok::Metaspace {

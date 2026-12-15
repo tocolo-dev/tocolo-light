@@ -23,6 +23,14 @@ use serde::Deserialize;
 use std::{borrow::Cow, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
+mod build;
+#[cfg(feature = "parallel")]
+mod parallel;
+#[cfg(feature = "parallel")]
+use parallel::Input as ParallelInput;
+pub(super) mod load;
+use load::{RawNorm, RawPreTokenizer};
+
 const SMALL_PIECE_MAX_BYTES: usize = 64;
 const MEDIUM_PIECE_MAX_BYTES: usize = 254;
 const ASCII_PAIR_KEYS: usize = 128 * 128;
@@ -56,7 +64,6 @@ pub(crate) struct MergeTable {
 /// Result of exact bottom-up BPE merge-tree verification for dense, unique vocab IDs.
 pub(crate) struct VerifiedMergeTree {
     flags: Vec<u8>,
-    verified_count: usize,
 }
 
 impl VerifiedMergeTree {
@@ -71,11 +78,6 @@ impl VerifiedMergeTree {
     #[inline(always)]
     pub(crate) fn has_merge_output(&self, id: u32) -> bool {
         (self.flags[id as usize] & Self::FLAG_MERGE_OUTPUT) != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn verified_count(&self) -> usize {
-        self.verified_count
     }
 }
 
@@ -336,13 +338,11 @@ impl MergeTable {
         flags.truncate(n);
 
         let mut height = vec![UNSET_HEIGHT; n];
-        let mut verified_count = 0usize;
         for id in atomic_ids {
             let u = id as usize;
             if u < n && (flags[u] & FLAG_SEEN) != 0 && (flags[u] & FLAG_ATOMIC) == 0 {
                 flags[u] |= FLAG_ATOMIC | VerifiedMergeTree::FLAG_VERIFIED;
                 height[u] = 0;
-                verified_count += 1;
             }
         }
 
@@ -423,7 +423,6 @@ impl MergeTable {
                 true
             };
 
-        let atomic_verified = verified_count;
         let mut origins = vec![
             MergeOrigin {
                 left: u32::MAX,
@@ -479,7 +478,6 @@ impl MergeTable {
                             // Both children are atomic leaves (`hl == 0 && hr == 0`) with no
                             // duplicate pair ranks: `check_pair` is trivially true.
                             flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
-                            verified_count += 1;
                         } else {
                             levels[h as usize].push(merged_id);
                         }
@@ -503,7 +501,6 @@ impl MergeTable {
                                 check_pair(o.left, o.right, o.rank, id, &flags, &origins)
                             })
                             .collect();
-                        verified_count += passed.len();
                         for id in passed {
                             flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
                         }
@@ -513,17 +510,12 @@ impl MergeTable {
                         let o = origins[id as usize];
                         if check_pair(o.left, o.right, o.rank, id, &flags, &origins) {
                             flags[id as usize] |= VerifiedMergeTree::FLAG_VERIFIED;
-                            verified_count += 1;
                         }
                     }
                 }
-                return Some(VerifiedMergeTree {
-                    flags,
-                    verified_count,
-                });
+                return Some(VerifiedMergeTree { flags });
             }
             // Reset partial single-origin state before chronological multi-origin sweep.
-            verified_count = atomic_verified;
             for i in 0..n {
                 flags[i] &= FLAG_SEEN | FLAG_ATOMIC;
                 if (flags[i] & FLAG_ATOMIC) != 0 {
@@ -572,7 +564,6 @@ impl MergeTable {
                             origins[m] = MergeOrigin { left, right, rank };
                             height[m] = 1;
                             flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
-                            verified_count += 1;
                         }
                     } else {
                         pending.push((left, right, rank, merged_id));
@@ -635,7 +626,6 @@ impl MergeTable {
                                     height[m] =
                                         1 + height[left as usize].max(height[right as usize]);
                                     flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
-                                    verified_count += 1;
                                 }
                             }
                         }
@@ -669,7 +659,6 @@ impl MergeTable {
                             origins[m] = MergeOrigin { left, right, rank };
                             height[m] = 1 + height[left as usize].max(height[right as usize]);
                             flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
-                            verified_count += 1;
                         }
                     }
                     !passed.is_empty()
@@ -679,10 +668,7 @@ impl MergeTable {
                 }
                 std::mem::swap(&mut pending, &mut next_pending);
             }
-            return Some(VerifiedMergeTree {
-                flags,
-                verified_count,
-            });
+            return Some(VerifiedMergeTree { flags });
         }
 
         // Serial chronological multi-origin verification (zero extra buffers on 1-core / small vocabs).
@@ -716,15 +702,11 @@ impl MergeTable {
                     origins[m] = MergeOrigin { left, right, rank };
                     height[m] = 1 + hl.max(hr);
                     flags[m] |= VerifiedMergeTree::FLAG_VERIFIED;
-                    verified_count += 1;
                 }
             }
         }
 
-        Some(VerifiedMergeTree {
-            flags,
-            verified_count,
-        })
+        Some(VerifiedMergeTree { flags })
     }
 
     #[inline(always)]
@@ -1353,7 +1335,7 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     h ^ (h >> 29)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct AddedFlags {
     pub(crate) single_word: bool,
     pub(crate) lstrip: bool,
@@ -2629,7 +2611,13 @@ enum Normalization {
 }
 
 impl Normalization {
-    fn parse(spec: Option<&RawNormalizer>) -> Result<Option<Self>, Error> {
+    /// These normalizers need no extra context at a safe newline.
+    #[inline]
+    fn preserves_line_boundaries(self) -> bool {
+        matches!(self, Self::Identity | Self::Nfc | Self::RetrievalUnescape)
+    }
+
+    fn parse(spec: Option<&RawNorm>) -> Result<Option<Self>, Error> {
         let Some(n) = spec else {
             return Ok(Some(Self::Identity));
         };
@@ -2713,6 +2701,74 @@ impl Normalization {
     }
 }
 
+struct StageSafety {
+    /// True when every Split stage has a proven zero-crossing `\n` boundary.
+    newline: bool,
+    /// True when stages include `Gpt2ByteLevel` and all stages respect isolated `\n` / inline seams.
+    gpt2: bool,
+    /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
+    inline: bool,
+    /// True when any `PreTokStage::Literal` is present (disables inline space seams while preserving
+    /// newline seams when all literals avoid crossing `\n`).
+    has_literal: bool,
+    /// True when an explicit `Split(String = "\n", Isolated)` stage isolates every `\n` before `ByteLevel`.
+    isolates_newline: bool,
+}
+
+impl StageSafety {
+    #[inline]
+    fn can_split(&self) -> bool {
+        self.newline || self.gpt2
+    }
+
+    #[inline]
+    fn can_split_inline(&self) -> bool {
+        !self.has_literal && (self.gpt2 || self.inline)
+    }
+}
+
+struct AddedSafety {
+    /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
+    no_nl_or_flags: bool,
+    /// True when `no_nl_or_flags` and normalization preserves `\n` seams (`Identity`, `Nfc`, `RetrievalUnescape`).
+    nl_safe: bool,
+    /// True for `NFKC` models whose added tokens contain no `\n` or flags, permitting 4-ASCII-byte
+    /// newline parallel and stream cuts where NFKC is guaranteed identity on both sides.
+    nfkc_nl_safe: bool,
+    /// True when `nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
+    inline_safe: bool,
+    /// True when no added token literal contains `' '` or `'"'` (safe for inline seams when runtime
+    /// blocking tokens are absent, e.g. Phi-4 / granite-embedding-97m).
+    no_space_or_quote: bool,
+    /// True when no added token contains a single isolated `' '` (only zero-space or pure `>=2`-space runs),
+    /// enabling `alpha | ' ' | alpha` seams on `Gpt2ByteLevel` models (e.g. Granite-small, Cohere, Whisper).
+    single_space_safe: bool,
+    nl_blockers: SplitBlockers,
+    /// Subset of raw added tokens containing `' '` or `'"'` (e.g. MiniMax's 9 multimodal tags,
+    /// pplx's `[Q] `/`[D] `, Midm's `</tfoot>"`), enabling runtime inline space/JSON seams when
+    /// none of those rare tokens appear in the input.
+    blocking_inline_raw: Option<AddedMatcher>,
+    blocking_inline_max_len: usize,
+    /// Bitmask of ASCII bytes `prev != b' '` immediately preceding `' '` in any flag-free raw
+    /// added token (when `added.normalized` have no space/quote tokens), allowing non-crossing single-
+    /// space seams to flush with zero lookahead margin and zero Aho-Corasick probes.
+    inline_space_cross_prev: [u64; 2],
+    /// True when all single-space seams (`alnum/punct | ' ' | non-ws`) are statically zero-crossing
+    /// (even if quote-bearing added tokens like `Midm`'s `</tfoot>"` exist).
+    inline_space_static_safe: bool,
+    /// True when all punct/digit single-space seams are statically zero-crossing (including
+    /// space-bridged SuperBPE models like `EXAONE-4.5` / `K-EXAONE` whose space tokens only have
+    /// alphabetic prefixes before `' '`).
+    punct_space_static_safe: bool,
+    /// True when `"\n"` itself is a raw `lstrip`-only added token (zero `rstrip`/`single_word`/mixed-`\n`
+    /// tokens, no normalized added tokens), making every `\n | non-\n` boundary a hard cursor barrier
+    /// (e.g. `Motif-3`).
+    nl_lstrip_barrier: bool,
+    /// True when `nl_blockers.normalized` is the only newline blocker and all its patterns are flag-free
+    /// (enabling fast local ASCII window newline seams on NFKC models like `Nemotron-3.5-Parse`).
+    blocking_norm_flag_free: bool,
+}
+
 /// Native ByteLevel-BPE tokenizer compiled from a qualifying Hugging Face `tokenizer.json`.
 pub(crate) struct ByteLevelBpe {
     byte_ids: [u32; 256],
@@ -2731,865 +2787,14 @@ pub(crate) struct ByteLevelBpe {
     /// Bytes of context for a marker whose suffix may change during normalization.
     marker_lookahead: usize,
     normalization: Normalization,
-    /// True when every Split stage has a proven zero-crossing `\n` boundary.
-    stages_nl_safe: bool,
-    /// True when stages include `Gpt2ByteLevel` and all stages respect isolated `\n` / inline seams.
-    stages_gpt2_safe: bool,
-    /// True when no raw/normalized added token contains `\n` or whitespace-stripping/word flags.
-    added_no_nl_or_flags: bool,
-    /// True when `added_no_nl_or_flags` and normalization preserves `\n` seams (`Identity`, `Nfc`, `RetrievalUnescape`).
-    added_nl_safe: bool,
-    /// True for `NFKC` models whose added tokens contain no `\n` or flags, permitting 4-ASCII-byte
-    /// newline parallel and stream cuts where NFKC is guaranteed identity on both sides.
-    added_nfkc_nl_safe: bool,
-    /// True when `added_nl_safe` and no added token contains `' '` or `'"'` (safe for inline JSON/word seams).
-    added_inline_safe: bool,
-    /// True when no added token literal contains `' '` or `'"'` (safe for inline seams when runtime
-    /// blocking tokens are absent, e.g. Phi-4 / granite-embedding-97m).
-    added_no_space_or_quote: bool,
-    /// True when no added token contains a single isolated `' '` (only zero-space or pure `>=2`-space runs),
-    /// enabling `alpha | ' ' | alpha` seams on `Gpt2ByteLevel` models (e.g. Granite-small, Cohere, Whisper).
-    added_single_space_safe: bool,
-    nl_blockers: SplitBlockers,
-    /// Subset of raw added tokens containing `' '` or `'"'` (e.g. MiniMax's 9 multimodal tags,
-    /// pplx's `[Q] `/`[D] `, Midm's `</tfoot>"`), enabling runtime inline space/JSON seams when
-    /// none of those rare tokens appear in the input.
-    added_blocking_inline_raw: Option<AddedMatcher>,
-    blocking_inline_max_len: usize,
-    /// Bitmask of ASCII bytes `prev != b' '` immediately preceding `' '` in any flag-free raw
-    /// added token (when `norm_entries` have no space/quote tokens), allowing non-crossing single-
-    /// space seams to flush with zero lookahead margin and zero Aho-Corasick probes.
-    inline_space_cross_prev: [u64; 2],
-    /// True when all single-space seams (`alnum/punct | ' ' | non-ws`) are statically zero-crossing
-    /// (even if quote-bearing added tokens like `Midm`'s `</tfoot>"` exist).
-    inline_space_static_safe: bool,
-    /// True when all punct/digit single-space seams are statically zero-crossing (including
-    /// space-bridged SuperBPE models like `EXAONE-4.5` / `K-EXAONE` whose space tokens only have
-    /// alphabetic prefixes before `' '`).
-    punct_space_static_safe: bool,
-    /// True when no split stage bridges single ASCII spaces across words (excludes EXAONE-4.5 / Motif-3).
-    stages_inline_safe: bool,
-    /// True when any `PreTokStage::Literal` is present (disables inline space seams while preserving
-    /// newline seams when all literals avoid crossing `\n`).
-    has_literal_stage: bool,
-    /// True when an explicit `Split(String = "\n", Isolated)` stage isolates every `\n` before `ByteLevel`.
-    has_isolated_nl_literal: bool,
-    /// True when `"\n"` itself is a raw `lstrip`-only added token (zero `rstrip`/`single_word`/mixed-`\n`
-    /// tokens, no normalized added tokens), making every `\n | non-\n` boundary a hard cursor barrier
-    /// (e.g. `Motif-3`).
-    added_nl_lstrip_barrier: bool,
-    /// True when `nl_blockers.normalized` is the only newline blocker and all its patterns are flag-free
-    /// (enabling fast local ASCII window newline seams on NFKC models like `Nemotron-3.5-Parse`).
-    added_blocking_norm_flag_free: bool,
+    stage_safety: StageSafety,
+    added_safety: AddedSafety,
     /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
     /// cannot be arbitrarily erased or stripped), enabling O(1) `exceeds_byte_capacity`.
     max_token_bytes: Option<u64>,
 }
 
 impl ByteLevelBpe {
-    /// Attempt to compile `bytes` (`tokenizer.json`) into the native ByteLevel-BPE fast path.
-    /// Returns `Ok(None)` when the tokenizer uses features outside this fast path (WordPiece,
-    /// Unigram, Metaspace/Replace-space BPE, or exotic normalizers), letting the caller fall back.
-    pub(crate) fn try_load(
-        bytes: &[u8],
-        extra_special: Option<&str>,
-    ) -> Result<Option<Self>, Error> {
-        Self::try_load_configured(bytes, extra_special, None)
-    }
-
-    pub(crate) fn try_load_configured(
-        bytes: &[u8],
-        extra_special: Option<&str>,
-        split_pattern: Option<&str>,
-    ) -> Result<Option<Self>, Error> {
-        if let Some(sec) = crate::backends::hf_json::extract_hf_model_sections(bytes)
-            && let Some(merges_raw) = sec.merges_raw
-            && let Ok(meta) = serde_json::from_slice::<RawTokenizerMeta>(&sec.meta_json)
-            && let Some(vocab) = crate::backends::hf_json::parse_fast_vocab(sec.vocab_raw)
-            && let Some(chunks) = crate::backends::hf_json::split_merges_chunks(merges_raw)
-            && let Some(res) = Self::build_from_parts(
-                meta,
-                vocab,
-                BpeMergesInput::JsonChunks(chunks),
-                extra_special,
-                split_pattern,
-            )?
-        {
-            return Ok(res);
-        }
-        let parsed: RawTokenizer = match deserialize_hf_json(bytes) {
-            Ok(p) => p,
-            Err(_) => {
-                // Distinguish genuinely malformed JSON from valid non-BPE models (WordPiece/Unigram).
-                serde_json::from_slice::<serde::de::IgnoredAny>(bytes)
-                    .map_err(|e| Error::Artifact(e.to_string()))?;
-                return Ok(None);
-            }
-        };
-        let meta = RawTokenizerMeta {
-            added_tokens: parsed.added_tokens,
-            normalizer: parsed.normalizer,
-            pre_tokenizer: parsed.pre_tokenizer,
-            model: RawModelMeta {
-                kind: parsed.model.kind,
-                dropout: parsed.model.dropout,
-                continuing_subword_prefix: parsed.model.continuing_subword_prefix,
-                end_of_word_suffix: parsed.model.end_of_word_suffix,
-                ignore_merges: parsed.model.ignore_merges,
-                unk_token: parsed.model.unk_token,
-                byte_fallback: parsed.model.byte_fallback,
-            },
-        };
-        Ok(Self::build_from_parts(
-            meta,
-            crate::backends::hf_json::FastVocab::from_fx_map(parsed.model.vocab),
-            BpeMergesInput::Parsed(&parsed.model.merges),
-            extra_special,
-            split_pattern,
-        )?
-        .flatten())
-    }
-
-    /// Returns `Ok(None)` only when `JsonChunks` encounters unexpected syntax that should fall back
-    /// to full `serde_json` deserialization; returns `Ok(Some(res))` with the definitive load result.
-    fn build_from_parts<'a>(
-        parsed: RawTokenizerMeta,
-        vocab: crate::backends::hf_json::FastVocab<'a>,
-        merges_input: BpeMergesInput<'a>,
-        extra_special: Option<&str>,
-        split_pattern: Option<&str>,
-    ) -> Result<Option<Option<Self>>, Error> {
-        // 1. Model must be plain ByteLevel BPE without unk/byte_fallback/affix/dropout rules.
-        if parsed.model.kind.as_deref().is_some_and(|k| k != "BPE") {
-            return Ok(Some(None));
-        }
-        if parsed
-            .model
-            .continuing_subword_prefix
-            .as_deref()
-            .is_some_and(|s| !s.is_empty())
-            || parsed
-                .model
-                .end_of_word_suffix
-                .as_deref()
-                .is_some_and(|s| !s.is_empty())
-            || parsed.model.dropout.is_some()
-        {
-            return Ok(Some(None));
-        }
-
-        // 2. Recognize only normalizations with known semantics.
-        let Some(normalization) = Normalization::parse(parsed.normalizer.as_ref())? else {
-            return Ok(Some(None));
-        };
-
-        // 3. Pre-tokenizer must end in ByteLevel (add_prefix_space=false) with Split/Digits stages.
-        let Some(mut pt) = parsed.pre_tokenizer else {
-            return Ok(Some(None));
-        };
-        if let Some(pattern) = split_pattern {
-            let [split, byte] = pt.pretokenizers.as_mut_slice() else {
-                return Ok(Some(None));
-            };
-            if pt.kind != "Sequence"
-                || split.kind != "Split"
-                || split.behavior.as_deref() != Some("Isolated")
-                || split.invert.unwrap_or(false)
-                || byte.kind != "ByteLevel"
-                || byte.use_regex != Some(false)
-            {
-                return Ok(Some(None));
-            }
-            let Some(raw) = split
-                .pattern
-                .as_mut()
-                .filter(|p| p.literal.is_none())
-                .and_then(|p| p.regex.as_mut())
-            else {
-                return Ok(Some(None));
-            };
-            pattern.clone_into(raw);
-        }
-        let Some(stages) = parse_bytelevel_pretokenizer(&pt)? else {
-            return Ok(Some(None));
-        };
-
-        // 4. Added tokens partitioned into raw (!normalized) and normalized matchers.
-        let mut raw_entries: Vec<(&str, AddedFlags)> = Vec::new();
-        let mut norm_owned: Vec<(Cow<'_, str>, AddedFlags)> = Vec::new();
-        let mut marker_lookahead = stages
-            .iter()
-            .map(|s| match s {
-                PreTokStage::Literal { marker, .. } => marker.len(),
-                _ => 0,
-            })
-            .sum::<usize>();
-        // Bound the new matcher inputs before normalization can expand them.
-        const MAX_MARKER_BYTES: usize = 1024;
-        let bound_markers = normalization == Normalization::Nfkc || marker_lookahead != 0;
-        if bound_markers
-            && (parsed.added_tokens.len() > 131_072
-                || parsed
-                    .added_tokens
-                    .iter()
-                    .any(|at| at.content.len() > MAX_MARKER_BYTES))
-        {
-            return Err(Error::Artifact(
-                "BPE added vocabulary exceeds safety limit".into(),
-            ));
-        }
-        let mut marker_bytes = 0;
-        for at in &parsed.added_tokens {
-            if at.content.is_empty() {
-                return Ok(Some(None));
-            }
-            let fl = AddedFlags {
-                single_word: at.single_word,
-                lstrip: at.lstrip,
-                rstrip: at.rstrip,
-            };
-            let len = if at.is_normalized() {
-                if normalization == Normalization::RetrievalUnescape {
-                    return Ok(Some(None));
-                }
-                let normed = normalization.apply(&at.content);
-                if normed.is_empty() {
-                    return Ok(Some(None));
-                }
-                let len = normed.len().max(at.content.len());
-                norm_owned.push((normed, fl));
-                len
-            } else {
-                raw_entries.push((at.content.as_str(), fl));
-                at.content.len()
-            };
-            if bound_markers {
-                marker_bytes += len;
-                if len > MAX_MARKER_BYTES || marker_bytes > 2 * 1024 * 1024 {
-                    return Err(Error::Artifact(
-                        "BPE added vocabulary exceeds safety limit".into(),
-                    ));
-                }
-            }
-        }
-        let norm_entries: Vec<(&str, AddedFlags)> =
-            norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
-        if let Some(extra) = extra_special {
-            raw_entries.push((
-                extra,
-                AddedFlags {
-                    single_word: false,
-                    lstrip: false,
-                    rstrip: false,
-                },
-            ));
-        }
-        let added_raw = AddedMatcher::build(&raw_entries)?;
-        let added_normalized = AddedMatcher::build(&norm_entries)?;
-
-        // An added token can change where a subsequent literal split starts.
-        // Look past the combined widths of the stages. Stripping flags can
-        // absorb unlimited whitespace, so check the entire input in that case.
-        if let Some(m) = &added_normalized {
-            marker_lookahead = if m.has_any_flags {
-                usize::MAX
-            } else {
-                marker_lookahead.saturating_add(m.max_pattern_len())
-            };
-        }
-
-        // 5. Resolve GPT-2 ByteLevel single-byte IDs and merge rules.
-        if vocab.iter().any(|(_, id)| id == u32::MAX) {
-            return Err(Error::Artifact(
-                "tokenizer vocabulary ID u32::MAX is reserved".into(),
-            ));
-        }
-        let (b2u, u2b) = gpt2_byte_maps();
-        let mut byte_ids = [0u32; 256];
-        let mut sparse_bytes = false;
-        let mut char_buf = [0u8; 4];
-        for b in 0..256usize {
-            let s = b2u[b].encode_utf8(&mut char_buf);
-            if let Some(id) = vocab.get(s) {
-                byte_ids[b] = id;
-            } else if b == 0xC0 || b == 0xC1 || b >= 0xF5 {
-                // Bytes 0xC0, 0xC1, and 0xF5..=0xFF can never appear in valid UTF-8 (`&str`).
-                byte_ids[b] = u32::MAX;
-            } else if matches!(b, 0..=31 | 0xf0..=0xf4)
-                && parsed.model.unk_token.is_none()
-                && !parsed.model.byte_fallback
-            {
-                // No unknown-token substitution or fallback. The upstream
-                // BPE omits missing symbols inside each pre-tokenized piece.
-                sparse_bytes = true;
-                byte_ids[b] = u32::MAX;
-            } else {
-                return Ok(Some(None));
-            }
-        }
-
-        let ignore_merges = parsed.model.ignore_merges.unwrap_or(false);
-        let (merges, merge_tree) = match merges_input {
-            BpeMergesInput::JsonChunks(chunks) => {
-                type ResolvedChunk = (usize, Vec<MergeEntry>);
-                let resolve_chunk =
-                    |chunk: &crate::backends::hf_json::MergeChunk<'_>| -> Option<ResolvedChunk> {
-                        let mut local = Vec::with_capacity(chunk.estimated_entries());
-                        let count = chunk.for_each_pair(|rel_rank, left, right| {
-                            let Some(left_id) = vocab.get(left) else {
-                                return true;
-                            };
-                            let Some(right_id) = vocab.get(right) else {
-                                return true;
-                            };
-                            if let Some(merged_id) = vocab.get_concat(left, right) {
-                                local.push((left_id, right_id, rel_rank as u32, merged_id));
-                            }
-                            true
-                        })?;
-                        Some((count, local))
-                    };
-                #[cfg(feature = "parallel")]
-                let resolved: Option<Vec<ResolvedChunk>> = if chunks.len() >= 2 {
-                    use rayon::prelude::*;
-                    chunks.par_iter().map(resolve_chunk).collect()
-                } else {
-                    chunks.iter().map(resolve_chunk).collect()
-                };
-                #[cfg(not(feature = "parallel"))]
-                let resolved: Option<Vec<ResolvedChunk>> =
-                    chunks.iter().map(resolve_chunk).collect();
-                let Some(resolved) = resolved else {
-                    return Ok(None);
-                };
-                let total_raw: usize = resolved.iter().map(|(n, _)| *n).sum();
-                if u32::try_from(total_raw).is_err() {
-                    return Err(Error::Artifact("BPE merges exceed u32".into()));
-                }
-                let mut bases = Vec::with_capacity(resolved.len());
-                let mut running = 0u32;
-                let mut total_resolved = 0usize;
-                for (n, v) in &resolved {
-                    bases.push(running);
-                    running = running.wrapping_add(*n as u32);
-                    total_resolved += v.len();
-                }
-                let chunk_refs: Vec<(&[MergeEntry], u32)> = resolved
-                    .iter()
-                    .zip(bases.iter().copied())
-                    .map(|((_, entries), base)| (entries.as_slice(), base))
-                    .collect();
-                let merges = MergeTable::build_from_chunks(total_resolved, &chunk_refs)?;
-                let tree = if !ignore_merges {
-                    merges.verify_merge_tree(
-                        vocab.len(),
-                        vocab.iter().map(|(_, id)| id),
-                        byte_ids.iter().copied().filter(|&id| id != u32::MAX),
-                        &chunk_refs,
-                    )
-                } else {
-                    None
-                };
-                (merges, tree)
-            }
-            BpeMergesInput::Parsed(raw_merges) => {
-                if u32::try_from(raw_merges.len()).is_err() {
-                    return Err(Error::Artifact("BPE merges exceed u32".into()));
-                }
-                let mut merge_entries = Vec::with_capacity(raw_merges.len());
-                for (rank_idx, entry) in raw_merges.iter().enumerate() {
-                    let Some((left, right)) = entry.as_pair() else {
-                        return Ok(Some(None));
-                    };
-                    let Some(left_id) = vocab.get(left) else {
-                        continue;
-                    };
-                    let Some(right_id) = vocab.get(right) else {
-                        continue;
-                    };
-                    let Some(merged_id) = vocab.get_concat(left, right) else {
-                        continue;
-                    };
-                    merge_entries.push((left_id, right_id, rank_idx as u32, merged_id));
-                }
-                let merges =
-                    MergeTable::build_iter(merge_entries.len(), merge_entries.iter().copied())?;
-                let tree = if !ignore_merges {
-                    let slice = [(merge_entries.as_slice(), 0u32)];
-                    merges.verify_merge_tree(
-                        vocab.len(),
-                        vocab.iter().map(|(_, id)| id),
-                        byte_ids.iter().copied().filter(|&id| id != u32::MAX),
-                        &slice,
-                    )
-                } else {
-                    None
-                };
-                (merges, tree)
-            }
-        };
-        let mut ascii_pairs: Box<[(u32, u32); ASCII_PAIR_KEYS]> =
-            vec![(u32::MAX, 0u32); ASCII_PAIR_KEYS]
-                .into_boxed_slice()
-                .try_into()
-                .expect("fixed ASCII pair table length");
-        {
-            let pairs_ref: &mut [(u32, u32); ASCII_PAIR_KEYS] = &mut ascii_pairs;
-            for b0 in 0..128usize {
-                let id0 = byte_ids[b0];
-                if id0 == u32::MAX {
-                    continue;
-                }
-                let row = b0 << 7;
-                for b1 in 0..128usize {
-                    let id1 = byte_ids[b1];
-                    if id1 != u32::MAX
-                        && let Some(entry) = merges.get(id0, id1)
-                    {
-                        pairs_ref[row | b1] = entry;
-                    }
-                }
-            }
-        }
-        let whole_vocab = if ignore_merges {
-            #[cfg(feature = "parallel")]
-            let use_par = vocab.len() >= 16_384
-                && rayon::current_num_threads() > 1
-                && vocab.iter().all(|(k, _)| k.len() <= u16::MAX as usize);
-            #[cfg(not(feature = "parallel"))]
-            let use_par = false;
-            if use_par {
-                let entries: Vec<(&str, u32)> = vocab.iter().collect();
-                PieceSet::build_from_slice(&entries, entries.len(), true, |&(key, id), push| {
-                    let mut scratch = [0u8; 64];
-                    if key.len() <= 64 {
-                        if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut scratch)
-                            && n >= 2
-                        {
-                            push(&scratch[..n], u64::from(u32::MAX - id));
-                        }
-                    } else {
-                        let mut heap = Vec::with_capacity(key.len());
-                        if decode_gpt2_bytes_into(key, &u2b, &mut heap) && heap.len() >= 2 {
-                            push(&heap, u64::from(u32::MAX - id));
-                        }
-                    }
-                })?
-            } else {
-                let mut builder =
-                    PieceSetBuilder::with_capacity(vocab.len(), vocab.len().saturating_mul(8))?;
-                let mut scratch = Vec::with_capacity(64);
-                for (key, id) in vocab.iter() {
-                    if decode_gpt2_bytes_into(key, &u2b, &mut scratch) && scratch.len() >= 2 {
-                        if scratch.len() > u16::MAX as usize {
-                            return Ok(Some(None));
-                        }
-                        builder.insert_unique_with_priority(&scratch, u64::from(u32::MAX - id))?;
-                    }
-                }
-                (!builder.is_empty()).then(|| builder.finish())
-            }
-        } else if let Some(tree) = merge_tree {
-            #[cfg(feature = "parallel")]
-            let use_par = tree.verified_count() >= 16_384 && rayon::current_num_threads() > 1;
-            #[cfg(not(feature = "parallel"))]
-            let use_par = false;
-            if use_par {
-                let mut verified_keys: Vec<(&str, u32)> = Vec::with_capacity(tree.verified_count());
-                let mut uncertain: Vec<(&str, u32)> = Vec::new();
-                for (key, id) in vocab.iter() {
-                    if tree.is_verified(id) {
-                        verified_keys.push((key, id));
-                    } else if tree.has_merge_output(id) {
-                        uncertain.push((key, id));
-                    }
-                }
-                if !uncertain.is_empty() {
-                    #[cfg(feature = "parallel")]
-                    if uncertain.len() >= 1024 {
-                        use rayon::prelude::*;
-                        let extra: Vec<(&str, u32)> = uncertain
-                            .par_iter()
-                            .copied()
-                            .filter(|&(key, _)| {
-                                let mut local = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                                decode_gpt2_bytes_stack(key, &u2b, &mut local).is_some_and(|n| {
-                                    n >= 3
-                                        && (!sparse_bytes
-                                            || local[..n]
-                                                .iter()
-                                                .all(|&b| byte_ids[b as usize] != u32::MAX))
-                                        && merge_small_count(
-                                            &byte_ids,
-                                            &merges,
-                                            &ascii_pairs,
-                                            &local[..n],
-                                        ) == 1
-                                })
-                            })
-                            .collect();
-                        verified_keys.extend(extra);
-                    } else {
-                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        for (key, id) in uncertain {
-                            if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
-                                && n >= 3
-                                && (!sparse_bytes
-                                    || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
-                                && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n])
-                                    == 1
-                            {
-                                verified_keys.push((key, id));
-                            }
-                        }
-                    }
-                }
-                PieceSet::build_from_slice(
-                    &verified_keys,
-                    verified_keys.len(),
-                    true,
-                    |&(key, id), push| {
-                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
-                            && n >= 3
-                            && (!sparse_bytes
-                                || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
-                        {
-                            push(&buf[..n], u64::from(u32::MAX - id));
-                        }
-                    },
-                )?
-            } else {
-                let expected = tree.verified_count().max(16);
-                let mut builder =
-                    PieceSetBuilder::with_capacity(expected, expected.saturating_mul(8))?;
-                let mut uncertain: Vec<(&str, u32)> = Vec::new();
-                let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                for (key, id) in vocab.iter() {
-                    if tree.is_verified(id) {
-                        if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
-                            && n >= 3
-                            && (!sparse_bytes
-                                || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
-                        {
-                            builder
-                                .insert_unique_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
-                        }
-                    } else if tree.has_merge_output(id) {
-                        uncertain.push((key, id));
-                    }
-                }
-                for (key, id) in uncertain {
-                    if let Some(n) = decode_gpt2_bytes_stack(key, &u2b, &mut buf)
-                        && n >= 3
-                        && (!sparse_bytes
-                            || buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX))
-                        && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
-                    {
-                        builder.insert_unique_with_priority(&buf[..n], u64::from(u32::MAX - id))?;
-                    }
-                }
-                (!builder.is_empty()).then(|| builder.finish())
-            }
-        } else {
-            #[cfg(feature = "parallel")]
-            let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
-                use rayon::prelude::*;
-                let check = |key: &str, id: u32| {
-                    let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                    let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
-                    if n >= 3
-                        && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
-                        && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
-                    {
-                        Some((id, buf, n as u8))
-                    } else {
-                        None
-                    }
-                };
-                if let Some(slice) = vocab.as_unique_slice() {
-                    slice
-                        .par_iter()
-                        .filter_map(|(k, id)| check(k.as_ref(), *id))
-                        .collect()
-                } else {
-                    let entries: Vec<(&str, u32)> = vocab.iter().collect();
-                    entries
-                        .par_iter()
-                        .filter_map(|&(k, id)| check(k, id))
-                        .collect()
-                }
-            };
-            #[cfg(not(feature = "parallel"))]
-            let verified_keys: Vec<(u32, [u8; VERIFIED_SINGLE_MAX_BYTES], u8)> = {
-                vocab
-                    .iter()
-                    .filter_map(|(key, id)| {
-                        let mut buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        let n = decode_gpt2_bytes_stack(key, &u2b, &mut buf)?;
-                        if n >= 3
-                            && buf[..n].iter().all(|&b| byte_ids[b as usize] != u32::MAX)
-                            && merge_small_count(&byte_ids, &merges, &ascii_pairs, &buf[..n]) == 1
-                        {
-                            Some((id, buf, n as u8))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            };
-            if verified_keys.is_empty() {
-                None
-            } else {
-                let mut builder = PieceSetBuilder::with_capacity(
-                    verified_keys.len(),
-                    verified_keys.len().saturating_mul(8),
-                )?;
-                for (id, buf, n) in verified_keys {
-                    builder.insert_with_priority(&buf[..n as usize], u64::from(u32::MAX - id))?;
-                }
-                Some(builder.finish())
-            }
-        };
-
-        let mut has_nl_safe_split = false;
-        let mut has_gpt2_split = false;
-        let mut has_space_bridged = false;
-        let mut has_literal_stage = false;
-        let mut has_isolated_nl_literal = false;
-        let mut digits_isolated = false;
-        let mut all_stages_nl_or_gpt2 = !stages.is_empty();
-        for s in &stages {
-            match s {
-                PreTokStage::Split { fast_ascii, .. } => {
-                    if fast_ascii.is_nl_safe() {
-                        has_nl_safe_split = true;
-                        if !fast_ascii.is_inline_safe() {
-                            has_space_bridged = true;
-                        }
-                    } else if *fast_ascii == AsciiFastPath::Gpt2ByteLevel {
-                        has_gpt2_split = true;
-                    } else {
-                        all_stages_nl_or_gpt2 = false;
-                    }
-                }
-                // Cohere leaves digits followed by a word character inside the gap.
-                PreTokStage::RightGroupDecimal {
-                    require_word_boundary: true,
-                    ..
-                } => {}
-                PreTokStage::Digits { .. }
-                | PreTokStage::DigitsUpTo3
-                | PreTokStage::RightGroupDecimal { .. } => {
-                    digits_isolated = true;
-                }
-                PreTokStage::LeadingDecimalMod3 | PreTokStage::LeadingDecimal3 => {
-                    if !digits_isolated {
-                        all_stages_nl_or_gpt2 = false;
-                    }
-                }
-                PreTokStage::NonAsciiRun => {}
-                // A literal without `\n` (or an isolated `"\n"` literal) never crosses a `\n` seam,
-                // though it disables inline space seams (e.g. Nemotron-Parse-2.0 / 3.5-Parse).
-                PreTokStage::Literal { marker, removed } => {
-                    if marker == "\n" && !*removed {
-                        has_isolated_nl_literal = true;
-                        has_literal_stage = true;
-                    } else if !marker.contains('\n') {
-                        has_literal_stage = true;
-                    } else {
-                        all_stages_nl_or_gpt2 = false;
-                    }
-                }
-            }
-        }
-        let stages_nl_safe = all_stages_nl_or_gpt2 && has_nl_safe_split && !has_gpt2_split;
-        let stages_inline_safe = stages_nl_safe && !has_space_bridged && !has_literal_stage;
-        let stages_gpt2_safe = all_stages_nl_or_gpt2 && has_gpt2_split;
-        // Pure flag-free `\n`-runs (`\n`, `\n\n`, ..., e.g. EXAONE-4.5 / K-EXAONE) never cross a
-        // `\n | non-\n` cut, so they remain safe for newline-delimited parallelism.
-        let is_nl_blocking = |s: &str, fl: AddedFlags| -> bool {
-            fl.lstrip
-                || fl.rstrip
-                || fl.single_word
-                || (s.contains('\n') && !s.bytes().all(|b| b == b'\n'))
-        };
-        let nl_blockers =
-            SplitBlockers::new(&raw_entries, &norm_entries, is_nl_blocking, is_nl_blocking)?;
-        let added_no_nl_or_flags = nl_blockers.is_empty();
-        let added_nl_safe = matches!(
-            normalization,
-            Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
-        ) && added_no_nl_or_flags;
-        let added_nfkc_nl_safe = normalization == Normalization::Nfkc && added_no_nl_or_flags;
-        let added_nl_lstrip_barrier = !added_nl_safe
-            && stages_nl_safe
-            && matches!(
-                normalization,
-                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
-            )
-            && norm_entries.is_empty()
-            && raw_entries.iter().any(|&(s, _)| s == "\n")
-            && raw_entries.iter().all(|&(s, fl)| {
-                !fl.rstrip
-                    && !fl.single_word
-                    && (!s.contains('\n') || s.bytes().all(|b| b == b'\n'))
-            });
-        let added_blocking_norm_flag_free = nl_blockers.raw.is_none()
-            && nl_blockers.normalized.is_some()
-            && norm_entries
-                .iter()
-                .filter(|&&(s, fl)| is_nl_blocking(s, fl))
-                .all(|&(_, fl)| !fl.lstrip && !fl.rstrip && !fl.single_word);
-        // Pure >=2-space runs (`"  "`, ..., `" "*31`) can never overlap an isolated single-space
-        // seam (`<non-ws> | ' ' <non-ws>`) or a JSON quote seam (`alpha | '"' [,:\}\]]`), so only
-        // quote-bearing or mixed/single-space added tokens block inline seams.
-        let is_inline_blocking = |s: &str| -> bool {
-            s.contains('"') || (s.contains(' ') && !(s.len() >= 2 && s.bytes().all(|b| b == b' ')))
-        };
-        let norm_no_space_or_quote = norm_entries.iter().all(|(s, _)| !is_inline_blocking(s));
-        let added_no_space_or_quote =
-            norm_no_space_or_quote && raw_entries.iter().all(|(s, _)| !is_inline_blocking(s));
-        let added_inline_safe = added_nl_safe && stages_inline_safe && added_no_space_or_quote;
-        let mut inline_space_cross_prev = [0u64; 2];
-        if added_nl_safe && norm_no_space_or_quote {
-            for &(s, _) in &raw_entries {
-                let b = s.as_bytes();
-                for i in 1..b.len() {
-                    if b[i] == b' ' {
-                        let p = b[i - 1];
-                        if p < 128 && p != b' ' {
-                            inline_space_cross_prev[(p >> 6) as usize] |= 1u64 << (p & 63);
-                        }
-                    }
-                }
-            }
-        }
-        let any_cross_punct_digit = (0u8..128).any(|p| {
-            ((p.is_ascii_punctuation() && p != b'\'') || p.is_ascii_digit())
-                && ((inline_space_cross_prev[(p >> 6) as usize] >> (p & 63)) & 1) != 0
-        });
-        let any_cross_alpha = (b'A'..=b'Z')
-            .chain(b'a'..=b'z')
-            .any(|p| ((inline_space_cross_prev[(p >> 6) as usize] >> (p & 63)) & 1) != 0);
-        let inline_space_static_safe = added_nl_safe
-            && stages_inline_safe
-            && norm_no_space_or_quote
-            && !any_cross_alpha
-            && !any_cross_punct_digit;
-        let punct_space_static_safe = added_nl_safe
-            && stages_nl_safe
-            && !has_literal_stage
-            && norm_no_space_or_quote
-            && !any_cross_punct_digit;
-        let (added_blocking_inline_raw, blocking_inline_max_len) = if added_nl_safe
-            && stages_nl_safe
-            && !has_literal_stage
-            && !added_no_space_or_quote
-            && norm_no_space_or_quote
-        {
-            let blocking: Vec<(&str, AddedFlags)> = raw_entries
-                .iter()
-                .copied()
-                .filter(|&(s, _)| is_inline_blocking(s))
-                .collect();
-            let max_len = blocking.iter().map(|&(s, _)| s.len()).max().unwrap_or(0);
-            (AddedMatcher::build(&blocking)?, max_len)
-        } else {
-            (None, 0)
-        };
-        let added_single_space_safe = raw_entries
-            .iter()
-            .chain(norm_entries.iter())
-            .all(|(s, _)| !s.contains(' ') || (s.len() >= 2 && s.bytes().all(|b| b == b' ')));
-        let has_strip_added = raw_entries
-            .iter()
-            .chain(norm_entries.iter())
-            .any(|(_, fl)| fl.lstrip || fl.rstrip);
-        let stages_can_erase = sparse_bytes
-            || stages.iter().any(|s| {
-                matches!(
-                    s,
-                    PreTokStage::Literal { removed: true, .. }
-                        | PreTokStage::Split {
-                            isolated_gaps: false,
-                            ..
-                        }
-                )
-            });
-        let max_token_bytes = if !has_strip_added
-            && !stages_can_erase
-            && matches!(normalization, Normalization::Identity | Normalization::Nfc)
-        {
-            // Every char in a GPT-2 ByteLevel vocab key maps 1:1 to a single raw byte.
-            let max_vocab = vocab
-                .iter()
-                .map(|(k, _)| k.chars().count() as u64)
-                .max()
-                .unwrap_or(1);
-            let max_raw = raw_entries
-                .iter()
-                .map(|(s, _)| s.len() as u64)
-                .max()
-                .unwrap_or(0);
-            let max_norm = norm_entries
-                .iter()
-                .map(|(s, _)| s.len() as u64)
-                .max()
-                .unwrap_or(0);
-            // NFC canonical composition shrinks UTF-8 byte length by at most 3x across all Unicode.
-            let norm_mult = if normalization == Normalization::Nfc {
-                3u64
-            } else {
-                1u64
-            };
-            Some(
-                max_vocab
-                    .max(max_norm)
-                    .max(1)
-                    .saturating_mul(norm_mult)
-                    .max(max_raw),
-            )
-        } else {
-            None
-        };
-        Ok(Some(Some(Self {
-            byte_ids,
-            sparse_bytes,
-            ignore_merges,
-            merges,
-            ascii_pairs,
-            whole_vocab,
-            added_raw,
-            added_normalized,
-            overlapping_added_tokens: AddedMatcher::may_overlap(&raw_entries)
-                || AddedMatcher::may_overlap(&norm_entries),
-            stages,
-            marker_lookahead,
-            normalization,
-            stages_nl_safe,
-            stages_gpt2_safe,
-            added_no_nl_or_flags,
-            added_nl_safe,
-            added_nfkc_nl_safe,
-            added_inline_safe,
-            added_no_space_or_quote,
-            added_single_space_safe,
-            nl_blockers,
-            added_blocking_inline_raw,
-            blocking_inline_max_len,
-            inline_space_cross_prev,
-            inline_space_static_safe,
-            punct_space_static_safe,
-            stages_inline_safe,
-            has_literal_stage,
-            has_isolated_nl_literal,
-            added_nl_lstrip_barrier,
-            added_blocking_norm_flag_free,
-            max_token_bytes,
-        })))
-    }
-
     /// Return contiguous UTF-8 byte ranges for every token when normalization preserves input bytes.
     pub(crate) fn token_spans(&self, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
         let mut out = Vec::with_capacity(text.len() / 3 + 4);
@@ -3934,14 +3139,23 @@ impl ByteLevelBpe {
 
     #[inline]
     pub(crate) fn can_nl_split(&self) -> bool {
-        self.stages_nl_safe && self.added_nl_safe
+        self.stage_safety.newline && self.added_safety.nl_safe
     }
 
     /// True when an `NFKC` model (e.g. EXAONE-3.5) supports 4-ASCII-byte `\n` seams where
     /// NFKC normalization is identity on both sides.
     #[inline]
     pub(crate) fn can_nfkc_nl_split(&self) -> bool {
-        (self.stages_nl_safe || self.stages_gpt2_safe) && self.added_nfkc_nl_safe
+        self.stage_safety.can_split() && self.added_safety.nfkc_nl_safe
+    }
+
+    /// A raw newline marker stops a following lstrip token from consuming
+    /// its left context. Keep CR/LF runs and slash-prefixed lines intact.
+    #[inline]
+    pub(crate) fn literal_line_boundary(bytes: &[u8], pos: usize) -> bool {
+        bytes[pos - 1] == b'\n'
+            && bytes[pos].is_ascii()
+            && !matches!(bytes[pos], b'\n' | b'\r' | b'/')
     }
 
     /// NFKC may compose adjacent characters. Require ASCII on both sides
@@ -3952,35 +3166,32 @@ impl ByteLevelBpe {
         if pos < 2
             || bytes[pos - 1] != b'\n'
             || !bytes[pos - 2].is_ascii()
-            || (!self.stages_nl_safe
-                && !self.has_isolated_nl_literal
+            || (!self.stage_safety.newline
+                && !self.stage_safety.isolates_newline
                 && is_ascii_ws(bytes[pos - 2]))
         {
             return false;
         }
-        if self.has_isolated_nl_literal {
-            return bytes[pos].is_ascii()
-                && !matches!(bytes[pos], b'\n' | b'\r' | b'/')
+        if self.stage_safety.isolates_newline {
+            return Self::literal_line_boundary(bytes, pos)
                 && bytes.get(pos + 1).is_some_and(u8::is_ascii);
         }
-        ascii_line_start(bytes, pos, indent && self.stages_nl_safe, true)
+        ascii_line_start(bytes, pos, indent && self.stage_safety.newline, true)
     }
 
     #[inline]
     pub(crate) fn can_nfkc_single_space_split(&self) -> bool {
-        !self.has_literal_stage
-            && (self.stages_gpt2_safe || self.stages_inline_safe)
-            && self.added_single_space_safe
+        self.stage_safety.can_split_inline() && self.added_safety.single_space_safe
     }
 
     #[inline]
     pub(crate) fn can_nl_lstrip_barrier_split(&self) -> bool {
-        self.added_nl_lstrip_barrier
+        self.added_safety.nl_lstrip_barrier
     }
 
     #[inline]
     pub(crate) fn has_isolated_nl_literal(&self) -> bool {
-        self.has_isolated_nl_literal
+        self.stage_safety.isolates_newline
     }
 
     /// True when an `NFKC` model (e.g. `Nemotron-3.5-Parse`) has only a small set of flag-free
@@ -3989,8 +3200,8 @@ impl ByteLevelBpe {
     #[inline]
     pub(crate) fn is_nfkc_nl_local_safe(&self) -> bool {
         self.normalization == Normalization::Nfkc
-            && (self.stages_nl_safe || self.stages_gpt2_safe)
-            && self.added_blocking_norm_flag_free
+            && self.stage_safety.can_split()
+            && self.added_safety.blocking_norm_flag_free
             && self.blocking_max_len() > 0
             && self.blocking_max_len() <= 64
     }
@@ -4000,6 +3211,7 @@ impl ByteLevelBpe {
         self.is_nfkc_nl_local_safe()
             && window.is_ascii()
             && self
+                .added_safety
                 .nl_blockers
                 .normalized
                 .as_ref()
@@ -4008,17 +3220,14 @@ impl ByteLevelBpe {
 
     #[inline]
     pub(crate) fn stages_nl_safe(&self) -> bool {
-        self.stages_nl_safe
+        self.stage_safety.newline
     }
 
     #[inline]
     pub(crate) fn can_inline_split_runtime(&self) -> bool {
-        self.stages_inline_safe
-            && self.added_no_space_or_quote
-            && matches!(
-                self.normalization,
-                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
-            )
+        self.stage_safety.inline
+            && self.added_safety.no_space_or_quote
+            && self.normalization.preserves_line_boundaries()
     }
 
     /// True when `LineEndsThenNfc` can safely cut at inline single-space seams (`non-ws | ' ' | non-ws`):
@@ -4027,49 +3236,40 @@ impl ByteLevelBpe {
     #[inline]
     pub(crate) fn can_line_ends_inline_split(&self) -> bool {
         self.normalization == Normalization::LineEndsThenNfc
-            && self.stages_inline_safe
-            && self.added_no_nl_or_flags
-            && self.added_single_space_safe
+            && self.stage_safety.inline
+            && self.added_safety.no_nl_or_flags
+            && self.added_safety.single_space_safe
     }
 
     #[inline]
     pub(crate) fn is_gpt2_safe(&self) -> bool {
-        self.stages_gpt2_safe
-            && matches!(
-                self.normalization,
-                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
-            )
+        self.stage_safety.gpt2 && self.normalization.preserves_line_boundaries()
     }
 
     #[inline]
     pub(crate) fn can_gpt2_nl_split(&self) -> bool {
-        self.is_gpt2_safe() && self.added_nl_safe
+        self.is_gpt2_safe() && self.added_safety.nl_safe
     }
 
     /// True when newline splits (isolated `\n` for `Gpt2ByteLevel`) are safe inside `text`
     /// (either statically, or dynamically because no blocking added token matches anywhere in `text`).
     #[inline]
     pub(crate) fn can_nl_split_in(&self, text: &str) -> bool {
-        if self.added_nl_lstrip_barrier || self.is_nfkc_nl_local_safe() {
+        if self.added_safety.nl_lstrip_barrier || self.is_nfkc_nl_local_safe() {
             return true;
         }
-        if self.added_nfkc_nl_safe && (self.stages_nl_safe || self.stages_gpt2_safe) {
+        if self.added_safety.nfkc_nl_safe && self.stage_safety.can_split() {
             return true;
         }
-        if !(self.stages_nl_safe || self.stages_gpt2_safe)
-            || !matches!(
-                self.normalization,
-                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
-            )
-        {
+        if !self.stage_safety.can_split() || !self.normalization.preserves_line_boundaries() {
             return false;
         }
-        self.added_nl_safe || self.permits_runtime_split(text)
+        self.added_safety.nl_safe || self.permits_runtime_split(text)
     }
 
     #[inline]
     fn permits_runtime_split(&self, text: &str) -> bool {
-        self.nl_blockers.permits(
+        self.added_safety.nl_blockers.permits(
             text,
             self.normalization == Normalization::Identity || text.is_ascii(),
         )
@@ -4079,80 +3279,80 @@ impl ByteLevelBpe {
     /// contains no raw blocking token literal.
     #[inline]
     pub(crate) fn can_nl_split_local_raw(&self, window: &str) -> bool {
-        (self.stages_nl_safe || self.stages_gpt2_safe)
-            && matches!(
-                self.normalization,
-                Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
-            )
-            && self.nl_blockers.permits(window, false)
+        self.stage_safety.can_split()
+            && self.normalization.preserves_line_boundaries()
+            && self.added_safety.nl_blockers.permits(window, false)
     }
 
     #[inline]
     pub(crate) fn blocking_max_len(&self) -> usize {
-        self.nl_blockers.max_len()
+        self.added_safety.nl_blockers.max_len()
     }
 
     #[inline]
     pub(crate) fn stages_inline_safe(&self) -> bool {
-        self.stages_inline_safe
+        self.stage_safety.inline
     }
 
     /// True when all single-space seams (`alnum/punct | ' '`) are statically zero-crossing.
     #[inline]
     pub(crate) fn can_inline_space_split(&self) -> bool {
-        self.inline_space_static_safe
+        self.added_safety.inline_space_static_safe
     }
 
     /// True when punct/digit space seams are statically zero-crossing even on space-bridged
     /// SuperBPE models (`EXAONE-4.5`, `K-EXAONE`, `Motif-3`).
     #[inline]
     pub(crate) fn can_punct_space_split(&self) -> bool {
-        self.punct_space_static_safe
+        self.added_safety.punct_space_static_safe
     }
 
     /// True when any flag-free raw added token contains `[prev, b' ']` (requiring local window check).
     #[inline]
     pub(crate) fn inline_space_crosses_prev(&self, prev: u8) -> bool {
         prev >= 128
-            || ((self.inline_space_cross_prev[(prev >> 6) as usize] >> (prev & 63)) & 1) != 0
+            || ((self.added_safety.inline_space_cross_prev[(prev >> 6) as usize] >> (prev & 63))
+                & 1)
+                != 0
     }
 
-    #[cfg(any(test, feature = "parallel"))]
     #[inline]
     pub(crate) fn can_inline_split(&self) -> bool {
-        self.stages_inline_safe && self.added_inline_safe
+        self.added_safety.inline_safe
     }
 
     /// True when inline space/JSON seams are safe inside `text` (either statically, or dynamically
     /// because no space/quote-bearing raw added token appears anywhere in `text`).
     #[inline]
     pub(crate) fn can_inline_split_in(&self, text: &str) -> bool {
-        self.stages_inline_safe
-            && (self.added_inline_safe
+        self.stage_safety.inline
+            && (self.can_inline_split()
                 || self
-                    .added_blocking_inline_raw
+                    .added_safety
+                    .blocking_inline_raw
                     .as_ref()
                     .is_some_and(|m| !m.has_any_match(text)))
     }
 
     /// True when `window` around an inline space seam contains no space/quote-bearing raw added
     /// token (valid only when `added_blocking_inline_raw` is present, which guarantees all
-    /// blocking inline tokens are flag-free raw literals and `norm_entries` have no `' '`/`'"'`).
+    /// blocking inline tokens are flag-free raw literals and `added.normalized` have no `' '`/`'"'`).
     #[inline]
     pub(crate) fn can_inline_split_local_raw(&self, window: &str) -> bool {
-        self.added_blocking_inline_raw
+        self.added_safety
+            .blocking_inline_raw
             .as_ref()
             .is_some_and(|m| !m.has_any_match(window))
     }
 
     #[inline]
     pub(crate) fn blocking_inline_max_len(&self) -> usize {
-        self.blocking_inline_max_len
+        self.added_safety.blocking_inline_max_len
     }
 
     #[inline]
     pub(crate) fn can_gpt2_single_space_split(&self) -> bool {
-        !self.has_literal_stage && self.added_single_space_safe
+        !self.stage_safety.has_literal && self.added_safety.single_space_safe
     }
 
     /// Count tokens matching `tokenizers::Tokenizer::encode_fast(text, false).len()`.
@@ -4161,146 +3361,8 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if self.added_nl_lstrip_barrier
-            && let Some(_permit) = crate::backends::split_permit(text.len())
-        {
-            let splits = crate::backends::find_parallel_splits(
-                text,
-                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                |bytes, start, limit| {
-                    let lim = limit.min(bytes.len().saturating_sub(1));
-                    let mut pos = start.max(1);
-                    while pos < lim {
-                        let Some(rel) = memchr::memchr(b'\n', &bytes[pos - 1..lim - 1]) else {
-                            break;
-                        };
-                        let cut = pos + rel;
-                        let next = bytes[cut];
-                        if next < 0x80 && !matches!(next, b'\n' | b'\r' | b'/') {
-                            return Some(cut);
-                        }
-                        pos = cut + 1;
-                    }
-                    None
-                },
-            );
-            if splits.len() >= 3 {
-                use rayon::prelude::*;
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
-                    .sum();
-            }
-        }
-        #[cfg(feature = "parallel")]
-        if (self.stages_nl_safe || self.stages_gpt2_safe)
-            && matches!(
-                self.normalization,
-                Normalization::Identity
-                    | Normalization::Nfc
-                    | Normalization::Nfkc
-                    | Normalization::RetrievalUnescape
-            )
-            && let Some(_permit) = crate::backends::split_permit(text.len())
-        {
-            let static_ok = self.added_nl_safe || self.added_nfkc_nl_safe;
-            // When only a few flagged/mixed-newline tokens (e.g. `[MASK]` with `lstrip` on
-            // ModernBERT / Granite-small) blocked static parallelism, check only those literals.
-            if static_ok || self.permits_runtime_split(text) {
-                use rayon::prelude::*;
-                let nfkc = self.normalization == Normalization::Nfkc;
-                let allow_inline = !self.has_literal_stage
-                    && if self.stages_gpt2_safe {
-                        self.added_single_space_safe && (!nfkc || self.added_nfkc_nl_safe)
-                    } else {
-                        !nfkc && self.can_inline_split_in(text)
-                    };
-                // Prefer newline splits, falling back to inline ASCII/JSON seams when safe.
-                let splits = if nfkc && self.has_isolated_nl_literal {
-                    crate::backends::find_parallel_splits(
-                        text,
-                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                        |bytes, start, limit| {
-                            let lim = limit.min(bytes.len().saturating_sub(1));
-                            let mut pos = start.max(2);
-                            while pos < lim {
-                                let Some(rel) = memchr::memchr(b'\n', &bytes[pos - 1..lim - 1])
-                                else {
-                                    break;
-                                };
-                                let cut = pos + rel;
-                                let next = bytes[cut];
-                                if bytes[cut - 2] < 0x80
-                                    && next < 0x80
-                                    && !matches!(next, b'\n' | b'\r' | b'/')
-                                    && bytes[cut + 1] < 0x80
-                                {
-                                    return Some(cut);
-                                }
-                                pos = cut + 1;
-                            }
-                            None
-                        },
-                    )
-                } else if self.stages_gpt2_safe || nfkc {
-                    crate::backends::bpe::find_constrained_bpe_splits(
-                        text,
-                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                        allow_inline,
-                        self.stages_gpt2_safe,
-                        nfkc,
-                    )
-                } else {
-                    crate::backends::bpe::find_safe_bpe_splits(
-                        text,
-                        crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                        allow_inline,
-                    )
-                };
-                if splits.len() >= 3 {
-                    return (0..splits.len() - 1)
-                        .into_par_iter()
-                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
-                        .sum();
-                }
-            } else if self.is_nfkc_nl_local_safe() {
-                let margin = self.blocking_max_len().saturating_add(2);
-                let isolated_nl = self.has_isolated_nl_literal;
-                let splits = crate::backends::find_parallel_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    |bytes, start, limit| {
-                        let lim = limit.min(bytes.len().saturating_sub(1));
-                        let mut pos = start.max(2);
-                        while pos < lim {
-                            let Some(rel) = memchr::memchr(b'\n', &bytes[pos - 1..lim - 1]) else {
-                                break;
-                            };
-                            let cut = pos + rel;
-                            if (isolated_nl || !crate::backends::bpe::is_ascii_ws(bytes[cut - 2]))
-                                && self.nfkc_line_boundary(bytes, cut, false)
-                            {
-                                let wlo = text.floor_char_boundary(cut.saturating_sub(margin));
-                                let whi = text.ceil_char_boundary(
-                                    cut.saturating_add(margin).min(bytes.len()),
-                                );
-                                if self.can_nfkc_nl_split_local(&text[wlo..whi]) {
-                                    return Some(cut);
-                                }
-                            }
-                            pos = cut + 1;
-                        }
-                        None
-                    },
-                );
-                if splits.len() >= 3 {
-                    use rayon::prelude::*;
-                    return (0..splits.len() - 1)
-                        .into_par_iter()
-                        .map(|i| self.count_serial(&text[splits[i]..splits[i + 1]], false))
-                        .sum();
-                }
-            }
+        if let Some(total) = self.try_parallel(text, ParallelInput::Raw) {
+            return total;
         }
         self.count_serial(text, true)
     }
@@ -4398,7 +3460,7 @@ impl ByteLevelBpe {
             #[cfg(feature = "parallel")]
             let hoist_cache = !allow_parallel
                 || rayon::current_num_threads() <= 1
-                || !(self.stages_nl_safe || self.stages_gpt2_safe);
+                || !self.stage_safety.can_split();
             #[cfg(not(feature = "parallel"))]
             let hoist_cache = true;
             if hoist_cache {
@@ -4479,45 +3541,8 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if (self.stages_nl_safe || self.stages_gpt2_safe)
-            && matches!(
-                self.normalization,
-                Normalization::Identity
-                    | Normalization::Nfc
-                    | Normalization::Nfkc
-                    | Normalization::RetrievalUnescape
-            )
-            && let Some(_permit) = crate::backends::split_permit(text.len())
-        {
-            use rayon::prelude::*;
-            let nfkc = self.normalization == Normalization::Nfkc;
-            let allow_inline = !nfkc
-                && !self.has_literal_stage
-                && (self.stages_inline_safe || self.stages_gpt2_safe);
-            let splits = if self.stages_gpt2_safe || nfkc {
-                crate::backends::bpe::find_constrained_bpe_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    allow_inline,
-                    self.stages_gpt2_safe,
-                    nfkc,
-                )
-            } else {
-                crate::backends::bpe::find_safe_bpe_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    allow_inline,
-                )
-            };
-            if splits.len() >= 3 {
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| {
-                        let normalized = self.normalization.apply(&text[splits[i]..splits[i + 1]]);
-                        self.count_pretokenized_serial(&normalized)
-                    })
-                    .sum();
-            }
+        if let Some(total) = self.try_parallel(text, ParallelInput::Ordinary) {
+            return total;
         }
         let normalized = self.normalization.apply(text);
         self.count_pretokenized(&normalized, true)
@@ -4528,35 +3553,8 @@ impl ByteLevelBpe {
             return 0;
         }
         #[cfg(feature = "parallel")]
-        if allow_parallel
-            && (self.stages_nl_safe || self.stages_gpt2_safe)
-            && let Some(_permit) = crate::backends::split_permit(text.len())
-        {
-            use rayon::prelude::*;
-            // Fires for single-line/minified-JSON inputs, NFKC models, or when added_nl_safe was false.
-            let allow_inline =
-                !self.has_literal_stage && (self.stages_inline_safe || self.stages_gpt2_safe);
-            let splits = if self.stages_gpt2_safe {
-                crate::backends::bpe::find_constrained_bpe_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    allow_inline,
-                    true,
-                    false,
-                )
-            } else {
-                crate::backends::bpe::find_safe_bpe_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    allow_inline,
-                )
-            };
-            if splits.len() >= 3 {
-                return (0..splits.len() - 1)
-                    .into_par_iter()
-                    .map(|i| self.count_pretokenized_serial(&text[splits[i]..splits[i + 1]]))
-                    .sum();
-            }
+        if allow_parallel && let Some(total) = self.try_parallel(text, ParallelInput::Normalized) {
+            return total;
         }
         let _ = allow_parallel;
         self.count_pretokenized_serial(text)
@@ -7436,7 +6434,7 @@ fn visit_stages(
     }
 }
 
-fn extract_normalizer_nfc(n: &RawNormalizer, depth: usize) -> Result<Option<bool>, Error> {
+fn extract_normalizer_nfc(n: &RawNorm, depth: usize) -> Result<Option<bool>, Error> {
     if depth > 16 {
         return Err(Error::Artifact(
             "normalizer nesting exceeds safety limit".into(),
@@ -7501,7 +6499,7 @@ fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTo
                         let Some(pattern) = &sub.pattern else {
                             return Ok(None);
                         };
-                        if let Some(marker) = &pattern.literal {
+                        if let Some(marker) = &pattern.string {
                             if marker.is_empty() || marker.len() > 8192 {
                                 return Err(Error::Artifact(
                                     "Split literal exceeds safety limit".into(),
@@ -7831,7 +6829,7 @@ pub(crate) fn json_bytes_hint() -> usize {
 }
 
 /// Deserialize a Hugging Face `tokenizer.json` payload while exposing `bytes.len()` as a
-/// panic-safe thread-local sizing hint to [`deserialize_vocab_map`] and [`deserialize_merges_vec`].
+/// panic-safe thread-local sizing hint to [`deserialize_vocab_map`] and [`load::deserialize_merges_vec`].
 pub(crate) fn deserialize_hf_json<'a, T: Deserialize<'a>>(
     bytes: &'a [u8],
 ) -> Result<T, serde_json::Error> {
@@ -7877,73 +6875,6 @@ where
     deserializer.deserialize_map(VocabVisitor)
 }
 
-/// Deserialize a Hugging Face BPE `merges` array with pre-sized capacity from `json_bytes_hint()`.
-pub(crate) fn deserialize_merges_vec<'de: 'a, 'a, D>(
-    deserializer: D,
-) -> Result<Vec<RawMerge<'a>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct MergesVisitor;
-    impl<'de> serde::de::Visitor<'de> for MergesVisitor {
-        type Value = Vec<RawMerge<'de>>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a sequence of BPE merge rules")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut seq: A,
-        ) -> Result<Self::Value, A::Error> {
-            let cap = seq
-                .size_hint()
-                .unwrap_or_else(|| (json_bytes_hint() / 64).min(524_288));
-            let mut out = Vec::with_capacity(cap);
-            while let Some(entry) = seq.next_element::<RawMerge<'de>>()? {
-                out.push(entry);
-            }
-            Ok(out)
-        }
-    }
-    deserializer.deserialize_seq(MergesVisitor)
-}
-
-enum BpeMergesInput<'a> {
-    JsonChunks(Vec<crate::backends::hf_json::MergeChunk<'a>>),
-    Parsed(&'a [RawMerge<'a>]),
-}
-
-#[derive(Deserialize)]
-struct RawTokenizerMeta {
-    #[serde(default)]
-    added_tokens: Vec<RawAddedToken>,
-    normalizer: Option<RawNormalizer>,
-    pre_tokenizer: Option<RawPreTokenizer>,
-    model: RawModelMeta,
-}
-
-#[derive(Deserialize)]
-struct RawModelMeta {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    dropout: Option<f32>,
-    continuing_subword_prefix: Option<String>,
-    end_of_word_suffix: Option<String>,
-    ignore_merges: Option<bool>,
-    unk_token: Option<String>,
-    #[serde(default)]
-    byte_fallback: bool,
-}
-
-#[derive(Deserialize)]
-struct RawTokenizer<'a> {
-    #[serde(default)]
-    added_tokens: Vec<RawAddedToken>,
-    normalizer: Option<RawNormalizer>,
-    pre_tokenizer: Option<RawPreTokenizer>,
-    #[serde(borrow)]
-    model: RawModel<'a>,
-}
-
 #[derive(Deserialize)]
 pub(crate) struct RawAddedToken {
     pub(crate) content: String,
@@ -7963,128 +6894,6 @@ impl RawAddedToken {
     #[inline]
     pub(crate) fn is_normalized(&self) -> bool {
         self.normalized.unwrap_or(!self.special)
-    }
-}
-
-#[derive(Deserialize)]
-struct RawNormalizer {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    normalizers: Vec<RawNormalizer>,
-    pattern: Option<RawPattern>,
-    content: Option<String>,
-}
-
-impl RawNormalizer {
-    fn replaces(&self, input: &str, output: &str) -> bool {
-        self.kind == "Replace"
-            && self
-                .pattern
-                .as_ref()
-                .is_some_and(|p| p.regex.is_none() && p.literal.as_deref() == Some(input))
-            && self.content.as_deref() == Some(output)
-    }
-}
-
-#[derive(Deserialize)]
-struct RawPreTokenizer {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    pretokenizers: Vec<RawPreTokenizer>,
-    pattern: Option<RawPattern>,
-    behavior: Option<String>,
-    invert: Option<bool>,
-    add_prefix_space: Option<bool>,
-    use_regex: Option<bool>,
-    individual_digits: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct RawPattern {
-    #[serde(rename = "String")]
-    literal: Option<String>,
-    #[serde(rename = "Regex")]
-    regex: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RawModel<'a> {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    dropout: Option<f32>,
-    continuing_subword_prefix: Option<String>,
-    end_of_word_suffix: Option<String>,
-    ignore_merges: Option<bool>,
-    unk_token: Option<String>,
-    #[serde(default)]
-    byte_fallback: bool,
-    #[serde(borrow, deserialize_with = "deserialize_vocab_map")]
-    vocab: FxHashMap<Cow<'a, str>, u32>,
-    #[serde(borrow, deserialize_with = "deserialize_merges_vec")]
-    merges: Vec<RawMerge<'a>>,
-}
-
-/// Zero-copy BPE merge entry parsed directly from either `"a b"` or `["a", "b"]` without
-/// `#[serde(untagged)]` intermediate `Content` buffering.
-pub(crate) enum RawMerge<'de> {
-    Str(Cow<'de, str>),
-    Pair(Cow<'de, str>, Cow<'de, str>),
-}
-
-impl<'de: 'a, 'a> Deserialize<'de> for RawMerge<'a> {
-    #[inline]
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct MergeVisitor;
-        impl<'de> serde::de::Visitor<'de> for MergeVisitor {
-            type Value = RawMerge<'de>;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a merge string or two-element string array")
-            }
-            #[inline]
-            fn visit_borrowed_str<E: serde::de::Error>(
-                self,
-                v: &'de str,
-            ) -> Result<Self::Value, E> {
-                Ok(RawMerge::Str(Cow::Borrowed(v)))
-            }
-            #[inline]
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(RawMerge::Str(Cow::Owned(v.to_owned())))
-            }
-            #[inline]
-            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
-                Ok(RawMerge::Str(Cow::Owned(v)))
-            }
-            #[inline]
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<Self::Value, A::Error> {
-                let BorrowedStr(a) = seq
-                    .next_element::<BorrowedStr<'de>>()?
-                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
-                let BorrowedStr(b) = seq
-                    .next_element::<BorrowedStr<'de>>()?
-                    .ok_or_else(|| serde::de::Error::invalid_length(1, &self))?;
-                if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
-                    return Err(serde::de::Error::invalid_length(3, &self));
-                }
-                Ok(RawMerge::Pair(a, b))
-            }
-        }
-        deserializer.deserialize_any(MergeVisitor)
-    }
-}
-
-impl RawMerge<'_> {
-    #[inline]
-    pub(crate) fn as_pair(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::Pair(a, b) => Some((a.as_ref(), b.as_ref())),
-            Self::Str(s) => s.split_once(' '),
-        }
     }
 }
 
@@ -9906,7 +8715,7 @@ mod unit_tests {
         let bpe = ByteLevelBpe::try_load(&serde_json::to_vec(&spec).unwrap(), None)
             .unwrap()
             .unwrap();
-        assert!(bpe.stages_nl_safe && !bpe.stages_inline_safe);
+        assert!(bpe.stage_safety.newline && !bpe.stage_safety.inline);
         // > 64 KiB single-line text without `\n` triggers `count_pretokenized(..., true)`.
         let single_line = "ab cd ".repeat(14_000);
         assert_eq!(

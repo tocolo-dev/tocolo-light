@@ -1028,11 +1028,28 @@ impl<'a> FastVocab<'a> {
         self.get_bytes(s.as_bytes())
     }
 
-    /// Returns the deduplicated flat backing slice (enabling zero-copy `par_iter`).
-    #[cfg(feature = "parallel")]
-    #[inline]
-    pub(crate) fn as_unique_slice(&self) -> Option<&[(Cow<'a, str>, u32)]> {
-        Some(&self.entries)
+    pub(crate) fn entries(&self) -> &[(Cow<'a, str>, u32)] {
+        &self.entries
+    }
+
+    /// Retain vocabulary order and borrow the spellings without cloning.
+    pub(crate) fn select(&self, keep: impl Fn(&str, u32) -> bool + Sync) -> Vec<(u32, &str)> {
+        #[cfg(feature = "parallel")]
+        if self.len() >= 16_384 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            return self
+                .entries
+                .par_chunks(2048)
+                .flat_map_iter(|chunk| {
+                    chunk
+                        .iter()
+                        .filter_map(|(key, id)| keep(key, *id).then_some((*id, key.as_ref())))
+                })
+                .collect();
+        }
+        self.iter()
+            .filter_map(|(key, id)| keep(key, id).then_some((id, key)))
+            .collect()
     }
 
     pub(crate) fn iter(&self) -> FastVocabIter<'_, 'a> {

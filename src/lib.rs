@@ -1711,9 +1711,7 @@ impl Counter {
                 Engine::Ranked(bpe) | Engine::Kimi(bpe) => {
                     backends::bpe::find_safe_bpe_splits(text, chunk_bytes, bpe.is_inline_safe())
                 }
-                Engine::HfBpe(bpe) => {
-                    backends::bpe::find_safe_bpe_splits(text, chunk_bytes, bpe.can_inline_split())
-                }
+                Engine::HfBpe(bpe) => bpe.raw_splits(text, chunk_bytes),
                 Engine::HfMetaspaceBpe(bpe) => backends::metaspace::parallel_splits(
                     text,
                     chunk_bytes,
@@ -2566,16 +2564,9 @@ impl Counter {
                     find_bpe_seam(false, bpe.stages_nl_safe(), false, hi)
                 }
             }
-            Engine::HfBpe(bpe) if bpe.can_nl_lstrip_barrier_split() => {
-                // `"\n"` is a raw `lstrip`-only added token (zero `rstrip`/`single_word`/mixed-`\n`
-                // tokens, e.g. Motif-3), so every `\n | non-\n` boundary resets the added-token
-                // cursor and prevents any subsequent `lstrip` token from crossing backwards.
-                (lo..=hi).rev().find(|&pos| {
-                    bytes[pos - 1] == b'\n'
-                        && bytes[pos] < 0x80
-                        && !matches!(bytes[pos], b'\n' | b'\r' | b'/')
-                })
-            }
+            Engine::HfBpe(bpe) if bpe.can_nl_lstrip_barrier_split() => (lo..=hi)
+                .rev()
+                .find(|&pos| hf_bpe::ByteLevelBpe::literal_line_boundary(bytes, pos)),
             Engine::HfBpe(bpe) if bpe.can_nfkc_nl_split() || bpe.is_nfkc_nl_local_safe() => {
                 let local = !bpe.can_nfkc_nl_split();
                 let margin = bpe.blocking_max_len().saturating_add(4);
