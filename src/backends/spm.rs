@@ -1020,24 +1020,34 @@ struct Candidate {
 impl Processor {
     pub(crate) fn load(bytes: &[u8]) -> Result<Self, Error> {
         let proto = parse_spm_proto(bytes)?;
-        let identity_spaces = proto.spec.identity_spaces();
-        let identity_dummy_prefix_spec = proto.spec.identity_spaces_with_dummy();
-        let has_users = proto
-            .pieces
-            .iter()
-            .any(|p| p.kind == PieceType::UserDefined);
-        let identity_dummy_prefix = proto.model_type == ModelType::Bpe
-            && identity_dummy_prefix_spec
-            && !has_users
+        let escapes_spaces = proto.spec.only_escapes_spaces();
+        let identity_spaces = escapes_spaces && !proto.spec.add_dummy_prefix;
+        let byte_fallback = proto.byte_fallback;
+        let mut users = Vec::new();
+        for piece in &proto.pieces {
+            match piece.kind {
+                PieceType::UserDefined => users.push(piece.piece),
+                // UNUSED pieces participate in intermediate merges and must
+                // be split back into their children if they survive to output.
+                PieceType::Unused if proto.model_type == ModelType::Bpe => {
+                    return Err(Error::Unsupported(
+                        "portable SentencePiece BPE cannot resegment UNUSED pieces".into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        // The streaming paths can insert a marker at the beginning only.
+        // Suffix models need the normalizer to place it at the document end.
+        let can_stream_prefix = proto.model_type == ModelType::Bpe
+            && users.is_empty()
+            && !proto.spec.treat_whitespace_as_suffix
             && !proto.has_denormalizer_charsmap;
-        let precompiled_bpe = if proto.model_type == ModelType::Bpe
-            && !identity_spaces
-            && !identity_dummy_prefix
-            && !has_users
-            && !proto.has_denormalizer_charsmap
+        let identity_dummy_prefix =
+            can_stream_prefix && escapes_spaces && proto.spec.add_dummy_prefix;
+        let precompiled_bpe = if can_stream_prefix
             && !proto.spec.remove_extra_whitespaces
             && proto.spec.escape_whitespaces
-            && !proto.spec.treat_whitespace_as_suffix
             && !proto.spec.has_rule_tsv
             && let Some(raw_cm) = proto.spec.charsmap
         {
@@ -1059,7 +1069,6 @@ impl Processor {
                     .map_err(|e| Error::Artifact(e.to_string()))?,
             )
         };
-        let byte_fallback = proto.pieces.iter().any(|p| p.kind == PieceType::Byte);
         let bpe_table = if proto.model_type == ModelType::Bpe {
             Some(PieceTable::build_from_raw(
                 &proto.pieces,
@@ -1069,17 +1078,6 @@ impl Processor {
         } else {
             None
         };
-        let users: Vec<&str> = proto
-            .pieces
-            .iter()
-            .filter(|p| p.kind == PieceType::UserDefined)
-            .map(|p| p.piece)
-            .collect();
-        if users.iter().any(|u| u.is_empty()) {
-            return Err(Error::Artifact(
-                "SentencePiece model contains empty user-defined piece".into(),
-            ));
-        }
         let user_pieces_known = bpe_table
             .as_ref()
             .is_some_and(|t| users.iter().all(|u| t.contains(u.as_bytes())));
@@ -3790,6 +3788,7 @@ pub(crate) struct ParsedSpmProto<'a> {
     pub(crate) model_type: ModelType,
     pub(crate) unk_id: usize,
     spec: SpmSpec<'a>,
+    byte_fallback: bool,
     has_denormalizer_charsmap: bool,
 }
 
@@ -3818,20 +3817,10 @@ impl Default for SpmSpec<'_> {
 }
 
 impl SpmSpec<'_> {
-    fn identity_spaces(&self) -> bool {
+    fn only_escapes_spaces(&self) -> bool {
         (self.name == "identity" || self.name.is_empty())
             && self.charsmap.is_none()
             && !self.has_rule_tsv
-            && !self.add_dummy_prefix
-            && !self.remove_extra_whitespaces
-            && self.escape_whitespaces
-    }
-
-    fn identity_spaces_with_dummy(&self) -> bool {
-        (self.name == "identity" || self.name.is_empty())
-            && self.charsmap.is_none()
-            && !self.has_rule_tsv
-            && self.add_dummy_prefix
             && !self.remove_extra_whitespaces
             && self.escape_whitespaces
     }
@@ -3860,14 +3849,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
 
     let mut pos = 0;
     while pos < bytes.len() {
-        let key = read_varint(bytes, &mut pos)?;
-        let field = key >> 3;
-        let wire = key & 7;
-        if field == 0 {
-            return Err(Error::Artifact(
-                "invalid SentencePiece protobuf field 0".into(),
-            ));
-        }
+        let (field, wire) = read_key(bytes, &mut pos)?;
         match (field, wire) {
             (1, 2) => {
                 let sub = read_bytes(bytes, &mut pos)?;
@@ -3876,14 +3858,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
                 let mut score = 0.0f32;
                 let mut kind = PieceType::Normal;
                 while spos < sub.len() {
-                    let skey = read_varint(sub, &mut spos)?;
-                    let sfield = skey >> 3;
-                    let swire = skey & 7;
-                    if sfield == 0 {
-                        return Err(Error::Artifact(
-                            "invalid SentencePiece piece protobuf field 0".into(),
-                        ));
-                    }
+                    let (sfield, swire) = read_key(sub, &mut spos)?;
                     match (sfield, swire) {
                         (1, 2) => {
                             let raw = read_bytes(sub, &mut spos)?;
@@ -3947,14 +3922,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
                 spec.treat_whitespace_as_suffix = false;
                 let mut spos = 0;
                 while spos < sub.len() {
-                    let skey = read_varint(sub, &mut spos)?;
-                    let sfield = skey >> 3;
-                    let swire = skey & 7;
-                    if sfield == 0 {
-                        return Err(Error::Artifact(
-                            "invalid SentencePiece trainer_spec field 0".into(),
-                        ));
-                    }
+                    let (sfield, swire) = read_key(sub, &mut spos)?;
                     match (sfield, swire) {
                         (3, 0) => {
                             model_type = match read_varint(sub, &mut spos)? as i32 {
@@ -3981,14 +3949,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
                 spec.treat_whitespace_as_suffix = saved_suffix;
                 let mut spos = 0;
                 while spos < sub.len() {
-                    let skey = read_varint(sub, &mut spos)?;
-                    let sfield = skey >> 3;
-                    let swire = skey & 7;
-                    if sfield == 0 {
-                        return Err(Error::Artifact(
-                            "invalid SentencePiece normalizer_spec field 0".into(),
-                        ));
-                    }
+                    let (sfield, swire) = read_key(sub, &mut spos)?;
                     match (sfield, swire) {
                         (1, 2) => {
                             let raw = read_bytes(sub, &mut spos)?;
@@ -4018,14 +3979,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
                 has_denormalizer_charsmap = false;
                 let mut spos = 0;
                 while spos < sub.len() {
-                    let skey = read_varint(sub, &mut spos)?;
-                    let sfield = skey >> 3;
-                    let swire = skey & 7;
-                    if sfield == 0 {
-                        return Err(Error::Artifact(
-                            "invalid SentencePiece denormalizer_spec field 0".into(),
-                        ));
-                    }
+                    let (sfield, swire) = read_key(sub, &mut spos)?;
                     if sfield == 2 && swire == 2 {
                         if !read_bytes(sub, &mut spos)?.is_empty() {
                             has_denormalizer_charsmap = true;
@@ -4056,6 +4010,7 @@ pub(crate) fn parse_spm_proto(bytes: &[u8]) -> Result<ParsedSpmProto<'_>, Error>
         model_type,
         unk_id,
         spec,
+        byte_fallback,
         has_denormalizer_charsmap,
     })
 }
@@ -4075,6 +4030,17 @@ pub(crate) fn validate_unique_spm_pieces(proto: &ParsedSpmProto<'_>) -> Result<(
     Ok(())
 }
 
+fn read_key(bytes: &[u8], pos: &mut usize) -> Result<(u64, u64), Error> {
+    let key = read_varint(bytes, pos)?;
+    // Protobuf keys contain a nonzero 29-bit field number and a 3-bit wire type.
+    if !(8..=u64::from(u32::MAX)).contains(&key) {
+        return Err(Error::Artifact(
+            "invalid SentencePiece protobuf field number".into(),
+        ));
+    }
+    Ok((key >> 3, key & 7))
+}
+
 fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, Error> {
     let mut value = 0u64;
     let mut shift = 0u32;
@@ -4083,7 +4049,8 @@ fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, Error> {
             .get(*pos)
             .ok_or_else(|| Error::Artifact("truncated SentencePiece protobuf".into()))?;
         *pos += 1;
-        if shift >= 64 {
+        // At bit 63 there is room for one payload bit and no continuation.
+        if shift == 63 && b > 1 {
             return Err(Error::Artifact(
                 "varint overflow in SentencePiece protobuf".into(),
             ));
@@ -4169,55 +4136,55 @@ mod tests {
         }
     }
 
+    fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if v == 0 {
+                break;
+            }
+        }
+    }
+    fn encode_len_field(out: &mut Vec<u8>, field: u64, data: &[u8]) {
+        encode_varint(out, (field << 3) | 2);
+        encode_varint(out, data.len() as u64);
+        out.extend_from_slice(data);
+    }
+    fn encode_piece(out: &mut Vec<u8>, text: &[u8], score: f32, kind: u64) {
+        let mut sub = Vec::new();
+        encode_len_field(&mut sub, 1, text);
+        encode_varint(&mut sub, (2 << 3) | 5);
+        sub.extend_from_slice(&score.to_le_bytes());
+        encode_varint(&mut sub, 3 << 3);
+        encode_varint(&mut sub, kind);
+        encode_len_field(out, 1, &sub);
+    }
+    fn encode_bpe_identity_meta(out: &mut Vec<u8>, byte_fallback: bool) {
+        let mut ts = Vec::new();
+        encode_varint(&mut ts, 3 << 3);
+        encode_varint(&mut ts, 2); // BPE
+        if byte_fallback {
+            encode_varint(&mut ts, 35 << 3);
+            encode_varint(&mut ts, 1);
+        }
+        encode_len_field(out, 2, &ts);
+        let mut ns = Vec::new();
+        encode_len_field(&mut ns, 1, b"identity");
+        encode_varint(&mut ns, 3 << 3);
+        encode_varint(&mut ns, 0); // add_dummy_prefix = false
+        encode_varint(&mut ns, 4 << 3);
+        encode_varint(&mut ns, 0); // remove_extra_whitespaces = false
+        encode_varint(&mut ns, 5 << 3);
+        encode_varint(&mut ns, 1); // escape_whitespaces = true
+        encode_len_field(out, 3, &ns);
+    }
+
     #[test]
     fn zero_copy_spm_proto_enforces_model_invariants() {
-        fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
-            loop {
-                let mut b = (v & 0x7f) as u8;
-                v >>= 7;
-                if v != 0 {
-                    b |= 0x80;
-                }
-                out.push(b);
-                if v == 0 {
-                    break;
-                }
-            }
-        }
-        fn encode_len_field(out: &mut Vec<u8>, field: u64, data: &[u8]) {
-            encode_varint(out, (field << 3) | 2);
-            encode_varint(out, data.len() as u64);
-            out.extend_from_slice(data);
-        }
-        fn encode_piece(out: &mut Vec<u8>, text: &[u8], score: f32, kind: u64) {
-            let mut sub = Vec::new();
-            encode_len_field(&mut sub, 1, text);
-            encode_varint(&mut sub, (2 << 3) | 5);
-            sub.extend_from_slice(&score.to_le_bytes());
-            encode_varint(&mut sub, 3 << 3);
-            encode_varint(&mut sub, kind);
-            encode_len_field(out, 1, &sub);
-        }
-        fn encode_bpe_identity_meta(out: &mut Vec<u8>, byte_fallback: bool) {
-            let mut ts = Vec::new();
-            encode_varint(&mut ts, 3 << 3);
-            encode_varint(&mut ts, 2); // BPE
-            if byte_fallback {
-                encode_varint(&mut ts, 35 << 3);
-                encode_varint(&mut ts, 1);
-            }
-            encode_len_field(out, 2, &ts);
-            let mut ns = Vec::new();
-            encode_len_field(&mut ns, 1, b"identity");
-            encode_varint(&mut ns, 3 << 3);
-            encode_varint(&mut ns, 0); // add_dummy_prefix = false
-            encode_varint(&mut ns, 4 << 3);
-            encode_varint(&mut ns, 0); // remove_extra_whitespaces = false
-            encode_varint(&mut ns, 5 << 3);
-            encode_varint(&mut ns, 1); // escape_whitespaces = true
-            encode_len_field(out, 3, &ns);
-        }
-
         // Valid minimal identity-space BPE model loads without invoking sentencepiece-rs.
         let mut valid = Vec::new();
         encode_piece(&mut valid, b"<unk>", 0.0, 2);
@@ -4227,6 +4194,16 @@ mod tests {
         let proc = Processor::load(&valid).unwrap();
         assert!(proc.sp.is_none());
         assert_eq!(proc.count("a a").unwrap(), 3);
+
+        // "aa" can form "aaa" in an intermediate merge even when it may
+        // never be emitted. Dropping the UNUSED piece would report 3 for 1.
+        let mut restricted = valid.clone();
+        encode_piece(&mut restricted, b"aa", -3.0, 5);
+        encode_piece(&mut restricted, b"aaa", -4.0, 1);
+        assert!(matches!(
+            Processor::load(&restricted),
+            Err(Error::Unsupported(_))
+        ));
 
         // Missing <unk> is rejected.
         let mut no_unk = Vec::new();
@@ -4418,51 +4395,48 @@ mod tests {
     }
 
     #[test]
-    fn spm_ascii_raw_known_spans_and_span_cache_match_count() {
-        fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
-            loop {
-                let mut byte = (v & 0x7f) as u8;
-                v >>= 7;
-                if v != 0 {
-                    byte |= 0x80;
-                }
-                out.push(byte);
-                if v == 0 {
-                    break;
-                }
+    fn spm_dummy_marker_follows_the_model_side() {
+        // The only multi-character piece is "a▁". SentencePiece encodes "a"
+        // as [▁, a] with the default prefix, or [a▁] in suffix mode.
+        for (suffix, one, two) in [(false, 2, 3), (true, 1, 2)] {
+            let mut model = Vec::new();
+            encode_piece(&mut model, b"<unk>", 0.0, 2);
+            for text in ["▁", "a", "a▁"] {
+                encode_piece(&mut model, text.as_bytes(), -1.0, 1);
+            }
+            let mut trainer = vec![3 << 3, 2]; // BPE
+            encode_varint(&mut trainer, 24 << 3); // treat_whitespace_as_suffix
+            trainer.push(u8::from(suffix));
+            encode_len_field(&mut model, 2, &trainer);
+            // add_dummy_prefix and escape_whitespaces default to true.
+            encode_len_field(&mut model, 3, &[4 << 3, 0]); // keep repeated spaces
+            let proc = Processor::load(&model).unwrap();
+            for (text, count) in [("", 0), ("a", one), ("a a", two), ("a ", 2)] {
+                assert_eq!(proc.count(text).unwrap(), count, "{text:?} suffix={suffix}");
+                assert_eq!(proc.count_ordinary(text).unwrap(), count);
             }
         }
-        fn encode_len_field(out: &mut Vec<u8>, field: u64, data: &[u8]) {
-            encode_varint(out, (field << 3) | 2);
-            encode_varint(out, data.len() as u64);
-            out.extend_from_slice(data);
-        }
-        fn encode_piece(out: &mut Vec<u8>, text: &[u8], score: f32, kind: u64) {
-            let mut sub = Vec::new();
-            encode_len_field(&mut sub, 1, text);
-            encode_varint(&mut sub, (2 << 3) | 5);
-            sub.extend_from_slice(&score.to_le_bytes());
-            encode_varint(&mut sub, 3 << 3);
-            encode_varint(&mut sub, kind);
-            encode_len_field(out, 1, &sub);
-        }
-        fn encode_bpe_meta(out: &mut Vec<u8>) {
-            let mut ts = Vec::new();
-            encode_varint(&mut ts, 3 << 3);
-            encode_varint(&mut ts, 2); // BPE
-            encode_varint(&mut ts, 35 << 3);
-            encode_varint(&mut ts, 1); // byte_fallback = true
-            encode_len_field(out, 2, &ts);
-            let mut ns = Vec::new();
-            encode_len_field(&mut ns, 1, b"identity");
-            encode_varint(&mut ns, 3 << 3);
-            encode_varint(&mut ns, 0);
-            encode_varint(&mut ns, 4 << 3);
-            encode_varint(&mut ns, 0);
-            encode_varint(&mut ns, 5 << 3);
-            encode_varint(&mut ns, 1);
-            encode_len_field(out, 3, &ns);
-        }
+    }
+
+    #[test]
+    fn spm_rejects_overflowing_protobuf_keys_and_values() {
+        let mut model = Vec::new();
+        encode_piece(&mut model, b"<unk>", 0.0, 2);
+        // A valid unknown field with the maximum key and value stays skippable.
+        encode_varint(&mut model, (1 << 32) - 8);
+        encode_varint(&mut model, u64::MAX);
+        assert!(parse_spm_proto(&model).is_ok());
+        let mut invalid_key = model.clone();
+        encode_varint(&mut invalid_key, 1 << 32);
+        invalid_key.push(0);
+        assert!(parse_spm_proto(&invalid_key).is_err());
+        // Only one payload bit is left in the tenth byte of a u64.
+        *model.last_mut().unwrap() = 2;
+        assert!(parse_spm_proto(&model).is_err());
+    }
+
+    #[test]
+    fn spm_ascii_raw_known_spans_and_span_cache_match_count() {
         let mut model = Vec::new();
         encode_piece(&mut model, b"<unk>", 0.0, 2);
         for b in 0u16..=255 {
@@ -4482,7 +4456,7 @@ mod tests {
         {
             encode_piece(&mut model, tok.as_bytes(), -10.0 - i as f32, 1);
         }
-        encode_bpe_meta(&mut model);
+        encode_bpe_identity_meta(&mut model, true);
         let proc = Processor::load(&model).unwrap();
 
         // Exercise 1B, 2B, 3B (verified & unverified), compact <=16B, small <=64B, large >64B,
