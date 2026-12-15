@@ -8,12 +8,11 @@
 //! line anchors for OpenEmbed. The optional Rust reference uses fancy-regex.
 use crate::Error;
 use crate::backends::bpe::{
-    AsciiFastPath, DigitMode, GapPattern, HOT_SHORT_SIZE, MAX_REGEX_BACKTRACK_ERRORS,
-    MERGE_CACHE_THRESHOLD, MergeCache, SpanCache, deepseek_digits_ascii_next,
-    exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe, hot_short_index,
-    leading_contraction_ascii_next_safe, motif3_ascii_next_safe, o200k_ascii_next_safe,
-    pack_short_1_to_7, random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path,
-    split_case_ascii_next_safe,
+    AsciiFastPath, DigitMode, HOT_SHORT_SIZE, MAX_REGEX_BACKTRACK_ERRORS, MERGE_CACHE_THRESHOLD,
+    MergeCache, SpanCache, deepseek_digits_ascii_next, exaone45_ascii_next_safe,
+    gpt2_bytelevel_ascii_next_safe, hot_short_index, leading_contraction_ascii_next_safe,
+    motif3_ascii_next_safe, o200k_ascii_next_safe, pack_short_1_to_7, random_hash_seed,
+    scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
 };
 use aho_corasick::{AhoCorasick, Anchored, Input, MatchKind, StartKind};
 use fancy_regex::Regex;
@@ -29,14 +28,17 @@ mod parallel;
 mod stages;
 
 #[cfg(test)]
-use crate::backends::bpe::{CoreBPE, GPT2_BYTELEVEL_PAT_STR, compile_bounded_fancy_regex};
+use crate::backends::bpe::{
+    CoreBPE, GPT2_BYTELEVEL_PAT_STR, GapPattern, compile_bounded_fancy_regex,
+};
+use crate::backends::simd_scan::SimdEmit;
 use load::{RawNorm, RawPreTokenizer};
 #[cfg(feature = "parallel")]
 use parallel::Input as ParallelInput;
 #[cfg(test)]
 use stages::{CJK_KANA_RUN_PAT, COHERE_DIGITS_PAT, DIGITS_UP_TO_3_PAT};
 use stages::{
-    PreTokStage, compiled_regex, parse_bytelevel_pretokenizer, regex_step, visit_regex,
+    Fused, PreTokStage, compiled_regex, parse_bytelevel_pretokenizer, regex_step, visit_regex,
     visit_stages,
 };
 
@@ -2761,6 +2763,7 @@ pub(crate) struct ByteLevelBpe {
     added_normalized: Option<AddedMatcher>,
     pub(crate) overlapping_added_tokens: bool,
     stages: Vec<PreTokStage>,
+    fused: Option<Fused>,
     /// Bytes of context for a marker whose suffix may change during normalization.
     marker_lookahead: usize,
     normalization: Normalization,
@@ -2811,10 +2814,30 @@ impl ByteLevelBpe {
                     out.push(base + start..base + end);
                 } else {
                     let seg = &text[start..end];
-                    visit_stages(&self.stages, seg, start, &mut |s, e| {
-                        self.piece_spans_cached(base + s, &bytes[s..e], cache.as_deref_mut(), out);
-                        true
-                    });
+                    let offset = base + start;
+                    if let Some(Fused::DeepSeek(digits)) = self.fused {
+                        stages::visit_deepseek(&self.stages, seg, digits, |ev| match ev {
+                            SimdEmit::Piece(s, e) => self.piece_spans_cached(
+                                offset + s,
+                                &seg.as_bytes()[s..e],
+                                cache.as_deref_mut(),
+                                out,
+                            ),
+                            SimdEmit::DigitRun(s, e) => {
+                                out.extend((offset + s..offset + e).map(|i| i..i + 1))
+                            }
+                        });
+                    } else {
+                        visit_stages(&self.stages, seg, start, &mut |s, e| {
+                            self.piece_spans_cached(
+                                base + s,
+                                &bytes[s..e],
+                                cache.as_deref_mut(),
+                                out,
+                            );
+                            true
+                        });
+                    }
                 }
                 true
             });
@@ -3712,79 +3735,23 @@ impl ByteLevelBpe {
         text: &'a str,
         mut cache: Option<&mut MergeCache<'a>>,
     ) -> u64 {
-        if let [
-            PreTokStage::Digits {
-                individual_digits: true,
-            },
-            PreTokStage::Split {
-                fast_ascii: AsciiFastPath::Gpt2ByteLevel,
-                isolated_gaps: true,
-                ..
-            },
-        ] = self.stages.as_slice()
-        {
-            return self.count_multistage_command_a(text, cache);
-        }
-        if let [
-            stage0,
-            PreTokStage::NonAsciiRun,
-            PreTokStage::Split {
-                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
-                isolated_gaps: true,
-                ..
-            },
-        ] = self.stages.as_slice()
-            && let Some(single_digits) = match stage0 {
-                PreTokStage::DigitsUpTo3 => Some(false),
-                PreTokStage::Digits {
-                    individual_digits: true,
-                } => Some(true),
-                _ => None,
+        match self.fused {
+            Some(Fused::CommandA) => return self.count_multistage_command_a(text, cache),
+            Some(Fused::Cohere) => return self.count_multistage_cohere2026(text, cache),
+            Some(Fused::Ernie) => return self.count_multistage_ernie(text, cache),
+            Some(Fused::DeepSeek(digits)) => {
+                let mut total = 0;
+                stages::visit_deepseek(&self.stages, text, digits, |ev| {
+                    total += match ev {
+                        SimdEmit::Piece(s, e) => self
+                            .count_piece_cached(&text.as_bytes()[s..e], cache.as_deref_mut())
+                            as u64,
+                        SimdEmit::DigitRun(s, e) => (e - s) as u64,
+                    };
+                });
+                return total;
             }
-        {
-            return self.count_multistage_deepseek(text, single_digits, cache);
-        }
-        if let [
-            PreTokStage::Digits {
-                individual_digits: false,
-            },
-            PreTokStage::RightGroupDecimal {
-                group,
-                require_word_boundary: false,
-            },
-            PreTokStage::LeadingDecimalMod3,
-            PreTokStage::LeadingDecimal3,
-            PreTokStage::NonAsciiRun,
-            PreTokStage::Split {
-                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
-                isolated_gaps: true,
-                ..
-            },
-        ] = self.stages.as_slice()
-            && *group >= 3
-            && group.is_multiple_of(3)
-        {
-            return self.count_multistage_ernie(text, cache);
-        }
-        if let [
-            PreTokStage::RightGroupDecimal {
-                group: 3,
-                require_word_boundary: true,
-            },
-            PreTokStage::Split {
-                fast_ascii:
-                    AsciiFastPath::SplitCase {
-                        contractions: true,
-                        digits: DigitMode::UpTo3,
-                        slash_after_punct: true,
-                        split_han: false,
-                    },
-                isolated_gaps: true,
-                ..
-            },
-        ] = self.stages.as_slice()
-        {
-            return self.count_multistage_cohere2026(text, cache);
+            None => {}
         }
         let mut total = 0u64;
         visit_stages(&self.stages, text, 0, &mut |s, e| {
@@ -4070,83 +4037,8 @@ impl ByteLevelBpe {
         total
     }
 
-    #[inline(never)]
-    fn count_multistage_deepseek<'a>(
-        &self,
-        text: &'a str,
-        single_digits: bool,
-        mut cache: Option<&mut MergeCache<'a>>,
-    ) -> u64 {
-        let level = super::simd_scan::SimdLevel::detect_if(text.len() >= 64);
-        let mut total = 0u64;
-        visit_ascii_vs_unicode_spans(text, |seg, is_ascii| {
-            if !is_ascii {
-                visit_stages(&self.stages, seg, 0, &mut |s, e| {
-                    total +=
-                        self.count_piece_cached(&seg.as_bytes()[s..e], cache.as_deref_mut()) as u64;
-                    true
-                });
-                return;
-            }
-            let bytes = seg.as_bytes();
-            let mut pos = 0usize;
-            let mut gap_start = 0usize;
-            while pos < bytes.len() {
-                if level.is_active()
-                    && gap_start == pos
-                    && pos + 64 <= bytes.len()
-                    && let Some(consumed) = super::simd_scan::scan_deepseek_ascii_block64(
-                        level,
-                        bytes,
-                        pos,
-                        single_digits,
-                        |ev| match ev {
-                            super::simd_scan::SimdEmit::Piece(s, e) => {
-                                total += self.count_piece_cached(&bytes[s..e], cache.as_deref_mut())
-                                    as u64;
-                            }
-                            super::simd_scan::SimdEmit::DigitRun(s, e) => {
-                                total += (e - s) as u64;
-                            }
-                        },
-                    )
-                    && consumed > 0
-                {
-                    pos += consumed;
-                    gap_start = pos;
-                    continue;
-                }
-                if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single_digits) {
-                    if gap_start < pos {
-                        total += self
-                            .count_piece_cached(&bytes[gap_start..pos], cache.as_deref_mut())
-                            as u64;
-                    }
-                    if single_digits && end == pos + 1 && bytes[pos].is_ascii_digit() {
-                        let mut d_end = end;
-                        while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
-                            d_end += 1;
-                        }
-                        total += (d_end - pos) as u64;
-                        pos = d_end;
-                        gap_start = d_end;
-                    } else {
-                        total +=
-                            self.count_piece_cached(&bytes[pos..end], cache.as_deref_mut()) as u64;
-                        pos = end;
-                        gap_start = end;
-                    }
-                } else {
-                    pos += 1;
-                }
-            }
-            if gap_start < bytes.len() {
-                total += self.count_piece_cached(&bytes[gap_start..], cache.as_deref_mut()) as u64;
-            }
-        });
-        total
-    }
-
+    // ERNIE groups digits from the right. Passing every short non-digit
+    // run through the generic visitor costs an extra dispatch in this loop.
     #[inline(never)]
     fn count_multistage_ernie<'a>(
         &self,
@@ -7003,64 +6895,41 @@ mod unit_tests {
 
     #[test]
     fn deepseek_digits_fused_ascii_matches_staged_splitter() {
-        let deepseek_stage = PreTokStage::Split {
+        let gap = || PreTokStage::Split {
             pattern: crate::backends::bpe::DEEPSEEK_STAGE2_PAT_STR.to_owned(),
             regex: OnceLock::new(),
             fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
             isolated_gaps: true,
         };
-        let stages_up_to_3 = [
-            PreTokStage::DigitsUpTo3,
-            PreTokStage::NonAsciiRun,
-            PreTokStage::Split {
-                pattern: crate::backends::bpe::DEEPSEEK_STAGE2_PAT_STR.to_owned(),
-                regex: OnceLock::new(),
-                fast_ascii: AsciiFastPath::Gapped(GapPattern::DeepSeek),
-                isolated_gaps: true,
-            },
-        ];
+        let stages_up_to_3 = [PreTokStage::DigitsUpTo3, PreTokStage::NonAsciiRun, gap()];
         let stages_single = [
             PreTokStage::Digits {
                 individual_digits: true,
             },
             PreTokStage::NonAsciiRun,
-            deepseek_stage,
+            gap(),
         ];
-
-        let run_fused = |text: &str, single_digits: bool| -> Vec<(usize, usize)> {
-            let bytes = text.as_bytes();
-            let mut out = Vec::new();
-            let mut pos = 0usize;
-            let mut gap_start = 0usize;
-            while pos < bytes.len() {
-                if let Some(end) =
-                    crate::backends::bpe::deepseek_digits_ascii_next(bytes, pos, single_digits)
-                {
-                    if gap_start < pos {
-                        out.push((gap_start, pos));
-                    }
-                    out.push((pos, end));
-                    pos = end;
-                    gap_start = end;
-                } else {
-                    pos += 1;
-                }
+        // Without the digit stage the generic splitter must run.
+        assert_eq!(Fused::select(&stages_single[1..]), None);
+        let check = |text: &str| {
+            for (stages, mode) in [
+                (&stages_single, DigitMode::Single),
+                (&stages_up_to_3, DigitMode::UpTo3),
+            ] {
+                assert_eq!(Fused::select(stages), Some(Fused::DeepSeek(mode)));
+                let mut fast = Vec::new();
+                stages::visit_deepseek(stages, text, mode, |ev| match ev {
+                    SimdEmit::Piece(s, e) => fast.push(s..e),
+                    SimdEmit::DigitRun(s, e) => fast.extend((s..e).map(|i| i..i + 1)),
+                });
+                let mut reference = Vec::new();
+                visit_stages(stages, text, 0, &mut |s, e| {
+                    reference.push(s..e);
+                    true
+                });
+                assert_eq!(fast, reference, "{mode:?} on {text:?}");
             }
-            if gap_start < bytes.len() {
-                out.push((gap_start, bytes.len()));
-            }
-            out
         };
-
-        let run_staged = |stages: &[PreTokStage], text: &str| -> Vec<(usize, usize)> {
-            let mut out = Vec::new();
-            visit_stages(stages, text, 0, &mut |s, e| {
-                out.push((s, e));
-                true
-            });
-            out
-        };
-
         let tricky = [
             "",
             " ",
@@ -7080,44 +6949,26 @@ mod unit_tests {
             "fn main() { let x = 123456; }\n  // 42\n",
         ];
         for s in tricky {
-            assert_eq!(
-                run_fused(s, false),
-                run_staged(&stages_up_to_3, s),
-                "DigitsUpTo3 mismatch on {s:?}"
-            );
-            assert_eq!(
-                run_fused(s, true),
-                run_staged(&stages_single, s),
-                "Digits(single) mismatch on {s:?}"
-            );
+            check(s);
+        }
+        // Exercise SIMD blocks, mixed ASCII and Unicode segments, and
+        // the boundary where a block defers a trailing digit.
+        for n in [61, 62, 63, 64, 65, 127, 128, 253, 510] {
+            let pad = "9".repeat(n);
+            check(&format!(
+                "{pad}foo 1234\n한글 a12345 {pad} !\r\nabc 123 ３４二\nxyz{pad}"
+            ));
+            check(&format!("{}4567890 12 3456", "ab 123 ".repeat(n)));
         }
 
-        // Exhaustive all 1..=3 byte combinations over representative ASCII classes.
+        // All 1..=3 byte combinations over representative ASCII classes.
         let alphabet = b" \t\n\r'!./09AaZz\x00\x7f";
-        let mut buf = [0u8; 3];
         for &a in alphabet {
-            buf[0] = a;
-            let s1 = std::str::from_utf8(&buf[..1]).unwrap();
-            assert_eq!(run_fused(s1, false), run_staged(&stages_up_to_3, s1));
-            assert_eq!(run_fused(s1, true), run_staged(&stages_single, s1));
+            check(std::str::from_utf8(&[a]).unwrap());
             for &b in alphabet {
-                buf[1] = b;
-                let s2 = std::str::from_utf8(&buf[..2]).unwrap();
-                assert_eq!(run_fused(s2, false), run_staged(&stages_up_to_3, s2));
-                assert_eq!(run_fused(s2, true), run_staged(&stages_single, s2));
+                check(std::str::from_utf8(&[a, b]).unwrap());
                 for &c in alphabet {
-                    buf[2] = c;
-                    let s3 = std::str::from_utf8(&buf[..3]).unwrap();
-                    assert_eq!(
-                        run_fused(s3, false),
-                        run_staged(&stages_up_to_3, s3),
-                        "DigitsUpTo3 mismatch on triple {s3:?}"
-                    );
-                    assert_eq!(
-                        run_fused(s3, true),
-                        run_staged(&stages_single, s3),
-                        "Digits(single) mismatch on triple {s3:?}"
-                    );
+                    check(std::str::from_utf8(&[a, b, c]).unwrap());
                 }
             }
         }
@@ -7132,17 +6983,7 @@ mod unit_tests {
                 rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
                 bytes.push(alphabet[((rng >> 32) as usize) % alphabet.len()]);
             }
-            let s = std::str::from_utf8(&bytes).unwrap();
-            assert_eq!(
-                run_fused(s, false),
-                run_staged(&stages_up_to_3, s),
-                "DigitsUpTo3 mismatch on random {s:?}"
-            );
-            assert_eq!(
-                run_fused(s, true),
-                run_staged(&stages_single, s),
-                "Digits(single) mismatch on random {s:?}"
-            );
+            check(std::str::from_utf8(&bytes).unwrap());
         }
     }
 
@@ -7807,6 +7648,7 @@ mod unit_tests {
         let bpe = ByteLevelBpe::try_load(&serde_json::to_vec(&ernie_json).unwrap(), None)
             .unwrap()
             .unwrap();
+        assert_eq!(bpe.fused, Some(Fused::Ernie));
         let d509 = "1".repeat(509);
         let d510 = "1".repeat(510);
         let d511 = "1".repeat(511);
@@ -7824,12 +7666,18 @@ mod unit_tests {
             &d512,
             &d513,
             &d1024,
+            &format!("한 {d511} ١٢٣abc 4\r\nDE {d512}!! 12개 \n abc123"),
         ] {
+            let mut expected = Vec::new();
             let mut staged = 0u64;
             visit_stages(&bpe.stages, sample, 0, &mut |s, e| {
+                bpe.piece_spans(5 + s, &sample.as_bytes()[s..e], &mut expected);
                 staged += bpe.count_piece(&sample.as_bytes()[s..e]) as u64;
                 true
             });
+            let mut actual = Vec::new();
+            assert!(bpe.token_spans_with_base(sample, 5, &mut actual));
+            assert_eq!(actual, expected);
             assert_eq!(
                 bpe.count_pretokenized_serial(sample),
                 staged,

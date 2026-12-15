@@ -1,13 +1,15 @@
 //! Compile and run ByteLevel pre-tokenization. Each stage sees one slice
 //! of the previous stage. The outer visitor alone translates offsets back
-//! to the document and propagates early stops to every caller.
+//! to the document. The generic visitor also supports early exit.
 use super::{Error, RawPreTokenizer};
 use crate::backends::bpe::{
-    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, MAX_REGEX_BACKTRACK_ERRORS,
-    compile_bounded_fancy_regex, exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe,
-    is_uni_number, leading_contraction_ascii_next_safe, motif3_ascii_next_safe,
-    scan_right_group3_cached, scan_utf8_fast_path, split_case_ascii_next_safe,
+    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, GapPattern,
+    MAX_REGEX_BACKTRACK_ERRORS, compile_bounded_fancy_regex, deepseek_digits_ascii_next,
+    exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe, is_uni_number,
+    leading_contraction_ascii_next_safe, motif3_ascii_next_safe, scan_right_group3_cached,
+    scan_utf8_fast_path, split_case_ascii_next_safe,
 };
+use crate::backends::simd_scan::{SimdEmit, SimdLevel, scan_deepseek_ascii_block64};
 use fancy_regex::Regex;
 use std::sync::OnceLock;
 
@@ -47,6 +49,160 @@ pub(super) enum PreTokStage {
     DigitsUpTo3,
     /// Pure-Rust `[一-龥\u3040-ゟ゠-ヿ]+` isolated split (DeepSeek / Hy4 / ERNIE).
     NonAsciiRun,
+}
+
+/// Recognize complete stage sequences once. Keep the original stages for
+/// Unicode fallback, prefix hints and comparisons of exact boundaries.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum Fused {
+    CommandA,
+    Cohere,
+    Ernie,
+    DeepSeek(DigitMode),
+}
+
+impl Fused {
+    pub(super) fn select(stages: &[PreTokStage]) -> Option<Self> {
+        use AsciiFastPath::{Gapped, Gpt2ByteLevel, SplitCase};
+        use PreTokStage::*;
+        let [
+            prefix @ ..,
+            Split {
+                fast_ascii,
+                isolated_gaps: true,
+                ..
+            },
+        ] = stages
+        else {
+            return None;
+        };
+        match (prefix, *fast_ascii) {
+            (
+                [
+                    Digits {
+                        individual_digits: true,
+                    },
+                ],
+                Gpt2ByteLevel,
+            ) => Some(Self::CommandA),
+            (
+                [
+                    RightGroupDecimal {
+                        group: 3,
+                        require_word_boundary: true,
+                    },
+                ],
+                SplitCase {
+                    contractions: true,
+                    digits: DigitMode::UpTo3,
+                    slash_after_punct: true,
+                    split_han: false,
+                },
+            ) => Some(Self::Cohere),
+            ([digits @ .., NonAsciiRun], Gapped(GapPattern::DeepSeek)) => {
+                let mode = match digits {
+                    [DigitsUpTo3] => DigitMode::UpTo3,
+                    [
+                        Digits {
+                            individual_digits: true,
+                        },
+                    ] => DigitMode::Single,
+                    // ERNIE aligns the leading group to the right. The
+                    // preceding decimal block size must be a multiple of 3.
+                    [
+                        Digits {
+                            individual_digits: false,
+                        },
+                        RightGroupDecimal {
+                            group,
+                            require_word_boundary: false,
+                        },
+                        LeadingDecimalMod3,
+                        LeadingDecimal3,
+                    ] if *group >= 3 && group.is_multiple_of(3) => return Some(Self::Ernie),
+                    _ => return None,
+                };
+                Some(Self::DeepSeek(mode))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Counts and token spans consume the same piece boundaries. Each digit
+/// in a DigitRun is one token, even when several fit in one scanner event.
+pub(super) fn visit_deepseek(
+    stages: &[PreTokStage],
+    text: &str,
+    mode: DigitMode,
+    mut emit: impl FnMut(SimdEmit),
+) {
+    use SimdEmit::Piece;
+    let level = SimdLevel::detect_if(text.len() >= 64);
+    let mut next_base = 0;
+    super::visit_ascii_vs_unicode_spans(text, |seg, ascii| {
+        let base = next_base;
+        next_base += seg.len();
+        if !ascii {
+            visit_stages(stages, seg, base, &mut |s, e| {
+                emit(Piece(s, e));
+                true
+            });
+            return;
+        }
+        let bytes = seg.as_bytes();
+        scan_deepseek(bytes, level, base, mode == DigitMode::Single, &mut emit);
+    });
+}
+
+fn scan_deepseek(
+    bytes: &[u8],
+    level: SimdLevel,
+    base: usize,
+    single: bool,
+    visit: &mut impl FnMut(SimdEmit),
+) {
+    use SimdEmit::{DigitRun, Piece};
+    let mut emit = |ev| {
+        visit(match ev {
+            Piece(s, e) => Piece(base + s, base + e),
+            DigitRun(s, e) => DigitRun(base + s, base + e),
+        })
+    };
+    let mut pos = 0;
+    let mut gap = 0;
+    while pos < bytes.len() {
+        if level.is_active()
+            && gap == pos
+            && pos + 64 <= bytes.len()
+            && let Some(n) = scan_deepseek_ascii_block64(level, bytes, pos, single, &mut emit)
+            && n > 0
+        {
+            pos += n;
+        } else if let Some(end) = deepseek_digits_ascii_next(bytes, pos, single) {
+            if gap < pos {
+                emit(Piece(gap, pos));
+            }
+            if single && end == pos + 1 && bytes[pos].is_ascii_digit() {
+                let start = pos;
+                pos = end;
+                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                    pos += 1;
+                }
+                emit(DigitRun(start, pos));
+            } else {
+                emit(Piece(pos, end));
+                pos = end;
+            }
+        } else {
+            pos += 1;
+            continue;
+        }
+        gap = pos;
+    }
+    if gap < bytes.len() {
+        emit(Piece(gap, bytes.len()));
+    }
 }
 
 pub(super) fn parse_bytelevel_pretokenizer(

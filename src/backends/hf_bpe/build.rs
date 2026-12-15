@@ -119,6 +119,7 @@ impl ByteLevelBpe {
             added_raw,
             added_normalized,
             overlapping_added_tokens: added.may_overlap(),
+            fused: super::Fused::select(&stages),
             stages,
             marker_lookahead,
             normalization,
