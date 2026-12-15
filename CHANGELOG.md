@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Corrected custom ByteLevel BPE counts and offsets after zero-width regex matches. Standalone word and boundary rules now follow Hugging Face’s Oniguruma behavior for fractions, superscripts and join controls.
+- Fixed the position of the dummy whitespace marker in suffix-mode SentencePiece BPE models. The portable loader now rejects overflowing protobuf fields and reports unsupported `UNUSED` pieces in BPE models. See [custom tokenizer options](docs/application.md#bring-your-own-tokenizer).
 - Fixed extra spaces in PDF text split across adjacent drawing commands. Preserved explicit spaces, line breaks and inline text replacements. Added offline decoding of five Adobe character collections for Chinese, Japanese and Korean PDFs.
 - Fixed undercounting in custom Hugging Face tokenizers when one added token absorbs whitespace that starts another. Token spans preserve the original offsets even when they overlap.
 - Fixed incorrect counts and embedding context decisions on long Unigram inputs containing a word and an identical suffix. Preserved the first piece after a control token in Metaspace BPE, including streamed, chunked and parallel inputs.

@@ -336,6 +336,26 @@ A PDF that showed `Hello world` as `[(Hel)] TJ [(lo world)] TJ` cost four extrac
 
 A newline marker with `rstrip` enabled and `lstrip` disabled counted two newlines as one token. Hugging Face tokenizers 0.22.2 and 0.23.3 emit two tokens with overlapping offsets. The [matcher](../src/backends/hf_bpe.rs) searches from the end of each literal and tracks absorbed whitespace separately. [Regression cases](../tests/budget/segmentation.rs) check both stripping modes, streaming, fit decisions, offsets and chunk reconstruction.
 
+### V-092 · SentencePiece could put a dummy space on the wrong side
+
+With `treat_whitespace_as_suffix` and `add_dummy_prefix`, a model that can merge `a▁` should count `a` as one token. The prefix shortcut returned two. The [portable processor](../src/backends/spm.rs) delegates suffix placement to the model normalizer. Tests cover one and two words in both modes.
+
+### V-093 · Overflowing protobuf values could pass the SentencePiece loader
+
+The [reader and boundary tests](../src/backends/spm.rs) reject keys wider than 32 bits and varints with more than one payload bit in byte ten. The largest valid unknown field and a full 64-bit value still parse.
+
+### V-094 · Dropping unused SentencePiece pieces changed valid BPE merges
+
+A model can merge `ab` into `abc` even if `ab` is marked `UNUSED`. Skipping that step counted three tokens for one. The [portable processor](../src/backends/spm.rs) now rejects these BPE models at load time. The [native runtime](../docs/application.md#bring-your-own-tokenizer) supports them.
+
+### V-095 · Empty regex matches could duplicate ByteLevel input
+
+A custom `Split` at `(?=b)` in `abc` could cost four tokens instead of two when `bc` merges. The [stage visitor](../src/backends/hf_bpe/stages.rs) advances the search after an empty match independently of the unconsumed input. [Tests](../src/backends/hf_bpe.rs) exercise offsets, inverted splits and early exit.
+
+### V-096 · Standalone word rules disagreed on some Unicode boundaries
+
+Oniguruma treats `½` and `²` as word characters and U+200C as a non-word character. Standalone `\b`, `\B`, `\w+` and `\W+` now use the same [classification and split tests](../src/backends/hf_bpe/stages.rs) as the specialized word scanner. Embedded expressions still depend on their regex engine.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs

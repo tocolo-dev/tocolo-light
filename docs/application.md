@@ -85,6 +85,10 @@ For a recurring workload on an estimated route, `Counter::calibrated_text` and `
 
 Use `Counter::from_tokenizer_file` or `Counter::from_tokenizer_bytes` for a private or newly released tokenizer. Choose `CustomFormat::HuggingFaceJson`, `Tiktoken { pattern }`, `Tekken` or `SentencePiece` and enable the corresponding backend. Pin the file digest and verify edge cases against the originating implementation. For tiktoken, supply the matching pre-tokenization regex. A custom counter describes that local text tokenizer only. Provide context limits and pricing separately, and validate any chat or media formatting in the application. For a catalog entry, `Counter::from_artifact_bytes` checks the registered digest.
 
+For SentencePiece BPE models with `UNUSED` pieces, the portable loader returns `Error::Unsupported`. These pieces can join a larger token during merging but must be split again if they survive to the end. Rust callers needing this behavior can select the Google C++ runtime with `default-features = false, features = ["native-spm", "fs"]` in the dependency. Add other required features explicitly. Enabling both implementations selects `portable-spm`.
+
+For a custom ByteLevel BPE, compare splits as well as totals on representative Unicode text. Standalone `\b`, `\B`, `\w+` and `\W+` follow the default Hugging Face Oniguruma word classes. Other regex engines and more complex expressions can split the same text differently.
+
 ## Reranking
 
 A search system can retrieve candidates with an embedding model and then use a reranker to score each candidate against the query. Budget each pair separately. The query, separators and any default instruction are repeated for every document. Tocolo counts the input. It does not produce relevance scores.
