@@ -4,7 +4,7 @@
 use crate::Error;
 use crate::backends::hf_bpe::{AddedFlags, AddedMatcher, PieceSet};
 use crate::backends::hf_metaspace_bpe::{PrecompiledCharsmap, visit_special_runs};
-use crate::backends::metaspace::{escape_spaces, replace_sp_bytes_stack};
+use crate::backends::metaspace::escape_spaces;
 use crate::backends::{
     SP_BYTES,
     bpe::{MergeCache, SpanCache},
@@ -13,6 +13,8 @@ use aho_corasick::{AhoCorasick, MatchKind};
 use rustc_hash::FxHashSet;
 use sentencepiece_rs::{ModelType, PieceType, SentencePieceProcessor};
 use std::{borrow::Cow, cmp::Reverse, collections::BinaryHeap};
+
+mod build;
 
 const NONE: u32 = u32::MAX;
 const EMPTY_SLOT: u32 = 0;
@@ -81,18 +83,6 @@ fn pack_inline_u64(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(buf)
 }
 
-#[inline(always)]
-fn slot_bytes<'a>(slot: PieceSlot, arena: &'a [u8], inline_buf: &'a mut [u8; 8]) -> &'a [u8] {
-    let len = (slot.len_tag & LEN_MASK) as usize;
-    if len <= 8 {
-        *inline_buf = slot.key_or_offset.to_le_bytes();
-        &inline_buf[..len]
-    } else {
-        let start = slot.key_or_offset as usize;
-        &arena[start..start + len]
-    }
-}
-
 struct PieceTable {
     arena: Vec<u8>,
     slots: Vec<PieceSlot>,
@@ -120,691 +110,6 @@ struct PieceTable {
 }
 
 impl PieceTable {
-    fn build_from_raw(
-        pieces: &[RawSpmPiece<'_>],
-        has_byte_fallback: bool,
-        check_global_uniqueness: bool,
-    ) -> Result<Self, Error> {
-        let cap = pieces
-            .len()
-            .checked_mul(2)
-            .and_then(|n| n.max(16).checked_next_power_of_two())
-            .ok_or_else(|| {
-                Error::Artifact("SentencePiece vocabulary exceeds table capacity".into())
-            })?;
-        let mask = cap - 1;
-        let seed = crate::backends::bpe::random_hash_seed();
-        // All-zero empty slots (`len_tag == EMPTY_SLOT`) allocate via OS zero-pages (`calloc`).
-        let mut slots = vec![
-            PieceSlot {
-                key_or_offset: 0,
-                score_key: 0,
-                len_tag: EMPTY_SLOT,
-            };
-            cap
-        ];
-
-        /// Single-pass UTF-8 byte scan computing `ascii_cross`, `sp_cross_prev`, `nl_isolated`,
-        /// single-char ASCII/`▁` flags, and 2-char `(ASCII|▁, ASCII|▁)` pair scores without
-        /// `chars()` decoding or post-build hash probes.
-        #[inline(always)]
-        #[allow(clippy::too_many_arguments)]
-        fn scan_normal_meta(
-            bytes: &[u8],
-            score_key: u32,
-            max_normal_len: &mut usize,
-            ascii_known: &mut [bool; 128],
-            sp_normal: &mut bool,
-            sp_cross_prev: &mut [bool; 256],
-            ascii_cross: &mut [u64; 256],
-            nl_isolated: &mut bool,
-            pair_scores: &mut Vec<(u8, u8, u32)>,
-        ) {
-            let len = bytes.len();
-            *max_normal_len = (*max_normal_len).max(len);
-            if len == 1 && bytes[0] < 128 {
-                ascii_known[bytes[0] as usize] = true;
-                return;
-            }
-            if bytes == SP_BYTES {
-                *sp_normal = true;
-                return;
-            }
-            let mut prev_mapped: u8 = 0xFF;
-            let mut m0: u8 = 0xFF;
-            let mut m1: u8 = 0xFF;
-            let mut char_count = 0usize;
-            let mut has_nl = false;
-            let mut has_non_nl = false;
-            let mut pos = 0usize;
-            while pos < len {
-                let b = bytes[pos];
-                let cur = if b < 128 {
-                    if b == b'\n' {
-                        has_nl = true;
-                    } else {
-                        has_non_nl = true;
-                    }
-                    pos += 1;
-                    if b == b' ' { 0xFF } else { b }
-                } else if b == SP_BYTES[0]
-                    && pos + 3 <= len
-                    && bytes[pos + 1] == SP_BYTES[1]
-                    && bytes[pos + 2] == SP_BYTES[2]
-                {
-                    has_non_nl = true;
-                    if pos > 0 && (pos < 3 || &bytes[pos - 3..pos] != SP_BYTES) {
-                        sp_cross_prev[bytes[pos - 1] as usize] = true;
-                    }
-                    pos += 3;
-                    b' '
-                } else {
-                    has_non_nl = true;
-                    pos += match b {
-                        0x80..=0xdf => 2,
-                        0xe0..=0xef => 3,
-                        _ => 4,
-                    };
-                    0xFF
-                };
-                if char_count == 0 {
-                    m0 = cur;
-                } else if char_count == 1 {
-                    m1 = cur;
-                }
-                char_count += 1;
-                if prev_mapped != 0xFF && cur != 0xFF {
-                    ascii_cross[((prev_mapped as usize) << 1) | ((cur as usize) >> 6)] |=
-                        1u64 << (cur & 63);
-                }
-                prev_mapped = cur;
-            }
-            if *nl_isolated && has_nl && has_non_nl {
-                *nl_isolated = false;
-            }
-            if char_count == 2 && m0 != 0xFF && m1 != 0xFF {
-                pair_scores.push((m0, m1, score_key));
-            }
-        }
-
-        let mut arena: Vec<u8>;
-        let mut max_normal_len = 0usize;
-        let mut ascii_known = [false; 128];
-        let mut sp_normal = false;
-        let mut sp_cross_prev = [false; 256];
-        let mut ascii_cross = [0u64; 256];
-        let mut nl_isolated = true;
-        let mut other_pieces: Vec<&str> = Vec::new();
-        let mut ascii_sp_pair_scores: Box<[u32; ASCII_PAIR_KEYS]> =
-            vec![NO_MERGE_KEY; ASCII_PAIR_KEYS]
-                .into_boxed_slice()
-                .try_into()
-                .expect("fixed ASCII pair score table length");
-
-        #[cfg(feature = "parallel")]
-        let use_par = pieces.len() >= 16_384 && cap >= 32_768 && rayon::current_num_threads() > 1;
-        #[cfg(not(feature = "parallel"))]
-        let use_par = false;
-
-        if use_par {
-            #[cfg(feature = "parallel")]
-            {
-                use rayon::prelude::*;
-                const SHARDS: usize = 16;
-                let shard_size = cap / SHARDS;
-                let shard_mask = shard_size - 1;
-                let shard_shift = shard_size.trailing_zeros();
-
-                struct ShardBuf {
-                    /// `(local_idx, key_or_rel_off, score_key, len_tag)`
-                    entries: Vec<(u32, u64, u32, u32)>,
-                    arena_bytes: Vec<u8>,
-                }
-                struct ChunkOut<'a> {
-                    shards: [ShardBuf; SHARDS],
-                    max_normal_len: usize,
-                    ascii_known: [bool; 128],
-                    sp_normal: bool,
-                    sp_cross_prev: [bool; 256],
-                    ascii_cross: [u64; 256],
-                    nl_isolated: bool,
-                    pair_scores: Vec<(u8, u8, u32)>,
-                    other_pieces: Vec<&'a str>,
-                }
-
-                let threads = rayon::current_num_threads();
-                let chunk_len = (pieces.len() / (threads * 2).max(1)).max(2048);
-                let chunks: Result<Vec<ChunkOut<'_>>, Error> = pieces
-                    .par_chunks(chunk_len)
-                    .map(|chunk| {
-                        let per_shard = (chunk.len() / SHARDS).max(64);
-                        let mut shards: [ShardBuf; SHARDS] = std::array::from_fn(|_| ShardBuf {
-                            entries: Vec::with_capacity(per_shard),
-                            arena_bytes: Vec::with_capacity(per_shard * 4),
-                        });
-                        let mut c_max_normal_len = 0usize;
-                        let mut c_ascii_known = [false; 128];
-                        let mut c_sp_normal = false;
-                        let mut c_sp_cross_prev = [false; 256];
-                        let mut c_ascii_cross = [0u64; 256];
-                        let mut c_nl_isolated = true;
-                        let mut c_pair_scores = Vec::with_capacity(256);
-                        let mut c_other_pieces = Vec::new();
-                        for p in chunk {
-                            if !matches!(p.kind, PieceType::Normal | PieceType::UserDefined) {
-                                if check_global_uniqueness {
-                                    c_other_pieces.push(p.piece);
-                                }
-                                continue;
-                            }
-                            let bytes = p.piece.as_bytes();
-                            if bytes.is_empty() {
-                                continue;
-                            }
-                            if bytes.len() > LEN_MASK as usize {
-                                return Err(Error::Artifact(
-                                    "SentencePiece piece exceeds 32767-byte table limit".into(),
-                                ));
-                            }
-                            let score_key = if p.kind == PieceType::Normal {
-                                if !p.score.is_finite() {
-                                    return Err(Error::Artifact(
-                                        "non-finite SentencePiece piece score".into(),
-                                    ));
-                                }
-                                let sk = score_to_key(p.score);
-                                scan_normal_meta(
-                                    bytes,
-                                    sk,
-                                    &mut c_max_normal_len,
-                                    &mut c_ascii_known,
-                                    &mut c_sp_normal,
-                                    &mut c_sp_cross_prev,
-                                    &mut c_ascii_cross,
-                                    &mut c_nl_isolated,
-                                    &mut c_pair_scores,
-                                );
-                                sk
-                            } else {
-                                NON_NORMAL_KEY
-                            };
-                            let h = hash_bytes(bytes, seed);
-                            let idx = (h as usize) & mask;
-                            let shard = idx >> shard_shift;
-                            let local_idx = (idx & shard_mask) as u32;
-                            let len_tag = pack_len_tag(bytes.len(), h);
-                            let sb = &mut shards[shard];
-                            let key_or_rel = if bytes.len() <= 8 {
-                                pack_inline_u64(bytes)
-                            } else {
-                                let off = u32::try_from(sb.arena_bytes.len()).map_err(|_| {
-                                    Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
-                                })?;
-                                sb.arena_bytes.extend_from_slice(bytes);
-                                u64::from(off)
-                            };
-                            sb.entries.push((local_idx, key_or_rel, score_key, len_tag));
-                        }
-                        Ok(ChunkOut {
-                            shards,
-                            max_normal_len: c_max_normal_len,
-                            ascii_known: c_ascii_known,
-                            sp_normal: c_sp_normal,
-                            sp_cross_prev: c_sp_cross_prev,
-                            ascii_cross: c_ascii_cross,
-                            nl_isolated: c_nl_isolated,
-                            pair_scores: c_pair_scores,
-                            other_pieces: c_other_pieces,
-                        })
-                    })
-                    .collect();
-                let chunks = chunks?;
-
-                let mut total_arena = 0usize;
-                let mut arena_bases = vec![[0u32; SHARDS]; chunks.len()];
-                for s in 0..SHARDS {
-                    for (ci, ch) in chunks.iter().enumerate() {
-                        arena_bases[ci][s] = u32::try_from(total_arena).map_err(|_| {
-                            Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
-                        })?;
-                        total_arena += ch.shards[s].arena_bytes.len();
-                    }
-                }
-                arena = Vec::with_capacity(total_arena);
-                for s in 0..SHARDS {
-                    for ch in &chunks {
-                        arena.extend_from_slice(&ch.shards[s].arena_bytes);
-                    }
-                }
-                for ch in &chunks {
-                    max_normal_len = max_normal_len.max(ch.max_normal_len);
-                    sp_normal |= ch.sp_normal;
-                    nl_isolated &= ch.nl_isolated;
-                    for i in 0..128 {
-                        ascii_known[i] |= ch.ascii_known[i];
-                    }
-                    for i in 0..256 {
-                        sp_cross_prev[i] |= ch.sp_cross_prev[i];
-                        ascii_cross[i] |= ch.ascii_cross[i];
-                    }
-                    other_pieces.extend_from_slice(&ch.other_pieces);
-                }
-
-                let arena_ref: &[u8] = &arena;
-                let overflows: Result<Vec<Vec<(usize, PieceSlot)>>, Error> = slots
-                    .par_chunks_mut(shard_size)
-                    .enumerate()
-                    .map(|(s, shard_slots)| {
-                        let mut overflow = Vec::new();
-                        let next_start = ((s + 1) * shard_size) & mask;
-                        for (ci, ch) in chunks.iter().enumerate() {
-                            let base_off = u64::from(arena_bases[ci][s]);
-                            for &(local_idx, key_or_rel, score_key, len_tag) in
-                                &ch.shards[s].entries
-                            {
-                                let len = (len_tag & LEN_MASK) as usize;
-                                let key_or_offset = if len <= 8 {
-                                    key_or_rel
-                                } else {
-                                    base_off + key_or_rel
-                                };
-                                let new_slot = PieceSlot {
-                                    key_or_offset,
-                                    score_key,
-                                    len_tag,
-                                };
-                                let mut idx = local_idx as usize;
-                                loop {
-                                    if idx >= shard_size {
-                                        overflow.push((next_start, new_slot));
-                                        break;
-                                    }
-                                    let cur = shard_slots[idx];
-                                    if cur.len_tag == EMPTY_SLOT {
-                                        shard_slots[idx] = new_slot;
-                                        break;
-                                    }
-                                    if (cur.len_tag & LEN_TAG_MASK) == len_tag {
-                                        let matched = if len <= 8 {
-                                            cur.key_or_offset == key_or_offset
-                                        } else {
-                                            let a = cur.key_or_offset as usize;
-                                            let b = key_or_offset as usize;
-                                            arena_ref[a..a + len] == arena_ref[b..b + len]
-                                        };
-                                        if matched {
-                                            let mut inline_buf = [0u8; 8];
-                                            let piece = std::str::from_utf8(slot_bytes(
-                                                new_slot,
-                                                arena_ref,
-                                                &mut inline_buf,
-                                            ))
-                                            .unwrap_or("");
-                                            return Err(Error::Artifact(format!(
-                                                "duplicate SentencePiece piece {piece:?}"
-                                            )));
-                                        }
-                                    }
-                                    idx += 1;
-                                }
-                            }
-                        }
-                        Ok(overflow)
-                    })
-                    .collect();
-                for ov in overflows? {
-                    for (start_pos, new_slot) in ov {
-                        let len = (new_slot.len_tag & LEN_MASK) as usize;
-                        let mut idx = start_pos;
-                        loop {
-                            let cur = slots[idx];
-                            if cur.len_tag == EMPTY_SLOT {
-                                slots[idx] = new_slot;
-                                break;
-                            }
-                            if (cur.len_tag & LEN_TAG_MASK) == new_slot.len_tag {
-                                let matched = if len <= 8 {
-                                    cur.key_or_offset == new_slot.key_or_offset
-                                } else {
-                                    let a = cur.key_or_offset as usize;
-                                    let b = new_slot.key_or_offset as usize;
-                                    arena[a..a + len] == arena[b..b + len]
-                                };
-                                if matched {
-                                    let mut inline_buf = [0u8; 8];
-                                    let piece = std::str::from_utf8(slot_bytes(
-                                        new_slot,
-                                        &arena,
-                                        &mut inline_buf,
-                                    ))
-                                    .unwrap_or("");
-                                    return Err(Error::Artifact(format!(
-                                        "duplicate SentencePiece piece {piece:?}"
-                                    )));
-                                }
-                            }
-                            idx = (idx + 1) & mask;
-                        }
-                    }
-                }
-                let mut known_sp = ascii_known;
-                known_sp[b' ' as usize] = sp_normal;
-                for ch in &chunks {
-                    for &(m0, m1, sk) in &ch.pair_scores {
-                        if known_sp[m0 as usize] && known_sp[m1 as usize] {
-                            ascii_sp_pair_scores[((m0 as usize) << 7) | (m1 as usize)] = sk;
-                        }
-                    }
-                }
-            }
-            #[cfg(not(feature = "parallel"))]
-            unreachable!();
-        } else {
-            let long_bytes: usize = pieces
-                .iter()
-                .filter(|p| {
-                    matches!(p.kind, PieceType::Normal | PieceType::UserDefined)
-                        && p.piece.len() > 8
-                })
-                .fold(0usize, |acc, p| acc.saturating_add(p.piece.len()));
-            arena = Vec::with_capacity(long_bytes.min(64 * 1024 * 1024));
-            let mut pair_scores: Vec<(u8, u8, u32)> = Vec::with_capacity(2048);
-
-            for p in pieces {
-                if !matches!(p.kind, PieceType::Normal | PieceType::UserDefined) {
-                    if check_global_uniqueness {
-                        other_pieces.push(p.piece);
-                    }
-                    continue;
-                }
-                let bytes = p.piece.as_bytes();
-                if bytes.is_empty() {
-                    continue;
-                }
-                if bytes.len() > LEN_MASK as usize {
-                    return Err(Error::Artifact(
-                        "SentencePiece piece exceeds 32767-byte table limit".into(),
-                    ));
-                }
-                let h = hash_bytes(bytes, seed);
-                let len_tag = pack_len_tag(bytes.len(), h);
-                let inline_key = (bytes.len() <= 8).then(|| pack_inline_u64(bytes));
-                let mut idx = (h as usize) & mask;
-                while slots[idx].len_tag != EMPTY_SLOT {
-                    let slot = slots[idx];
-                    if (slot.len_tag & LEN_TAG_MASK) == len_tag {
-                        let matched = if let Some(k) = inline_key {
-                            slot.key_or_offset == k
-                        } else {
-                            let start = slot.key_or_offset as usize;
-                            &arena[start..start + bytes.len()] == bytes
-                        };
-                        if matched {
-                            return Err(Error::Artifact(format!(
-                                "duplicate SentencePiece piece {:?}",
-                                p.piece
-                            )));
-                        }
-                    }
-                    idx = (idx + 1) & mask;
-                }
-                let score_key = if p.kind == PieceType::Normal {
-                    if !p.score.is_finite() {
-                        return Err(Error::Artifact(
-                            "non-finite SentencePiece piece score".into(),
-                        ));
-                    }
-                    let sk = score_to_key(p.score);
-                    scan_normal_meta(
-                        bytes,
-                        sk,
-                        &mut max_normal_len,
-                        &mut ascii_known,
-                        &mut sp_normal,
-                        &mut sp_cross_prev,
-                        &mut ascii_cross,
-                        &mut nl_isolated,
-                        &mut pair_scores,
-                    );
-                    sk
-                } else {
-                    NON_NORMAL_KEY
-                };
-                let key_or_offset = if let Some(k) = inline_key {
-                    k
-                } else {
-                    let offset = u32::try_from(arena.len()).map_err(|_| {
-                        Error::Artifact("SentencePiece vocabulary exceeds 4 GiB".into())
-                    })?;
-                    arena.extend_from_slice(bytes);
-                    u64::from(offset)
-                };
-                slots[idx] = PieceSlot {
-                    key_or_offset,
-                    score_key,
-                    len_tag,
-                };
-            }
-            let mut known_sp = ascii_known;
-            known_sp[b' ' as usize] = sp_normal;
-            for &(m0, m1, sk) in &pair_scores {
-                if known_sp[m0 as usize] && known_sp[m1 as usize] {
-                    ascii_sp_pair_scores[((m0 as usize) << 7) | (m1 as usize)] = sk;
-                }
-            }
-        }
-
-        let mut ascii_sp_known = ascii_known;
-        ascii_sp_known[b' ' as usize] = sp_normal;
-        for (c, &known) in ascii_sp_known.iter().enumerate() {
-            if !known {
-                ascii_cross[c << 1] = u64::MAX;
-                ascii_cross[(c << 1) | 1] = u64::MAX;
-                let hi = c >> 6;
-                let bit = 1u64 << (c & 63);
-                for prev in 0..128usize {
-                    ascii_cross[(prev << 1) | hi] |= bit;
-                }
-            }
-        }
-        if nl_isolated && !ascii_known[b'\n' as usize] && has_byte_fallback {
-            let nl = b'\n' as usize;
-            let nl_hi = nl >> 6;
-            let nl_bit = 1u64 << (nl & 63);
-            for (c, &known) in ascii_sp_known.iter().enumerate() {
-                if c != nl && known {
-                    ascii_cross[(c << 1) | nl_hi] &= !nl_bit;
-                    ascii_cross[(nl << 1) | (c >> 6)] &= !(1u64 << (c & 63));
-                }
-            }
-        }
-
-        let mut table = Self {
-            arena,
-            slots,
-            mask,
-            max_normal_len,
-            ascii_known,
-            ascii_sp_known,
-            ascii_sp_pair_scores,
-            ascii_cross,
-            sp_cross_prev,
-            nl_isolated,
-            verified_raw_single: None,
-            seed,
-        };
-        if check_global_uniqueness && !other_pieces.is_empty() {
-            let mut seen_other: FxHashSet<&str> =
-                FxHashSet::with_capacity_and_hasher(other_pieces.len(), Default::default());
-            for piece in other_pieces {
-                if !seen_other.insert(piece) || table.contains(piece.as_bytes()) {
-                    return Err(Error::Artifact(format!(
-                        "duplicate SentencePiece piece {piece:?}"
-                    )));
-                }
-            }
-        }
-        let qualifies_verified = |slice: &[u8]| -> bool {
-            let len = slice.len();
-            if len < 2 {
-                return false;
-            }
-            if len <= VERIFIED_SINGLE_MAX_BYTES {
-                return true;
-            }
-            if len > VERIFIED_SINGLE_MAX_BYTES * 3 {
-                return false;
-            }
-            let mut sp_count = 0usize;
-            let mut i = 0usize;
-            while i + 3 <= len {
-                if &slice[i..i + 3] == SP_BYTES {
-                    sp_count += 1;
-                    i += 3;
-                } else {
-                    i += 1;
-                }
-            }
-            let raw_len = len - 2 * sp_count;
-            (2..=VERIFIED_SINGLE_MAX_BYTES).contains(&raw_len)
-        };
-        // Fast O(1) verification for 1-, 2-, and 3-scalar `Normal` pieces already in `table`:
-        // - 1-scalar: trivially `contains_normal(slice) == true`.
-        // - 2-scalar: the sole adjacent pair IS `slice` itself (`Normal`), so it always merges.
-        // - 3-scalar `[c0, c1, c2]`: merges to 1 token iff either `(c0, c1)` or `(c1, c2)` is `Normal`
-        //   (resolved in L2 `ascii_sp_pair_scores` when both scalars are known ASCII/`▁`).
-        let is_verified_normal = |slice: &[u8]| -> bool {
-            let mut n_chars = 0usize;
-            let mut offsets = [0usize; 4];
-            let mut mapped = [0xFFu8; 3];
-            let mut p = 0usize;
-            while p < slice.len() {
-                if n_chars == 3 {
-                    return merges_to_single_known_token(&table, slice);
-                }
-                offsets[n_chars] = p;
-                let b = slice[p];
-                let step = match b {
-                    0..=0x7f => 1,
-                    0x80..=0xdf => 2,
-                    0xe0..=0xef => 3,
-                    _ => 4,
-                };
-                mapped[n_chars] = if step == 1 && b != b' ' && table.ascii_sp_known[b as usize] {
-                    b
-                } else if step == 3
-                    && p + 3 <= slice.len()
-                    && &slice[p..p + 3] == SP_BYTES
-                    && table.ascii_sp_known[b' ' as usize]
-                {
-                    b' '
-                } else {
-                    0xFF
-                };
-                n_chars += 1;
-                p += step;
-            }
-            if n_chars <= 2 {
-                return true;
-            }
-            // Exactly 3 scalars: check whether either adjacent 2-scalar prefix/suffix is `Normal`.
-            let left_ok = if mapped[0] != 0xFF && mapped[1] != 0xFF {
-                table.ascii_sp_pair_scores[((mapped[0] as usize) << 7) | (mapped[1] as usize)]
-                    != NO_MERGE_KEY
-            } else {
-                table.normal_score_key(&slice[..offsets[2]]).is_some()
-            };
-            if left_ok {
-                return true;
-            }
-            if mapped[1] != 0xFF && mapped[2] != 0xFF {
-                table.ascii_sp_pair_scores[((mapped[1] as usize) << 7) | (mapped[2] as usize)]
-                    != NO_MERGE_KEY
-            } else {
-                table.normal_score_key(&slice[offsets[1]..]).is_some()
-            }
-        };
-        #[cfg(feature = "parallel")]
-        let verified: Vec<(u32, usize)> = {
-            use rayon::prelude::*;
-            (0..table.slots.len())
-                .into_par_iter()
-                .filter_map(|slot_idx| {
-                    let slot = table.slots[slot_idx];
-                    if slot.len_tag == EMPTY_SLOT || slot.score_key == NON_NORMAL_KEY {
-                        return None;
-                    }
-                    let len = (slot.len_tag & LEN_MASK) as usize;
-                    if !(2..=VERIFIED_SINGLE_MAX_BYTES * 3).contains(&len) {
-                        return None;
-                    }
-                    let mut inline_buf = [0u8; 8];
-                    let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                    (qualifies_verified(slice) && is_verified_normal(slice))
-                        .then_some((slot.score_key, slot_idx))
-                })
-                .collect()
-        };
-        #[cfg(not(feature = "parallel"))]
-        let verified: Vec<(u32, usize)> = {
-            let mut inline_buf = [0u8; 8];
-            (0..table.slots.len())
-                .filter_map(|slot_idx| {
-                    let slot = table.slots[slot_idx];
-                    if slot.len_tag == EMPTY_SLOT || slot.score_key == NON_NORMAL_KEY {
-                        return None;
-                    }
-                    let len = (slot.len_tag & LEN_MASK) as usize;
-                    if !(2..=VERIFIED_SINGLE_MAX_BYTES * 3).contains(&len) {
-                        return None;
-                    }
-                    let slice = slot_bytes(slot, &table.arena, &mut inline_buf);
-                    (qualifies_verified(slice) && is_verified_normal(slice))
-                        .then_some((slot.score_key, slot_idx))
-                })
-                .collect()
-        };
-        if !verified.is_empty() {
-            for &(_, slot_idx) in &verified {
-                table.slots[slot_idx].len_tag |= VERIFIED_SINGLE_BIT;
-            }
-            // Normalized `▁` lookups already check `VERIFIED_SINGLE_BIT` in `table.slots`;
-            // `verified_raw_single` is only probed on raw pre-escape bytes (`" word"`), so store
-            // only raw unescaped forms and skip 1-2 byte known ASCII pairs handled by L2 tables.
-            let slots_ref = &table.slots;
-            let arena_ref = &table.arena;
-            let ascii_sp_known = &table.ascii_sp_known;
-            table.verified_raw_single = PieceSet::build_from_slice(
-                &verified,
-                verified.len(),
-                true,
-                |&(score_key, slot_idx), push| {
-                    let slot = slots_ref[slot_idx];
-                    let mut inline_buf = [0u8; 8];
-                    let slice = slot_bytes(slot, arena_ref, &mut inline_buf);
-                    if !slice.contains(&b' ') {
-                        let mut scratch = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        let raw: &[u8] = match replace_sp_bytes_stack(slice, &mut scratch) {
-                            Some(Some(n)) => &scratch[..n],
-                            Some(None) if slice.len() <= VERIFIED_SINGLE_MAX_BYTES => slice,
-                            _ => return,
-                        };
-                        let skip_l2_ascii =
-                            (raw.len() == 1 && raw[0] < 128 && ascii_sp_known[raw[0] as usize])
-                                || (raw.len() == 2
-                                    && (raw[0] | raw[1]) < 128
-                                    && ascii_sp_known[raw[0] as usize]
-                                    && ascii_sp_known[raw[1] as usize]);
-                        if !skip_l2_ascii {
-                            push(raw, u64::from(score_key));
-                        }
-                    }
-                },
-            )?;
-        }
-        Ok(table)
-    }
-
     #[inline(always)]
     fn ascii_pair_crosses(&self, prev: u8, cur: u8) -> bool {
         (self.ascii_cross[((prev as usize) << 1) | ((cur as usize) >> 6)] >> (cur & 63)) & 1 != 0
@@ -4326,8 +3631,7 @@ mod tests {
 
     #[test]
     fn parallel_piece_table_build_matches_serial_and_rejects_duplicates() {
-        // Build > 16,384 unique synthetic pieces so the 16-shard parallel builder runs when
-        // `parallel` is enabled with > 1 thread, verifying exact score/pair/verified-single parity.
+        // Exceed the sharding threshold even with a one-thread default pool.
         let mut owned = Vec::with_capacity(20_000);
         for b in 0x21u8..=0x7eu8 {
             owned.push((String::from(b as char), -1.0f32, PieceType::Normal));
@@ -4351,6 +3655,9 @@ mod tests {
             ));
         }
         owned.push(("<ctrl>".to_owned(), 0.0, PieceType::Control));
+        owned.push(("한▁".to_owned(), -12.0, PieceType::Normal));
+        owned.push(("a\n".to_owned(), -15.0, PieceType::Normal));
+        owned.push(("<marker>".to_owned(), 0.0, PieceType::UserDefined));
         let raw: Vec<RawSpmPiece<'_>> = owned
             .iter()
             .map(|(p, s, k)| RawSpmPiece {
@@ -4359,7 +3666,63 @@ mod tests {
                 kind: *k,
             })
             .collect();
-        let table = PieceTable::build_from_raw(&raw, true, true).unwrap();
+        let build = || {
+            let table = PieceTable::build_from_raw(&raw, true, true).unwrap();
+            for (piece, kind) in [
+                ("▁tok12345longpiece", PieceType::Normal),
+                ("ab", PieceType::Control),
+                ("<ctrl>", PieceType::Control),
+                ("ab", PieceType::UserDefined),
+            ] {
+                let mut duplicate = raw.clone();
+                duplicate.push(RawSpmPiece {
+                    piece,
+                    score: -50.0,
+                    kind,
+                });
+                assert!(matches!(PieceTable::build_from_raw(&duplicate, true, true),
+                    Err(Error::Artifact(message)) if message.contains("duplicate")));
+            }
+            table
+        };
+        #[cfg(not(feature = "parallel"))]
+        let table = build();
+        #[cfg(feature = "parallel")]
+        let table = {
+            let run = |workers| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(workers)
+                    .build()
+                    .unwrap()
+                    .install(build)
+            };
+            let serial = run(1);
+            let sharded = run(4);
+            // Tables use independent randomized hashes. Compare their answers.
+            for p in &raw {
+                let key = p.piece.as_bytes();
+                assert_eq!(
+                    serial.lookup_raw(key),
+                    sharded.lookup_raw(key),
+                    "{}",
+                    p.piece
+                );
+                assert_eq!(
+                    serial.is_verified_single(key),
+                    sharded.is_verified_single(key),
+                    "{}",
+                    p.piece
+                );
+            }
+            assert_eq!(serial.max_normal_len, sharded.max_normal_len);
+            assert_eq!(serial.ascii_known, sharded.ascii_known);
+            assert_eq!(serial.ascii_sp_known, sharded.ascii_sp_known);
+            assert_eq!(serial.ascii_sp_pair_scores, sharded.ascii_sp_pair_scores);
+            assert_eq!(serial.ascii_cross, sharded.ascii_cross);
+            assert_eq!(serial.sp_cross_prev, sharded.sp_cross_prev);
+            assert_eq!(serial.nl_isolated, sharded.nl_isolated);
+            sharded
+        };
         assert_eq!(
             table.ascii_sp_pair_scores[((b' ' as usize) << 7) | (b'a' as usize)],
             score_to_key(-2.0)
@@ -4375,23 +3738,8 @@ mod tests {
             Some(score_to_key(-100.0 - 12345.0))
         );
 
-        // Duplicate Normal piece must be rejected cleanly on both parallel and serial paths.
-        let mut dup_raw = raw.clone();
-        dup_raw.push(RawSpmPiece {
-            piece: "▁tok12345longpiece",
-            score: -50.0,
-            kind: PieceType::Normal,
-        });
-        assert!(PieceTable::build_from_raw(&dup_raw, true, true).is_err());
-
-        // Duplicate Control piece colliding with Normal piece must also be rejected.
-        let mut dup_other = raw;
-        dup_other.push(RawSpmPiece {
-            piece: "ab",
-            score: 0.0,
-            kind: PieceType::Control,
-        });
-        assert!(PieceTable::build_from_raw(&dup_other, true, true).is_err());
+        assert!(table.sp_cross_prev[usize::from(*"한".as_bytes().last().unwrap())]);
+        assert!(!table.nl_isolated);
     }
 
     #[test]

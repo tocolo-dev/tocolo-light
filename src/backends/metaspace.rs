@@ -6,6 +6,38 @@ use super::{
 };
 use std::borrow::Cow;
 
+/// An unknown or fallback symbol cannot anchor a split, even if its
+/// spelling never occurs in a vocabulary merge. An isolated newline with
+/// byte fallback can still be separated from any directly known symbol.
+pub(super) fn guard_ascii_pairs(
+    ascii_cross: &mut [u64; 256],
+    known: &[bool; 128],
+    isolated_newline: bool,
+) {
+    for (c, &known) in known.iter().enumerate() {
+        if !known {
+            ascii_cross[c << 1] = u64::MAX;
+            ascii_cross[(c << 1) | 1] = u64::MAX;
+            let hi = c >> 6;
+            let bit = 1u64 << (c & 63);
+            for prev in 0..128usize {
+                ascii_cross[(prev << 1) | hi] |= bit;
+            }
+        }
+    }
+    if isolated_newline && !known[b'\n' as usize] {
+        let nl = b'\n' as usize;
+        let nl_hi = nl >> 6;
+        let nl_bit = 1u64 << (nl & 63);
+        for (c, &known) in known.iter().enumerate() {
+            if c != nl && known {
+                ascii_cross[(c << 1) | nl_hi] &= !nl_bit;
+                ascii_cross[(nl << 1) | (c >> 6)] &= !(1u64 << (c & 63));
+            }
+        }
+    }
+}
+
 /// A left-stripping token may consume the space immediately before it.
 pub(super) fn lstrip_starts(
     raw: &[(&str, AddedFlags)],
