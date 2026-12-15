@@ -391,6 +391,10 @@ The [Responses comparison](../docs/studies/openai-requests.md#pdf-uncertainty) n
 
 The [figure controls](../docs/studies/direct-preflights.md#figures-on-a-page) also cover partial scans and simple charts. The current layout reader can still miss a patch row when a caption changes the content bounds. The [regressions](../tests/request_media/documents.rs) keep uncertain pages on a separate fallback and count text from those pages when determining whether the file is empty.
 
+### V-090 · Consecutive PDF text arrays can introduce a space
+
+A single line of Helvetica showing `[(Hel)] TJ [(lo world)] TJ` at the same baseline has the same glyphs as `[(Hello world)] TJ`. The first form costs four extracted-text tokens under `gpt-4o` and the second costs three, including the line ending. The [text collector](../src/media/pdf.rs) adds a space at the end of each array. Check adjacent arrays alongside real word gaps, kerning adjustments and line changes before changing the rule. This concerns local extraction. Provider page allowances are separate.
+
 ## Improvements to consider
 
 - **Recheck time-limited rates.** Google [lists a price change](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) for Gemini 3.8 Flash on January 1, 2027. Refresh the price snapshot at the effective date and keep historical comparisons tied to the original table.

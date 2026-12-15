@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### 2.1.0 candidate
 
 - Fixed incorrect counts and embedding context decisions on long Unigram inputs containing a word and an identical suffix. Preserved the first piece after a control token in Metaspace BPE, including streamed, chunked and parallel inputs.
+- Fixed overlapping chunks that could repeat the same end position on whitespace or when retokenizing a suffix. Plain text, token spans and indexed boundaries now use the same rule for choosing the next chunk.
 - Prevented an earlier recount from restoring a cleared document or overwriting a newer revision on the same counter.
 - Restored the Rust build with `--no-default-features --features ffi,native-spm` and added it to release verification.
 

@@ -167,7 +167,7 @@ All native language bindings link against the unified `tocolo_v2_*` C ABI ([bind
 
 `truncate` preserves a fitting string unchanged. When the input exceeds the budget it returns a fitting UTF-8 prefix. It may stop before the longest one because adding a character can reduce the count. For example, GPT-4o counts `cach` as two tokens and `cache` as one.
 
-`chunk_with` supports overlap and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` and returns `text`, `start_byte`, `end_byte` and `tokens` per chunk.
+`chunk_with` supports overlap and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` and returns `text`, `start_byte`, `end_byte` and `tokens` per chunk. Overlap is a target. When repeating text would fill the whole budget, the next chunk starts at the previous end so each chunk covers new bytes.
 
 `token_spans` returns half-open ranges in the original UTF-8 **bytes**. A token may cover part of a character. In Rust use `&text.as_bytes()[range]` for those bytes. Use `chunks` for valid text boundaries. A backend that cannot map tokens to the original input, for example after an NFC rewrite, can return `Error::Unsupported` even when it can count the string.
 

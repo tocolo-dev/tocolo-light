@@ -177,3 +177,41 @@ fn marker_counts_across_the_parallel_threshold() {
         verify();
     }
 }
+
+#[test]
+fn overlap_cannot_repeat_an_already_covered_slice() {
+    use tocolo::{ChunkBoundary, ChunkOptions, Options};
+    let check = |id, text: &str, max_tokens, overlap_tokens, boundary| {
+        let c = Counter::new(id, Options::default()).unwrap();
+        let options = ChunkOptions {
+            max_tokens,
+            overlap_tokens,
+            boundary,
+        };
+        let mut end = 0;
+        for part in c.chunk_with(text, options).unwrap() {
+            assert!(
+                part.start_byte <= end && end < part.end_byte,
+                "{id} chunk {}..{} after {end}",
+                part.start_byte,
+                part.end_byte
+            );
+            assert_eq!(part.text, &text[part.start_byte..part.end_byte]);
+            assert_eq!(part.tokens, c.text_tokens(part.text).unwrap());
+            assert!(part.tokens <= max_tokens);
+            end = part.end_byte;
+        }
+        assert_eq!(end, text.len());
+    };
+    // A zero-token prefix in both the ordinary and indexed search.
+    for n in [30, 360] {
+        let text = " \n".repeat(10) + &"Hello there. ".repeat(n);
+        check("claude-opus-5-5", &text, 8, 2, ChunkBoundary::Paragraph);
+    }
+    // Retokenizing a suffix can spend the entire budget on the overlap.
+    // Cross the byte-span threshold as well as exercising the ordinary search.
+    #[cfg(feature = "bundled-openai")]
+    for n in [3, 100] {
+        check("gpt-4o", &"🫶🏽\n \n\n".repeat(n), 9, 7, ChunkBoundary::Line);
+    }
+}

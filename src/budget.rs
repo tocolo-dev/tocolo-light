@@ -79,7 +79,8 @@ pub enum ChunkBoundary {
 pub struct ChunkOptions {
     /// Maximum token budget per emitted chunk.
     pub max_tokens: u64,
-    /// Number of trailing tokens repeated at the start of the next chunk (must be `< max_tokens`).
+    /// Target number of trailing tokens to repeat (must be `< max_tokens`).
+    /// Overlap may shrink when it would prevent covering new bytes.
     #[serde(default)]
     pub overlap_tokens: u64,
     /// Preferred split boundary within the token window.
@@ -552,6 +553,7 @@ impl Counter {
     }
 
     /// Split text into budgeted chunks with optional token overlap and semantic boundary preference.
+    /// Each chunk extends the covered byte range, even when a tokenizer ignores whitespace.
     pub fn chunk_with<'a>(
         &self,
         text: &'a str,
@@ -594,69 +596,18 @@ impl Counter {
         let mut chunks = Vec::new();
         let mut start = 0;
         while start < text.len() {
-            let remaining = &text[start..];
-            let (max_prefix, max_tokens) =
-                self.fitting_prefix_counted(remaining, options.max_tokens)?;
-            if max_prefix.is_empty() {
-                return Err(Error::Invalid(
-                    "could not fit a nonempty prefix within the chunk budget".into(),
-                ));
-            }
-            let min_snap_tokens = if options.overlap_tokens > 0 {
-                let min_progress = max_tokens
-                    .saturating_sub(options.overlap_tokens)
-                    .div_ceil(2);
-                options.overlap_tokens.saturating_add(min_progress)
-            } else {
-                0
-            };
-            let snapped = if start + max_prefix.len() == text.len() {
-                max_prefix
-            } else {
-                snap_boundary(
-                    max_prefix,
-                    options.boundary,
-                    remaining[max_prefix.len()..].chars().next(),
-                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
-                )
-            };
-            // The search already counted `max_prefix`; recount only when a boundary snapped it.
-            // If shortening un-merges a boundary token and pushes the snapped slice over budget,
-            // or collapses forward progress when overlapping, fall back to `max_prefix`.
-            let (slice, tokens) = if snapped.len() == max_prefix.len() {
-                (max_prefix, max_tokens)
-            } else {
-                let t = self.text_tokens(snapped)?;
-                if t <= options.max_tokens && (options.overlap_tokens == 0 || t >= min_snap_tokens)
-                {
-                    (snapped, t)
-                } else {
-                    (max_prefix, max_tokens)
-                }
-            };
-            let end = start + slice.len();
-            chunks.push(Chunk {
-                text: slice,
-                start_byte: start,
-                end_byte: end,
-                tokens,
-            });
-            if end == text.len() {
-                break;
-            }
-            if options.overlap_tokens == 0 {
-                start = end;
-            } else {
-                let target_step = tokens.saturating_sub(options.overlap_tokens);
-                let step = if target_step == 0 {
-                    slice.ceil_char_boundary(1)
-                } else {
-                    self.fitting_prefix(slice, target_step)?
-                        .len()
-                        .max(slice.ceil_char_boundary(1))
-                };
-                start += step.min(slice.len());
-            }
+            start = append_chunk(
+                &mut chunks,
+                text,
+                start,
+                options,
+                |budget, limit| {
+                    let (part, tokens) =
+                        self.fitting_prefix_counted(&text[start..limit], budget)?;
+                    Ok((start + part.len(), tokens))
+                },
+                |end| self.text_tokens(&text[start..end]),
+            )?;
         }
         Ok(chunks)
     }
@@ -1037,71 +988,14 @@ impl Counter {
                 Ok((low, low_tokens))
             };
 
-            // Step 1: Obtain the verified maximal prefix `(max_prefix, max_tokens)`.
-            let (max_end, max_tokens) = find_fitting_end(options.max_tokens, text.len())?;
-            let max_prefix = &text[start..max_end];
-            if max_prefix.is_empty() {
-                return Err(Error::Invalid(
-                    "could not fit a nonempty prefix within the chunk budget".into(),
-                ));
-            }
-
-            // Step 2: Apply boundary snapping on the verified maximal prefix, matching `chunk_with`.
-            let min_snap_tokens = if options.overlap_tokens > 0 {
-                let min_progress = max_tokens
-                    .saturating_sub(options.overlap_tokens)
-                    .div_ceil(2);
-                options.overlap_tokens.saturating_add(min_progress)
-            } else {
-                0
-            };
-            let snapped = if max_end == text.len() {
-                max_prefix
-            } else {
-                snap_boundary(
-                    max_prefix,
-                    options.boundary,
-                    text[max_end..].chars().next(),
-                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
-                )
-            };
-            let (slice, tokens) = if snapped.len() == max_prefix.len() {
-                (max_prefix, max_tokens)
-            } else {
-                let tok = count_from_start(start + snapped.len())?;
-                if tok <= options.max_tokens
-                    && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
-                {
-                    (snapped, tok)
-                } else {
-                    (max_prefix, max_tokens)
-                }
-            };
-
-            let end = start + slice.len();
-            chunks.push(Chunk {
-                text: slice,
-                start_byte: start,
-                end_byte: end,
-                tokens,
-            });
-            if end == text.len() {
-                break;
-            }
-            if options.overlap_tokens == 0 {
-                start = end;
-            } else {
-                let target_step = tokens.saturating_sub(options.overlap_tokens);
-                let step = if target_step == 0 {
-                    slice.ceil_char_boundary(1)
-                } else {
-                    let (step_end, _) = find_fitting_end(target_step, end)?;
-                    step_end
-                        .saturating_sub(start)
-                        .max(slice.ceil_char_boundary(1))
-                };
-                start += step.min(slice.len());
-            }
+            start = append_chunk(
+                &mut chunks,
+                text,
+                start,
+                options,
+                find_fitting_end,
+                count_from_start,
+            )?;
         }
         Ok(chunks)
     }
@@ -1437,70 +1331,83 @@ impl Counter {
                 Ok((low, low_tokens))
             };
 
-            let (max_end, max_tokens) = find_fitting_end(options.max_tokens, len)?;
-            let max_prefix = &text[start..max_end];
-            if max_prefix.is_empty() {
-                return Err(Error::Invalid(
-                    "could not fit a nonempty prefix within the chunk budget".into(),
-                ));
-            }
-            let min_snap_tokens = if options.overlap_tokens > 0 {
-                let min_progress = max_tokens
-                    .saturating_sub(options.overlap_tokens)
-                    .div_ceil(2);
-                options.overlap_tokens.saturating_add(min_progress)
-            } else {
-                0
-            };
-            let snapped = if max_end == len {
-                max_prefix
-            } else {
-                snap_boundary(
-                    max_prefix,
-                    options.boundary,
-                    text[max_end..].chars().next(),
-                    min_snap_bytes(max_prefix.len(), max_tokens, min_snap_tokens),
-                )
-            };
-            let (slice, tokens) = if snapped.len() == max_prefix.len() {
-                (max_prefix, max_tokens)
-            } else {
-                let tok = count_from_start(start + snapped.len())?;
-                if tok <= options.max_tokens
-                    && (options.overlap_tokens == 0 || tok >= min_snap_tokens)
-                {
-                    (snapped, tok)
-                } else {
-                    (max_prefix, max_tokens)
-                }
-            };
-            let end = start + slice.len();
-            chunks.push(Chunk {
-                text: slice,
-                start_byte: start,
-                end_byte: end,
-                tokens,
-            });
-            if end == len {
-                break;
-            }
-            if options.overlap_tokens == 0 {
-                start = end;
-            } else {
-                let target_step = tokens.saturating_sub(options.overlap_tokens);
-                let step = if target_step == 0 {
-                    slice.ceil_char_boundary(1)
-                } else {
-                    let (step_end, _) = find_fitting_end(target_step, end)?;
-                    step_end
-                        .saturating_sub(start)
-                        .max(slice.ceil_char_boundary(1))
-                };
-                start += step.min(slice.len());
-            }
+            start = append_chunk(
+                &mut chunks,
+                text,
+                start,
+                options,
+                find_fitting_end,
+                count_from_start,
+            )?;
         }
         Ok(Some(chunks))
     }
+}
+
+// All three searches use absolute byte offsets. Only the search and recount
+// depend on the index. Boundary selection and overlap must agree across paths.
+fn append_chunk<'a>(
+    chunks: &mut Vec<Chunk<'a>>,
+    text: &'a str,
+    start: usize,
+    options: ChunkOptions,
+    fit: impl Fn(u64, usize) -> Result<(usize, u64), Error>,
+    count: impl FnOnce(usize) -> Result<u64, Error>,
+) -> Result<usize, Error> {
+    let previous_end = chunks.last().map_or(start, |chunk| chunk.end_byte);
+    let (limit, mut tokens) = fit(options.max_tokens, text.len())?;
+    if limit <= previous_end {
+        // Retokenizing the overlap can consume the entire budget. Retry once
+        // without it instead of emitting a slice already covered by the last chunk.
+        if start < previous_end {
+            return Ok(previous_end);
+        }
+        return Err(Error::Invalid(
+            "could not fit a nonempty prefix within the chunk budget".into(),
+        ));
+    }
+
+    let mut slice = &text[start..limit];
+    let overlap = options.overlap_tokens;
+    if limit < text.len() && options.boundary != ChunkBoundary::Token {
+        let minimum = if overlap == 0 {
+            0
+        } else {
+            overlap + tokens.saturating_sub(overlap).div_ceil(2)
+        };
+        let snapped = snap_boundary(
+            slice,
+            options.boundary,
+            text[limit..].chars().next(),
+            min_snap_bytes(slice.len(), tokens, minimum),
+        );
+        // A shorter slice can cost more when a token no longer merges.
+        if snapped.len() < slice.len() && start + snapped.len() > previous_end {
+            let cost = count(start + snapped.len())?;
+            if (minimum..=options.max_tokens).contains(&cost) {
+                slice = snapped;
+                tokens = cost;
+            }
+        }
+    }
+    let end = start + slice.len();
+    chunks.push(Chunk {
+        text: slice,
+        start_byte: start,
+        end_byte: end,
+        tokens,
+    });
+    // A zero-token run has nothing to repeat. Advancing by a single character
+    // here can revisit an entire whitespace prefix once for every byte in it.
+    if end == text.len() || overlap == 0 || tokens == 0 {
+        return Ok(end);
+    }
+    let first = start + slice.ceil_char_boundary(1);
+    if tokens <= overlap {
+        return Ok(first);
+    }
+    let (next, _) = fit(tokens - overlap, end)?;
+    Ok(next.clamp(first, end))
 }
 
 fn min_snap_bytes(prefix_len: usize, max_tokens: u64, min_snap_tokens: u64) -> usize {
