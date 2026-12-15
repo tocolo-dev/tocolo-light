@@ -1269,6 +1269,24 @@ impl PieceSet {
     }
 
     #[inline(always)]
+    fn contains_packed(&self, packed: u64, len: usize) -> bool {
+        if len >= 2 && self.hot_short[hot_short_index(packed)] == packed {
+            return true;
+        }
+        let mut idx = (hash_packed_short(packed, self.seed) as usize) & self.mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot == packed {
+                return true;
+            }
+            if slot == 0 {
+                return false;
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn contains(&self, bytes: &[u8]) -> bool {
         let len = bytes.len();
         if len == 0 {
@@ -1279,20 +1297,7 @@ impl PieceSet {
         }
         if len <= 7 {
             let packed = pack_short_1_to_7(bytes);
-            if len >= 2 && self.hot_short[hot_short_index(packed)] == packed {
-                return true;
-            }
-            let mut idx = (hash_packed_short(packed, self.seed) as usize) & self.mask;
-            loop {
-                let slot = self.slots[idx];
-                if slot == packed {
-                    return true;
-                }
-                if slot == 0 {
-                    return false;
-                }
-                idx = (idx + 1) & self.mask;
-            }
+            return self.contains_packed(packed, len);
         }
         let h = hash_bytes(bytes, self.seed);
         let target_lo = pack_arena_lo(len, h);
@@ -1326,20 +1331,7 @@ impl PieceSet {
             } else {
                 ((pack_short_1_to_7(rest) & !0xFF) << 8) | (u64::from(lead) << 8) | len as u64
             };
-            if len >= 2 && self.hot_short[hot_short_index(packed)] == packed {
-                return true;
-            }
-            let mut idx = (hash_packed_short(packed, self.seed) as usize) & self.mask;
-            loop {
-                let slot = self.slots[idx];
-                if slot == packed {
-                    return true;
-                }
-                if slot == 0 {
-                    return false;
-                }
-                idx = (idx + 1) & self.mask;
-            }
+            return self.contains_packed(packed, len);
         }
         if len <= 64 {
             let mut buf = [0u8; 64];
@@ -1356,30 +1348,8 @@ impl PieceSet {
 
 #[inline(always)]
 fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-    let len = bytes.len();
-    let mut h = (len as u64 ^ seed).wrapping_mul(K);
-    if len >= 8 {
-        let (chunks, rem) = bytes.as_chunks::<8>();
-        for &c in chunks {
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(c)).wrapping_mul(K);
-        }
-        if !rem.is_empty() {
-            let last = u64::from_le_bytes(*bytes.last_chunk::<8>().unwrap());
-            h = (h.rotate_left(5) ^ last).wrapping_mul(K);
-        }
-    } else if len >= 4 {
-        let lo = u32::from_le_bytes(*bytes.first_chunk::<4>().unwrap()) as u64;
-        let hi = u32::from_le_bytes(*bytes.last_chunk::<4>().unwrap()) as u64;
-        h = (h.rotate_left(5) ^ (lo | (hi << 32))).wrapping_mul(K);
-    } else if len > 0 {
-        let tail = u64::from(bytes[0])
-            | (u64::from(bytes[len >> 1]) << 8)
-            | (u64::from(bytes[len - 1]) << 16);
-        h = (h.rotate_left(5) ^ tail).wrapping_mul(K);
-    }
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    // The piece set uses one extra mixing step before masking the index.
+    let h = super::bpe::hash_bytes(bytes, seed).wrapping_mul(0xff51_afd7_ed55_8ccd);
     h ^ (h >> 29)
 }
 
@@ -2266,7 +2236,64 @@ pub(crate) struct AddedMatcher {
     max_pattern_len: usize,
 }
 
+/// Only added tokens that can invalidate a split. Keep both matching stages
+/// and the lookahead derived from their actual literals together.
+pub(super) struct SplitBlockers {
+    pub(super) raw: Option<AddedMatcher>,
+    pub(super) normalized: Option<AddedMatcher>,
+}
+
+impl SplitBlockers {
+    pub(super) fn new(
+        raw: &[(&str, AddedFlags)],
+        normalized: &[(&str, AddedFlags)],
+        blocks_raw: impl Fn(&str, AddedFlags) -> bool,
+        blocks_normalized: impl Fn(&str, AddedFlags) -> bool,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            raw: AddedMatcher::filtered(raw, blocks_raw)?,
+            normalized: AddedMatcher::filtered(normalized, blocks_normalized)?,
+        })
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.raw.is_none() && self.normalized.is_none()
+    }
+
+    pub(super) fn max_len(&self) -> usize {
+        self.raw
+            .iter()
+            .chain(&self.normalized)
+            .map(AddedMatcher::max_pattern_len)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// A normalized literal is safe to check on raw input only when that
+    /// stage cannot change the relevant matches.
+    #[inline]
+    pub(super) fn permits(&self, text: &str, normalized_matches_raw: bool) -> bool {
+        self.raw.as_ref().is_none_or(|m| !m.has_any_match(text))
+            && self
+                .normalized
+                .as_ref()
+                .is_none_or(|m| normalized_matches_raw && !m.has_any_match(text))
+    }
+}
+
 impl AddedMatcher {
+    pub(super) fn filtered(
+        entries: &[(&str, AddedFlags)],
+        keep: impl Fn(&str, AddedFlags) -> bool,
+    ) -> Result<Option<Self>, Error> {
+        let selected: Vec<_> = entries
+            .iter()
+            .copied()
+            .filter(|&(s, flags)| keep(s, flags))
+            .collect();
+        Self::build(&selected)
+    }
+
     pub(crate) fn build(entries: &[(&str, AddedFlags)]) -> Result<Option<Self>, Error> {
         if entries.is_empty() {
             return Ok(None);
@@ -2776,13 +2803,7 @@ pub(crate) struct ByteLevelBpe {
     /// True when no added token contains a single isolated `' '` (only zero-space or pure `>=2`-space runs),
     /// enabling `alpha | ' ' | alpha` seams on `Gpt2ByteLevel` models (e.g. Granite-small, Cohere, Whisper).
     added_single_space_safe: bool,
-    /// Subset of raw added tokens that actually block newline parallelism (flags or mixed `\n`),
-    /// so documents without those few markers (e.g. `[MASK]`) still parallelize across all cores.
-    added_blocking_raw: Option<AddedMatcher>,
-    /// Subset of normalized added tokens that actually block newline parallelism.
-    added_blocking_norm: Option<AddedMatcher>,
-    /// Max raw byte length of blocking added tokens (for runtime streaming tail margin).
-    blocking_max_len: usize,
+    nl_blockers: SplitBlockers,
     /// Subset of raw added tokens containing `' '` or `'"'` (e.g. MiniMax's 9 multimodal tags,
     /// pplx's `[Q] `/`[D] `, Midm's `</tfoot>"`), enabling runtime inline space/JSON seams when
     /// none of those rare tokens appear in the input.
@@ -2810,7 +2831,7 @@ pub(crate) struct ByteLevelBpe {
     /// tokens, no normalized added tokens), making every `\n | non-\n` boundary a hard cursor barrier
     /// (e.g. `Motif-3`).
     added_nl_lstrip_barrier: bool,
-    /// True when `added_blocking_norm` is the only newline blocker and all its patterns are flag-free
+    /// True when `nl_blockers.normalized` is the only newline blocker and all its patterns are flag-free
     /// (enabling fast local ASCII window newline seams on NFKC models like `Nemotron-3.5-Parse`).
     added_blocking_norm_flag_free: bool,
     /// Upper bound on raw UTF-8 source bytes that a single emitted token can consume (when input
@@ -3446,10 +3467,9 @@ impl ByteLevelBpe {
                 || fl.single_word
                 || (s.contains('\n') && !s.bytes().all(|b| b == b'\n'))
         };
-        let added_no_nl_or_flags = raw_entries
-            .iter()
-            .chain(norm_entries.iter())
-            .all(|&(s, fl)| !is_nl_blocking(s, fl));
+        let nl_blockers =
+            SplitBlockers::new(&raw_entries, &norm_entries, is_nl_blocking, is_nl_blocking)?;
+        let added_no_nl_or_flags = nl_blockers.is_empty();
         let added_nl_safe = matches!(
             normalization,
             Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
@@ -3468,40 +3488,12 @@ impl ByteLevelBpe {
                     && !fl.single_word
                     && (!s.contains('\n') || s.bytes().all(|b| b == b'\n'))
             });
-        let added_blocking_raw = if !added_no_nl_or_flags {
-            let blocking: Vec<(&str, AddedFlags)> = raw_entries
-                .iter()
-                .copied()
-                .filter(|&(s, fl)| is_nl_blocking(s, fl))
-                .collect();
-            AddedMatcher::build(&blocking)?
-        } else {
-            None
-        };
-        let added_blocking_norm = if !added_no_nl_or_flags {
-            let blocking: Vec<(&str, AddedFlags)> = norm_entries
-                .iter()
-                .copied()
-                .filter(|&(s, fl)| is_nl_blocking(s, fl))
-                .collect();
-            AddedMatcher::build(&blocking)?
-        } else {
-            None
-        };
-        let added_blocking_norm_flag_free = !added_no_nl_or_flags
-            && added_blocking_raw.is_none()
-            && added_blocking_norm.is_some()
+        let added_blocking_norm_flag_free = nl_blockers.raw.is_none()
+            && nl_blockers.normalized.is_some()
             && norm_entries
                 .iter()
                 .filter(|&&(s, fl)| is_nl_blocking(s, fl))
                 .all(|&(_, fl)| !fl.lstrip && !fl.rstrip && !fl.single_word);
-        let blocking_max_len = raw_entries
-            .iter()
-            .chain(norm_entries.iter())
-            .filter(|&&(s, fl)| is_nl_blocking(s, fl))
-            .map(|&(s, _)| s.len())
-            .max()
-            .unwrap_or(0);
         // Pure >=2-space runs (`"  "`, ..., `" "*31`) can never overlap an isolated single-space
         // seam (`<non-ws> | ' ' <non-ws>`) or a JSON quote seam (`alpha | '"' [,:\}\]]`), so only
         // quote-bearing or mixed/single-space added tokens block inline seams.
@@ -3634,9 +3626,7 @@ impl ByteLevelBpe {
             added_inline_safe,
             added_no_space_or_quote,
             added_single_space_safe,
-            added_blocking_raw,
-            added_blocking_norm,
-            blocking_max_len,
+            nl_blockers,
             added_blocking_inline_raw,
             blocking_inline_max_len,
             inline_space_cross_prev,
@@ -4005,6 +3995,28 @@ impl ByteLevelBpe {
         (self.stages_nl_safe || self.stages_gpt2_safe) && self.added_nfkc_nl_safe
     }
 
+    /// NFKC may compose adjacent characters. Require ASCII on both sides
+    /// of the newline and after the following character as well.
+    #[inline]
+    pub(crate) fn nfkc_line_boundary(&self, bytes: &[u8], pos: usize, indent: bool) -> bool {
+        use super::bpe::{ascii_line_start, is_ascii_ws};
+        if pos < 2
+            || bytes[pos - 1] != b'\n'
+            || !bytes[pos - 2].is_ascii()
+            || (!self.stages_nl_safe
+                && !self.has_isolated_nl_literal
+                && is_ascii_ws(bytes[pos - 2]))
+        {
+            return false;
+        }
+        if self.has_isolated_nl_literal {
+            return bytes[pos].is_ascii()
+                && !matches!(bytes[pos], b'\n' | b'\r' | b'/')
+                && bytes.get(pos + 1).is_some_and(u8::is_ascii);
+        }
+        ascii_line_start(bytes, pos, indent && self.stages_nl_safe, true)
+    }
+
     #[inline]
     pub(crate) fn can_nfkc_single_space_split(&self) -> bool {
         !self.has_literal_stage
@@ -4030,8 +4042,8 @@ impl ByteLevelBpe {
         self.normalization == Normalization::Nfkc
             && (self.stages_nl_safe || self.stages_gpt2_safe)
             && self.added_blocking_norm_flag_free
-            && self.blocking_max_len > 0
-            && self.blocking_max_len <= 64
+            && self.blocking_max_len() > 0
+            && self.blocking_max_len() <= 64
     }
 
     #[inline]
@@ -4039,7 +4051,8 @@ impl ByteLevelBpe {
         self.is_nfkc_nl_local_safe()
             && window.is_ascii()
             && self
-                .added_blocking_norm
+                .nl_blockers
+                .normalized
                 .as_ref()
                 .is_none_or(|m| !m.has_any_match(window))
     }
@@ -4102,15 +4115,15 @@ impl ByteLevelBpe {
         {
             return false;
         }
-        self.added_nl_safe
-            || (self
-                .added_blocking_raw
-                .as_ref()
-                .is_none_or(|m| !m.has_any_match(text))
-                && self.added_blocking_norm.as_ref().is_none_or(|m| {
-                    (self.normalization == Normalization::Identity || text.is_ascii())
-                        && !m.has_any_match(text)
-                }))
+        self.added_nl_safe || self.permits_runtime_split(text)
+    }
+
+    #[inline]
+    fn permits_runtime_split(&self, text: &str) -> bool {
+        self.nl_blockers.permits(
+            text,
+            self.normalization == Normalization::Identity || text.is_ascii(),
+        )
     }
 
     /// True when no normalized blocking tokens exist and `window` around a `\n | non-ws` seam
@@ -4122,16 +4135,12 @@ impl ByteLevelBpe {
                 self.normalization,
                 Normalization::Identity | Normalization::Nfc | Normalization::RetrievalUnescape
             )
-            && self.added_blocking_norm.is_none()
-            && self
-                .added_blocking_raw
-                .as_ref()
-                .is_none_or(|m| !m.has_any_match(window))
+            && self.nl_blockers.permits(window, false)
     }
 
     #[inline]
     pub(crate) fn blocking_max_len(&self) -> usize {
-        self.blocking_max_len
+        self.nl_blockers.max_len()
     }
 
     #[inline]
@@ -4248,16 +4257,7 @@ impl ByteLevelBpe {
             let static_ok = self.added_nl_safe || self.added_nfkc_nl_safe;
             // When only a few flagged/mixed-newline tokens (e.g. `[MASK]` with `lstrip` on
             // ModernBERT / Granite-small) blocked static parallelism, check only those literals.
-            let runtime_no_blocking = !static_ok
-                && self
-                    .added_blocking_raw
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text))
-                && self.added_blocking_norm.as_ref().is_none_or(|m| {
-                    (self.normalization == Normalization::Identity || text.is_ascii())
-                        && !m.has_any_match(text)
-                });
-            if static_ok || runtime_no_blocking {
+            if static_ok || self.permits_runtime_split(text) {
                 use rayon::prelude::*;
                 let nfkc = self.normalization == Normalization::Nfkc;
                 let allow_inline = !self.has_literal_stage
@@ -4315,7 +4315,7 @@ impl ByteLevelBpe {
                         .sum();
                 }
             } else if self.is_nfkc_nl_local_safe() {
-                let margin = self.blocking_max_len.saturating_add(2);
+                let margin = self.blocking_max_len().saturating_add(2);
                 let isolated_nl = self.has_isolated_nl_literal;
                 let splits = crate::backends::find_parallel_splits(
                     text,
@@ -4328,14 +4328,8 @@ impl ByteLevelBpe {
                                 break;
                             };
                             let cut = pos + rel;
-                            let prev2 = bytes[cut - 2];
-                            let next = bytes[cut];
-                            if prev2 < 0x80
-                                && (isolated_nl || !crate::backends::bpe::is_ascii_ws(prev2))
-                                && next < 0x80
-                                && (isolated_nl || !crate::backends::bpe::is_ascii_ws(next))
-                                && !matches!(next, b'\n' | b'\r' | b'/')
-                                && bytes[cut + 1] < 0x80
+                            if (isolated_nl || !crate::backends::bpe::is_ascii_ws(bytes[cut - 2]))
+                                && self.nfkc_line_boundary(bytes, cut, false)
                             {
                                 let wlo = text.floor_char_boundary(cut.saturating_sub(margin));
                                 let whi = text.ceil_char_boundary(

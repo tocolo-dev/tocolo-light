@@ -1711,32 +1711,17 @@ impl Counter {
                 Engine::HfBpe(bpe) => {
                     backends::bpe::find_safe_bpe_splits(text, chunk_bytes, bpe.can_inline_split())
                 }
-                Engine::HfMetaspaceBpe(bpe) => match bpe.stream_space_cross_prev() {
-                    Some(crosses) => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
-                        text,
-                        crosses,
-                        chunk_bytes,
-                        true,
-                    ),
-                    None => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
-                        text,
-                        &[true; 256],
-                        chunk_bytes,
-                        false,
-                    ),
-                },
+                Engine::HfMetaspaceBpe(bpe) => backends::metaspace::parallel_splits(
+                    text,
+                    chunk_bytes,
+                    bpe.stream_space_cross_prev(),
+                ),
                 #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
-                Engine::SentencePiece(sp) | Engine::Gemini4(sp) => {
-                    match sp.stream_space_cross_prev() {
-                        Some(crosses) => backends::hf_metaspace_bpe::find_safe_metaspace_splits(
-                            text,
-                            crosses,
-                            chunk_bytes,
-                            true,
-                        ),
-                        None => Vec::new(),
-                    }
-                }
+                Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp
+                    .stream_space_cross_prev()
+                    .map_or_else(Vec::new, |crosses| {
+                        backends::metaspace::parallel_splits(text, chunk_bytes, Some(crosses))
+                    }),
                 _ => Vec::new(),
             };
             if splits.len() >= 3 {
@@ -2166,7 +2151,7 @@ impl TokenSpans {
 pub(crate) enum SampleCache<'a, 'c> {
     None,
     MergeUsize(&'c mut backends::bpe::MergeCache<'a, usize>),
-    MergeU64(&'c mut backends::bpe::MergeCache<'a, u64>),
+    Words(&'c mut backends::bpe::WordCache<'a>),
     #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
     MergeSpm(&'c mut backends::bpe::MergeCache<'a, (u64, bool)>),
     Claude(&'c mut claude::ClaudeCache<'a>),
@@ -2187,8 +2172,8 @@ impl Counter {
                 f(&mut sc)
             }
             Engine::HfMetaspaceBpe(_) | Engine::HfUnigram(_) => {
-                let mut c = backends::bpe::MergeCache::<u64>::new();
-                let mut sc = SampleCache::MergeU64(&mut c);
+                let mut c = backends::bpe::WordCache::new();
+                let mut sc = SampleCache::Words(&mut c);
                 f(&mut sc)
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
@@ -2245,10 +2230,10 @@ impl Counter {
                 Ok(bpe.count_ordinary_with_cache(text, c) as u64)
             }
             (Engine::HfBpe(bpe), SampleCache::MergeUsize(c)) => Ok(bpe.count_with_cache(text, c)),
-            (Engine::HfMetaspaceBpe(bpe), SampleCache::MergeU64(c)) => {
+            (Engine::HfMetaspaceBpe(bpe), SampleCache::Words(c)) => {
                 Ok(bpe.count_interior_with_cache(text, c))
             }
-            (Engine::HfUnigram(uni), SampleCache::MergeU64(c)) => {
+            (Engine::HfUnigram(uni), SampleCache::Words(c)) => {
                 Ok(uni.count_interior_with_cache(text, c))
             }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
@@ -2426,7 +2411,7 @@ impl Counter {
         if hi < lo {
             return None;
         }
-        let is_ascii_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
+        use bpe::is_ascii_ws;
         let has_non_ws_in_prefix = |pos: usize, max_pos: usize| -> bool {
             if pos > max_pos {
                 return false;
@@ -2438,10 +2423,9 @@ impl Counter {
             let end = buf.floor_char_boundary(max_pos.saturating_add(1).min(bytes.len()));
             pos < end && buf[pos..end].chars().any(|c| !c.is_whitespace())
         };
-        let is_safe_nl_next = |pos: usize| -> bool {
-            let b = bytes[pos];
-            if b < 0x80 {
-                !is_ascii_ws(b) && b != b'/'
+        let safe_line_start = |pos: usize, indent: bool| -> bool {
+            if bytes[pos].is_ascii() {
+                bpe::ascii_line_start(bytes, pos, indent, false)
             } else if buf.is_char_boundary(pos) {
                 buf[pos..].chars().next().is_some_and(|ch| {
                     !ch.is_whitespace()
@@ -2456,67 +2440,45 @@ impl Counter {
                 false
             }
         };
-        // Search in one reverse pass. The next scan resumes near max_cut,
-        // even after a flush. Preferring an early newline to a
-        // later inline seam would strand the whole intervening paragraph.
-        let find_bpe_seam = |inline: bool, indented_nl: bool, json: bool, max_pos: usize| {
-            (lo..=max_pos).rev().find(|&pos| {
-                let prev = bytes[pos - 1];
-                if prev == b'\n' {
-                    if is_safe_nl_next(pos) {
-                        return true;
-                    }
-                    // On `\s*[\r\n]+`-isolated BPEs with no flag/mixed-`\n` added tokens,
-                    // indented lines (`\n    code`) are proven zero-crossing seams as long as a
-                    // non-whitespace non-`/` ASCII byte follows the leading spaces.
-                    if indented_nl && bytes[pos] == b' ' {
-                        let mut p = pos + 1;
-                        let lim = (pos + 64).min(bytes.len());
-                        while p < lim && bytes[p] == b' ' {
-                            p += 1;
-                        }
-                        return p < bytes.len()
-                            && bytes[p] < 0x80
-                            && !is_ascii_ws(bytes[p])
-                            && bytes[p] != b'/';
-                    }
-                    return false;
-                }
-                if !inline || pos + 1 >= bytes.len() {
-                    return false;
-                }
-                let next = bytes[pos + 1];
-                if bytes[pos] == b' '
-                    && (prev.is_ascii_alphanumeric()
-                        || (prev.is_ascii_punctuation() && prev != b'\''))
-                    && next < 0x80
-                    && !is_ascii_ws(next)
-                    && next != b'/'
-                    && next != b'\''
-                {
-                    return true;
-                }
-                json && prev.is_ascii_alphabetic()
-                    && bytes[pos] == b'"'
-                    && matches!(next, b',' | b':' | b'}' | b']')
-            })
+        let inline_space = |pos: usize, alpha: bool| {
+            let prev = bytes[pos - 1];
+            bytes[pos] == b' '
+                && ((alpha && prev.is_ascii_alphabetic())
+                    || prev.is_ascii_digit()
+                    || (prev.is_ascii_punctuation() && prev != b'\''))
+                && bytes
+                    .get(pos + 1)
+                    .is_some_and(|&b| b.is_ascii() && !is_ascii_ws(b) && !matches!(b, b'/' | b'\''))
+        };
+        let json_cut = |pos: usize| {
+            bytes
+                .get(pos + 1)
+                .is_some_and(|&next| bpe::json_boundary(bytes[pos - 1], bytes[pos], next))
+        };
+        // Prefer the latest usable boundary, even when it follows a newline.
+        let bpe_cut = |pos: usize, inline: bool, indent: bool, json: bool| {
+            if bytes[pos - 1] == b'\n' {
+                return safe_line_start(pos, indent);
+            }
+            inline && (inline_space(pos, true) || (json && json_cut(pos)))
+        };
+        let find_bpe_seam = |inline, indent, json, max_pos| {
+            (lo..=max_pos)
+                .rev()
+                .find(|&pos| bpe_cut(pos, inline, indent, json))
+        };
+        let gpt2_cut = |pos: usize, single_space: bool| {
+            if bytes[pos - 1] == b'\n' {
+                pos >= 2
+                    && bytes[pos - 2].is_ascii()
+                    && !is_ascii_ws(bytes[pos - 2])
+                    && bpe::ascii_line_start(bytes, pos, false, false)
+            } else {
+                single_space && bpe::gpt2_space(bytes, pos)
+            }
         };
         let find_metaspace_seam = |crosses: Option<&[bool; 256]>, max_pos: usize| {
-            (lo..=max_pos).rev().find(|&pos| {
-                let prev = bytes[pos - 1];
-                let b = bytes[pos];
-                if b == b' '
-                    && prev != b' '
-                    && crosses.is_some_and(|table| !table[prev as usize])
-                    && (pos < 3 || &bytes[pos - 3..pos] != backends::SP_BYTES)
-                {
-                    return true;
-                }
-                prev == b'\n'
-                    && !matches!(b, b'\n' | b'\r')
-                    && buf.is_char_boundary(pos)
-                    && !bytes[pos..].starts_with(backends::SP_BYTES)
-            })
+            backends::metaspace::last_boundary(bytes, lo, max_pos, crosses)
         };
         let local_window = |pos: usize, margin: usize| -> &str {
             let win_lo = buf.floor_char_boundary(pos.saturating_sub(margin));
@@ -2539,21 +2501,7 @@ impl Counter {
                 (lo..=hi).rev().find(|&pos| {
                     let prev = bytes[pos - 1];
                     if prev == b'\n' {
-                        if is_safe_nl_next(pos) {
-                            return true;
-                        }
-                        if bytes[pos] == b' ' {
-                            let mut p = pos + 1;
-                            let lim = (pos + 64).min(bytes.len());
-                            while p < lim && bytes[p] == b' ' {
-                                p += 1;
-                            }
-                            return p < bytes.len()
-                                && bytes[p] < 0x80
-                                && !is_ascii_ws(bytes[p])
-                                && bytes[p] != b'/';
-                        }
-                        return false;
+                        return safe_line_start(pos, true);
                     }
                     if pos + 1 >= bytes.len() {
                         return false;
@@ -2568,85 +2516,24 @@ impl Counter {
                     {
                         return true;
                     }
-                    prev.is_ascii_alphabetic()
-                        && bytes[pos] == b'"'
-                        && matches!(next, b',' | b':' | b'}' | b']')
+                    json_cut(pos)
                 })
             }
             Engine::GrokWords(_) => find_bpe_seam(true, true, true, hi),
             Engine::Inkling(enc) if enc.is_o200k_fast() => find_bpe_seam(true, true, true, hi),
-            Engine::NovaDigits => (lo..=hi).rev().find(|&pos| {
-                let prev = bytes[pos - 1];
-                if prev.is_ascii_digit() {
-                    return true;
-                }
-                if prev == b'\n' {
-                    if is_safe_nl_next(pos) {
-                        return true;
-                    }
-                    if bytes[pos] == b' ' {
-                        let mut p = pos + 1;
-                        let lim = (pos + 64).min(bytes.len());
-                        while p < lim && bytes[p] == b' ' {
-                            p += 1;
-                        }
-                        return p < bytes.len()
-                            && bytes[p] < 0x80
-                            && !is_ascii_ws(bytes[p])
-                            && bytes[p] != b'/';
-                    }
-                    return false;
-                }
-                if pos + 1 >= bytes.len() {
-                    return false;
-                }
-                let next = bytes[pos + 1];
-                (bytes[pos] == b' '
-                    && (prev.is_ascii_alphanumeric()
-                        || (prev.is_ascii_punctuation() && prev != b'\''))
-                    && next < 0x80
-                    && !is_ascii_ws(next)
-                    && next != b'/'
-                    && next != b'\'')
-                    || (prev.is_ascii_alphabetic()
-                        && bytes[pos] == b'"'
-                        && matches!(next, b',' | b':' | b'}' | b']'))
-            }),
+            Engine::NovaDigits => (lo..=hi)
+                .rev()
+                .find(|&pos| bytes[pos - 1].is_ascii_digit() || bpe_cut(pos, true, true, true)),
             Engine::HfBpe(bpe) if bpe.can_nl_split() => {
                 if bpe.can_inline_space_split() {
                     find_bpe_seam(true, bpe.stages_nl_safe(), false, hi)
                 } else if !bpe.stages_inline_safe() && bpe.can_punct_space_split() {
-                    let indented_nl = bpe.stages_nl_safe();
                     (lo..=hi).rev().find(|&pos| {
-                        let prev = bytes[pos - 1];
-                        if prev == b'\n' {
-                            if is_safe_nl_next(pos) {
-                                return true;
-                            }
-                            if indented_nl && bytes[pos] == b' ' {
-                                let mut p = pos + 1;
-                                let lim = (pos + 64).min(bytes.len());
-                                while p < lim && bytes[p] == b' ' {
-                                    p += 1;
-                                }
-                                return p < bytes.len()
-                                    && bytes[p] < 0x80
-                                    && !is_ascii_ws(bytes[p])
-                                    && bytes[p] != b'/';
-                            }
-                            return false;
+                        if bytes[pos - 1] == b'\n' {
+                            safe_line_start(pos, bpe.stages_nl_safe())
+                        } else {
+                            inline_space(pos, false)
                         }
-                        if pos + 1 >= bytes.len() {
-                            return false;
-                        }
-                        let next = bytes[pos + 1];
-                        bytes[pos] == b' '
-                            && ((prev.is_ascii_punctuation() && prev != b'\'')
-                                || prev.is_ascii_digit())
-                            && next < 0x80
-                            && !is_ascii_ws(next)
-                            && next != b'/'
-                            && next != b'\''
                     })
                 } else if bpe.blocking_inline_max_len() > 0 && bpe.blocking_inline_max_len() <= 128
                 {
@@ -2661,35 +2548,9 @@ impl Counter {
                     (lo..=hi).rev().find(|&pos| {
                         let prev = bytes[pos - 1];
                         if prev == b'\n' {
-                            if is_safe_nl_next(pos) {
-                                return true;
-                            }
-                            if indented_nl && bytes[pos] == b' ' {
-                                let mut p = pos + 1;
-                                let lim = (pos + 64).min(bytes.len());
-                                while p < lim && bytes[p] == b' ' {
-                                    p += 1;
-                                }
-                                return p < bytes.len()
-                                    && bytes[p] < 0x80
-                                    && !is_ascii_ws(bytes[p])
-                                    && bytes[p] != b'/';
-                            }
-                            return false;
+                            return safe_line_start(pos, indented_nl);
                         }
-                        if pos + 1 >= bytes.len() {
-                            return false;
-                        }
-                        let next = bytes[pos + 1];
-                        if !(bytes[pos] == b' '
-                            && ((allow_alpha && prev.is_ascii_alphabetic())
-                                || (prev.is_ascii_punctuation() && prev != b'\'')
-                                || prev.is_ascii_digit())
-                            && next < 0x80
-                            && !is_ascii_ws(next)
-                            && next != b'/'
-                            && next != b'\'')
-                        {
+                        if !inline_space(pos, allow_alpha) {
                             return false;
                         }
                         if !bpe.inline_space_crosses_prev(prev) {
@@ -2712,77 +2573,26 @@ impl Counter {
                         && !matches!(bytes[pos], b'\n' | b'\r' | b'/')
                 })
             }
-            Engine::HfBpe(bpe) if bpe.can_nfkc_nl_split() => {
-                let stages_nl = bpe.stages_nl_safe();
-                let isolated_nl = bpe.has_isolated_nl_literal();
-                let single_sp = bpe.can_nfkc_single_space_split();
-                (lo..=hi).rev().find(|&pos| {
-                    let prev = bytes[pos - 1];
-                    if prev == b'\n' {
-                        if pos < 2
-                            || bytes[pos - 2] >= 0x80
-                            || (!(stages_nl || isolated_nl) && is_ascii_ws(bytes[pos - 2]))
-                        {
-                            return false;
-                        }
-                        let b = bytes[pos];
-                        if b < 0x80
-                            && (isolated_nl || !is_ascii_ws(b))
-                            && !matches!(b, b'\n' | b'\r' | b'/')
-                            && pos + 1 < bytes.len()
-                            && bytes[pos + 1] < 0x80
-                        {
-                            return true;
-                        }
-                        if stages_nl && b == b' ' {
-                            let mut p = pos + 1;
-                            let lim = (pos + 64).min(bytes.len());
-                            while p < lim && bytes[p] == b' ' {
-                                p += 1;
-                            }
-                            return p + 1 < bytes.len()
-                                && bytes[p] < 0x80
-                                && !is_ascii_ws(bytes[p])
-                                && bytes[p] != b'/'
-                                && bytes[p + 1] < 0x80;
-                        }
-                        return false;
+            Engine::HfBpe(bpe) if bpe.can_nfkc_nl_split() || bpe.is_nfkc_nl_local_safe() => {
+                let local = !bpe.can_nfkc_nl_split();
+                let margin = bpe.blocking_max_len().saturating_add(4);
+                let lim = if local && !whole_doc_verified {
+                    hi.min(bytes.len().saturating_sub(margin))
+                } else {
+                    hi
+                };
+                let single_space = !local && bpe.can_nfkc_single_space_split();
+                (lo..=lim).rev().find(|&pos| {
+                    if bytes[pos - 1] == b'\n' {
+                        return bpe.nfkc_line_boundary(bytes, pos, !local)
+                            && (!local || bpe.can_nfkc_nl_split_local(local_window(pos, margin)));
                     }
-                    single_sp
-                        && prev.is_ascii_alphabetic()
+                    single_space
+                        && bytes[pos - 1].is_ascii_alphabetic()
                         && bytes[pos] == b' '
                         && pos + 2 < bytes.len()
                         && bytes[pos + 1].is_ascii_alphabetic()
-                        && bytes[pos + 2] < 0x80
-                })
-            }
-            Engine::HfBpe(bpe) if bpe.is_nfkc_nl_local_safe() => {
-                let margin = bpe.blocking_max_len().saturating_add(4);
-                let lim = if whole_doc_verified {
-                    hi
-                } else {
-                    hi.min(bytes.len().saturating_sub(margin))
-                };
-                if lim < lo {
-                    return None;
-                }
-                let isolated_nl = bpe.has_isolated_nl_literal();
-                let stages_nl = bpe.stages_nl_safe();
-                (lo..=lim).rev().find(|&pos| {
-                    if bytes[pos - 1] != b'\n'
-                        || pos < 2
-                        || bytes[pos - 2] >= 0x80
-                        || (!(stages_nl || isolated_nl) && is_ascii_ws(bytes[pos - 2]))
-                    {
-                        return false;
-                    }
-                    let b = bytes[pos];
-                    let next_ok = b < 0x80
-                        && (isolated_nl || !is_ascii_ws(b))
-                        && !matches!(b, b'\n' | b'\r' | b'/')
-                        && pos + 1 < bytes.len()
-                        && bytes[pos + 1] < 0x80;
-                    next_ok && bpe.can_nfkc_nl_split_local(local_window(pos, margin))
+                        && bytes[pos + 2].is_ascii()
                 })
             }
             Engine::HfBpe(bpe) if bpe.can_line_ends_inline_split() => {
@@ -2800,51 +2610,14 @@ impl Counter {
             }
             Engine::HfBpe(bpe) if bpe.can_gpt2_nl_split() => {
                 let single_sp = bpe.can_gpt2_single_space_split();
-                (lo..=hi).rev().find(|&pos| {
-                    let prev = bytes[pos - 1];
-                    if prev == b'\n' {
-                        return pos >= 2
-                            && bytes[pos - 2] < 0x80
-                            && !is_ascii_ws(bytes[pos - 2])
-                            && bytes[pos] < 0x80
-                            && !is_ascii_ws(bytes[pos])
-                            && bytes[pos] != b'/';
-                    }
-                    single_sp
-                        && bytes[pos] == b' '
-                        && prev < 0x80
-                        && !is_ascii_ws(prev)
-                        && pos + 2 < bytes.len()
-                        && (bytes[pos + 1].is_ascii_alphabetic()
-                            || (bytes[pos + 1].is_ascii_punctuation() && bytes[pos + 1] != b'\''))
-                        && bytes[pos + 2] < 0x80
-                })
+                (lo..=hi).rev().find(|&pos| gpt2_cut(pos, single_sp))
             }
             Engine::HfBpe(bpe) => {
                 let gpt2 = bpe.is_gpt2_safe();
                 let single_sp = gpt2 && bpe.can_gpt2_single_space_split();
                 let find_cand = |max_pos: usize, allow_indented_nl: bool| {
                     if gpt2 {
-                        (lo..=max_pos).rev().find(|&pos| {
-                            let prev = bytes[pos - 1];
-                            if prev == b'\n' {
-                                return pos >= 2
-                                    && bytes[pos - 2] < 0x80
-                                    && !is_ascii_ws(bytes[pos - 2])
-                                    && bytes[pos] < 0x80
-                                    && !is_ascii_ws(bytes[pos])
-                                    && bytes[pos] != b'/';
-                            }
-                            single_sp
-                                && bytes[pos] == b' '
-                                && prev < 0x80
-                                && !is_ascii_ws(prev)
-                                && pos + 2 < bytes.len()
-                                && (bytes[pos + 1].is_ascii_alphabetic()
-                                    || (bytes[pos + 1].is_ascii_punctuation()
-                                        && bytes[pos + 1] != b'\''))
-                                && bytes[pos + 2] < 0x80
-                        })
+                        (lo..=max_pos).rev().find(|&pos| gpt2_cut(pos, single_sp))
                     } else {
                         find_bpe_seam(
                             bpe.can_inline_split_runtime(),
@@ -2869,23 +2642,10 @@ impl Counter {
                     return Some(cand);
                 }
                 (lo..=cand).rev().find(|&pos| {
-                    let prev = bytes[pos - 1];
-                    let safe_pos = if prev == b'\n' {
-                        (!gpt2
-                            || (pos >= 2 && bytes[pos - 2] < 0x80 && !is_ascii_ws(bytes[pos - 2])))
-                            && bytes[pos] < 0x80
-                            && !is_ascii_ws(bytes[pos])
-                            && bytes[pos] != b'/'
+                    let safe_pos = if gpt2 {
+                        gpt2_cut(pos, single_sp)
                     } else {
-                        single_sp
-                            && bytes[pos] == b' '
-                            && prev < 0x80
-                            && !is_ascii_ws(prev)
-                            && pos + 2 < bytes.len()
-                            && (bytes[pos + 1].is_ascii_alphabetic()
-                                || (bytes[pos + 1].is_ascii_punctuation()
-                                    && bytes[pos + 1] != b'\''))
-                            && bytes[pos + 2] < 0x80
+                        bytes[pos - 1] == b'\n' && bpe::ascii_line_start(bytes, pos, false, false)
                     };
                     safe_pos && bpe.can_nl_split_local_raw(local_window(pos, margin))
                 })
@@ -2954,18 +2714,8 @@ impl Counter {
             Engine::SentencePiece(sp) if sp.can_stream_precompiled_bpe() => (lo..=hi)
                 .rev()
                 .find(|&pos| sp.is_precompiled_bpe_seam(bytes, pos)),
-            Engine::WordPiece(wp) if wp.can_ws_split() => {
-                for pos in (lo..=hi).rev() {
-                    if matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
-                        && buf.is_char_boundary(pos)
-                    {
-                        return Some(pos);
-                    }
-                }
-                None
-            }
             Engine::WordPiece(wp) => {
-                if whole_doc_verified {
+                if whole_doc_verified || wp.can_ws_split() {
                     return (lo..=hi).rev().find(|&pos| {
                         matches!(bytes[pos - 1], b' ' | b'\t' | b'\n' | b'\r')
                             && buf.is_char_boundary(pos)
@@ -2997,11 +2747,8 @@ impl Counter {
             Engine::ClaudeLegacy => (lo.max(2)..=hi)
                 .rev()
                 .find(|&pos| backends::claude_legacy::is_safe_seam(bytes, pos)),
-            Engine::HfUnigram(uni) if uni.can_seam_split_static() => {
-                (lo..=hi).rev().find(|&pos| uni.is_safe_seam_at(bytes, pos))
-            }
             Engine::HfUnigram(uni) => {
-                if whole_doc_verified {
+                if whole_doc_verified || uni.can_seam_split_static() {
                     return (lo..=hi).rev().find(|&pos| uni.is_safe_seam_at(bytes, pos));
                 }
                 let margin = uni.blocking_max_len().saturating_add(4);

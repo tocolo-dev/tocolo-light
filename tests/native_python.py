@@ -195,6 +195,17 @@ if os.environ.get("TOCOLO_TEST_CACHE"):
         assert gateway.user_message("Hello")["tokens"] == 86
 
 if cache := os.environ.get("TOCOLO_TEST_CACHE"):
+    # Reference tokenizer.json without truncation. The single-input template adds
+    # two markers. Exercise both directions of an erroneous context decision.
+    with Counter("Alibaba-NLP/gte-multilingual-base", cache=cache, exact_text=True) as gte:
+        lines = json.loads((fixtures / "segmentation.json").read_bytes())
+        doc = lines["word_first"] * 585
+        log = lines["suffix_first"] * 546
+        for text, total in [(doc + "!", 8193), (log, 8192)]:
+            request = {"messages": [{"role": "user", "content": [{"type": "text", "text": text}]}]}
+            assert gte.text_tokens(text) == total - 2
+            assert gte.count_request(request)["total"] == total
+            assert gte.profile_request(request)["context"]["fits"] == (total <= 8192)
     with Counter("nvidia/canary-qwen-2.5b", cache=cache, exact_text=True) as canary:
         assert canary.text("<|audioplaceholder|>")["tokens"] == 1
     with Counter("grok-4.20-multi-agent-0309", cache=cache) as multi:

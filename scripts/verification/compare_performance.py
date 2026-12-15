@@ -87,6 +87,11 @@ def workloads(extended=False):
             # Includes client dispatch, validation and the C call. No BPE work.
             yield model, "empty-scalar", "", 500
         passage = (ROOT / "docs/i18n/README.ko.md").read_text(encoding="utf-8")[:3500]
+        # About 330 KiB with unequal work per partition at four and eight workers.
+        multilingual = "\n".join((passage, code[:512], mixed[:512]))
+        multilingual *= 1 + (320 * 1024) // len(multilingual.encode())
+        for model in ("gpt-4o", QWEN4, "text-embedding-3-small"):
+            yield model, "long-multilingual", multilingual, 1
         for model in EXTENDED:
             yield (
                 model,

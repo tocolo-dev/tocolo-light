@@ -122,9 +122,14 @@ class PairedTimings(unittest.TestCase):
             {"WordPiece", "Unigram", "SentencePiece", "Metaspace BPE"}
             <= set(EXTENDED.values())
         )
+        long_docs = {m: text for m, label, text, _ in cases if label == "long-multilingual"}
+        self.assertEqual(
+            set(long_docs), {"gpt-4o", "Qwen/Qwen4-35B-A3B", "text-embedding-3-small"}
+        )
+        self.assertGreater(len(long_docs["gpt-4o"].encode()), 320 * 1024)
         for model in EXTENDED:
-            self.assertEqual(
-                {"query", "document", "empty-scalar"},
-                {label for m, label, *_ in cases if model == m},
-            )
+            expected = {"query", "document", "empty-scalar"}
+            if model in long_docs:
+                expected.add("long-multilingual")
+            self.assertEqual(expected, {label for m, label, *_ in cases if model == m})
         self.assertTrue(any(catalog[m]["task"] == "embedding" for m in EXTENDED))

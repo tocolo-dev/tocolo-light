@@ -7,7 +7,34 @@ const BLOCK: usize = 2048;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
-pub(crate) struct Cache(Mutex<Option<Box<Snapshot>>>);
+pub(crate) struct Cache(Mutex<Revision>);
+
+#[derive(Default)]
+struct Revision {
+    generation: u64,
+    snapshot: Option<Box<Snapshot>>,
+}
+
+impl Cache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Revision> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // Start every call here, including clears and inputs that cannot be indexed.
+    // Never hold the lock while running tokenizers or waiting for a Rayon worker.
+    fn begin(&self) -> (u64, Option<Box<Snapshot>>) {
+        let mut state = self.lock();
+        state.generation = state.generation.wrapping_add(1);
+        (state.generation, state.snapshot.take())
+    }
+
+    fn publish(&self, generation: u64, snapshot: Box<Snapshot>) {
+        let mut state = self.lock();
+        if state.generation == generation {
+            state.snapshot = Some(snapshot);
+        }
+    }
+}
 
 // Cloning a handle must never share or copy the caller's document.
 impl Clone for Cache {
@@ -36,13 +63,15 @@ impl Counter {
     /// Opts this handle into retaining the last eligible input (at most 4 MiB).
     /// Pass an empty string to discard it. Clones start empty. Ordinary counting
     /// and streaming do not populate or consult the cache. Use a separate handle
-    /// for each document for the best reuse. Concurrent recounts are serialized.
+    /// for each document for the best reuse. Calls may compute concurrently.
+    /// Only the latest call to begin a revision may retain it. Clearing the
+    /// cache prevents earlier calls from restoring their document.
     ///
     /// Only whole, unchanged regions separated by verified tokenizer boundaries
     /// are reused. Other inputs fall back to full counting. The byte comparison
     /// still scans unchanged content. No hashes or caller-supplied deltas are trusted.
     pub fn recount(&self, text: &str) -> Result<Count, Error> {
-        let mut guard = self.revisions.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (generation, previous) = self.revisions.begin();
         let eligible = match self.engine.as_ref() {
             Engine::Bpe(bpe) => bpe.is_nl_safe(),
             Engine::Ranked(bpe) | Engine::DashScope(bpe) => bpe.is_nl_safe(),
@@ -55,14 +84,10 @@ impl Counter {
             _ => false,
         };
         if !eligible || !(BLOCK * 2..=MAX_BYTES).contains(&text.len()) {
-            *guard = None;
-            drop(guard);
+            drop(previous);
             return self.text(text);
         }
-        // Taking the entry first discards incomplete work on error/panic and lets us release
-        // the mutex before running normalization and tokenization so concurrent callers do not block.
-        let mut snapshot = guard.take().unwrap_or_default();
-        drop(guard);
+        let mut snapshot = previous.unwrap_or_default();
         let tokens = if matches!(self.engine.as_ref(), Engine::DashScope(_)) {
             let (normalized, windows) = ranked::dashscope_layout(text);
             if !(BLOCK * 2..=MAX_BYTES).contains(&normalized.len()) {
@@ -73,8 +98,7 @@ impl Counter {
             snapshot.update(self, text, None)?
         };
         if snapshot.parts.len() > 1 {
-            let mut guard = self.revisions.0.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = Some(snapshot);
+            self.revisions.publish(generation, snapshot);
         }
         Ok(Count {
             tokens,
@@ -264,7 +288,7 @@ mod tests {
     fn document_retention_is_local_bounded_and_explicit() {
         let counter = Counter::new("gpt-4o", Options::default()).unwrap();
         let doc = "word and sentence\n".repeat(2000);
-        let empty = |c: &Counter| c.revisions.0.lock().unwrap().is_none();
+        let empty = |c: &Counter| c.revisions.lock().snapshot.is_none();
         counter.text(&doc).unwrap();
         assert!(empty(&counter));
         let mut edited = doc.clone();
@@ -277,8 +301,8 @@ mod tests {
                 counter.recount(&edited).unwrap(),
                 counter.text(&edited).unwrap()
             );
-            let guard = counter.revisions.0.lock().unwrap();
-            let snap = guard.as_ref().unwrap();
+            let guard = counter.revisions.lock();
+            let snap = guard.snapshot.as_ref().unwrap();
             assert_eq!(snap.source, edited);
             assert!(snap.parts.len() <= edited.len() / BLOCK + 1);
         }
@@ -287,6 +311,32 @@ mod tests {
         counter.recount(&doc).unwrap();
         counter.recount(&"abc ".repeat(MAX_BYTES / 4 + 1)).unwrap();
         assert!(empty(&counter));
+    }
+
+    #[test]
+    #[cfg(feature = "bundled-openai")]
+    fn a_late_recount_cannot_undo_a_clear_or_replace_a_newer_revision() {
+        let counter = Counter::new("gpt-4o", Options::default()).unwrap();
+        let first = "old draft\n".repeat(2000);
+        let second = "new draft\n".repeat(2000);
+        for latest in ["", "short", &second] {
+            counter.recount(&first).unwrap();
+            // Pause the older call between taking its input and publishing the result.
+            let (generation, pending) = counter.revisions.begin();
+            let pending = pending.unwrap();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| counter.recount(latest).unwrap())
+                    .join()
+                    .unwrap();
+            });
+            counter.revisions.publish(generation, pending);
+            let guard = counter.revisions.lock();
+            assert_eq!(
+                guard.snapshot.as_ref().map(|s| s.source.as_str()),
+                (latest == second).then_some(second.as_str())
+            );
+        }
     }
 
     #[test]
@@ -320,8 +370,11 @@ mod tests {
             let actual = counter.recount(&doc).unwrap();
             assert_eq!(actual.tokens, expected);
             assert_eq!(actual, counter.text(&doc).unwrap());
-            let guard = counter.revisions.0.lock().unwrap();
-            let snapshot = guard.as_ref().expect("expected an indexed revision");
+            let guard = counter.revisions.lock();
+            let snapshot = guard
+                .snapshot
+                .as_ref()
+                .expect("expected an indexed revision");
             let mut end = 0;
             let edges = snapshot
                 .parts
@@ -360,8 +413,9 @@ mod tests {
             // byte boundaries. A silent fallback to full counting would also
             // produce correct totals but leave this path untested.
             let cut = {
-                let guard = c.revisions.0.lock().unwrap();
+                let guard = c.revisions.lock();
                 guard
+                    .snapshot
                     .as_ref()
                     .unwrap_or_else(|| panic!("no snapshot for {model}"))
                     .parts[0]
@@ -392,7 +446,7 @@ mod tests {
             "foo\nbar\r\n".repeat(1650),
         ] {
             counter.recount(&doc).unwrap();
-            let cut = counter.revisions.0.lock().unwrap().as_ref().unwrap().parts[0].len;
+            let cut = counter.revisions.lock().snapshot.as_ref().unwrap().parts[0].len;
             for replacement in [" ", "/", "\r", "\n", "\u{301}", "\u{a0}", "🚲", "123", ""] {
                 for pos in cut - 2..=cut + 2 {
                     let mut edit = doc.clone();

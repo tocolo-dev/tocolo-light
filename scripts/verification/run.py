@@ -380,6 +380,15 @@ def run(args):
                     "--no-default-features",
                     "--lib",
                 ],
+                "native-spm": [
+                    "cargo",
+                    "check",
+                    "--locked",
+                    "--no-default-features",
+                    "--features",
+                    "ffi,native-spm",
+                    "--lib",
+                ],
                 "wasm": [
                     "cargo",
                     "check",

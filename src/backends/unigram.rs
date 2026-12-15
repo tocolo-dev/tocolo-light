@@ -2,14 +2,14 @@
 //! (`BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `intfloat/multilingual-e5-large`).
 use crate::Error;
 use crate::backends::hf_bpe::{
-    AddedFlags, AddedMatcher, BorrowedStr, PieceSet, RawAddedToken, deserialize_hf_json,
-    json_bytes_hint,
+    AddedFlags, AddedMatcher, BorrowedStr, PieceSet, RawAddedToken, SplitBlockers,
+    deserialize_hf_json, json_bytes_hint,
 };
 use crate::backends::hf_metaspace_bpe::{
     NormStep, RawNorm, apply_norm_steps, apply_norm_steps_tracked, parse_norm_steps,
 };
-use crate::backends::metaspace::PrependScheme;
-use crate::backends::{SP_BYTES, bpe::MergeCache};
+use crate::backends::metaspace::{self, PrependScheme};
+use crate::backends::{SP_BYTES, bpe::WordCache};
 use serde::Deserialize;
 use std::borrow::Cow;
 
@@ -750,11 +750,7 @@ pub(crate) struct HfUnigram {
     ascii_fast_norm: AsciiFastNorm,
     can_parallel_space_split: bool,
     can_parallel_norm_ok: bool,
-    /// Only the subset of added tokens blocking `can_parallel_space_split` (e.g. `▁<extra_id_*>`
-    /// on mDeBERTa), so documents containing `[UNK]`/`[CLS]` without those markers still parallelize.
-    added_blocking_raw: Option<AddedMatcher>,
-    added_blocking_norm: Option<AddedMatcher>,
-    blocking_max_len: usize,
+    blockers: SplitBlockers,
     added_lstrip_ascii: [bool; 128],
 }
 
@@ -961,57 +957,12 @@ impl HfUnigram {
         let unk_score = min_score - K_UNK_PENALTY;
         let (trie, sorted) = ByteTrie::build(vocab, unk_id, unk_score)?;
 
-        let mut added_lstrip_ascii = [false; 128];
-        let mut has_non_ascii_lstrip = false;
-        for (s, fl) in raw_entries.iter().chain(norm_entries.iter()) {
-            if fl.lstrip
-                && let Some(&b) = s.as_bytes().first()
-            {
-                if b < 128 {
-                    added_lstrip_ascii[b as usize] = true;
-                } else {
-                    has_non_ascii_lstrip = true;
-                }
-            }
-        }
+        let (added_lstrip_ascii, has_non_ascii_lstrip) =
+            metaspace::lstrip_starts(&raw_entries, &norm_entries);
         let is_blocking = |s: &str, fl: AddedFlags| -> bool {
             fl.rstrip || fl.single_word || s.contains(' ') || s.contains('▁') || s.contains('\n')
         };
-        let added_safe = raw_entries
-            .iter()
-            .chain(norm_entries.iter())
-            .all(|&(s, fl)| !is_blocking(s, fl));
-        let added_blocking_raw = if !added_safe {
-            let blocking: Vec<(&str, AddedFlags)> = raw_entries
-                .iter()
-                .copied()
-                .filter(|&(s, fl)| is_blocking(s, fl))
-                .collect();
-            AddedMatcher::build(&blocking)?
-        } else {
-            None
-        };
-        let added_blocking_norm = if !added_safe {
-            let blocking: Vec<(&str, AddedFlags)> = norm_entries
-                .iter()
-                .copied()
-                .filter(|&(s, fl)| is_blocking(s, fl))
-                .collect();
-            AddedMatcher::build(&blocking)?
-        } else {
-            None
-        };
-        let blocking_max_len = if !added_safe {
-            raw_entries
-                .iter()
-                .chain(norm_entries.iter())
-                .filter(|&&(s, fl)| is_blocking(s, fl))
-                .map(|&(s, _)| s.len())
-                .max()
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let blockers = SplitBlockers::new(&raw_entries, &norm_entries, is_blocking, is_blocking)?;
         let can_parallel_norm_ok = matches!(
             pre_tok,
             UnigramPreTok::Metaspace {
@@ -1050,7 +1001,7 @@ impl HfUnigram {
                 map.printable_ascii_space_split_safe(&added_lstrip_ascii, has_non_ascii_lstrip)
             }
         });
-        let can_parallel_space_split = added_safe && can_parallel_norm_ok;
+        let can_parallel_space_split = blockers.is_empty() && can_parallel_norm_ok;
         let ascii_fast_norm = classify_ascii_fast_norm(&norm_steps, &pre_tok);
 
         let mut model = Self {
@@ -1064,9 +1015,7 @@ impl HfUnigram {
             ascii_fast_norm,
             can_parallel_space_split,
             can_parallel_norm_ok,
-            added_blocking_raw,
-            added_blocking_norm,
-            blocking_max_len,
+            blockers,
             added_lstrip_ascii,
         };
         let uses_sp_split = matches!(
@@ -1081,9 +1030,6 @@ impl HfUnigram {
                 ..
             }
         );
-        // `count_unigram_raw_word_cached` strips both `b' '` and `SP_BYTES` (`▁`) before probing
-        // `verified_single` with leading `b' '`, so we only ever need the raw `" word"` form.
-        let raw_only_verified = uses_sp_split;
         let nonpos_scores = max_score <= 0.0;
         let max_first_byte = if nonpos_scores {
             let mut bounds = [unk_score; 256];
@@ -1131,17 +1077,9 @@ impl HfUnigram {
         #[cfg(not(feature = "parallel"))]
         let single_with_score: Vec<(f64, &str)> = sorted.iter().filter_map(verify_entry).collect();
         if !single_with_score.is_empty() {
-            let expected =
-                single_with_score
-                    .len()
-                    .saturating_mul(if uses_sp_split && !raw_only_verified {
-                        2
-                    } else {
-                        1
-                    });
             model.verified_single = PieceSet::build_from_slice(
                 &single_with_score,
-                expected,
+                single_with_score.len(),
                 false,
                 |&(score, piece), push| {
                     // Order-preserving IEEE-754 f64 -> u64 key so highest log-prob wins `hot_short`.
@@ -1152,27 +1090,18 @@ impl HfUnigram {
                         bits ^ (1u64 << 63)
                     };
                     let b = piece.as_bytes();
-                    if uses_sp_split {
-                        // Exclude pieces containing literal ASCII `' '` so raw pre-escape probes
-                        // (`" word"` representing `"▁word"`) can hit L1 `hot_short` directly.
-                        // When the normalizer never emits `'▁'`, insert only the raw `" word"` form
-                        // (halving `verified_single` RAM and load time; literal U+2581 falls back to Viterbi).
-                        if b.contains(&b' ') {
-                            return;
-                        }
-                        if b.len() >= 3 && &b[..3] == SP_BYTES && !piece[3..].contains('▁') {
-                            if !raw_only_verified {
-                                push(b, prio);
-                            }
-                            let rest = &b[3..];
-                            let mut raw_buf = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                            let raw_len = 1 + rest.len();
-                            raw_buf[0] = b' ';
-                            raw_buf[1..raw_len].copy_from_slice(rest);
-                            push(&raw_buf[..raw_len], prio);
-                        } else {
-                            push(b, prio);
-                        }
+                    // Split words use a single space as the lookup key for a
+                    // leading marker, whether literal or added by the normalizer.
+                    if uses_sp_split && b.contains(&b' ') {
+                        return;
+                    }
+                    if uses_sp_split
+                        && let Some(rest) = b.strip_prefix(SP_BYTES)
+                        && !piece[3..].contains('▁')
+                    {
+                        let mut raw = [b' '; VERIFIED_SINGLE_MAX_BYTES];
+                        raw[1..=rest.len()].copy_from_slice(rest);
+                        push(&raw[..=rest.len()], prio);
                     } else {
                         push(b, prio);
                     }
@@ -1191,28 +1120,18 @@ impl HfUnigram {
     #[inline]
     pub(crate) fn can_seam_split_in(&self, text: &str) -> bool {
         self.can_parallel_space_split
-            || (self.can_parallel_norm_ok
-                && self.added_blocking_norm.is_none()
-                && self
-                    .added_blocking_raw
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text)))
+            || (self.can_parallel_norm_ok && self.blockers.permits(text, false))
     }
 
     #[inline]
     pub(crate) fn blocking_max_len(&self) -> usize {
-        self.blocking_max_len
+        self.blockers.max_len()
     }
 
     #[inline]
     pub(crate) fn is_safe_seam_at(&self, bytes: &[u8], pos: usize) -> bool {
         self.can_parallel_norm_ok
-            && pos >= 1
-            && pos + 1 < bytes.len()
-            && bytes[pos] == b' '
-            && (0x21..=0x7e).contains(&bytes[pos - 1])
-            && (0x21..=0x7e).contains(&bytes[pos + 1])
-            && !self.added_lstrip_ascii[bytes[pos + 1] as usize]
+            && metaspace::is_word_boundary(bytes, pos, &self.added_lstrip_ascii)
     }
 
     /// Count an interior slice of a larger document (`base_offset > 0`), suppressing
@@ -1224,11 +1143,11 @@ impl HfUnigram {
         self.count_serial(text, 1)
     }
 
-    /// Count an interior slice reusing a caller-owned `MergeCache` across sampled windows.
+    /// Count an interior slice reusing a caller-owned `WordCache` across sampled windows.
     pub(crate) fn count_interior_with_cache<'a>(
         &self,
         text: &'a str,
-        cache: &mut MergeCache<'a, u64>,
+        cache: &mut WordCache<'a>,
     ) -> u64 {
         if text.is_empty() {
             return 0;
@@ -1245,30 +1164,7 @@ impl HfUnigram {
             && let Some(_permit) = crate::backends::split_permit(text.len().saturating_mul(2))
             && self.can_seam_split_in(text)
         {
-            let splits = crate::backends::find_parallel_splits(
-                text,
-                crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                |bytes, start, limit| {
-                    let lim = limit.min(bytes.len().saturating_sub(1));
-                    let mut pos = start.max(1);
-                    while pos < lim {
-                        let Some(rel) = memchr::memchr(b' ', &bytes[pos..lim]) else {
-                            break;
-                        };
-                        let idx = pos + rel;
-                        let prev = bytes[idx - 1];
-                        let next = bytes[idx + 1];
-                        if (0x21..=0x7e).contains(&prev)
-                            && (0x21..=0x7e).contains(&next)
-                            && !self.added_lstrip_ascii[next as usize]
-                        {
-                            return Some(idx);
-                        }
-                        pos = idx + 1;
-                    }
-                    None
-                },
-            );
+            let splits = metaspace::word_splits(text, &self.added_lstrip_ascii);
             if splits.len() >= 3 {
                 use rayon::prelude::*;
                 return (0..splits.len() - 1)
@@ -1288,7 +1184,7 @@ impl HfUnigram {
         &self,
         text: &'a str,
         base_offset: usize,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
             self.count_after_raw_cached(seg, base_offset + start, cache.as_deref_mut())
@@ -1303,7 +1199,7 @@ impl HfUnigram {
         if !matches!(self.ascii_fast_norm, AsciiFastNorm::None)
             && is_plain_ascii_ws(text.as_bytes())
         {
-            return self.count_ascii_fast_norm(text.as_bytes(), 0, None);
+            return self.count_ascii_words(text.as_bytes(), 0, self.ascii_fast_norm, None);
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, text);
         self.count_pretokenized(&normalized, usize::from(stripped_leading))
@@ -1313,7 +1209,7 @@ impl HfUnigram {
         &self,
         segment: &'a str,
         orig_start: usize,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         if segment.is_empty() {
             return 0;
@@ -1322,7 +1218,12 @@ impl HfUnigram {
             && !matches!(self.ascii_fast_norm, AsciiFastNorm::None)
             && is_plain_ascii_ws(segment.as_bytes())
         {
-            return self.count_ascii_fast_norm(segment.as_bytes(), orig_start, cache);
+            return self.count_ascii_words(
+                segment.as_bytes(),
+                orig_start,
+                self.ascii_fast_norm,
+                cache,
+            );
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
         if normalized.is_empty() {
@@ -1343,148 +1244,53 @@ impl HfUnigram {
         }
     }
 
-    /// Zero-allocation streaming ASCII path for `bge-m3`, `bge-reranker-v2-m3`, `e5-large`, and
-    /// `mdeberta-v3-base` when all bytes are printable ASCII or `\t`/`\n`/`\r`.
-    fn count_ascii_fast_norm<'a>(
+    /// WhitespaceSplit drops separators. A collapsing normalizer instead
+    /// turns each run into a marker, including the final run unless stripped.
+    fn count_ascii_words<'a>(
         &self,
         bytes: &'a [u8],
         orig_start: usize,
-        ext_cache: Option<&mut MergeCache<'a, u64>>,
+        mode: AsciiFastNorm,
+        cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
-        let using_ext_cache = ext_cache.is_some();
-        match self.ascii_fast_norm {
+        let whitespace = |b: u8| matches!(b, b' ' | 0x09..=0x0d);
+        let (prepend, after_space, trailing) = match mode {
             AsciiFastNorm::None => unreachable!(),
-            AsciiFastNorm::WhitespaceNoOp { prepend } => {
-                let n = bytes.len();
-                let mut i = 0usize;
-                while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                    i += 1;
-                }
-                if i == n {
-                    return 0;
-                }
-                let first_start = i;
-                while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                    i += 1;
-                }
-                let first_prefix = prepend.enabled(orig_start + first_start);
-                let prefix = matches!(prepend, PrependScheme::Always);
-                let mut run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
-                    let mut total = self.count_unigram_raw_word_cached(
-                        &bytes[first_start..i],
-                        first_prefix,
-                        first_prefix == prefix,
-                        cache.as_deref_mut(),
-                    );
-                    while i < n {
-                        while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                            i += 1;
-                        }
-                        if i == n {
-                            break;
-                        }
-                        let w_start = i;
-                        while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                            i += 1;
-                        }
-                        total += self.count_unigram_raw_word_cached(
-                            &bytes[w_start..i],
-                            prefix,
-                            true,
-                            cache.as_deref_mut(),
-                        );
-                    }
-                    total
-                };
-                if using_ext_cache {
-                    run(ext_cache)
-                } else {
-                    MergeCache::with_for_len(n, run)
-                }
-            }
+            AsciiFastNorm::WhitespaceNoOp { prepend } => (prepend, prepend.enabled(1), false),
             AsciiFastNorm::CollapseMetaspace {
                 prepend,
                 strip_right,
-            } => {
-                let mut n = bytes.len();
-                if strip_right {
-                    while n > 0 && matches!(bytes[n - 1], b' ' | b'\t' | b'\n' | b'\r') {
-                        n -= 1;
-                    }
-                    if n == 0 {
-                        return 0;
-                    }
-                }
-                let leading_ws = matches!(bytes[0], b' ' | b'\t' | b'\n' | b'\r');
-                let mut i = 0usize;
-                while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+            } => (
+                prepend,
+                true,
+                !strip_right && bytes.last().is_some_and(|&b| whitespace(b)),
+            ),
+        };
+        let initial = prepend.enabled(orig_start);
+        WordCache::with_existing_or_new(cache, bytes.len(), |mut cache| {
+            let mut total = u64::from(trailing);
+            let mut i = 0;
+            while i < bytes.len() {
+                while i < bytes.len() && whitespace(bytes[i]) {
                     i += 1;
                 }
-                if i == n {
-                    // `!strip_right` and entire segment collapsed to a single `" "` -> `"▁"`.
-                    return 1;
-                }
-                let first_start = i;
-                while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+                let start = i;
+                while i < bytes.len() && !whitespace(bytes[i]) {
                     i += 1;
                 }
-                let first_prefix = leading_ws || prepend.enabled(orig_start);
-                let trailing_sp =
-                    !strip_right && matches!(bytes[n - 1], b' ' | b'\t' | b'\n' | b'\r');
-                let mut run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
-                    let mut total = if first_start > 0 && bytes[first_start - 1] == b' ' {
-                        self.count_unigram_raw_word_cached(
-                            &bytes[first_start - 1..i],
-                            false,
-                            true,
-                            cache.as_deref_mut(),
-                        )
+                if i > start {
+                    let prefix = if start == 0 { initial } else { after_space };
+                    // A real space already has the byte representation of the
+                    // marker in the verified table. Avoid rebuilding that key.
+                    total += if prefix && start > 0 && bytes[start - 1] == b' ' {
+                        self.count_word(&bytes[start - 1..i], false, cache.as_deref_mut())
                     } else {
-                        self.count_unigram_raw_word_cached(
-                            &bytes[first_start..i],
-                            first_prefix,
-                            !using_ext_cache && first_prefix,
-                            cache.as_deref_mut(),
-                        )
+                        self.count_word(&bytes[start..i], prefix, cache.as_deref_mut())
                     };
-                    while i < n {
-                        while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                            i += 1;
-                        }
-                        if i == n {
-                            break;
-                        }
-                        let w_start = i;
-                        while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                            i += 1;
-                        }
-                        // Reuse the preceding literal `b' '` byte when available so cache keys
-                        // (`b" word"`) are 100% consistent with `count_metaspace_piece`.
-                        if bytes[w_start - 1] == b' ' {
-                            total += self.count_unigram_raw_word_cached(
-                                &bytes[w_start - 1..i],
-                                false,
-                                true,
-                                cache.as_deref_mut(),
-                            );
-                        } else {
-                            total += self.count_unigram_raw_word_cached(
-                                &bytes[w_start..i],
-                                true,
-                                !using_ext_cache,
-                                cache.as_deref_mut(),
-                            );
-                        }
-                    }
-                    total + u64::from(trailing_sp)
-                };
-                if using_ext_cache {
-                    run(ext_cache)
-                } else {
-                    MergeCache::with_for_len(n, run)
                 }
             }
-        }
+            total
+        })
     }
 
     fn count_pretokenized(&self, text: &str, orig_start: usize) -> u64 {
@@ -1495,7 +1301,7 @@ impl HfUnigram {
         &self,
         text: &'a str,
         orig_start: usize,
-        ext_cache: Option<&mut MergeCache<'a, u64>>,
+        ext_cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         if text.is_empty() {
             return 0;
@@ -1513,113 +1319,41 @@ impl HfUnigram {
                 prepend,
                 split,
             } => {
-                // WhitespaceSplit already excluded spaces. Only a literal
-                // metaspace marker can still split one of these words.
-                let plain = split && replacement == '▁' && !text.contains('▁');
-                let prefix = matches!(prepend, PrependScheme::Always);
-                if plain && text.is_ascii() {
-                    let bytes = text.as_bytes();
-                    let n = bytes.len();
-                    let mut i = 0usize;
-                    while i < n && matches!(bytes[i], b' ' | 0x09..=0x0d) {
-                        i += 1;
-                    }
-                    if i == n {
-                        return 0;
-                    }
-                    let first_start = i;
-                    while i < n && !matches!(bytes[i], b' ' | 0x09..=0x0d) {
-                        i += 1;
-                    }
-                    let first_prefix = prepend.enabled(orig_start + first_start);
-                    let mut run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
-                        let mut total = self.count_unigram_raw_word_cached(
-                            &bytes[first_start..i],
-                            first_prefix,
-                            first_prefix == prefix,
-                            cache.as_deref_mut(),
-                        );
-                        while i < n {
-                            while i < n && matches!(bytes[i], b' ' | 0x09..=0x0d) {
-                                i += 1;
-                            }
-                            if i == n {
-                                break;
-                            }
-                            let w_start = i;
-                            while i < n && !matches!(bytes[i], b' ' | 0x09..=0x0d) {
-                                i += 1;
-                            }
-                            total += self.count_unigram_raw_word_cached(
-                                &bytes[w_start..i],
-                                prefix,
-                                true,
-                                cache.as_deref_mut(),
-                            );
-                        }
-                        total
-                    };
-                    return if ext_cache.is_some() {
-                        run(ext_cache)
-                    } else {
-                        MergeCache::with_for_len(n, run)
-                    };
+                let split_sp = split && replacement == '▁';
+                if split_sp && text.is_ascii() {
+                    return self.count_ascii_words(
+                        text.as_bytes(),
+                        orig_start,
+                        AsciiFastNorm::WhitespaceNoOp { prepend },
+                        ext_cache,
+                    );
                 }
-                let mut words = text.split_whitespace();
-                let Some(first) = words.next() else {
-                    return 0;
-                };
-                // Only the first word can receive a synthetic First prefix.
-                // All later offsets are positive and have the same behavior.
-                let lead_ws = text.len() - text.trim_start().len();
-                let mut total = self.count_metaspace_piece(
-                    first,
-                    orig_start + lead_ws,
-                    replacement,
-                    prepend,
-                    split,
-                    None,
-                );
-                let run_words = |mut cache: Option<&mut MergeCache<'a, u64>>| {
-                    for word in words {
-                        if plain {
-                            total += self.count_unigram_raw_word_cached(
+                let plain = split_sp && !text.contains('▁');
+                WordCache::with_existing_or_new(ext_cache, text.len(), |mut cache| {
+                    // Only a word at offset zero can receive a First prefix.
+                    let mut offset = orig_start + (text.len() - text.trim_start().len());
+                    let mut total = 0;
+                    for word in text.split_whitespace() {
+                        total += if plain {
+                            self.count_word(
                                 word.as_bytes(),
-                                prefix,
-                                true,
+                                prepend.enabled(offset),
                                 cache.as_deref_mut(),
-                            );
+                            )
                         } else {
-                            total += if let Some(cache) = cache.as_deref_mut() {
-                                cache.count(word.as_bytes(), || {
-                                    self.count_metaspace_piece(
-                                        word,
-                                        1,
-                                        replacement,
-                                        prepend,
-                                        split,
-                                        None,
-                                    )
-                                })
-                            } else {
-                                self.count_metaspace_piece(
-                                    word,
-                                    1,
-                                    replacement,
-                                    prepend,
-                                    split,
-                                    None,
-                                )
-                            };
-                        }
+                            self.count_metaspace_piece(
+                                word,
+                                offset,
+                                replacement,
+                                prepend,
+                                split,
+                                cache.as_deref_mut(),
+                            )
+                        };
+                        offset = 1;
                     }
                     total
-                };
-                if ext_cache.is_some() {
-                    run_words(ext_cache)
-                } else {
-                    MergeCache::with_for_len(text.len(), run_words)
-                }
+                })
             }
         }
     }
@@ -1631,274 +1365,121 @@ impl HfUnigram {
         replacement: char,
         prepend: PrependScheme,
         split: bool,
-        ext_cache: Option<&mut MergeCache<'a, u64>>,
+        cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
-        if text.is_empty() {
-            return 0;
-        }
         if split && replacement == '▁' {
-            let bytes = text.as_bytes();
-            let prepend_first =
-                prepend.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
-            let run = |mut cache: Option<&mut MergeCache<'a, u64>>| {
-                let mut total = 0u64;
-                let mut start = 0usize;
-                for rel in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
-                    let i = rel + 1;
-                    if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
-                        let p = start == 0 && prepend_first;
-                        total += self.count_unigram_raw_word_cached(
-                            &bytes[start..i],
-                            p,
-                            !p,
-                            cache.as_deref_mut(),
-                        );
-                        start = i;
-                    }
-                }
-                let p = start == 0 && prepend_first;
-                total + self.count_unigram_raw_word_cached(&bytes[start..], p, !p, cache)
-            };
-            return if ext_cache.is_some() {
-                run(ext_cache)
-            } else {
-                MergeCache::with_for_len(bytes.len(), run)
-            };
+            return WordCache::with_existing_or_new(cache, text.len(), |mut cache| {
+                prepend.sum_raw(text, orig_start, |word, prefix| {
+                    let raw = word.as_bytes();
+                    let (word, prefix) = match raw.strip_prefix(SP_BYTES) {
+                        Some(rest) => (rest, true),
+                        None => (raw, prefix),
+                    };
+                    self.count_word(word, prefix, cache.as_deref_mut())
+                })
+            });
         }
         prepend.count_normalized(text, orig_start, replacement, split, |word| {
             self.viterbi_count(word)
         })
     }
 
-    /// Count a plain (no leading `'▁'`) sub-piece produced by an exact zero-crossing ASCII cut.
+    /// A synthetic prefix and a physical space probe the same verified key.
     #[inline(always)]
-    fn count_plain_subpiece_cached<'a>(
-        &self,
-        sub: &'a [u8],
-        cache: Option<&mut MergeCache<'a, u64>>,
-    ) -> u64 {
-        let n = sub.len();
-        if n == 0 {
-            return 0;
-        }
-        if n == 1 {
-            return 1;
-        }
-        if n == 2 && (sub[0] | sub[1]) < 128 {
-            return u64::from(
-                self.trie.ascii2_tokens[((sub[0] as usize) << 7) | (sub[1] as usize)],
-            );
-        }
-        if n <= VERIFIED_SINGLE_MAX_BYTES
-            && self
-                .verified_single
-                .as_ref()
-                .is_some_and(|vs| vs.contains(sub))
-        {
-            return 1;
-        }
-        if let Some(cache) = cache {
-            return cache.count(sub, || self.viterbi_count_bytes_uncached(sub));
-        }
-        self.viterbi_count_bytes_uncached(sub)
-    }
-
-    /// Count `"▁" + rest` (after whole-word `verified_single` & `MergeCache` miss) by splitting at
-    /// exact zero-crossing ASCII boundaries before invoking Viterbi DP on any remaining sub-piece.
-    #[inline]
-    fn count_sp_raw_split_cached<'a>(
-        &self,
-        raw: &'a [u8],
-        rest: &'a [u8],
-        raw_has_leading_space: bool,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
-    ) -> u64 {
-        let rlen = rest.len();
-        // Check if `'▁'` itself cannot cross into `rest[0]`.
-        let split_sp = rlen > 0 && rest[0] < 128 && !self.trie.sp_ascii_crosses(rest[0]);
-        if split_sp {
-            return 1 + self.count_plain_split_cached(rest, cache);
-        }
-        // Scan for the first exact zero-crossing ASCII cut inside `rest`.
-        let mut first_cut = 0usize;
-        for k in 1..rlen {
-            let a = rest[k - 1];
-            let b = rest[k];
-            if (a | b) < 128 && !self.trie.ascii_crosses(a, b) {
-                first_cut = k;
-                break;
+    fn known_word(&self, word: &[u8], prefix: bool) -> Option<u64> {
+        match word {
+            [] => return Some(u64::from(prefix)),
+            [_] if !prefix => return Some(1),
+            [a] if a.is_ascii() => return Some(u64::from(self.trie.sp_ascii1_tokens[*a as usize])),
+            [b' ', b] if !prefix && b.is_ascii() => {
+                return Some(u64::from(self.trie.sp_ascii1_tokens[*b as usize]));
             }
+            [a, b] if !prefix && (a | b) < 128 => {
+                return Some(u64::from(
+                    self.trie.ascii2_tokens[((*a as usize) << 7) | (*b as usize)],
+                ));
+            }
+            _ => {}
         }
-        if first_cut == 0 {
-            return self.viterbi_count_sp_raw(rest);
+        if word.len() + usize::from(prefix) > VERIFIED_SINGLE_MAX_BYTES {
+            return None;
         }
-        // First sub-piece carries the leading `'▁'`.
-        let head = &rest[..first_cut];
-        let mut total = if head.len() == 1 && head[0] < 128 {
-            u64::from(self.trie.sp_ascii1_tokens[head[0] as usize])
-        } else if first_cut < VERIFIED_SINGLE_MAX_BYTES
-            && self.verified_single.as_ref().is_some_and(|vs| {
-                if raw_has_leading_space {
-                    vs.contains(&raw[..1 + first_cut])
-                } else {
-                    vs.contains_with_leading_byte(b' ', head)
-                }
-            })
-        {
-            1
-        } else if raw_has_leading_space && let Some(c) = cache.as_deref_mut() {
-            c.count(&raw[..1 + first_cut], || self.viterbi_count_sp_raw(head))
+        let table = self.verified_single.as_ref()?;
+        let known = if prefix {
+            table.contains_with_leading_byte(b' ', word)
         } else {
-            self.viterbi_count_sp_raw(head)
+            table.contains(word)
         };
-        let mut seg_start = first_cut;
-        for k in first_cut + 1..rlen {
-            let a = rest[k - 1];
-            let b = rest[k];
-            if (a | b) < 128 && !self.trie.ascii_crosses(a, b) {
-                total +=
-                    self.count_plain_subpiece_cached(&rest[seg_start..k], cache.as_deref_mut());
-                seg_start = k;
-            }
-        }
-        total + self.count_plain_subpiece_cached(&rest[seg_start..], cache)
+        known.then_some(1)
     }
 
-    /// Count plain `bytes` (no leading `'▁'`) by splitting at exact zero-crossing ASCII boundaries.
     #[inline]
-    fn count_plain_split_cached<'a>(
+    fn viterbi_word(&self, word: &[u8], prefix: bool) -> u64 {
+        if prefix {
+            self.viterbi_count_sp_raw(word)
+        } else {
+            self.viterbi_count_bytes_uncached(word)
+        }
+    }
+
+    #[inline]
+    fn count_subpiece<'a>(
         &self,
         bytes: &'a [u8],
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        prefix: bool,
+        cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
-        let n = bytes.len();
-        let mut first_cut = 0usize;
-        for k in 1..n {
-            let a = bytes[k - 1];
-            let b = bytes[k];
-            if (a | b) < 128 && !self.trie.ascii_crosses(a, b) {
-                first_cut = k;
-                break;
-            }
+        if let Some(n) = self.known_word(bytes, prefix) {
+            return n;
         }
-        if first_cut == 0 {
-            return self.count_plain_subpiece_cached(bytes, cache);
-        }
-        let mut total = self.count_plain_subpiece_cached(&bytes[..first_cut], cache.as_deref_mut());
-        let mut seg_start = first_cut;
-        for k in first_cut + 1..n {
-            let a = bytes[k - 1];
-            let b = bytes[k];
-            if (a | b) < 128 && !self.trie.ascii_crosses(a, b) {
-                total +=
-                    self.count_plain_subpiece_cached(&bytes[seg_start..k], cache.as_deref_mut());
-                seg_start = k;
-            }
-        }
-        total + self.count_plain_subpiece_cached(&bytes[seg_start..], cache)
+        WordCache::count_word(cache, bytes, prefix, |_| self.viterbi_word(bytes, prefix))
     }
 
-    /// Count a metaspace-split word, checking L1 tables & `verified_single` BEFORE touching
-    /// `MergeCache` so `MergeCache` stays dedicated to multi-token Viterbi DP misses, and splitting
-    /// missed words on exact zero-crossing ASCII boundaries before invoking Viterbi DP.
     #[inline(always)]
-    fn count_unigram_raw_word_cached<'a>(
+    fn count_word<'a>(
         &self,
-        raw: &'a [u8],
-        prepend_sp: bool,
-        allow_cache: bool,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        word: &'a [u8],
+        prefix: bool,
+        cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
-        if raw.is_empty() {
-            return 0;
+        if let Some(n) = self.known_word(word, prefix) {
+            return n;
         }
-        if raw.len() == 1 && !prepend_sp {
-            return 1;
+        // Cache the word without its marker. The slot records whether it
+        // was prefixed, independently of how the marker was represented.
+        match word.strip_prefix(b" ") {
+            Some(bare) => self.count_unknown_word(bare, true, cache),
+            None => self.count_unknown_word(word, prefix, cache),
         }
-        let (rest, raw_has_leading_space) = if let Some(rest) = raw.strip_prefix(b" ") {
-            if rest.is_empty() {
-                return 1;
+    }
+
+    /// Split only where no vocabulary entry can cross the boundary. The
+    /// first piece alone can inherit the marker. Suffixes always count bare.
+    fn count_unknown_word<'a>(
+        &self,
+        word: &'a [u8],
+        prefix: bool,
+        cache: Option<&mut WordCache<'a>>,
+    ) -> u64 {
+        WordCache::count_word(cache, word, prefix, |mut cache| {
+            let split_marker = prefix && word[0].is_ascii() && !self.trie.sp_ascii_crosses(word[0]);
+            let mut total = u64::from(split_marker);
+            let mut leading = prefix && !split_marker;
+            let mut start = 0;
+            for i in 1..word.len() {
+                let (a, b) = (word[i - 1], word[i]);
+                if (a | b) < 128 && !self.trie.ascii_crosses(a, b) {
+                    total += self.count_subpiece(&word[start..i], leading, cache.as_deref_mut());
+                    leading = false;
+                    start = i;
+                }
             }
-            if rest.len() == 1 && rest[0] < 128 {
-                return u64::from(self.trie.sp_ascii1_tokens[rest[0] as usize]);
+            if start == 0 && !split_marker {
+                self.viterbi_word(word, prefix)
+            } else {
+                total + self.count_subpiece(&word[start..], leading, cache)
             }
-            if raw.len() <= VERIFIED_SINGLE_MAX_BYTES
-                && self
-                    .verified_single
-                    .as_ref()
-                    .is_some_and(|vs| vs.contains(raw))
-            {
-                return 1;
-            }
-            (rest, true)
-        } else if let Some(rest) = raw.strip_prefix(SP_BYTES) {
-            if rest.is_empty() {
-                return 1;
-            }
-            if rest.len() == 1 && rest[0] < 128 {
-                return u64::from(self.trie.sp_ascii1_tokens[rest[0] as usize]);
-            }
-            if rest.len() < VERIFIED_SINGLE_MAX_BYTES
-                && self
-                    .verified_single
-                    .as_ref()
-                    .is_some_and(|vs| vs.contains_with_leading_byte(b' ', rest))
-            {
-                return 1;
-            }
-            (rest, false)
-        } else if prepend_sp {
-            if raw.len() == 1 && raw[0] < 128 {
-                return u64::from(self.trie.sp_ascii1_tokens[raw[0] as usize]);
-            }
-            let raw_len = 1 + raw.len();
-            if raw_len <= VERIFIED_SINGLE_MAX_BYTES
-                && self
-                    .verified_single
-                    .as_ref()
-                    .is_some_and(|vs| vs.contains_with_leading_byte(b' ', raw))
-            {
-                return 1;
-            }
-            (raw, false)
-        } else {
-            if raw.len() == 2 && (raw[0] | raw[1]) < 128 {
-                return u64::from(
-                    self.trie.ascii2_tokens[((raw[0] as usize) << 7) | (raw[1] as usize)],
-                );
-            }
-            if raw.len() <= VERIFIED_SINGLE_MAX_BYTES
-                && self
-                    .verified_single
-                    .as_ref()
-                    .is_some_and(|vs| vs.contains(raw))
-            {
-                return 1;
-            }
-            if allow_cache
-                && let Some(c) = cache.as_deref()
-                && let Some(hit) = c.get(raw)
-            {
-                return hit;
-            }
-            let total = self.count_plain_split_cached(raw, cache.as_deref_mut());
-            if allow_cache && let Some(c) = cache {
-                c.insert(raw, total);
-            }
-            return total;
-        };
-        if allow_cache
-            && let Some(c) = cache.as_deref()
-            && let Some(hit) = c.get(raw)
-        {
-            return hit;
-        }
-        let total =
-            self.count_sp_raw_split_cached(raw, rest, raw_has_leading_space, cache.as_deref_mut());
-        if allow_cache && let Some(c) = cache {
-            c.insert(raw, total);
-        }
-        total
+        })
     }
 
     /// Zero-copy Viterbi DP for `"▁" + rest`, starting at pre-resolved `trie.sp_root`.
@@ -3187,7 +2768,8 @@ mod window_tests {
             ];
             for orig_start in [0usize, 5] {
                 for &text in &texts {
-                    let fast = u.count_ascii_fast_norm(text.as_bytes(), orig_start, None);
+                    let fast =
+                        u.count_ascii_words(text.as_bytes(), orig_start, u.ascii_fast_norm, None);
                     let (norm, stripped) = apply_norm_steps_tracked(&u.norm_steps, text);
                     let reference = if norm.is_empty() {
                         0

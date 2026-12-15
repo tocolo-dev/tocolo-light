@@ -1,5 +1,8 @@
 use tocolo::{BatchOrder, BatchPlanner, Counter, ModelLimits, Options};
 
+#[path = "budget/segmentation.rs"]
+mod segmentation;
+
 #[test]
 fn custom_bpe_can_skip_the_entire_document() {
     for pattern in [r"[a-z]+", r"^$"] {

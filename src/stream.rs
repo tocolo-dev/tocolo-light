@@ -338,8 +338,8 @@ impl StreamState {
         if seam_allowed && active_len >= flush_threshold {
             let active = self.active_tail();
             let base_keep_tail = if matches!(counter.model().backend, crate::Backend::Claude) {
-                // Claude only needs 16B lookahead when `<antml:` could start in the active tail;
-                // on lazy `feed` (`512B` threshold), keep 64B unconditionally to avoid per-chunk scans.
+                // Claude needs 16 bytes of lookahead when `<antml:` could start in the active tail.
+                // Buffered feeds always keep KEEP_TAIL_BYTES to avoid scanning each chunk.
                 if eager_count {
                     if memchr::memchr(b'<', active.as_bytes()).is_some() {
                         16

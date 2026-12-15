@@ -25,6 +25,16 @@ from holdout import holdout_regressions
 from mutations import MUTATIONS
 from run import LANES, PROOF, findings, source_identity
 
+# Minimum independent inputs for each regression family, by artifact origin.
+SEGMENTATION_MINIMUM = {
+    "Alibaba-NLP/gte-multilingual-base": 3,
+    "intfloat/multilingual-e5-large": 3,
+    "nlpai-lab/KoE5": 3,
+    "CohereLabs/cohere-transcribe-03-2026": 2,
+    "microsoft/Phi-3-mini-4k-instruct": 2,
+    "nvidia/NV-Embed-v2": 2,
+}
+
 PROCESSOR_CHECKS = {
     "gemini.processor": ("images", "videos", "audio", "pdfs", "requests", "rejections"),
     "openai.processor": ("images", "rejections"),
@@ -253,6 +263,13 @@ def check_release(run, evidence):
                 and oracle["counts"] > 0,
                 f"{name} missing independent counts or replay for {group['origins'][0]}",
             )
+            for origin in origins & SEGMENTATION_MINIMUM.keys():
+                require(
+                    oracle["status"] == "passed"
+                    and type(oracle.get("segmentation_cases")) is int
+                    and oracle["segmentation_cases"] >= SEGMENTATION_MINIMUM[origin],
+                    f"{name} missing segmentation checks for {origin}",
+                )
             if not korean.isdisjoint(group["origins"]):
                 require(
                     oracle["status"] == "passed"
@@ -279,6 +296,7 @@ def check_release(run, evidence):
         "clippy",
         "hf-clippy",
         "minimal",
+        "native-spm",
         "wasm",
         "wasm-slim",
         "crate",
@@ -478,6 +496,14 @@ def release(path):
             lines.append(
                 f"Of those raw counts, {sum(forms):,} check the same Hangul forms across "
                 f"{len(forms)} configurations and {tested - sum(forms):,} cover other inputs."
+            )
+        segments = [
+            r["segmentation_cases"] for r in references if r.get("segmentation_cases")
+        ]
+        if segments:
+            lines.append(
+                f"Separate segmentation checks covered {sum(segments):,} inputs "
+                f"across {len(segments)} configurations."
             )
         pairs = sum(
             row["operations"]["status"] == "passed"

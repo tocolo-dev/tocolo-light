@@ -1,6 +1,102 @@
 //! Space markers shared by SentencePiece, Metaspace BPE and Unigram.
-use super::{SP_BYTES, bpe::MergeCache};
+use super::hf_bpe::AddedFlags;
+use super::{
+    SP_BYTES,
+    bpe::{MERGE_CACHE_THRESHOLD, WordCache},
+};
 use std::borrow::Cow;
+
+/// A left-stripping token may consume the space immediately before it.
+pub(super) fn lstrip_starts(
+    raw: &[(&str, AddedFlags)],
+    normalized: &[(&str, AddedFlags)],
+) -> ([bool; 128], bool) {
+    let mut ascii = [false; 128];
+    let mut non_ascii = false;
+    for (literal, flags) in raw.iter().chain(normalized) {
+        if flags.lstrip
+            && let Some(&b) = literal.as_bytes().first()
+        {
+            if b.is_ascii() {
+                ascii[b as usize] = true;
+            } else {
+                non_ascii = true;
+            }
+        }
+    }
+    (ascii, non_ascii)
+}
+
+#[inline]
+pub(super) fn is_word_boundary(bytes: &[u8], pos: usize, lstrip: &[bool; 128]) -> bool {
+    pos > 0
+        && pos + 1 < bytes.len()
+        && bytes[pos] == b' '
+        && bytes[pos - 1].is_ascii_graphic()
+        && bytes[pos + 1].is_ascii_graphic()
+        && !lstrip[bytes[pos + 1] as usize]
+}
+
+#[cfg(feature = "parallel")]
+pub(super) fn word_splits(text: &str, lstrip: &[bool; 128]) -> Vec<usize> {
+    super::find_parallel_splits(
+        text,
+        super::PARALLEL_MIN_CHUNK_BYTES,
+        |bytes, start, limit| {
+            memchr::memchr_iter(b' ', &bytes[start..limit])
+                .map(|i| start + i)
+                .find(|&pos| is_word_boundary(bytes, pos, lstrip))
+        },
+    )
+}
+
+/// Keep adjacent literal and escaped markers together. The table includes
+/// both vocabulary merges and added tokens that restart normalization.
+#[inline]
+pub(super) fn can_start_marker(bytes: &[u8], pos: usize, crosses: &[bool; 256]) -> bool {
+    let prev = bytes[pos - 1];
+    prev != b' ' && !crosses[prev as usize] && !bytes[..pos].ends_with(SP_BYTES)
+}
+
+#[inline]
+fn can_start_line(bytes: &[u8], pos: usize) -> bool {
+    !matches!(bytes[pos], b'\n' | b'\r') && !bytes[pos..].starts_with(SP_BYTES)
+}
+
+/// Kept in sync with the parallel search below. The caller bounds the
+/// search inside the string so both adjacent bytes exist.
+pub(crate) fn last_boundary(
+    bytes: &[u8],
+    lo: usize,
+    hi: usize,
+    crosses: Option<&[bool; 256]>,
+) -> Option<usize> {
+    (lo..=hi).rev().find(|&pos| {
+        (bytes[pos] == b' ' && crosses.is_some_and(|t| can_start_marker(bytes, pos, t)))
+            || (bytes[pos - 1] == b'\n' && can_start_line(bytes, pos))
+    })
+}
+
+/// Prefer a newline. When the model supports it, also try the beginning of
+/// a space run. Each candidate starts at an ASCII byte or follows one.
+#[cfg(feature = "parallel")]
+pub(crate) fn parallel_splits(
+    text: &str,
+    min_chunk_bytes: usize,
+    crosses: Option<&[bool; 256]>,
+) -> Vec<usize> {
+    super::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
+        let newline = memchr::memchr_iter(b'\n', &bytes[start - 1..limit - 1])
+            .map(|i| start + i)
+            .find(|&pos| can_start_line(bytes, pos));
+        newline.or_else(|| {
+            let table = crosses?;
+            memchr::memchr_iter(b' ', &bytes[start..limit])
+                .map(|i| start + i)
+                .find(|&pos| can_start_marker(bytes, pos, table))
+        })
+    })
+}
 
 /// Replace all UTF-8 `▁` (`SP_BYTES`) occurrences in `slice` with ASCII `' '` into a stack buffer.
 /// Returns `Some(Some(len))` if at least one `▁` was replaced and fit in `out`, `Some(None)` if no
@@ -88,7 +184,7 @@ impl PrependScheme {
         orig_start: usize,
         count: impl FnMut(&str, bool) -> u64,
     ) -> u64 {
-        MergeCache::with_for_len(text.len(), |cache| {
+        WordCache::with_for_len(text.len(), |cache| {
             self.count_raw_cached(text, orig_start, cache, count)
         })
     }
@@ -97,66 +193,57 @@ impl PrependScheme {
         self,
         text: &'a str,
         orig_start: usize,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
         mut count: impl FnMut(&str, bool) -> u64,
     ) -> u64 {
-        let bytes = text.as_bytes();
-        if bytes.is_empty() {
-            return 0;
-        }
-        let prepend = self.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
-        let mut count_word = |word: &'a str, prefix: bool| {
-            if !prefix && let Some(cache) = cache.as_deref_mut() {
-                return cache.count(word.as_bytes(), || count(word, false));
-            }
-            count(word, prefix)
-        };
-        let mut total = 0;
-        let mut start = 0;
-        for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
-            let i = i + 1;
-            if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
-                total += count_word(&text[start..i], start == 0 && prepend);
-                start = i;
-            }
-        }
-        total + count_word(&text[start..], start == 0 && prepend)
+        self.sum_raw(text, orig_start, |word, prefix| {
+            WordCache::count_word(cache.as_deref_mut(), word.as_bytes(), prefix, |_| {
+                count(word, prefix)
+            })
+        })
     }
 
     pub(super) fn count_raw_with_ro_cache(
         self,
         text: &str,
         orig_start: usize,
-        ro_cache: Option<&MergeCache<'_, u64>>,
+        ro_cache: Option<&WordCache<'_>>,
         mut count: impl FnMut(&str, bool) -> u64,
     ) -> u64 {
-        if text.len() >= 4096 || ro_cache.is_none() {
+        let Some(cache) = ro_cache.filter(|_| text.len() < MERGE_CACHE_THRESHOLD) else {
             return self.count_raw(text, orig_start, count);
-        }
+        };
+        self.sum_raw(text, orig_start, |word, prefix| {
+            cache
+                .get_word(word.as_bytes(), prefix)
+                .unwrap_or_else(|| count(word, prefix))
+        })
+    }
+
+    /// Keep real spaces and literal markers in the slice. Only the first
+    /// word can require an additional, synthetic marker.
+    #[inline]
+    pub(super) fn sum_raw<'a>(
+        self,
+        text: &'a str,
+        orig_start: usize,
+        mut count: impl FnMut(&'a str, bool) -> u64,
+    ) -> u64 {
         let bytes = text.as_bytes();
         if bytes.is_empty() {
             return 0;
         }
         let prepend = self.enabled(orig_start) && bytes[0] != b' ' && !bytes.starts_with(SP_BYTES);
-        let mut count_word = |word: &str, prefix: bool| {
-            if !prefix
-                && let Some(cache) = ro_cache
-                && let Some(hit) = cache.get(word.as_bytes())
-            {
-                return hit;
-            }
-            count(word, prefix)
-        };
         let mut total = 0;
         let mut start = 0;
         for i in memchr::memchr2_iter(b' ', SP_BYTES[0], &bytes[1..]) {
             let i = i + 1;
             if bytes[i] == b' ' || bytes[i..].starts_with(SP_BYTES) {
-                total += count_word(&text[start..i], start == 0 && prepend);
+                total += count(&text[start..i], start == 0 && prepend);
                 start = i;
             }
         }
-        total + count_word(&text[start..], start == 0 && prepend)
+        total + count(&text[start..], start == 0 && prepend)
     }
 
     /// Fallback for custom replacement characters, unsplit input and BPEs

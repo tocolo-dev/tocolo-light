@@ -10,7 +10,7 @@ pub(crate) mod hf_bpe;
 pub(crate) mod hf_json;
 pub(crate) mod hf_metaspace_bpe;
 pub(crate) mod inkling;
-mod metaspace;
+pub(crate) mod metaspace;
 pub(crate) mod nova;
 pub(crate) mod ranked;
 #[forbid(unsafe_code)]

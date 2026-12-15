@@ -7,6 +7,7 @@
 //! Any unexpected, duplicate, or malformed syntax returns `None` so callers fall back to
 //! `serde_json::from_slice` with identical error semantics.
 
+use super::bpe::{hash_inline_8, pack_inline_8};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 
@@ -607,32 +608,6 @@ fn find_pretty_entry_splits(
     }
     splits.push(n);
     splits
-}
-
-#[inline(always)]
-fn pack_inline_8(bytes: &[u8]) -> u64 {
-    let len = bytes.len();
-    debug_assert!((1..=8).contains(&len));
-    if let Some(exact) = bytes.first_chunk::<8>() {
-        u64::from_le_bytes(*exact)
-    } else if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
-        u64::from(u32::from_le_bytes(*first))
-            | (u64::from(u32::from_le_bytes(*last)) << (8 * (len - 4)))
-    } else if len >= 2 {
-        u64::from(bytes[0])
-            | (u64::from(bytes[1]) << 8)
-            | (u64::from(bytes[len - 1]) << (8 * (len - 1)))
-    } else {
-        u64::from(bytes[0])
-    }
-}
-
-#[inline(always)]
-fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut h = (packed ^ seed).wrapping_mul(K);
-    h = (h ^ len).wrapping_mul(0xff51_afd7_ed55_8ccd);
-    h ^ (h >> 33)
 }
 
 #[inline(always)]

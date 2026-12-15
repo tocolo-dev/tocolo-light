@@ -7,6 +7,7 @@ from functools import lru_cache
 
 import sentencepiece as spm
 import tiktoken
+from tokenizers.models import BPE, Unigram
 from tocolo import Counter
 from common import (
     ROOT,
@@ -293,6 +294,49 @@ def check_embedding_limits(engine, assigned):
             )
 
 
+def segmentation_cases(engine):
+    """Exercise word reuse and raw marker boundaries beyond the short corpus."""
+    if isinstance(engine.model, Unigram):
+        for unit in read(FIXTURES / "segmentation.json").values():
+            yield unit * (4096 // len(unit.encode()) + 1)
+    elif isinstance(engine.model, BPE) and engine.normalizer is not None:
+        raw = {
+            token.content
+            for token in engine.get_added_tokens_decoder().values()
+            if not token.normalized
+        }
+        for marker in ("<s>", "<|en|>", "<unk>"):
+            if marker in raw:
+                unit = marker + " you "
+                yield unit * 500
+                yield unit * (65536 // len(unit) + 1)
+                break
+
+
+def check_segmentation(counter, engine):
+    def reference(text):
+        return len(engine.encode(text, add_special_tokens=False).ids)
+
+    cases = list(segmentation_cases(engine))
+    for text in cases:
+        n = reference(text)
+        expect(counter.text_tokens(text), n)
+        expect(counter.text_batch([text]), [n])
+        expect(counter.recount(text)["tokens"], n)
+        with counter.stream() as stream:
+            data = text.encode()
+            for start in range(0, len(data), 193):
+                stream.feed_bytes(data[start : start + 193])
+            expect(stream.finish()["tokens"], n)
+        if n and len(data) < 65_536:
+            expect(counter.fits(text, n - 1), False)
+            require(reference(counter.truncate(text, n - 1)) < n, "over-budget prefix")
+            for part in counter.chunk_with(text, max_tokens=128):
+                expect(part["tokens"], reference(part["text"]))
+                require(part["tokens"] <= 128, "over-budget chunk")
+    return len(cases)
+
+
 def compare_config(c, path, pin, model, assigned):
     fmt = pin.get("format", "tokenizer.json")
     texts = corpus() + korean_texts()
@@ -312,6 +356,7 @@ def compare_config(c, path, pin, model, assigned):
                 read(ROOT / "docs/evidence/canary-results.json")["locator_cases"]
             )
         compare(c, texts, lambda s: len(engine.encode(s, add_special_tokens=False).ids))
+        evidence["segmentation_cases"] = check_segmentation(c, engine)
         reference = "HF Tokenizers with checkpoint configuration"
     elif fmt == "deberta_transformers_5_23":
         engine = deberta_tokenizer(path)

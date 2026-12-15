@@ -1607,11 +1607,10 @@ impl Processor {
                 && let Some(_permit) = crate::backends::split_permit(text.len())
             {
                 use rayon::prelude::*;
-                let splits = crate::backends::hf_metaspace_bpe::find_safe_metaspace_splits(
+                let splits = crate::backends::metaspace::parallel_splits(
                     text,
-                    &table.sp_cross_prev,
                     crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    true, // Keep each user-defined space run entirely on the right.
+                    Some(&table.sp_cross_prev),
                 );
                 if splits.len() >= 3 {
                     return (0..splits.len() - 1)

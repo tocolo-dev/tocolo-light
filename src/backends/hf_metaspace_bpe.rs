@@ -7,12 +7,13 @@
 use crate::Error;
 use crate::backends::hf_bpe::{
     AddedFlags, AddedMatcher, MergeEntry, MergeTable, PieceSet, RawAddedToken, RawMerge,
-    deserialize_hf_json, deserialize_merges_vec, deserialize_vocab_map,
+    SplitBlockers, VerifiedMergeTree, deserialize_hf_json, deserialize_merges_vec,
+    deserialize_vocab_map,
 };
-use crate::backends::metaspace::{PrependScheme, escape_spaces, replace_sp_bytes_stack};
+use crate::backends::metaspace::{self, PrependScheme, escape_spaces, replace_sp_bytes_stack};
 use crate::backends::{
     SP_BYTES,
-    bpe::{MergeCache, SpanCache},
+    bpe::{SpanCache, WordCache},
 };
 use base64::Engine as _;
 use regex::Regex;
@@ -866,6 +867,12 @@ enum StreamPrepend {
     MetaspaceAlways,
 }
 
+impl StreamPrepend {
+    fn restarts_after_raw(self) -> bool {
+        matches!(self, Self::AlwaysRawSegment | Self::MetaspaceAlways)
+    }
+}
+
 /// Native Metaspace / Replace-space BPE counter for Hugging Face `tokenizer.json`.
 pub(crate) struct MetaspaceBpe {
     ascii_ids: [u32; 128],
@@ -900,7 +907,6 @@ pub(crate) struct MetaspaceBpe {
     added_norm_sp_runs: u64,
     /// Bitmask of pure `\n`-run lengths `1..=63` present as flag-free normalized added tokens.
     added_norm_nl_runs: u64,
-    /// True when no remaining raw or normalized Aho-Corasick added token contains `\n`.
     /// Bitmask of pure-space run lengths (`2..=63`) that deterministically collapse to a single
     /// normal BPE token before any `(▁, non-▁)` merge can fire and never merge with neighbors
     /// (`Gemma 4`, `Amazon Ergo`, `Nemotron-3.5-Bolt`, `Harrier`, `Sarvam`, `Granite-311M`, etc.).
@@ -911,12 +917,7 @@ pub(crate) struct MetaspaceBpe {
     /// No added token literal contains `' '` or mixed `'▁'` (space splits are safe whenever
     /// runtime blocking tokens like `lstrip`/`rstrip` are absent).
     added_space_safe_runtime: bool,
-    /// Subset of raw added tokens blocking newline/space parallelism (flags or mixed `\n`),
-    /// so models like Granite-311M (`<mask>` `lstrip` + 6,414 safe tokens) still parallelize.
-    added_blocking_nl_raw: Option<AddedMatcher>,
-    added_blocking_nl_norm: Option<AddedMatcher>,
-    /// Max raw byte length of blocking newline/flag added tokens (for streaming tail margin).
-    blocking_max_len: usize,
+    nl_blockers: SplitBlockers,
     /// True when any raw added token has `rstrip: true` (disables local raw `\n` fallback under
     /// `AlwaysRawSegment`/`MetaspaceAlways` so long post-token whitespace cannot drop a prepend).
     has_rstrip_raw_added: bool,
@@ -925,7 +926,7 @@ pub(crate) struct MetaspaceBpe {
     precompiled_prepend_replace: bool,
     /// True when `norm_steps` is `[Replace(" " -> "▁")]` followed by `Metaspace('▁', _, split=true)`
     /// with no normalized added tokens (`hs-rerank-1`): `Replace` is redundant before `Metaspace`,
-    /// letting raw segments stream zero-copy with full `MergeCache` and ASCII BPE merging.
+    /// letting raw segments stream zero-copy with full `WordCache` and ASCII BPE merging.
     metaspace_redundant_replace_space: bool,
     /// True when `norm_steps` is `[Precompiled(delete controls), Strip(right), ReplaceRegex(" {2,}" -> "▁"|" ")]`
     /// followed by `Metaspace('▁', Always, split=true)` with no normalized added tokens (Parakeet,
@@ -1088,58 +1089,11 @@ impl MetaspaceBpe {
             norm_owned.iter().map(|(s, fl)| (s.as_ref(), *fl)).collect();
         let added_raw = AddedMatcher::build(&raw_entries)?;
         let added_normalized = AddedMatcher::build(&norm_entries)?;
-        // Pure flag-free `\n`-runs and pure `▁`-runs cannot cross `\n | non-\n` or
-        // `non-space/non-▁ | ' '` parallel cuts (verified in `find_safe_metaspace_splits` and
-        // `find_stream_flush_cut`). This unlocks intra-document parallelism on Gemma-3/Sarvam/
-        // Harrier/Breeze-TTS models whose `\n` and `▁` runs are registered with `normalized=false`.
-        let is_raw_nl_blocking = |lit: &str, fl: AddedFlags| -> bool {
-            fl.lstrip
-                || fl.rstrip
-                || (lit.contains('\n') && (fl.single_word || !lit.bytes().all(|b| b == b'\n')))
-        };
-        let raw_has_nl = raw_entries
-            .iter()
-            .any(|&(lit, fl)| is_raw_nl_blocking(lit, fl));
         let raw_has_sp_lit = raw_entries.iter().any(|(lit, fl)| {
             lit.contains(' ')
                 || (lit.contains('▁') && (fl.single_word || !lit.chars().all(|c| c == '▁')))
         });
         let raw_has_sp = raw_has_sp_lit || raw_entries.iter().any(|(_, fl)| fl.lstrip || fl.rstrip);
-        let added_blocking_nl_raw = if raw_has_nl {
-            let blocking: Vec<(&str, AddedFlags)> = raw_entries
-                .iter()
-                .copied()
-                .filter(|&(lit, fl)| is_raw_nl_blocking(lit, fl))
-                .collect();
-            AddedMatcher::build(&blocking)?
-        } else {
-            None
-        };
-        let is_norm_nl_blocking = |lit: &str, fl: AddedFlags| -> bool {
-            fl.lstrip
-                || fl.rstrip
-                || fl.single_word
-                || (lit.contains('\n') && !lit.bytes().all(|b| b == b'\n'))
-        };
-        let added_blocking_nl_norm = {
-            let blocking: Vec<(&str, AddedFlags)> = norm_entries
-                .iter()
-                .copied()
-                .filter(|&(lit, fl)| is_norm_nl_blocking(lit, fl))
-                .collect();
-            AddedMatcher::build(&blocking)?
-        };
-        let blocking_max_len = raw_entries
-            .iter()
-            .filter(|&&(lit, fl)| is_raw_nl_blocking(lit, fl))
-            .chain(
-                norm_entries
-                    .iter()
-                    .filter(|&&(lit, fl)| is_norm_nl_blocking(lit, fl)),
-            )
-            .map(|&(lit, _)| lit.len())
-            .max()
-            .unwrap_or(0);
         let has_rstrip_raw_added = raw_entries.iter().any(|(_, fl)| fl.rstrip);
         let mut can_stream_norm = true;
         let mut norm_non_space = Vec::new();
@@ -1186,7 +1140,6 @@ impl MetaspaceBpe {
         } else {
             None
         };
-        let added_no_nl = !raw_has_nl && !norm_other_has_nl;
         // The only normalized tokens containing spaces under can_stream_norm are
         // pure ▁ runs. A cut before the first space preserves each run intact.
         let added_space_safe = !raw_has_sp && can_stream_norm;
@@ -1270,262 +1223,15 @@ impl MetaspaceBpe {
                 }
             }
         }
-        let has_nl_fallback = byte_fallback_ids
-            .as_ref()
-            .is_some_and(|bf| bf[b'\n' as usize] != NONE);
-        struct ResolvedSlice {
-            raw_count: usize,
-            entries: Vec<(u32, u32, u32, u32)>,
-            ascii_cross: [u64; 256],
-            sp_cross_prev: [bool; 256],
-            nl_isolated: bool,
-            has_sp2_mixed: bool,
-            max_pure_sp_rank: Option<u32>,
-            min_mixed_sp_rank: u32,
-        }
-        let is_pure_sp = |s: &str| -> bool {
-            let b = s.as_bytes();
-            !b.is_empty()
-                && b.len().is_multiple_of(3)
-                && b.as_chunks::<3>().0.iter().all(|c| c == SP_BYTES)
+        let Some(resolved_chunks) = resolve_merges(
+            &vocab,
+            merges_input,
+            byte_fallback_ids.as_ref(),
+            unk_token_str,
+        ) else {
+            // Retry an unsupported fast parse using the full tokenizer JSON.
+            return Ok(None);
         };
-        let resolve_one = |rel_rank: usize,
-                           left: &str,
-                           right: &str,
-                           concat: &mut String,
-                           local_entries: &mut Vec<(u32, u32, u32, u32)>,
-                           local_cross: &mut [u64; 256],
-                           local_sp: &mut [bool; 256],
-                           local_nl: &mut bool,
-                           local_sp2_mixed: &mut bool,
-                           local_max_pure_sp: &mut Option<u32>,
-                           local_min_mixed_sp: &mut u32| {
-            let Some(left_id) = vocab.get(left) else {
-                return;
-            };
-            let Some(right_id) = vocab.get(right) else {
-                return;
-            };
-            let Some(merged_id) = vocab.get_concat(left, right) else {
-                return;
-            };
-            let rank = rel_rank as u32;
-            let l_pure = is_pure_sp(left);
-            let r_pure = is_pure_sp(right);
-            if l_pure && r_pure {
-                *local_max_pure_sp = Some(local_max_pure_sp.map_or(rank, |m| m.max(rank)));
-            } else if l_pure || r_pure {
-                *local_min_mixed_sp = (*local_min_mixed_sp).min(rank);
-            }
-            // Scan `left` and `right` directly without copying into `concat` unless a rare
-            // interior `▁` (in `right`, or after byte 0 in `left`) or `<0x0A>` needs prefix context.
-            let lb = left.as_bytes();
-            let rb = right.as_bytes();
-            let mut prev_mapped: u8 = 0xFF;
-            let mut has_nl = false;
-            let mut has_non_nl = false;
-            let mut has_lt = false;
-            let mut need_sp_prefix_check = false;
-            for (part_idx, part) in [lb, rb].into_iter().enumerate() {
-                let mut pos = 0usize;
-                let plen = part.len();
-                while pos < plen {
-                    let b = part[pos];
-                    if b < 128 {
-                        if b == b'\n' {
-                            has_nl = true;
-                        } else {
-                            has_non_nl = true;
-                            if b == b'<' {
-                                has_lt = true;
-                            }
-                        }
-                        let cur = if b != b' ' { b } else { 0xFF };
-                        if prev_mapped != 0xFF && cur != 0xFF {
-                            local_cross[((prev_mapped as usize) << 1) | ((cur as usize) >> 6)] |=
-                                1u64 << (cur & 63);
-                        }
-                        prev_mapped = cur;
-                        pos += 1;
-                    } else if b == SP_BYTES[0]
-                        && pos + 3 <= plen
-                        && part[pos + 1] == SP_BYTES[1]
-                        && part[pos + 2] == SP_BYTES[2]
-                    {
-                        has_non_nl = true;
-                        if prev_mapped != 0xFF {
-                            local_cross[((prev_mapped as usize) << 1) | ((b' ' as usize) >> 6)] |=
-                                1u64 << (b' ' & 63);
-                            if prev_mapped == b' ' && !(l_pure && r_pure) {
-                                *local_sp2_mixed = true;
-                            }
-                        }
-                        if part_idx > 0 || pos >= 1 {
-                            need_sp_prefix_check = true;
-                        }
-                        prev_mapped = b' ';
-                        pos += 3;
-                    } else {
-                        has_non_nl = true;
-                        prev_mapped = 0xFF;
-                        pos += match b {
-                            0x80..=0xDF => 2,
-                            0xE0..=0xEF => 3,
-                            _ => 4,
-                        };
-                    }
-                }
-            }
-            if need_sp_prefix_check || (*local_nl && has_nl_fallback && has_lt) {
-                concat.clear();
-                concat.push_str(left);
-                concat.push_str(right);
-                let cbytes = concat.as_bytes();
-                let clen = cbytes.len();
-                if need_sp_prefix_check {
-                    let mut pos = 0usize;
-                    while pos < clen {
-                        let b = cbytes[pos];
-                        if b < 128 {
-                            pos += 1;
-                        } else if b == SP_BYTES[0]
-                            && pos + 3 <= clen
-                            && cbytes[pos + 1] == SP_BYTES[1]
-                            && cbytes[pos + 2] == SP_BYTES[2]
-                        {
-                            if pos >= 1 && (pos < 3 || &cbytes[pos - 3..pos] != SP_BYTES) {
-                                local_sp[cbytes[pos - 1] as usize] = true;
-                                if let Some(ref bf) = byte_fallback_ids
-                                    && pos >= 6
-                                    && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
-                                    && bf[fb as usize] != NONE
-                                {
-                                    local_sp[fb as usize] = true;
-                                }
-                                if let Some(unk) = unk_token_str
-                                    && cbytes[..pos].ends_with(unk.as_bytes())
-                                {
-                                    *local_sp = [true; 256];
-                                }
-                            }
-                            pos += 3;
-                        } else {
-                            pos += match b {
-                                0x80..=0xDF => 2,
-                                0xE0..=0xEF => 3,
-                                _ => 4,
-                            };
-                        }
-                    }
-                }
-                if *local_nl
-                    && has_nl_fallback
-                    && has_lt
-                    && concat.contains("<0x0A>")
-                    && !concat.replace("<0x0A>", "").is_empty()
-                {
-                    *local_nl = false;
-                }
-            }
-            if *local_nl && has_nl && has_non_nl {
-                *local_nl = false;
-            }
-            local_entries.push((left_id, right_id, rank, merged_id));
-        };
-
-        let resolved_chunks: Vec<ResolvedSlice> = match merges_input {
-            MsMergesInput::JsonChunks(chunks) => {
-                let run_chunk =
-                    |chunk: &crate::backends::hf_json::MergeChunk<'_>| -> Option<ResolvedSlice> {
-                        let mut local_entries = Vec::with_capacity(chunk.estimated_entries());
-                        let mut local_cross = [0u64; 256];
-                        let mut local_sp = [false; 256];
-                        let mut local_nl = true;
-                        let mut local_sp2_mixed = false;
-                        let mut local_max_pure_sp: Option<u32> = None;
-                        let mut local_min_mixed_sp = u32::MAX;
-                        let mut concat = String::with_capacity(64);
-                        let raw_count = chunk.for_each_pair(|rel_rank, left, right| {
-                            resolve_one(
-                                rel_rank,
-                                left,
-                                right,
-                                &mut concat,
-                                &mut local_entries,
-                                &mut local_cross,
-                                &mut local_sp,
-                                &mut local_nl,
-                                &mut local_sp2_mixed,
-                                &mut local_max_pure_sp,
-                                &mut local_min_mixed_sp,
-                            );
-                            true
-                        })?;
-                        Some(ResolvedSlice {
-                            raw_count,
-                            entries: local_entries,
-                            ascii_cross: local_cross,
-                            sp_cross_prev: local_sp,
-                            nl_isolated: local_nl,
-                            has_sp2_mixed: local_sp2_mixed,
-                            max_pure_sp_rank: local_max_pure_sp,
-                            min_mixed_sp_rank: local_min_mixed_sp,
-                        })
-                    };
-                #[cfg(feature = "parallel")]
-                let res: Option<Vec<ResolvedSlice>> = if chunks.len() >= 2 {
-                    use rayon::prelude::*;
-                    chunks.par_iter().map(run_chunk).collect()
-                } else {
-                    chunks.iter().map(run_chunk).collect()
-                };
-                #[cfg(not(feature = "parallel"))]
-                let res: Option<Vec<ResolvedSlice>> = chunks.iter().map(run_chunk).collect();
-                let Some(res) = res else {
-                    return Ok(None);
-                };
-                res
-            }
-            MsMergesInput::Parsed(raw_merges) => {
-                let mut local_entries = Vec::with_capacity(raw_merges.len());
-                let mut local_cross = [0u64; 256];
-                let mut local_sp = [false; 256];
-                let mut local_nl = true;
-                let mut local_sp2_mixed = false;
-                let mut local_max_pure_sp: Option<u32> = None;
-                let mut local_min_mixed_sp = u32::MAX;
-                let mut concat = String::with_capacity(64);
-                for (i, entry) in raw_merges.iter().enumerate() {
-                    let Some((left, right)) = entry.as_pair() else {
-                        return Ok(Some(None));
-                    };
-                    resolve_one(
-                        i,
-                        left,
-                        right,
-                        &mut concat,
-                        &mut local_entries,
-                        &mut local_cross,
-                        &mut local_sp,
-                        &mut local_nl,
-                        &mut local_sp2_mixed,
-                        &mut local_max_pure_sp,
-                        &mut local_min_mixed_sp,
-                    );
-                }
-                vec![ResolvedSlice {
-                    raw_count: raw_merges.len(),
-                    entries: local_entries,
-                    ascii_cross: local_cross,
-                    sp_cross_prev: local_sp,
-                    nl_isolated: local_nl,
-                    has_sp2_mixed: local_sp2_mixed,
-                    max_pure_sp_rank: local_max_pure_sp,
-                    min_mixed_sp_rank: local_min_mixed_sp,
-                }]
-            }
-        };
-
         let total_raw: usize = resolved_chunks.iter().map(|c| c.raw_count).sum();
         if u32::try_from(total_raw).is_err() {
             return Err(Error::Artifact("BPE merges exceed u32".into()));
@@ -1723,6 +1429,37 @@ impl MetaspaceBpe {
         } else {
             metaspace_unsplit_prepend.unwrap_or(StreamPrepend::None)
         };
+        // A newline run can be cut after its last byte only if the next
+        // segment does not gain a new prefix from that raw added token.
+        let nl_blockers = SplitBlockers::new(
+            &raw_entries,
+            &norm_entries,
+            |lit, fl| {
+                fl.lstrip
+                    || fl.rstrip
+                    || (lit.contains('\n')
+                        && (fl.single_word
+                            || stream_prepend.restarts_after_raw()
+                            || !lit.bytes().all(|b| b == b'\n')))
+            },
+            |lit, fl| {
+                fl.lstrip
+                    || fl.rstrip
+                    || fl.single_word
+                    || (lit.contains('\n') && (lit.len() > 63 || !lit.bytes().all(|b| b == b'\n')))
+            },
+        )?;
+        let added_no_nl = nl_blockers.is_empty();
+        // After a raw added token, Prepend inserts a marker even before a literal
+        // space. Starting an interior partition there would suppress that marker.
+        // Mark possible final bytes once for all space-boundary consumers.
+        if stream_prepend == StreamPrepend::AlwaysRawSegment {
+            for (literal, _) in &raw_entries {
+                if let Some(&last) = literal.as_bytes().last() {
+                    sp_cross_prev[last as usize] = true;
+                }
+            }
+        }
         let index_raw_spaces = simple_replace_space
             || precompiled_prepend_replace
             || (sp_id != NONE
@@ -1742,19 +1479,8 @@ impl MetaspaceBpe {
                 || (s.contains('\n') && !s.bytes().all(|b| b == b'\n'))
         };
         let (parallel_metaspace_norm_ok, parallel_metaspace_added_static, added_lstrip_ascii) = {
-            let mut lstrip_ascii = [false; 128];
-            let mut has_non_ascii_lstrip = false;
-            for (s, fl) in raw_entries.iter().chain(norm_entries.iter()) {
-                if fl.lstrip
-                    && let Some(&b) = s.as_bytes().first()
-                {
-                    if b < 128 {
-                        lstrip_ascii[b as usize] = true;
-                    } else {
-                        has_non_ascii_lstrip = true;
-                    }
-                }
-            }
+            let (lstrip_ascii, has_non_ascii_lstrip) =
+                metaspace::lstrip_starts(&raw_entries, &norm_entries);
             let added_static = raw_entries
                 .iter()
                 .chain(norm_entries.iter())
@@ -1793,12 +1519,7 @@ impl MetaspaceBpe {
         #[cfg(feature = "parallel")]
         let parallel_metaspace_blocking_raw =
             if !parallel_metaspace_added_static && norm_entries.is_empty() {
-                let blocking: Vec<(&str, AddedFlags)> = raw_entries
-                    .iter()
-                    .copied()
-                    .filter(|&(s, fl)| is_ms_blocking(s, fl))
-                    .collect();
-                AddedMatcher::build(&blocking)?
+                AddedMatcher::filtered(&raw_entries, is_ms_blocking)?
             } else {
                 None
             };
@@ -1890,9 +1611,7 @@ impl MetaspaceBpe {
             added_no_nl,
             added_space_safe,
             added_space_safe_runtime,
-            added_blocking_nl_raw,
-            added_blocking_nl_norm,
-            blocking_max_len,
+            nl_blockers,
             has_rstrip_raw_added,
             precompiled_prepend_replace,
             metaspace_redundant_replace_space,
@@ -1921,13 +1640,32 @@ impl MetaspaceBpe {
             }
             model.bpe_sp_runs = mask;
         }
+        model.verified_single = model.build_verified_index(
+            &vocab,
+            merge_tree.as_ref(),
+            has_merge_output.as_deref(),
+            index_raw_spaces,
+        )?;
+        Ok(Some(Some(model)))
+    }
+
+    /// Build the optional single-token lookup after the base tokenizer is
+    /// complete. Uncertain keys are counted with the tokenizer itself.
+    fn build_verified_index(
+        &self,
+        vocab: &crate::backends::hf_json::FastVocab<'_>,
+        merge_tree: Option<&VerifiedMergeTree>,
+        has_merge_output: Option<&[bool]>,
+        index_raw_spaces: bool,
+    ) -> Result<Option<PieceSet>, Error> {
         // Check raw (space-unescaped) byte length so multi-space indentation tokens such as
         // Gemma 4's `▁`×11..31 (33..93 UTF-8 bytes, 11..31 raw bytes) are indexed in `verified_single`.
         // When `simple_replace_space` is true, every hot lookup probes raw space-unescaped bytes
-        // (`count_raw_chunk_ex` / `push_raw_chunk_spans`) and never `count_bpe_chunk`, so we only
+        // (`count_raw_chunk` / `push_raw_chunk_spans`) and never `count_bpe_chunk`, so we only
         // index raw space-unescaped forms (halving `verified_single` RAM and load inserts).
-        let raw_only_verified = simple_replace_space;
-        let skip_ascii_pair_verified = raw_only_verified && stream_prepend == StreamPrepend::None;
+        let raw_only_verified = self.simple_replace_space;
+        let skip_ascii_pair_verified =
+            raw_only_verified && self.stream_prepend == StreamPrepend::None;
         let qualifies_verified = |k: &str| -> bool {
             let len = k.len();
             if len < 2 {
@@ -1940,19 +1678,19 @@ impl MetaspaceBpe {
                 let b = k.as_bytes();
                 if len == 2
                     && (b[0] | b[1]) < 128
-                    && model.ascii_ids[b[0] as usize] != NONE
-                    && model.ascii_ids[b[1] as usize] != NONE
+                    && self.ascii_ids[b[0] as usize] != NONE
+                    && self.ascii_ids[b[1] as usize] != NONE
                 {
                     return false;
                 }
-                if len == 3 && b == SP_BYTES && model.sp_id != NONE {
+                if len == 3 && b == SP_BYTES && self.sp_id != NONE {
                     return false;
                 }
                 if len == 4
                     && &b[..3] == SP_BYTES
                     && b[3] < 128
-                    && model.sp_id != NONE
-                    && model.ascii_ids[b[3] as usize] != NONE
+                    && self.sp_id != NONE
+                    && self.ascii_ids[b[3] as usize] != NONE
                 {
                     return false;
                 }
@@ -1979,11 +1717,11 @@ impl MetaspaceBpe {
         };
         let lookup_char_id = |ch: char| -> u32 {
             if (ch as u32) < 128 {
-                model.ascii_ids[ch as usize]
+                self.ascii_ids[ch as usize]
             } else if ch == '▁' {
-                model.sp_id
+                self.sp_id
             } else {
-                model.char_ids.get(&ch).copied().unwrap_or(NONE)
+                self.char_ids.get(&ch).copied().unwrap_or(NONE)
             }
         };
         let ascii_sp_key = |ch: char| -> Option<usize> {
@@ -2009,10 +1747,10 @@ impl MetaspaceBpe {
                 if id0 != NONE {
                     let id1 = lookup_char_id(c1);
                     if id1 != NONE {
-                        return model.merges.get(id0, id1).is_some();
+                        return self.merges.get(id0, id1).is_some();
                     }
                 }
-                return model.count_bpe_chunk_uncached(key, false, false) == 1;
+                return self.count_bpe_chunk_uncached(key, false, false) == 1;
             };
             if chars.next().is_none() {
                 let id0 = lookup_char_id(c0);
@@ -2023,27 +1761,27 @@ impl MetaspaceBpe {
                         if id2 != NONE {
                             let m0 = match (ascii_sp_key(c0), ascii_sp_key(c1)) {
                                 (Some(a), Some(b)) => {
-                                    let e = model.ascii_sp_pairs[(a << 7) | b];
+                                    let e = self.ascii_sp_pairs[(a << 7) | b];
                                     (e.0 != NONE).then_some(e)
                                 }
-                                _ => model.merges.get(id0, id1),
+                                _ => self.merges.get(id0, id1),
                             };
                             let m1 = match (ascii_sp_key(c1), ascii_sp_key(c2)) {
                                 (Some(a), Some(b)) => {
-                                    let e = model.ascii_sp_pairs[(a << 7) | b];
+                                    let e = self.ascii_sp_pairs[(a << 7) | b];
                                     (e.0 != NONE).then_some(e)
                                 }
-                                _ => model.merges.get(id1, id2),
+                                _ => self.merges.get(id1, id2),
                             };
                             return match (m0, m1) {
                                 (None, None) => false,
-                                (Some((_, mid0)), None) => model.merges.get(mid0, id2).is_some(),
-                                (None, Some((_, mid1))) => model.merges.get(id0, mid1).is_some(),
+                                (Some((_, mid0)), None) => self.merges.get(mid0, id2).is_some(),
+                                (None, Some((_, mid1))) => self.merges.get(id0, mid1).is_some(),
                                 (Some((r0, mid0)), Some((r1, mid1))) => {
                                     if r0 <= r1 {
-                                        model.merges.get(mid0, id2).is_some()
+                                        self.merges.get(mid0, id2).is_some()
                                     } else {
-                                        model.merges.get(id0, mid1).is_some()
+                                        self.merges.get(id0, mid1).is_some()
                                     }
                                 }
                             };
@@ -2051,194 +1789,103 @@ impl MetaspaceBpe {
                     }
                 }
             }
-            model.count_bpe_chunk_uncached(key, false, false) == 1
+            self.count_bpe_chunk_uncached(key, false, false) == 1
         };
         let all_chars_direct = |key: &str| -> bool {
             key.chars().all(|ch| {
                 if (ch as u32) < 128 {
-                    model.ascii_ids[ch as usize] != NONE
+                    self.ascii_ids[ch as usize] != NONE
                 } else {
-                    model.char_ids.contains_key(&ch)
+                    self.char_ids.contains_key(&ch)
                 }
             })
         };
         let dual_entries = index_raw_spaces && !raw_only_verified;
-        let verified_with_id: Vec<(u32, &str)> = if let Some(tree) = merge_tree {
-            #[cfg(feature = "parallel")]
-            let (mut verified_keys, uncertain) = if let Some(slice) = vocab.as_unique_slice()
-                && slice.len() >= 16_384
-                && rayon::current_num_threads() > 1
-            {
-                use rayon::prelude::*;
-                type VerifiedPartition<'v> = (Vec<(u32, &'v str)>, Vec<(&'v str, u32)>);
-                let parts: Vec<VerifiedPartition<'_>> = slice
-                    .par_chunks(8_192)
-                    .map(|chunk| {
-                        let mut vk = Vec::with_capacity(chunk.len());
-                        let mut uc = Vec::new();
-                        for (k, id) in chunk {
-                            let key = k.as_ref();
-                            if !qualifies_verified(key) {
-                                continue;
-                            }
-                            if tree.is_verified(*id) {
-                                vk.push((*id, key));
-                            } else if tree.has_merge_output(*id) || !all_chars_direct(key) {
-                                uc.push((key, *id));
-                            }
-                        }
-                        (vk, uc)
-                    })
-                    .collect();
-                let vk_len: usize = parts.iter().map(|(v, _)| v.len()).sum();
-                let uc_len: usize = parts.iter().map(|(_, u)| u.len()).sum();
-                let mut vk = Vec::with_capacity(vk_len);
-                let mut uc = Vec::with_capacity(uc_len);
-                for (v, u) in parts {
-                    vk.extend_from_slice(&v);
-                    uc.extend_from_slice(&u);
-                }
-                (vk, uc)
-            } else {
-                let mut vk: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
-                let mut uc: Vec<(&str, u32)> = Vec::new();
-                for (k, id) in vocab.iter() {
-                    if !qualifies_verified(k) {
-                        continue;
-                    }
-                    if tree.is_verified(id) {
-                        vk.push((id, k));
-                    } else if tree.has_merge_output(id) || !all_chars_direct(k) {
-                        uc.push((k, id));
-                    }
-                }
-                (vk, uc)
-            };
-            #[cfg(not(feature = "parallel"))]
-            let (mut verified_keys, uncertain) = {
-                let mut vk: Vec<(u32, &str)> = Vec::with_capacity(tree.verified_count());
-                let mut uc: Vec<(&str, u32)> = Vec::new();
-                for (k, id) in vocab.iter() {
-                    if !qualifies_verified(k) {
-                        continue;
-                    }
-                    if tree.is_verified(id) {
-                        vk.push((id, k));
-                    } else if tree.has_merge_output(id) || !all_chars_direct(k) {
-                        uc.push((k, id));
-                    }
-                }
-                (vk, uc)
-            };
-            if !uncertain.is_empty() {
-                #[cfg(feature = "parallel")]
-                if uncertain.len() >= 512 && rayon::current_num_threads() > 1 {
-                    use rayon::prelude::*;
-                    let extra: Vec<(u32, &str)> = uncertain
-                        .par_iter()
-                        .filter_map(|&(key, id)| is_verified_single(key).then_some((id, key)))
-                        .collect();
-                    verified_keys.extend(extra);
-                } else {
-                    for (key, id) in uncertain {
-                        if is_verified_single(key) {
-                            verified_keys.push((id, key));
-                        }
-                    }
-                }
-                #[cfg(not(feature = "parallel"))]
-                for (key, id) in uncertain {
-                    if is_verified_single(key) {
-                        verified_keys.push((id, key));
-                    }
-                }
+        // Keep one verification decision for serial, parallel and sparse
+        // vocabularies. A missing proof falls back to an actual BPE merge.
+        let verified = |key: &str, id: u32| {
+            if !qualifies_verified(key) {
+                return false;
             }
-            verified_keys
-        } else {
-            let merge_out = has_merge_output.as_deref();
-            let may_be_single = |key: &str, id: u32| -> bool {
-                if let Some(flags) = merge_out
-                    && let Some(&has_out) = flags.get(id as usize)
-                    && !has_out
-                    && key.chars().nth(1).is_some()
-                    && all_chars_direct(key)
-                {
+            if let Some(tree) = merge_tree {
+                if tree.is_verified(id) {
+                    return true;
+                }
+                if !tree.has_merge_output(id) && all_chars_direct(key) {
                     return false;
                 }
-                is_verified_single(key)
-            };
-            #[cfg(feature = "parallel")]
+            } else if has_merge_output.and_then(|out| out.get(id as usize)) == Some(&false)
+                && key.chars().nth(1).is_some()
+                && all_chars_direct(key)
             {
-                use rayon::prelude::*;
-                if let Some(slice) = vocab.as_unique_slice() {
-                    slice
-                        .par_iter()
-                        .filter_map(|(k, id)| {
-                            let key = k.as_ref();
-                            (qualifies_verified(key) && may_be_single(key, *id))
-                                .then_some((*id, key))
-                        })
-                        .collect()
-                } else {
-                    let keys: Vec<(&str, u32)> = vocab
-                        .iter()
-                        .filter(|&(k, _)| qualifies_verified(k))
-                        .collect();
-                    keys.par_iter()
-                        .filter_map(|&(key, id)| may_be_single(key, id).then_some((id, key)))
-                        .collect()
-                }
+                return false;
             }
-            #[cfg(not(feature = "parallel"))]
-            {
-                vocab
-                    .iter()
-                    .filter_map(|(k, id)| {
-                        (qualifies_verified(k) && may_be_single(k, id)).then_some((id, k))
-                    })
-                    .collect()
-            }
+            is_verified_single(key)
         };
-        if !verified_with_id.is_empty() {
-            let expected = verified_with_id
-                .len()
-                .saturating_mul(if dual_entries { 2 } else { 1 });
-            model.verified_single = PieceSet::build_from_slice(
-                &verified_with_id,
-                expected,
-                raw_only_verified,
-                |&(id, key), push| {
-                    // When raw text is probed directly (`index_raw_spaces`), exclude pieces
-                    // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
-                    // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
-                    if !index_raw_spaces || !key.contains(' ') {
-                        let prio = u64::from(u32::MAX - id);
-                        let mut scratch = [0u8; VERIFIED_SINGLE_MAX_BYTES];
-                        if raw_only_verified {
-                            match replace_sp_bytes_stack(key.as_bytes(), &mut scratch) {
-                                Some(Some(n)) => push(&scratch[..n], prio),
-                                Some(None) if key.len() <= VERIFIED_SINGLE_MAX_BYTES => {
-                                    push(key.as_bytes(), prio);
-                                }
-                                _ => {}
-                            }
-                        } else {
-                            if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
+        let serial = || {
+            vocab
+                .iter()
+                .filter_map(|(k, id)| verified(k, id).then_some((id, k)))
+                .collect::<Vec<_>>()
+        };
+        #[cfg(feature = "parallel")]
+        let verified_with_id = if let Some(slice) = vocab.as_unique_slice()
+            && slice.len() >= 16_384
+            && rayon::current_num_threads() > 1
+        {
+            use rayon::prelude::*;
+            slice
+                .par_chunks(2048)
+                .flat_map_iter(|chunk| {
+                    chunk
+                        .iter()
+                        .filter_map(|(k, id)| verified(k, *id).then_some((*id, k.as_ref())))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            serial()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let verified_with_id = serial();
+        if verified_with_id.is_empty() {
+            return Ok(None);
+        }
+        let expected = verified_with_id
+            .len()
+            .saturating_mul(if dual_entries { 2 } else { 1 });
+        PieceSet::build_from_slice(
+            &verified_with_id,
+            expected,
+            raw_only_verified,
+            |&(id, key), push| {
+                // When raw text is probed directly (`index_raw_spaces`), exclude pieces
+                // containing literal ASCII `' '` because raw `' '` normalizes to `'▁'`.
+                // Lower vocab IDs carry higher priority so most-frequent pieces win L1 `hot_short`.
+                if !index_raw_spaces || !key.contains(' ') {
+                    let prio = u64::from(u32::MAX - id);
+                    let mut scratch = [0u8; VERIFIED_SINGLE_MAX_BYTES];
+                    if raw_only_verified {
+                        match replace_sp_bytes_stack(key.as_bytes(), &mut scratch) {
+                            Some(Some(n)) => push(&scratch[..n], prio),
+                            Some(None) if key.len() <= VERIFIED_SINGLE_MAX_BYTES => {
                                 push(key.as_bytes(), prio);
                             }
-                            if index_raw_spaces
-                                && let Some(Some(n)) =
-                                    replace_sp_bytes_stack(key.as_bytes(), &mut scratch)
-                            {
-                                push(&scratch[..n], prio);
-                            }
+                            _ => {}
+                        }
+                    } else {
+                        if key.len() <= VERIFIED_SINGLE_MAX_BYTES {
+                            push(key.as_bytes(), prio);
+                        }
+                        if index_raw_spaces
+                            && let Some(Some(n)) =
+                                replace_sp_bytes_stack(key.as_bytes(), &mut scratch)
+                        {
+                            push(&scratch[..n], prio);
                         }
                     }
-                },
-            )?;
-        }
-
-        Ok(Some(Some(model)))
+                }
+            },
+        )
     }
 
     /// Single-pass prefix hint for `budget` tokens on simple replace-space models (Gemma 4, Ergo).
@@ -2323,7 +1970,7 @@ impl MetaspaceBpe {
                                 let ct = if is_single {
                                     1
                                 } else {
-                                    self.count_raw_chunk_ex(
+                                    self.count_raw_chunk(
                                         &text[base + s..base + e],
                                         prepend_seg && rs == 0 && s == 0,
                                     )
@@ -2499,13 +2146,8 @@ impl MetaspaceBpe {
 
     #[inline]
     pub(crate) fn is_metaspace_seam_at(&self, bytes: &[u8], pos: usize) -> bool {
-        if !self.parallel_metaspace_norm_ok || pos == 0 || pos + 1 >= bytes.len() {
-            return false;
-        }
-        bytes[pos] == b' '
-            && (0x21..=0x7e).contains(&bytes[pos - 1])
-            && (0x21..=0x7e).contains(&bytes[pos + 1])
-            && !self.added_lstrip_ascii[bytes[pos + 1] as usize]
+        self.parallel_metaspace_norm_ok
+            && metaspace::is_word_boundary(bytes, pos, &self.added_lstrip_ascii)
     }
 
     /// True when `[Precompiled, Prepend("▁"), Replace(" ", "▁")]` (e.g. `cohere-transcribe`,
@@ -2514,7 +2156,7 @@ impl MetaspaceBpe {
     pub(crate) fn can_precompiled_prepend_seam_static(&self) -> bool {
         self.precompiled_prepend_replace
             && self.added_space_safe
-            && self.added_blocking_nl_raw.is_none()
+            && self.nl_blockers.raw.is_none()
             && matches!(
                 self.norm_steps.first(),
                 Some(NormStep::Precompiled(cm)) if cm.can_spm_space_seam()
@@ -2551,42 +2193,24 @@ impl MetaspaceBpe {
         if !self.simple_replace_space || !self.nl_safe_split {
             return false;
         }
-        self.added_no_nl
-            || (self
-                .added_blocking_nl_raw
-                .as_ref()
-                .is_none_or(|m| !m.has_any_match(text))
-                && self
-                    .added_blocking_nl_norm
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text)))
+        self.added_no_nl || self.nl_blockers.permits(text, true)
     }
 
     /// True when no normalized blocking tokens exist and `window` around a `\n | non-ws` seam
     /// contains no raw blocking token literal.
     #[inline]
     pub(crate) fn can_nl_split_local_raw(&self, window: &str) -> bool {
-        self.simple_replace_space
-            && self.nl_safe_split
-            && self.added_blocking_nl_norm.is_none()
-            && self
-                .added_blocking_nl_raw
-                .as_ref()
-                .is_none_or(|m| !m.has_any_match(window))
+        self.simple_replace_space && self.nl_safe_split && self.nl_blockers.permits(window, false)
     }
 
     #[inline]
     pub(crate) fn blocking_max_len(&self) -> usize {
-        self.blocking_max_len
+        self.nl_blockers.max_len()
     }
 
     #[inline]
     pub(crate) fn can_local_raw_nl_fallback(&self) -> bool {
-        !(self.has_rstrip_raw_added
-            && matches!(
-                self.stream_prepend,
-                StreamPrepend::AlwaysRawSegment | StreamPrepend::MetaspaceAlways
-            ))
+        !(self.has_rstrip_raw_added && self.stream_prepend.restarts_after_raw())
     }
 
     pub(crate) fn is_byte_bounded(&self) -> bool {
@@ -3180,32 +2804,23 @@ impl MetaspaceBpe {
         {
             // When only a few flagged/mixed-newline added tokens (e.g. Phi-3 `rstrip` on `</s>`,
             // Granite-311M `<mask>` `lstrip`) blocked static parallelism, check only those markers.
-            let runtime_no_blocking = !self.added_no_nl
-                && self
-                    .added_blocking_nl_raw
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text))
-                && self
-                    .added_blocking_nl_norm
-                    .as_ref()
-                    .is_none_or(|m| !m.has_any_match(text));
-            if self.added_no_nl || runtime_no_blocking {
+            if self.added_no_nl || self.nl_blockers.permits(text, true) {
                 use rayon::prelude::*;
-                let splits = find_safe_metaspace_splits(
+                let crosses = if self.added_no_nl {
+                    self.stream_space_cross_prev()
+                } else {
+                    self.stream_space_cross_prev_runtime()
+                };
+                let splits = metaspace::parallel_splits(
                     text,
-                    &self.sp_cross_prev,
                     crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    if self.added_no_nl {
-                        self.added_space_safe
-                    } else {
-                        self.added_space_safe_runtime
-                    },
+                    crosses,
                 );
                 if splits.len() >= 3 {
                     return (0..splits.len() - 1)
                         .into_par_iter()
                         .map(|i| {
-                            self.count_serial_with_prepend(&text[splits[i]..splits[i + 1]], i == 0)
+                            self.count_serial(&text[splits[i]..splits[i + 1]], splits[i], None)
                         })
                         .sum();
                 }
@@ -3256,11 +2871,10 @@ impl MetaspaceBpe {
                 }
                 if self.nl_safe_split {
                     let pre = map.normalize(text);
-                    let splits = find_safe_metaspace_splits(
+                    let splits = metaspace::parallel_splits(
                         &pre,
-                        &self.sp_cross_prev,
                         crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                        true,
+                        Some(&self.sp_cross_prev),
                     );
                     if splits.len() >= 3 {
                         use rayon::prelude::*;
@@ -3286,104 +2900,55 @@ impl MetaspaceBpe {
                     .as_ref()
                     .is_none_or(|m| !m.has_any_match(text));
             if self.parallel_metaspace_added_static || runtime_no_blocking {
-                let splits = crate::backends::find_parallel_splits(
-                    text,
-                    crate::backends::PARALLEL_MIN_CHUNK_BYTES,
-                    |bytes, start, limit| {
-                        let lim = limit.min(bytes.len().saturating_sub(1));
-                        let mut pos = start.max(1);
-                        while pos < lim {
-                            let Some(rel) = memchr::memchr(b' ', &bytes[pos..lim]) else {
-                                break;
-                            };
-                            let idx = pos + rel;
-                            let prev = bytes[idx - 1];
-                            let next = bytes[idx + 1];
-                            if (0x21..=0x7e).contains(&prev)
-                                && (0x21..=0x7e).contains(&next)
-                                && !self.added_lstrip_ascii[next as usize]
-                            {
-                                return Some(idx);
-                            }
-                            pos = idx + 1;
-                        }
-                        None
-                    },
-                );
+                let splits = metaspace::word_splits(text, &self.added_lstrip_ascii);
                 if splits.len() >= 3 {
                     use rayon::prelude::*;
                     return (0..splits.len() - 1)
                         .into_par_iter()
                         .map(|i| {
                             let chunk = &text[splits[i]..splits[i + 1]];
-                            self.count_metaspace_chunk_cached(chunk, splits[i], i == 0)
+                            self.count_serial(chunk, splits[i], None)
                         })
                         .sum();
                 }
             }
         }
-        self.count_serial_with_prepend(text, true)
+        self.count_serial(text, 0, None)
     }
 
-    fn count_metaspace_chunk_cached(
-        &self,
-        chunk: &str,
-        base_orig: usize,
-        allow_prepend_at_zero: bool,
-    ) -> u64 {
-        if (self.added_raw.is_some()
-            || self.metaspace_redundant_replace_space
-            || self.ascii_asr_metaspace)
-            && self.added_normalized.is_none()
-            && matches!(
-                self.pre_tok,
-                MetaspacePreTok::Metaspace {
-                    replacement: '▁',
-                    split: true,
-                    ..
-                }
-            )
-            && self.sp_id != NONE
-        {
-            return MergeCache::with_for_len(chunk.len(), |mut cache| {
-                AddedMatcher::count_with(self.added_raw.as_ref(), chunk, |seg, start| {
-                    self.count_after_raw_cached(
-                        seg,
-                        base_orig + start,
-                        start,
-                        allow_prepend_at_zero,
-                        cache.as_deref_mut(),
-                    )
-                })
-            });
-        }
-        AddedMatcher::count_with(self.added_raw.as_ref(), chunk, |seg, start| {
-            self.count_after_raw(seg, base_orig + start, start, allow_prepend_at_zero)
-        })
-    }
-
-    /// Count an interior segment reusing a caller-owned `MergeCache` across multiple sampled
-    /// windows from the same document.
-    pub(crate) fn count_interior_with_cache<'a>(
+    /// Serial, parallel and sampled input all share the same prefix rules.
+    /// An interior chunk starts after byte zero, but a raw token inside the
+    /// chunk can still cause normalization to restart at the next segment.
+    fn count_serial<'a>(
         &self,
         text: &'a str,
-        cache: &mut MergeCache<'a, u64>,
+        base: usize,
+        cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         if text.is_empty() {
             return 0;
         }
+        let first = base == 0;
+        // Keep one cache across raw added tokens, including per-line tokens.
         if self.simple_replace_space {
-            return AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-                if seg.is_empty() {
-                    return 0;
-                }
-                AddedMatcher::count_with(self.added_norm_non_space.as_ref(), seg, |sub, s| {
-                    let prepend_sp = self.should_prepend(sub, start + s, false);
-                    self.count_streaming_plain_cached(sub, prepend_sp, Some(cache))
+            return WordCache::with_existing_or_new(cache, text.len(), |mut cache| {
+                AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+                    AddedMatcher::count_with(self.added_norm_non_space.as_ref(), seg, |sub, s| {
+                        let prefix = self.should_prepend(sub, start + s, first);
+                        self.count_streaming_plain_cached(sub, prefix, cache.as_deref_mut())
+                    })
                 })
             });
         }
-        if self.added_normalized.is_none()
+        if self.precompiled_prepend_replace
+            && let Some(NormStep::Precompiled(map)) = self.norm_steps.first()
+        {
+            return AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+                self.count_streaming_plain(&map.normalize(seg), first || start > 0)
+            });
+        }
+        let split_words = self.added_normalized.is_none()
+            && self.sp_id != NONE
             && matches!(
                 self.pre_tok,
                 MetaspacePreTok::Metaspace {
@@ -3391,48 +2956,44 @@ impl MetaspaceBpe {
                     split: true,
                     ..
                 }
-            )
-            && self.sp_id != NONE
+            );
+        let run = |mut cache: Option<&mut WordCache<'a>>| {
+            AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
+                self.count_after_raw(seg, base + start, cache.as_deref_mut())
+            })
+        };
+        if split_words
+            && (cache.is_some()
+                || self.added_raw.is_some()
+                || self.metaspace_redundant_replace_space
+                || self.ascii_asr_metaspace)
         {
-            return AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-                self.count_after_raw_cached(seg, 1 + start, start, false, Some(cache))
-            });
+            WordCache::with_existing_or_new(cache, text.len(), run)
+        } else {
+            run(None)
         }
-        self.count_interior(text)
     }
 
-    fn count_serial_with_prepend(&self, text: &str, allow_prepend_at_zero: bool) -> u64 {
-        if self.simple_replace_space {
-            // Hoist `MergeCache` above `added_raw` so tokenizers whose raw added tokens split on
-            // every newline (Sarvam, Harrier, Granite-311M, Nemotron-Content-Safety, Breeze-TTS-2,
-            // hs-rerank-1) still cache repeated multi-token words across lines.
-            return MergeCache::with_for_len(text.len(), |mut cache| {
-                AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-                    if seg.is_empty() {
-                        return 0;
-                    }
-                    AddedMatcher::count_with(self.added_norm_non_space.as_ref(), seg, |sub, s| {
-                        let prepend_sp = self.should_prepend(sub, start + s, allow_prepend_at_zero);
-                        self.count_streaming_plain_cached(sub, prepend_sp, cache.as_deref_mut())
-                    })
-                })
-            });
-        }
-        self.count_metaspace_chunk_cached(
-            text,
-            usize::from(!allow_prepend_at_zero),
-            allow_prepend_at_zero,
-        )
+    pub(crate) fn count_interior_with_cache<'a>(
+        &self,
+        text: &'a str,
+        cache: &mut WordCache<'a>,
+    ) -> u64 {
+        self.count_serial(text, 1, Some(cache))
+    }
+
+    pub(crate) fn count_interior(&self, text: &str) -> u64 {
+        self.count_serial(text, 1, None)
     }
 
     /// Zero-alloc ASCII streaming counter for `[Precompiled(ws->space), Strip(right),
     /// ReplaceRegex(" {2,}" -> "▁"|" ")] + Metaspace('▁', Always, split=true)`.
     /// Every maximal printable word (`0x21..=0x7E`) between ASCII whitespace separators
-    /// (`' '`, `\t`, `\n`, `\r`) gets a single `'▁'` prefix and hits the hoisted dual `MergeCache`.
+    /// (`' '`, `\t`, `\n`, `\r`) gets a single `'▁'` prefix and hits the hoisted `WordCache`.
     fn count_ascii_asr_metaspace_cached<'a>(
         &self,
         segment: &'a str,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         let bytes = segment.as_bytes();
         let n = bytes.len();
@@ -3450,28 +3011,18 @@ impl MetaspaceBpe {
                 i += 1;
             }
             let word = &segment[w_start..i];
-            if let Some(c) = cache.as_deref_mut() {
-                if let Some(hit) = c.get_dual(word.as_bytes(), true) {
-                    total += hit;
-                } else {
-                    let cnt = self.count_metaspace_word_ex_dual(word, true, Some(c));
-                    c.count_dual(word.as_bytes(), true, || cnt);
-                    total += cnt;
-                }
-            } else {
-                total += self.count_metaspace_word_ex(word, true);
-            }
+            total += WordCache::count_word(cache.as_deref_mut(), word.as_bytes(), true, |cache| {
+                self.count_metaspace_word_cached(word, true, cache)
+            });
         }
         total
     }
 
-    fn count_after_raw_cached<'a>(
+    fn count_after_raw<'a>(
         &self,
         segment: &'a str,
         orig_start: usize,
-        seg_start: usize,
-        allow_prepend_at_zero: bool,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         if segment.is_empty() {
             return 0;
@@ -3511,7 +3062,7 @@ impl MetaspaceBpe {
             }
             if self.parallel_metaspace_norm_ok {
                 // Partition mixed ASCII/UTF-8 text on proven `printable | ' ' | printable` seams
-                // so ASCII spans stay zero-alloc with hoisted `MergeCache` even when a document
+                // so ASCII spans stay zero-alloc with hoisted `WordCache` even when a document
                 // contains non-ASCII characters (e.g. `—` or `▁` in comments) or rare controls.
                 let is_safe_cut = |cut: usize| -> bool {
                     cut > 0
@@ -3592,20 +3143,8 @@ impl MetaspaceBpe {
                 }
             };
         }
-        let _ = (seg_start, allow_prepend_at_zero);
         AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
             self.count_pretokenized(seg, base + start)
-        })
-    }
-
-    /// Count an interior slice of a larger document (`orig_start > 0`), suppressing
-    /// `PrependScheme::First` and synthetic leading `▁` prefixes at offset 0.
-    pub(crate) fn count_interior(&self, text: &str) -> u64 {
-        if text.is_empty() {
-            return 0;
-        }
-        AddedMatcher::count_with(self.added_raw.as_ref(), text, |seg, start| {
-            self.count_after_raw(seg, 1 + start, start, false)
         })
     }
 
@@ -3621,67 +3160,19 @@ impl MetaspaceBpe {
                 total += if is_single {
                     1
                 } else {
-                    self.count_raw_chunk_ex(&text[s..e], prepend_first && s == 0)
+                    self.count_raw_chunk(&text[s..e], prepend_first && s == 0)
                 };
                 true
             });
             return total;
         }
         if self.metaspace_redundant_replace_space || self.ascii_asr_metaspace {
-            return MergeCache::with_for_len(text.len(), |cache| {
-                self.count_after_raw_cached(text, 0, 0, true, cache)
+            return WordCache::with_for_len(text.len(), |cache| {
+                self.count_after_raw(text, 0, cache)
             });
         }
         let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, text);
         self.count_pretokenized(&normalized, usize::from(stripped_leading))
-    }
-
-    fn count_after_raw(
-        &self,
-        segment: &str,
-        orig_start: usize,
-        seg_start: usize,
-        allow_prepend_at_zero: bool,
-    ) -> u64 {
-        if segment.is_empty() {
-            return 0;
-        }
-        if self.metaspace_redundant_replace_space || self.ascii_asr_metaspace {
-            return MergeCache::with_for_len(segment.len(), |cache| {
-                self.count_after_raw_cached(
-                    segment,
-                    orig_start,
-                    seg_start,
-                    allow_prepend_at_zero,
-                    cache,
-                )
-            });
-        }
-        if self.simple_replace_space {
-            return AddedMatcher::count_with(
-                self.added_norm_non_space.as_ref(),
-                segment,
-                |seg, start| {
-                    let prepend_sp =
-                        self.should_prepend(seg, seg_start + start, allow_prepend_at_zero);
-                    self.count_streaming_plain(seg, prepend_sp)
-                },
-            );
-        }
-        if self.precompiled_prepend_replace
-            && let Some(NormStep::Precompiled(map)) = self.norm_steps.first()
-        {
-            let pre = map.normalize(segment);
-            return self.count_streaming_plain(&pre, allow_prepend_at_zero || seg_start > 0);
-        }
-        let (normalized, stripped_leading) = apply_norm_steps_tracked(&self.norm_steps, segment);
-        if normalized.is_empty() {
-            return 0;
-        }
-        let base = orig_start.max(usize::from(stripped_leading));
-        AddedMatcher::count_with(self.added_normalized.as_ref(), &normalized, |seg, start| {
-            self.count_pretokenized(seg, base + start)
-        })
     }
 
     fn count_pretokenized(&self, text: &str, orig_start: usize) -> u64 {
@@ -3714,7 +3205,7 @@ impl MetaspaceBpe {
             } => {
                 if split && replacement == '▁' && self.sp_id != NONE {
                     prepend.count_raw(text, orig_start, |word, prefix| {
-                        self.count_raw_chunk_ex(word, prefix)
+                        self.count_raw_chunk(word, prefix)
                     })
                 } else {
                     prepend.count_normalized(text, orig_start, replacement, split, |word| {
@@ -3742,8 +3233,7 @@ impl MetaspaceBpe {
                 && i + 3 <= n
                 && bytes[i + 1] == SP_BYTES[1]
                 && bytes[i + 2] == SP_BYTES[2]
-                && !self.sp_cross_prev[bytes[i - 1] as usize]
-                && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+                && metaspace::can_start_marker(bytes, i, &self.sp_cross_prev);
             let split_nl = self.nl_safe_split && ((b == b'\n') != (bytes[i - 1] == b'\n'));
             if split_sp || split_nl {
                 total += self.count_bpe_chunk(&span[chunk_start..i]);
@@ -3763,7 +3253,7 @@ impl MetaspaceBpe {
         if segment.is_empty() {
             return 0;
         }
-        MergeCache::with_for_len(segment.len(), |cache| {
+        WordCache::with_for_len(segment.len(), |cache| {
             self.count_streaming_plain_cached(segment, prepend_sp, cache)
         })
     }
@@ -3772,7 +3262,7 @@ impl MetaspaceBpe {
         &self,
         segment: &'a str,
         prepend_sp: bool,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         if segment.is_empty() {
             return 0;
@@ -3848,15 +3338,12 @@ impl MetaspaceBpe {
                                     }
                                 }
                             }
-                            if let Some(cache) = cache.as_deref_mut() {
-                                total += cache
-                                    .count(rb, || self.count_bpe_chunk_uncached(raw, true, false));
-                                return true;
-                            }
-                            total += self.count_bpe_chunk_uncached(raw, true, false);
+                            total += WordCache::count_word(cache.as_deref_mut(), rb, false, |_| {
+                                self.count_bpe_chunk_uncached(raw, true, false)
+                            });
                             return true;
                         }
-                        total += self.count_raw_chunk_ex(raw, prefix);
+                        total += self.count_raw_chunk(raw, prefix);
                         true
                     });
                 }
@@ -3982,9 +3469,7 @@ impl MetaspaceBpe {
                 && bytes[i + 1] == SP_BYTES[1]
                 && bytes[i + 2] == SP_BYTES[2];
             let split_sp = (is_space || is_raw_sp)
-                && prev != b' '
-                && !self.sp_cross_prev[prev as usize]
-                && (i < 3 || &bytes[i - 3..i] != SP_BYTES);
+                && metaspace::can_start_marker(bytes, i, &self.sp_cross_prev);
             let split_nl = self.nl_safe_split && ((b == b'\n') != (prev == b'\n'));
             if split_sp || split_nl {
                 if !f(false, chunk_start, i) {
@@ -4003,7 +3488,7 @@ impl MetaspaceBpe {
 
     /// Fast leaf counter for an indivisible raw chunk (does not re-split on `ascii_cross`).
     #[inline(always)]
-    fn count_raw_chunk_leaf(&self, raw: &str, prepend_sp: bool) -> u64 {
+    fn count_raw_chunk(&self, raw: &str, prepend_sp: bool) -> u64 {
         let bytes = raw.as_bytes();
         let n = bytes.len();
         if n == 0 {
@@ -4077,26 +3562,26 @@ impl MetaspaceBpe {
         self.count_bpe_chunk_uncached(raw, true, true)
     }
 
-    /// Count a raw `Metaspace(split=true)` word (already missed `MergeCache`): checks 1–2B and
+    /// Count a raw `Metaspace(split=true)` word (already missed `WordCache`): checks 1–2B and
     /// `verified_single` first, then splits longer ASCII compound words (e.g. Rust identifiers,
     /// paths, punctuation runs) on proven zero-crossing `ascii_cross` / isolated-`<unk>` seams so
     /// each subword hits `verified_single` instead of running a full-word BPE merge.
     #[inline]
     fn count_metaspace_word_ex(&self, raw: &str, prepend_sp: bool) -> u64 {
-        self.count_metaspace_word_ex_dual(raw, prepend_sp, None)
+        self.count_metaspace_word_cached(raw, prepend_sp, None)
     }
 
     #[inline]
-    fn count_metaspace_word_ex_dual<'a>(
+    fn count_metaspace_word_cached<'a>(
         &self,
         raw: &'a str,
         prepend_sp: bool,
-        mut cache: Option<&mut MergeCache<'a, u64>>,
+        mut cache: Option<&mut WordCache<'a>>,
     ) -> u64 {
         let bytes = raw.as_bytes();
         let n = bytes.len();
         if n <= 3 || self.sp_id == NONE || !bytes.is_ascii() {
-            return self.count_raw_chunk_leaf(raw, prepend_sp);
+            return self.count_raw_chunk(raw, prepend_sp);
         }
         if !prepend_sp {
             if n <= VERIFIED_SINGLE_MAX_BYTES
@@ -4126,14 +3611,9 @@ impl MetaspaceBpe {
         let mut sub_prepend = prepend_sp;
         let mut i = 0usize;
         let mut emit_sub = |sub: &'a str, sub_pre: bool| -> u64 {
-            if sub.len() >= 3
-                && let Some(c) = cache.as_deref_mut()
-            {
-                return c.count_dual(sub.as_bytes(), sub_pre, || {
-                    self.count_raw_chunk_leaf(sub, sub_pre)
-                });
-            }
-            self.count_raw_chunk_leaf(sub, sub_pre)
+            WordCache::count_word(cache.as_deref_mut(), sub.as_bytes(), sub_pre, |_| {
+                self.count_raw_chunk(sub, sub_pre)
+            })
         };
         // If the prepended virtual `'▁'` cannot merge with `bytes[0]`, emit it immediately.
         if sub_prepend {
@@ -4180,11 +3660,6 @@ impl MetaspaceBpe {
             total += emit_sub(&raw[sub_start..n], sub_prepend);
         }
         total
-    }
-
-    #[inline(always)]
-    fn count_raw_chunk_ex(&self, raw: &str, prepend_sp: bool) -> u64 {
-        self.count_raw_chunk_leaf(raw, prepend_sp)
     }
 
     #[inline(always)]
@@ -4732,53 +4207,6 @@ pub(crate) fn visit_special_runs(
     }
 }
 
-/// Find safe zero-crossing split boundaries for intra-document Metaspace/SPM parallelism.
-/// Adapts dynamically to `rayon::current_num_threads()` (zero overhead when `<= 1`).
-/// Prefers `\n` boundaries and optionally falls back to proven `!sp_cross_prev` space boundaries
-/// on single-line inputs.
-#[cfg(feature = "parallel")]
-pub(crate) fn find_safe_metaspace_splits(
-    text: &str,
-    sp_cross_prev: &[bool; 256],
-    min_chunk_bytes: usize,
-    allow_space_fallback: bool,
-) -> Vec<usize> {
-    crate::backends::find_parallel_splits(text, min_chunk_bytes, |bytes, start, limit| {
-        let n = bytes.len();
-        let lim = limit.min(n);
-        let mut scan = start.max(1) - 1;
-        while scan + 1 < lim {
-            let Some(rel) = memchr::memchr(b'\n', &bytes[scan..lim - 1]) else {
-                break;
-            };
-            let pos = scan + rel + 1;
-            let b = bytes[pos];
-            if b != b'\n' && b != b'\r' && (b & 0xC0) != 0x80 {
-                return Some(pos);
-            }
-            scan = pos;
-        }
-        if allow_space_fallback {
-            let mut scan = start.max(1);
-            while scan < lim {
-                let Some(rel) = memchr::memchr(b' ', &bytes[scan..lim]) else {
-                    break;
-                };
-                let pos = scan + rel;
-                let prev = bytes[pos - 1];
-                if prev != b' '
-                    && !sp_cross_prev[prev as usize]
-                    && (pos < 3 || &bytes[pos - 3..pos] != SP_BYTES)
-                {
-                    return Some(pos);
-                }
-                scan = pos + 1;
-            }
-        }
-        None
-    })
-}
-
 #[inline]
 fn decode_byte_fallback(b: &[u8]) -> Option<u8> {
     if b.len() != 6 || &b[..3] != b"<0x" || b[5] != b'>' {
@@ -4955,6 +4383,200 @@ fn parse_norm_steps_bounded(
             Ok(true)
         }
         _ => Ok(false),
+    }
+}
+
+struct ResolvedSlice {
+    raw_count: usize,
+    entries: Vec<MergeEntry>,
+    ascii_cross: [u64; 256],
+    sp_cross_prev: [bool; 256],
+    nl_isolated: bool,
+    has_sp2_mixed: bool,
+    max_pure_sp_rank: Option<u32>,
+    min_mixed_sp_rank: u32,
+}
+
+impl ResolvedSlice {
+    fn new(capacity: usize) -> Self {
+        Self {
+            raw_count: 0,
+            entries: Vec::with_capacity(capacity),
+            ascii_cross: [0; 256],
+            sp_cross_prev: [false; 256],
+            nl_isolated: true,
+            has_sp2_mixed: false,
+            max_pure_sp_rank: None,
+            min_mixed_sp_rank: u32::MAX,
+        }
+    }
+}
+
+/// Resolve ranks and collect potential merge boundaries in the same pass
+/// for both the sliced JSON reader and fully deserialized fallback.
+fn resolve_merges(
+    vocab: &crate::backends::hf_json::FastVocab<'_>,
+    merges_input: MsMergesInput<'_>,
+    byte_fallback_ids: Option<&[u32; 256]>,
+    unk_token_str: Option<&str>,
+) -> Option<Vec<ResolvedSlice>> {
+    let has_nl_fallback = byte_fallback_ids
+        .as_ref()
+        .is_some_and(|bf| bf[b'\n' as usize] != NONE);
+    let is_pure_sp = |s: &str| -> bool {
+        let b = s.as_bytes();
+        !b.is_empty()
+            && b.len().is_multiple_of(3)
+            && b.as_chunks::<3>().0.iter().all(|c| c == SP_BYTES)
+    };
+    let resolve_one = |chunk: &mut ResolvedSlice,
+                       rel_rank: usize,
+                       left: &str,
+                       right: &str,
+                       concat: &mut String| {
+        let Some(left_id) = vocab.get(left) else {
+            return;
+        };
+        let Some(right_id) = vocab.get(right) else {
+            return;
+        };
+        let Some(merged_id) = vocab.get_concat(left, right) else {
+            return;
+        };
+        let rank = rel_rank as u32;
+        let l_pure = is_pure_sp(left);
+        let r_pure = is_pure_sp(right);
+        if l_pure && r_pure {
+            chunk.max_pure_sp_rank = Some(chunk.max_pure_sp_rank.map_or(rank, |m| m.max(rank)));
+        } else if l_pure || r_pure {
+            chunk.min_mixed_sp_rank = (chunk.min_mixed_sp_rank).min(rank);
+        }
+        // Scan `left` and `right` directly without copying into `concat` unless a rare
+        // interior `▁` (in `right`, or after byte 0 in `left`) or `<0x0A>` needs prefix context.
+        let lb = left.as_bytes();
+        let rb = right.as_bytes();
+        let mut prev_mapped: u8 = 0xFF;
+        let mut has_nl = false;
+        let mut has_non_nl = false;
+        let mut has_lt = false;
+        let mut need_sp_prefix_check = false;
+        for (part_idx, part) in [lb, rb].into_iter().enumerate() {
+            let mut pos = 0usize;
+            let plen = part.len();
+            while pos < plen {
+                let b = part[pos];
+                if b < 128 {
+                    if b == b'\n' {
+                        has_nl = true;
+                    } else {
+                        has_non_nl = true;
+                        if b == b'<' {
+                            has_lt = true;
+                        }
+                    }
+                    let cur = if b != b' ' { b } else { 0xFF };
+                    if prev_mapped != 0xFF && cur != 0xFF {
+                        chunk.ascii_cross[((prev_mapped as usize) << 1) | ((cur as usize) >> 6)] |=
+                            1u64 << (cur & 63);
+                    }
+                    prev_mapped = cur;
+                    pos += 1;
+                } else if b == SP_BYTES[0]
+                    && pos + 3 <= plen
+                    && part[pos + 1] == SP_BYTES[1]
+                    && part[pos + 2] == SP_BYTES[2]
+                {
+                    has_non_nl = true;
+                    if prev_mapped != 0xFF {
+                        chunk.ascii_cross
+                            [((prev_mapped as usize) << 1) | ((b' ' as usize) >> 6)] |=
+                            1u64 << (b' ' & 63);
+                        if prev_mapped == b' ' && !(l_pure && r_pure) {
+                            chunk.has_sp2_mixed = true;
+                        }
+                    }
+                    if part_idx > 0 || pos >= 1 {
+                        need_sp_prefix_check = true;
+                    }
+                    prev_mapped = b' ';
+                    pos += 3;
+                } else {
+                    has_non_nl = true;
+                    prev_mapped = 0xFF;
+                    pos += match b {
+                        0x80..=0xDF => 2,
+                        0xE0..=0xEF => 3,
+                        _ => 4,
+                    };
+                }
+            }
+        }
+        if need_sp_prefix_check || (chunk.nl_isolated && has_nl_fallback && has_lt) {
+            concat.clear();
+            concat.push_str(left);
+            concat.push_str(right);
+            let cbytes = concat.as_bytes();
+            if need_sp_prefix_check {
+                for (pos, _) in concat.match_indices('▁') {
+                    if pos == 0 || cbytes[..pos].ends_with(SP_BYTES) {
+                        continue;
+                    }
+                    chunk.sp_cross_prev[cbytes[pos - 1] as usize] = true;
+                    if let Some(bf) = byte_fallback_ids
+                        && pos >= 6
+                        && let Some(fb) = decode_byte_fallback(&cbytes[pos - 6..pos])
+                        && bf[fb as usize] != NONE
+                    {
+                        chunk.sp_cross_prev[fb as usize] = true;
+                    }
+                    if unk_token_str.is_some_and(|unk| cbytes[..pos].ends_with(unk.as_bytes())) {
+                        chunk.sp_cross_prev.fill(true);
+                    }
+                }
+            }
+            if chunk.nl_isolated
+                && has_nl_fallback
+                && has_lt
+                && concat.contains("<0x0A>")
+                && !concat.replace("<0x0A>", "").is_empty()
+            {
+                chunk.nl_isolated = false;
+            }
+        }
+        if chunk.nl_isolated && has_nl && has_non_nl {
+            chunk.nl_isolated = false;
+        }
+        chunk.entries.push((left_id, right_id, rank, merged_id));
+    };
+
+    match merges_input {
+        MsMergesInput::JsonChunks(chunks) => {
+            let run_chunk = |chunk: &crate::backends::hf_json::MergeChunk<'_>| {
+                let mut slice = ResolvedSlice::new(chunk.estimated_entries());
+                let mut concat = String::with_capacity(64);
+                slice.raw_count = chunk.for_each_pair(|rank, left, right| {
+                    resolve_one(&mut slice, rank, left, right, &mut concat);
+                    true
+                })?;
+                Some(slice)
+            };
+            #[cfg(feature = "parallel")]
+            if chunks.len() >= 2 {
+                use rayon::prelude::*;
+                return chunks.par_iter().map(run_chunk).collect();
+            }
+            chunks.iter().map(run_chunk).collect()
+        }
+        MsMergesInput::Parsed(entries) => {
+            let mut slice = ResolvedSlice::new(entries.len());
+            let mut concat = String::with_capacity(64);
+            for (rank, entry) in entries.iter().enumerate() {
+                let (left, right) = entry.as_pair()?;
+                resolve_one(&mut slice, rank, left, right, &mut concat);
+            }
+            slice.raw_count = entries.len();
+            Some(vec![slice])
+        }
     }
 }
 
@@ -5251,7 +4873,7 @@ mod unit_tests {
         assert_eq!(m.count("ab c"), 2);
         let big = "ab c\n".repeat(20_000);
         // Verify parallel split matches serial count identically!
-        assert_eq!(m.count(&big), m.count_serial_with_prepend(&big, true));
+        assert_eq!(m.count(&big), m.count_serial(&big, 0, None));
     }
 
     #[test]
@@ -5639,7 +5261,7 @@ mod unit_tests {
         assert!(!bpe.simple_replace_space);
         let text = "hello w";
         let interior = bpe.count_interior(text);
-        let mut cache = crate::backends::bpe::MergeCache::new();
+        let mut cache = crate::backends::bpe::WordCache::new();
         assert_eq!(bpe.count_interior_with_cache(text, &mut cache), interior);
         // Full document prepends '▁' before "hello" (adding 1 token since "▁hello" is not merged).
         assert_eq!(bpe.count(text), interior + 1);

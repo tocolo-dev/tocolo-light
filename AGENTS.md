@@ -7,7 +7,7 @@ This file provides a compact, authoritative map of **Tocolo** so AI agents and h
 1. **Zero network calls on the counting path**: `Counter` and `CounterPool` never open sockets, require API keys, or download tokenizers at count time. Network downloads live strictly in the CLI (`src/cache_cli.rs`, gated by `--features cli`) and opt-in cache helper modules (`tocolo.cache`, `tocolo-native/cache`).
 2. **Epistemic honesty (`Quality`)**: Every count reports `Quality::Exact`, `Quality::Formula`, or `Quality::Estimate` plus a descriptive `method` string. `Options { exact_text: true, .. }` MUST fail rather than silently falling back to a proxy or dated-snapshot alias.
 3. **Strict artifact integrity**: Corrupt or length/SHA-256-mismatched cached artifacts MUST return `Error::Artifact` and never silently degrade to a proxy.
-4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`) must compile without CMake or a C++ compiler and handle all pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
+4. **Pure-Rust & WASM portability**: Default features (`fs`, `media`, `portable-spm`, `bundled-openai`, `simd`) must compile without CMake or a C++ compiler and handle all pinned `tokenizer.json` artifacts natively (`hf-tokenizers` is strictly opt-in). `wasm32-unknown-unknown --no-default-features --features wasm` and `wasm-slim` must always compile with zero warnings (gate filesystem code with `#[cfg(feature = "fs")]`).
 5. **Cross-language API symmetry**: Prefer explicit `*_bytes` / `*_file` pairs (`image_bytes`/`image_file`, `wav_bytes`/`wav_file`, `audio_bytes`/`audio_file`, `pdf_bytes`/`pdf_file`) across Rust, Python, Node/TS, and WASM. Keep `bindings/include/tocolo.h` (and its self-contained copies at `bindings/go/tocolo.h` and `bindings/swift/Sources/CTocolo/tocolo.h`), `src/ffi.rs`, `bindings/python/tocolo/__init__.py` + `__init__.pyi`, `bindings/node/index.js` + `index.d.ts`, `bindings/cpp/tocolo.hpp`, `bindings/swift/`, `bindings/ruby/`, `bindings/go/`, `bindings/jvm/`, `bindings/dotnet/`, and `src/wasm.rs` in sync. New operation tags need a fixture and a bridge in each supported runtime.
 
 ## 2. Repository Map
@@ -65,8 +65,9 @@ cargo fmt --check
 cargo clippy --locked --all-targets --features cli,ffi,parallel -- -D warnings
 cargo clippy --locked --all-targets --features cli,ffi,parallel,hf-tokenizers -- -D warnings
 
-# 2. Check minimal & WebAssembly feature matrices
+# 2. Check minimal, optional native SentencePiece (needs CMake and C++), and WebAssembly builds
 cargo check --locked --no-default-features --lib
+cargo check --locked --no-default-features --features ffi,native-spm --lib
 cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm
 cargo check --locked --target wasm32-unknown-unknown --no-default-features --features wasm-slim
 

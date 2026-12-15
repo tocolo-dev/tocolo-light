@@ -55,7 +55,7 @@ With the optional `parallel` feature, `text_batch` distributes sufficiently larg
 
 ## Edited documents
 
-Use `counter.recount(current_text)` for successive versions of a document. It returns the same count, quality, method and unit as `counter.text(current_text)`. Supply the full current text, including line endings. Use a separate counter for each editor or tenant. An empty revision releases the previous document. [Methods by language](bindings.md)
+Use `counter.recount(current_text)` for successive versions of a document. It returns the same count, quality, method and unit as `counter.text(current_text)`. Supply the full current text, including line endings. Use a separate counter for each editor or tenant. Call `recount("")` to drop the cached document. Earlier recounts may still finish, but cannot put it back. Clearing the cache does not securely erase memory. [Methods by language](bindings.md)
 
 ```rust
 let counter = tocolo::Counter::new("gpt-4o", Default::default())?;
@@ -349,4 +349,4 @@ try {
 
 ## Cargo features
 
-Default features are `fs`, `media` (`image`, `pdf`, `wav`), `portable-spm`, and `bundled-openai`. The default Rust engines handle the catalog’s pinned `tokenizer.json` files without CMake or C++. For a minimal text-only or no-filesystem deployment, use `default-features = false` and enable only the features you need. `parallel` enables `rayon` multi-threading for `text_batch`, request batches, `compare_*`, and core-adaptive intra-document parallelism. `cli` and `ffi` enable the command-line tool and unified `tocolo_v2_*` C ABI respectively. `wasm` and `wasm-slim` enable pure-Rust WebAssembly bindings without filesystem dependencies (`wasm-slim` omits bundled OpenAI tables for a smaller `.wasm` binary). Optional `hf-tokenizers` and `native-spm` remain available for differential reference verification.
+Default features are `fs`, `media` (`image`, `pdf`, `wav`), `portable-spm`, `bundled-openai` and `simd`. The SIMD scanners have portable fallbacks. The default Rust engines handle the catalog’s pinned `tokenizer.json` files without CMake or C++. For a minimal text-only or no-filesystem deployment, use `default-features = false` and enable only the features you need. `parallel` enables `rayon` multi-threading for `text_batch`, request batches, `compare_*`, and core-adaptive intra-document parallelism. `cli` and `ffi` enable the command-line tool and unified `tocolo_v2_*` C ABI respectively. `wasm` and `wasm-slim` enable pure-Rust WebAssembly bindings without filesystem dependencies (`wasm-slim` omits bundled OpenAI tables for a smaller `.wasm` binary). Optional `hf-tokenizers` and `native-spm` remain available for differential reference verification.

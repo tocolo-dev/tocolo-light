@@ -189,6 +189,7 @@ class ReleaseCheck(unittest.TestCase):
                     "clippy",
                     "hf-clippy",
                     "minimal",
+                    "native-spm",
                     "wasm",
                     "wasm-slim",
                     "crate",
@@ -684,9 +685,11 @@ class ReleaseCheck(unittest.TestCase):
                 ),
             ):
                 self.check()
-        del rust["wasm"]
-        with self.assertRaisesRegex(AssertionError, "missing Rust check wasm"):
-            self.check()
+        for step in ("wasm", "native-spm"):
+            with self.subTest(step=step), patch.dict(rust):
+                del rust[step]
+                with self.assertRaisesRegex(AssertionError, f"missing Rust check {step}"):
+                    self.check()
 
     def test_stale_checkout(self):
         for field, replacement in [
@@ -822,6 +825,17 @@ class ReleaseCheck(unittest.TestCase):
         self.data["browser"] = {"full": {"status": "passed", "archive_sha256": "wrong"}}
         self.data["packages"]["tocolo-wasm"]["digest"] = "right"
         with self.assertRaisesRegex(AssertionError, "wrong browser archive"):
+            self.check()
+
+    def test_both_builds_require_segmentation_evidence(self):
+        with patch("report.SEGMENTATION_MINIMUM", {"origin": 2}):
+            for key in ("inventory", "inventory-hf"):
+                oracle = self.data[key]["results"]["configs"][0]["oracle"]
+                for n in (None, True, 1):
+                    oracle["segmentation_cases"] = n
+                    with self.assertRaisesRegex(AssertionError, "missing segmentation"):
+                        self.check()
+                oracle["segmentation_cases"] = 2
             self.check()
 
     def test_korean_config_requires_every_hangul_form(self):

@@ -82,7 +82,7 @@ pub(crate) fn compile_bounded_fancy_regex(pattern: &str) -> Result<Regex, Error>
 
 /// Fast non-cryptographic 64-bit hash for short BPE byte slices (per-table seeded).
 #[inline(always)]
-fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
+pub(super) fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let len = bytes.len();
     let mut h = (len as u64 ^ seed).wrapping_mul(K);
@@ -110,7 +110,7 @@ fn hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 
 /// Fast non-cryptographic 64-bit hash for short inline `1..=8`-byte BPE pieces.
 #[inline(always)]
-fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
+pub(super) fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut h = (packed ^ seed).wrapping_mul(K);
     h = (h ^ len).wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -119,7 +119,7 @@ fn hash_inline_8(packed: u64, len: u64, seed: u64) -> u64 {
 
 /// Pack a `1..=8`-byte piece losslessly into a little-endian `u64` (zero-padded in high bytes).
 #[inline(always)]
-fn pack_inline_8(bytes: &[u8]) -> u64 {
+pub(super) fn pack_inline_8(bytes: &[u8]) -> u64 {
     let len = bytes.len();
     debug_assert!((1..=8).contains(&len));
     if let Some(exact) = bytes.first_chunk::<8>() {
@@ -273,59 +273,6 @@ impl<'a, T: Copy> MergeCache<'a, T> {
     }
 
     #[inline]
-    pub(super) fn insert(&mut self, piece: &'a [u8], count: T) {
-        if piece.len() >= 3 {
-            self.entries[piece_cache_index(piece)] = Some((piece, count));
-        }
-    }
-}
-
-impl<'a> MergeCache<'a, u64> {
-    /// Cache two distinct non-zero `u32` counts (`high == false` in low 32 bits, `high == true`
-    /// in high 32 bits) for the same `&'a [u8]` slice in a single `u64` cache slot.
-    #[inline]
-    pub(super) fn count_dual(
-        &mut self,
-        piece: &'a [u8],
-        high: bool,
-        merge: impl FnOnce() -> u64,
-    ) -> u64 {
-        let len = piece.len();
-        if len < 3 {
-            return merge();
-        }
-        let idx = piece_cache_index(piece);
-        let shift = if high { 32u32 } else { 0u32 };
-        if let Some((prev, packed)) = self.entries[idx]
-            && prev == piece
-        {
-            let cached = (packed >> shift) as u32;
-            if cached != 0 {
-                return u64::from(cached);
-            }
-            let count = merge();
-            if count > 0 && count <= u64::from(u32::MAX) {
-                self.entries[idx] = Some((piece, packed | (count << shift)));
-            }
-            return count;
-        }
-        let count = merge();
-        if count > 0 && count <= u64::from(u32::MAX) {
-            self.entries[idx] = Some((piece, count << shift));
-        }
-        count
-    }
-
-    #[inline]
-    pub(super) fn get_dual(&self, piece: &[u8], high: bool) -> Option<u64> {
-        let packed = self.get(piece)?;
-        let cached = (packed >> if high { 32 } else { 0 }) as u32;
-        (cached != 0).then_some(u64::from(cached))
-    }
-}
-
-impl<'a, T: Copy> MergeCache<'a, T> {
-    #[inline]
     pub(super) fn try_count<E>(
         &mut self,
         piece: &'a [u8],
@@ -346,9 +293,64 @@ impl<'a, T: Copy> MergeCache<'a, T> {
     }
 }
 
+/// A word and a suffix can have identical bytes but different counts. Keep
+/// independent slots for bare and marker-prefixed words in the same entry.
+/// Zero means missing. Larger counts are returned without caching.
+pub(crate) type WordCache<'a> = MergeCache<'a, [u32; 2]>;
+
+impl<'a> WordCache<'a> {
+    #[inline]
+    pub(super) fn get_word(&self, word: &[u8], prefix: bool) -> Option<u64> {
+        let n = self.get(word)?[usize::from(prefix)];
+        (n != 0).then_some(u64::from(n))
+    }
+
+    /// The miss path may use the same cache to count smaller pieces.
+    #[inline]
+    pub(super) fn count_word(
+        cache: Option<&mut Self>,
+        word: &'a [u8],
+        prefix: bool,
+        count: impl FnOnce(Option<&mut Self>) -> u64,
+    ) -> u64 {
+        let Some(cache) = cache.filter(|_| word.len() >= 3) else {
+            return count(None);
+        };
+        let index = piece_cache_index(word);
+        let mut counts = match cache.entries[index] {
+            Some((key, counts)) if key == word => counts,
+            _ => [0; 2],
+        };
+        let slot = &mut counts[usize::from(prefix)];
+        if *slot != 0 {
+            return u64::from(*slot);
+        }
+        let n = count(Some(cache));
+        if let Ok(value) = u32::try_from(n)
+            && value != 0
+        {
+            *slot = value;
+            cache.entries[index] = Some((word, counts));
+        }
+        n
+    }
+
+    #[inline]
+    pub(super) fn with_existing_or_new<R>(
+        existing: Option<&mut Self>,
+        len: usize,
+        f: impl FnOnce(Option<&mut Self>) -> R,
+    ) -> R {
+        match existing {
+            Some(c) => f(Some(c)),
+            None => Self::with_for_len(len, f),
+        }
+    }
+}
+
 /// Per-scan direct-mapped cache of relative token byte lengths for multi-token pieces in
 /// `token_spans` (`text.len() >= MERGE_CACHE_THRESHOLD`), capped at 16,384 stored lengths (64 KiB).
-pub(super) struct SpanCache<'a> {
+pub(crate) struct SpanCache<'a> {
     entries: [Option<(&'a [u8], u32, u32)>; MERGE_CACHE_LEN],
     lens: Vec<u32>,
 }
@@ -1771,8 +1773,8 @@ impl CoreBPE {
             };
         }
         let mut tokens = 0u64;
-        let mut cut = text.len();
-        let mut outcome = 0u8; // 0 = fits, 1 = exceeded, 2 = aborted
+        let mut stop = None;
+        let mut spans = Vec::new();
         self.for_each_piece(text, |start, end| {
             let piece = &text.as_bytes()[start..end];
             let rem = budget - tokens;
@@ -1783,67 +1785,42 @@ impl CoreBPE {
                 .saturating_mul(self.max_ordinary_token_bytes())
                 .max(4096);
             if piece.len() as u64 > max_eager {
-                outcome = 2;
-                cut = start;
+                stop = Some(crate::PrefixHint::Aborted {
+                    cut: start,
+                    tokens_at_cut: None,
+                });
                 return false;
             }
-            if self.table.is_single_token_fast(piece) {
-                if tokens < budget {
-                    tokens += 1;
-                    return true;
-                }
-                outcome = 1;
-                cut = start;
-                return false;
-            }
-            if piece.len() >= 63 {
-                // Merge large pieces at most once instead of calling merge_count + merge_parts_vec.
-                let parts = self.merge_parts_vec(piece);
-                let piece_tokens = (parts.len() - 1) as u64;
-                if tokens + piece_tokens <= budget {
-                    tokens += piece_tokens;
-                    true
-                } else {
-                    outcome = 1;
-                    let need = rem as usize;
-                    cut = if need == 0 {
-                        start
-                    } else {
-                        let byte_off = parts.get(need).map_or(0, |&(off, _)| off);
-                        text.floor_char_boundary(start + byte_off)
-                    };
-                    false
-                }
+            // Avoid a second merge for long pieces. Short ones need offsets
+            // only if the budget actually falls inside the piece.
+            spans.clear();
+            let n = if self.table.is_single_token_fast(piece) {
+                1
+            } else if piece.len() >= 63 {
+                self.merge_spans(start, piece, &mut spans);
+                spans.len() as u64
             } else {
-                let piece_tokens = self.merge_count(piece) as u64;
-                if tokens + piece_tokens <= budget {
-                    tokens += piece_tokens;
-                    true
-                } else {
-                    outcome = 1;
-                    let need = rem as usize;
-                    if need == 0 {
-                        cut = start;
-                    } else {
-                        let parts = self.merge_parts_vec(piece);
-                        let byte_off = parts.get(need).map_or(0, |&(off, _)| off);
-                        cut = text.floor_char_boundary(start + byte_off);
-                    }
-                    false
-                }
+                self.merge_count(piece) as u64
+            };
+            if n <= rem {
+                tokens += n;
+                return true;
             }
+            let cut = if rem == 0 {
+                start
+            } else {
+                if spans.is_empty() {
+                    self.merge_spans(start, piece, &mut spans);
+                }
+                text.floor_char_boundary(spans.get(rem as usize).map_or(start, |span| span.start))
+            };
+            stop = Some(crate::PrefixHint::Exceeded {
+                cut,
+                tokens_at_cut: None,
+            });
+            false
         });
-        match outcome {
-            0 => crate::PrefixHint::Fits(tokens),
-            1 => crate::PrefixHint::Exceeded {
-                cut,
-                tokens_at_cut: None,
-            },
-            _ => crate::PrefixHint::Aborted {
-                cut,
-                tokens_at_cut: None,
-            },
-        }
+        stop.unwrap_or(crate::PrefixHint::Fits(tokens))
     }
 
     pub(crate) fn for_each_piece(&self, text: &str, mut f: impl FnMut(usize, usize) -> bool) {
@@ -2326,69 +2303,6 @@ impl CoreBPE {
         len
     }
 
-    /// Inline and heap-backed buffers follow exactly the same leftmost merge order.
-    /// Returns the number of entries including the sentinel at the end of the piece.
-    #[inline(always)]
-    fn merge_parts_into(&self, piece: &[u8], parts: &mut [(usize, Rank)]) -> usize {
-        debug_assert!(!piece.is_empty() && piece.len() < parts.len());
-        let mut len = piece.len() + 1;
-        let mut min_rank = (Rank::MAX, usize::MAX);
-        let pairs = self.table.pairs.first_chunk::<PAIR_KEYS>();
-        for (i, bytes) in piece.windows(2).enumerate() {
-            let rank = if let Some(pairs) = pairs {
-                pairs[u16::from_le_bytes([bytes[0], bytes[1]]) as usize]
-            } else {
-                self.table.get(bytes).unwrap_or(Rank::MAX)
-            };
-            if rank < min_rank.0 {
-                min_rank = (rank, i);
-            }
-            parts[i] = (i, rank);
-        }
-        parts[piece.len() - 1] = (piece.len() - 1, Rank::MAX);
-        parts[piece.len()] = (piece.len(), Rank::MAX);
-
-        while min_rank.0 != Rank::MAX {
-            let i = min_rank.1;
-            if i > 0 {
-                parts[i - 1].1 = if i + 2 < len {
-                    self.table
-                        .get(&piece[parts[i - 1].0..parts[i + 2].0])
-                        .unwrap_or(Rank::MAX)
-                } else {
-                    Rank::MAX
-                };
-            }
-            parts[i].1 = if i + 3 < len {
-                self.table
-                    .get(&piece[parts[i].0..parts[i + 3].0])
-                    .unwrap_or(Rank::MAX)
-            } else {
-                Rank::MAX
-            };
-            parts.copy_within(i + 2..len, i + 1);
-            len -= 1;
-
-            min_rank = (Rank::MAX, usize::MAX);
-            for (j, &(_, rank)) in parts[..len - 1].iter().enumerate() {
-                if rank < min_rank.0 {
-                    min_rank = (rank, j);
-                }
-            }
-        }
-        len
-    }
-
-    fn merge_parts_vec(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
-        if piece.len() > 128 {
-            return self.merge_parts_large(piece);
-        }
-        let mut parts = vec![(0, Rank::MAX); piece.len() + 1];
-        let len = self.merge_parts_into(piece, &mut parts);
-        parts.truncate(len);
-        parts
-    }
-
     /// Run O(N log N) priority-queue + doubly-linked-list BPE merge on a single compact `Vec`
     /// (`16B/node`, `16B/heap entry`, using direct `table.pairs` for initial pairs).
     fn run_parts_large(&self, piece: &[u8]) -> (Vec<(u32, u32, u32, bool)>, usize) {
@@ -2475,22 +2389,6 @@ impl CoreBPE {
             out.push(base + cur as usize..base + end);
             cur = nodes[cur as usize].1;
         }
-    }
-
-    /// O(N log N) priority-queue + doubly-linked-list BPE merge for long pieces (`> 128` bytes),
-    /// eliminating quadratic DoS on pathological single-regex matches (e.g., 200 KB whitespace,
-    /// base64, or repeated-character runs) while preserving exact leftmost tie-breaking.
-    fn merge_parts_large(&self, piece: &[u8]) -> Vec<(usize, Rank)> {
-        const NONE: u32 = u32::MAX;
-        let (nodes, count) = self.run_parts_large(piece);
-        let mut parts = Vec::with_capacity(count + 1);
-        let mut cur = 0u32;
-        while cur != NONE {
-            parts.push((cur as usize, Rank::MAX));
-            cur = nodes[cur as usize].1;
-        }
-        parts.push((piece.len(), Rank::MAX));
-        parts
     }
 }
 
@@ -2627,6 +2525,45 @@ pub(crate) fn is_ascii_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
+/// Byte immediately after an isolated newline. An indented line is safe
+/// only when there is a visible, non-slash byte within the lookahead.
+/// NFKC also needs the following byte to be ASCII to exclude composition.
+#[inline]
+pub(crate) fn ascii_line_start(bytes: &[u8], pos: usize, indent: bool, nfkc: bool) -> bool {
+    let mut next = pos;
+    if indent {
+        let limit = (pos + 64).min(bytes.len());
+        while next < limit && bytes[next] == b' ' {
+            next += 1;
+        }
+    }
+    next < bytes.len()
+        && bytes[next].is_ascii()
+        && !is_ascii_ws(bytes[next])
+        && bytes[next] != b'/'
+        && (!nfkc || bytes.get(next + 1).is_some_and(u8::is_ascii))
+}
+
+/// A single space before a letter or non-apostrophe punctuation starts
+/// the next GPT-2 piece. Digits and contractions require different rules.
+#[inline]
+pub(crate) fn gpt2_space(bytes: &[u8], pos: usize) -> bool {
+    if bytes[pos] != b' ' || pos + 2 >= bytes.len() {
+        return false;
+    }
+    let prev = bytes[pos - 1];
+    let next = bytes[pos + 1];
+    prev.is_ascii()
+        && !is_ascii_ws(prev)
+        && (next.is_ascii_alphabetic() || (next.is_ascii_punctuation() && next != b'\''))
+        && bytes[pos + 2].is_ascii()
+}
+
+#[inline]
+pub(crate) fn json_boundary(prev: u8, current: u8, next: u8) -> bool {
+    prev.is_ascii_alphabetic() && current == b'"' && matches!(next, b',' | b':' | b'}' | b']')
+}
+
 /// Find mathematically proven zero-crossing split boundaries for intra-document BPE parallelism.
 /// Adapts dynamically to `rayon::current_num_threads()` (bailing out in O(1) when `<= 1`).
 /// Prefers `\n` boundaries and, when `allow_inline_fallback` is true, falls back to proven
@@ -2694,35 +2631,10 @@ fn find_bpe_cut_inner(
             break;
         };
         let pos = scan + rel + 1;
-        let b = bytes[pos];
-        if b < 0x80
-            && b != b'/'
-            && (!require_isolated_nl
-                || (pos >= 2 && bytes[pos - 2] < 0x80 && !is_ascii_ws(bytes[pos - 2])))
-            && (!require_ascii_after_nl || (pos + 1 < bytes.len() && bytes[pos + 1] < 0x80))
+        if (!require_isolated_nl || (bytes[pos - 2].is_ascii() && !is_ascii_ws(bytes[pos - 2])))
+            && ascii_line_start(bytes, pos, !require_isolated_nl, require_ascii_after_nl)
         {
-            if !is_ascii_ws(b) {
-                return Some(pos);
-            }
-            // For `\s*[\r\n]+`-isolated BPEs (non-GPT2), `\n` followed by leading spaces and a
-            // non-ws non-`/` ASCII byte (`\n    code`) is a proven zero-crossing boundary,
-            // preserving balanced parallel splitting on indented code/JSON even when inline space
-            // seams are disabled by space-bearing added tokens (MiniMax, pplx-embed-v2, EXAONE-4.5).
-            if !require_isolated_nl && b == b' ' {
-                let mut p = pos + 1;
-                let max_p = (pos + 64).min(bytes.len());
-                while p < max_p && bytes[p] == b' ' {
-                    p += 1;
-                }
-                if p < bytes.len()
-                    && bytes[p] < 0x80
-                    && !is_ascii_ws(bytes[p])
-                    && bytes[p] != b'/'
-                    && (!require_ascii_after_nl || (p + 1 < bytes.len() && bytes[p + 1] < 0x80))
-                {
-                    return Some(pos);
-                }
-            }
+            return Some(pos);
         }
         scan = pos;
     }
@@ -2740,26 +2652,14 @@ fn find_bpe_cut_inner(
             let b = bytes[pos];
             let next = bytes[pos + 1];
             if require_isolated_nl {
-                // GPT-2 ByteLevel regex (` ?\p{L}+ | ?[^\s\p{L}\p{N}]+`) never crosses a single
-                // space between a non-ws ASCII byte and an ASCII letter or non-apostrophe punct
-                // (covering JSON `": \""`, code `"= "`, and prose words without touching digits).
-                if b == b' '
-                    && prev < 0x80
-                    && !is_ascii_ws(prev)
-                    && (next.is_ascii_alphabetic()
-                        || (next.is_ascii_punctuation() && next != b'\''))
-                    && bytes[pos + 2] < 0x80
-                    && (!require_ascii_after_nl || bytes[pos - 2] < 0x80)
-                {
+                if gpt2_space(bytes, pos) && (!require_ascii_after_nl || bytes[pos - 2] < 0x80) {
                     return Some(pos);
                 }
-            } else if prev.is_ascii_alphabetic()
-                && ((b == b' '
-                    && next.is_ascii_alphabetic()
-                    && (!require_ascii_after_nl || bytes[pos + 2] < 0x80))
-                    || (!require_ascii_after_nl
-                        && b == b'"'
-                        && matches!(next, b',' | b':' | b'}' | b']')))
+            } else if (prev.is_ascii_alphabetic()
+                && b == b' '
+                && next.is_ascii_alphabetic()
+                && (!require_ascii_after_nl || bytes[pos + 2].is_ascii()))
+                || (!require_ascii_after_nl && json_boundary(prev, b, next))
             {
                 return Some(pos);
             }
@@ -4176,21 +4076,39 @@ mod tests {
     fn merge_cache_compares_complete_pieces_on_collision() {
         assert!(MergeCache::<usize>::for_len(MERGE_CACHE_THRESHOLD - 1).is_none());
         let mut cache = MergeCache::for_len(MERGE_CACHE_THRESHOLD).unwrap();
-        // Same length and two bytes on each end. A partial match is not enough.
-        assert_eq!(cache.count(b"abcde", || 2), 2);
-        assert_eq!(cache.count(b"abcde", || unreachable!()), 2);
-        assert_eq!(cache.count(b"abXde", || 4), 4);
-        assert_eq!(cache.count(b"abcde", || 2), 2);
+        // Same length, middle byte and two bytes at each end.
+        let (a, b) = (b"abcdefg", b"abXdefg");
+        assert_eq!(piece_cache_index(a), piece_cache_index(b));
+        assert_eq!(cache.count(a, || 2), 2);
+        assert_eq!(cache.count(a, || unreachable!()), 2);
+        assert_eq!(cache.count(b, || 4), 4);
+        assert_eq!(cache.count(a, || 2), 2);
+    }
+
+    #[test]
+    fn word_cache_keeps_marker_context_and_never_truncates_counts() {
+        let mut cache = WordCache::new();
+        let mut count =
+            |prefix, n| WordCache::count_word(Some(&mut cache), b"inputs", prefix, |_| n);
+        let large = u64::from(u32::MAX) + 2;
+        assert_eq!(count(true, large), large);
+        assert_eq!(count(true, 0), 0);
+        assert_eq!(count(true, 1), 1);
+        assert_eq!(count(false, 2), 2);
+        assert_eq!(cache.get_word(b"inputs", true), Some(1));
+        assert_eq!(cache.get_word(b"inputs", false), Some(2));
     }
 
     #[test]
     fn cache_preserves_state_and_does_not_store_failed_counts() {
         let mut cache = MergeCache::new();
-        assert_eq!(cache.try_count(b"piece", || Err("invalid")), Err("invalid"));
-        assert_eq!(cache.count(b"piece", || (2_u64, true)), (2, true));
+        let (a, b) = (b"pieces!", b"piXces!");
+        assert_eq!(piece_cache_index(a), piece_cache_index(b));
+        assert_eq!(cache.try_count(a, || Err("invalid")), Err("invalid"));
+        assert_eq!(cache.count(a, || (2_u64, true)), (2, true));
         // A failed collision must not overwrite a previous success.
-        assert_eq!(cache.try_count(b"piXce", || Err(7)), Err(7));
-        assert_eq!(cache.count(b"piece", || unreachable!()), (2, true));
+        assert_eq!(cache.try_count(b, || Err(7)), Err(7));
+        assert_eq!(cache.count(a, || unreachable!()), (2, true));
         // Very short fragments always take the direct path.
         assert_eq!(cache.count(b"xy", || (1, false)), (1, false));
         assert_eq!(cache.count(b"xy", || (2, true)), (2, true));
@@ -4455,49 +4373,31 @@ mod tests {
         }
     }
 
+    // Recompute every candidate after every merge. Independent of the
+    // incremental rank updates and heap order used in production.
+    fn reference_offsets(bpe: &CoreBPE, piece: &[u8]) -> Vec<usize> {
+        let mut cuts: Vec<_> = (0..=piece.len()).collect();
+        while let Some((_, left)) = cuts
+            .windows(3)
+            .enumerate()
+            .filter_map(|(i, w)| bpe.table.get(&piece[w[0]..w[2]]).map(|rank| (rank, i)))
+            .min()
+        {
+            cuts.remove(left + 1);
+        }
+        cuts
+    }
+
     #[cfg(feature = "bundled-openai")]
     #[test]
     fn merge_parts_large_matches_reference_and_handles_pathological_runs() {
         let bpe = o200k_base_singleton().unwrap();
-        let naive = |piece: &[u8]| -> Vec<usize> {
-            let mut parts: Vec<(usize, Rank)> = Vec::with_capacity(piece.len() + 1);
-            let mut min_rank = (Rank::MAX, usize::MAX);
-            for i in 0..piece.len() - 1 {
-                let rank = bpe.table.get(&piece[i..i + 2]).unwrap_or(Rank::MAX);
-                if rank < min_rank.0 {
-                    min_rank = (rank, i);
-                }
-                parts.push((i, rank));
-            }
-            parts.push((piece.len() - 1, Rank::MAX));
-            parts.push((piece.len(), Rank::MAX));
-            while min_rank.0 != Rank::MAX {
-                let i = min_rank.1;
-                if i > 0 {
-                    parts[i - 1].1 = if i + 2 < parts.len() {
-                        bpe.table
-                            .get(&piece[parts[i - 1].0..parts[i + 2].0])
-                            .unwrap_or(Rank::MAX)
-                    } else {
-                        Rank::MAX
-                    };
-                }
-                parts[i].1 = if i + 3 < parts.len() {
-                    bpe.table
-                        .get(&piece[parts[i].0..parts[i + 3].0])
-                        .unwrap_or(Rank::MAX)
-                } else {
-                    Rank::MAX
-                };
-                parts.remove(i + 1);
-                min_rank = (Rank::MAX, usize::MAX);
-                for (j, &(_, r)) in parts[..parts.len() - 1].iter().enumerate() {
-                    if r < min_rank.0 {
-                        min_rank = (r, j);
-                    }
-                }
-            }
-            parts.into_iter().map(|(pos, _)| pos).collect()
+        let large_offsets = |piece: &[u8]| {
+            let mut spans = Vec::new();
+            bpe.merge_parts_large_spans(0, piece, &mut spans);
+            std::iter::once(0)
+                .chain(spans.iter().map(|span| span.end))
+                .collect::<Vec<_>>()
         };
 
         let samples: Vec<Vec<u8>> = vec![
@@ -4508,12 +4408,12 @@ mod tests {
             "南山東京Café🧪".repeat(20).into_bytes(),
         ];
         for s in &samples {
-            let fast: Vec<usize> = bpe
-                .merge_parts_large(s)
-                .into_iter()
-                .map(|(p, _)| p)
-                .collect();
-            assert_eq!(fast, naive(s), "mismatch on len={}", s.len());
+            assert_eq!(
+                large_offsets(s),
+                reference_offsets(bpe, s),
+                "mismatch on len={}",
+                s.len()
+            );
         }
 
         // Randomized byte sequences (len 2..=320) verifying exact equivalence.
@@ -4530,13 +4430,8 @@ mod tests {
             let piece: Vec<u8> = (0..len)
                 .map(|_| alphabet[(next() as usize) % alphabet.len()])
                 .collect();
-            let fast: Vec<usize> = bpe
-                .merge_parts_large(&piece)
-                .into_iter()
-                .map(|(p, _)| p)
-                .collect();
-            let expected = naive(&piece);
-            assert_eq!(fast, expected);
+            let expected = reference_offsets(bpe, &piece);
+            assert_eq!(large_offsets(&piece), expected);
             let mut spans = Vec::new();
             bpe.merge_spans(0, &piece, &mut spans);
             let offsets: Vec<_> = std::iter::once(0)
@@ -4709,13 +4604,15 @@ mod tests {
             fast_ascii: CoreBPE::detect_fast_path(O200K_BASE_PAT_STR),
         };
 
-        // Cover every stack tier (<=15, 16..=31, 32..=63, 64..=128) and the >128 large heap path.
+        // Cover compact, heap-backed and long merges.
         let samples: Vec<Vec<u8>> = vec![
             b"a".to_vec(),
             b"ab".to_vec(),
             b"abcabcd".to_vec(),
-            b"abcabcabcdabcab".to_vec(),           // 15B
-            b"abcabcabcdabcabc".to_vec(),          // 16B
+            b"abcabcabcdabcab".to_vec(),  // 15B
+            b"abcabcabcdabcabc".to_vec(), // 16B
+            b"a".repeat(24),
+            b"a".repeat(25),
             b"a".repeat(31),                       // 31B
             b"abcabcdxyz".repeat(4),               // 40B
             b"a".repeat(63),                       // 63B
@@ -4725,10 +4622,10 @@ mod tests {
             "abcabcdéxyz".repeat(18).into_bytes(), // >190B mixed UTF-8 (large heap)
         ];
         for bytes in &samples {
-            let expected_parts = bpe.merge_parts_vec(bytes);
+            let expected_parts = reference_offsets(&bpe, bytes);
             let expected_spans: Vec<std::ops::Range<usize>> = expected_parts
                 .windows(2)
-                .map(|w| (17 + w[0].0)..(17 + w[1].0))
+                .map(|w| (17 + w[0])..(17 + w[1]))
                 .collect();
             let count = if bpe.table.is_single_token_fast(bytes) {
                 1
