@@ -304,9 +304,7 @@ impl Drop for SplitPermit {
     }
 }
 
-/// Minimum chunk size for intra-document parallel tokenization once `split_permit` engages
-/// (`>= 64 KiB`). Keeps `<= 63 KiB` prompts zero-overhead serial while scaling `64 KiB–1 MiB`
-/// prompts across up to 8–32 cores automatically.
+/// Minimum target size once a document qualifies for parallel counting.
 #[cfg(feature = "parallel")]
 pub(crate) const PARALLEL_MIN_CHUNK_BYTES: usize = 8_192;
 
@@ -329,9 +327,46 @@ pub(crate) fn split_permit(len: usize) -> Option<SplitPermit> {
     Some(SplitPermit)
 }
 
-/// Partition `text` into core-adaptive zero-crossing chunks for intra-document parallelism.
-/// Returns an empty vector in O(1) when running single-threaded (`threads <= 1`) or when
-/// `text` is shorter than `2 * min_chunk_bytes`.
+/// Choose a target before searching for safe cuts. For example, ten equal
+/// chunks on four workers leave two workers idle in the last round. Round
+/// the target up to whole groups, keeping the minimum size and hard cap.
+#[cfg(feature = "parallel")]
+fn parallel_chunk_target(bytes: usize, min_bytes: usize, workers: usize) -> usize {
+    if workers <= 1 || min_bytes == 0 || bytes < min_bytes.saturating_mul(2) {
+        return 1;
+    }
+    let capacity = bytes / min_bytes;
+    let groups = (capacity / 4).div_ceil(workers).clamp(1, 4);
+    // Allow more groups for large inputs to keep chunks near 2 MiB.
+    (groups * workers)
+        .max(bytes / (2 * 1024 * 1024))
+        .min(capacity)
+        .min(1024)
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_target_respects_pool_and_document_limits() {
+    let min = PARALLEL_MIN_CHUNK_BYTES;
+    assert_eq!(parallel_chunk_target(343_457, min, 1), 1);
+    assert_eq!(parallel_chunk_target(343_457, min, 4), 12);
+    assert_eq!(parallel_chunk_target(343_457, min, 6), 12);
+    assert_eq!(parallel_chunk_target(343_457, min, 18), 18);
+    assert_eq!(parallel_chunk_target(65_536, min, 18), 8);
+    assert_eq!(parallel_chunk_target(1 << 26, min, 4), 32);
+    assert_eq!(parallel_chunk_target(usize::MAX, min, 4), 1024);
+    for workers in 2..=32 {
+        for n in workers..=workers * 24 {
+            let target = parallel_chunk_target(n * min, min, workers);
+            assert!((workers..=n.min(4 * workers)).contains(&target));
+            assert_eq!(target % workers, 0);
+        }
+    }
+}
+
+/// Return potential chunk boundaries, including 0 and the end of the input.
+/// Missing safe cuts can reduce the number of chunks. An empty result asks
+/// the caller to skip parallel processing altogether.
 #[cfg(feature = "parallel")]
 pub(crate) fn find_parallel_splits(
     text: &str,
@@ -339,17 +374,7 @@ pub(crate) fn find_parallel_splits(
     find_cut: impl Fn(&[u8], usize, usize) -> Option<usize>,
 ) -> Vec<usize> {
     let n = text.len();
-    let threads = rayon::current_num_threads();
-    if threads <= 1 || n < min_chunk_bytes.saturating_mul(2) {
-        return Vec::new();
-    }
-    // Oversubscribe 4x threads (and cap chunk size near 2 MiB on huge documents) so faster
-    // cores dynamically steal work from slower cores/regions and per-chunk scratch stays L2-warm,
-    // without over-splitting medium inputs (<= 4 * min_chunk_bytes per chunk).
-    let max_chunks = (n / min_chunk_bytes).min(1024);
-    let desired = threads.saturating_mul(4).max(n / (2 * 1024 * 1024));
-    let oversub_cap = (n / min_chunk_bytes.saturating_mul(4)).max(threads);
-    let chunks = desired.min(oversub_cap).min(max_chunks);
+    let chunks = parallel_chunk_target(n, min_chunk_bytes, rayon::current_num_threads());
     if chunks < 2 {
         return Vec::new();
     }

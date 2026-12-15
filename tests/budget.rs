@@ -517,7 +517,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
     let indented_json = "{\n  \"model\": \"claude-opus-5-5\",\n  \"status\": \"active\",\n  \"items\": [\n    \"alpha\",\n    \"beta\",\n    \"日本語テスト\"\n  ],\n  \"count\": 12345\n},\n".repeat(2_800);
     let mixed_unicode =
         "The quick brown fox. Café 南山 🧪 don't\r\n\n\nline two日本語\n".repeat(4_500);
-    // Exercise the first eligible pair of 32 KiB chunks, including a
+    // Exercise the first eligible document size, including a
     // decomposed mark, controls and a safe seam near the cut.
     let one_line = "English Ελληνικά e\u{301} 日本語 👨🏽‍💻 <|endoftext|> X\n";
     let mut threshold = one_line.repeat(65_536 / one_line.len());
@@ -542,6 +542,7 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
         "mistral-large-2512",
         "kimi-k2.6",
         "Qwen/Qwen3.8-27B",
+        "Qwen/Qwen4-35B-A3B",
         "LiquidAI/LFM3-1.7B",
         "deepseek-ai/DeepSeek-V4.1-Flash-1017",
         "zai-org/GLM-5.3-Flash",
