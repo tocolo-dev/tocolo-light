@@ -577,6 +577,55 @@ fn large_doc_parallel_matches_serial_across_all_engines() {
     }
 }
 
+#[cfg(feature = "parallel")]
+#[test]
+#[ignore = "requires pinned ByteLevel tokenizers in TOCOLO_TEST_CACHE"]
+fn bytelevel_parallel_counts_and_spans_match_one_worker() {
+    let cache = std::env::var("TOCOLO_TEST_CACHE").unwrap();
+    let pool = |workers| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap()
+    };
+    let serial = pool(1);
+    let parallel = pool(4);
+    let doc = "ab  1234567 <|im_start|>  \nNext line  \r\n/abc  \n\n  def \t 42!\n".repeat(2_600);
+    for id in [
+        "Qwen/Qwen4-35B-A3B",
+        "Motif-Technologies/Motif-3",
+        "LGAI-EXAONE/EXAONE-4.5-33B",
+        "nvidia/Nemotron-3.5-Parse",
+        "CohereLabs/command-a-plus-05-2026-bf16",
+    ] {
+        let c = Counter::new(
+            id,
+            Options {
+                cache: Some(std::path::Path::new(&cache)),
+                exact_text: true,
+            },
+        )
+        .unwrap();
+        let measure = || {
+            (
+                c.text_tokens(&doc).unwrap(),
+                c.text_tokens_with_special(&doc, tocolo::SpecialTokens::OrdinaryOnly)
+                    .unwrap(),
+                c.token_spans(&doc).unwrap(),
+            )
+        };
+        let (raw, ordinary, offsets) = serial.install(measure);
+        let (par_raw, par_ordinary, par_offsets) = parallel.install(measure);
+        assert_eq!(par_raw, raw, "{id} raw");
+        assert_eq!(par_ordinary, ordinary, "{id} ordinary");
+        assert_eq!(offsets.len() as u64, raw, "{id} spans");
+        assert_eq!(par_offsets.len(), offsets.len(), "{id} parallel spans");
+        for (i, (a, b)) in offsets.iter().zip(&par_offsets).enumerate() {
+            assert_eq!(a, b, "{id} token {i}");
+        }
+    }
+}
+
 #[test]
 fn special_tokens_anthropic_cache_control_and_fast_estimators() {
     use tocolo::{AnthropicMessages, Quality, SampleOptions, SpecialTokens};

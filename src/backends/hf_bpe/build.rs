@@ -109,7 +109,6 @@ impl ByteLevelBpe {
         let ascii_pairs = merges.ascii_pairs(&byte_ids[..128]);
         let stage_safety = StageSafety::analyze(&stages);
         let added_safety = AddedSafety::analyze(&added, normalization, &stage_safety)?;
-        let max_token_bytes = byte_bound(&vocab, &added, &stages, sparse_bytes, normalization);
         let mut model = Self {
             byte_ids,
             sparse_bytes,
@@ -125,8 +124,9 @@ impl ByteLevelBpe {
             normalization,
             stage_safety,
             added_safety,
-            max_token_bytes,
+            max_token_bytes: None,
         };
+        model.max_token_bytes = model.byte_bound(&vocab, &added);
         model.whole_vocab = if ignore_merges {
             if vocab.iter().any(|(key, _)| {
                 key.len() > u16::MAX as usize && key.chars().count() > u16::MAX as usize
@@ -138,6 +138,51 @@ impl ByteLevelBpe {
             model.verified_index(&vocab, &u2b, merge_tree.as_ref())?
         };
         Ok(Build::Ready(model))
+    }
+
+    /// Only count source bytes towards a budget if no stage can delete
+    /// an unbounded stretch of the original text.
+    fn byte_bound(&self, vocab: &FastVocab<'_>, added: &AddedEntries<'_>) -> Option<u64> {
+        if self.can_erase_input()
+            || !matches!(
+                self.normalization,
+                Normalization::Identity | Normalization::Nfc
+            )
+        {
+            return None;
+        }
+        let mut max_raw = 0;
+        let mut max_norm = 0;
+        for (group, bound) in [
+            (&added.raw, &mut max_raw),
+            (&added.normalized, &mut max_norm),
+        ] {
+            for (s, fl) in group {
+                if fl.lstrip || fl.rstrip {
+                    return None;
+                }
+                *bound = (*bound).max(s.len() as u64);
+            }
+        }
+        // Every GPT-2 alphabet scalar represents one byte. NFC can
+        // compose up to three input bytes per output byte.
+        let multiplier = if self.normalization == Normalization::Nfc {
+            3
+        } else {
+            1
+        };
+        let longest = vocab
+            .iter()
+            .map(|(k, _)| k.chars().count() as u64)
+            .max()
+            .unwrap_or(1);
+        Some(
+            longest
+                .max(max_norm)
+                .max(1)
+                .saturating_mul(multiplier)
+                .max(max_raw),
+        )
     }
 
     /// A tree proof avoids running the merge algorithm. With sparse IDs
@@ -274,10 +319,19 @@ impl StageSafety {
         let mut has_literal_stage = false;
         let mut has_isolated_nl_literal = false;
         let mut digits_isolated = false;
+        let mut removes_input = false;
+        let mut custom_regex = false;
+        let mut digit_lookahead = false;
         let mut all_stages_nl_or_gpt2 = !stages.is_empty();
         for s in stages {
             match s {
-                PreTokStage::Split { fast_ascii, .. } => {
+                PreTokStage::Split {
+                    fast_ascii,
+                    isolated_gaps,
+                    ..
+                } => {
+                    removes_input |= !isolated_gaps;
+                    custom_regex |= *fast_ascii == AsciiFastPath::None;
                     if fast_ascii.is_nl_safe() {
                         has_nl_safe_split = true;
                         if !fast_ascii.is_inline_safe() {
@@ -289,17 +343,17 @@ impl StageSafety {
                         all_stages_nl_or_gpt2 = false;
                     }
                 }
-                // Cohere leaves digits followed by a word character inside the gap.
+                PreTokStage::Digits { .. } | PreTokStage::DigitsUpTo3 => digits_isolated = true,
                 PreTokStage::RightGroupDecimal {
-                    require_word_boundary: true,
+                    require_word_boundary,
                     ..
-                } => {}
-                PreTokStage::Digits { .. }
-                | PreTokStage::DigitsUpTo3
-                | PreTokStage::RightGroupDecimal { .. } => {
-                    digits_isolated = true;
+                } => {
+                    digit_lookahead = true;
+                    // Cohere leaves digits followed by a word character inside the gap.
+                    digits_isolated |= !require_word_boundary;
                 }
                 PreTokStage::LeadingDecimalMod3 | PreTokStage::LeadingDecimal3 => {
+                    digit_lookahead = true;
                     if !digits_isolated {
                         all_stages_nl_or_gpt2 = false;
                     }
@@ -308,6 +362,7 @@ impl StageSafety {
                 // A literal without `\n` (or an isolated `"\n"` literal) never crosses a `\n` seam,
                 // though it disables inline space seams (e.g. Nemotron-Parse-2.0 / 3.5-Parse).
                 PreTokStage::Literal { marker, removed } => {
+                    removes_input |= removed;
                     if marker == "\n" && !*removed {
                         has_isolated_nl_literal = true;
                         has_literal_stage = true;
@@ -328,6 +383,9 @@ impl StageSafety {
             gpt2: stages_gpt2_safe,
             has_literal: has_literal_stage,
             isolates_newline: has_isolated_nl_literal,
+            removes_input,
+            custom_regex,
+            digit_lookahead,
         }
     }
 }
@@ -451,70 +509,5 @@ impl AddedSafety {
             nl_lstrip_barrier,
             blocking_norm_flag_free,
         })
-    }
-}
-
-/// Budget shortcuts require a conservative bound on source bytes consumed
-/// per token. Stripping or deleting unbounded input invalidates that bound.
-fn byte_bound(
-    vocab: &FastVocab<'_>,
-    added: &AddedEntries<'_>,
-    stages: &[PreTokStage],
-    sparse_bytes: bool,
-    normalization: Normalization,
-) -> Option<u64> {
-    let has_strip_added = added
-        .raw
-        .iter()
-        .chain(added.normalized.iter())
-        .any(|(_, fl)| fl.lstrip || fl.rstrip);
-    let stages_can_erase = sparse_bytes
-        || stages.iter().any(|s| {
-            matches!(
-                s,
-                PreTokStage::Literal { removed: true, .. }
-                    | PreTokStage::Split {
-                        isolated_gaps: false,
-                        ..
-                    }
-            )
-        });
-    if !has_strip_added
-        && !stages_can_erase
-        && matches!(normalization, Normalization::Identity | Normalization::Nfc)
-    {
-        // Every char in a GPT-2 ByteLevel vocab key maps 1:1 to a single raw byte.
-        let max_vocab = vocab
-            .iter()
-            .map(|(k, _)| k.chars().count() as u64)
-            .max()
-            .unwrap_or(1);
-        let max_raw = added
-            .raw
-            .iter()
-            .map(|(s, _)| s.len() as u64)
-            .max()
-            .unwrap_or(0);
-        let max_norm = added
-            .normalized
-            .iter()
-            .map(|(s, _)| s.len() as u64)
-            .max()
-            .unwrap_or(0);
-        // NFC canonical composition shrinks UTF-8 byte length by at most 3x across all Unicode.
-        let norm_mult = if normalization == Normalization::Nfc {
-            3u64
-        } else {
-            1u64
-        };
-        Some(
-            max_vocab
-                .max(max_norm)
-                .max(1)
-                .saturating_mul(norm_mult)
-                .max(max_raw),
-        )
-    } else {
-        None
     }
 }

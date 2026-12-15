@@ -5,7 +5,6 @@
 //! Also provides the pure-Rust SentencePiece `PrecompiledCharsmap` double-array trie
 //! normalizer shared with the native HF-Unigram backend.
 use crate::Error;
-mod build;
 pub(crate) use crate::backends::hf_bpe::load::RawNorm;
 use crate::backends::hf_bpe::{
     AddedMatcher, MergeTable, PieceSet, SplitBlockers, VerifiedMergeTree,
@@ -20,6 +19,8 @@ use regex::Regex;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
+
+mod build;
 
 const NONE: u32 = u32::MAX;
 const SMALL_CHUNK_MAX_SYMS: usize = 64;

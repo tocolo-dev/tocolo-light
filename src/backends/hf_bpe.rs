@@ -23,15 +23,16 @@ use std::{borrow::Cow, collections::BinaryHeap, sync::OnceLock};
 use unicode_normalization_alignments::{IsNormalized, UnicodeNormalization, is_nfc_quick, is_nfkc};
 
 mod build;
+pub(super) mod load;
 #[cfg(feature = "parallel")]
 mod parallel;
-#[cfg(feature = "parallel")]
-use parallel::Input as ParallelInput;
-pub(super) mod load;
-use load::{RawNorm, RawPreTokenizer};
 mod stages;
+
 #[cfg(test)]
 use crate::backends::bpe::{CoreBPE, GPT2_BYTELEVEL_PAT_STR, compile_bounded_fancy_regex};
+use load::{RawNorm, RawPreTokenizer};
+#[cfg(feature = "parallel")]
+use parallel::Input as ParallelInput;
 #[cfg(test)]
 use stages::{CJK_KANA_RUN_PAT, COHERE_DIGITS_PAT, DIGITS_UP_TO_3_PAT};
 use stages::{
@@ -2683,6 +2684,12 @@ struct StageSafety {
     has_literal: bool,
     /// True when an explicit `Split(String = "\n", Isolated)` stage isolates every `\n` before `ByteLevel`.
     isolates_newline: bool,
+    /// A literal removal or an inverted Split may discard entire spans.
+    removes_input: bool,
+    /// A general regex may depend on the entire normalized suffix.
+    custom_regex: bool,
+    /// Right-grouped or prefix decimal splits can depend on the digit run.
+    digit_lookahead: bool,
 }
 
 impl StageSafety {
@@ -2828,15 +2835,7 @@ impl ByteLevelBpe {
     pub(crate) fn can_erase_input(&self) -> bool {
         self.sparse_bytes
             || self.normalization == Normalization::LineEndsThenNfc
-            || self.stages.iter().any(|s| {
-                matches!(
-                    s,
-                    PreTokStage::Split {
-                        isolated_gaps: false,
-                        ..
-                    } | PreTokStage::Literal { removed: true, .. }
-                )
-            })
+            || self.stage_safety.removes_input
     }
 
     fn may_drop_bytes(&self, text: &str) -> bool {
@@ -2945,27 +2944,10 @@ impl ByteLevelBpe {
                         return None;
                     }
                     let after_ws = &tail[ws_len..];
-                    let has_custom_regex = self.stages.iter().any(|s| {
-                        matches!(
-                            s,
-                            PreTokStage::Split {
-                                fast_ascii: AsciiFastPath::None,
-                                ..
-                            }
-                        )
-                    });
-                    if has_custom_regex && !after_ws.is_ascii() {
+                    if self.stage_safety.custom_regex && !after_ws.is_ascii() {
                         return None;
                     }
-                    let has_digit_lookahead = self.stages.iter().any(|s| {
-                        matches!(
-                            s,
-                            PreTokStage::RightGroupDecimal { .. }
-                                | PreTokStage::LeadingDecimalMod3
-                                | PreTokStage::LeadingDecimal3
-                        )
-                    });
-                    let digit_len = if has_digit_lookahead {
+                    let digit_len = if self.stage_safety.digit_lookahead {
                         after_ws
                             .bytes()
                             .take(65)
@@ -6502,8 +6484,8 @@ mod unit_tests {
             ("(?=b)", vec![0..1, 1..3]),
             ("(?<=a)", vec![0..1, 1..3]),
             ("(?=c)", vec![0..2, 2..3]),
-            (r"\b", vec![0..3]),
-            (r"\z", vec![0..3]),
+            (r"\b", std::iter::once(0..3).collect()),
+            (r"\z", std::iter::once(0..3).collect()),
             ("(?=.)", vec![0..1, 1..2, 2..3]),
         ] {
             for chained in [false, true] {
@@ -6546,9 +6528,56 @@ mod unit_tests {
                 if isolated {
                     vec![2..4, 4..7, 7..9]
                 } else {
-                    vec![7..9]
+                    std::iter::once(7..9).collect()
                 }
             );
+        }
+    }
+
+    #[test]
+    fn sliced_and_deserialized_bpe_inputs_preserve_rank_and_reachability() {
+        use crate::backends::{hf_json, hf_metaspace_bpe::MetaspaceBpe};
+        use serde_json::json;
+
+        // Both "ab" and "bc" exist but only "a" + "bc" can form "abc".
+        // A direct vocabulary hit cannot bypass the first merge.
+        for (left, right, expected) in [(("a", "b"), ("b", "c"), 2), (("b", "c"), ("a", "b"), 1)] {
+            let mut byte = split_bpe(r"\p{L}+", false, true);
+            let mut meta = json!({
+                "normalizer":{"type":"Replace","pattern":{"String":" "},"content":"▁"},
+                "model":{"type":"BPE","vocab":{"a":0,"b":1,"c":2,"▁":3,"ab":4,"bc":5,"abc":6}}
+            });
+            for merges in [
+                json!([left, right, ["a", "bc"]]),
+                json!([
+                    format!("{} {}", left.0, left.1),
+                    format!("{} {}", right.0, right.1),
+                    "a bc"
+                ]),
+                // A mixed array forces the sliced merge reader to retry via Serde.
+                json!([left, right, "a bc"]),
+            ] {
+                byte["model"]["merges"] = merges.clone();
+                meta["model"]["merges"] = merges;
+                for (spec, is_byte) in [(&byte, true), (&meta, false)] {
+                    let plain = spec.to_string();
+                    let escaped = plain.replacen("\"model\"", r#""mo\u0064el""#, 1);
+                    assert!(hf_json::extract_hf_model_sections(plain.as_bytes()).is_some());
+                    assert!(hf_json::extract_hf_model_sections(escaped.as_bytes()).is_none());
+                    for data in [&plain, &escaped] {
+                        let bytes = data.as_bytes();
+                        if is_byte {
+                            let m = ByteLevelBpe::try_load(bytes, None).unwrap().unwrap();
+                            assert_eq!(m.count("abc"), expected);
+                            assert_eq!(m.token_spans("abc").unwrap().len(), expected as usize);
+                        } else {
+                            let m = MetaspaceBpe::try_load(bytes).unwrap().unwrap();
+                            assert_eq!(m.count("abc"), expected);
+                            assert_eq!(m.count("abc abc"), 2 * expected + 1);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -8405,7 +8434,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn wave11_lstrip_nl_barrier_and_nfkc_local_seams_match_serial_and_stream() {
+    fn lstrip_newlines_and_nfkc_local_splits_match_serial_and_stream() {
         let (byte_to_char, _) = gpt2_byte_maps();
         let mut vocab = serde_json::Map::new();
         for (b, &ch) in byte_to_char.iter().enumerate() {
@@ -8470,13 +8499,38 @@ mod unit_tests {
         assert!(parse_bpe.has_isolated_nl_literal());
 
         let doc = "fn ab_cd() {\n    let foo = 123;\n\n    ab | cd |\n| foo DROPME **STOP** \n  ﬁ ＡＢ\n}\n"
-            .repeat(600);
+            .repeat(1_600);
+        #[cfg(feature = "parallel")]
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
         for (name, raw_bytes, bpe) in [
             ("motif_barrier", &motif_bytes, &motif_bpe),
             ("nfkc_parse_local", &parse_bytes, &parse_bpe),
         ] {
             let serial = bpe.count_serial(&doc, false);
-            assert_eq!(bpe.count(&doc), serial, "{name} parallel mismatch");
+            assert_eq!(bpe.count(&doc), serial, "{name} count mismatch");
+            #[cfg(feature = "parallel")]
+            pool.install(|| {
+                // Prove the fixtures have usable interior cuts independently
+                // of other tests competing for the shared parallel permits.
+                let splits = bpe.raw_splits(&doc, crate::backends::PARALLEL_MIN_CHUNK_BYTES);
+                assert!(splits.len() >= 3, "{name} did not split");
+                let partitioned: u64 = splits
+                    .windows(2)
+                    .map(|w| bpe.count_serial(&doc[w[0]..w[1]], false))
+                    .sum();
+                assert_eq!(partitioned, serial, "{name} raw");
+                let normalized = bpe.normalization.apply(&doc);
+                let plain = bpe.count_pretokenized_serial(&normalized);
+                assert_eq!(bpe.count_ordinary(&doc), plain, "{name} ordinary");
+                assert_eq!(
+                    bpe.count_pretokenized(&normalized, true),
+                    plain,
+                    "{name} normalized"
+                );
+            });
             let counter = crate::Counter::from_tokenizer_bytes(
                 name,
                 crate::CustomFormat::HuggingFaceJson,
@@ -8485,28 +8539,20 @@ mod unit_tests {
             .unwrap();
             let short = &doc[..doc.floor_char_boundary(8_000)];
             let exact = counter.text_tokens(short).unwrap();
-            let mut stream = counter.stream();
-            for chunk in short.as_bytes().chunks(13) {
-                if let Ok(s) = std::str::from_utf8(chunk) {
-                    let _ = stream.push(s).unwrap();
-                } else {
-                    // Push remaining valid UTF-8 on non-ASCII boundary cleanly below.
-                    break;
+            for step in [13, 17] {
+                let mut stream = counter.stream();
+                let mut pos = 0;
+                while pos < short.len() {
+                    let end = short.ceil_char_boundary(pos + step);
+                    stream.push(&short[pos..end]).unwrap();
+                    pos = end;
                 }
+                assert_eq!(
+                    stream.finish().unwrap().tokens,
+                    exact,
+                    "{name} stream step {step}"
+                );
             }
-            // Exact UTF-8 streaming via char-aligned ~17-byte slices
-            let mut stream2 = counter.stream();
-            let mut pos = 0usize;
-            while pos < short.len() {
-                let end = short.ceil_char_boundary((pos + 17).min(short.len()));
-                let _ = stream2.push(&short[pos..end]).unwrap();
-                pos = end;
-            }
-            assert_eq!(
-                stream2.finish().unwrap().tokens,
-                exact,
-                "{name} stream mismatch"
-            );
             let opts = crate::ChunkOptions {
                 max_tokens: 64,
                 overlap_tokens: 8,

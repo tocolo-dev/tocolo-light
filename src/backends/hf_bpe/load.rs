@@ -421,3 +421,25 @@ impl RawMerge<'_> {
         }
     }
 }
+
+#[test]
+fn chunk_ranks_include_skipped_rules_and_reject_overflow() {
+    let first = Resolved {
+        raw_count: 3,
+        entries: vec![(1, 2, 1, 3)],
+        stats: (),
+    };
+    let second = Resolved {
+        raw_count: 1,
+        entries: vec![(2, 4, 0, 5)],
+        stats: (),
+    };
+    let mut chunks = [first, second];
+    let ranked = ranked_chunks(&chunks).unwrap();
+    assert_eq!(
+        MergeTable::build_from_chunks(2, &ranked).unwrap().get(2, 4),
+        Some((3, 5))
+    );
+    chunks[0].raw_count = u32::MAX as usize;
+    assert!(matches!(ranked_chunks(&chunks), Err(Error::Artifact(_))));
+}
