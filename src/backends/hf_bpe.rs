@@ -8,10 +8,9 @@
 //! line anchors for OpenEmbed. The optional Rust reference uses fancy-regex.
 use crate::Error;
 use crate::backends::bpe::{
-    AsciiFastPath, CoreBPE, DigitMode, GPT2_BYTELEVEL_PAT_STR, GapPattern, HOT_SHORT_SIZE,
-    MAX_REGEX_BACKTRACK_ERRORS, MERGE_CACHE_THRESHOLD, MergeCache, SpanCache,
-    compile_bounded_fancy_regex, deepseek_digits_ascii_next, exaone45_ascii_next_safe,
-    gpt2_bytelevel_ascii_next_safe, hot_short_index, is_uni_number,
+    AsciiFastPath, DigitMode, GapPattern, HOT_SHORT_SIZE, MAX_REGEX_BACKTRACK_ERRORS,
+    MERGE_CACHE_THRESHOLD, MergeCache, SpanCache, deepseek_digits_ascii_next,
+    exaone45_ascii_next_safe, gpt2_bytelevel_ascii_next_safe, hot_short_index,
     leading_contraction_ascii_next_safe, motif3_ascii_next_safe, o200k_ascii_next_safe,
     pack_short_1_to_7, random_hash_seed, scan_right_group3_cached, scan_utf8_fast_path,
     split_case_ascii_next_safe,
@@ -30,19 +29,20 @@ mod parallel;
 use parallel::Input as ParallelInput;
 pub(super) mod load;
 use load::{RawNorm, RawPreTokenizer};
+mod stages;
+#[cfg(test)]
+use crate::backends::bpe::{CoreBPE, GPT2_BYTELEVEL_PAT_STR, compile_bounded_fancy_regex};
+#[cfg(test)]
+use stages::{CJK_KANA_RUN_PAT, COHERE_DIGITS_PAT, DIGITS_UP_TO_3_PAT};
+use stages::{
+    PreTokStage, compiled_regex, parse_bytelevel_pretokenizer, regex_step, visit_regex,
+    visit_stages,
+};
 
 const SMALL_PIECE_MAX_BYTES: usize = 64;
 const MEDIUM_PIECE_MAX_BYTES: usize = 254;
 const ASCII_PAIR_KEYS: usize = 128 * 128;
 const VERIFIED_SINGLE_MAX_BYTES: usize = 32;
-const ERNIE_DIGITS_510_PAT: &str = r"\p{Nd}{1,510}(?=(?>\p{Nd}{510})*(?:\P{Nd}|$))|\G\p{Nd}{510}";
-const ERNIE_DIGITS_PREFIX_PAT: &str = r"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)";
-const ERNIE_DIGITS_3_PAT: &str = r"\A\p{Nd}{3}|\G\p{Nd}{3}";
-const COHERE_DIGITS_PAT: &str = r"\d{1,3}(?=(?:\d{3})*\b)";
-const DIGITS_SINGLE_PAT: &str = r"\p{N}";
-const DIGITS_UP_TO_3_PAT: &str = r"\p{N}{1,3}";
-const CJK_KANA_RUN_PAT: &str = "[\u{4e00}-\u{9fa5}\u{3040}-\u{309f}\u{30a0}-\u{30ff}]+";
-
 /// One resolved BPE merge rule: `(left_id, right_id, rank, merged_id)`.
 pub(crate) type MergeEntry = (u32, u32, u32, u32);
 
@@ -2568,36 +2568,6 @@ fn starts_with_word_char(s: &str) -> bool {
     s.chars().next().is_some_and(is_word_char)
 }
 
-enum PreTokStage {
-    // HF "String" patterns are literal even when they look like a regex.
-    Literal {
-        marker: String,
-        removed: bool,
-    },
-    Split {
-        pattern: String,
-        regex: OnceLock<Regex>,
-        fast_ascii: AsciiFastPath,
-        isolated_gaps: bool,
-    },
-    Digits {
-        individual_digits: bool,
-    },
-    /// Right-aligned decimal-digit (`\p{Nd}`) chunking (replaces Oniguruma `\G` regexes).
-    RightGroupDecimal {
-        group: usize,
-        require_word_boundary: bool,
-    },
-    /// Matches `\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)` (splits leading 1–2 digits off a 4+ digit run).
-    LeadingDecimalMod3,
-    /// Matches `\A\p{Nd}{3}|\G\p{Nd}{3}` (splits consecutive leading 3-digit `\p{Nd}` groups).
-    LeadingDecimal3,
-    /// Pure-Rust `\p{N}{1,3}` isolated split (DeepSeek / Tencent Hy4 stage 0).
-    DigitsUpTo3,
-    /// Pure-Rust `[一-龥\u3040-ゟ゠-ヿ]+` isolated split (DeepSeek / Hy4 / ERNIE).
-    NonAsciiRun,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Normalization {
     Identity,
@@ -3745,10 +3715,7 @@ impl ByteLevelBpe {
                     cache,
                 ),
                 AsciiFastPath::None => {
-                    let compiled = regex.get_or_init(|| {
-                        compile_bounded_fancy_regex(pattern).expect("validated split pattern")
-                    });
-                    self.count_regex_matches(text, compiled, *isolated_gaps)
+                    self.count_regex_matches(text, compiled_regex(pattern, regex), *isolated_gaps)
                 }
             };
         }
@@ -4648,40 +4615,18 @@ impl ByteLevelBpe {
                 total += self.count_piece(&bytes[pos..next]) as u64;
                 pos = next;
             } else {
-                let regex = lazy_regex.1.get_or_init(|| {
-                    compile_bounded_fancy_regex(lazy_regex.0)
-                        .expect("validated built-in split pattern")
-                });
-                match regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) => {
-                        if m.start() > pos && isolated_gaps {
-                            total += self.count_piece(&bytes[pos..m.start()]) as u64;
-                        }
-                        if m.end() > m.start() {
-                            total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
-                            pos = m.end();
-                        } else {
-                            let next = text.ceil_char_boundary(pos + 1);
-                            if isolated_gaps {
-                                total += self.count_piece(&bytes[pos..next]) as u64;
-                            }
-                            pos = next;
-                        }
-                    }
-                    Ok(None) => {
-                        if isolated_gaps {
-                            total += self.count_piece(&bytes[pos..]) as u64;
-                        }
-                        break;
-                    }
-                    Err(_) => {
-                        // Never silently drop remaining document text or spin O(N * backtrack_limit).
-                        backtrack_errors += 1;
-                        let next = text.ceil_char_boundary(pos + 1);
-                        total += self.count_piece(&bytes[pos..next]) as u64;
-                        pos = next;
-                    }
-                }
+                let regex = compiled_regex(lazy_regex.0, lazy_regex.1);
+                regex_step(
+                    regex,
+                    text,
+                    &mut pos,
+                    isolated_gaps,
+                    &mut backtrack_errors,
+                    &mut |start, end| {
+                        total += self.count_piece(&bytes[start..end]) as u64;
+                        true
+                    },
+                );
             }
         }
         total
@@ -4831,91 +4776,29 @@ impl ByteLevelBpe {
                 total += self.count_piece(&bytes[pos..next]) as u64;
                 pos = next;
             } else {
-                let regex = lazy_regex.1.get_or_init(|| {
-                    compile_bounded_fancy_regex(lazy_regex.0)
-                        .expect("validated built-in split pattern")
-                });
-                match regex.find_from_pos(text, pos) {
-                    Ok(Some(m)) => {
-                        if m.start() > pos && isolated_gaps {
-                            total += self.count_piece(&bytes[pos..m.start()]) as u64;
-                        }
-                        if m.end() > m.start() {
-                            total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
-                            pos = m.end();
-                        } else {
-                            let next = text.ceil_char_boundary(pos + 1);
-                            if isolated_gaps {
-                                total += self.count_piece(&bytes[pos..next]) as u64;
-                            }
-                            pos = next;
-                        }
-                    }
-                    Ok(None) => {
-                        if isolated_gaps {
-                            total += self.count_piece(&bytes[pos..]) as u64;
-                        }
-                        break;
-                    }
-                    Err(_) => {
-                        backtrack_errors += 1;
-                        let next = text.ceil_char_boundary(pos + 1);
-                        total += self.count_piece(&bytes[pos..next]) as u64;
-                        pos = next;
-                    }
-                }
+                let regex = compiled_regex(lazy_regex.0, lazy_regex.1);
+                regex_step(
+                    regex,
+                    text,
+                    &mut pos,
+                    isolated_gaps,
+                    &mut backtrack_errors,
+                    &mut |start, end| {
+                        total += self.count_piece(&bytes[start..end]) as u64;
+                        true
+                    },
+                );
             }
         }
         total
     }
 
     fn count_regex_matches(&self, text: &str, regex: &Regex, isolated_gaps: bool) -> u64 {
-        let bytes = text.as_bytes();
-        let mut pos = 0usize;
-        let mut total = 0u64;
-        let mut backtrack_errors = 0usize;
-        while pos < bytes.len() {
-            if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
-                let end = text.floor_char_boundary((pos + 256).min(bytes.len()));
-                let next = if end > pos {
-                    end
-                } else {
-                    text.ceil_char_boundary(pos + 1)
-                };
-                total += self.count_piece(&bytes[pos..next]) as u64;
-                pos = next;
-                continue;
-            }
-            match regex.find_from_pos(text, pos) {
-                Ok(Some(m)) => {
-                    if m.start() > pos && isolated_gaps {
-                        total += self.count_piece(&bytes[pos..m.start()]) as u64;
-                    }
-                    if m.end() > m.start() {
-                        total += self.count_piece(&bytes[m.start()..m.end()]) as u64;
-                        pos = m.end();
-                    } else {
-                        let next = text.ceil_char_boundary(pos + 1);
-                        if isolated_gaps {
-                            total += self.count_piece(&bytes[pos..next]) as u64;
-                        }
-                        pos = next;
-                    }
-                }
-                Ok(None) => {
-                    if isolated_gaps {
-                        total += self.count_piece(&bytes[pos..]) as u64;
-                    }
-                    break;
-                }
-                Err(_) => {
-                    backtrack_errors += 1;
-                    let next = text.ceil_char_boundary(pos + 1);
-                    total += self.count_piece(&bytes[pos..next]) as u64;
-                    pos = next;
-                }
-            }
-        }
+        let mut total = 0;
+        visit_regex(regex, text, isolated_gaps, |start, end| {
+            total += self.count_piece(&text.as_bytes()[start..end]) as u64;
+            true
+        });
         total
     }
 
@@ -5894,546 +5777,6 @@ pub(crate) fn merge_large_ids_spans(
     finish_large_span_heap(merges, &mut syms, heap, out);
 }
 
-/// Zero-allocation recursive stage runner for chained `Split` / `Digits` pre-tokenizers.
-fn visit_stages(
-    stages: &[PreTokStage],
-    text: &str,
-    base: usize,
-    f: &mut impl FnMut(usize, usize) -> bool,
-) -> bool {
-    if text.is_empty() {
-        return true;
-    }
-    let Some((first, rest)) = stages.split_first() else {
-        return f(base, base + text.len());
-    };
-    let mut emit = |s: usize, e: usize| -> bool {
-        if s >= e {
-            return true;
-        }
-        if rest.is_empty() {
-            f(base + s, base + e)
-        } else {
-            visit_stages(rest, &text[s..e], base + s, f)
-        }
-    };
-    match first {
-        PreTokStage::Literal { marker, removed } => {
-            // Digits can feed thousands of short pieces to a literal stage.
-            // Skip substring search when the nonempty marker cannot start.
-            if text.len() < marker.len() || !text.as_bytes().contains(&marker.as_bytes()[0]) {
-                return emit(0, text.len());
-            }
-            let mut cursor = 0;
-            for (start, _) in text.match_indices(marker.as_str()) {
-                let end = start + marker.len();
-                if !emit(cursor, start) || (!removed && !emit(start, end)) {
-                    return false;
-                }
-                cursor = end;
-            }
-            emit(cursor, text.len())
-        }
-        PreTokStage::DigitsUpTo3 => {
-            let bytes = text.as_bytes();
-            let mut pos = 0usize;
-            let mut gap_start = 0usize;
-            while pos < bytes.len() {
-                let b = bytes[pos];
-                let first_len = if b < 0x80 {
-                    b.is_ascii_digit().then_some(1)
-                } else {
-                    let ch = text[pos..].chars().next().unwrap();
-                    is_uni_number(ch).then_some(ch.len_utf8())
-                };
-                if let Some(clen) = first_len {
-                    if pos > gap_start && !emit(gap_start, pos) {
-                        return false;
-                    }
-                    let mut end = pos + clen;
-                    let mut count = 1usize;
-                    while count < 3 && end < bytes.len() {
-                        let nb = bytes[end];
-                        let next_len = if nb < 0x80 {
-                            nb.is_ascii_digit().then_some(1)
-                        } else {
-                            let ch = text[end..].chars().next().unwrap();
-                            is_uni_number(ch).then_some(ch.len_utf8())
-                        };
-                        let Some(nlen) = next_len else {
-                            break;
-                        };
-                        end += nlen;
-                        count += 1;
-                    }
-                    if !emit(pos, end) {
-                        return false;
-                    }
-                    pos = end;
-                    gap_start = end;
-                } else if b < 0x80 {
-                    pos += 1;
-                } else {
-                    pos += text[pos..].chars().next().unwrap().len_utf8();
-                }
-            }
-            !(gap_start < bytes.len() && !emit(gap_start, bytes.len()))
-        }
-        PreTokStage::NonAsciiRun => {
-            // Every scalar in `[\u{4E00}-\u{9FA5}\u{3040}-\u{309F}\u{30A0}-\u{30FF}]` encodes
-            // as a 3-byte UTF-8 sequence with lead byte in `0xE3..=0xE9`. Because continuation
-            // bytes are `0x80..=0xBF`, scanning raw bytes outside `0xE3..=0xE9` is exact.
-            #[inline(always)]
-            fn is_cjk_kana_3byte(bytes: &[u8], i: usize) -> bool {
-                if i + 3 > bytes.len() {
-                    return false;
-                }
-                let b0 = bytes[i];
-                if !(0xE3..=0xE9).contains(&b0) {
-                    return false;
-                }
-                let cp = (u32::from(b0 & 0x0F) << 12)
-                    | (u32::from(bytes[i + 1] & 0x3F) << 6)
-                    | u32::from(bytes[i + 2] & 0x3F);
-                matches!(cp, 0x4E00..=0x9FA5 | 0x3040..=0x309F | 0x30A0..=0x30FF)
-            }
-            let bytes = text.as_bytes();
-            // The CJK split leaves ASCII digit groups intact. Both terminal
-            // gapped patterns see the whole group as a single unmatched run.
-            if let [
-                PreTokStage::Split {
-                    fast_ascii: AsciiFastPath::Gapped(_),
-                    isolated_gaps,
-                    ..
-                },
-            ] = rest
-                && bytes.iter().all(u8::is_ascii_digit)
-            {
-                return !*isolated_gaps || f(base, base + bytes.len());
-            }
-            if bytes.is_ascii() {
-                return emit(0, bytes.len());
-            }
-            let mut pos = 0usize;
-            let mut gap_start = 0usize;
-            while pos < bytes.len() {
-                if is_cjk_kana_3byte(bytes, pos) {
-                    if pos > gap_start && !emit(gap_start, pos) {
-                        return false;
-                    }
-                    let mut end = pos + 3;
-                    while is_cjk_kana_3byte(bytes, end) {
-                        end += 3;
-                    }
-                    if !emit(pos, end) {
-                        return false;
-                    }
-                    pos = end;
-                    gap_start = end;
-                } else {
-                    pos += 1;
-                }
-            }
-            !(gap_start < bytes.len() && !emit(gap_start, bytes.len()))
-        }
-        PreTokStage::RightGroupDecimal {
-            group,
-            require_word_boundary,
-        } => {
-            // Count each decimal run once, then emit right-aligned chunks. Looking
-            // ahead with a regex at every candidate exhausts the backtrack limit
-            // even on long *non-digit* gaps and invents extra split points.
-            let mut chars = text.char_indices();
-            let mut gap_start = 0;
-            'runs: while let Some((start, _)) = chars.find(|&(_, c)| is_decimal_digit(c)) {
-                // Consume the first non-digit for the boundary check. Its
-                // bytes stay in the gap emitted before the next valid run.
-                let mut count = 1;
-                let end = loop {
-                    match chars.next() {
-                        Some((_, c)) if is_decimal_digit(c) => count += 1,
-                        Some((_, c)) if *require_word_boundary && is_onig_word_char(c) => {
-                            continue 'runs;
-                        }
-                        Some((pos, _)) => break pos,
-                        None => break text.len(),
-                    }
-                };
-                if !emit(gap_start, start) {
-                    return false;
-                }
-                // Only ASCII decimal runs have one byte per scalar.
-                // For them the group boundaries are already byte offsets.
-                let ascii = end - start == count;
-                let mut digits = text[start..end].chars();
-                let mut chunk_start = start;
-                let mut remaining = (count - 1) % group + 1;
-                while chunk_start < end {
-                    let next = if ascii {
-                        chunk_start + remaining
-                    } else {
-                        digits.nth(remaining - 1);
-                        end - digits.as_str().len()
-                    };
-                    if !emit(chunk_start, next) {
-                        return false;
-                    }
-                    chunk_start = next;
-                    remaining = *group;
-                }
-                gap_start = end;
-            }
-            emit(gap_start, text.len())
-        }
-        PreTokStage::LeadingDecimalMod3 => {
-            let mut count = 0usize;
-            let mut split1 = 0usize;
-            let mut split2 = 0usize;
-            let mut all_nd = true;
-            for (i, c) in text.char_indices() {
-                if !is_decimal_digit(c) {
-                    all_nd = false;
-                    break;
-                }
-                if count == 1 {
-                    split1 = i;
-                } else if count == 2 {
-                    split2 = i;
-                }
-                count += 1;
-            }
-            if all_nd && count >= 4 && !count.is_multiple_of(3) {
-                let split = if count % 3 == 1 { split1 } else { split2 };
-                if !emit(0, split) {
-                    return false;
-                }
-                emit(split, text.len())
-            } else {
-                emit(0, text.len())
-            }
-        }
-        PreTokStage::LeadingDecimal3 => {
-            let mut pos = 0usize;
-            loop {
-                let mut cur = pos;
-                let mut taken = 0usize;
-                while taken < 3 && cur < text.len() {
-                    let c = text[cur..].chars().next().unwrap();
-                    if !is_decimal_digit(c) {
-                        break;
-                    }
-                    cur += c.len_utf8();
-                    taken += 1;
-                }
-                if taken == 3 {
-                    if !emit(pos, cur) {
-                        return false;
-                    }
-                    pos = cur;
-                } else {
-                    break;
-                }
-            }
-            if pos < text.len() {
-                emit(pos, text.len())
-            } else {
-                true
-            }
-        }
-        PreTokStage::Digits { individual_digits } => {
-            let bytes = text.as_bytes();
-            if *individual_digits {
-                let mut start = 0usize;
-                let mut i = 0usize;
-                while i < bytes.len() {
-                    let b = bytes[i];
-                    if b < 0x80 {
-                        if b.is_ascii_digit() {
-                            if i > start && !emit(start, i) {
-                                return false;
-                            }
-                            if !emit(i, i + 1) {
-                                return false;
-                            }
-                            start = i + 1;
-                        }
-                        i += 1;
-                    } else {
-                        let ch = text[i..].chars().next().unwrap();
-                        let end = i + ch.len_utf8();
-                        if ch.is_numeric() {
-                            if i > start && !emit(start, i) {
-                                return false;
-                            }
-                            if !emit(i, end) {
-                                return false;
-                            }
-                            start = end;
-                        }
-                        i = end;
-                    }
-                }
-                if start < bytes.len() && !emit(start, bytes.len()) {
-                    return false;
-                }
-            } else {
-                let mut start = 0usize;
-                let mut in_num: Option<bool> = None;
-                let mut i = 0usize;
-                while i < bytes.len() {
-                    let b = bytes[i];
-                    let (num, end) = if b < 0x80 {
-                        (b.is_ascii_digit(), i + 1)
-                    } else {
-                        let ch = text[i..].chars().next().unwrap();
-                        (ch.is_numeric(), i + ch.len_utf8())
-                    };
-                    if let Some(prev) = in_num
-                        && prev != num
-                    {
-                        if !emit(start, i) {
-                            return false;
-                        }
-                        start = i;
-                    }
-                    in_num = Some(num);
-                    i = end;
-                }
-                if start < bytes.len() && !emit(start, bytes.len()) {
-                    return false;
-                }
-            }
-            true
-        }
-        PreTokStage::Split {
-            pattern,
-            regex,
-            fast_ascii,
-            isolated_gaps,
-        } => {
-            let get_regex = || {
-                regex.get_or_init(|| {
-                    compile_bounded_fancy_regex(pattern).expect("validated built-in split pattern")
-                })
-            };
-            let bytes = text.as_bytes();
-            let mut pos = 0usize;
-            if let AsciiFastPath::Gapped(pattern) = *fast_ascii {
-                return pattern.visit(text, *isolated_gaps, emit);
-            }
-            if *fast_ascii != AsciiFastPath::None {
-                let right_group3 = matches!(
-                    *fast_ascii,
-                    AsciiFastPath::SplitCase {
-                        digits: DigitMode::RightGroup3,
-                        ..
-                    }
-                );
-                let mut digit_run_end = 0usize;
-                let mut backtrack_errors = 0usize;
-                let level = super::simd_scan::SimdLevel::detect();
-                let mut simd_resume = 0usize;
-                while pos < bytes.len() {
-                    if level.is_active()
-                        && pos >= simd_resume
-                        && pos >= digit_run_end
-                        && bytes[pos] < 0x80
-                        && pos + 64 <= bytes.len()
-                    {
-                        use super::simd_scan::{
-                            BlockOutcome, SimdEmit, scan_gpt2_block64,
-                            scan_leading_contraction_block64, scan_split_case_block64,
-                            skip_non_ascii_run,
-                        };
-                        let outcome = match *fast_ascii {
-                            AsciiFastPath::SplitCase {
-                                contractions,
-                                digits,
-                                slash_after_punct,
-                                ..
-                            } => scan_split_case_block64(
-                                level,
-                                bytes,
-                                pos,
-                                contractions,
-                                digits,
-                                slash_after_punct,
-                                &mut emit,
-                            ),
-                            AsciiFastPath::LeadingContraction { digits, .. } => {
-                                scan_leading_contraction_block64(
-                                    level,
-                                    bytes,
-                                    pos,
-                                    digits,
-                                    false,
-                                    |ev| match ev {
-                                        SimdEmit::Piece(s, e) => emit(s, e),
-                                        SimdEmit::DigitRun(s, e) => (s..e).all(|i| emit(i, i + 1)),
-                                    },
-                                )
-                            }
-                            AsciiFastPath::Gpt2ByteLevel => {
-                                scan_gpt2_block64(level, bytes, pos, false, |ev| match ev {
-                                    SimdEmit::Piece(s, e) => emit(s, e),
-                                    SimdEmit::DigitRun(s, e) => (s..e).all(|i| emit(i, i + 1)),
-                                })
-                            }
-                            _ => BlockOutcome::TooShort,
-                        };
-                        match outcome {
-                            BlockOutcome::Consumed(n) => {
-                                pos += n;
-                                continue;
-                            }
-                            BlockOutcome::PartialNonAscii {
-                                consumed,
-                                non_ascii_off,
-                            } => {
-                                simd_resume = skip_non_ascii_run(bytes, pos + non_ascii_off);
-                                pos += consumed;
-                                continue;
-                            }
-                            BlockOutcome::Stopped => return false,
-                            BlockOutcome::NonAscii(off) => {
-                                simd_resume = skip_non_ascii_run(bytes, pos + off);
-                            }
-                            BlockOutcome::LongPiece | BlockOutcome::TooShort => {}
-                        }
-                    }
-                    let scanned = if right_group3 {
-                        scan_right_group3_cached(text, pos, &mut digit_run_end)
-                    } else {
-                        None
-                    }
-                    .or_else(|| match *fast_ascii {
-                        AsciiFastPath::SplitCase {
-                            contractions,
-                            digits,
-                            slash_after_punct,
-                            ..
-                        } => split_case_ascii_next_safe(
-                            bytes,
-                            pos,
-                            contractions,
-                            digits,
-                            slash_after_punct,
-                        ),
-                        AsciiFastPath::LeadingContraction {
-                            digits,
-                            eof_ws_first,
-                            ..
-                        } => leading_contraction_ascii_next_safe(bytes, pos, digits, eof_ws_first),
-                        AsciiFastPath::Gpt2ByteLevel => gpt2_bytelevel_ascii_next_safe(bytes, pos),
-                        AsciiFastPath::Exaone45 => exaone45_ascii_next_safe(bytes, pos),
-                        AsciiFastPath::Motif3 => motif3_ascii_next_safe(bytes, pos),
-                        AsciiFastPath::None | AsciiFastPath::Gapped(_) => None,
-                    })
-                    .or_else(|| scan_utf8_fast_path(*fast_ascii, text, pos));
-                    if let Some(end) = scanned {
-                        if !emit(pos, end) {
-                            return false;
-                        }
-                        pos = end;
-                    } else if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
-                        let next = text.ceil_char_boundary(pos + 1);
-                        if !emit(pos, next) {
-                            return false;
-                        }
-                        pos = next;
-                    } else {
-                        match get_regex().find_from_pos(text, pos) {
-                            Ok(Some(m)) => {
-                                if m.start() > pos && *isolated_gaps && !emit(pos, m.start()) {
-                                    return false;
-                                }
-                                if m.end() > m.start() {
-                                    if !emit(m.start(), m.end()) {
-                                        return false;
-                                    }
-                                    pos = m.end();
-                                } else {
-                                    let next = text.ceil_char_boundary(pos + 1);
-                                    if *isolated_gaps && !emit(pos, next) {
-                                        return false;
-                                    }
-                                    pos = next;
-                                }
-                            }
-                            Ok(None) => {
-                                if *isolated_gaps && !emit(pos, bytes.len()) {
-                                    return false;
-                                }
-                                return true;
-                            }
-                            Err(_) => {
-                                backtrack_errors += 1;
-                                let next = text.ceil_char_boundary(pos + 1);
-                                if !emit(pos, next) {
-                                    return false;
-                                }
-                                pos = next;
-                            }
-                        }
-                    }
-                }
-                return true;
-            }
-            let compiled = get_regex();
-            let mut backtrack_errors = 0usize;
-            while pos < bytes.len() {
-                if backtrack_errors >= MAX_REGEX_BACKTRACK_ERRORS {
-                    let end = text.floor_char_boundary((pos + 256).min(bytes.len()));
-                    let next = if end > pos {
-                        end
-                    } else {
-                        text.ceil_char_boundary(pos + 1)
-                    };
-                    if !emit(pos, next) {
-                        return false;
-                    }
-                    pos = next;
-                    continue;
-                }
-                match compiled.find_from_pos(text, pos) {
-                    Ok(Some(m)) => {
-                        if m.start() > pos && *isolated_gaps && !emit(pos, m.start()) {
-                            return false;
-                        }
-                        if m.end() > m.start() {
-                            if !emit(m.start(), m.end()) {
-                                return false;
-                            }
-                            pos = m.end();
-                        } else {
-                            let next = text.ceil_char_boundary(pos + 1);
-                            if *isolated_gaps && !emit(pos, next) {
-                                return false;
-                            }
-                            pos = next;
-                        }
-                    }
-                    Ok(None) => {
-                        if *isolated_gaps && !emit(pos, bytes.len()) {
-                            return false;
-                        }
-                        return true;
-                    }
-                    Err(_) => {
-                        backtrack_errors += 1;
-                        let next = text.ceil_char_boundary(pos + 1);
-                        if !emit(pos, next) {
-                            return false;
-                        }
-                        pos = next;
-                    }
-                }
-            }
-            true
-        }
-    }
-}
-
 fn extract_normalizer_nfc(n: &RawNorm, depth: usize) -> Result<Option<bool>, Error> {
     if depth > 16 {
         return Err(Error::Artifact(
@@ -6459,157 +5802,6 @@ fn extract_normalizer_nfc(n: &RawNorm, depth: usize) -> Result<Option<bool>, Err
         }
         _ => Ok(None),
     }
-}
-
-fn parse_bytelevel_pretokenizer(pt: &RawPreTokenizer) -> Result<Option<Vec<PreTokStage>>, Error> {
-    let mut stages = Vec::new();
-    let mut saw_bytelevel = false;
-    let mut split_stages = 0usize;
-    match pt.kind.as_str() {
-        "ByteLevel" => {
-            if pt.add_prefix_space.unwrap_or(false) {
-                return Ok(None);
-            }
-            if pt.use_regex.unwrap_or(true) {
-                stages.push(PreTokStage::Split {
-                    pattern: GPT2_BYTELEVEL_PAT_STR.to_owned(),
-                    regex: OnceLock::new(),
-                    fast_ascii: AsciiFastPath::Gpt2ByteLevel,
-                    isolated_gaps: true,
-                });
-            }
-            saw_bytelevel = true;
-        }
-        "Sequence" => {
-            if pt.pretokenizers.len() > 16 {
-                return Err(Error::Artifact(
-                    "pre-tokenizer sequence exceeds safety limit".into(),
-                ));
-            }
-            for (idx, sub) in pt.pretokenizers.iter().enumerate() {
-                let is_last = idx + 1 == pt.pretokenizers.len();
-                match sub.kind.as_str() {
-                    "Split" => {
-                        split_stages += 1;
-                        if split_stages > 8 {
-                            return Err(Error::Artifact(
-                                "Split pre-tokenizer count exceeds safety limit".into(),
-                            ));
-                        }
-                        let Some(pattern) = &sub.pattern else {
-                            return Ok(None);
-                        };
-                        if let Some(marker) = &pattern.string {
-                            if marker.is_empty() || marker.len() > 8192 {
-                                return Err(Error::Artifact(
-                                    "Split literal exceeds safety limit".into(),
-                                ));
-                            }
-                            if pattern.regex.is_some() || sub.invert.unwrap_or(false) {
-                                return Ok(None);
-                            }
-                            let removed = match sub.behavior.as_deref() {
-                                Some("Removed") => true,
-                                Some("Isolated") => false,
-                                _ => return Ok(None),
-                            };
-                            stages.push(PreTokStage::Literal {
-                                marker: marker.clone(),
-                                removed,
-                            });
-                            continue;
-                        }
-                        let isolated_gaps =
-                            match (sub.behavior.as_deref(), sub.invert.unwrap_or(false)) {
-                                (Some("Isolated"), false) => true,
-                                (Some("Removed"), true) => false,
-                                _ => return Ok(None),
-                            };
-                        let Some(pat) = pattern.regex.as_deref() else {
-                            return Ok(None);
-                        };
-                        if pat.is_empty() {
-                            return Err(Error::Artifact(
-                                "empty regex pattern in Split pre-tokenizer".into(),
-                            ));
-                        }
-                        if isolated_gaps {
-                            if pat == ERNIE_DIGITS_510_PAT {
-                                stages.push(PreTokStage::RightGroupDecimal {
-                                    group: 510,
-                                    require_word_boundary: false,
-                                });
-                                continue;
-                            }
-                            if pat == COHERE_DIGITS_PAT {
-                                stages.push(PreTokStage::RightGroupDecimal {
-                                    group: 3,
-                                    require_word_boundary: true,
-                                });
-                                continue;
-                            }
-                            if pat == ERNIE_DIGITS_PREFIX_PAT {
-                                stages.push(PreTokStage::LeadingDecimalMod3);
-                                continue;
-                            }
-                            if pat == ERNIE_DIGITS_3_PAT {
-                                stages.push(PreTokStage::LeadingDecimal3);
-                                continue;
-                            }
-                            if pat == DIGITS_SINGLE_PAT {
-                                stages.push(PreTokStage::Digits {
-                                    individual_digits: true,
-                                });
-                                continue;
-                            }
-                            if pat == DIGITS_UP_TO_3_PAT {
-                                stages.push(PreTokStage::DigitsUpTo3);
-                                continue;
-                            }
-                            if pat == CJK_KANA_RUN_PAT {
-                                stages.push(PreTokStage::NonAsciiRun);
-                                continue;
-                            }
-                        }
-                        let fast_ascii = CoreBPE::detect_fast_path(pat);
-                        let regex = OnceLock::new();
-                        if matches!(fast_ascii, AsciiFastPath::None) {
-                            let compiled = compile_bounded_fancy_regex(pat)?;
-                            let _ = regex.set(compiled);
-                        }
-                        stages.push(PreTokStage::Split {
-                            pattern: pat.to_owned(),
-                            regex,
-                            fast_ascii,
-                            isolated_gaps,
-                        });
-                    }
-                    "Digits" => {
-                        stages.push(PreTokStage::Digits {
-                            individual_digits: sub.individual_digits.unwrap_or(false),
-                        });
-                    }
-                    "ByteLevel" if is_last => {
-                        if sub.add_prefix_space.unwrap_or(false) {
-                            return Ok(None);
-                        }
-                        if sub.use_regex.unwrap_or(true) {
-                            stages.push(PreTokStage::Split {
-                                pattern: GPT2_BYTELEVEL_PAT_STR.to_owned(),
-                                regex: OnceLock::new(),
-                                fast_ascii: AsciiFastPath::Gpt2ByteLevel,
-                                isolated_gaps: true,
-                            });
-                        }
-                        saw_bytelevel = true;
-                    }
-                    _ => return Ok(None),
-                }
-            }
-        }
-        _ => return Ok(None),
-    }
-    Ok(saw_bytelevel.then_some(stages))
 }
 
 #[inline]
@@ -6698,39 +5890,6 @@ fn merge_small_count_n<const N: usize>(
         }
     }
     len
-}
-
-#[inline]
-fn is_decimal_digit(c: char) -> bool {
-    c.is_ascii_digit()
-        || (!c.is_ascii()
-            && unicode_general_category::get_general_category(c)
-                == unicode_general_category::GeneralCategory::DecimalNumber)
-}
-
-/// Oniguruma's Unicode word boundary for a Split regex differs from the
-/// added-token matcher. Latin-1 uses its own table (e.g. ² is a word
-/// character), and the Unicode table excludes join controls.
-fn is_onig_word_char(c: char) -> bool {
-    use unicode_general_category::{GeneralCategory as C, get_general_category};
-    if c <= '\u{ff}' {
-        return c.is_alphanumeric() || c == '_';
-    }
-    match get_general_category(c) {
-        C::UppercaseLetter
-        | C::LowercaseLetter
-        | C::TitlecaseLetter
-        | C::ModifierLetter
-        | C::OtherLetter
-        | C::LetterNumber
-        | C::NonspacingMark
-        | C::SpacingMark
-        | C::EnclosingMark
-        | C::DecimalNumber
-        | C::ConnectorPunctuation => true,
-        C::OtherSymbol => c.is_alphabetic(),
-        _ => false,
-    }
 }
 
 const GPT2_U2B_INVALID: u16 = u16::MAX;
@@ -7314,6 +6473,83 @@ mod unit_tests {
             ]},
             "model":{"type":"BPE","vocab":vocab,"merges":[["a","b"],["a","."],["Ċ","Ċ"]]}
         })
+    }
+
+    fn split_bpe(pattern: &str, chained: bool, isolated: bool) -> serde_json::Value {
+        let mut spec = literal_bpe();
+        spec["normalizer"] = serde_json::Value::Null;
+        spec["added_tokens"] = serde_json::json!([]);
+        spec["model"]["vocab"]["bc"] = 259.into();
+        spec["model"]["vocab"]["abc"] = 260.into();
+        spec["model"]["merges"] = serde_json::json!([["b", "c"], ["a", "b"], ["a", "bc"]]);
+        let mut stages = vec![serde_json::json!({
+            "type":"Split", "pattern":{"Regex":pattern},
+            "behavior": if isolated { "Isolated" } else { "Removed" }, "invert": !isolated
+        })];
+        if chained {
+            stages.push(serde_json::json!({"type":"Digits","individual_digits":true}));
+        }
+        stages.push(serde_json::json!({"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}));
+        spec["pre_tokenizer"]["pretokenizers"] = stages.into();
+        spec
+    }
+
+    #[test]
+    fn zero_width_splits_preserve_gaps_and_byte_offsets() {
+        // Before 'b', the two pieces are "a" and "bc". Advancing the
+        // regex search must not also consume the next byte of the gap.
+        for (pattern, spans) in [
+            ("(?=b)", vec![0..1, 1..3]),
+            ("(?<=a)", vec![0..1, 1..3]),
+            ("(?=c)", vec![0..2, 2..3]),
+            (r"\b", vec![0..3]),
+            (r"\z", vec![0..3]),
+            ("(?=.)", vec![0..1, 1..2, 2..3]),
+        ] {
+            for chained in [false, true] {
+                let spec = split_bpe(pattern, chained, true);
+                let bytes = serde_json::to_vec(&spec).unwrap();
+                let bpe = ByteLevelBpe::try_load(&bytes, None).unwrap().unwrap();
+                #[cfg(feature = "hf-tokenizers")]
+                assert_eq!(
+                    tokenizers::Tokenizer::from_bytes(&bytes)
+                        .unwrap()
+                        .encode_fast("abc", false)
+                        .unwrap()
+                        .len(),
+                    spans.len()
+                );
+                assert_eq!(bpe.count("abc"), spans.len() as u64, "{pattern}");
+                assert_eq!(bpe.count_ordinary("abc"), spans.len() as u64);
+                assert_eq!(bpe.token_spans("abc").unwrap(), spans);
+                let mut visits = 0;
+                assert!(!visit_stages(&bpe.stages, "한abc", 8, &mut |a, b| {
+                    visits += 1;
+                    assert!(a >= 8 && a < b && b <= 14);
+                    false
+                }));
+                assert_eq!(visits, 1);
+            }
+        }
+        for isolated in [false, true] {
+            let spec = split_bpe("(?=한)|bc", true, isolated);
+            let bpe = ByteLevelBpe::try_load(spec.to_string().as_bytes(), None)
+                .unwrap()
+                .unwrap();
+            let mut spans = Vec::new();
+            assert!(visit_stages(&bpe.stages, "ab한bc", 2, &mut |a, b| {
+                spans.push(a..b);
+                true
+            }));
+            assert_eq!(
+                spans,
+                if isolated {
+                    vec![2..4, 4..7, 7..9]
+                } else {
+                    vec![7..9]
+                }
+            );
+        }
     }
 
     #[test]
