@@ -2400,8 +2400,41 @@ impl AddedMatcher {
                 .is_some_and(|r| r.has_any_match(bytes))
     }
 
-    /// Visit `(is_added_token, start_byte, end_byte)` slices covering `text` in order,
-    /// matching Hugging Face `AddedVocabulary::find_matches`.
+    // Offsets can overlap only within a matching stage. A raw match is
+    // removed before the normalized matcher sees any remaining text.
+    pub(super) fn may_overlap(entries: &[(&str, AddedFlags)]) -> bool {
+        entries.iter().any(|(_, flags)| flags.rstrip)
+            && entries
+                .iter()
+                .any(|(s, flags)| !flags.lstrip && s.starts_with(char::is_whitespace))
+    }
+
+    // Advance by the literal match, independently of how much whitespace it
+    // absorbs. This is the same search order as the full find_iter below.
+    fn prefiltered_matches<'a>(
+        &'a self,
+        bytes: &'a [u8],
+    ) -> impl Iterator<Item = aho_corasick::Match> + 'a {
+        let mut pf = self.prefilter.cursor();
+        let mut search = 0;
+        std::iter::from_fn(move || {
+            loop {
+                let hit = pf.next_at(bytes, search)?;
+                if let Some(m) = self.ac.find(
+                    Input::new(bytes)
+                        .span(hit..bytes.len())
+                        .anchored(Anchored::Yes),
+                ) {
+                    search = m.end();
+                    return Some(m);
+                }
+                search = hit + 1;
+            }
+        })
+    }
+
+    /// Visit added tokens and intervening plain text in match order.
+    /// As in Hugging Face, right-stripped whitespace may also start a later token.
     pub(crate) fn for_each_part(&self, text: &str, mut f: impl FnMut(bool, usize, usize) -> bool) {
         let bytes = text.as_bytes();
         if let Some(runs) = &self.split_runs {
@@ -2410,33 +2443,19 @@ impl AddedMatcher {
                     runs.for_each_part(text, 0, &mut f);
                     return;
                 }
-                // Rare: a non-run token (e.g. `<mask>` or `**NOW STOP THINKING**`) appeared in
-                // `text`; fall through to the exact unprefiltered flagged full `self.ac` loop.
+                // A flagged literal can interact with a run. Use the full matcher below.
             } else {
-                let mut pf_cursor = self.prefilter.cursor();
-                let mut search = 0usize;
-                let mut cursor = 0usize;
-                while let Some(hit) = pf_cursor.next_at(bytes, search) {
-                    if let Some(m) = self.ac.find(
-                        Input::new(bytes)
-                            .span(hit..bytes.len())
-                            .anchored(Anchored::Yes),
-                    ) {
-                        let start = m.start();
-                        let stop = m.end();
-                        if start > cursor
-                            && !runs.for_each_part(&text[cursor..start], cursor, &mut f)
-                        {
-                            return;
-                        }
-                        if !f(true, start, stop) {
-                            return;
-                        }
-                        cursor = stop;
-                        search = stop;
-                    } else {
-                        search = hit + 1;
+                let mut cursor = 0;
+                for m in self.prefiltered_matches(bytes) {
+                    if m.start() > cursor
+                        && !runs.for_each_part(&text[cursor..m.start()], cursor, &mut f)
+                    {
+                        return;
                     }
+                    if !f(true, m.start(), m.end()) {
+                        return;
+                    }
+                    cursor = m.end();
                 }
                 if cursor < bytes.len() {
                     runs.for_each_part(&text[cursor..], cursor, &mut f);
@@ -2445,123 +2464,50 @@ impl AddedMatcher {
             }
         }
         if self.prefilter.is_some() && self.rest_ac.is_none() {
-            let mut pf_cursor = self.prefilter.cursor();
-            let mut search = 0usize;
-            let mut cursor = 0usize;
-            if !self.has_any_flags {
-                while let Some(hit) = pf_cursor.next_at(bytes, search) {
-                    if let Some(m) = self.ac.find(
-                        Input::new(bytes)
-                            .span(hit..bytes.len())
-                            .anchored(Anchored::Yes),
-                    ) {
-                        let start = m.start();
-                        let stop = m.end();
-                        if start > cursor && !f(false, cursor, start) {
-                            return;
-                        }
-                        if !f(true, start, stop) {
-                            return;
-                        }
-                        cursor = stop;
-                        search = stop;
-                    } else {
-                        search = hit + 1;
-                    }
-                }
-                if cursor < text.len() {
-                    f(false, cursor, text.len());
-                }
-                return;
-            }
-            while let Some(hit) = pf_cursor.next_at(bytes, search) {
-                let Some(m) = self.ac.find(
-                    Input::new(bytes)
-                        .span(hit..bytes.len())
-                        .anchored(Anchored::Yes),
-                ) else {
-                    search = hit + 1;
-                    continue;
-                };
-                search = m.end();
-                let mut start = m.start();
-                let mut stop = m.end();
-                if start < cursor {
-                    continue;
-                }
-                let fl = self.flags[m.pattern().as_usize()];
-                if fl.single_word {
-                    let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
-                    let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
-                    if !left_ok || !right_ok {
-                        continue;
-                    }
-                }
-                if fl.lstrip && start > cursor {
-                    start = cursor + text[cursor..start].trim_end().len();
-                }
-                if fl.rstrip {
-                    let ws_len = text[stop..].len() - text[stop..].trim_start().len();
-                    stop += ws_len;
-                }
-                let emit_start = start.max(cursor);
-                if emit_start > cursor && !f(false, cursor, emit_start) {
-                    return;
-                }
-                if !f(true, emit_start, stop) {
-                    return;
-                }
-                cursor = stop;
-            }
-            if cursor < text.len() {
-                f(false, cursor, text.len());
-            }
-            return;
+            self.visit_matches(text, self.prefiltered_matches(bytes), f);
+        } else {
+            self.visit_matches(text, self.ac.find_iter(bytes), f);
         }
-        let mut cursor = 0usize;
-        if !self.has_any_flags {
-            for m in self.ac.find_iter(bytes) {
-                let start = m.start();
-                let stop = m.end();
-                if start > cursor && !f(false, cursor, start) {
-                    return;
-                }
-                if !f(true, start, stop) {
-                    return;
-                }
-                cursor = stop;
-            }
-            if cursor < text.len() {
-                f(false, cursor, text.len());
-            }
-            return;
-        }
-        for m in self.ac.find_iter(bytes) {
+    }
+
+    fn visit_matches(
+        &self,
+        text: &str,
+        matches: impl Iterator<Item = aho_corasick::Match>,
+        mut f: impl FnMut(bool, usize, usize) -> bool,
+    ) {
+        let mut cursor = 0;
+        let mut whitespace_end = 0;
+        for m in matches {
             let mut start = m.start();
             let mut stop = m.end();
-            if start < cursor {
-                continue;
-            }
-            let fl = self.flags[m.pattern().as_usize()];
-            if fl.single_word {
-                let left_ok = start == 0 || !ends_with_word_char(&text[..start]);
-                let right_ok = stop == text.len() || !starts_with_word_char(&text[stop..]);
-                if !left_ok || !right_ok {
+            if self.has_any_flags {
+                let flags = self.flags[m.pattern().as_usize()];
+                if flags.single_word
+                    && (ends_with_word_char(&text[..start]) || starts_with_word_char(&text[stop..]))
+                {
+                    continue;
+                }
+                if flags.lstrip {
+                    start = cursor + text[cursor..start.max(cursor)].trim_end().len();
+                }
+                if flags.rstrip {
+                    // Literal ends advance monotonically. A run of right-stripping
+                    // newlines must not rescan the same suffix once per match.
+                    if stop > whitespace_end {
+                        whitespace_end = text.len() - text[stop..].trim_start().len();
+                    }
+                    stop = whitespace_end;
+                }
+                if start >= stop {
+                    // Left stripping clamped this entire match to the previous end.
                     continue;
                 }
             }
-            if fl.lstrip && start > cursor {
-                start = cursor + text[cursor..start].trim_end().len();
-            }
-            if fl.rstrip {
-                let ws_len = text[stop..].len() - text[stop..].trim_start().len();
-                stop += ws_len;
-            }
-            let emit_start = start.max(cursor);
-            if emit_start > cursor && !f(false, cursor, emit_start) {
+            if start > cursor && !f(false, cursor, start) {
                 return;
             }
-            if !f(true, emit_start, stop) {
+            if !f(true, start, stop) {
                 return;
             }
             cursor = stop;
@@ -2780,6 +2726,7 @@ pub(crate) struct ByteLevelBpe {
     whole_vocab: Option<PieceSet>,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
+    pub(crate) overlapping_added_tokens: bool,
     stages: Vec<PreTokStage>,
     /// Bytes of context for a marker whose suffix may change during normalization.
     marker_lookahead: usize,
@@ -3615,6 +3562,8 @@ impl ByteLevelBpe {
             whole_vocab,
             added_raw,
             added_normalized,
+            overlapping_added_tokens: AddedMatcher::may_overlap(&raw_entries)
+                || AddedMatcher::may_overlap(&norm_entries),
             stages,
             marker_lookahead,
             normalization,
@@ -9144,6 +9093,23 @@ mod unit_tests {
             m.split_runs = None;
             m
         };
+
+        // Search resumes after each literal, before rstrip absorbs following whitespace.
+        let markers: Vec<_> = (0..20).map(|i| format!("\n<{i}>")).collect();
+        let flags = AddedFlags {
+            single_word: false,
+            lstrip: false,
+            rstrip: true,
+        };
+        let entries: Vec<_> = markers.iter().map(|t| (t.as_str(), flags)).collect();
+        let filtered = AddedMatcher::build(&entries).unwrap().unwrap();
+        assert!(filtered.prefilter.is_some());
+        for m in [filtered, make_unfiltered(&entries)] {
+            assert_eq!(
+                collect(&m, "\n<1> \n<2>."),
+                [(true, 0, 6), (true, 5, 9), (false, 9, 10)]
+            );
+        }
 
         let common_prefix: Vec<String> = (0..70).map(|i| format!("<|tok_{i}|>")).collect();
         let mut first1: Vec<String> = (0..70)

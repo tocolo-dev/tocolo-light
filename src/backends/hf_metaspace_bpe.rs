@@ -901,6 +901,7 @@ pub(crate) struct MetaspaceBpe {
     stream_prepend: StreamPrepend,
     added_raw: Option<AddedMatcher>,
     added_normalized: Option<AddedMatcher>,
+    pub(crate) overlapping_added_tokens: bool,
     /// Space-free normalized added tokens (matched directly on raw text when `simple_replace_space`).
     added_norm_non_space: Option<AddedMatcher>,
     /// Bitmask of pure `▁`-run lengths `2..=63` present as flag-free normalized added tokens.
@@ -1596,6 +1597,8 @@ impl MetaspaceBpe {
             stream_prepend,
             added_raw,
             added_normalized,
+            overlapping_added_tokens: AddedMatcher::may_overlap(&raw_entries)
+                || AddedMatcher::may_overlap(&norm_entries),
             added_norm_non_space,
             added_norm_sp_runs: if can_stream_norm {
                 added_norm_sp_runs

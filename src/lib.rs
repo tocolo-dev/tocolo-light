@@ -1656,6 +1656,9 @@ impl Counter {
     /// rather than guaranteed `&str` char boundaries. Custom tokenizers with unmatched regex gaps,
     /// `Removed` splitters, or `unk_token: None` without byte fallback may omit dropped bytes.
     ///
+    /// For custom Hugging Face tokenizers a token that absorbs trailing whitespace can
+    /// overlap another added token starting within it. Use chunks for non-overlapping text.
+    ///
     /// Returns [`Error::Unsupported`] for backends that do not expose exact source byte spans
     /// (such as Claude's reconstructed DFA or non-identity normalized tokenizers).
     pub fn token_spans(&self, text: &str) -> Result<Vec<std::ops::Range<usize>>, Error> {
@@ -3113,8 +3116,10 @@ impl Counter {
         }
     }
 
+    // Chunk and sampling indexes need disjoint, ordered byte ranges. The
+    // public token_spans method can still represent overlapping added tokens.
     #[inline]
-    pub(crate) fn supports_token_spans(&self) -> bool {
+    pub(crate) fn can_index_token_spans(&self) -> bool {
         match self.engine.as_ref() {
             Engine::Bpe(_)
             | Engine::Ranked(_)
@@ -3123,8 +3128,10 @@ impl Counter {
             | Engine::GrokUnicode
             | Engine::GrokWords(_)
             | Engine::NovaDigits => true,
-            Engine::HfBpe(bpe) => !bpe.can_erase_input(),
-            Engine::HfMetaspaceBpe(bpe) => bpe.nonempty_produces_at_least_one_token(),
+            Engine::HfBpe(bpe) => !bpe.overlapping_added_tokens && !bpe.can_erase_input(),
+            Engine::HfMetaspaceBpe(bpe) => {
+                !bpe.overlapping_added_tokens && bpe.nonempty_produces_at_least_one_token()
+            }
             #[cfg(any(feature = "native-spm", feature = "portable-spm"))]
             Engine::SentencePiece(sp) | Engine::Gemini4(sp) => sp.supports_token_spans(),
             _ => false,

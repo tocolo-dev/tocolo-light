@@ -580,7 +580,7 @@ impl Counter {
         let has_span_seams = (self.is_span_newline_isolated_for(text) && has_early_nl)
             || (self.stream_seams_ready(text) && !self.stream_is_last_sensitive());
         let span_fast_worthwhile = text.len() >= 1024
-            && self.supports_token_spans()
+            && self.can_index_token_spans()
             && (has_span_seams || text.len() <= 65_536);
         if span_fast_worthwhile && let Ok(spans) = self.token_spans_chunked(text) {
             return self.chunk_with_spans(text, options, &spans);

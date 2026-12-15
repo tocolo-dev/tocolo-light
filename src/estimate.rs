@@ -769,7 +769,7 @@ impl Counter {
             ));
         }
 
-        let use_halo = self.supports_token_spans();
+        let use_halo = self.can_index_token_spans();
         #[cfg(feature = "parallel")]
         let num_threads = rayon::current_num_threads();
         #[cfg(not(feature = "parallel"))]
@@ -941,7 +941,7 @@ impl Counter {
             return full_count(file);
         }
 
-        let use_halo = self.supports_token_spans();
+        let use_halo = self.can_index_token_spans();
         let new_scratch = || FileWindowScratch {
             spans: span_buffer(use_halo, win, win >= 2048),
             read: Vec::with_capacity(win.saturating_add(HALO_BYTES + RUN_LOOKAHEAD + 16)),
@@ -1273,7 +1273,7 @@ mod wave10_sample_tests {
             let Ok(counter) = Counter::new(model, Options::default()) else {
                 continue;
             };
-            let use_halo = counter.supports_token_spans();
+            let use_halo = counter.can_index_token_spans();
             let mut spans_fast = Vec::new();
             let mut spans_ref = Vec::new();
             let mut no_cache = crate::SampleCache::None;

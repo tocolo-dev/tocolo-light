@@ -85,6 +85,45 @@ fn a_raw_newline_can_restart_the_prefix_too() {
     check_count(&tokenizer(config), &"b\nbbbb".repeat(6), 43);
 }
 
+#[test]
+fn right_stripping_does_not_hide_later_added_tokens() {
+    // tokenizers 0.22.2 and 0.23.3 both emit two added tokens for "\n\n".
+    // The first consumes both bytes and the second covers just the last one.
+    let mut config: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/rstrip-newline.json")).unwrap();
+    let c = tokenizer(config.clone());
+    check_count(&c, "\n\n", 2);
+    check_count(&c, "\n \na", 3);
+    check_count(&c, "a\n\u{2003}\na", 4);
+    assert_eq!(c.truncate("\n\n", 1).unwrap(), "\n");
+    let long = "\n".repeat(8193);
+    check_count(&c, &long, 8193);
+    assert_eq!(c.chunks(&long, 127).unwrap().concat(), long);
+
+    // With lstrip too, the second match is empty and does not emit a token.
+    config["added_tokens"][0]["lstrip"] = true.into();
+    check_count(&tokenizer(config), "\n\n", 1);
+}
+
+#[test]
+fn overlapping_byte_spans_are_not_chunk_boundaries() {
+    let c = tokenizer(serde_json::json!({
+        "added_tokens":[{"id":256,"content":"\n","normalized":false,"special":true,
+                         "lstrip":false,"rstrip":true,"single_word":false}],
+        "pre_tokenizer":{"type":"ByteLevel","add_prefix_space":false,"use_regex":false,"trim_offsets":false},
+        "model":{"type":"BPE","vocab":super::bytelevel_vocab(),"merges":[]}
+    }));
+    let text = "a\n \na";
+    assert_eq!(c.token_spans(text).unwrap(), [0..1, 1..4, 3..4, 4..5]);
+    check_count(&c, text, 4);
+    let long = text.repeat(250);
+    let slices = c.chunks(&long, 7).unwrap();
+    assert_eq!(slices.concat(), long);
+    for s in slices {
+        assert!(c.text_tokens(s).unwrap() <= 7);
+    }
+}
+
 // Raw counts below were independently encoded from the pinned tokenizer.json
 // with automatic special tokens, truncation and padding disabled.
 #[cfg(feature = "fs")]

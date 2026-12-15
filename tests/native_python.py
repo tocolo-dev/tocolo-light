@@ -337,6 +337,9 @@ import tempfile
 tiktoken_data = b"aGVsbG8= 0\nIHdvcmxk 1\n"
 with Counter.from_tokenizer_bytes("custom-tok", "tiktoken", tiktoken_data, pattern=r"\s*\S+") as custom:
     assert custom.text("hello world")["tokens"] == 2
+with Counter.from_tokenizer_file("newline", "hf_json", fixtures / "rstrip-newline.json") as custom:
+    assert custom.text_batch(["\n\n", "\n \na"]) == [2, 3]
+    assert custom.chunks("\n\n", 1) == ["\n", "\n"]
 with tempfile.TemporaryDirectory() as tok_dir:
     tok_path = Path(tok_dir) / "custom.tiktoken"
     tok_path.write_bytes(tiktoken_data)

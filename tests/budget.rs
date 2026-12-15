@@ -1904,6 +1904,20 @@ fn sampled_context_gate_rejects_localized_dense_attachment_and_marks_provisional
     assert_eq!(claude_check.context.fits, Some(true));
 }
 
+// GPT-2 maps non-printable bytes to consecutive characters above Latin-1.
+fn bytelevel_vocab() -> serde_json::Map<String, serde_json::Value> {
+    let mut extra = 256..;
+    (0..256)
+        .map(|byte| {
+            let code = match byte {
+                33..=126 | 161..=172 | 174..=255 => byte,
+                _ => extra.next().unwrap(),
+            };
+            (char::from_u32(code).unwrap().to_string(), byte.into())
+        })
+        .collect()
+}
+
 #[test]
 fn engine_wide_prefix_monotonicity_fits_implies_full_truncate_and_single_chunk() {
     use tocolo::CustomFormat;
@@ -1962,30 +1976,7 @@ fn engine_wide_prefix_monotonicity_fits_implies_full_truncate_and_single_chunk()
     ));
 
     // Synthetic HF ByteLevel BPE
-    let bl_vocab: serde_json::Map<String, serde_json::Value> = (0u32..256)
-        .map(|b| {
-            // GPT-2 byte-to-unicode mapping for printable ASCII + Latin-1 supplement.
-            let ch = if (33..=126).contains(&b)
-                || (161..=172).contains(&b)
-                || (174..=255).contains(&b)
-            {
-                char::from_u32(b).unwrap()
-            } else {
-                let mut offset = 0u32;
-                for x in 0..b {
-                    if !((33..=126).contains(&x)
-                        || (161..=172).contains(&x)
-                        || (174..=255).contains(&x))
-                    {
-                        offset += 1;
-                    }
-                }
-                char::from_u32(256 + offset).unwrap()
-            };
-            (ch.to_string(), serde_json::json!(b))
-        })
-        .collect();
-    let mut bl_vocab = bl_vocab;
+    let mut bl_vocab = bytelevel_vocab();
     bl_vocab.insert("he".into(), serde_json::json!(256));
     bl_vocab.insert("hel".into(), serde_json::json!(257));
     bl_vocab.insert("hell".into(), serde_json::json!(258));

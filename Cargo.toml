@@ -27,6 +27,7 @@ include = [
     "/tests/fixtures/common_prompts.json",
     "/tests/fixtures/tokenizer_edges.json",
     "/tests/fixtures/segmentation.json",
+    "/tests/fixtures/rstrip-newline.json",
     "/tests/fixtures/korean_text.json",
     "/tests/fixtures/rerank_pairs.json",
     "/tests/fixtures/claude_stream_regressions.json",
