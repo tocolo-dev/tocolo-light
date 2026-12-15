@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 2.1.0 candidate
 
+- Fixed extra spaces in PDF text split across adjacent drawing commands. Preserved explicit spaces, line breaks and inline text replacements. Added offline decoding of five Adobe character collections for Chinese, Japanese and Korean PDFs.
+- Fixed undercounting in custom Hugging Face tokenizers when one added token absorbs whitespace that starts another. Token spans preserve the original offsets even when they overlap.
 - Fixed incorrect counts and embedding context decisions on long Unigram inputs containing a word and an identical suffix. Preserved the first piece after a control token in Metaspace BPE, including streamed, chunked and parallel inputs.
 - Fixed overlapping chunks that could repeat the same end position on whitespace or when retokenizing a suffix. Plain text, token spans and indexed boundaries now use the same rule for choosing the next chunk.
 - Prevented an earlier recount from restoring a cleared document or overwriting a newer revision on the same counter.

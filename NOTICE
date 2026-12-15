@@ -4,6 +4,8 @@ Bundled OpenAI o200k_base and cl100k_base encoding ranks are derived from OpenAI
 See docs/licenses for their notices. Other Rust dependencies retain their
 respective licenses. scripts/package_native.py includes dependency license
 texts in the platform packages. The Node adapter also depends on Koffi (MIT).
+Native PDF extraction uses Adobe character maps for CNS1, GB1, Japan1,
+KR and Korea1. See docs/licenses/adobe-pdf.txt for the source and terms.
 External tokenizer files are acquired separately by the operator. Their source,
 revision, size, SHA-256 and model-card license identifiers are recorded in
 data/artifacts.json. Consult the corresponding pinned model card for its terms.

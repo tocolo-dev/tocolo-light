@@ -1,6 +1,6 @@
 //! Visible bounds for simple Responses documents. We only inspect the page
 //! stream and resource dictionaries. Never render a page or expand an image.
-use super::{Rect, inherited, points};
+use super::{AxisAligned, Rect, inherited, points, thousandths};
 use lopdf::{Document, Object, ObjectId, content::Operation};
 
 pub(crate) enum Drawing {
@@ -52,18 +52,13 @@ fn image_resource(doc: &Document, page: ObjectId, args: &[Object]) -> Option<()>
 }
 
 fn matrix(args: &[Object]) -> Option<Rect> {
-    let [a, b, c, d, e, f] = args else {
-        return None;
-    };
-    if b.as_float_f64().ok()? != 0. || c.as_float_f64().ok()? != 0. {
-        return None;
-    }
-    let (left, bottom) = (points(e)?, points(f)?);
+    let m = AxisAligned::matrix(args)?;
+    let (left, bottom) = (thousandths(m.x)?, thousandths(m.y)?);
     let rect = Rect {
         left,
         bottom,
-        right: left + points(a)?,
-        top: bottom + points(d)?,
+        right: left + thousandths(m.sx)?,
+        top: bottom + thousandths(m.sy)?,
     };
     rect.size()?;
     Some(rect)

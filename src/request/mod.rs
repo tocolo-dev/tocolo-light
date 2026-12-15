@@ -695,7 +695,7 @@ fn add_pdf(
 ) -> Result<(), Error> {
     if pdf.scanned_warning {
         warnings.push(
-            "At least one PDF page had no extractable text. Only its visual allowance was counted."
+            "Part or all of a PDF page had no extractable text. Counts include readable text and page allowances."
                 .into(),
         );
     }

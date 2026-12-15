@@ -50,6 +50,38 @@ pub(super) struct ToUnicodeCMap {
     array_entries: Vec<(u32, u16)>,
 }
 
+// Only built-in data enters this cache. The PDF selects a registered
+// character collection, never a filename or a stream to decompress here.
+pub(super) fn adobe_collection(ordering: &[u8]) -> Option<&'static ToUnicodeCMap> {
+    use std::{io::Read, sync::OnceLock};
+    const TABLES: &[(&[u8], &[u8])] = &[
+        (b"CNS1", include_bytes!("collections/Adobe-CNS1-UCS2.zst")),
+        (b"GB1", include_bytes!("collections/Adobe-GB1-UCS2.zst")),
+        (
+            b"Japan1",
+            include_bytes!("collections/Adobe-Japan1-UCS2.zst"),
+        ),
+        (b"KR", include_bytes!("collections/Adobe-KR-UCS2.zst")),
+        (
+            b"Korea1",
+            include_bytes!("collections/Adobe-Korea1-UCS2.zst"),
+        ),
+    ];
+    static MAPS: [OnceLock<Option<ToUnicodeCMap>>; TABLES.len()] =
+        [const { OnceLock::new() }; TABLES.len()];
+    let i = TABLES.iter().position(|(name, _)| *name == ordering)?;
+    MAPS[i]
+        .get_or_init(|| {
+            let mut data = Vec::new();
+            ruzstd::decoding::StreamingDecoder::new(TABLES[i].1)
+                .ok()?
+                .read_to_end(&mut data)
+                .ok()?;
+            ToUnicodeCMap::parse(&data)
+        })
+        .as_ref()
+}
+
 impl ToUnicodeCMap {
     fn new() -> Self {
         Self {

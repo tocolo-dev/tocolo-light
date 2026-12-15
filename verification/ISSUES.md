@@ -328,6 +328,14 @@ The [OpenAI tests](../tests/openai_inputs.rs), [Claude tests](../tests/claude_pa
 
 A downstream crate requiring unicode-normalization 0.1.26 or unicode-segmentation 1.14.0 could not resolve the exact requirements. The [consumer test](../scripts/verification/fresh_consumer.py) checks each constraint separately and runs a fresh build. [Normalization](../src/backends/unicode16.rs) treats characters unassigned in the reference category table as boundaries when NFC data is newer. It delegates composition to the dependency. On a category update, compare the packed Claude data and the full checkpoint inventory before accepting a new reference. On a segmentation update also check word and grapheme boundaries. The [Unicode stability policy](https://www.unicode.org/policies/stability_policy.html) covers normalization of previously assigned characters. It gives no general guarantee that segmentation stays fixed.
 
+### V-090 · Consecutive PDF text arrays could split a word
+
+A PDF that showed `Hello world` as `[(Hel)] TJ [(lo world)] TJ` cost four extracted GPT-4o tokens instead of three, including the line ending. The [text collector and regression cases](../src/media/pdf.rs) now use literal whitespace, accumulated spacing adjustments and line changes. The [spacing tests](../src/media/pdf/text.rs) compare decoded strings because a missing line break can leave the token total unchanged. Page image allowances are a separate estimate.
+
+### V-091 · A custom added token could hide a later match
+
+A newline marker with `rstrip` enabled and `lstrip` disabled counted two newlines as one token. Hugging Face tokenizers 0.22.2 and 0.23.3 emit two tokens with overlapping offsets. The [matcher](../src/backends/hf_bpe.rs) searches from the end of each literal and tracks absorbed whitespace separately. [Regression cases](../tests/budget/segmentation.rs) check both stripping modes, streaming, fit decisions, offsets and chunk reconstruction.
+
 ## Open product issues
 
 ### V-014 · Nova v1 estimates still undercount some multilingual inputs
@@ -390,10 +398,6 @@ A [broader Responses and Chat comparison](../docs/studies/openai-requests.md#sep
 The [Responses comparison](../docs/studies/openai-requests.md#pdf-uncertainty) now includes separate detail and layout estimates. Chat and uncertain pages still fall back to a fixed allowance. Keep testing multi-column files, diagrams, crop transformations and mixed returned attachments. Compare against the appropriate endpoint and include image controls.
 
 The [figure controls](../docs/studies/direct-preflights.md#figures-on-a-page) also cover partial scans and simple charts. The current layout reader can still miss a patch row when a caption changes the content bounds. The [regressions](../tests/request_media/documents.rs) keep uncertain pages on a separate fallback and count text from those pages when determining whether the file is empty.
-
-### V-090 · Consecutive PDF text arrays can introduce a space
-
-A single line of Helvetica showing `[(Hel)] TJ [(lo world)] TJ` at the same baseline has the same glyphs as `[(Hello world)] TJ`. The first form costs four extracted-text tokens under `gpt-4o` and the second costs three, including the line ending. The [text collector](../src/media/pdf.rs) adds a space at the end of each array. Check adjacent arrays alongside real word gaps, kerning adjustments and line changes before changing the rule. This concerns local extraction. Provider page allowances are separate.
 
 ## Improvements to consider
 

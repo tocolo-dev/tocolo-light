@@ -32,7 +32,11 @@ struct Rect {
 }
 
 fn points(value: &lopdf::Object) -> Option<i64> {
-    let n = (value.as_float_f64().ok()? * 1000.).round();
+    thousandths(value.as_float_f64().ok()?)
+}
+
+fn thousandths(value: f64) -> Option<i64> {
+    let n = (value * 1000.).round();
     (n.abs() <= f64::from(u32::MAX)).then_some(n as i64)
 }
 
@@ -91,6 +95,7 @@ pub(crate) const OPENAI_FALLBACK: u64 = 1105;
 
 mod cmap;
 mod layout;
+mod text;
 pub(crate) use layout::Drawing;
 
 const MAX_PDF_FILE_BYTES: usize = 100 * 1024 * 1024;
@@ -101,7 +106,6 @@ const MAX_PDF_CONTENT_REFS: usize = 100_000;
 const MAX_SHARED_STREAM_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEREF_DEPTH: usize = 128;
 const MAX_PAGE_TREE_DEPTH: usize = 64;
-const MAX_TEXT_ARRAY_DEPTH: usize = 32;
 
 const UNICODE_PREDEFINED_CMAPS: &[&[u8]] = &[
     b"UniGB-UCS2-H",
@@ -234,6 +238,8 @@ fn resolve_node_font_dicts<'a>(
 
 enum FontEncoding<'a> {
     Lopdf(lopdf::Encoding<'a>),
+    Collection(&'static cmap::ToUnicodeCMap),
+    Unmapped,
     ToUnicode {
         cmap: Rc<cmap::ToUnicodeCMap>,
         identity_2byte: bool,
@@ -329,6 +335,26 @@ fn standard_single_byte_encoding(pdf: &lopdf::Document) -> FontEncoding<'static>
     FontEncoding::SingleByteTable(table)
 }
 
+// Identity maps two-byte codes to CIDs. The descendant font's registered
+// collection can supply the Unicode mapping when the PDF omits ToUnicode.
+fn identity_collection(
+    pdf: &lopdf::Document,
+    font: &lopdf::Dictionary,
+) -> Option<&'static cmap::ToUnicodeCMap> {
+    let cid_font = font
+        .get_deref(b"DescendantFonts", pdf)
+        .ok()?
+        .as_array()
+        .ok()?
+        .first()?;
+    let cid = pdf.dereference(cid_font).ok()?.1.as_dict().ok()?;
+    let info = cid.get_deref(b"CIDSystemInfo", pdf).ok()?.as_dict().ok()?;
+    if info.get_deref(b"Registry", pdf).ok()?.as_str().ok()? != b"Adobe" {
+        return None;
+    }
+    cmap::adobe_collection(info.get_deref(b"Ordering", pdf).ok()?.as_str().ok()?)
+}
+
 fn resolve_font_encoding<'a>(
     pdf: &'a lopdf::Document,
     font_dict: &'a lopdf::Dictionary,
@@ -341,6 +367,16 @@ fn resolve_font_encoding<'a>(
             "invalid font dictionary type: {found}"
         )));
     }
+    let identity_2byte = has_identity_encoding(pdf, font_dict);
+    let fallback = || {
+        if identity_2byte {
+            identity_collection(pdf, font_dict)
+                .map_or(FontEncoding::Unmapped, FontEncoding::Collection)
+        } else {
+            resolve_encoding_without_tounicode(pdf, font_dict)
+                .unwrap_or_else(|| standard_single_byte_encoding(pdf))
+        }
+    };
     // Dereference `/ToUnicode` through arbitrary indirect reference chains (1-hop, 2-hop, ...)
     // and decompress each unique CMap stream at most once against `remaining_decompressed`.
     if let Ok(cmap_stream) = font_dict
@@ -360,8 +396,7 @@ fn resolve_font_encoding<'a>(
                     // Non-limit decompression errors (e.g. corrupt/unsupported filter) fall back
                     // to `/Encoding` (matching lopdf) without retrying decompression.
                     cmap_cache.insert(stream_ptr, None);
-                    return Ok(resolve_encoding_without_tounicode(pdf, font_dict)
-                        .unwrap_or_else(|| standard_single_byte_encoding(pdf)));
+                    return Ok(fallback());
                 }
             };
             if plain.len() > *remaining_decompressed {
@@ -394,15 +429,16 @@ fn resolve_font_encoding<'a>(
                     fallback,
                 });
             }
-            let identity_2byte = has_identity_encoding(pdf, font_dict);
             return Ok(FontEncoding::ToUnicode {
                 cmap: cmap_rc,
                 identity_2byte,
             });
         }
         // Malformed `/ToUnicode` CMap syntax: fall back to `/Encoding` without re-decompressing.
-        return Ok(resolve_encoding_without_tounicode(pdf, font_dict)
-            .unwrap_or_else(|| standard_single_byte_encoding(pdf)));
+        return Ok(fallback());
+    }
+    if identity_2byte {
+        return Ok(fallback());
     }
     // No `/ToUnicode` stream: `get_font_encoding_with_limit(pdf, 0)` performs zero decompression.
     let enc = font_dict
@@ -439,6 +475,8 @@ impl FontEncoding<'_> {
         max_len: usize,
     ) -> Result<(), Error> {
         match self {
+            Self::Collection(map) => map.decode_two_byte(bytes, out, max_len),
+            Self::Unmapped => Ok(()),
             Self::ToUnicode {
                 cmap,
                 identity_2byte,
@@ -492,53 +530,30 @@ impl FontEncoding<'_> {
     }
 }
 
-fn collect_pdf_text(
-    out: &mut String,
-    encoding: &FontEncoding<'_>,
-    operands: &[lopdf::Object],
-    max_len: usize,
-    depth: usize,
-) -> Result<(), Error> {
-    if depth > MAX_TEXT_ARRAY_DEPTH {
-        return Err(Error::Invalid(
-            "PDF text array nesting exceeds maximum depth".into(),
-        ));
-    }
-    // TJ can advance the cursor next to an already encoded space.
-    // Inspect the next nonempty *decoded* run before adding a gap.
-    let mut gap = false;
-    for operand in operands {
-        match operand {
-            lopdf::Object::String(bytes, _) => {
-                let start = out.len();
-                encoding.write_to_string_bounded(bytes, out, max_len)?;
-                if gap && out.len() > start {
-                    if !out[start..].starts_with(char::is_whitespace) {
-                        if out.len() >= max_len {
-                            return Err(cmap::extracted_limit_error());
-                        }
-                        out.insert(start, ' ');
-                    }
-                    gap = false;
-                }
-            }
-            lopdf::Object::Array(arr) => {
-                collect_pdf_text(out, encoding, arr, max_len, depth + 1)?;
-                if out.len() >= max_len {
-                    return Err(cmap::extracted_limit_error());
-                }
-                out.push(' ');
-                gap = false;
-            }
-            // TJ adjustments use the same units for integer and real
-            // operands. Apply the word-gap heuristic to both forms.
-            value if value.as_float_f64().is_ok_and(|offset| offset < -100.0) => {
-                gap = !out.is_empty() && !out.ends_with(char::is_whitespace);
-            }
-            _ => {}
+// Text and illustration bounds share the same axis-aligned matrix reader.
+#[derive(Clone, Copy)]
+struct AxisAligned {
+    x: f64,
+    y: f64,
+    sx: f64,
+    sy: f64,
+}
+
+impl AxisAligned {
+    fn matrix(args: &[lopdf::Object]) -> Option<Self> {
+        let [a, b, c, d, x, y] = args else {
+            return None;
+        };
+        if b.as_float_f64().ok()? != 0.0 || c.as_float_f64().ok()? != 0.0 {
+            return None;
         }
+        Some(Self {
+            x: x.as_float_f64().ok()?,
+            y: y.as_float_f64().ok()?,
+            sx: a.as_float_f64().ok()?,
+            sy: d.as_float_f64().ok()?,
+        })
     }
-    Ok(())
 }
 
 impl Counter {
@@ -823,15 +838,18 @@ impl Counter {
                 .saturating_sub(usize::from(!extracted.is_empty()));
 
             if !content_slice.is_empty() {
+                let mut spacing = text::TextSpacing::default();
                 for op_res in lopdf::content::Content::decode_iter(content_slice) {
                     let operation = op_res.map_err(|e| Error::Invalid(e.to_string()))?;
                     if let Some(layout) = layout.as_mut() {
                         layout.observe(&pdf, page_id, &operation);
                     }
-                    match operation.operator.as_ref() {
+                    let op = operation.operator.as_str();
+                    let operands = operation.operands.as_slice();
+                    spacing.observe(op, operands, &mut page_text, max_page_len)?;
+                    match op {
                         "Tf" => {
-                            let font_name = operation
-                                .operands
+                            let font_name = operands
                                 .first()
                                 .ok_or_else(|| Error::Invalid("missing font operand".into()))?
                                 .as_name()
@@ -873,64 +891,17 @@ impl Counter {
                                 None => None,
                             };
                         }
-                        "Tj" | "TJ" => {
-                            if let Some(encoding) =
-                                current_font_ptr.and_then(|ptr| font_cache.get(&ptr))
-                            {
-                                collect_pdf_text(
-                                    &mut page_text,
-                                    encoding,
-                                    &operation.operands,
-                                    max_page_len,
-                                    0,
-                                )?;
-                            }
-                        }
-                        "'" => {
-                            if let Some(encoding) =
-                                current_font_ptr.and_then(|ptr| font_cache.get(&ptr))
-                            {
-                                if !page_text.is_empty() && !page_text.ends_with('\n') {
-                                    if page_text.len() >= max_page_len {
-                                        return Err(cmap::extracted_limit_error());
-                                    }
-                                    page_text.push('\n');
-                                }
-                                collect_pdf_text(
-                                    &mut page_text,
-                                    encoding,
-                                    &operation.operands,
-                                    max_page_len,
-                                    0,
-                                )?;
-                            }
-                        }
-                        "\"" => {
-                            if let Some(encoding) =
-                                current_font_ptr.and_then(|ptr| font_cache.get(&ptr))
-                            {
-                                if !page_text.is_empty() && !page_text.ends_with('\n') {
-                                    if page_text.len() >= max_page_len {
-                                        return Err(cmap::extracted_limit_error());
-                                    }
-                                    page_text.push('\n');
-                                }
-                                if let Some(string_operand) = operation.operands.get(2) {
-                                    collect_pdf_text(
-                                        &mut page_text,
-                                        encoding,
-                                        std::slice::from_ref(string_operand),
-                                        max_page_len,
-                                        0,
-                                    )?;
-                                }
-                            }
-                        }
-                        "T*" | "ET" if !page_text.is_empty() && !page_text.ends_with('\n') => {
-                            if page_text.len() >= max_page_len {
-                                return Err(cmap::extracted_limit_error());
-                            }
-                            page_text.push('\n');
+                        "Tj" | "TJ" | "'" | "\"" => {
+                            let encoding = current_font_ptr
+                                .and_then(|ptr| font_cache.get(&ptr))
+                                .unwrap_or(&FontEncoding::Unmapped);
+                            // The first two operands of " set word and character spacing.
+                            let text = if op == "\"" {
+                                operands.get(2..3).unwrap_or_default()
+                            } else {
+                                operands
+                            };
+                            spacing.collect(&mut page_text, encoding, text, max_page_len, 0)?;
                         }
                         _ => {}
                     }
@@ -938,6 +909,7 @@ impl Counter {
                         return Err(cmap::extracted_limit_error());
                     }
                 }
+                missing_text |= spacing.missing_text;
             }
 
             let drawing = layout.map_or(Drawing::None, |page| {
@@ -969,4 +941,80 @@ impl Counter {
             scanned_warning,
         })
     }
+}
+
+#[cfg(all(test, feature = "bundled-openai"))]
+#[test]
+fn pdf_identity_fonts_use_declared_collection_and_prefer_explicit_text() {
+    use lopdf::{Document, Object, Stream, dictionary};
+    let counter = Counter::new("gpt-4o", crate::Options::default()).unwrap();
+    let check = |registry: &str,
+                 ordering: &str,
+                 ops: &str,
+                 override_map: bool,
+                 expected: &str,
+                 warning: bool| {
+        let mut doc =
+            Document::load_mem(include_bytes!("../../tests/fixtures/two-pages.pdf")).unwrap();
+        let page = doc.get_pages()[&1];
+        let descendant = doc.add_object(dictionary! {
+            "Type"=>"Font","Subtype"=>"CIDFontType0",
+            "CIDSystemInfo"=>dictionary!{
+                "Registry"=>Object::string_literal(registry),
+                "Ordering"=>Object::string_literal(ordering),
+                "Supplement"=>0,
+            },
+        });
+        let mut font = dictionary! {
+            "Type"=>"Font","Subtype"=>"Type0","Encoding"=>"Identity-H",
+            "DescendantFonts"=>vec![Object::Reference(descendant)],
+        };
+        if override_map {
+            let map = b"begincmap\n1 beginbfchar\n<03e8> <0058>\nendbfchar\nendcmap";
+            font.set(
+                "ToUnicode",
+                doc.add_object(Stream::new(dictionary! {}, map.to_vec())),
+            );
+        }
+        let font = doc.add_object(font);
+        doc.get_object_mut(page).unwrap().as_dict_mut().unwrap().set("Resources",
+            dictionary!{"Font"=>dictionary!{"F"=>font,"A"=>dictionary!{
+                "Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"
+            }}});
+        doc.change_page_content(
+            page,
+            format!("BT /F 12 Tf {ops} /A 12 Tf (ok) Tj ET").into_bytes(),
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let mut pages = Vec::new();
+        let count = counter
+            .inspect_pdf(&bytes, Detail::Auto, false, |s, _| pages.push(s.clone()))
+            .unwrap();
+        assert_eq!(pages[0], format!("{expected}ok\n"), "{registry}-{ordering}");
+        assert_eq!(count.scanned_warning, warning, "{registry}-{ordering}");
+    };
+    // CID 1000 differs across all five published Adobe pdf2unicode files.
+    for (order, expected) in [
+        ("CNS1", "汗"),
+        ("GB1", "拜"),
+        ("Japan1", "レ"),
+        ("KR", "래"),
+        ("Korea1", "ャ"),
+    ] {
+        check("Adobe", order, "<03e8> Tj", false, expected, false);
+    }
+    check("Adobe", "Korea1", "<0989059e> Tj", false, "안녕", false);
+    check("Adobe", "Korea1", "<03e8> Tj", true, "X", false);
+    check("Adobe", "Identity", "<03e8> Tj", false, "", true);
+    check("Other", "Korea1", "<03e8> Tj", false, "", true);
+    check(
+        "Adobe",
+        "Identity",
+        "/Span << /ActualText (Y) >> BDC <03e8> Tj EMC",
+        false,
+        "Y",
+        false,
+    );
 }

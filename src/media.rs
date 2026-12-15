@@ -554,8 +554,8 @@ pub struct PdfCount {
     pub extracted_text: Option<Count>,
     /// Per-page visual token allowance summed across all pages.
     pub visual_allowance: u64,
-    /// True when a text+vision rule found a page without extractable text.
-    /// A blank page or unsupported font can trigger this as well as a scan.
+    /// True if a text+vision rule found a page without extractable text or
+    /// could not map an entire font. Readable portions still contribute tokens.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scanned_warning: bool,
 }

@@ -169,7 +169,7 @@ All native language bindings link against the unified `tocolo_v2_*` C ABI ([bind
 
 `chunk_with` supports overlap and `ChunkBoundary::{Token, Line, Paragraph, Sentence}` and returns `text`, `start_byte`, `end_byte` and `tokens` per chunk. Overlap is a target. When repeating text would fill the whole budget, the next chunk starts at the previous end so each chunk covers new bytes.
 
-`token_spans` returns half-open ranges in the original UTF-8 **bytes**. A token may cover part of a character. In Rust use `&text.as_bytes()[range]` for those bytes. Use `chunks` for valid text boundaries. A backend that cannot map tokens to the original input, for example after an NFC rewrite, can return `Error::Unsupported` even when it can count the string.
+`token_spans` returns half-open ranges in the original UTF-8 **bytes**. A token may cover part of a character. In a custom Hugging Face tokenizer, an added token can absorb whitespace where another token starts. Their byte ranges then overlap. In Rust use `&text.as_bytes()[range]` for those bytes. Use `chunks` for valid text boundaries. A backend that cannot map tokens to the original input, for example after an NFC rewrite, can return `Error::Unsupported` even when it can count the string.
 
 To control how the tokenizer treats literals such as `<|endoftext|>`, call `text_with_special` with `SpecialTokens::Default`, `OrdinaryOnly` or `AllowAll`. A backend without registered special tokens can reject `AllowAll`.
 
@@ -285,7 +285,7 @@ MP3 files without a usable frame count use a bounded duration estimate. After sk
 
 Use `audio_bytes` or `audio_file` to read sample counts from WAV, FLAC, Ogg Opus and MP3. Resampling is opt-in via `allow_resample`. [Gemini generation inputs](studies/gemini-media.md#build-a-request) with the tiled or resolution processor also accept uncompressed AIFF and single-stream Ogg Vorbis. `wav_bytes` and `wav_file` accept WAV only.
 
-For images, use `image_bytes` or `image_file`. Check `scanned_warning` from `pdf_bytes` or `pdf_file` when any page may lack selectable text. Even with a text layer, [OpenAI PDF estimates](studies/openai-requests.md#pdf-uncertainty) can differ substantially from hosted usage. Read the warnings on the detailed request before enforcing a hard cutoff. For video, provide the duration and frame rate to `video`. These operations run locally without decoding pixels or PCM samples.
+For images, use `image_bytes` or `image_file`. Check `scanned_warning` from `pdf_bytes` or `pdf_file` for pages without selectable text or fonts without usable character mappings. Even with a text layer, [OpenAI PDF estimates](studies/openai-requests.md#pdf-uncertainty) can differ substantially from hosted usage. Read the warnings on the detailed request before enforcing a hard cutoff. For video, provide the duration and frame rate to `video`. These operations run locally without decoding pixels or PCM samples.
 
 ### Embedding items
 
