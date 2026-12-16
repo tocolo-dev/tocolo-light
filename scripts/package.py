@@ -11,6 +11,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import tomllib
 import zipfile
@@ -54,8 +55,55 @@ def host_tag():
     raise SystemExit("No native package tag for this host")
 
 
-def wheel():
-    tag = "py3-none-" + host_tag()
+def accelerator():
+    if sys.implementation.name != "cpython" or sysconfig.get_config_var(
+        "Py_GIL_DISABLED"
+    ):
+        raise SystemExit("Build abi3 with a standard CPython interpreter")
+    if sys.platform == "darwin":
+        major, minor = host_tag().split("_")[1:3]
+        flags = [
+            "-bundle",
+            "-undefined",
+            "dynamic_lookup",
+            "-Wl,-rpath,@loader_path",
+            f"-mmacosx-version-min={major}.{minor}",
+        ]
+    elif sys.platform.startswith("linux"):
+        flags = ["-shared", "-Wl,-rpath,$ORIGIN"]
+    else:
+        raise SystemExit("Use the portable ctypes wheel on this platform")
+    with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+        path = Path(tmp) / "_accelerator.abi3.so"
+        subprocess.run(
+            [
+                os.environ.get("CC", "cc"),
+                "-std=c11",
+                "-O3",
+                "-fPIC",
+                "-fvisibility=hidden",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                *flags,
+                "-I",
+                sysconfig.get_path("include"),
+                "-I",
+                ROOT / "bindings/include",
+                ROOT / "bindings/python/accelerator.c",
+                "-L",
+                TARGET / "release",
+                "-ltocolo_light",
+                "-o",
+                path,
+            ],
+            check=True,
+        )
+        return path.read_bytes()
+
+
+def wheel(abi3=False):
+    tag = ("cp310-abi3-" if abi3 else "py3-none-") + host_tag()
     name = "tocolo_light"
     info = f"{name}-{VERSION}.dist-info"
     src = ROOT / "bindings/python"
@@ -65,6 +113,8 @@ def wheel():
     }
     assert f'__version__ = "{VERSION}"'.encode() in files[f"{name}/__init__.py"]
     files[f"{name}/{LIB}"] = (TARGET / "release" / LIB).read_bytes()
+    if abi3:
+        files[f"{name}/_accelerator.abi3.so"] = accelerator()
     for file in ["LICENSE", "NOTICE"]:
         files[f"{info}/licenses/{file}"] = (ROOT / file).read_bytes()
     files[f"{info}/METADATA"] = (
@@ -185,7 +235,14 @@ def main():
     parser.add_argument(
         "--only", choices=["js", "python", "native", "all"], default="all"
     )
+    parser.add_argument(
+        "--abi3",
+        action="store_true",
+        help="also build a CPython 3.10+ accelerator wheel on macOS or Linux",
+    )
     args = parser.parse_args()
+    if args.abi3 and args.only not in ("all", "python"):
+        parser.error("--abi3 requires the Python build")
     DIST.mkdir(exist_ok=True)
     TARGET.mkdir(exist_ok=True)
     artifacts = []
@@ -193,6 +250,8 @@ def main():
         cargo("--release", "-p", "tocolo-light-native", "-p", "tocolo-light")
         if args.only != "native":
             artifacts.append(wheel())
+            if args.abi3:
+                artifacts.append(wheel(abi3=True))
         if args.only != "python":
             artifacts.append(native())
     if args.only in ("all", "js"):

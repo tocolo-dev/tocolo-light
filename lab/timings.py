@@ -17,6 +17,7 @@ def fmt_ns(ns):
 
 
 def write():
+    python = json.loads((LAB / "python-timings.json").read_text())
     js = json.loads((LAB / "tokenx/timing.json").read_text())
     source = (LAB / "speed.tsv").read_text()
     rust = {}
@@ -160,6 +161,51 @@ limits, use the target tokenizer. See [accuracy](accuracy.md), [the head-to-head
 comparison](tokenx.md), [Node measurements](node-timings.json) and
 [reproduction commands](../lab/README.md).
 """
+    fast = python["abi3"]["timings"]
+    fallback = python["ctypes"]["timings"]
+    total = fast["all"]
+    text += f"""
+## Python
+
+The two packaged wheels used CPython {python["python"]} on the same Mac and
+the English prompts and replies above. The accelerated wheel uses a small
+[stable ABI](https://docs.python.org/3/c-api/stable.html) adapter. The portable
+wheel calls the same library through `ctypes`. Each was checked against
+{python["abi3"]["calls_verified"]:,} Rust counts before timing. These are warm
+mean nanoseconds per text for `tokens`, excluding the metadata object.
+
+| Reference tokens | Texts | Inline / 4 | Function / 4 | Tiny | Fast | Balanced | Full | ctypes balanced | tiktoken |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+"""
+    for key, label in [("all", "**All**"), ("short", "Under 20"), ("long", "100+")]:
+        group = fast[key]
+        times = [
+            group[k] for k in ["inline4", "chars4", "tiny", "fast", "balanced", "full"]
+        ]
+        times.extend([fallback[key]["balanced"], group["tiktoken"]])
+        text += (
+            f"| {label} | {group['texts']:,} | "
+            + " | ".join(map(fmt_ns, times))
+            + " |\n"
+        )
+    text += f"""
+On all English inputs the accelerated tiny count used
+{total["tiny"] / total["inline4"]:.1f}× the inline length-rule time and balanced used
+{total["balanced"] / total["inline4"]:.1f}×. The accelerated balanced call was
+{fallback["all"]["balanced"] / total["balanced"]:.1f}× faster than the portable binding on this run.
+
+The [Python harness](../lab/python_speed.py) uses a generator with `sum`.
+The two baselines use `(len(text) + 3) // 4` inline and in a function.
+Python already stores the Unicode length. The other calls use a pre-bound
+Light method or `len(encoding.encode_ordinary(text))` with tiktoken
+{python["tiktoken"]} and `o200k_base`. The latter also constructs token IDs.
+We took the median of 11 full passes after three warmups. The strings already
+had UTF-8 views. First use can incur linear conversion, and passing arbitrary
+byte strings adds UTF-8 validation. These are different runtime and cache
+conditions from the Rust and Node tables. [All Python timings](python-timings.json)
+include the other portable modes.
+"""
+    (DOCS / "python-timings.json").write_text(json.dumps(python, indent=2) + "\n")
     (DOCS / "benchmarks.md").write_text(text)
     (DOCS / "rust-timings.tsv").write_text(source)
     (DOCS / "node-timings.json").write_text(json.dumps(js, indent=2) + "\n")

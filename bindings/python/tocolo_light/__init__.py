@@ -49,6 +49,13 @@ def _load():
 
 
 _lib = _load()
+if (
+    "TOCOLO_LIGHT_LIBRARY" not in _os.environ
+    and _Path(__file__).with_name("_accelerator.abi3.so").is_file()
+):
+    from . import _accelerator
+else:
+    _accelerator = None
 _utf8 = None
 if _sys.implementation.name == "cpython":
     # Borrow the cached UTF-8 representation for the lifetime of the Python str.
@@ -130,10 +137,15 @@ class Estimator:
 
     def tokens(self, text: str | bytes) -> int:
         """Estimate tokens, omitting metadata."""
+        if _accelerator is not None:
+            return _accelerator.count(self._id, self._mode, text, False)
         return self._count(text)[0].tokens
 
     def estimate(self, text: str | bytes) -> Estimate:
         """Estimate tokens and include the actual sampling budget used."""
+        if _accelerator is not None:
+            tokens, scored, size = _accelerator.count(self._id, self._mode, text, True)
+            return Estimate(tokens, self.family, self.mode, scored, size)
         result, size = self._count(text)
         return Estimate(
             result.tokens, self.family, self.mode, result.sampled_bytes, size

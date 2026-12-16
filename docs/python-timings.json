@@ -1,0 +1,65 @@
+{
+  "python": "3.13.1",
+  "tiktoken": "0.14.0",
+  "abi3": {
+    "calls_verified": 3859856,
+    "timings": {
+      "all": {
+        "texts": 29748,
+        "balanced": 217.44,
+        "fast": 193.62,
+        "full": 272.7,
+        "tiny": 74.92,
+        "inline4": 33.46,
+        "chars4": 45.67,
+        "tiktoken": 9151.03
+      },
+      "short": {
+        "texts": 12175,
+        "balanced": 88.5,
+        "fast": 87.63,
+        "full": 91.46,
+        "tiny": 65.88,
+        "inline4": 25.72,
+        "chars4": 36.4,
+        "tiktoken": 1244.57
+      },
+      "long": {
+        "texts": 7183,
+        "balanced": 561.01,
+        "fast": 358.22,
+        "full": 715.24,
+        "tiny": 80.58,
+        "inline4": 43.38,
+        "chars4": 57.71,
+        "tiktoken": 28062.59
+      }
+    }
+  },
+  "ctypes": {
+    "calls_verified": 3859856,
+    "timings": {
+      "all": {
+        "texts": 29748,
+        "balanced": 969.94,
+        "fast": 918.39,
+        "full": 1020.68,
+        "tiny": 815.86
+      },
+      "short": {
+        "texts": 12175,
+        "balanced": 805.17,
+        "fast": 811.09,
+        "full": 811.51,
+        "tiny": 792.83
+      },
+      "long": {
+        "texts": 7183,
+        "balanced": 1238.11,
+        "fast": 998.13,
+        "full": 1452.18,
+        "tiny": 846.5
+      }
+    }
+  }
+}

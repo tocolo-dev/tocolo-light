@@ -19,6 +19,9 @@ UTF-8 bytes are validated in full. CPython can reuse the UTF-8 view of a
 string after its first conversion. Use a tokenizer for strict limits and
 provider usage for billing. These estimates exclude request framing and media.
 
-To build a local wheel from the repository, run `python3 scripts/package.py --only python`.
-For a source checkout, set `TOCOLO_LIGHT_LIBRARY` to the absolute path of
+Build a portable wheel from the repository with `python3 scripts/package.py --only python`.
+Add `--abi3` for a second wheel accelerated with the CPython 3.10+ stable ABI on
+macOS or Linux. That build needs a C compiler and Python development headers.
+Install locally with `python3 -m pip install --no-index --find-links=dist tocolo-light==0.1.0`.
+For a source checkout using the portable binding, set `TOCOLO_LIGHT_LIBRARY` to the absolute path of
 the built native library and add `bindings/python` to `PYTHONPATH`.

@@ -1,5 +1,6 @@
 """Run against a locally installed wheel with python -I."""
 
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -30,6 +31,9 @@ for fn in [
     lambda: light.estimate(b"abc\xff"),
     lambda: light.estimate("\ud800"),
     lambda: light.estimate(None),
+    lambda: light.Estimator(mode="tiny").tokens(b"a" * 32768 + b"\xff"),
+    lambda: light.Estimator(mode="fast").tokens("a" * 32768 + "\udfff"),
+    lambda: light.Estimator().tokens(bytearray(b"abc")),
     lambda: light.Estimator(None),
 ]:
     try:
@@ -39,6 +43,33 @@ for fn in [
     else:
         raise AssertionError("Invalid input accepted")
 
+# This exercises the extension's long buffer and concurrent paths.
+large = "é🌎with spaces\0" * 2048
+full = light.Estimator(mode="full")
+expected = full.tokens(large)
+with ThreadPoolExecutor(max_workers=4) as pool:
+    assert list(pool.map(full.tokens, [large, large.encode()] * 24)) == [expected] * 48
+
+if len(sys.argv) > 1:
+    assert sys.argv[1] in ("abi3", "portable")
+    assert (light._accelerator is not None) == (sys.argv[1] == "abi3")
+if light._accelerator is not None:
+    for arguments in [
+        (),
+        (0, 0, "hello"),
+        (255, 0, "", False),
+        (0, 0, "", None),
+        (1 << 120, 0, "test", True),
+        (0, -1, "test", True),
+    ]:
+        try:
+            light._accelerator.count(*arguments)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            raise AssertionError("Invalid native arguments accepted")
+
 assert len(light.families()) == 26
 assert light.estimate("hello world").tokens == 2
-print(f"Python OK · {len(rows)} vectors")
+backend = "abi3" if light._accelerator else "portable"
+print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} vectors")

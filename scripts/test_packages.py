@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import zipfile
 from pathlib import Path
@@ -99,18 +100,35 @@ def main():
         python = (
             cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         )
-        run(
-            python,
-            "-I",
-            "-m",
-            "pip",
-            "install",
-            "--no-index",
-            "--no-deps",
-            wheel,
-            cwd=cwd,
-        )
-        run(python, "-I", ROOT / "tests/python.py", cwd=cwd)
+        wheels = [(wheel, "portable")]
+        fast = DIST / f"tocolo_light-{VERSION}-cp310-abi3-{host_tag()}.whl"
+        if (
+            fast.exists()
+            and sys.implementation.name == "cpython"
+            and not sysconfig.get_config_var("Py_GIL_DISABLED")
+        ):
+            wheels.append((fast, "abi3"))
+        for path, backend in wheels:
+            # Install the portable archive directly, then let pip choose the
+            # best compatible candidate through the documented local command.
+            source = (
+                [path]
+                if backend == "portable"
+                else [f"--find-links={DIST}", f"tocolo-light=={VERSION}"]
+            )
+            run(
+                python,
+                "-I",
+                "-m",
+                "pip",
+                "install",
+                "--no-index",
+                "--no-deps",
+                "--force-reinstall",
+                *source,
+                cwd=cwd,
+            )
+            run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
         (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
         npm = "npm.cmd" if os.name == "nt" else "npm"
         deps = [tarball]

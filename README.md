@@ -66,7 +66,11 @@ On those English prompts and replies alone, the median Rust run averaged
 count. The [head-to-head comparison](docs/tokenx.md) uses only `o200k_base`
 for both libraries. Balanced had 5.38% error on English inputs and TokenX
 had 6.14%. TokenX led on its own nine examples and narrowly on long technical
-documents. See [timing methodology](docs/benchmarks.md) for Node and Rust.
+documents. See [timing methodology](docs/benchmarks.md) for all three runtimes.
+
+In [accelerated Python](docs/bindings.md#python) on the same English texts,
+the inline character rule took 33 ns per string. Tiny took 75 ns and
+balanced took 217 ns. Reuse the estimator to avoid model lookup on each call.
 
 Use tiny for rough screening, fast for a live preview and full for more
 consistent treatment of mixed sections. If a decision depends on a hard

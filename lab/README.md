@@ -156,11 +156,16 @@ matched 74,240 reference counts. The JavaScript comparison reads the packed
 modules and verifies all four Light modes against Rust on 37,114 texts.
 
 For new [timings](../docs/benchmarks.md), run the benchmarks serially on a
-quiet machine. These commands update tracked timing reports. Results vary
+quiet machine. The Python harness needs the same `tiktoken` environment
+as the cross-check above and both local wheels. It verifies all 26 profiles
+and all four modes against the saved Rust predictions, then benchmarks the
+English texts. These commands update tracked timing reports. Results vary
 between machines and runs.
 
 ```sh
+python3 scripts/package.py --only python --abi3
 python3 lab/speed.py
+python3 lab/python_speed.py
 python3 lab/tokenx.py --bench --sets test external long english
 python3 lab/timings.py
 ```

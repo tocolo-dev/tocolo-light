@@ -34,12 +34,18 @@ On a Unix build host with Python 3.11+, npm, Rust with the Wasm target,
 and a C++17 compiler, run
 
 ```sh
-python3 scripts/package.py
+python3 scripts/package.py --abi3
 TYPESCRIPT_TGZ="$PWD/target/typescript-5.9.3.tgz" python3 scripts/test_packages.py
 python3 scripts/test_bindings.py c go ruby swift
 python3 scripts/test_bindings.py jvm dotnet browser
 python3 scripts/package_extra.py
 ```
+
+The `--abi3` option requires standard CPython headers and a C compiler on
+macOS or Linux. Omit it for just the portable Python binding. Test both
+wheels on the supported versions and confirm a clean install selects the
+right build. This host ran the same contract on CPython 3.10 through 3.14
+and tested the portable wheel with free-threaded 3.14.
 
 The package tests use temporary directories, an isolated Python environment
 and offline npm installation. They unpack the native kit, run its CLI and

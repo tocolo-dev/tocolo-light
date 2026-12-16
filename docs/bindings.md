@@ -24,11 +24,14 @@ See the [Rust example](../README.md#rust) and [release checks](releasing.md).
 
 ## Python
 
-Use a Python 3.10+ virtual environment. Select the wheel for your host if
-there are multiple wheels.
+Use a Python 3.10+ virtual environment. For the faster CPython path, add
+`--abi3` when building on macOS or Linux with a C compiler and Python
+development headers. This builds both the accelerated wheel and the portable
+`ctypes` wheel. Pip selects the compatible build from the local directory.
 
 ```sh
-python3 -m pip install --no-index --no-deps dist/tocolo_light-*.whl
+python3 scripts/package.py --only python --abi3
+python3 -m pip install --no-index --find-links=dist --no-deps tocolo-light==0.1.0
 ```
 
 ```python
@@ -39,7 +42,10 @@ assert counter.tokens("hello world") == 2
 print(counter.estimate("今日は良い天気です"))
 ```
 
-The wheel includes its native library. For direct source imports add
+Both wheels include the native library. The `cp310-abi3` build uses the
+[limited API](https://docs.python.org/3/c-api/stable.html) to pass an
+immutable string directly to Rust. Free-threaded builds can use the portable
+wheel. For direct source imports through `ctypes`, add
 `bindings/python` to `PYTHONPATH` and set `TOCOLO_LIGHT_LIBRARY` to the
 absolute library path. CPython reuses an immutable string's cached UTF-8
 view. Bytes are checked in full. [Python details](../bindings/python/README.md)

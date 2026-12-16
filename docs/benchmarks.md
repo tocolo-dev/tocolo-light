@@ -119,3 +119,34 @@ For repeated estimates, resolve the model once and reuse it. For strict
 limits, use the target tokenizer. See [accuracy](accuracy.md), [the head-to-head
 comparison](tokenx.md), [Node measurements](node-timings.json) and
 [reproduction commands](../lab/README.md).
+
+## Python
+
+The two packaged wheels used CPython 3.13.1 on the same Mac and
+the English prompts and replies above. The accelerated wheel uses a small
+[stable ABI](https://docs.python.org/3/c-api/stable.html) adapter. The portable
+wheel calls the same library through `ctypes`. Each was checked against
+3,859,856 Rust counts before timing. These are warm
+mean nanoseconds per text for `tokens`, excluding the metadata object.
+
+| Reference tokens | Texts | Inline / 4 | Function / 4 | Tiny | Fast | Balanced | Full | ctypes balanced | tiktoken |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **All** | 29,748 | 33.46 | 45.67 | 74.92 | 194 | 217 | 273 | 970 | 9,151 |
+| Under 20 | 12,175 | 25.72 | 36.40 | 65.88 | 87.63 | 88.50 | 91.46 | 805 | 1,245 |
+| 100+ | 7,183 | 43.38 | 57.71 | 80.58 | 358 | 561 | 715 | 1,238 | 28,063 |
+
+On all English inputs the accelerated tiny count used
+2.2× the inline length-rule time and balanced used
+6.5×. The accelerated balanced call was
+4.5× faster than the portable binding on this run.
+
+The [Python harness](../lab/python_speed.py) uses a generator with `sum`.
+The two baselines use `(len(text) + 3) // 4` inline and in a function.
+Python already stores the Unicode length. The other calls use a pre-bound
+Light method or `len(encoding.encode_ordinary(text))` with tiktoken
+0.14.0 and `o200k_base`. The latter also constructs token IDs.
+We took the median of 11 full passes after three warmups. The strings already
+had UTF-8 views. First use can incur linear conversion, and passing arbitrary
+byte strings adds UTF-8 validation. These are different runtime and cache
+conditions from the Rust and Node tables. [All Python timings](python-timings.json)
+include the other portable modes.
