@@ -68,6 +68,12 @@ and TokenX had 6.14%. TokenX led on its nine examples and narrowly beat
 Balanced on technical documents. Light Full had the lowest error among the
 four Light modes and TokenX on the technical set.
 
+See [TokenEstimate, ToCount and ZLogic](docs/peers.md) for comparisons
+in Go, Python, Node and Rust. Two differences matter when choosing a
+method. ToCount’s direct linear estimate costs less than Balanced in Python.
+On Chinese XQuAD text with Kimi K2, TokenEstimate had 11.39% error
+and Balanced had 18.26%. Full had 18.11% in this case.
+
 Tocolo’s default sampler counts these short inputs in full. For multi-megabyte
 documents it can trade more processing time for lower error than Balanced.
 See [Node, Python and Rust timings](docs/tocolo.md) for the cost by input

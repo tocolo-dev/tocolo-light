@@ -106,6 +106,9 @@ Regular Tocolo took {relative("node", "regular", "balanced")} and its default sa
 {relative("node", "sampled", "balanced")} the time of Balanced. Token-weighted error was
 {error("balanced")} for Balanced, {error("tokenx")} for TokenX and {error("length4")} for the length rule.
 
+See [the other estimators](peers.md) for Go, ToCount’s direct formula
+and the comparison with ZLogic before and after calibration.
+
 ## Same JavaScript strings
 
 Warm nanoseconds per text in Node {data["node"]}. Smaller is better. Multipliers

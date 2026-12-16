@@ -1,4 +1,5 @@
 // Staged beside the three unpacked npm packages by tocolo_platforms.py.
+import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { Counter } from "./regular/index.js";
@@ -87,8 +88,31 @@ function profiles(cache, modelsFile, english) {
   }
 }
 
+async function peers(modulePath, matrixPath, ...inputs) {
+  const { TokenEstimator } = await import(pathToFileURL(modulePath));
+  const stock = new TokenEstimator();
+  const trained = new TokenEstimator(JSON.parse(readFileSync(matrixPath, "utf8")));
+  const id = "gpt-4o";
+  if (!trained.has(id)) throw new Error("Missing calibration");
+  const ops = {
+    ...operations,
+    stock: text => stock.estimate(id, text),
+    fit: text => trained.estimate(id, text),
+  };
+  delete ops.sampled1024;
+  for (const path of inputs) {
+    const texts = JSON.parse(readFileSync(path, "utf8"));
+    const counts = Object.fromEntries(Object.entries(ops).map(([k, fn]) => [
+      k, texts.map(text => fn(text)),
+    ]));
+    console.log(JSON.stringify({ counts, ...measure(texts, ops) }));
+  }
+}
+
 try {
-  if (process.argv[2] === "--profiles") {
+  if (process.argv[2] === "--peers") {
+    await peers(...process.argv.slice(3));
+  } else if (process.argv[2] === "--profiles") {
     profiles(...process.argv.slice(3));
   } else {
     for (const path of process.argv.slice(2)) {

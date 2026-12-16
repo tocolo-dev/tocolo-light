@@ -211,3 +211,50 @@ timings to `target/lab/cost/`. To repeat validation of the last process
 without retiming use `python3 lab/tocolo_platforms.py --verify-only`.
 To check the committed report from its snapshot alone, run
 `python3 lab/tocolo_report.py --check`. This last check needs only Python.
+
+## Other estimators
+
+The [peer comparison](../docs/peers.md) builds on the paired test above.
+Complete that setup and stage the following public inputs in
+`target/tools/peers/`. Use the exact filenames. [peers.py](peers.py) checks
+SHA-256 and the pinned ZLogic source tree before importing the local modules.
+
+| File | Source |
+| --- | --- |
+| `tokenestimate-v0.1.0.zip` | [Go module archive](https://proxy.golang.org/github.com/infinigence/tokenestimate/@v/v0.1.0.zip) |
+| `tocount-v0.5.tar.gz` | [ToCount v0.5](https://codeload.github.com/openscilab/tocount/tar.gz/refs/tags/v0.5) |
+| `token-calibrator-1.0.1.tar.gz` | [ZLogic Git archive](https://codeload.github.com/zlogic-labs/token-calibrator/tar.gz/ef0e5485c27ec050e6b6f0111d44ddd74df1bed7) |
+| `kimi-k2.tiktoken` | [Kimi K2 merge ranks](https://huggingface.co/moonshotai/Kimi-K2-Instruct/resolve/fd1984e2b7a3350dbf7305fe73a4ede25c14de50/tiktoken.model) |
+| `tokenization_kimi.py` | [Kimi K2 tokenizer definition](https://huggingface.co/moonshotai/Kimi-K2-Instruct/resolve/fd1984e2b7a3350dbf7305fe73a4ede25c14de50/tokenization_kimi.py) |
+
+The Python wheel for ToCount 0.5 failed to import `tocount.rule_based`
+on this host. Use the tagged source for the whole package. The ZLogic
+archive supplies Python, Go, Rust and TypeScript implementations. Verify
+that the local cache also has `once_cell` 1.21.4 and keep the TypeScript
+archive listed above in `target/`. Use Go 1.23.11 or later with cgo, a C
+compiler, and a Rust toolchain compatible with the reference. The recorded
+build ran on macOS arm64. The Go loader path also supports Linux.
+
+```sh
+set -eu
+export CARGO_NET_OFFLINE=true
+python3 lab/peers.py prepare
+for run in 1 2 3; do
+  python3 lab/peers.py python
+  cp target/lab/peers/python.json "target/lab/peers/python-$run.json"
+done
+python3 lab/peers.py compiled
+python3 lab/peers.py diagnostics
+python3 lab/peers_report.py
+python3 lab/peers_report.py --check
+```
+
+Preparation extracts the literal splitting pattern from the Kimi definition
+without executing it. It verifies ordinary-text counts and separates the
+33,030 fitting rows from all evaluation texts. The ZLogic trainer sees
+exact labels for those fitting rows. The domain comparison uses predefined
+groups inside that split. The portable matrices, predictions and corpora
+stay in `target/lab/peers/`. The [compiled runner](peers_compiled.py) checks
+the actual Go, Rust and JS results on every string. Diagnostics compare
+three TokenX articles and their paragraphs using the Kimi tokenizer.
+The last check reads only tracked files and needs no external Python packages.

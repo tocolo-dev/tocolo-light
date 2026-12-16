@@ -55,16 +55,20 @@ def datasets():
         yield f"{kib}KiB", blocks, None
     technical, labels = read("long")
     yield "long", technical, [row[0] for row in labels]
+    rows = tokenx_fixtures()
+    for part in ("samples", "holdout"):
+        subset = [r for r in rows if r[0] == part]
+        yield f"tokenx-{part}", [r[2] for r in subset], [r[3] for r in subset]
+
+
+def tokenx_fixtures():
     # Tagged upstream fixtures, as assembled by lab/tokenx.py.
     raw = (LAB / "tokenx/data.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != (
         "7c4d4e53488b24fe2e6ee200b032eb9a7a4f6d082c899f9143772dd7079d4938"
     ):
         raise ValueError("Different TokenX fixture set")
-    rows = json.loads(raw)
-    for part in ("samples", "holdout"):
-        subset = [r for r in rows if r[0] == part]
-        yield f"tokenx-{part}", [r[2] for r in subset], [r[3] for r in subset]
+    return json.loads(raw)
 
 
 def measure(docs, operations):

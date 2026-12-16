@@ -6,6 +6,9 @@ Regular Tocolo took 6.33× and its default sampled API took
 9.22× the time of Balanced. Token-weighted error was
 5.38% for Balanced, 6.14% for TokenX and 18.80% for the length rule.
 
+See [the other estimators](peers.md) for Go, ToCount’s direct formula
+and the comparison with ZLogic before and after calibration.
+
 ## Same JavaScript strings
 
 Warm nanoseconds per text in Node v22.17.0. Smaller is better. Multipliers
