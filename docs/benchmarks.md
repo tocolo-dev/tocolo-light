@@ -1,5 +1,11 @@
 # CPU time per count
 
+See the [paired processing cost comparison](tocolo.md) for regular and
+sampled Tocolo, all Light modes, TokenX and the length rule on identical
+inputs. The measurements below come from separate runs and include cold
+startup, fixed lengths and the portable Python wheel. Use numbers within
+one experiment when computing speed ratios.
+
 On this arm64 macOS 27.2.1 host, a warm native balanced
 estimate on 16 KiB of ASCII took **566 ns**, versus
 524 ns to count Unicode scalars and divide by four, and

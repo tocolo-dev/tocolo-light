@@ -61,16 +61,18 @@ by four took about half a nanosecond in the same loop. For short inputs, even
 tiny does appreciably more work. File I/O, validation and conversion in some
 bindings still take time proportional to input length.
 
-On those English prompts and replies alone, the median Rust run averaged
-183 ns per balanced count, 16 ns per tiny count and 3,082 ns per exact Tocolo
-count. The [head-to-head comparison](docs/tokenx.md) uses only `o200k_base`
-for both libraries. Balanced had 5.38% error on English inputs and TokenX
-had 6.14%. TokenX led on its own nine examples and narrowly on long technical
-documents. See [timing methodology](docs/benchmarks.md) for all three runtimes.
+The [paired benchmark](docs/tocolo.md) compares the length rule, Light,
+regular and sampled Tocolo, and TokenX on identical inputs. For the
+`o200k_base` reference alone, Balanced had 5.38% error on English texts
+and TokenX had 6.14%. TokenX led on its nine examples and narrowly beat
+Balanced on technical documents. Light Full had the lowest error among the
+four Light modes and TokenX on the technical set.
 
-In [accelerated Python](docs/bindings.md#python) on the same English texts,
-the inline character rule took 33 ns per string. Tiny took 75 ns and
-balanced took 217 ns. Reuse the estimator to avoid model lookup on each call.
+Tocolo’s default sampler counts these short inputs in full. For multi-megabyte
+documents it can trade more processing time for lower error than Balanced.
+See [Node, Python and Rust timings](docs/tocolo.md) for the cost by input
+size and [fixed-length measurements](docs/benchmarks.md) for the startup
+and binding overheads. Reuse the estimator to avoid model lookup on each call.
 
 Use tiny for rough screening, fast for a live preview and full for more
 consistent treatment of mixed sections. If a decision depends on a hard
@@ -108,7 +110,7 @@ tocolo-light = { path = "../tocolo-light" }
 - [Bindings and local builds](docs/bindings.md) for C, C++, Python, JavaScript,
   TypeScript, WebAssembly, Go, Swift, Ruby, Java, Kotlin and C#.
 - [Scoring design](docs/method.md), [calibration and evaluation](lab/README.md),
-  [CPU measurements](docs/benchmarks.md) and a [TokenX comparison](docs/tokenx.md).
+  [processing costs](docs/tocolo.md) and a [TokenX comparison](docs/tokenx.md).
 - [Verification and release notes](docs/releasing.md) for future distribution.
 
 ```sh

@@ -169,3 +169,45 @@ python3 lab/python_speed.py
 python3 lab/tokenx.py --bench --sets test external long english
 python3 lab/timings.py
 ```
+
+## Paired cost comparison
+
+The [paired benchmark](../docs/tocolo.md) uses the English, external, long
+and TokenX sets above. Complete the reference export, model cache, corpus
+generation and installed JavaScript comparisons first. The archived
+`target/lab/tokenx/predictions.json` must include `external long english`.
+Keep the pinned TokenX npm archive in `target/tools/`. Use CPython with
+tiktoken 0.14.0, its populated local cache and the Rust and Node build
+dependencies already cached. The reference's Node lockfile pins Koffi.
+
+Run the following from the Light root on a quiet host. Only the lab copy
+under `target/reference` is used for regular Tocolo. The commands below
+build local packages and replace the tracked aggregate report. The model
+comparison intentionally exercises Qwen with and without its asset.
+
+```sh
+set -eu
+export CARGO_NET_OFFLINE=true
+python3 scripts/package.py --only js
+python3 scripts/package.py --only python --abi3
+python3 target/reference/scripts/package_native.py --only wheel
+npm_config_offline=true npm_config_cache="$PWD/target/npm-cache" \
+  python3 target/reference/scripts/package_native.py --only node
+for run in 1 2 3; do
+  python3 lab/tocolo_cost.py
+  python3 lab/tocolo_platforms.py
+  cp target/lab/cost/results.json "target/lab/cost/pass-$run.json"
+done
+python3 lab/tocolo_platforms.py --startup
+python3 lab/tocolo_report.py
+```
+
+The [Python benchmark](tocolo_cost.py) checks the reference labels and
+default sampling threshold. The [platform runner](tocolo_platforms.py)
+compiles the [single-threaded Rust benchmark](tocolo_cost.rs) in an isolated
+workspace, stages the three npm packages, runs the [Node benchmark](tocolo_cost.mjs)
+and checks all shared outputs against the wheels. It writes raw checks and
+timings to `target/lab/cost/`. To repeat validation of the last process
+without retiming use `python3 lab/tocolo_platforms.py --verify-only`.
+To check the committed report from its snapshot alone, run
+`python3 lab/tocolo_report.py --check`. This last check needs only Python.

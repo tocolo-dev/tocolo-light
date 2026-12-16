@@ -100,6 +100,9 @@ We used TokenX defaults and Light's `o200k` profile. All references are raw-text
 `o200k_base` counts. All four Light modes also matched the Rust results on every
 validation, multilingual, English and long technical input.
 
+See [processing costs on the same inputs](tocolo.md) for TokenX, all four
+Light modes and regular and sampled Tocolo in Node.js.
+
 ## Token-weighted error
 
 Lower is better. WAPE sums absolute count errors and divides by the sum of

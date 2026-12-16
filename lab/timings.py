@@ -43,6 +43,12 @@ def write():
     ratios = [v["tokenx"] / v["balanced"] for v in js["timings"]]
     text = f"""# CPU time per count
 
+See the [paired processing cost comparison](tocolo.md) for regular and
+sampled Tocolo, all Light modes, TokenX and the length rule on identical
+inputs. The measurements below come from separate runs and include cold
+startup, fixed lengths and the portable Python wheel. Use numbers within
+one experiment when computing speed ratios.
+
 On this {platform.machine()} {system} {release} host, a warm native balanced
 estimate on 16 KiB of ASCII took **{example["balanced"]:.0f} ns**, versus
 {example["chars/4"]:.0f} ns to count Unicode scalars and divide by four, and
