@@ -1,0 +1,92 @@
+package tocolo.light;
+
+import com.sun.jna.IntegerType;
+import com.sun.jna.Library;
+import com.sun.jna.Native;
+import com.sun.jna.Pointer;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+
+/** Reusable, thread-safe Java and Kotlin binding for raw text estimates. */
+public final class Estimator {
+    public enum Mode {
+        BALANCED(0), FAST(1), FULL(2), TINY(3);
+        private final int code;
+        Mode(int code) { this.code = code; }
+    }
+
+    /** Counts UTF-8 bytes. All modes, including FULL, are estimates. */
+    public record Estimate(long tokens, long sampledBytes, long totalBytes, String family, Mode mode) {
+        public boolean sampled() { return sampledBytes < totalBytes; }
+        public String method() { return "tocolo-light-v1"; }
+        public String quality() { return "estimate"; }
+    }
+
+    /** Native integer width follows the platform's size_t, including Win64. */
+    public static final class SizeT extends IntegerType {
+        private static final long serialVersionUID = 1L;
+        public SizeT() { this(0); }
+        SizeT(int n) { super(Native.SIZE_T_SIZE, n, true); }
+    }
+
+    private interface Abi extends Library {
+        int tocolo_light_v1_abi_version();
+        int tocolo_light_v1_resolve(byte[] name, SizeT length);
+        Pointer tocolo_light_v1_family_name(int id);
+        int tocolo_light_v1_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
+    }
+
+    private static final Abi LIBRARY = Native.load("tocolo_light", Abi.class);
+    static {
+        if (LIBRARY.tocolo_light_v1_abi_version() != 1)
+            throw new UnsatisfiedLinkError("Incompatible Tocolo Light ABI");
+    }
+
+    private final int id;
+    private final String family;
+    private final Mode mode;
+
+    public Estimator() { this("o200k", Mode.BALANCED); }
+    public Estimator(String model) { this(model, Mode.BALANCED); }
+    public Estimator(String model, Mode mode) {
+        this.mode = Objects.requireNonNull(mode);
+        Utf8 input = encode(model);
+        id = LIBRARY.tocolo_light_v1_resolve(input.data(), new SizeT(input.length()));
+        if (id < 0) throw new IllegalArgumentException("Unknown Tocolo Light model or family");
+        family = LIBRARY.tocolo_light_v1_family_name(id).getString(0, "US-ASCII");
+    }
+
+    private record Utf8(byte[] data, int length) {}
+
+    private static Utf8 encode(String text) {
+        try {
+            ByteBuffer b = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
+            int length = b.remaining();
+            if (length == 0) return new Utf8(new byte[1], 0);
+            if (b.hasArray() && b.arrayOffset() + b.position() == 0)
+                return new Utf8(b.array(), length);
+            byte[] copy = new byte[length];
+            b.get(copy);
+            return new Utf8(copy, length);
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("Unpaired UTF-16 surrogate", e);
+        }
+    }
+
+    public String family() { return family; }
+    public Mode mode() { return mode; }
+
+    public Estimate estimate(String text) {
+        Utf8 input = encode(text);
+        long[] output = new long[2];
+        int status = LIBRARY.tocolo_light_v1_estimate_valid_utf8(id, mode.code, input.data(),
+            new SizeT(input.length()), output);
+        if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+        return new Estimate(output[0], output[1], input.length(), family, mode);
+    }
+
+    public long tokens(String text) { return estimate(text).tokens(); }
+}

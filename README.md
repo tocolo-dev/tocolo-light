@@ -1,73 +1,119 @@
-# Tocolo
+# Tocolo Light
 
-**English** · [中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [한국어](docs/i18n/README.ko.md)
+Estimate raw-text tokens locally with a reusable, model-aware counter. A
+small Rust core scores patterns in the input. It has zero third-party
+dependencies, runs without `std`, allocates nothing per count and needs no
+tokenizer files, model weights, network access or credentials.
 
-Tocolo (pronounced *toko-lo*, short for *Token Counting Locally*) counts and estimates tokens on your machine. Check whether an LLM request fits, split documents for embeddings or estimate cost before you send anything. The Rust library, CLI and language bindings share one engine. Counting needs no network, API key or model weights.
+**Start with balanced mode.** It scores at most 1,024 UTF-8 payload bytes.
+On 6,082 independent texts across 19 exact local tokenizer references,
+balanced had **5.22% token-weighted absolute error**, versus **36.16%** for
+rounding the Unicode character count up after dividing by four. The evaluation
+is heavily multilingual. Across 29,748 separate English prompts and replies,
+the same comparison was **5.66%** versus **17.33%**. Short questions and
+unusual formats are harder.
+[See the data, tails and limitations.](docs/accuracy.md)
 
-The [catalog](docs/models.md) covers **772 model identifiers**, including aliases. For raw text, 42 use a bundled exact encoding, 476 more have an exact tokenizer you can install, and 254 use estimates. [How coverage is measured](docs/coverage.md)
+This is a local 0.1.0 prototype derived from Tocolo 2.1.0. It has its own
+repository, CLI, APIs and artifacts. Package names are provisional.
 
-## Try it from the repository root · prints `2`
+## Try it
+
+With Rust 1.91 or newer, from the repository root, run
 
 ```sh
-cargo run --release --locked --features cli -- -q text gpt-4o "hello world"
+cargo run --release --locked --offline -- --model gpt-4o --json 'hello world'
 ```
+
+```json
+{"tokens":2,"quality":"estimate","method":"tocolo-light-v1","family":"o200k","mode":"balanced","sampled_bytes":11,"total_bytes":11,"sampled":false}
+```
+
+```sh
+printf '1234567890' | target/release/tocolo-light --model qwen3
+target/release/tocolo-light --mode fast --file README.md --json
+target/release/tocolo-light --families
+```
+
+The CLI reads one quoted argument, a UTF-8 file, or all of stdin, including
+trailing newlines. Use `--` before text beginning with a dash. Unknown names
+and invalid text produce an error. The default profile is `o200k`.
+
+For the **offline playground**, open `dist/tocolo-light.html` after building
+the [JavaScript package](docs/bindings.md). Switch families and modes or paste
+a document. Saved tokenizer counts apply only to the unedited examples with
+an exact local reference.
+
+## Choose a mode
+
+| Mode | Maximum scored payload | Multilingual error | English error | Long technical error | 16 KiB ASCII |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `tiny` | 32 bytes | 10.40% | 13.44% | 12.30% | 12 ns |
+| `fast` | 256 bytes | 6.94% | 7.38% | 6.78% | 195 ns |
+| **`balanced`** | **1,024 bytes** | **5.22%** | **5.66%** | **3.97%** | **566 ns** |
+| `full` | All bytes | 5.03% | 5.23% | 1.85% | 6,118 ns |
+| Characters / 4 | All characters | 36.16% | 17.33% | 14.52% | 524 ns |
+
+Errors are sums of absolute differences divided by total reference tokens.
+Timings are warm Rust medians for `gpt-4o` on one Apple silicon Mac. An exact
+Tocolo count took 25.52 µs on that 16 KiB input. Dividing a **known** length
+by four took about half a nanosecond in the same loop. For short inputs, even
+tiny does appreciably more work. File I/O, validation and conversion in some
+bindings still take time proportional to input length.
+
+On those English prompts and replies alone, the median Rust run averaged
+183 ns per balanced count, 16 ns per tiny count and 3,082 ns per exact Tocolo
+count. The [head-to-head comparison](docs/tokenx.md) uses only `o200k_base`
+for both libraries. Balanced had 5.38% error on English inputs and TokenX
+had 6.14%. TokenX led on its own nine examples and narrowly on long technical
+documents. See [timing methodology](docs/benchmarks.md) for Node and Rust.
+
+Use tiny for rough screening, fast for a live preview and full for more
+consistent treatment of mixed sections. If a decision depends on a hard
+context limit, count with the target tokenizer. All modes estimate **raw text
+only**. They exclude chat templates, tools, images, audio and provider billing
+rules. Light does not produce token IDs, boundaries or guaranteed bounds.
 
 ## Rust
 
-With Tocolo checked out as `../tocolo` next to your project, add this dependency. Reuse the counter across calls. Spans are byte ranges and can split a UTF-8 character.
+```rust
+use tocolo_light::{Estimator, Mode};
+
+let counter = Estimator::new("gpt-4o").unwrap();
+let result = counter.estimate("hello world");
+assert_eq!(result.tokens, 2);
+assert_eq!(result.family.name(), "o200k");
+assert!(!result.sampled());
+let quick = counter.with_mode(Mode::Tiny);
+assert_eq!(quick.tokens("123456"), 2);
+```
+
+From another local Rust project, use a path dependency on this checkout.
+Resolve a model once and reuse the counter. It is safe to share between threads.
 
 ```toml
 [dependencies]
-tocolo = { path = "../tocolo" }
+tocolo-light = { path = "../tocolo-light" }
 ```
 
-```rust
-use tocolo::{Counter, Options};
+## What is included
 
-fn main() -> Result<(), tocolo::Error> {
-    let options = Options { exact_text: true, ..Default::default() };
-    let counter = Counter::new("gpt-4o", options)?;
-    assert_eq!(counter.text("hello world")?.tokens, 2);
-    assert_eq!(counter.token_spans("hello world")?, vec![0..5, 5..11]);
-    Ok(())
-}
+- [26 calibrated profiles](docs/models.md) route 415 IDs from the pinned Tocolo
+  catalog. Seven profiles follow reconstructed or proxy counters. A model name
+  alone cannot establish parity with a hosted API.
+- [Bindings and local builds](docs/bindings.md) for C, C++, Python, JavaScript,
+  TypeScript, WebAssembly, Go, Swift, Ruby, Java, Kotlin and C#.
+- [Scoring design](docs/method.md), [calibration and evaluation](lab/README.md),
+  [CPU measurements](docs/benchmarks.md) and a [TokenX comparison](docs/tokenx.md).
+- [Verification and release notes](docs/releasing.md) for future distribution.
+
+```sh
+cargo test --workspace --locked --offline
+cargo run --release --locked --offline --example speed
 ```
 
-## Python
+The local Git tag `tocolo-base-2.1.0-aeb5862` preserves the starting point.
+The calibration lab can reconstruct that reference from Git history under
+`target/`. Ordinary builds use only the committed Light sources and tables.
 
-[Build and install the wheel](docs/examples.md#python--nodejs--typescript), then compare raw text with a structured prompt.
-
-```python
-from tocolo import Counter
-
-with Counter("gpt-4o") as counter:
-    assert counter.text_batch(["hello world", ""]) == [2, 0]
-    profile = counter.profile_request({
-        "system": [{"type": "text", "text": "Be brief."}],
-        "messages": [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
-    })
-    print(profile["total"], profile["sections"])
-```
-
-**In an application, open each model once.** Pass the cache directory for [installed tokenizers](docs/application.md#install-a-tokenizer). Reuse the counter across requests and close it at shutdown. A [counter pool](docs/application.md#counter-lifetime) shares tokenizer data across models.
-
-Editing a long prompt? Pass each complete revision to [`counter.recount(text)`](docs/application.md#edited-documents). It reuses unchanged regions when the tokenizer can split them safely. Recount can retain text, so keep a separate counter per document or tenant. [Binding versions and methods](docs/bindings.md)
-
-Coming from Lexcount? See the [migration guide](docs/migration.md).
-
-## How to read a count
-
-- `exact` — The count matches the selected local tokenizer.
-- `formula` — A model-specific rule gives the count. The `unit` field tells you what was counted, such as tokens, encoder positions or codec frames.
-- `estimate` — The count uses a reconstruction, proxy, sampling or fallback.
-
-Check `quality` and `method` on the result of `text()`. The faster `text_batch()` returns integers only. To reject raw-text estimates, set `exact_text: true` in Rust or `exact_text=True` in Python. Chat framing, tools and media can still change the provider’s total. For an unlisted model, [load your own tokenizer](docs/application.md#bring-your-own-tokenizer).
-
-## Go further
-
-- [Examples for Rust, Python, Node.js/TypeScript, C, C++, Swift, Ruby, Go, Java/Kotlin, C#/.NET, WebAssembly and the CLI](docs/examples.md)
-- [Requests, batching, chunking and pricing](docs/application.md) · [Reranking](docs/application.md#reranking)
-- [Embedding limits, images, PDFs, audio and video](docs/multimodal.md)
-- [Korean tokenizer study](docs/studies/korean-tokenizers.md) · [한국어 사용 가이드](docs/i18n/korean.md)
-- [Python benchmarks against tiktoken and Hugging Face](docs/benchmarks.md)
-- [Verification](docs/verification.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[MIT license](LICENSE) · [Attribution](NOTICE)

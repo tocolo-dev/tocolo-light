@@ -1,0 +1,60 @@
+How high is the moon?
+can we meet tomorrow after lunch
+Please summarize this in one sentence.
+Generate ten names for a jazz band.
+I need help debugging my CSS grid.
+Where did I put the draft of the quarterly report?
+Show me a quick example of recursion in Python.
+Explain to an eight year old why the sky is blue.
+Don't change the code yet. Can you explain why we need this lock?
+What can I cook with black beans, mushrooms, a tomato and some stale bread?
+We keep getting an unexpected end of input while parsing the file. What should we check first?
+Give me three versions in French, each under 15 words. Keep the tone friendly and professional.
+Extract all email addresses from the following text and return only a JSON array.
+What is the difference between memory and storage?
+Translate “please close the door” into Italian.
+Write a limerick that ends with the word spoon.
+Suggest a more concise way to say “as a consequence of the fact that”.
+Which items can I take on the plane?
+Is the package still in transit?
+Oh, I see. Thanks!
+Sure!
+ok
+Y
+I can't log in.
+refactor
+Monday 5pm
+2 + 2 = ?
+Can you make the second paragraph slightly less formal?
+Which of these sentences uses the passive voice?
+How would you test a linked list implementation for cycles without using any additional memory?
+Keep going
+hi there :)
+Please proofread this message for grammar, spelling, and tone.
+Return the IDs of the three most recent events ordered by time.
+#!/usr/bin/env python3
+const sum = xs => xs.reduce((a, b) => a + b, 0);
+git diff --stat HEAD~1 HEAD
+SELECT AVG(price) FROM inventory WHERE count > 0;
+{"name":"Chloé","roles":["admin","editor"],"active":true}
+https://example.org/guide?q=orange%20tree&page=11
+2024-09-04T05:12:33.217Z WARN failed to resolve project name
+今天的天气怎么样？
+你能简单介绍一下这座城市的历史吗？
+図書館で借りた本はいつまでに返せばいいですか。
+日本語で答えてください。
+서울에서 부산까지 얼마나 걸려요?
+Gibt es eine Möglichkeit, diese Liste alphabetisch zu sortieren?
+¿Me puedes dar una receta de sopa de verduras para cuatro personas?
+Как изменить размер шрифта в настройках?
+Comment savoir si mes modifications ont bien été enregistrées ?
+Où est la sortie ?
+Pode me ajudar a preparar uma apresentação para a próxima reunião?
+ما الفرق بين البحر والمحيط؟
+मेरे लिए एक छोटी सी कहानी लिखो।
+👍🏽 Looks good to me.
+💡🎨🚲🌅
+I paid €30.50 last Friday and the receipt shows €33.00. Please check.
+0xA8101C4F
+Here’s the issue — it only happens when the device is offline.
+Reply with yes or no.

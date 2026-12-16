@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'none'">
+<title>Tocolo Light · Token estimates</title>
+<style>
+:root {
+  color-scheme:light; --ink:#122f2b; --accent:#006c5d; --muted:#556761;
+  --line:#d7deda; --sheet:#fff; --paper:#f4f6f2; --tint:#d9eee5;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink) }
+button,input,select,textarea { font:inherit; color:inherit }
+button,select { cursor:pointer }
+button { background:none; border:0; padding:0 }
+button:focus-visible, input:focus-visible, textarea:focus-visible,select:focus-visible {
+  outline:3px solid #00937d; outline-offset:3px;
+}
+main,header { width:min(1120px,92vw); margin:auto }
+header { display:flex; align-items:center; justify-content:space-between; height:74px; border-bottom:1px solid var(--line) }
+.brand { font-size:22px; letter-spacing:-.05em; font-weight:710; display:flex; align-items:center; gap:9px }
+.brand em { font-weight:430; font-style:normal; color:var(--accent) }
+.brand svg { width:29px; height:29px }
+.local { display:flex; gap:8px; align-items:center; font:12px var(--mono); color:var(--muted) }
+.local::before { content:""; width:7px; height:7px; border-radius:50%; background:#158261 }
+.intro { display:flex; gap:24px; align-items:end; justify-content:space-between; padding:38px 0 28px }
+h1 { font-size:clamp(32px,3.5vw,44px); font-weight:620; letter-spacing:-.05em; line-height:1.08; margin:0 0 12px }
+p { margin:0; line-height:1.52 }
+.intro p { color:var(--muted); max-width:580px; font-size:16px }
+label,.eyebrow { color:var(--muted); font-size:13px; font-weight:600 }
+select { min-width:220px; background:white; color:var(--ink); border:1px solid #bdcbc4; padding:10px 34px 10px 13px; border-radius:8px; display:block; font-size:15px; margin-top:7px }
+.grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(370px,1fr); gap:20px }
+.panel { background:var(--sheet); border:1px solid var(--line); border-radius:17px; min-width:0; overflow:hidden }
+.editor { display:flex; flex-direction:column }
+.menu { display:flex; justify-content:space-between; align-items:center; padding:21px 23px 13px }
+h2 { font-size:19px; font-weight:630; letter-spacing:-.025em; margin:0 }
+#clear { font-size:14px; font-weight:520; color:var(--accent); padding:3px 5px }
+#clear:hover { text-decoration:underline }
+#samples { display:flex; gap:6px; padding:2px 22px 17px; flex-wrap:wrap }
+#samples button { font-size:13px; border-radius:6px; font-weight:510; padding:7px 11px; background:#f1f4f1 }
+#samples button[aria-pressed=true] { background:var(--tint); color:#004f40 }
+#samples button:hover { box-shadow:inset 0 0 0 1px #88b7a6 }
+textarea { width:100%; border:0; border-block:1px solid #e5eae7; flex:1;
+  min-height:335px; resize:vertical; padding:21px 24px; line-height:1.6;
+  font-size:16px; font-family:inherit; color:#213733; background:#fdfefc; tab-size:4 }
+textarea:focus-visible { outline-offset:-3px }
+textarea.code { font:14px/1.6 var(--mono) }
+.meta { display:flex; padding:16px 24px; gap:19px; color:var(--muted); font:12px var(--mono); flex-wrap:wrap }
+.measure { display:flex; flex-direction:column }
+.hero { background:#083c34; color:#f8fff8; padding:24px 26px; position:relative }
+.hero .eyebrow { color:#bfe5d5 }
+#estimate { display:block; font-size:clamp(54px,6vw,72px); font-weight:520; letter-spacing:-.055em; line-height:1.13;
+   font-variant-numeric:tabular-nums; margin:4px 0 8px; overflow-wrap:anywhere }
+#coverage { color:#d3eee4; font-size:14px }
+.body { padding:21px 25px 24px; flex:1; display:flex; flex-direction:column }
+#modes { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; margin:10px 0; background:#f1f4f1; padding:4px; border-radius:9px }
+#modes button { font-weight:550; font-size:14px; padding:9px 3px; border-radius:6px; color:var(--muted) }
+#modes button[aria-pressed=true] { color:#005749; background:#fff; box-shadow:0 1px 4px #142d2425 }
+#modes button:hover { color:#003b30 }
+#desc,#referenceHint { color:var(--muted); font-size:13.5px }
+#desc { min-height:44px }
+.comparison { margin-top:16px; border-top:1px solid var(--line); padding-top:18px; display:grid; gap:14px }
+.line { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px }
+.line strong { font:600 15px var(--mono) }
+.track { height:5px; margin-top:7px; border-radius:5px; background:#ebefec }
+.track i { display:block; height:100%; border-radius:inherit; background:var(--accent); transition:width .16s ease-out }
+#ruleBar { background:#d9823c }
+#refBar { background:#889994 }
+#referenceHint { margin-top:14px; min-height:41px }
+footer { font-size:13px; color:var(--muted); display:flex; gap:20px; justify-content:space-between; padding:19px 2px 29px; line-height:1.55 }
+footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
+@media(max-width:820px){
+  .grid { grid-template-columns:minmax(0,1fr) }
+  .intro { align-items:start; flex-direction:column; padding:28px 0 20px; gap:16px }
+  .intro label,select { width:100% }
+  textarea { min-height:245px }
+  .meta { padding:14px 18px; gap:10px }
+  .body,.hero { padding:20px }
+  footer { flex-direction:column; gap:10px }
+}
+@media(max-width:480px){
+  header { height:60px }.brand {font-size:20px}.local {font-size:11px}
+  .menu {padding:17px 15px 12px}
+  #samples {padding:2px 15px 14px; gap:5px} #samples button {font-size:12px;padding:7px}
+  textarea { padding:15px 17px }
+  #modes button {font-size:12px}
+  .line {font-size:13px}
+  .body,.hero {padding:17px}
+}
+@media(prefers-reduced-motion:reduce){.track i{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="#006c5d"/>
+      <path d="M7 10H25M12 16H20M16 16V24" stroke="#edfff5" stroke-width="3.4" stroke-linecap="round"/>
+    </svg>
+    <span>Tocolo <em>Light</em></span>
+  </div>
+  <div class="local">Runs offline</div>
+</header>
+<main>
+  <div class="intro">
+    <div><h1>Estimate tokens</h1>
+      <p>Choose a model family and try a sample or paste your own text.</p></div>
+    <label for="family">Model family<select id="family"></select></label>
+  </div>
+  <div class="grid">
+    <section class="panel editor">
+      <div class="menu"><h2><label for="input" style="font:inherit;color:inherit">Input text</label></h2><button id="clear">Clear</button></div>
+      <div id="samples" role="group" aria-label="Example text"></div>
+      <textarea id="input" dir="auto" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste or type text here…"></textarea>
+      <div class="meta"><span id="characters"></span><span id="bytes"></span></div>
+    </section>
+    <section class="panel measure" aria-label="Token counts">
+      <div class="hero" aria-live="polite" aria-atomic="true">
+        <div class="eyebrow">Estimated tokens</div>
+        <output id="estimate" for="input family">—</output><p id="coverage"></p>
+      </div>
+      <div class="body">
+        <div class="eyebrow" id="modeHeading">Sampling mode</div>
+        <div id="modes" role="group" aria-labelledby="modeHeading"></div>
+        <p id="desc"></p>
+        <div class="comparison">
+          <div><div class="line"><span>Tocolo Light</span><strong id="count"></strong></div><div class="track"><i id="countBar"></i></div></div>
+          <div><div class="line"><span>Characters ÷ 4, rounded up</span><strong id="rule"></strong></div><div class="track"><i id="ruleBar"></i></div></div>
+          <div id="referenceRow"><div class="line"><span>Saved tokenizer count</span><strong id="ref"></strong></div><div class="track"><i id="refBar"></i></div></div>
+        </div>
+        <p id="referenceHint"></p>
+      </div>
+    </section>
+  </div>
+  <footer><p>All modes estimate raw text. Use the target tokenizer for strict limits. Chat framing and media are excluded.</p><span>tocolo-light-v1</span></footer>
+</main>
+<script>
+const light = (() => {
+  /* __ENGINE__ */
+  return {Estimator, families};
+})();
+const samples = /* __SAMPLES__ */ [];
+const modes = {
+  tiny:"Scores up to 32 bytes. Useful for a rough first pass over many documents.",
+  fast:"Scores up to 256 bytes in eight windows on longer inputs.",
+  balanced:"Scores up to 1,024 bytes in 16 windows on longer inputs. A good starting point.",
+  full:"Scores every byte with the same heuristic. Useful for mixed content."
+};
+const byId = id => document.getElementById(id);
+const input = byId("input");
+const family = byId("family");
+const format = n => n.toLocaleString("en-US");
+let mode = "balanced";
+let counter;
+let frame;
+function paint() {
+  const text = input.value;
+  const chosen = samples.find(s => s.text === text);
+  const ref = chosen?.references[family.value];
+  const hasRef = Number.isInteger(ref);
+  let characters = 0;
+  for (const _ of text) ++characters;
+  const rule = Math.ceil(characters / 4);
+  if (!counter || counter.mode !== mode || counter.family !== family.value)
+    counter = new light.Estimator(family.value, mode);
+  const result = counter.estimate(text);
+  byId("characters").textContent = format(characters) + (characters === 1 ? " character" : " characters");
+  byId("bytes").textContent = format(result.totalBytes) + " UTF-8 bytes";
+  byId("estimate").textContent = format(result.tokens);
+  byId("coverage").textContent = format(result.sampledBytes) + " of " + format(result.totalBytes) + " bytes scored";
+  byId("desc").textContent = modes[mode];
+  const values = {count:result.tokens, rule, ref:hasRef ? ref : 0};
+  const maximum = Math.max(...Object.values(values), 1);
+  for (const [name,n] of Object.entries(values)) {
+    byId(name).textContent = format(n);
+    byId(name+"Bar").style.width = (100*n/maximum)+"%";
+  }
+  byId("referenceRow").hidden = !hasRef;
+  byId("referenceHint").textContent = hasRef
+    ? "Saved for this sample using the "+result.family+" reference tokenizer. Editing the text hides this comparison."
+    : chosen ? "No exact reference is available for this family."
+    : "Saved counts are available for the original examples and families with exact local references.";
+  for (const button of byId("samples").children)
+    button.setAttribute("aria-pressed", String(chosen?.label === button.textContent));
+  for (const button of byId("modes").children)
+    button.setAttribute("aria-pressed", String(button.value === mode));
+}
+function update() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(paint);
+}
+input.addEventListener("input", update);
+family.addEventListener("change", update);
+byId("clear").onclick = () => { input.value=""; input.className=""; input.focus(); paint(); };
+for (const id of light.families()) family.add(new Option(id,id));
+for (const key of Object.keys(modes)) {
+  const b=document.createElement("button");
+  b.textContent=key[0].toUpperCase()+key.slice(1);
+  b.value=key;
+  b.onclick=()=>{ mode=key; paint(); };
+  byId("modes").append(b);
+}
+for (const s of samples) {
+  const b=document.createElement("button");
+  b.textContent=s.label;
+  b.onclick=()=>{
+    input.value=s.text;
+    input.scrollTop=0;
+    input.className=["Code","JSON","Long log"].includes(s.label)?"code":"";
+    paint();
+  };
+  byId("samples").append(b);
+}
+byId("samples").firstElementChild.click();
+</script>
+</body>
+</html>

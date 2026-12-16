@@ -1,0 +1,45 @@
+#ifndef TOCOLO_LIGHT_H
+#define TOCOLO_LIGHT_H
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Every result is a raw text estimate. No framing, media or strict bounds. */
+#define TOCOLO_LIGHT_METHOD "tocolo-light-v1"
+enum { TOCOLO_LIGHT_BALANCED = 0, TOCOLO_LIGHT_FAST = 1, TOCOLO_LIGHT_FULL = 2,
+       TOCOLO_LIGHT_TINY = 3 };
+enum { TOCOLO_LIGHT_OK = 0, TOCOLO_LIGHT_UNKNOWN_FAMILY = -1,
+       TOCOLO_LIGHT_INVALID_UTF8 = -2, TOCOLO_LIGHT_INVALID_MODE = -3,
+       TOCOLO_LIGHT_INVALID_BUFFER = -4 };
+
+typedef struct {
+    uint64_t tokens;
+    uint64_t sampled_bytes;
+} tocolo_light_result;
+
+uint32_t tocolo_light_v1_abi_version(void);
+/* Nonnegative ID on success, negative error code on failure. */
+int32_t tocolo_light_v1_resolve(const uint8_t *model, size_t len);
+/* Library-owned, permanent string or NULL if id is invalid. Never free it. */
+const char *tocolo_light_v1_family_name(int32_t id);
+
+/* All input lengths are bytes, excluding any terminator. Embedded NUL is valid.
+   Nonempty data must point into one readable, immutable buffer. A zero length
+   permits NULL. Keep out writable and separate from all inputs for the call.
+   On success the return value is zero. Errors leave the result untouched.
+   Thread-safe. No allocations, handles or ownership transfer. */
+int32_t tocolo_light_v1_estimate(int32_t id, int32_t mode, const uint8_t *data,
+                                 size_t len, tocolo_light_result *out);
+
+/* Trusted adapters ONLY. Passing invalid UTF-8 here is undefined behavior.
+   This skips the linear validation pass when validity is already guaranteed. */
+int32_t tocolo_light_v1_estimate_valid_utf8(int32_t id, int32_t mode,
+                                            const uint8_t *data, size_t len,
+                                            tocolo_light_result *out);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,0 +1,23 @@
+#include "tocolo_light.h"
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+    _Static_assert(sizeof(tocolo_light_result) == 16, "Unexpected ABI");
+    assert(tocolo_light_v1_abi_version() == 1);
+    int32_t id = tocolo_light_v1_resolve((const uint8_t *)"gpt-4o", 6);
+    assert(id >= 0);
+    assert(strcmp(tocolo_light_v1_family_name(id), "o200k") == 0);
+    assert(tocolo_light_v1_family_name(-1) == NULL);
+    assert(tocolo_light_v1_resolve(NULL, 0) == TOCOLO_LIGHT_UNKNOWN_FAMILY);
+    tocolo_light_result result = {0};
+    assert(tocolo_light_v1_estimate(id, TOCOLO_LIGHT_FAST, NULL, 0, &result) == 0);
+    assert(tocolo_light_v1_estimate(id, TOCOLO_LIGHT_FULL,
+                                   (const uint8_t *)"hello world", 11, &result) == 0);
+    assert(result.tokens == 2 && result.sampled_bytes == 11);
+    assert(tocolo_light_v1_estimate(id, 0, (const uint8_t *)"\xff", 1,
+                                   &result) == TOCOLO_LIGHT_INVALID_UTF8);
+    assert(tocolo_light_v1_estimate(id, 4, NULL, 0, &result) == TOCOLO_LIGHT_INVALID_MODE);
+    assert(tocolo_light_v1_estimate(id, 0, NULL, 2, &result) == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(result.tokens == 2 && result.sampled_bytes == 11);
+}

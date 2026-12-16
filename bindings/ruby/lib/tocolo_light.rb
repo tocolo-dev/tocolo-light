@@ -1,0 +1,83 @@
+# frozen_string_literal: true
+
+require "fiddle"
+
+# Offline raw-text token estimates. This adapter accepts UTF-8 or binary strings.
+module TocoloLight
+  VERSION = "0.1.0"
+  MODES = %i[balanced fast full tiny].freeze
+
+  module Native
+    extend self
+    name = case RUBY_PLATFORM
+           when /darwin/ then "libtocolo_light.dylib"
+           when /mswin|mingw/ then "tocolo_light.dll"
+           else "libtocolo_light.so"
+           end
+    path = ENV.fetch("TOCOLO_LIGHT_LIBRARY") { File.join(__dir__, name) }
+    raise LoadError, "Expected an absolute library path" unless File.absolute_path(path) == path
+    LIB = Fiddle.dlopen(path)
+    INT = Fiddle::TYPE_INT
+    PTR = Fiddle::TYPE_VOIDP
+    LEN = Fiddle::TYPE_SIZE_T
+
+    def self.bind(name, args, result)
+      Fiddle::Function.new(LIB["tocolo_light_v1_#{name}"], args, result)
+    end
+
+    raise LoadError, "Incompatible Tocolo Light ABI" unless bind("abi_version", [], INT).call == 1
+    RESOLVE = bind("resolve", [PTR, LEN], INT)
+    FAMILY = bind("family_name", [INT], PTR)
+    COUNT = bind("estimate", [INT, INT, PTR, LEN, PTR], INT)
+
+    def self.buffer(text)
+      raise TypeError, "Expected String" unless text.is_a?(String)
+      # String is mutable. Keep an immutable snapshot during the native call.
+      String.new(text, encoding: Encoding::BINARY).freeze
+    end
+  end
+  private_constant :Native
+
+  Estimate = Struct.new(:tokens, :sampled_bytes, :total_bytes, :family, :mode, keyword_init: true) do
+    def quality
+      "estimate"
+    end
+
+    def method
+      "tocolo-light-v1"
+    end
+
+    def sampled?
+      sampled_bytes < total_bytes
+    end
+  end
+
+  class Estimator
+    attr_reader :family, :mode
+
+    def initialize(model = "o200k", mode: :balanced)
+      @mode = mode
+      @index = MODES.index(mode)
+      raise ArgumentError, "Invalid Tocolo Light mode" unless @index
+      bytes = Native.buffer(model)
+      @id = Native::RESOLVE.call(bytes, bytes.bytesize)
+      raise ArgumentError, "Unknown Tocolo Light model or family" if @id.negative?
+      @family = Native::FAMILY.call(@id).to_s.freeze
+      freeze
+    end
+
+    def estimate(text)
+      bytes = Native.buffer(text)
+      output = Fiddle::Pointer.malloc(16, Fiddle::RUBY_FREE)
+      status = Native::COUNT.call(@id, @index, bytes, bytes.bytesize, output)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      tokens, sampled = output[0, 16].unpack("Q2")
+      Estimate.new(tokens: tokens, sampled_bytes: sampled, total_bytes: bytes.bytesize,
+                   family: @family, mode: @mode).freeze
+    end
+
+    def tokens(text)
+      estimate(text).tokens
+    end
+  end
+end

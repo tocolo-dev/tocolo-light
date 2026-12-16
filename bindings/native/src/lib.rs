@@ -1,0 +1,233 @@
+//! Small, handle-free C ABI. Buffers and results always belong to the caller.
+#![cfg_attr(target_arch = "wasm32", no_std)]
+#![deny(unsafe_op_in_unsafe_fn)]
+use core::{ffi::c_char, ptr, slice, str};
+use light::{Estimator, Family, Mode};
+
+#[cfg(target_arch = "wasm32")]
+#[panic_handler]
+fn trap(_: &core::panic::PanicInfo<'_>) -> ! {
+    core::arch::wasm32::unreachable()
+}
+
+const BAD_FAMILY: i32 = -1;
+const BAD_UTF8: i32 = -2;
+const BAD_MODE: i32 = -3;
+const BAD_BUFFER: i32 = -4;
+
+/// Two little-endian u64s on Wasm, native endianness on C targets.
+#[derive(Debug, Default)]
+#[repr(C)]
+pub struct ResultV1 {
+    pub tokens: u64,
+    pub sampled_bytes: u64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tocolo_light_v1_abi_version() -> u32 {
+    1
+}
+
+static NAMES: [[u8; 32]; Family::NAMES.len()] = {
+    let mut names = [[0; 32]; Family::NAMES.len()];
+    let mut i = 0;
+    while i < names.len() {
+        let name = Family::NAMES[i].as_bytes();
+        assert!(name.len() < 32);
+        let mut j = 0;
+        while j < name.len() {
+            names[i][j] = name[j];
+            j += 1;
+        }
+        i += 1;
+    }
+    names
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tocolo_light_v1_family_name(id: i32) -> *const c_char {
+    NAMES
+        .get(id as usize)
+        .map_or(ptr::null(), |n| n.as_ptr().cast())
+}
+
+/// # Safety
+/// A nonempty input must be a single readable, immutable allocation for
+/// the duration of the call. A null pointer is permitted for zero length.
+unsafe fn bytes<'a>(data: *const u8, len: usize) -> Result<&'a [u8], i32> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if data.is_null() || len > isize::MAX as usize {
+        return Err(BAD_BUFFER);
+    }
+    // SAFETY: caller guarantees a live contiguous buffer with this extent.
+    Ok(unsafe { slice::from_raw_parts(data, len) })
+}
+
+/// # Safety
+/// Pass the UTF-8 identifier in a readable buffer as specified in the C header.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v1_resolve(data: *const u8, len: usize) -> i32 {
+    // SAFETY: inherited from the caller.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let Ok(id) = str::from_utf8(raw) else {
+        return BAD_UTF8;
+    };
+    Family::resolve(id).map_or(BAD_FAMILY, |family| i32::from(family.index()))
+}
+
+unsafe fn evaluate(
+    id: i32,
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut ResultV1,
+    trusted: bool,
+) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+        return BAD_FAMILY;
+    };
+    let mode = match mode {
+        0 => Mode::Balanced,
+        1 => Mode::Fast,
+        2 => Mode::Full,
+        3 => Mode::Tiny,
+        _ => return BAD_MODE,
+    };
+    // SAFETY: both entry points require a readable input.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: only the explicitly prevalidated entry point requests this.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(text) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        text
+    };
+    let result = Estimator::from_family(family)
+        .with_mode(mode)
+        .estimate(text);
+    // SAFETY: out points to caller-owned, writable storage, separate from data.
+    unsafe {
+        out.write_unaligned(ResultV1 {
+            tokens: result.tokens,
+            sampled_bytes: result.sampled_bytes as u64,
+        })
+    };
+    0
+}
+
+/// Validate the entire input. On failure, output remains untouched.
+///
+/// # Safety
+/// Non-empty input must be readable and immutable. The output must point to
+/// writable storage for a ResultV1 separate from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v1_estimate(
+    id: i32,
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut ResultV1,
+) -> i32 {
+    // SAFETY: the caller supplies valid pointers. Bytes will be validated.
+    unsafe { evaluate(id, mode, data, len, out, false) }
+}
+
+/// Bypass the linear UTF-8 validation pass for trusted language adapters.
+///
+/// # Safety
+/// In addition to the requirements of tocolo_light_v1_estimate, all input
+/// bytes must already be valid UTF-8, including bytes outside the sample.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v1_estimate_valid_utf8(
+    id: i32,
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut ResultV1,
+) -> i32 {
+    // SAFETY: by the stronger UTF-8 precondition above.
+    unsafe { evaluate(id, mode, data, len, out, true) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::ffi::CStr;
+
+    #[test]
+    fn resolve_roundtrip() {
+        for (i, name) in Family::NAMES.iter().enumerate() {
+            let id = unsafe { tocolo_light_v1_resolve(name.as_ptr(), name.len()) };
+            assert_eq!(id, i as i32);
+            let c = unsafe { CStr::from_ptr(tocolo_light_v1_family_name(id)) };
+            assert_eq!(c.to_bytes(), name.as_bytes());
+        }
+        assert!(tocolo_light_v1_family_name(-1).is_null());
+        assert!(tocolo_light_v1_family_name(256).is_null());
+    }
+
+    #[test]
+    fn invalid_buffers_fail_closed() {
+        let mut result = ResultV1 {
+            tokens: 77,
+            sampled_bytes: 91,
+        };
+        // SAFETY: all intentional invalid inputs are either sentinel nulls,
+        // excessive lengths rejected before dereferencing, or invalid bytes
+        // passed through the checked API.
+        unsafe {
+            assert_eq!(tocolo_light_v1_resolve(ptr::null(), 1), BAD_BUFFER);
+            assert_eq!(
+                tocolo_light_v1_resolve(b"x".as_ptr(), usize::MAX),
+                BAD_BUFFER
+            );
+            assert_eq!(tocolo_light_v1_resolve(b"\xff".as_ptr(), 1), BAD_UTF8);
+            assert_eq!(tocolo_light_v1_resolve(ptr::null(), 0), BAD_FAMILY);
+            assert_eq!(
+                tocolo_light_v1_estimate(-1, 0, ptr::null(), 0, &mut result),
+                BAD_FAMILY
+            );
+            assert_eq!(
+                tocolo_light_v1_estimate(256, 0, ptr::null(), 0, &mut result),
+                BAD_FAMILY
+            );
+            assert_eq!(
+                tocolo_light_v1_estimate(0, 4, ptr::null(), 0, &mut result),
+                BAD_MODE
+            );
+            assert_eq!(
+                tocolo_light_v1_estimate(0, 0, ptr::null(), 1, &mut result),
+                BAD_BUFFER
+            );
+            assert_eq!(
+                tocolo_light_v1_estimate(0, 0, ptr::null(), 0, ptr::null_mut()),
+                BAD_BUFFER
+            );
+            let mut b = [0u8; 8192];
+            b[5127] = 255;
+            assert_eq!(
+                tocolo_light_v1_estimate(0, 1, b.as_ptr(), b.len(), &mut result),
+                BAD_UTF8
+            );
+            assert_eq!((result.tokens, result.sampled_bytes), (77, 91));
+            assert_eq!(
+                tocolo_light_v1_estimate(0, 0, ptr::null(), 0, &mut result),
+                0
+            );
+            assert_eq!((result.tokens, result.sampled_bytes), (0, 0));
+        }
+    }
+}

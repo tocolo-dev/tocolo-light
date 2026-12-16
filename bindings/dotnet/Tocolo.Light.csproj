@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>0.1.0</Version>
+    <PackageId>Tocolo.Light</PackageId>
+    <Authors>Tocolo Light contributors</Authors>
+    <Description>Raw-text token estimation with the Tocolo Light native library.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TocoloNative)' != ''">
+    <None Include="$(TocoloNative)" Pack="true" PackagePath="runtimes/$(TocoloRid)/native/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

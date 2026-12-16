@@ -1,0 +1,40 @@
+{
+  "name": "tocolo-light",
+  "version": "0.1.0",
+  "description": "Fast, offline model-aware token estimates for Node and the browser",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./index.d.ts",
+        "node": "./node.js",
+        "default": "./index.js"
+      },
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
+      }
+    },
+    "./browser": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "main": "./index.cjs",
+  "module": "./index.js",
+  "types": "./index.d.ts",
+  "files": [
+    "index.js",
+    "index.cjs",
+    "index.d.ts",
+    "index.d.cts",
+    "NOTICE",
+    "node.js",
+    "core.wasm"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false
+}

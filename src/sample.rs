@@ -1,0 +1,175 @@
+//! A window uses the preceding two bytes to distinguish continuation
+//! from a new word. The real start and end are charged just once.
+use crate::{Family, Mode, scan};
+
+type Table = [[u8; 2]; scan::EXPANDED];
+const RATES: &[u8; Family::NAMES.len() * scan::EXPANDED * 2] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/rates.bin"));
+
+#[inline(always)]
+fn weight(row: &Table, id: usize) -> i16 {
+    i16::from_le_bytes(row[id])
+}
+const SCALE: i64 = 4096;
+
+pub(crate) fn count(text: &str, family: Family, mode: Mode) -> (u64, usize) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    let w = &RATES.as_chunks::<2>().0.as_chunks::<{ scan::EXPANDED }>().0[family.index() as usize];
+    let len = text.len();
+    let run = Run::candidate(text.as_bytes());
+    if mode == Mode::Tiny && len > TINY_BYTES {
+        return (tiny(text.as_bytes(), family, w, run), TINY_BYTES);
+    }
+    if let Some(budget) = mode.budget()
+        && len > budget
+    {
+        let windows = if mode == Mode::Fast { 8 } else { 16 };
+        return sampled(text, w, budget, windows, run);
+    }
+    if let Some(run) = run.filter(|r| r.matches(text.as_bytes())) {
+        return (run.tokens(w, len), len);
+    }
+    // For very large full scans use a wide accumulator. Any input up to
+    // 4 GiB fits comfortably in i64, even at three i16 terms per byte.
+    let tokens = if len <= u32::MAX as usize {
+        let mut score = 0i64;
+        scan::scan(text, |id| score += i64::from(weight(w, id)));
+        rounded(score, len)
+    } else {
+        let mut score = 0i128;
+        scan::scan(text, |id| score += i128::from(weight(w, id)));
+        rounded_wide(score, len)
+    };
+    (tokens, len)
+}
+
+fn rounded(score: i64, len: usize) -> u64 {
+    ((score + SCALE / 2) / SCALE).clamp(1, len as i64) as u64
+}
+
+fn rounded_wide(score: i128, len: usize) -> u64 {
+    let unit = i128::from(SCALE);
+    ((score + unit / 2) / unit).clamp(1, len as i128) as u64
+}
+
+// A single ASCII run has no ordinary start/end transition. For pure
+// numbers, use the family digit rate even when adjacent digits differ.
+#[derive(Clone, Copy)]
+enum Run {
+    Digit,
+    Byte(u8),
+}
+impl Run {
+    fn candidate(bytes: &[u8]) -> Option<Self> {
+        let first = bytes[0];
+        let last = bytes[bytes.len() - 1];
+        if first.is_ascii_digit() && last.is_ascii_digit() {
+            Some(Self::Digit)
+        } else if first.is_ascii() && last == first && bytes.get(1) == Some(&first) {
+            Some(Self::Byte(first))
+        } else {
+            None
+        }
+    }
+    fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Digit => bytes.iter().all(u8::is_ascii_digit),
+            Self::Byte(b) => bytes.iter().all(|&c| c == b),
+        }
+    }
+    fn tokens(self, w: &Table, len: usize) -> u64 {
+        let b = match self {
+            Self::Digit => b'0',
+            Self::Byte(b) => b,
+        };
+        // Rates were probed on 768-byte runs. Recover the integral numerator
+        // before extrapolating to avoid amplifying fixed-point quantization.
+        let numerator = (i64::from(weight(w, scan::REPEAT + b as usize)) * 768 + SCALE / 2) / SCALE;
+        (numerator as u128 * len as u128)
+            .div_ceil(768)
+            .clamp(1, len as u128) as u64
+    }
+}
+
+// Vary the phase to avoid always looking at the same column in a table.
+fn position(stratum: usize, slack: usize) -> usize {
+    let x = (stratum as u32 + 1).wrapping_mul(0x9e37_79b9);
+    let x = (x ^ (x >> 16)).wrapping_mul(0x7feb_352d);
+    let jitter = (x ^ (x >> 15)).wrapping_mul(0x846c_a68b);
+    ((u128::from(jitter) * (slack as u128 + 1)) >> 32) as usize
+}
+
+fn sampled(
+    text: &str,
+    w: &Table,
+    budget: usize,
+    windows: usize,
+    mut run: Option<Run>,
+) -> (u64, usize) {
+    let mut boundary = 0i64;
+    let first = scan::ends(text, |i| boundary += i64::from(weight(w, i)));
+    let n = text.len() - first;
+    let payload = budget - first;
+    let mut cursor = first;
+    let mut seen = 0;
+    let mut score = 0i64;
+    let bytes = text.as_bytes();
+    for i in 0..windows {
+        let stratum = n / windows + usize::from(i < n % windows);
+        let width = payload / windows + usize::from(i < payload % windows);
+        let start = cursor + position(i, stratum - width);
+        cursor += stratum;
+        let lo = text.ceil_char_boundary(start);
+        let hi = text.floor_char_boundary(start + width);
+        let prior = if lo >= 2 { bytes[lo - 2] } else { 128 };
+        run = run.filter(|r| r.matches(&bytes[lo - 1..hi]));
+        scan::interior(&text[lo..hi], prior, bytes[lo - 1], |id| {
+            score += i64::from(weight(w, id))
+        });
+        seen += hi - lo;
+    }
+    let tokens = if let Some(r) = run {
+        r.tokens(w, text.len())
+    } else if n <= u32::MAX as usize {
+        rounded(boundary + score * n as i64 / seen as i64, text.len())
+    } else {
+        let scaled = i128::from(boundary) + i128::from(score) * n as i128 / seen as i128;
+        rounded_wide(scaled, text.len())
+    };
+    (tokens, first + seen)
+}
+
+// For very cheap estimates, four short windows supply 28 byte-pair
+// observations. These are opaque byte values. Splitting a UTF-8 code point
+// between windows is safe and is part of the training distribution.
+pub(crate) const TINY_BYTES: usize = crate::density::POSITIONS.len() * crate::density::WIDTH;
+const DENSITY: &[u8; Family::NAMES.len() * 65536] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/density.bin"));
+
+#[inline]
+fn tiny(bytes: &[u8], family: Family, w: &Table, run: Option<Run>) -> u64 {
+    use crate::density::{OFFSETS, POSITIONS, WIDTH};
+    let len = bytes.len();
+    let i = family.index() as usize;
+    let rates = &DENSITY.as_chunks::<65536>().0[i];
+    let locations = core::array::from_fn::<_, { POSITIONS.len() }, _>(|j| {
+        // Multiplying in u128 also handles strings near the address limit.
+        let offset = (((len - TINY_BYTES) as u128 * POSITIONS[j] as u128) >> 8) as usize;
+        j * WIDTH + offset
+    });
+    let windows = locations.map(|start| &bytes[start..start + WIDTH]);
+    if let Some(run) = run.filter(|r| windows.iter().all(|b| r.matches(b))) {
+        return run.tokens(w, len);
+    }
+    let mut sum = 0u32;
+    for window in windows {
+        for k in 0..WIDTH - 1 {
+            let key = u16::from_le_bytes([window[k], window[k + 1]]);
+            sum += u32::from(rates[key as usize]);
+        }
+    }
+    let score = (sum as u128 * len as u128 + u128::from(OFFSETS[i]) + 2048) >> 12;
+    (score as u64).clamp(1, len as u64)
+}

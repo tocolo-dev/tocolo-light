@@ -1,0 +1,86 @@
+// Exercise the npm module in a real, offline browser without an HTTP server.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+
+const modulePath = process.env.PLAYWRIGHT_CORE || "target/browser/node_modules/playwright-core/index.mjs";
+const { chromium } = await import(pathToFileURL(resolve(modulePath)));
+const browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM});
+try {
+  const page = await browser.newPage({offline: true, serviceWorkers: "block"});
+  const requests = [];
+  page.on("request", request => {
+    if (/^https?:/.test(request.url())) requests.push(request.url());
+  });
+  const source = readFileSync(process.argv[2], "utf8");
+  const rows = readFileSync(new URL("./contract.tsv", import.meta.url), "utf8").trim().split("\n");
+  assert.ok(rows.length >= 64);
+  const result = await page.evaluate(async ({source, rows}) => {
+    const url = URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
+    const { Estimator, families, estimate } = await import(url);
+    URL.revokeObjectURL(url);
+    if (families().length !== 26) throw new Error("Missing profile");
+    const decoder = new TextDecoder("utf-8", {fatal: true});
+    for (const line of rows) {
+      const [model, mode, hex, repeat, family, tokens, sampled, total] = line.split("\t");
+      const bytes = Uint8Array.from(hex.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
+      const text = decoder.decode(bytes).repeat(+repeat);
+      const counter = new Estimator(model, mode);
+      for (const input of [text, new TextEncoder().encode(text)]) {
+        const v = counter.estimate(input);
+        if (v.family !== family || v.mode !== mode || v.tokens !== +tokens ||
+            counter.tokens(input) !== +tokens || v.quality !== "estimate" ||
+            v.method !== "tocolo-light-v1" || v.sampledBytes !== +sampled ||
+            v.totalBytes !== +total || v.sampled !== (+sampled < +total)) {
+          throw new Error(line);
+        }
+      }
+    }
+    for (const invalid of ["\ud800", new Uint8Array([255])]) {
+      let rejected = false;
+      try { estimate(invalid); } catch (err) { rejected = err instanceof TypeError; }
+      if (!rejected) throw new Error("Invalid UTF input accepted");
+    }
+    if (estimate("123".repeat(100000)).tokens !== 100000)
+      throw new Error("Memory growth failure");
+    return estimate("hello world").tokens;
+  }, {source, rows});
+  assert.equal(result, 2);
+  const failures = [];
+  page.on("pageerror", err => failures.push(err.message));
+  page.setDefaultTimeout(5000);
+  const demo = new URL("../dist/tocolo-light.html", import.meta.url).href;
+  await page.setViewportSize({width: 1340, height: 860});
+  await page.goto(demo);
+  await page.waitForFunction(() => document.querySelector("#estimate").textContent === "114");
+  assert.equal(await page.locator("#family option").count(), 26);
+  assert.equal(await page.locator("#ref").textContent(), "110");
+  assert.equal(await page.locator("#rule").textContent(), "95");
+  await page.screenshot({path:"target/check/playground-desktop.png", fullPage:true});
+  await page.getByRole("button", {name:"JSON"}).click();
+  assert.equal(await page.locator("#ref").textContent(), "167");
+  await page.getByRole("button", {name:"Long log"}).click();
+  await page.getByRole("button", {name:"Tiny"}).click();
+  assert.equal(await page.locator("#coverage").textContent(), "32 of 9,259 bytes scored");
+  await page.getByRole("button", {name:"Full", exact:true}).click();
+  assert.equal(await page.locator("#coverage").textContent(), "9,259 of 9,259 bytes scored");
+  await page.selectOption("#family","claude-modern");
+  await page.locator("#referenceRow").waitFor({state:"hidden"});
+  await page.selectOption("#family","qwen3");
+  await page.getByRole("button", {name:"Languages"}).click();
+  await page.locator("#referenceRow").waitFor({state:"visible"});
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.screenshot({path:"target/check/playground-mobile.png",fullPage:true});
+  await page.locator("#input").fill("123456789");
+  await page.locator("#referenceRow").waitFor({state:"hidden"});
+  assert.equal(await page.locator("#estimate").textContent(), "9");
+  await page.getByRole("button", {name:"Clear"}).click();
+  assert.equal(await page.locator("#estimate").textContent(), "0");
+  assert.deepEqual(failures, []);
+  assert.deepEqual(requests, []);
+  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors, offline");
+} finally {
+  await browser.close();
+}

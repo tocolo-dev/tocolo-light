@@ -1,0 +1,93 @@
+# Verification and distribution
+
+Version 0.1.0 is an unpublished prototype. The repository has its own history,
+versioning, API, naming and distribution files. No publishing credentials or
+remote repository are required for local verification. Nothing here uploads
+artifacts. Package names and identifiers are provisional.
+
+## Check the core
+
+Use a clean checkout and the toolchains for the targets being exercised.
+The Rust workspace has no third-party dependencies.
+
+```sh
+export CARGO_NET_OFFLINE=true
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test --workspace --locked --offline
+cargo test --workspace --locked --offline --release
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-light
+cargo check --target wasm32-unknown-unknown --lib --locked --offline
+python3 scripts/headers.py --check
+cargo package --locked --offline -p tocolo-light
+```
+
+Repeat the tests with the minimum supported Rust version. Also verify the
+packaged crate from `target/package`, the CLI with stdin and a file, and a
+fresh checkout without `target/` or `dist/`. The pinned source export for
+the lab is optional. Follow [the lab guide](../lab/README.md) to redo the
+calibration, reference checks, accuracy and timing reports.
+
+## Test installed artifacts
+
+On a Unix build host with Python 3.11+, npm, Rust with the Wasm target,
+and a C++17 compiler, run
+
+```sh
+python3 scripts/package.py
+TYPESCRIPT_TGZ="$PWD/target/typescript-5.9.3.tgz" python3 scripts/test_packages.py
+python3 scripts/test_bindings.py c go ruby swift
+python3 scripts/test_bindings.py jvm dotnet browser
+python3 scripts/package_extra.py
+```
+
+The package tests use temporary directories, an isolated Python environment
+and offline npm installation. They unpack the native kit, run its CLI and
+link against the extracted headers and library. Omit `TYPESCRIPT_TGZ` only
+to skip the TypeScript compilation check. Per-language test lanes can run
+individually. `package_extra.py --only` accepts `ruby`, `jvm` or `dotnet`.
+It builds a host-specific gem, JAR or NuGet package and exercises it in a
+separate consumer before copying it to `dist/`.
+
+| Lane | Tools and local settings |
+| --- | --- |
+| C and C++ | C11, C++17, host linker |
+| Go | Go 1.20+, cgo and a C compiler |
+| Swift | SwiftPM 5.9+, local system library |
+| Ruby | Ruby with Fiddle and RubyGems |
+| Java and Kotlin | JDK 17+, `JNA_JAR` pointing to JNA JPMS 5.19.1, `KOTLIN_HOME` pointing to a Kotlin compiler |
+| .NET | .NET 10 SDK on PATH, or `DOTNET` pointing to the executable |
+| Browser | Node, `PLAYWRIGHT_CORE` pointing to Playwright Core `index.mjs`, `CHROMIUM` for a custom executable if needed |
+
+The JVM defaults use `target/tools/jna-jpms-5.19.1.jar` and
+`target/tools/kotlinc`. The browser default uses
+`target/browser/node_modules/playwright-core/index.mjs` and its installed
+Chromium. The browser test blocks external networking, verifies the packaged
+module, exercises the standalone playground and captures desktop and mobile
+widths under `target/check/`.
+
+## Release review
+
+- Test reference accuracy and binding parity independently. The 80-text
+  [regression](../tests/accuracy.tsv) uses exact local reference labels.
+  The 66 [binding cases](../tests/contract.tsv) freeze Light's own results.
+  Contract agreement alone cannot establish accuracy.
+- Keep the C ABI at v1 for compatible changes. Preserve family indices, mode
+  values, exported symbols and output layout. Document a new method version
+  if the algorithm changes incompatibly. Keep earlier outputs available for
+  comparison when weights change.
+- Check version numbers across Cargo, npm, Python, Ruby, Maven and NuGet.
+  Inspect each archive, include license and attribution, review third-party
+  terms and verify checksums. Keep calibration data, toolchains, third-party
+  caches and the original repository out of distribution archives.
+- The current native packages target the build host. The first run tested
+  macOS arm64, Node 22 and Chromium 145. The Linux and Windows Rust checks
+  were compile checks only. Run real installation tests on each target OS
+  before advertising support. For multi-platform release, verify compatible
+  wheel tags, native loaders, architecture names and signing requirements.
+  Combine the NuGet runtime folders in one versioned package.
+- Confirm repository URLs, package ownership and registry availability before
+  a public release. Go needs a public module path. Swift distribution will
+  need a separately supplied library or a packaged binary target. A Maven
+  publication needs a verified namespace and native classifier strategy.
+  Keep every public name, tag and publishing workflow independent of Tocolo.

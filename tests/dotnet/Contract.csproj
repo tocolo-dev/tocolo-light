@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Condition="'$(TocoloVersion)' != ''" Include="Tocolo.Light" Version="$(TocoloVersion)" />
+    <ProjectReference Condition="'$(TocoloVersion)' == ''" Include="../../bindings/dotnet/Tocolo.Light.csproj" />
+  </ItemGroup>
+</Project>

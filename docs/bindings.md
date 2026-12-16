@@ -1,52 +1,215 @@
-# Binding compatibility
+# Bindings and local builds
 
-Use a counter for each model and reuse it across calls. Open it in strict mode when a raw text estimate would be unacceptable. The integer methods below omit the quality and method fields. Inspect the full result before relying on an integer for admission or billing.
+Every adapter uses the same Rust scorer. Results describe **raw text** with
+`quality = "estimate"` and `method = "tocolo-light-v1"`. Resolve a
+[model or family](models.md) once, then reuse the estimator. Choose `tiny`,
+`fast`, `balanced` or `full`. Empty strings return zero. Embedded NULs are
+ordinary text. Use a real tokenizer when exceeding a limit is unacceptable.
 
-| Interface | Build or runtime target | Raw integer | Edited document |
-|---|---|---|---|
-| Rust | Rust 1.91+, edition 2024 | `text_tokens` | `recount` |
-| Python | Python 3.11+. PyO3 on supported GIL-enabled CPython builds, ctypes elsewhere | `text_tokens` | `recount` |
-| Node / TypeScript | Node 22+, ES modules, Koffi 3.5.x or compatible 3.x | `textTokens` | `recount` |
-| Browser / WebAssembly | ES modules, WebAssembly, BigInt, BigUint64Array, UTF-8 text encoder and decoder | `textTokens` | `recountJson` |
-| C | C11 consumer, ABI v2 | `tocolo_v2_text_tokens` | `tocolo_v2_recount` |
-| C++ | C++17 | `text_tokens` | `recount_json` |
-| Go | Go 1.22 language level, cgo enabled, C toolchain | `TextTokens` | `RecountJSON` |
-| Ruby | Ruby 3.3+, Fiddle 1.x | `text_tokens` | `recount` |
-| Swift | SwiftPM tools 5.9+, Foundation | `textTokens` | `recountJson` |
-| Java | 64-bit [JDK 17/21 with JNA or JDK 22+ with FFM](../bindings/jvm/README.md) | `tokens` | `recountJson` |
-| Kotlin/JVM | Same JAR as Java, targeting JVM 17 or 22. Tests pin Kotlin 2.2.21 | `tokens` | `recountJson` |
-| C# | `net10.0` package for .NET 10 and 11 | `TextTokens` | `Recount` |
+These packages are local prototypes. The commands below run from a source
+checkout. The runtime needs no credentials, external data or network.
+Building distribution files uses Python 3.11+ and Rust 1.91+. The combined
+build also needs npm and the `wasm32-unknown-unknown` Rust target.
 
-These are package targets and source requirements. Platform availability also depends on the native library and the publishing matrix. The WebAssembly builds have no dependency on a native shared library. Use the full package for bundled OpenAI tables. See the [build and usage examples](examples.md).
+```sh
+export CARGO_NET_OFFLINE=true
+cargo build --release --locked -p tocolo-light -p tocolo-light-native
+python3 scripts/package.py
+```
 
-## Choosing a runtime
+Use `--only native`, `--only python` or `--only js` with `package.py` to
+build a subset. Install any missing build tools first. Generated files go
+in `dist/`. The archive and wheel contain binaries for the build host.
+See the [Rust example](../README.md#rust) and [release checks](releasing.md).
 
-Use the latest security patch of a maintained release. As of December 2026, those include [CPython 3.11–3.15](https://devguide.python.org/versions/), [Node 22, 24 and 26](https://nodejs.org/en/about/previous-releases), [Ruby 3.3, 3.4 and 4.0](https://www.ruby-lang.org/en/downloads/branches/), [Go 1.26 and 1.27](https://go.dev/doc/devel/release) and [.NET 10 and 11](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core).
+## Python
 
-Package minimums can admit retired releases such as Node 23. The `go` directive and [Swift tools version](https://docs.swift.org/package-manager/PackageDescription/PackageDescription.html) set language and build requirements. Use a maintained compiler for both. The Python wheel tag `cp310-abi3` identifies the native extension ABI. The Python code requires 3.11 or newer.
+Use a Python 3.10+ virtual environment. Select the wheel for your host if
+there are multiple wheels.
 
-[CI](../.github/workflows/ci.yml) tests the listed Node, Ruby, Go and .NET releases. Java and Kotlin run on [JDK 17, 21, 25 and 27](https://adoptium.net/support/). The matrix samples CPython 3.11, 3.13 and 3.15. It also verifies that pip selects the ctypes package on free-threaded CPython 3.14 and 3.15. Additional runtime checks reuse Linux artifacts. Swift runs on the macOS runner.
+```sh
+python3 -m pip install --no-index --no-deps dist/tocolo_light-*.whl
+```
 
-## Structured requests
+```python
+from tocolo_light import Estimator
 
-Use the provider adapter for a Chat Completions, Responses, Anthropic or Gemini payload. The canonical count, profile, trim and comparison operations accept Tocolo’s own [request format](../src/request/mod.rs). Each message has a `role` and an array of `content` parts. Define tool schemas under `parameters`. Unknown fields are rejected so a typo cannot silently drop part of a prompt. Keep application metadata outside the canonical request.
+counter = Estimator("gpt-4o", mode="balanced")
+assert counter.tokens("hello world") == 2
+print(counter.estimate("今日は良い天気です"))
+```
 
-## Edited documents
+The wheel includes its native library. For direct source imports add
+`bindings/python` to `PYTHONPATH` and set `TOCOLO_LIGHT_LIBRARY` to the
+absolute library path. CPython reuses an immutable string's cached UTF-8
+view. Bytes are checked in full. [Python details](../bindings/python/README.md)
 
-Pass the **entire current text** on every call. Compare the result with an ordinary raw count of that revision. The same quality, unit and method apply. Where tokenizer boundaries permit reuse, the counter can skip work on unchanged regions. Other inputs receive a full count. Use streaming for append-only output.
+## JavaScript, TypeScript and WebAssembly
 
-Recounting can retain one previous document of up to 4 MiB per open counter. Use a distinct counter per document or tenant. Recount an empty string to discard the cached input. Close the counter when finished. Ordinary counting does not use or clear this cache. These lifetime controls do not promise secure memory erasure.
+Install the tarball in your own Node 18+ project with
+`npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz`.
 
-## Native integration
+```js
+import { Estimator, families } from "tocolo-light";
 
-- Pair the binding with the native library from the same release, operating system and architecture. Matching the ABI major alone does not establish the availability of newer entry points. Use a trusted installation path. No wrapper should load a library path supplied in a model request.
-- The [C header](../bindings/include/tocolo.h) specifies buffer sizes, ownership and release functions. Use byte lengths, including for strings with embedded NULs. Keep buffers alive and unchanged until the call returns. C and C++ callers must coordinate close with active operations. C++ chunks and truncation views borrow the input string.
-- Python, Node and Ruby declarations are generated from that header. Run `python3 scripts/generate_abi.py --check` from a checkout with Clang available. Keep metadata and prices in their documented result types. WebAssembly exposes integer results as BigInt. Node rejects unsafe numeric conversions.
-- Go wrapper copies share the same lifetime. Closing any alias closes that handle. Ruby rejects `dup` and `clone` of native handles. Java and Kotlin use `AutoCloseable`, and .NET counters implement `IDisposable`. Release WASM counters via `free()` when done.
-- The generic JSON interface accepts operations that can read local files in native builds. Expose a narrow set of operations and constrain paths when processing untrusted requests.
+const counter = new Estimator("gpt-4o", "fast");
+console.log(counter.tokens("hello world"), counter.estimate("こんにちは"));
+console.log(families());
+```
 
-## JSON operation contract
+Node supports ESM, CommonJS and both sets of TypeScript declarations.
+The Node entry reads `core.wasm` once, on demand. The `tocolo-light/browser`
+export is a self-contained ES module with embedded WebAssembly. The browser
+must allow WebAssembly compilation. Strings are encoded before scoring.
+Invalid UTF-8 arrays and unpaired UTF-16 surrogates throw. See [JavaScript
+details](../bindings/js/README.md).
 
-[The operation manifest](../verification/operations.json) describes the top-level wire format accepted by `tocolo_v2_count`. Each request has an `op` tag. Fields marked `default` may be omitted, and fields marked `nullable` also accept JSON null. A particular model can still require dimensions, prior usage or another setting. Result names ending in `[]` denote arrays. `ByteRange` is a pair of UTF-8 offsets with an exclusive end. Object fields are the minimum promised keys. Read the unit on each response, including image counts that can represent encoder positions.
+Open `dist/tocolo-light.html` directly for the self-contained playground.
+It works offline and keeps input on the device. Exact reference counts are
+precomputed for the offered examples and available only for unedited text
+and matching reference families.
 
-[The contract tests](../scripts/verification/test_operations.py) check the manifest against independently maintained fixtures. With `PYTHONPATH=bindings/python` and `TOCOLO_LIBRARY` pointing to the built runtime they also probe the native decoder. Set `TOCOLO_TEST_CACHE` to the provisioned release cache for result and error replay. Run `python3 -m unittest discover -s scripts/verification -p test_operations.py` from a checkout.
+For a custom Wasm host, `dist/tocolo-light-0.1.0.wasm` exports the v1 C
+functions, memory and `__heap_base`. The [JavaScript adapter](../bindings/js/engine.js)
+shows how to reserve scratch space and refresh views after memory growth.
+Addresses and `size_t` are 32-bit. The output is two little-endian 64-bit
+integers. Keep input and output separate.
+
+## C and C++
+
+The native ZIP includes `bin/`, `lib/`, `include/` and source adapters.
+In a source checkout, the headers are under `bindings/include` and
+`bindings/cpp`. Link `-ltocolo_light` with the library directory on the
+linker and runtime loader search paths. For example, from the repository
+
+```sh
+cc -std=c11 -Ibindings/include tests/native.c -Ltarget/release \
+   -ltocolo_light -Wl,-rpath,"$PWD/target/release" -o target/native-test
+target/native-test
+```
+
+```c
+#include "tocolo_light.h"
+int main(void) {
+    int32_t id = tocolo_light_v1_resolve((const uint8_t *)"gpt-4o", 6);
+    if (id < 0) return 1;
+    tocolo_light_result result;
+    int status = tocolo_light_v1_estimate(id, TOCOLO_LIGHT_BALANCED,
+        (const uint8_t *)"hello world", 11, &result);
+    return status == 0 && result.tokens == 2 ? 0 : 1;
+}
+```
+
+The [C header](../bindings/include/tocolo_light.h) defines the error codes.
+Pass byte lengths excluding any terminator. An error leaves the output
+untouched. The checked entry validates the entire input. The trusted
+`_estimate_valid_utf8` entry is only for adapters that already guarantee
+valid UTF-8 in one immutable buffer for the entire call. Violating that
+contract is undefined behavior. There are no handles to destroy.
+
+```cpp
+#include "tocolo_light.hpp"
+int main() {
+    tocolo_light::Estimator counter("gpt-4o", tocolo_light::Mode::balanced);
+    return counter.estimate("hello world").tokens == 2 ? 0 : 1;
+}
+```
+
+The C++17 wrapper throws `std::invalid_argument` on an unknown model,
+unsupported mode or invalid input.
+
+## Go
+
+The local module in `bindings/go` uses Go 1.20+ and cgo. A consuming module
+can use `require tocolo-light v0.1.0` and
+`replace tocolo-light => ../tocolo-light/bindings/go`. Supply
+`CGO_ENABLED=1` and `CGO_LDFLAGS=-L/absolute/path/to/lib`. Make the same
+library available to the loader, for example via `DYLD_LIBRARY_PATH` on
+macOS or `LD_LIBRARY_PATH` on Linux during development.
+
+```go
+import light "tocolo-light"
+
+func count(text string) (uint64, error) {
+    counter, err := light.New("gpt-4o", light.Balanced)
+    if err != nil { return 0, err }
+    return counter.Tokens(text)
+}
+```
+
+Go strings may contain arbitrary bytes, so the adapter checks UTF-8.
+`counter.Estimate(text)` also reports the family and sampling details.
+
+## Swift
+
+The Swift 5.9+ package under `bindings/swift` exposes the `TocoloLight`
+library through a system module. Add it as a local SwiftPM dependency.
+Set the library search path and runpath to the built native directory.
+The [Swift test command](../scripts/test_bindings.py) shows the linker flags.
+
+```swift
+import TocoloLight
+
+let counter = try Estimator(model: "gpt-4o", mode: .balanced)
+let result = try counter.estimate("hello world")
+print(result.tokens, result.sampled)
+```
+
+## Ruby
+
+`python3 scripts/package_extra.py --only ruby` builds and tests the host
+gem. Install using `gem install --local dist/tocolo-light-*.gem`. The
+adapter uses Fiddle and supports a source override via an absolute
+`TOCOLO_LIGHT_LIBRARY` path.
+
+```ruby
+require "tocolo_light"
+
+counter = TocoloLight::Estimator.new("gpt-4o", mode: :balanced)
+puts counter.estimate("hello world").tokens
+```
+
+## Java and Kotlin
+
+`python3 scripts/package_extra.py --only jvm` builds a host-specific JAR
+with a Java 17 API. Put this JAR and `net.java.dev.jna:jna-jpms:5.19.1`
+on the classpath. JNA can load the embedded native library. For a separate
+library, set `-Djna.library.path=/absolute/path/to/lib`.
+
+```java
+import tocolo.light.Estimator;
+
+class Example {
+    public static void main(String[] args) {
+        var counter = new Estimator("gpt-4o", Estimator.Mode.BALANCED);
+        System.out.println(counter.estimate("hello world").tokens());
+    }
+}
+```
+
+```kotlin
+import tocolo.light.Estimator
+
+fun main() {
+    val counter = Estimator("gpt-4o", Estimator.Mode.BALANCED)
+    println(counter.tokens("hello world"))
+}
+```
+
+## C# and .NET
+
+`python3 scripts/package_extra.py --only dotnet` creates a .NET 10
+package with the host's runtime-specific native library. Add the local
+`dist/` directory as a NuGet source and reference `Tocolo.Light` version
+`0.1.0` in a matching project.
+
+```csharp
+using Tocolo.Light;
+
+var counter = new Estimator("gpt-4o", Mode.Balanced);
+Console.WriteLine(counter.Estimate("hello world").Tokens);
+```
+
+The Java, Kotlin and .NET bindings check UTF-16 and convert it to UTF-8
+before calling the native library. The [CPU measurements](benchmarks.md)
+distinguish the bounded Rust scorer from work in the host runtime.

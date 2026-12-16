@@ -1,0 +1,81 @@
+o200k	cl100k	gemma4	llama3	llama4	qwen3	qwen3.5	qwen4	deepseek	mistral-legacy	mistral	kimi	glm5	minimax	command-a	command-a-plus	mistral-large	glm4	mistral-small-3.1	text
+6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	How high is the moon?
+6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	6	can we meet tomorrow after lunch
+7	7	7	7	7	7	7	7	7	8	7	7	7	7	7	7	7	7	7	Please summarize this in one sentence.
+8	8	8	8	8	8	8	8	8	8	8	8	8	8	8	8	8	8	8	Generate ten names for a jazz band.
+8	8	8	8	8	8	8	8	8	9	8	8	8	8	8	8	8	8	8	I need help debugging my CSS grid.
+11	11	11	11	11	11	11	11	11	12	12	11	11	11	11	11	11	11	12	Where did I put the draft of the quarterly report?
+10	10	10	10	10	10	10	10	10	11	10	10	10	10	10	10	10	10	10	Show me a quick example of recursion in Python.
+12	13	12	13	12	13	13	13	12	13	13	12	13	12	12	12	13	13	13	Explain to an eight year old why the sky is blue.
+15	16	17	16	15	16	16	16	16	17	16	15	16	15	16	15	16	16	16	Don't change the code yet. Can you explain why we need this lock?
+17	17	17	17	17	17	17	17	17	20	17	17	17	17	17	17	18	17	17	What can I cook with black beans, mushrooms, a tomato and some stale bread?
+19	19	19	19	19	19	19	19	19	20	19	19	19	19	19	19	19	19	19	We keep getting an unexpected end of input while parsing the file. What should we check first?
+20	20	21	20	20	21	21	21	20	21	21	20	20	20	21	20	20	20	21	Give me three versions in French, each under 15 words. Keep the tone friendly and professional.
+15	15	15	15	15	15	15	15	16	16	15	15	15	15	15	15	15	15	15	Extract all email addresses from the following text and return only a JSON array.
+9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	What is the difference between memory and storage?
+10	10	10	10	10	10	10	10	10	12	10	10	10	10	10	10	10	10	10	Translate “please close the door” into Italian.
+12	12	12	12	12	12	12	12	11	12	12	12	12	12	11	12	13	12	12	Write a limerick that ends with the word spoon.
+16	17	16	17	16	17	17	17	16	18	17	16	17	16	16	16	16	17	17	Suggest a more concise way to say “as a consequence of the fact that”.
+9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	Which items can I take on the plane?
+7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	Is the package still in transit?
+7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	7	Oh, I see. Thanks!
+2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	Sure!
+1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	ok
+1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	Y
+5	6	7	6	5	6	6	6	6	7	6	5	6	5	6	5	6	6	6	I can't log in.
+2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	refactor
+4	4	4	4	4	4	4	4	4	4	4	4	4	4	4	4	4	4	4	Monday 5pm
+6	6	6	6	6	6	6	6	6	7	6	6	6	6	6	6	6	6	6	2 + 2 = ?
+10	10	10	10	10	10	10	10	10	10	10	10	10	10	10	10	10	10	10	Can you make the second paragraph slightly less formal?
+9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	9	Which of these sentences uses the passive voice?
+16	16	16	16	16	16	16	16	16	16	16	16	16	16	16	16	16	16	16	How would you test a linked list implementation for cycles without using any additional memory?
+2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	2	Keep going
+3	3	3	3	3	3	3	3	3	3	3	3	3	3	3	3	3	3	3	hi there :)
+13	13	13	13	13	13	13	13	13	15	13	13	13	12	13	12	13	13	13	Please proofread this message for grammar, spelling, and tone.
+13	13	13	13	13	13	13	13	13	14	13	13	13	13	13	13	13	13	13	Return the IDs of the three most recent events ordered by time.
+6	6	8	6	6	6	6	6	6	8	6	6	6	6	8	6	6	6	6	#!/usr/bin/env python3
+20	20	21	20	20	20	20	20	20	23	20	20	20	20	21	20	20	20	20	const sum = xs => xs.reduce((a, b) => a + b, 0);
+8	8	8	8	8	8	8	8	8	10	8	8	8	8	8	8	8	8	8	git diff --stat HEAD~1 HEAD
+12	12	13	12	12	12	12	12	14	15	13	12	12	13	13	12	12	12	13	SELECT AVG(price) FROM inventory WHERE count > 0;
+18	17	16	17	17	17	17	17	19	20	19	17	17	16	17	17	17	17	19	{"name":"Chloé","roles":["admin","editor"],"active":true}
+15	15	20	15	14	17	17	17	17	22	18	15	15	15	20	14	15	15	18	https://example.org/guide?q=orange%20tree&page=11
+21	21	31	21	21	30	30	30	22	32	31	21	21	21	31	21	22	21	31	2024-09-04T05:12:33.217Z WARN failed to resolve project name
+5	11	5	7	5	4	4	4	4	10	6	4	4	4	6	4	6	4	6	今天的天气怎么样？
+12	21	9	12	11	7	7	7	7	18	14	7	7	8	10	11	12	7	14	你能简单介绍一下这座城市的历史吗？
+19	28	14	17	17	18	13	13	17	26	20	22	18	12	16	13	20	18	20	図書館で借りた本はいつまでに返せばいいですか。
+7	11	6	7	7	7	6	6	6	13	7	8	7	5	7	6	8	7	7	日本語で答えてください。
+9	20	9	9	9	11	9	9	13	23	10	16	15	9	10	9	9	15	10	서울에서 부산까지 얼마나 걸려요?
+14	14	14	14	14	14	14	14	14	18	14	18	14	14	14	14	14	14	14	Gibt es eine Möglichkeit, diese Liste alphabetisch zu sortieren?
+14	17	14	17	15	17	14	14	17	18	17	19	17	14	17	14	14	17	17	¿Me puedes dar una receta de sopa de verduras para cuatro personas?
+10	15	9	12	9	13	10	10	12	17	13	15	10	13	10	10	10	10	13	Как изменить размер шрифта в настройках?
+11	12	11	12	11	12	11	11	12	14	11	14	12	10	11	11	11	12	11	Comment savoir si mes modifications ont bien été enregistrées ?
+6	6	6	6	5	6	6	6	7	7	6	7	6	5	6	6	5	6	6	Où est la sortie ?
+12	18	13	18	12	18	13	13	18	22	15	22	15	12	12	12	12	15	15	Pode me ajudar a preparar uma apresentação para a próxima reunião?
+8	21	8	9	9	9	7	7	9	22	8	12	10	8	9	8	8	10	8	ما الفرق بين البحر والمحيط؟
+10	31	9	17	13	29	13	13	21	34	12	21	29	22	22	10	12	31	18	मेरे लिए एक छोटी सी कहानी लिखो।
+8	11	7	11	9	7	11	11	8	8	13	9	7	7	9	7	9	11	13	👍🏽 Looks good to me.
+8	11	4	11	8	4	11	11	8	17	16	11	6	8	11	7	9	11	16	💡🎨🚲🌅
+20	20	24	20	20	24	24	24	20	25	24	20	20	20	24	20	20	20	24	I paid €30.50 last Friday and the receipt shows €33.00. Please check.
+8	7	9	7	8	9	9	9	7	10	10	8	8	8	9	8	8	8	10	0xA8101C4F
+14	14	15	14	14	14	14	14	15	16	14	14	14	14	15	14	14	14	14	Here’s the issue — it only happens when the device is offline.
+6	6	6	6	6	6	6	6	6	7	6	6	6	6	6	6	6	6	6	Reply with yes or no.
+14	14	14	14	14	14	14	14	14	15	15	14	14	14	14	14	14	14	15	Describe the steps for submitting a change and getting feedback from the team.
+20	20	20	20	20	20	20	20	20	21	20	20	20	20	20	20	20	20	20	When I click a heading twice the list is still in descending order. Is the filter applied twice?
+14	16	14	16	15	16	16	16	14	17	15	14	16	14	14	14	15	16	15	Rewrite this in conversational English, using three sentences and no bullet points.
+21	21	21	21	21	21	21	21	21	24	23	21	21	21	21	21	24	21	23	We took the train to the waterfront, rented bicycles for an hour, and walked back through the market.
+22	22	22	22	22	22	22	22	22	23	22	22	22	22	22	22	22	22	22	We need a table comparing the expected and actual totals for each department. Put the dates in the first column.
+28	28	35	28	28	28	28	28	30	40	29	28	28	29	35	28	29	28	29	SELECT p.name, SUM(v.units) AS volume FROM visits v JOIN places p ON p.id = v.place_id GROUP BY p.name;
+27	25	29	25	27	25	25	25	27	30	27	27	25	27	29	27	27	25	27	export const labels = items.filter(x => x.visible).map(({ id, name }) => [id, name.toLowerCase()]);
+30	30	39	30	30	32	32	32	31	39	32	29	30	30	39	29	30	30	32	fn increment(x: Option<u64>) -> u64 { x.map(|n| n.saturating_add(1)).unwrap_or_default() }
+17	17	23	17	17	19	19	19	18	25	20	17	18	18	23	17	18	18	20	def within_budget(text, limit=8192): return encoder.count(text) <= limit
+27	27	31	27	26	31	31	31	30	32	32	26	28	27	30	25	26	28	32	[{"id":591,"enabled":true,"host":"alpha"},{"id":131,"enabled":false,"host":"beta"}]
+32	32	50	32	32	49	49	49	32	51	49	32	35	32	50	32	32	35	49	2026-06-17T12:34:56.001Z INFO job=170244 batch=0254 duration=0.823s success=true
+18	18	23	18	18	18	18	18	20	24	19	18	18	19	23	18	19	18	19	https://example.org/search?q=token+counter&lang=en&page=2#examples
+20	34	13	19	18	19	13	13	18	32	21	24	20	12	17	12	23	20	21	今日は図書館が閉まっているので、明日の午後に行きましょう。
+22	32	14	21	16	12	12	12	12	27	24	12	12	12	16	14	23	12	24	从火车站到博物馆的路上，有哪些适合孩子们参观的地方？
+15	23	13	15	13	16	12	12	16	32	15	21	21	15	14	12	14	21	15	이 문서에서 가장 중요한 세 가지 사항을 정리해 주세요.
+14	37	14	19	15	16	13	13	19	44	14	25	20	14	17	13	12	20	14	هل يمكنك توضيح الفرق بين المثالين في الفقرة الأخيرة؟
+18	31	16	19	19	18	18	18	19	38	16	22	19	18	17	18	15	19	16	عايزين نرتب الرحلة بدري عشان نلحق القطار.
+19	44	16	21	16	21	12	12	18	51	24	39	44	47	49	18	23	44	26	กรุณาช่วยตรวจสอบเวลาเปิดทำการของห้องสมุดในวันเสาร์
+15	47	14	23	15	44	21	21	27	51	18	26	44	27	34	19	15	47	26	वरील परिच्छेदाचा अर्थ सोप्या शब्दांत स्पष्ट करा.
+19	22	18	18	16	19	17	17	19	24	19	21	18	18	17	17	19	18	19	Can we localize the labels for English, español, 日本語 and 한국어 this week?

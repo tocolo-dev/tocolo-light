@@ -2,12 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "Tocolo",
-    products: [
-        .library(name: "Tocolo", targets: ["Tocolo"]),
-    ],
+    name: "TocoloLight",
+    products: [.library(name: "TocoloLight", targets: ["TocoloLight"])],
     targets: [
-        .systemLibrary(name: "CTocolo"),
-        .target(name: "Tocolo", dependencies: ["CTocolo"]),
+        .systemLibrary(name: "CTocoloLight"),
+        .target(name: "TocoloLight", dependencies: ["CTocoloLight"]),
+        .testTarget(name: "TocoloLightTests", dependencies: ["TocoloLight"]),
     ]
 )

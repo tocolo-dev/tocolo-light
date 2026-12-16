@@ -1,69 +1,121 @@
-# Choosing a token counter
+# CPU time per count
 
-| If you need to… | Start with |
-| --- | --- |
-| Use OpenAI token IDs, inspect an encoding or decode a sequence | [tiktoken](https://github.com/openai/tiktoken) |
-| Train a tokenizer or produce model inputs, attention masks and offsets | [Hugging Face Tokenizers](https://huggingface.co/docs/tokenizers/api/tokenizer) |
-| Check a context budget, split documents, compare model costs or count a request locally | [Tocolo](application.md) |
-| Verify what a specific hosted deployment counted | [Provider count endpoints or recorded usage](live-verification.md) |
+On this arm64 macOS 27.2.1 host, a warm native balanced
+estimate on 16 KiB of ASCII took **566 ns**, versus
+524 ns to count Unicode scalars and divide by four, and
+25.52 µs for an exact local Tocolo count.
+Tiny took 11.9 ns. If a length is already available, dividing it
+by four remains much cheaper. The sub-nanosecond length benchmark is throughput
+in a tight loop, close to the harness floor. Ratios against it are sensitive
+to small changes in compiler output.
 
-If your application already produces token IDs for inference, use their length. A separate tokenizer adds work and can disagree about special tokens. Tocolo is most useful **before** inference, when you have text, a model name and a budget.
+## English prompts and replies
 
-## Python batch latency
+Each pass counts the same 29,748 distinct strings from the [Dolly
+evaluation](tokenx.md#english-prompts-and-responses). These are mean
+nanoseconds per text, measured across the whole set. The table reports
+the median of 11 passes after three warmups. Rust also takes the median
+across three process runs, alternating the execution order of the two
+libraries. All compared implementations reuse initialized counters.
 
-How long does it take to get one integer per input from Python? This run counted [31 inputs](../tests/fixtures/common_prompts.json) with each of six local tokenizers. The batch contains 179,773 UTF-8 bytes of prose, code, multilingual text and structured data. All methods agreed on **186 individual counts** before timing.
+| Operation | Rust | Node.js |
+| --- | ---: | ---: |
+| Known length / 4 | 0.48 | 4.45 |
+| Count Unicode scalars / 4 | 25.41 | — |
+| Tiny | 15.64 | 206 |
+| Fast | 114 | 304 |
+| Balanced | 183 | 412 |
+| Full | 249 | 537 |
+| Tocolo exact | 3,082 | — |
+| TokenX | — | 9,027 |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/python-count-dark.svg">
-  <img alt="Median time in milliseconds to count a batch on one worker. Each row compares Tocolo with the faster of two calls to the reference library. Values follow below." src="assets/python-count-light.svg" width="860">
-</picture>
+On these inputs balanced took 7.2×
+the Rust Unicode-counting time and 93×
+the time to divide a JavaScript string's known length by four. It was
+16.9× faster than exact Tocolo in Rust
+and 21.9× faster than TokenX in Node.
+Known length means UTF-8 bytes in Rust or UTF-16 units in Node. The fixed
+length tests below separate short and long inputs. All measurements on
+this machine include normal variation from the OS, memory and CPU load.
 
-<!-- python-count:start -->
-Apple M5 Max · CPython 3.13.17 · Tocolo 2.1.0 · tiktoken 0.14.0 · Tokenizers 0.23.3 · 30 rounds
+## Warm Rust calls
 
-| Model | Tocolo (ms) | Reference call | Reference (ms) |
-| --- | ---: | --- | ---: |
-| `gpt-4o` | 1.13 | `encode_to_numpy` | 4.60 |
-| `text-embedding-3-small` | 1.03 | `encode_to_numpy` | 6.65 |
-| `Qwen/Qwen3-8B` | 1.23 | `encode_batch_fast` | 23.14 |
-| `google/gemma-4-12B-it` | 4.51 | `encode_batch_fast` | 21.74 |
-| `BAAI/bge-m3` | 3.13 | `encode_batch_fast` | 14.03 |
-| `BAAI/bge-large-en-v1.5` | 0.86 | `encode_batch_fast` | 22.05 |
-<!-- python-count:end -->
+Median nanoseconds per call, lower is better. Both libraries use pre-resolved
+`gpt-4o` counters. These are valid, resident UTF-8 strings. Construction, file
+I/O, argument parsing, foreign function calls and text conversion are excluded.
+`Bytes / 4` uses `str::len()`, while `chars / 4` uses `str::chars().count()`.
+Both round up. They give the same answer on ASCII and can yield very different
+answers on other scripts. Timings measure elapsed time, not energy or instructions.
 
-[Raw rounds and counts](evidence/python-count-latency.json) · [Benchmark script](../scripts/verification/compare_clients.py)
+### ASCII prose, logs, JSON and source code
 
-### What the timings include
+| Bytes | Bytes / 4 | Chars / 4 | Tiny | Fast | Balanced | Full | Tocolo exact |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 0.59 | 3.43 | 8.73 | 29.66 | 29.69 | 29.57 | 137 |
+| 256 | 0.57 | 9.38 | 8.67 | 106 | 106 | 106 | 548 |
+| 1,024 | 0.57 | 31.93 | 8.77 | 151 | 379 | 386 | 2,141 |
+| 4,096 | 0.62 | 132 | 10.52 | 169 | 481 | 1,520 | 6,830 |
+| 16,384 | 0.58 | 524 | 11.86 | 195 | 566 | 6,118 | 25,522 |
+| 65,536 | 0.62 | 2,074 | 12.55 | 197 | 567 | 24,656 | 96,189 |
+| 1,048,576 | 0.58 | 34,734 | 8.71 | 164 | 486 | 393,516 | 1,529,802 |
 
-- Each measurement starts with the same in-memory Python strings and ends with a list of lengths. Tocolo calls `Counter.text_batch` with `exact_text=True` on the accelerated wheel. No sampling, request framing, special-token recognition or cached document revisions are involved.
-- For the two OpenAI encodings, the script takes the length of each `encode_ordinary` result and separately measures `encode_to_numpy` with special-token rejection disabled. For the other four profiles it loads the identical SHA-256-verified `tokenizer.json`, disables padding and truncation, and measures both `encode_batch_fast` and individual `encode` calls without added special tokens.
-- Token IDs and encoding objects cost time to construct. The comparison measures what a **count-only Python caller** pays through these APIs. It cannot establish the relative speeds of the underlying algorithms or predict how long model inference takes.
-- The chart uses the lower reference median on each row. Method order rotates through all six permutations. Each round averages one or more calls. The report records the call counts, medians, individual samples, input counts, package versions and binary fingerprints.
-- Everything is warm. Imports, tokenizer construction, cache installation and disk reads are outside the timed loop. Reusing strings and tokenizer caches can affect all three libraries. One worker on a single machine cannot predict performance on another CPU, a tiny prompt, a cold process or a service under load.
+### Mixed scripts and emoji
 
-### Reproduce the comparison
+| Bytes | Bytes / 4 | Chars / 4 | Tiny | Fast | Balanced | Full | Tocolo exact |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 0.60 | 3.66 | 8.96 | 51.01 | 55.74 | 52.80 | 658 |
+| 256 | 0.63 | 11.16 | 8.60 | 204 | 193 | 200 | 2,640 |
+| 1,024 | 0.72 | 45.56 | 15.08 | 272 | 725 | 778 | 10,684 |
+| 4,096 | 0.73 | 170 | 13.12 | 277 | 1,027 | 3,110 | 16,173 |
+| 16,384 | 0.73 | 555 | 13.08 | 272 | 1,052 | 12,263 | 64,037 |
+| 65,536 | 0.73 | 2,522 | 16.59 | 264 | 1,032 | 47,938 | 236,706 |
+| 1,048,576 | 0.71 | 35,632 | 9.21 | 231 | 842 | 691,734 | 3,551,500 |
 
-On macOS or Linux, follow the [verification prerequisites](../verification/README.md) and run these commands from a checkout. The first steps install reference files and packages. The comparison itself uses local files.
+The [Rust harness](../examples/bench_input/mod.rs) rotates through 2–64
+offsets of a repeated block, caps the working set around 2 MiB and uses
+`black_box` on inputs and outputs. The working set changes with length.
+After warmup, each point is the median of three runs of 11 batches each.
+Each run contributes its median and 90th percentile. A calibration batch
+runs for at least 3 ms. The 90th percentiles in [rust-timings.tsv](rust-timings.tsv)
+are over batches, not individual calls. Rust 1.100.1 built Light and the
+[isolated reference](../lab/README.md) serially in release mode. The reference
+is Tocolo `aeb5862095ad` with `bundled-openai,portable-spm,fs,simd` and
+`exact_text`. It ran single-threaded. This is one model and one hardware
+environment, not a general speed claim about either library.
 
-```sh
-python3 scripts/verification/run.py prepare
-python3 scripts/package_native.py --only wheel
-uv venv --python 3.13 target/bench-python
-uv pip install --python target/bench-python/bin/python \
-  dist/tocolo-*-abi3-*.whl tiktoken==0.14.0 tokenizers==0.23.3 numpy==2.5.5
-target/bench-python/bin/python scripts/verification/compare_clients.py \
-  --rounds 30 --out target/python-count-latency.json
-```
+## Node.js
 
-Use a clean `dist/` or select one wheel explicitly. Keep your output under `target/` to preserve the archived figures. The comparison uses its own environment so the pinned offline verification oracle can stay independent.
+Using Node v22.17.0 on the same host, warm balanced counts were
+**12.6–68.0× faster** than the default estimate from
+[TokenX 2.2.1](https://github.com/johannschopplich/tokenx/tree/v2.2.1) at the
+tested sizes. In a fresh process, importing the module and counting
+`hello world` once took **3.72 ms** for Light and
+**1.71 ms** for TokenX. This includes module initialization,
+excludes starting Node itself and allows the OS file cache to stay warm.
 
-## Other workloads
+Median nanoseconds per call on fixed-length JavaScript strings. The length
+column measures UTF-16 code units, so the baseline reads `text.length`.
+Light's costs include checking strings, UTF-8 encoding, the WebAssembly call,
+and clearing the input buffer.
 
-For Rust startup, streaming, large documents, sampling, chunking and trimming, run the [workload suite](../examples/bench_suite.rs) with a populated cache.
+| UTF-16 units | Length / 4 | Tiny | Fast | Balanced | Full | TokenX |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 3.05 | 101 | 122 | 122 | 122 | 1,547 |
+| 256 | 3.04 | 143 | 283 | 312 | 307 | 6,076 |
+| 1,024 | 3.03 | 368 | 537 | 1,049 | 1,205 | 24,021 |
+| 4,096 | 3.13 | 1,490 | 1,674 | 2,227 | 5,457 | 95,003 |
+| 16,384 | 3.35 | 5,724 | 5,941 | 6,524 | 21,491 | 382,521 |
+| 65,536 | 3.53 | 22,907 | 22,814 | 23,723 | 87,321 | 1,614,323 |
 
-```sh
-TOCOLO_TEST_CACHE=target/verification/assets TOCOLO_BENCH_EXTENDED=1 \
-  cargo run --release --locked --features parallel,hf-tokenizers --example bench_suite
-```
+The [Node harness](../lab/tokenx.mjs) rotates 32 fixed-size strings cut from
+TokenX's benchmark chat, JSON, TypeScript and technical documentation. The
+inputs were repeated, sliced and flattened before timing. Each result is the
+median of 11 batches following a warmup of at least 5 ms. Cold results are the
+medians of 11 separate Node processes. These microbenchmarks should not be
+compared directly with the Rust table, which uses different corpora and units.
 
-For release decisions use the [paired revision benchmark](../verification/README.md) on the same host with identical feature flags and assets. Measure cold open separately from calls on a reused counter. Large repeated inputs can benefit disproportionately from local word caches. Sampled file throughput divides logical file size by elapsed time, while only a fraction of the bytes are read. Compare error and bytes sampled alongside latency.
+For a one-off request in a short-lived process, startup can outweigh savings.
+For repeated estimates, resolve the model once and reuse it. For strict
+limits, use the target tokenizer. See [accuracy](accuracy.md), [the head-to-head
+comparison](tokenx.md), [Node measurements](node-timings.json) and
+[reproduction commands](../lab/README.md).

@@ -1,0 +1,53 @@
+#include "tocolo_light.hpp"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+using namespace tocolo_light;
+
+template<typename F> void invalid(F fn) {
+    try {
+        fn();
+        assert(false);
+    } catch (const std::invalid_argument &) {}
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    std::ifstream data(argv[1]);
+    size_t rows = 0, repeat = 0, tokens = 0, sampled = 0, total = 0;
+    std::string model, mode, hex, family;
+    while (data >> model >> mode >> hex >> repeat >> family >> tokens >> sampled >> total) {
+        std::string part, text;
+        if (hex != "-") {
+            for (size_t i = 0; i < hex.size(); i += 2)
+                part.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+        }
+        for (size_t i = 0; i < repeat; ++i) text += part;
+        const auto selected = mode == "fast" ? Mode::fast :
+                              mode == "full" ? Mode::full :
+                              mode == "tiny" ? Mode::tiny : Mode::balanced;
+        Estimator counter(model, selected);
+        auto value = counter.estimate(text);
+        assert(value.family == family && value.mode == selected);
+        assert(value.quality == "estimate" && value.method == "tocolo-light-v1");
+        assert(value.tokens == tokens && counter.tokens(text) == tokens);
+        assert(value.sampled_bytes == sampled && value.total_bytes == total);
+        assert(value.sampled() == (sampled < total));
+
+        // Exercise the trusted C ABI separately on known-valid fixture bytes.
+        const auto id = tocolo_light_v1_resolve(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        tocolo_light_result trusted{};
+        assert(tocolo_light_v1_estimate_valid_utf8(id, static_cast<int32_t>(selected),
+            reinterpret_cast<const uint8_t *>(text.data()), text.size(), &trusted) == 0);
+        assert(trusted.tokens == tokens && trusted.sampled_bytes == sampled);
+        ++rows;
+    }
+    assert(data.eof() && rows >= 64);
+    invalid([] { Estimator("unknown"); });
+    invalid([] { Estimator("o200k", static_cast<Mode>(4)); });
+    invalid([] { Estimator().tokens("\xff"); });
+    std::cout << "C and C++ OK · " << rows << " vectors\n";
+}

@@ -1,21 +1,24 @@
-# Tocolo for Python
+# Tocolo Light for Python
 
-Count text in process with Python 3.11 or newer. The `tocolo` wheel
-includes the Rust engine and the GPT-4o tokenizer. This example works offline.
+Estimate raw text tokens locally with an embedded native library. No tokenizers,
+API keys, downloads or third-party runtime dependencies. Python 3.10 or later.
 
 ```python
-from tocolo import Counter
+from tocolo_light import Estimator, estimate, families
 
-with Counter("gpt-4o", exact_text=True) as counter:
-    assert counter.text_batch(["hello world", ""]) == [2, 0]
-    result = counter.text("hello world")
-    print(result["tokens"], result["quality"])  # 2 exact
+print(estimate("hello world"))
+counter = Estimator("gpt-4o", mode="balanced")
+print(counter.tokens("hello world"))
+print(counter.estimate("こんにちは").sampled_bytes)
+print(families())
 ```
 
-In a service, open one counter per model and keep it until shutdown. Use
-`text_tokens(text)` for a single integer or `text_batch(texts)` for a list.
+Resolve the model once for repeated calls. Modes are `tiny` (32 bytes), `fast` (256 bytes),
+`balanced` (1,024 bytes) and `full` (every byte). All four are approximate.
+UTF-8 bytes are validated in full. CPython can reuse the UTF-8 view of a
+string after its first conversion. Use a tokenizer for strict limits and
+provider usage for billing. These estimates exclude request framing and media.
 
-`exact_text=True` rejects raw text estimates. Some models need a separately
-installed tokenizer. To allow estimates, omit that option and inspect
-`result["quality"]` and `result["method"]`. Chat formatting, tools and media
-can add tokens to a provider's total.
+To build a local wheel from the repository, run `python3 scripts/package.py --only python`.
+For a source checkout, set `TOCOLO_LIGHT_LIBRARY` to the absolute path of
+the built native library and add `bindings/python` to `PYTHONPATH`.

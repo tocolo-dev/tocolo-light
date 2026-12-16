@@ -1,0 +1,207 @@
+"""Build local distribution files. Runs no publish or upload commands."""
+
+import argparse
+import base64
+import csv
+import hashlib
+import io
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = ROOT / "target"
+DIST = ROOT / "dist"
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+LIB = {"darwin": "libtocolo_light.dylib", "win32": "tocolo_light.dll"}.get(
+    sys.platform, "libtocolo_light.so"
+)
+CLI = "tocolo-light.exe" if sys.platform == "win32" else "tocolo-light"
+
+
+def cargo(*args, env=None):
+    subprocess.run(
+        ["cargo", "build", "--locked", *args],
+        cwd=ROOT,
+        check=True,
+        env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET), **(env or {})),
+    )
+
+
+def host_tag():
+    arch = platform.machine().lower()
+    if sys.platform == "darwin":
+        # Never claim an older deployment target than the actual Mach-O.
+        load = subprocess.check_output(
+            ["otool", "-l", TARGET / "release" / LIB], text=True
+        )
+        version = next(
+            line for line in load.splitlines() if line.strip().startswith("minos ")
+        )
+        major, minor = version.split()[1].split(".")[:2]
+        return f"macosx_{major}_{minor}_{arch}"
+    if sys.platform == "win32":
+        return {"amd64": "win_amd64", "arm64": "win_arm64", "x86": "win32"}[arch]
+    if sys.platform.startswith("linux"):
+        return "linux_" + arch
+    raise SystemExit("No native package tag for this host")
+
+
+def wheel():
+    tag = "py3-none-" + host_tag()
+    name = "tocolo_light"
+    info = f"{name}-{VERSION}.dist-info"
+    src = ROOT / "bindings/python"
+    files = {
+        f"{name}/{file}": (src / name / file).read_bytes()
+        for file in ["__init__.py", "py.typed"]
+    }
+    assert f'__version__ = "{VERSION}"'.encode() in files[f"{name}/__init__.py"]
+    files[f"{name}/{LIB}"] = (TARGET / "release" / LIB).read_bytes()
+    for file in ["LICENSE", "NOTICE"]:
+        files[f"{info}/licenses/{file}"] = (ROOT / file).read_bytes()
+    files[f"{info}/METADATA"] = (
+        f"""Metadata-Version: 2.4
+Name: tocolo-light
+Version: {VERSION}
+Summary: Model-aware offline token estimates for raw text
+License-Expression: MIT
+License-File: LICENSE
+License-File: NOTICE
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+
+"""
+        + (src / "README.md").read_text()
+    ).encode()
+    files[f"{info}/WHEEL"] = (
+        f"Wheel-Version: 1.0\nGenerator: tocolo-light\nRoot-Is-Purelib: false\nTag: {tag}\n".encode()
+    )
+    records = io.StringIO(newline="")
+    writer = csv.writer(records)
+    for path, body in files.items():
+        digest = (
+            base64.urlsafe_b64encode(hashlib.sha256(body).digest()).decode().rstrip("=")
+        )
+        writer.writerow([path, "sha256=" + digest, len(body)])
+    writer.writerow([f"{info}/RECORD", "", ""])
+    files[f"{info}/RECORD"] = records.getvalue().encode()
+    path = DIST / f"{name}-{VERSION}-{tag}.whl"
+    with zipfile.ZipFile(path, "w") as z:
+        for file, body in files.items():
+            z.writestr(zipfile.ZipInfo(file), body, compress_type=zipfile.ZIP_DEFLATED)
+    return path
+
+
+def native():
+    path = DIST / f"tocolo-light-{VERSION}-{host_tag()}.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.write(TARGET / "release" / CLI, "bin/" + CLI)
+        z.write(TARGET / "release" / LIB, "lib/" + LIB)
+        for file in ["LICENSE", "NOTICE", "README.md", "lab/README.md"]:
+            z.write(ROOT / file, file)
+        for file in sorted((ROOT / "docs").glob("*")):
+            if file.is_file() and not file.name.startswith("."):
+                z.write(file, file.relative_to(ROOT))
+        for lane in ["go", "swift", "dotnet", "ruby", "jvm"]:
+            for file in sorted((ROOT / "bindings" / lane).rglob("*")):
+                if file.is_file() and not any(
+                    p.startswith(".") or p in ("target", "bin", "obj")
+                    for p in file.relative_to(ROOT).parts
+                ):
+                    z.write(file, file.relative_to(ROOT))
+        z.write(ROOT / "tests/contract.tsv", "tests/contract.tsv")
+        z.write(ROOT / "bindings/include/tocolo_light.h", "include/tocolo_light.h")
+        z.write(ROOT / "bindings/cpp/tocolo_light.hpp", "include/tocolo_light.hpp")
+    return path
+
+
+def javascript():
+    flags = os.environ.get("RUSTFLAGS", "") + " -C link-arg=--export=__heap_base"
+    cargo(
+        "--profile",
+        "wasm",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "tocolo-light-native",
+        env={"RUSTFLAGS": flags.strip()},
+    )
+    wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
+    binary = wasm.read_bytes()
+    shutil.copyfile(wasm, DIST / f"tocolo-light-{VERSION}.wasm")
+    src = ROOT / "bindings/js"
+    payload = base64.b64encode(binary).decode()
+    js = (src / "engine.js").read_text()
+    browser = (src / "browser.js").read_text().replace("__TOCOLO_LIGHT_WASM__", payload)
+    template = (ROOT / "examples/playground.html").read_text()
+    examples = (ROOT / "examples/samples.json").read_text().replace("<", r"\u003c")
+    html = template.replace("/* __ENGINE__ */", browser + js).replace(
+        "/* __SAMPLES__ */ []", examples
+    )
+    (DIST / "tocolo-light.html").write_text(html)
+    names = "{ Estimator, estimate, families }"
+    assert json.loads((src / "package.json").read_text())["version"] == VERSION
+    with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+        stage = Path(directory)
+        for filename in ["LICENSE", "NOTICE"]:
+            shutil.copyfile(ROOT / filename, stage / filename)
+        for filename in ["README.md", "package.json", "index.d.ts"]:
+            shutil.copyfile(src / filename, stage / filename)
+        shutil.copyfile(src / "index.d.ts", stage / "index.d.cts")
+        (stage / "core.wasm").write_bytes(binary)
+        (stage / "node.js").write_text(
+            (src / "node.js").read_text() + js + f"\nexport {names};\n"
+        )
+        (stage / "index.js").write_text(browser + js + f"\nexport {names};\n")
+        (stage / "index.cjs").write_text(
+            (src / "node.cjs").read_text() + js + f"\nmodule.exports = {names};\n"
+        )
+        subprocess.run(
+            [
+                "npm.cmd" if os.name == "nt" else "npm",
+                "pack",
+                "--offline",
+                "--ignore-scripts",
+                "--pack-destination",
+                DIST,
+            ],
+            cwd=stage,
+            check=True,
+            env=dict(os.environ, npm_config_cache=str(TARGET / "npm-cache")),
+        )
+    return DIST / f"tocolo-light-{VERSION}.tgz"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only", choices=["js", "python", "native", "all"], default="all"
+    )
+    args = parser.parse_args()
+    DIST.mkdir(exist_ok=True)
+    TARGET.mkdir(exist_ok=True)
+    artifacts = []
+    if args.only != "js":
+        cargo("--release", "-p", "tocolo-light-native", "-p", "tocolo-light")
+        if args.only != "native":
+            artifacts.append(wheel())
+        if args.only != "python":
+            artifacts.append(native())
+    if args.only in ("all", "js"):
+        artifacts.append(javascript())
+        artifacts.append(DIST / "tocolo-light.html")
+        artifacts.append(DIST / f"tocolo-light-{VERSION}.wasm")
+    for path in artifacts:
+        print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
+
+
+if __name__ == "__main__":
+    main()

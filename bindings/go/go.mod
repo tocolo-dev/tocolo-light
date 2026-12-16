@@ -1,3 +1,3 @@
-module example.com/tocolo/bindings/go/v2
+module tocolo-light
 
-go 1.22
+go 1.20

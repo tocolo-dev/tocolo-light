@@ -1,0 +1,12 @@
+[package]
+name = "tocolo-light-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tocolo-light = { path = ".." }
+
+[[bin]]
+name = "light-eval"
+path = "evaluate.rs"

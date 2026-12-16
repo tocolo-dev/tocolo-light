@@ -1,0 +1,5 @@
+module CTocoloLight [system] {
+    header "tocolo_light.h"
+    link "tocolo_light"
+    export *
+}

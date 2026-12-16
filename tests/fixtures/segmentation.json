@@ -1,5 +1,0 @@
-{
-  "word_first": "These are the inputs to the /inputs endpoint.\n",
-  "suffix_first": "GET /requests HTTP/1.1\nTotal requests served: 123\n",
-  "mixed": "한글 문서에서 inputs, /inputs, requests, /requests를 찾습니다.\n\tinputs▁inputs  requests /requests\n"
-}

@@ -1,0 +1,100 @@
+// Shared, synchronous estimator. Each distribution supplies moduleBytes().
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
+let wasm, scratch, bytes, view;
+
+function init() {
+  if (wasm) return;
+  const binary = moduleBytes();
+  wasm = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+  if (wasm.tocolo_light_v1_abi_version() !== 1) throw new Error("Incompatible Tocolo Light ABI");
+  scratch = wasm.__heap_base.value;
+  reserve(128);
+}
+
+function reserve(size) {
+  const end = scratch + 16 + size;
+  if (end > 0x7fffffff) throw new RangeError("Input exceeds the WebAssembly address limit");
+  const available = wasm.memory.buffer.byteLength;
+  if (available < end) wasm.memory.grow(Math.ceil((end - available) / 65536));
+  if (!bytes || bytes.buffer !== wasm.memory.buffer) {
+    bytes = new Uint8Array(wasm.memory.buffer, scratch + 16);
+    view = new DataView(wasm.memory.buffer, scratch, 16);
+  }
+}
+
+function write(text) {
+  if (typeof text === "string") {
+    const valid = typeof text.isWellFormed === "function"
+      ? text.isWellFormed() : !/[\uD800-\uDFFF]/u.test(text);
+    if (!valid) throw new TypeError("Unpaired UTF-16 surrogate");
+    reserve(text.length * 3);
+    return encoder.encodeInto(text, bytes).written;
+  }
+  if (!(text instanceof Uint8Array)) throw new TypeError("Expected a string or Uint8Array");
+  reserve(text.byteLength);
+  bytes.set(text);
+  return text.byteLength;
+}
+
+function familyName(id) {
+  const ptr = wasm.tocolo_light_v1_family_name(id);
+  if (!ptr) return null;
+  const data = new Uint8Array(wasm.memory.buffer, ptr, 32);
+  return decoder.decode(data.subarray(0, data.indexOf(0)));
+}
+
+function families() {
+  init();
+  const result = [];
+  for (let i = 0; ; i++) {
+    const name = familyName(i);
+    if (name === null) return result;
+    result.push(name);
+  }
+}
+
+class Estimator {
+  #id;
+  #mode;
+  #family;
+  constructor(model = "o200k", mode = "balanced") {
+    if (typeof model !== "string") throw new TypeError("Expected a model or family name");
+    this.#mode = modes.indexOf(mode);
+    if (this.#mode < 0) throw new RangeError("Expected balanced, fast, full or tiny");
+    init();
+    const length = write(model);
+    this.#id = wasm.tocolo_light_v1_resolve(scratch + 16, length);
+    bytes.fill(0, 0, length);
+    if (this.#id < 0) throw new RangeError("Unknown Tocolo Light model or family");
+    this.#family = familyName(this.#id);
+  }
+  get family() { return this.#family; }
+  get mode() { return modes[this.#mode]; }
+  #count(text, details) {
+    const totalBytes = write(text);
+    // TextEncoder guarantees UTF-8. Arbitrary bytes go through the checked API.
+    const fn = typeof text === "string" ? wasm.tocolo_light_v1_estimate_valid_utf8
+      : wasm.tocolo_light_v1_estimate;
+    try {
+      const code = fn(this.#id, this.#mode, scratch + 16, totalBytes, scratch);
+      if (code) throw new TypeError("Expected valid UTF-8");
+      // Wasm32 buffers and estimates fit into the low 32 bits.
+      const tokens = view.getUint32(0, true);
+      if (!details) return tokens;
+      const sampledBytes = view.getUint32(8, true);
+      return { tokens, quality: "estimate", method: "tocolo-light-v1",
+        family: this.#family, mode: modes[this.#mode], sampledBytes, totalBytes,
+        sampled: sampledBytes < totalBytes };
+    } finally {
+      bytes.fill(0, 0, totalBytes);
+    }
+  }
+  estimate(text) { return this.#count(text, true); }
+  tokens(text) { return this.#count(text, false); }
+}
+
+function estimate(text, model, mode) {
+  return new Estimator(model, mode).estimate(text);
+}

@@ -1,7 +1,0 @@
-tokenizers==0.22.2
-tiktoken==0.14.0
-sentencepiece==0.2.3
-mistral-common==1.13.1
-protobuf==7.37.0
-PyYAML==6.0.4
-google-genai @ https://github.com/googleapis/python-genai/archive/d4c3c9efa278a0022392baf8386b0a0e4dec5125.tar.gz

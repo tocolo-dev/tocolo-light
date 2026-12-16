@@ -1,0 +1,14 @@
+[package]
+name = "tocolo-light-native"
+version = "0.1.0"
+publish = false
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+
+[lib]
+name = "tocolo_light"
+crate-type = ["cdylib"]
+
+[dependencies]
+light = { package = "tocolo-light", path = "../.." }

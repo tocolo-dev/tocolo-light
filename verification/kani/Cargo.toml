@@ -1,8 +1,0 @@
-[package]
-name = "tocolo-verification-pilot"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-tocolo = { path = "../..", default-features = false }

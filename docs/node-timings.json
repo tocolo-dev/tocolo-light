@@ -1,0 +1,76 @@
+{
+  "version": "v22.17.0",
+  "timings": [
+    {
+      "units": 64,
+      "tokenx": 1546.86,
+      "balanced": 122.41,
+      "fast": 122.21,
+      "full": 122.37,
+      "tiny": 101.38,
+      "length4": 3.05
+    },
+    {
+      "units": 256,
+      "tokenx": 6075.6,
+      "balanced": 312.39,
+      "fast": 282.91,
+      "full": 307.1,
+      "tiny": 143.3,
+      "length4": 3.04
+    },
+    {
+      "units": 1024,
+      "tokenx": 24020.51,
+      "balanced": 1049.35,
+      "fast": 536.79,
+      "full": 1205.32,
+      "tiny": 367.8,
+      "length4": 3.03
+    },
+    {
+      "units": 4096,
+      "tokenx": 95002.59,
+      "balanced": 2227.25,
+      "fast": 1674.15,
+      "full": 5456.87,
+      "tiny": 1490.37,
+      "length4": 3.13
+    },
+    {
+      "units": 16384,
+      "tokenx": 382520.88,
+      "balanced": 6523.93,
+      "fast": 5940.92,
+      "full": 21491.21,
+      "tiny": 5723.88,
+      "length4": 3.35
+    },
+    {
+      "units": 65536,
+      "tokenx": 1614323,
+      "balanced": 23723.14,
+      "fast": 22813.96,
+      "full": 87320.97,
+      "tiny": 22906.9,
+      "length4": 3.53
+    }
+  ],
+  "english": {
+    "count": 29748,
+    "tokenx": 9027.38,
+    "balanced": 412.28,
+    "fast": 304.4,
+    "full": 537.06,
+    "tiny": 205.76,
+    "length4": 4.45
+  },
+  "gzip": {
+    "light": 329489,
+    "tokenx": 2744
+  },
+  "cold": {
+    "light": 3.724,
+    "tokenx": 1.714
+  }
+}

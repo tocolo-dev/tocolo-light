@@ -1,0 +1,42 @@
+#pragma once
+#include "tocolo_light.h"
+#include <stdexcept>
+#include <string_view>
+
+namespace tocolo_light {
+enum class Mode { balanced = 0, fast = 1, full = 2, tiny = 3 };
+
+struct Estimate {
+    uint64_t tokens;
+    uint64_t sampled_bytes;
+    size_t total_bytes;
+    std::string_view family;
+    Mode mode;
+    static constexpr std::string_view quality = "estimate";
+    static constexpr std::string_view method = TOCOLO_LIGHT_METHOD;
+    bool sampled() const noexcept { return sampled_bytes < total_bytes; }
+};
+
+class Estimator {
+    int32_t id_;
+    Mode mode_;
+public:
+    explicit Estimator(std::string_view model = "o200k", Mode mode = Mode::balanced)
+        : id_(tocolo_light_v1_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())),
+          mode_(mode) {
+        if (id_ < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
+        if (mode < Mode::balanced || mode > Mode::tiny)
+            throw std::invalid_argument("Invalid Tocolo Light mode");
+    }
+    std::string_view family() const noexcept { return tocolo_light_v1_family_name(id_); }
+    Mode mode() const noexcept { return mode_; }
+    Estimate estimate(std::string_view text) const {
+        tocolo_light_result result{};
+        int32_t status = tocolo_light_v1_estimate(id_, static_cast<int32_t>(mode_),
+            reinterpret_cast<const uint8_t *>(text.data()), text.size(), &result);
+        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+        return {result.tokens, result.sampled_bytes, text.size(), family(), mode_};
+    }
+    uint64_t tokens(std::string_view text) const { return estimate(text).tokens; }
+};
+} // namespace tocolo_light

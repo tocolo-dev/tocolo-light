@@ -1,145 +1,32 @@
 [package]
-name = "tocolo"
-version = "2.1.0"
+name = "tocolo-light"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT"
+description = "Fast offline token estimates using small model-family heuristics"
+keywords = ["tokens", "tokenizer", "llm", "estimation", "no-std"]
+categories = ["text-processing", "algorithms", "no-std"]
 readme = "README.md"
-description = "Offline model-aware text token counting, request budgeting, prompt profiling, and cost estimation"
-documentation = "https://docs.rs/tocolo"
-keywords = ["tokenizer", "llm", "tokens", "bpe", "ai"]
-categories = ["text-processing", "algorithms", "development-tools"]
 include = [
-    "/src/**",
-    "/data/*.json",
-    "/examples/*.rs",
-    "/docs/assets/*.svg",
-    "/docs/licenses/**",
-    "/docs/*.md",
-    "/docs/i18n/*.md",
-    "/docs/studies/*.md",
-    "/docs/evidence/README.md",
-    "/docs/evidence/*.json",
-    "/docs/evidence/model-ids-1.1.0.txt",
-    "/tests/**/*.rs",
-    "/tests/fixtures/vectors.json",
-    "/tests/fixtures/proxy_cohort.json",
-    "/tests/fixtures/common_prompts.json",
-    "/tests/fixtures/tokenizer_edges.json",
-    "/tests/fixtures/segmentation.json",
-    "/tests/fixtures/rstrip-newline.json",
-    "/tests/fixtures/korean_text.json",
-    "/tests/fixtures/rerank_pairs.json",
-    "/tests/fixtures/claude_stream_regressions.json",
-    "/tests/fixtures/*_chat.json",
-    "/tests/fixtures/open_embed.json",
-    "/tests/fixtures/two-pages.pdf",
-    "/tests/fixtures/square.png",
-    "/tests/fixtures/silence.wav",
-    "/bindings/include/*.h",
-    "/bindings/cpp/*.hpp",
-    "/AGENTS.md",
-    "/CHANGELOG.md",
-    "/CONTRIBUTING.md",
-    "/SECURITY.md",
-    "/llms.txt",
-    "/Cargo.toml",
-    "/Cargo.lock",
-    "/README.md",
-    "/LICENSE",
-    "/NOTICE",
-    "!**/.DS_Store",
+    "Cargo.toml", "Cargo.lock", "build.rs", "README.md", "LICENSE", "NOTICE",
+    "src/**", "tests/*.rs", "tests/*.tsv", "examples/**", "docs/**",
+    "lab/README.md",
 ]
 
-[package.metadata.docs.rs]
-features = ["fs", "media", "portable-spm", "bundled-openai", "parallel", "hf-tokenizers", "simd"]
-rustdoc-args = ["--cfg", "docsrs"]
-
-[lib]
-crate-type = ["rlib","cdylib"]
-
-[[bin]]
-name = "tocolo"
-path = "src/main.rs"
-required-features = ["cli"]
-
-[[example]]
-name = "bench_suite"
-required-features = ["fs"]
-
-[features]
-default = ["fs", "media", "portable-spm", "bundled-openai", "simd"]
-bundled-openai = []
-simd = ["dep:fearless_simd"]
-hf-tokenizers = ["dep:tokenizers"]
-fs = ["dep:libc"]
-cli = ["fs", "dep:clap", "dep:tempfile", "media", "parallel"]
-ffi = ["fs", "media", "dep:simdutf8"]
-media = ["image", "pdf", "wav"]
-image = ["dep:imagesize"]
-pdf = ["dep:lopdf"]
-wav = []
-parallel = ["dep:rayon"]
-native-spm = ["dep:sentencepiece"]
-portable-spm = ["dep:sentencepiece-rs"]
-wasm = ["bundled-openai", "portable-spm", "image", "wav", "dep:wasm-bindgen"]
-wasm-slim = ["portable-spm", "image", "wav", "dep:wasm-bindgen"]
-
-[profile.dev.package.ruzstd]
-opt-level = 3
-
-[profile.dev.package.unicode-normalization]
-opt-level = 3
+[workspace]
+members = ["bindings/native", "lab"]
+default-members = ["."]
+exclude = ["target/reference"]
+resolver = "3"
 
 [profile.release]
 lto = "thin"
 strip = "symbols"
 
-[profile.wasm-release]
+[profile.wasm]
 inherits = "release"
-opt-level = "z"
-lto = true
+opt-level = "s"
 codegen-units = 1
 panic = "abort"
-strip = "none"
-
-[dependencies]
-simdutf8 = { version = "0.1.5", optional = true }
-rayon = { version = "1.12", optional = true }
-tempfile = { version = "3", optional = true }
-aho-corasick = "1"
-sentencepiece-rs = { version = "0.2.2", optional = true }
-wasm-bindgen = { version = "0.2", optional = true }
-base64 = "0.22"
-clap = { optional = true, version = "4.5", features = ["derive"] }
-imagesize = { version = "0.14", optional = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.157"
-sha2 = "0.11"
-fearless_simd = { version = "1.3", optional = true }
-thiserror = "2"
-regex = "1"
-fancy-regex = "0.19"
-tokenizers = { version = "0.23.2", optional = true, default-features = false, features = ["fancy-regex"] }
-lopdf = { optional = true, version = "0.48", default-features = false }
-# The release lockfile records the reviewed tables. Keep compatible ranges for
-# downstream consumers and exercise the Unicode witnesses with a fresh lock.
-unicode-general-category = "1.1.0"
-unicode-normalization = "0.1.24"
-# Match the normalization and BERT category tables in HF tokenizers 0.22 and 0.23.
-unicode-normalization-alignments = "0.1.12"
-unicode_categories = "0.1.1"
-rustc-hash = "2"
-memchr = "2"
-ruzstd = "0.9.1"
-sentencepiece = { optional = true, version = "0.14.0", features = ["static"] }
-emojis = "0.9.1"
-# Reviewed separately for grapheme and word boundaries (Unicode 17).
-unicode-segmentation = "1.13.3"
-
-[target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
-
-[dev-dependencies]
-hound = "3.5.1"
-tempfile = "3"
+lto = true

@@ -1,0 +1,24 @@
+import java.io.File
+import java.util.HexFormat
+import tocolo.light.Estimator
+
+fun main(args: Array<String>) {
+    val rows = File(args.single()).readLines()
+    check(rows.size >= 64)
+    rows.forEach { line ->
+        val f = line.split('\t')
+        val mode = Estimator.Mode.valueOf(f[1].uppercase())
+        val counter = Estimator(f[0], mode)
+        val part = HexFormat.of().parseHex(if (f[2] == "-") "" else f[2])
+        val text = part.decodeToString().repeat(f[3].toInt())
+        val value = counter.estimate(text)
+        check(value.mode() == mode && value.family() == f[4])
+        check(value.tokens() == f[5].toLong() && value.tokens() == counter.tokens(text))
+        check(value.sampledBytes() == f[6].toLong() && value.totalBytes() == f[7].toLong())
+        check(value.sampled() == (value.sampledBytes() < value.totalBytes()))
+        check(value.quality() == "estimate" && value.method() == "tocolo-light-v1")
+    }
+    check(runCatching { Estimator("unknown") }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching { Estimator().tokens("\uD800") }.exceptionOrNull() is IllegalArgumentException)
+    println("Kotlin OK · " + rows.size + " vectors")
+}
