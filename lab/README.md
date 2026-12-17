@@ -1548,3 +1548,140 @@ diagnostics run outside the timing loop. The [report](document_report.py)
 uses a bootstrap stratified by source with the same resampled documents
 for every family and every method. The 19 timing comparisons use
 the same prompts and IDs as accuracy. See [document results](../docs/documents.md).
+
+### Candidate bindings and other libraries
+
+Finish the confirmation and intact document studies first. Use the
+same peer installations and runtimes as the [field test](#independent-programming-sql-and-translation-test).
+The [driver](client_benchmark.py) builds an isolated macOS arm64 ABI
+library, CPython accelerator and Wasm module. It compares returned
+counts to the frozen Rust timing runs before measuring them.
+
+```sh
+python3 lab/client_benchmark.py build test
+python3 lab/client_benchmark.py test --check
+python3 lab/client_benchmark.py measure report
+python3 lab/client_benchmark.py report --check
+```
+
+The same input files feed all adapters. The reference family is
+o200k for Python and Node, Kimi K2.6 for the Go peer. The
+[results](../docs/clients.md) separate stored lengths, conversion,
+verification and reuse. Run timing jobs in sequence on an idle machine.
+
+### Han character and pair estimates
+
+These [tests](../docs/han.md) use the same calibration and pinned
+reference as the candidate. The probe worker needs all 19 verified
+tokenizers locally. It constructs a fresh pair table per family under
+`target/lab/boundary/han`. The pair bits come from synthetic queries.
+The frequencies and both linear fits come only from the earlier
+training texts. The reading evaluation uses LongBench from above and
+these files in `target/experiments/panels/external/han`.
+
+| File | Original |
+| --- | --- |
+| `jsquad.json` | [JSQuAD v1.3 validation](https://raw.githubusercontent.com/yahoojapan/JGLUE/6f071c09316baae89c3d083a90985b4b1cb9968c/datasets/jsquad-v1.3/valid-v1.3.json) |
+| `cmrc.json` | [CMRC 2018 development](https://raw.githubusercontent.com/ymcui/cmrc2018/c0eb1b6ba219847457e6af3180da722bbeb656af/squad-style-data/cmrc2018_dev.json) |
+| `reading.json` | [C3 mixed development](https://raw.githubusercontent.com/nlpdata/c3/1f41682ebb684d63afe7c583c8f38e137fc8a826/data/c3-m-dev.json) |
+| `dialogue.json` | [C3 dialogue development](https://raw.githubusercontent.com/nlpdata/c3/1f41682ebb684d63afe7c583c8f38e137fc8a826/data/c3-d-dev.json) |
+
+The [reader](han_inputs.py) checks their hashes and excludes previous
+texts including the document suite. Keep all corpora and probes local.
+
+```sh
+python3 lab/han_fit.py test
+"$PY_V2" lab/han_fit.py training
+"$PY_V2" lab/han_fit.py training --check
+"$PY_V2" lab/han_fit.py probes fit parameters
+"$PY_V2" lab/han_fit.py probes fit parameters --check
+"$PY_V2" lab/han_inputs.py
+python3 lab/han_benchmark.py pins --check
+python3 lab/han_benchmark.py references
+python3 lab/han_benchmark.py freeze validation
+"$PY_V2" lab/han_report.py validation
+"$PY_V2" lab/han_report.py validation --check
+python3 lab/han_benchmark.py freeze --check
+python3 lab/han_benchmark.py score
+"$PY_V2" lab/han_report.py scores
+"$PY_V2" lab/han_report.py scores --check
+python3 lab/han_benchmark.py measure
+"$PY_V2" lab/han_report.py report
+"$PY_V2" lab/han_report.py report --check
+```
+
+Validation checks the earlier suites. The score command opens the
+reading comparison. The [report](han_report.py) verifies the routed
+outputs against the original candidate when routing is disabled, the
+reference counts against the separate tokenizers and timing counts
+against the saved scores. All generated models are private lab files.
+
+### Direct, Stride and disjoint four-byte estimates
+
+Use the earlier world, command, four-byte and candidate tables plus
+all nine validation panels listed in [the driver](quad_benchmark.py).
+The [new fit](quad_fit.py) uses the same 894,014 training rows for
+each of five designs. Individual training jobs are independent. The
+commands below fit one layout at a time to limit memory use.
+
+```sh
+python3 lab/quad_benchmark.py test
+for layout in direct stride patch flank quad
+do
+    "$PY_V2" lab/quad_fit.py "$layout"
+    "$PY_V2" lab/quad_fit.py "$layout" --check
+done
+python3 lab/quad_benchmark.py freeze score
+"$PY_V2" lab/quad_report.py validation
+"$PY_V2" lab/quad_report.py validation --check
+python3 lab/quad_benchmark.py measure
+"$PY_V2" lab/quad_report.py report
+"$PY_V2" lab/quad_report.py report --check
+```
+
+The [audit](quad_report.py) rebuilds short ordinary inputs with the
+Python table layout and compares them with the Rust counts. Other
+checks cover padding, run shortcuts and sampling. Time is compared
+within each panel and family. See [results](../docs/quad.md).
+
+### Sampling corrections at a lower rate
+
+Use the fixed document suite plus the earlier assembled contexts at 8k
+and 128k tokens. All methods borrow the unchanged candidate tables.
+The [sampler](multirate.rs) also has a method that scores every byte,
+to measure how much error remains when there is no sampling.
+
+```sh
+python3 lab/multirate_benchmark.py test freeze score
+"$PY_V2" lab/multirate_report.py validation
+"$PY_V2" lab/multirate_report.py validation --check
+python3 lab/multirate_benchmark.py measure
+"$PY_V2" lab/multirate_report.py report
+"$PY_V2" lab/multirate_report.py report --check
+```
+
+The [report](multirate_report.py) checks the fixed-budget estimates
+against the earlier workers, reconstructs sampled scores from every
+pair of selected long inputs using Python and reports intervals for
+paired differences. These are [validation results](../docs/multirate.md).
+
+### Catalog of candidate archives
+
+The private archive builder can assemble every independently verified
+family. Run after generating the machine parameters. Each family gets
+its own source tree, lockfile, verified parameters, usage example and
+ZIP checksum. The builder extracts and tests the package, then imports
+it as a path dependency in a second project. No network access or
+reference tokenizer is needed by an extracted package.
+
+```sh
+python3 lab/preview_catalog.py build
+python3 lab/preview_catalog.py check
+```
+
+The [catalog script](preview_catalog.py) writes `CANDIDATES.md` and
+`candidates.json` under `dist/research`. Use `index` to recreate the
+catalog after building all the archives individually. The check
+compares every archived file against the current prepared sources,
+including this calibration guide. It rejects any missing or extra
+file. Build outputs and the catalog are local.

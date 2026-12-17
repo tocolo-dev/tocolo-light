@@ -52,7 +52,8 @@ Balanced overestimated by more than 10% on 2.23% of all counts and
 underestimated by more than 10% on 0.032%. The corresponding Fast
 rates were 6.24% and 0.13%. Chinese MultiFieldQA and DuReader account
 for 298 of the 357 Balanced misses above 10%. These are useful
-targets for further validation. An exact tokenizer remains necessary
+targets for further validation. The [character and pair experiment](han.md)
+tests them on a separate reading suite. An exact tokenizer remains necessary
 for hard limits.
 
 ## Does adaptive sampling help?
@@ -89,7 +90,9 @@ to go to 4 KiB for 14,971 of 15,580 eligible counts. The 3% policy
 stopped early for 6,482 of them. The budgets omit lookaround,
 endpoint handling and run checks. For short inputs we use the
 ordinary 4 KiB policy. The six-byte correction in Balanced is a
-separate improvement that no stopping rule here could recover.
+separate improvement that no stopping rule here could recover. The
+[full-scan comparison](multirate.md) tests allocating fewer lookups
+to corrections, as well as reading every byte.
 
 ## Time and CPU energy
 
