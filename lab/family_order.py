@@ -49,6 +49,7 @@ SHARED_OPS = (
     "small18",
 )
 PASSES = 5
+COMPACT_OPS = (*OPS[:-1], "pairs", "pooled", "compact", "split")
 
 
 def shuffled_ids(n):
@@ -82,14 +83,25 @@ def ordered(shared=False):
     return result, truth, fixed, grouped
 
 
-def hashes(shared=False):
+def hashes(shared=False, compact=False):
     keys = (
         ("direct8", "corrected8", "shared", "small16", "small18")
         if shared
         else ("stride3", "direct8", "corrected8", "paired")
     )
     weights = {}
-    if shared:
+    if compact:
+        keys = (
+            "stride3",
+            "direct8",
+            "corrected8",
+            "pairs",
+            "pooled",
+            "compact",
+            "split",
+        )
+        weights["compact-context.bin"] = digest(OUT / "compact-context.bin")
+    elif shared:
         weights["shared-context.bin"] = digest(OUT / "shared-context.bin")
     for i in EXACT:
         for key in keys:
@@ -98,28 +110,35 @@ def hashes(shared=False):
     return weights
 
 
-def build(shared=False):
-    folder = OUT / ("shared-native" if shared else "order-native")
+def build(shared=False, compact=False):
+    folder = OUT / (
+        "compact-native" if compact else "shared-native" if shared else "order-native"
+    )
     return native(
         False,
         folder=folder,
-        light=private_crate(folder, boundary=True, stride=not shared),
-        source="shared.rs" if shared else "family_order.rs",
+        light=private_crate(folder, boundary=True, stride=compact or not shared),
+        source="compact_order.rs"
+        if compact
+        else "shared.rs"
+        if shared
+        else "family_order.rs",
         reference=False,
     )
 
 
-def measure(shared=False):
-    exe = build(shared)
+def measure(shared=False, compact=False):
+    shared = shared or compact
+    exe = build(shared, compact)
     orders, *_ = ordered(shared)
-    methods = SHARED_OPS if shared else OPS
-    folder = OUT / "shared" if shared else DIR
+    methods = COMPACT_OPS if compact else SHARED_OPS if shared else OPS
+    folder = OUT / "compact-order" if compact else OUT / "shared" if shared else DIR
     folder.mkdir(exist_ok=True)
     names = (*ORDERS, "single") if shared else ORDERS
     for _, file, data in orders.values():
         put(file, data)
     read = meter()
-    weights = hashes(shared)
+    weights = hashes(shared, compact)
     for i in range(PASSES):
         for name in names if i % 2 == 0 else reversed(names):
             config, file, _ = orders[name]
@@ -128,17 +147,18 @@ def measure(shared=False):
             )
             run["tables"] = weights
             (folder / f"{name}-{i}.json").write_text(json.dumps(run))
-    if weights != hashes(shared):
+    if weights != hashes(shared, compact):
         raise ValueError("Changed weights")
 
 
-def report(shared=False):
+def report(shared=False, compact=False):
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
+    shared = shared or compact
     orders, truth, fixed, grouped = ordered(shared)
-    methods = SHARED_OPS if shared else OPS
-    folder = OUT / "shared" if shared else DIR
-    weights = hashes(shared)
+    methods = COMPACT_OPS if compact else SHARED_OPS if shared else OPS
+    folder = OUT / "compact-order" if compact else OUT / "shared" if shared else DIR
+    weights = hashes(shared, compact)
     output, counts = {}, {}
     for name, (config, file, raw) in orders.items():
         assert file.read_bytes() == raw
@@ -168,7 +188,8 @@ def report(shared=False):
             },
         }
         if shared:
-            assert counts[name]["shared"] == counts[name]["copied"]
+            if not compact:
+                assert counts[name]["shared"] == counts[name]["copied"]
             if name == "single":
                 assert counts[name]["fixed_o200k"] == counts[name]["corrected_auto"]
             else:
@@ -180,6 +201,19 @@ def report(shared=False):
                 if name == "grouped":
                     target = [target[i] for i in grouped]
                 output[name]["methods"][op].update(errors(target, values))
+    if compact:
+        order = shuffled_ids(len(truth))
+        for slot, i in enumerate(EXACT):
+            baseline = json.loads((OUT / "panel" / f"dev-{i}.json").read_bytes())[
+                "counts"
+            ]
+            for op in methods[1:]:
+                row = baseline[op.removesuffix("_auto")][-len(truth) :]
+                assert counts["rotating"][op][slot :: len(EXACT)] == [
+                    row[j] for j in order[slot :: len(EXACT)]
+                ]
+                if i == 0:
+                    assert counts["single"][op] == [row[j] for j in order]
     accuracy = {}
     for op in methods:
         v = counts["rotating"][op]
@@ -211,9 +245,11 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("tasks", nargs="+", choices=("measure", "report"))
     cli.add_argument("--check", action="store_true")
+    cli.add_argument("--compact", action="store_true")
     args = cli.parse_args()
     for task in args.tasks:
         if task == "measure":
-            measure()
+            measure(compact=args.compact)
         else:
-            export(REPORT, report(), args.check)
+            target = ROOT / "docs/compact-order.json" if args.compact else REPORT
+            export(target, report(compact=args.compact), args.check)

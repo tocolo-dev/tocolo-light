@@ -34,6 +34,8 @@ against 19 independently verified tokenizer references. It compares
 time, CPU energy, weighted error and individual misses for each method.
 The [language coverage study](docs/languages.md) shows where these
 results break down across 204 language and script combinations.
+See [adapter measurements](docs/distribution-lab.md) for Python and
+JavaScript call costs, package sizes and model switching.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};

@@ -775,3 +775,30 @@ the saved weights. The `verify` stage uses the independent encoders from
 the earlier panel. Score validation first and keep FLORES separate.
 Use an otherwise idle Mac for `measure`. The [language study](../docs/languages.md)
 explains when training both byte alignments helped and where it failed.
+
+### Distribution experiments
+
+Run after the cross-family panel and family-order experiments. The
+[adapter study](../docs/distribution-lab.md) reuses the local CPython
+accelerator, the Wasm target and the o200k Fast weights. The count-only
+native copy and staging scripts stay under `target/lab/boundary/adapters`.
+No package is installed or released. Use a little-endian Mac, CPython
+3.13.1 and Node 22.17.0 for the recorded setup.
+
+```sh
+python3 lab/adapter_benchmark.py build test
+python3 lab/adapter_benchmark.py measure report
+python3 lab/adapter_benchmark.py report --check
+python3 lab/family_order.py --compact measure report
+python3 lab/family_order.py --compact report --check
+python3 lab/footprint.py
+```
+
+The two measurement commands require an otherwise idle machine.
+The footprint inventory requires the local arm64 Python and JS archives
+from `scripts/package.py --abi3` and the corresponding accelerated wheel
+and native Node archives under the pinned `target/reference/dist`. It also
+reads the `dist/v2-preview` crate and native zip snapshot. That snapshot
+and the tracked file counts are historical. Future builds can differ in
+archive metadata, compression and file size. Compare the recorded
+`docs/footprint.json` before refreshing it.

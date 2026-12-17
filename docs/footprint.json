@@ -1,0 +1,201 @@
+{
+  "trees": {
+    "light": {
+      "commit": "d2594de6b42b33032a74ea405e98f78f1ff2e269",
+      "tracked_bytes": 18104558,
+      "files": 224,
+      "src_bytes": 15821084
+    },
+    "tocolo": {
+      "commit": "aeb5862095ad4af98f802563f786329bfdb76568",
+      "tracked_bytes": 12258834,
+      "files": 591,
+      "src_bytes": 4802802
+    }
+  },
+  "archives": {
+    "tocolo-light-0.1.0.tgz": {
+      "archive_bytes": 812318,
+      "unpacked_bytes": 7614933,
+      "large_files": {
+        "package/index.js": 4345027,
+        "package/core.wasm": 3255722
+      }
+    },
+    "tocolo_light-0.1.0-cp310-abi3-macosx_11_0_arm64.whl": {
+      "archive_bytes": 504980,
+      "unpacked_bytes": 3666750,
+      "large_files": {
+        "tocolo_light/libtocolo_light.dylib": 3604704
+      }
+    },
+    "tocolo-light-0.1.0-macosx_11_0_arm64.zip": {
+      "archive_bytes": 8527092,
+      "unpacked_bytes": 23454638,
+      "large_files": {
+        "bin/tocolo-light": 19148512,
+        "lib/libtocolo_light.dylib": 3604704
+      }
+    },
+    "tocolo-light-0.1.0.crate": {
+      "archive_bytes": 7606086,
+      "unpacked_bytes": 16565648,
+      "large_files": {
+        "tocolo-light-0.1.0/src/v2/context.bin": 6815744,
+        "tocolo-light-0.1.0/src/v2/fast.bin": 6815744,
+        "tocolo-light-0.1.0/src/v2/runs.bin": 1727232
+      }
+    },
+    "tocolo-2.1.0-cp310-abi3-macosx_11_0_arm64.whl": {
+      "archive_bytes": 6212668,
+      "unpacked_bytes": 14851261,
+      "large_files": {
+        "tocolo-2.1.0.dist-info/licenses/THIRD_PARTY.txt": 1050192,
+        "tocolo/_accelerated.abi3.so": 13712000
+      }
+    },
+    "tocolo-native-2.1.0-darwin-arm64.tgz": {
+      "archive_bytes": 6243664,
+      "unpacked_bytes": 14563896,
+      "large_files": {
+        "package/native/libtocolo.dylib": 13526384,
+        "package/THIRD_PARTY.txt": 958913
+      }
+    }
+  },
+  "lab_v2_native": {
+    "raw_bytes": 17342672,
+    "zlib6_bytes": 7693095
+  },
+  "lab_v2_python_payload": {
+    "raw_bytes": 17399420,
+    "zlib6_bytes": 7697324
+  },
+  "lab_v2_wasm": {
+    "raw_bytes": 16900287,
+    "zlib6_bytes": 7419209
+  },
+  "v2_tables": {
+    "raw_bytes": 15358720,
+    "zlib6_bytes": 7185561
+  },
+  "fast_o200k_rows": {
+    "raw_bytes": 328832,
+    "zlib6_bytes": 144244
+  },
+  "experimental_tables": {
+    "stride3": {
+      "per_family_bytes": 16777216,
+      "shared_bytes": 0,
+      "o200k": {
+        "raw_bytes": 16777216,
+        "zlib6_bytes": 9308501
+      },
+      "exact_19": {
+        "raw_bytes": 318767104,
+        "zlib6_bytes": 175408162
+      },
+      "all_26": {
+        "raw_bytes": 436207616,
+        "zlib6_bytes": 240590008
+      }
+    },
+    "direct8": {
+      "per_family_bytes": 16777216,
+      "shared_bytes": 0,
+      "o200k": {
+        "raw_bytes": 16777216,
+        "zlib6_bytes": 6973192
+      },
+      "exact_19": {
+        "raw_bytes": 318767104,
+        "zlib6_bytes": 132850251
+      },
+      "all_26": {
+        "raw_bytes": 436207616,
+        "zlib6_bytes": 185792682
+      }
+    },
+    "corrected8": {
+      "per_family_bytes": 17825792,
+      "shared_bytes": 0,
+      "o200k": {
+        "raw_bytes": 17825792,
+        "zlib6_bytes": 7194297
+      },
+      "exact_19": {
+        "raw_bytes": 338690048,
+        "zlib6_bytes": 136674842
+      },
+      "all_26": {
+        "raw_bytes": 463470592,
+        "zlib6_bytes": 191490652
+      }
+    },
+    "pairs": {
+      "per_family_bytes": 65536,
+      "shared_bytes": 0,
+      "o200k": {
+        "raw_bytes": 65536,
+        "zlib6_bytes": 27067
+      },
+      "exact_19": {
+        "raw_bytes": 1245184,
+        "zlib6_bytes": 515817
+      },
+      "all_26": {
+        "raw_bytes": 1703936,
+        "zlib6_bytes": 713475
+      }
+    },
+    "pooled": {
+      "per_family_bytes": 65536,
+      "shared_bytes": 1048576,
+      "o200k": {
+        "raw_bytes": 1114112,
+        "zlib6_bytes": 544239
+      },
+      "exact_19": {
+        "raw_bytes": 2293760,
+        "zlib6_bytes": 1012435
+      },
+      "all_26": {
+        "raw_bytes": 2752512,
+        "zlib6_bytes": 1205552
+      }
+    },
+    "compact": {
+      "per_family_bytes": 327680,
+      "shared_bytes": 0,
+      "o200k": {
+        "raw_bytes": 327680,
+        "zlib6_bytes": 193043
+      },
+      "exact_19": {
+        "raw_bytes": 6225920,
+        "zlib6_bytes": 3672109
+      },
+      "all_26": {
+        "raw_bytes": 8519680,
+        "zlib6_bytes": 4943148
+      }
+    },
+    "split": {
+      "per_family_bytes": 393216,
+      "shared_bytes": 0,
+      "o200k": {
+        "raw_bytes": 393216,
+        "zlib6_bytes": 231983
+      },
+      "exact_19": {
+        "raw_bytes": 7471104,
+        "zlib6_bytes": 4406325
+      },
+      "all_26": {
+        "raw_bytes": 10223616,
+        "zlib6_bytes": 5884576
+      }
+    }
+  },
+  "zlib": "1.2.12"
+}
