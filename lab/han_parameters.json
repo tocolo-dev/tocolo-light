@@ -1,0 +1,113 @@
+{
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "training": {
+    "ranks.bin": "3e39d2398532ef28000dfbfe27858e6bbd6c50cf3974ff365dafeef54234361c",
+    "training.json": "611660506c8ddc08b833096bb180248b6795eb28d27bd6da6a0cc2376931c860",
+    "labels.bin": "da21b8d2e5e3240d9dae296f14efda63784924b6c0f22d674265e8c1759c7c48"
+  },
+  "sources": {
+    "han_fit.py": "75d94fc4c900ce57b94f56224e29e92a8ea095b6b88d323f227f3801c4a474c3",
+    "arch_checks.py": "a4fab17878ba5672d07b6b920c8bdbe2c8982db202114974a5145cfa03286c4f",
+    "han_calibrate.rs": "57ce97822216ab3739d87f5b31aa5a487f2e2747c4b02c2dce58df193573cabc",
+    "han.rs": "2e9e837309a4e17cb9ca4795aa4ed765663be7ecfb727dbd14ac4cb3c91b5bad",
+    "machine_fit.py": "af26946b55a07a789660321689404470b7153e16edd7a8d9d84f949143f53c29",
+    "machine_inputs.json": "d38d355f5b3dbd4b028ea3459dd91b14bc688fe22049d6b35483f7c7a443a5cd"
+  },
+  "parameters": {
+    "o200k": {
+      "pairs": "7c7a4b0f2be6130de14e43faee582393a849f6a1e7fb05cef19ff9c92fb3a52a",
+      "linear": "904939c9b70fb13ebf544623e66286461bd18cf5b84bc0e6cceaec1ba1b358c6",
+      "features": "b1b825a48324aa15af4f79412f8f04403618c3563f6102bc5dbfca16d438dd45"
+    },
+    "cl100k": {
+      "pairs": "a19dbb644ec5c3113d1cea9b437343471d90fd40ff194a3b8e19ca364de0380f",
+      "linear": "eaf6d2442879fdcef80fe2b994a12e20241b12766cf5e32efcf70533151d0a4f",
+      "features": "a78ef05513a2f0138dc051ad292f262705c01d47171af7053206cbfc0c3bf3f7"
+    },
+    "gemma4": {
+      "pairs": "e5bd44254033fbebc9b2440643629aa576cb07e9273a31c0d0170b391f25be77",
+      "linear": "991e3b7ae4735ead17a6e18962eb89952e3f80bd5b61275769e623f4fec87599",
+      "features": "f6a4db265aa5665b6e6f4ad7e13e3398d202c3c87b849c9a0d01bc3726084f14"
+    },
+    "llama3": {
+      "pairs": "867f699225a16fcad422c5aae2c58f5b36421cc9dba97a66015d1042afa3f6e8",
+      "linear": "0921e308778b25360927e672f02eb83b8c760ee0af6eb02ffbfc489e310bbb87",
+      "features": "79cafba7230fb8915143208297cc55d41e5814062597680e6aa7692cc50a512e"
+    },
+    "llama4": {
+      "pairs": "8413d883959228bb127bc729143ebdd2fcaf16136d570737b58e22bacd01c8db",
+      "linear": "50c4a52c93399b0aac70dfc63860933f2a6eb151fba8780028f3e6692348d2d8",
+      "features": "2e02d391e4f4349db80dfb144bf787c44ddbcdbcd43fb45983c0d25998ddeb95"
+    },
+    "qwen3": {
+      "pairs": "759db96672000cea56892be16ca299d9d4370f4f3da7d6dd0b5ad0f3dfe8ce44",
+      "linear": "a4b17a85720236558e27d09fdf0cd6ecca98aae58cb08c0df73dcd266c898a50",
+      "features": "a62d7230183528874e80af9a0406cad1d86a850de1264ab9ea19ca6b20520e81"
+    },
+    "qwen3.5": {
+      "pairs": "f28f3e2f9ceccc5e4333644791d22d4e70309d010abf6c1858072e2a468b061c",
+      "linear": "70f80fa000d59d9fc24f6ae36109d1f2f0a776e67a7eb80ae7ab74137271dc55",
+      "features": "13c45a1f0843c13770545686a64678ea36639528a9fc7c7a7d5fb24a0f0f835b"
+    },
+    "qwen4": {
+      "pairs": "f28f3e2f9ceccc5e4333644791d22d4e70309d010abf6c1858072e2a468b061c",
+      "linear": "6d77394402a5e280e736438f30c27f76acc5f82a758ded980b74049726c58a5a",
+      "features": "13c45a1f0843c13770545686a64678ea36639528a9fc7c7a7d5fb24a0f0f835b"
+    },
+    "deepseek": {
+      "pairs": "c32306038fce16ec008e5186ccfedde900352c856eb99c1a2674d563307ddaa3",
+      "linear": "df1e21e08c56a33c48dc1893a1e388c15fe348864f0b0071bc2b4ed2cee0a09c",
+      "features": "9ebdf7b493c0fe0d89d55e396b19f9bbd9210a0014dfbbc7bb7bb084e6c9f7a7"
+    },
+    "mistral-legacy": {
+      "pairs": "c93709d262fdf001952201208208dae536ce44c922aed7463d5711d9a9114e62",
+      "linear": "5ea5eda6f7549af7b4e8f7e0a0d7ed42e7e4d595f91bc5cca3661993a7cea580",
+      "features": "dc40460d01c117dd19cc2fa6e6775d7fd26bf7475609e2679a4dba1174d64559"
+    },
+    "mistral": {
+      "pairs": "4a41a5aae503710bed5b297ac422931d6f5c3b97bbf28c481075ffc1f8ebb2e2",
+      "linear": "19d0419a86ac35654f0ee23a226f1cd4fa2c4cb1a87e75c526b67f013b52030b",
+      "features": "c1423573e40100606bf2f1a809fad5b8b08d5edafc268ceea573d095cb2e2cd8"
+    },
+    "kimi": {
+      "pairs": "0eaec171f7b0a910a9b04ddaa60f1395fd9160fc0e769d9a675166cc8afe1aeb",
+      "linear": "561eb3f6c5fa0e27afbc632768d0108045ccb3fc8bccf73d9c0618720f9392a9",
+      "features": "655040ed0b765ec8753f3cecb2a6deb19e18e43a3631a128fe7ee9f6795f93f3"
+    },
+    "glm5": {
+      "pairs": "b06067a4f27c7290401047a5a7ad1fac7d1a1ff9c26bd91d4ff4bbc39007f791",
+      "linear": "ecb37d79c38a763ef5645a45c085e5a0cfbf7f05aa1a3d5a5615d3f3faeeeff9",
+      "features": "6421c3bcd1bc1ef1cbe255d3811cec884e74914f2f6bbba68ca7ac197640fc25"
+    },
+    "minimax": {
+      "pairs": "e25ab52bf3158df1a1faf5a57dd91bd3507f625edbe6f787538a014b8059336b",
+      "linear": "8d515eaa698fc8dcb98230b2f66926d8e0e4ddb256563fa2c2deedb0c9639839",
+      "features": "bec0bb74d35dec3f6ece409daf84e396f8b7f283d5b6e2d98cd139d57cfb981b"
+    },
+    "command-a": {
+      "pairs": "a50fd98a39d351cc194bc46937eefe8784e12bcfed9f49096d37d10b1ab7c9ce",
+      "linear": "091e92eda615f1e69d48c2b40307f0de51901407997d856662011db6e8996fd7",
+      "features": "f2269c0ea2e561750ca75822d34751fbad4dc0c2053f9e715c14fe94c65cc374"
+    },
+    "command-a-plus": {
+      "pairs": "18fb1a6d956a56d3758361bb0c333559569eda56969a059e39754eb10d2ba9a6",
+      "linear": "3e9b9261392b937651ebc743e3b15bc575f7ff73e9a0b06fe7ffa0ff033740d7",
+      "features": "e18073b5b7d1d830ba71f5abf31fb5a912aad2155f6007b712e767b7e963558c"
+    },
+    "mistral-large": {
+      "pairs": "54b48e3249c512e3e50828556234888b581a287f5eddc3ebe072e34dbd31d5bf",
+      "linear": "69c3ee6715d9ff2f184b00d539da9ca677efabba64b663508fd66d9af42ebd6f",
+      "features": "5b9de3041e676f11af5b1fc324c195db34870bbcef81f98363e17c355d6a9fbc"
+    },
+    "glm4": {
+      "pairs": "b06067a4f27c7290401047a5a7ad1fac7d1a1ff9c26bd91d4ff4bbc39007f791",
+      "linear": "226ff96ec4b2d920f03f1611ef45f64143eec2cd0b1e06746445ce5738f805e0",
+      "features": "6421c3bcd1bc1ef1cbe255d3811cec884e74914f2f6bbba68ca7ac197640fc25"
+    },
+    "mistral-small-3.1": {
+      "pairs": "4a41a5aae503710bed5b297ac422931d6f5c3b97bbf28c481075ffc1f8ebb2e2",
+      "linear": "fa5f3252e7d6be26f4422db8217383d8b3e93c952b307eacdd59fa6a33e20130",
+      "features": "c1423573e40100606bf2f1a809fad5b8b08d5edafc268ceea573d095cb2e2cd8"
+    }
+  }
+}
