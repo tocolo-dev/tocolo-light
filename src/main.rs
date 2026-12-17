@@ -4,22 +4,24 @@ use std::{
     io::{self, Read, Write},
     process::ExitCode,
 };
-use tocolo_light::{Estimator, Family, Mode};
+use tocolo_light::{Estimator, Family, Mode, v2};
 
 const HELP: &str = "Estimate raw text tokens locally.
 
-Usage: tocolo-light [--model ID] [--mode tiny|fast|balanced|full] [--json] [TEXT]
+Usage: tocolo-light [--v2] [--model ID] [--mode tiny|fast|balanced|full] [--json] [TEXT]
        tocolo-light [OPTIONS] --file PATH
        tocolo-light --families
 
 Without TEXT or --file, reads all stdin including any trailing newline.
 Use -- before a literal beginning with '-'. Defaults to o200k and balanced.
+Use --v2 for the experimental Rust scorer with larger sample budgets.
 All modes estimate. Full scans every byte. Chat framing and media are excluded.";
 
 fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let mut model = "o200k".to_owned();
     let mut mode = Mode::Balanced;
     let mut json = false;
+    let mut use_v2 = false;
     let mut text = None;
     let mut file = None;
     let mut args = env::args_os().skip(1);
@@ -32,6 +34,7 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
             }
             "--families" => return Ok(writeln!(out, "{}", Family::NAMES.join("\n"))?),
             "--json" => json = true,
+            "--v2" => use_v2 = true,
             "-m" | "--model" => {
                 model = args
                     .next()
@@ -67,6 +70,17 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let counter = Estimator::new(&model)?.with_mode(mode);
+    let experimental = if use_v2 {
+        let selected = match mode {
+            Mode::Balanced => v2::Mode::Balanced,
+            Mode::Fast => v2::Mode::Fast,
+            Mode::Full => v2::Mode::Full,
+            Mode::Tiny => v2::Mode::Tiny,
+        };
+        Some(v2::Estimator::from_family(counter.family()).with_mode(selected))
+    } else {
+        None
+    };
     let input = match (text, file) {
         (Some(text), None) => text,
         (None, Some(path)) => fs::read_to_string(path)?,
@@ -77,7 +91,18 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err("supply either TEXT or --file".into()),
     };
-    let result = counter.estimate(&input);
+    match experimental {
+        Some(c) => print_count(out, json, c.estimate(&input), c.mode().name()),
+        None => print_count(out, json, counter.estimate(&input), mode.name()),
+    }
+}
+
+fn print_count<M: Copy>(
+    mut out: impl Write,
+    json: bool,
+    result: tocolo_light::Estimate<M>,
+    mode: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     if json {
         // All string fields come from the fixed ASCII registry.
         writeln!(
@@ -87,7 +112,7 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
             result.quality,
             result.method,
             result.family.name(),
-            mode.name(),
+            mode,
             result.sampled_bytes,
             result.total_bytes,
             result.sampled()

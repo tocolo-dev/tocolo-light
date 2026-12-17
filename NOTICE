@@ -11,6 +11,14 @@ No external tokenizer, merge list, vocabulary, text corpus or model weights
 are bundled. See lab/README.md for the separate calibration and evaluation
 sources and their terms.
 
+Additional v2 calibration inputs include wordfreq 3.1.1 (Robyn Speer,
+https://doi.org/10.5281/zenodo.7199437), sentences by Tatoeba contributors,
+WikiText-2 by Merity et al. from Wikipedia contributors, and Three Kingdoms
+by Luo Guanzhong via Project Gutenberg. The lab also reads pinned source
+packages from DefinitelyTyped, Babel, Pydantic and Requests. The lab guide
+lists the upstream sources, attributions and conditions for access and reuse.
+The new runtime files hold integer rates derived from counts.
+
 MIT License
 
 Copyright (c) 2025 models.dev

@@ -70,3 +70,36 @@ fn rejects_ambiguous_inputs() {
     }
     assert_eq!(run(&[], b"\xff").status.code(), Some(2));
 }
+
+#[test]
+fn experimental_mode_is_explicit_and_reports_its_budget() {
+    let body = "δ€w".repeat(1000);
+    for (mode, scored) in [
+        ("tiny", 512),
+        ("fast", 2048),
+        ("balanced", 4096),
+        ("full", body.len()),
+    ] {
+        let out = run(&["--json", "--v2", "--mode", mode], body.as_bytes());
+        assert!(out.status.success());
+        let s = String::from_utf8(out.stdout).unwrap();
+        assert!(s.contains(r#""method":"tocolo-light-v2""#));
+        assert!(s.contains(r#""quality":"estimate""#));
+        assert!(s.contains(&format!(
+            r#""mode":"{mode}","sampled_bytes":{scored},"total_bytes":{},"sampled":{}"#,
+            body.len(),
+            scored < body.len()
+        )));
+    }
+    assert_eq!(
+        run(&["--v2", "--model", "qwen3", "123456"], b"").stdout,
+        b"6\n"
+    );
+    assert_eq!(
+        run(&["--v2", "--model", "invalid-model"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(run(&["--v2"], b"\xff").status.code(), Some(2));
+}

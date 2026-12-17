@@ -20,6 +20,7 @@ mod catalog;
 mod density;
 mod sample;
 mod scan;
+pub mod v2;
 
 use core::fmt;
 
@@ -116,7 +117,7 @@ impl Mode {
 
 /// A raw-text estimate. This excludes all request framing, tools and media.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Estimate {
+pub struct Estimate<M = Mode> {
     /// Estimated number of tokens. Zero for empty text.
     pub tokens: u64,
     /// Always `"estimate"`.
@@ -126,14 +127,14 @@ pub struct Estimate {
     /// Selected profile, after alias resolution.
     pub family: Family,
     /// Selected work budget.
-    pub mode: Mode,
+    pub mode: M,
     /// Number of bytes scored, excluding boundary checks and lookbehind.
     pub sampled_bytes: usize,
     /// Size of the input in UTF-8 bytes.
     pub total_bytes: usize,
 }
 
-impl Estimate {
+impl<M: Copy> Estimate<M> {
     /// Whether some of the payload was skipped.
     pub const fn sampled(self) -> bool {
         self.sampled_bytes < self.total_bytes

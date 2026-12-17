@@ -5,7 +5,41 @@ small Rust core scores patterns in the input. It has zero third-party
 dependencies, runs without `std`, allocates nothing per count and needs no
 tokenizer files, model weights, network access or credentials.
 
-**Start with balanced mode.** It scores at most 1,024 UTF-8 payload bytes.
+## New Rust estimator
+
+**Try v2 Balanced for new Rust code.** On 39,522 held-out prompts, replies,
+multilingual questions and passages, and source fragments, its token-weighted
+error was **3.01%** across 19 exact local reference tokenizers. V1 Balanced
+had 5.75% and Unicode characters divided by four had 27.54%.
+
+On one Apple silicon Mac, warm GPT-4o estimates were **11× to 45× faster**
+than regular Tocolo across the three sets, with 2.97% to 3.63% error.
+These are aggregate results. For GPT-4o inputs with at least 20 tokens,
+77.5% of individual estimates landed within 5% of the reference.
+[See the benchmarks, decision guide and failure cases.](docs/v2.md)
+
+```rust
+use tocolo_light::v2::{Estimator, Mode};
+
+let counter = Estimator::new("gpt-4o").unwrap();
+let result = counter.estimate("hello world");
+assert_eq!(result.tokens, 2);
+assert_eq!(result.method, "tocolo-light-v2");
+let quick = counter.with_mode(Mode::Fast);
+assert_eq!(quick.tokens("123456"), 2);
+```
+
+```sh
+cargo run --release --locked --offline -- --v2 --model gpt-4o --json 'hello world'
+```
+
+V2 is opt-in through Rust and the CLI. The existing top-level Rust API,
+the CLI without `--v2` and all language bindings keep their v1 behavior.
+This local prototype is separate from Tocolo. No packages have been published.
+
+## Existing v1 estimator
+
+**Start with balanced mode in v1.** It scores at most 1,024 UTF-8 payload bytes.
 On 6,082 independent texts across 19 exact local tokenizer references,
 balanced had **5.22% token-weighted absolute error**, versus **36.16%** for
 rounding the Unicode character count up after dividing by four. The evaluation
@@ -17,7 +51,7 @@ unusual formats are harder.
 This is a local 0.1.0 prototype derived from Tocolo 2.1.0. It has its own
 repository, CLI, APIs and artifacts. Package names are provisional.
 
-## Try it
+## Try v1
 
 With Rust 1.91 or newer, from the repository root, run
 
@@ -44,7 +78,7 @@ the [JavaScript package](docs/bindings.md). Switch families and modes or paste
 a document. Saved tokenizer counts apply only to the unedited examples with
 an exact local reference.
 
-## Choose a mode
+## Choose a v1 mode
 
 | Mode | Maximum scored payload | Multilingual error | English error | Long technical error | 16 KiB ASCII |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -86,7 +120,7 @@ context limit, count with the target tokenizer. All modes estimate **raw text
 only**. They exclude chat templates, tools, images, audio and provider billing
 rules. Light does not produce token IDs, boundaries or guaranteed bounds.
 
-## Rust
+## Rust v1
 
 ```rust
 use tocolo_light::{Estimator, Mode};

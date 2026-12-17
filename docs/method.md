@@ -1,5 +1,8 @@
 # How Tocolo Light estimates a count
 
+This page covers the v1 estimator used by the bindings. The [opt-in v2
+Rust scorer](v2.md) uses raw byte pairs and four-byte context corrections.
+
 Tocolo Light learns small numerical rules from the counts produced by
 Tocolo. At runtime, it resolves a profile, reads a bounded amount of text or
 the entire input, adds integer costs and rounds once. It never performs

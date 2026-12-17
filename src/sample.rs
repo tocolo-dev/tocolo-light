@@ -57,12 +57,12 @@ fn rounded_wide(score: i128, len: usize) -> u64 {
 // A single ASCII run has no ordinary start/end transition. For pure
 // numbers, use the family digit rate even when adjacent digits differ.
 #[derive(Clone, Copy)]
-enum Run {
+pub(crate) enum Run {
     Digit,
     Byte(u8),
 }
 impl Run {
-    fn candidate(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn candidate(bytes: &[u8]) -> Option<Self> {
         let first = bytes[0];
         let last = bytes[bytes.len() - 1];
         if first.is_ascii_digit() && last.is_ascii_digit() {
@@ -73,12 +73,18 @@ impl Run {
             None
         }
     }
-    fn matches(self, bytes: &[u8]) -> bool {
+    pub(crate) fn matches(self, bytes: &[u8]) -> bool {
         match self {
             Self::Digit => bytes.iter().all(u8::is_ascii_digit),
             Self::Byte(b) => bytes.iter().all(|&c| c == b),
         }
     }
+    pub(crate) fn for_family(self, family: Family, len: usize) -> u64 {
+        let w =
+            &RATES.as_chunks::<2>().0.as_chunks::<{ scan::EXPANDED }>().0[family.index() as usize];
+        self.tokens(w, len)
+    }
+
     fn tokens(self, w: &Table, len: usize) -> u64 {
         let b = match self {
             Self::Digit => b'0',

@@ -258,3 +258,155 @@ stay in `target/lab/peers/`. The [compiled runner](peers_compiled.py) checks
 the actual Go, Rust and JS results on every string. Diagnostics compare
 three TokenX articles and their paragraphs using the Kimi tokenizer.
 The last check reads only tracked files and needs no external Python packages.
+
+## Rust v2 experiments
+
+The [v2 results](../docs/v2.md) use the same pinned local reference, ABI
+family order and ASCII run probes as v1. The v2 fitting code reads only
+a dedicated calibration split. The old external, long, English, test and
+TokenX sets are now **development or validation** for v2. No labels from
+them enter either fit. Their raw strings are used to exclude overlap.
+The three new suites were measured after selecting and freezing the
+weights, byte steps, window widths and sampling budgets. Treat these
+suites as validation if their scores guide any subsequent development.
+
+### Staged data and credits
+
+Start with the v1 corpus, token counts, isolated reference, local assets
+and TokenX comparison above. The two `tokenx-*.json` input arrays under
+`target/lab/cost` and `target/lab/tokenx/tokenx.mjs` must be present.
+All raw data, cached tokenizer files and predictions remain under `target/`.
+Review upstream terms and attribution before any external distribution.
+
+The following files belong in `target/experiments/sources`.
+[v2_data.py](v2_data.py) and [v2_holdout.py](v2_holdout.py) specify SHA-256
+digests. Some sources change over time. Preserve the pinned snapshots when
+reproducing the run.
+
+| File | Source and use |
+| --- | --- |
+| `wordfreq.whl` | Robyn Speer, [wordfreq 3.1.1](https://pypi.org/project/wordfreq/3.1.1/), Python wheel. [Project citation](https://doi.org/10.5281/zenodo.7199437). Sampled frequency lists and generated phrases. The data notice cites CC BY-SA 4.0 and upstream acknowledgements including Google Books Ngrams. |
+| `<code>.tsv.bz2` | Sentences by [Tatoeba contributors](https://tatoeba.org/en/downloads) from the [per-language exports](https://downloads.tatoeba.org/exports/per_language/) using `<code>/<code>_sentences.tsv.bz2`. The download page lists CC BY 2.0 FR and a CC0 subset. Codes are ara, cmn, deu, ell, eng, fra, hin, jpn, kor, ron, rus, spa, tha, tur and vie. |
+| `wiki2.parquet` | [WikiText-2 raw v1 training partition](https://huggingface.co/datasets/Salesforce/wikitext/tree/main/wikitext-2-raw-v1), Wikipedia contributors and Merity, Xiong, Bradbury and Socher. See the [dataset card](https://huggingface.co/datasets/Salesforce/wikitext) for attribution and share-alike terms. |
+| `pg23950.txt` | Luo Guanzhong, [Three Kingdoms](https://www.gutenberg.org/ebooks/23950), Project Gutenberg UTF-8 text. |
+| `alpaca_data.json` | Evaluation only, [Stanford Alpaca](https://github.com/tatsu-lab/stanford_alpaca). Its research dataset carries a CC BY-NC 4.0 notice. No prompts or responses were used for training or included in the release files. |
+| `MLQA_V1.zip` | Evaluation only, [MLQA](https://github.com/facebookresearch/MLQA), Lewis et al. and Wikipedia contributors, [v1 archive](https://dl.fbaipublicfiles.com/MLQA/MLQA_V1.zip). The dataset notice lists CC BY-SA 3.0. |
+
+Stage the following under `target/experiments/code`. Keep npm and Cargo
+archives intact. For each Python directory place the contents of the
+named package inside its versioned folder, with `__init__.py` directly
+in that folder. [v2_sources.py](v2_sources.py) hashes sorted relative
+paths and content for every `.py` file. The code is read only as data.
+
+| Stage | Files |
+| --- | --- |
+| Fit | [types-node-22.20.1.tgz](https://registry.npmjs.org/@types/node/-/node-22.20.1.tgz), [babel-parser-7.29.0.tgz](https://registry.npmjs.org/@babel/parser/-/parser-7.29.0.tgz), [pydantic-2.12.5](https://pypi.org/project/pydantic/2.12.5/) and [requests-2.32.5](https://pypi.org/project/requests/2.32.5/) |
+| Evaluate | [zod-4.4.3.tgz](https://registry.npmjs.org/zod/-/zod-4.4.3.tgz), [click-8.3.1](https://pypi.org/project/click/8.3.1/), [chrono-0.4.45.crate](https://crates.io/crates/chrono/0.4.45), [clap_builder-4.6.7.crate](https://crates.io/crates/clap_builder/4.6.7), [hashbrown-0.17.2.crate](https://crates.io/crates/hashbrown/0.17.2), [rayon-1.12.0.crate](https://crates.io/crates/rayon/1.12.0) |
+
+### Calibration and checks
+
+`PY_V2` is CPython 3.12.12 with NumPy 2.5.5, SciPy 1.18.0, msgpack 1.1.2
+and PyArrow 26.0.1. `python3` for the independent checks is CPython 3.13.1
+with tiktoken 0.14.0 and its cached encodings. The local source tree is
+sufficient to run the Rust counter and its tests without any of these inputs.
+
+`v2_data.py` retains 485,108 rows after removing 70,150 blanks or duplicates
+and 200 overlapping passages. A protected passage contributes lowercase,
+whitespace-normalized 96-character spans at stride 24. Each candidate is
+checked at every position. This catches every shared normalized span of at
+least 119 characters. Shorter matches can remain. The scalar-run fit
+separately probes 66,432 repeated inputs of length 48 scalars.
+
+[v2_fit.py](v2_fit.py) builds sparse count matrices with a class prior,
+65,536 raw byte pairs and 131,072 four-byte hash buckets. It solves a
+regularized, weighted least squares problem for each step size using
+56 preconditioned conjugate-gradient iterations. All 26 profiles share the
+design, with separate target counts. The class prior is folded into the pair
+table before rounding. Pairs use little-endian signed 16-bit units of 1/4096
+token. Corrections use signed 8-bit units of 1/32 token. Export fails on
+overflow. The fit depends on the pinned data, row order and numerical stack.
+
+```sh
+export CARGO_NET_OFFLINE=true
+export PY_V2=/path/to/python-with-v2-lab-dependencies
+"$PY_V2" lab/v2_data.py
+"$PY_V2" lab/v2_fit.py --check
+"$PY_V2" lab/v2_runs.py --check
+"$PY_V2" lab/v2_holdout.py
+python3 lab/crosscheck.py v2/alpaca v2/mlqa v2/code
+python3 lab/v2_sizes.py
+"$PY_V2" lab/v2_benchmark.py prepare parallel serial node mixed structured
+"$PY_V2" lab/v2_report.py
+```
+
+The `--check` steps compare regenerated tables byte for byte. Omitting
+`--check` writes candidate tables to `target/lab/v2` for separate review.
+The final command writes [v2.json](../docs/v2.json). To verify a saved
+local run with its original raw batches, use `lab/v2_report.py --check`.
+Timings change on rerun. For the named evaluation and validation sets,
+the report compares timed v1 Balanced and all four v2 predictions with
+the separate evaluator. It also checks every timed regular count against
+its labels and verifies sampled results where all calls used the fallback.
+The size series uses independent tiktoken recounts of complete blocks,
+including any changed boundary counts.
+
+The mixed experiment runs the parallel reference on two arrangements of
+the same source material. [v2_sizes.py](v2_sizes.py) takes a seeded random
+proportion of the three fresh corpora, divides each section into eight pieces
+and changes their order while preserving the number of separators. No piece
+is reused within a given size and layout. The same sources are reused across
+sizes. The report records the absolute change in signed relative error in
+percentage points for each layout pair, summarized by median and maximum.
+
+The structured experiment uses six seeded format tests with 256 inputs
+each. They cover 1, 4, 12 and 32 records. JSON variants and nested calls
+reuse English evaluation strings. Logs, decimal CSV and random Base64
+are generated independently. All are raw text, including the JSON wrappers.
+The regular counts must match tiktoken on each complete input.
+
+[v2_holdout.py](v2_holdout.py) starts with 15,000 random Alpaca pairs, 640
+monolingual MLQA pairs per language and nonoverlapping source fragments
+from six projects. It rejects normalized duplicates and applies the same
+passage check to previous data, the v2 fit and prior evaluation examples.
+After filtering, there are 29,442 English inputs, 8,948 MLQA inputs and
+1,132 code inputs. Pairs need not survive together. There are no new
+parameters fitted to these sets.
+
+For the [additional peer comparison](../docs/v2-peers.json), complete the
+previous peer setup including `target/lab/peers/matrices.json`, then run
+`python3 lab/v2_peers.py --check`. The script also checks the Kimi
+reference against the independent encoding on every fresh text.
+
+### Optional CPU experiments
+
+The [kernel comparison](v2_kernels.rs) checks identical interior sums
+before timing. Each result line lists the input, text count, bytes and four
+median nanosecond times in order. These cover scalar, four-lane hashing,
+a split from inside a running two-thread pool and a split submitted from
+outside the pool. Only the experimental workspace needs these crates.
+Repeat three times and take the median for each column.
+
+```sh
+mkdir -p target/lab/v2/kernels
+cat > target/lab/v2/kernels/Cargo.toml <<'EOF'
+[workspace]
+[package]
+name = "v2-kernels"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[dependencies]
+fearless_simd = "=1.3.0"
+rayon = "=1.12.0"
+serde_json = "1"
+[profile.release]
+lto = "thin"
+[[bin]]
+name = "v2-kernels"
+path = "../../../../lab/v2_kernels.rs"
+EOF
+cd target/lab/v2/kernels
+cargo run --release --offline -- \
+  ../bench/alpaca.json ../bench/mlqa.json ../bench/code.json \
+  ../sizes/t512.json ../sizes/t1024.json ../sizes/t8192.json ../sizes/t128000.json
+```
