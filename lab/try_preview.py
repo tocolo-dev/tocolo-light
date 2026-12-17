@@ -10,6 +10,7 @@ from pathlib import Path
 
 import audit_runner
 import boundary_count
+import machine_preview
 import preview
 from boundary_count import EXACT
 from panel_references import model
@@ -26,16 +27,34 @@ LABELS = {
 }
 
 
-def compare(i, raw, *, exact=False, revised=False):
+def compare(i, raw, *, exact=False, revised=False, candidate=False):
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ValueError(f"Expected UTF-8 at byte {error.start}") from None
-    if not all(
-        path.is_file() for path in preview.filenames(i, revised=revised).values()
-    ):
+    paths = (
+        machine_preview.filenames(i)
+        if candidate
+        else preview.filenames(i, revised=revised)
+    )
+    if not all(path.is_file() for path in paths.values()):
         raise ValueError("Generate preview parameters first. See docs/preview.md")
-    if revised:
+    if candidate:
+        # The older audit harness supplies the V2 and length controls.
+        # Get all three candidate counts from the actual embedded CLI so
+        # the GLM numeric rule and the streaming code match the archive.
+        exe = machine_preview.build(i)
+        estimates, _ = audit_runner.predict(i, [text], prefix="machine")
+        for key, flags in (
+            ("fast", ("--fast",)),
+            ("balanced", ()),
+            ("incremental", ("--stream",)),
+        ):
+            value = machine_preview.count(exe, raw, *flags)
+            if i not in (16, 22):
+                assert value == estimates[key][0]
+            estimates[key] = (value,)
+    elif revised:
         preview.verify(i, revised=True)
         # Evaluate these same tables using the original six-byte loop.
         # The lab checks the faster loop separately against these counts.
@@ -45,7 +64,11 @@ def compare(i, raw, *, exact=False, revised=False):
     result = {
         "family": PROFILES[i][0],
         "model": model(i),
-        "calibration": "revised" if revised else "original",
+        "calibration": "candidate"
+        if candidate
+        else "revised"
+        if revised
+        else "original",
         "utf8_bytes": len(raw),
         "characters": len(text),
         "quality": "estimate",
@@ -69,8 +92,8 @@ def display(row):
     columns = f"{'Difference':>14} {'Absolute error':>16}" if truth is not None else ""
     print(f"{'Method':<21}{'Tokens':>12}{columns}")
     for key, name in LABELS.items():
-        if row["calibration"] == "revised":
-            name = name.replace("Preview", "Revised")
+        if row["calibration"] != "original":
+            name = name.replace("Preview", row["calibration"].title())
         value = row["estimates"][key]
         diff = ""
         if truth is not None:
@@ -91,8 +114,14 @@ def main():
         help="include regular Tocolo using the offline reference cache",
     )
     cli.add_argument("--json", action="store_true")
-    cli.add_argument(
+    editions = cli.add_mutually_exclusive_group()
+    editions.add_argument(
         "--revised", action="store_true", help="compare the revised preview"
+    )
+    editions.add_argument(
+        "--candidate",
+        action="store_true",
+        help="compare the synthetic calibration and numeric guard",
     )
     args = cli.parse_args()
     if not __debug__:
@@ -109,7 +138,11 @@ def main():
     idx = next(i for i in EXACT if PROFILES[i][0] == args.family)
     try:
         result = compare(
-            idx, sys.stdin.buffer.read(), exact=args.reference, revised=args.revised
+            idx,
+            sys.stdin.buffer.read(),
+            exact=args.reference,
+            revised=args.revised,
+            candidate=args.candidate,
         )
     except (ValueError, FileNotFoundError) as error:
         cli.error(str(error))

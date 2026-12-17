@@ -1,0 +1,16 @@
+{
+  "machine16": {
+    "texts.jsonl": "e82ea75415ada831689c2ab4152b0bc1da2e6021062394f0b09b199e2fdcc822",
+    "labels.tsv": "d315b75ca00df85f02c8c1ea94bab03133870c90c34a5307f101924e0b3872e9",
+    "groups.json": "461ae20a93b469aa4461869daba488fe5c170ad6b66284d6f39fedd182642fc3",
+    "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+    "excluded.json": "0a3d2c3209d343bdebfca0ce531085e738d19c249f92e49a91adcf1d62663516"
+  },
+  "confirm16": {
+    "texts.jsonl": "ac98b65d380412be15ae24d1751bedb999523229d345af43cb8f3a50b19d2965",
+    "labels.tsv": "4390f79a252db588d605ea3740b5383363268455552adf77f6cc8da16d7d09c8",
+    "groups.json": "01febff805f47255f797837f06ed2f6bcd2c9a208c8334c7be53f653329ec3d9",
+    "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+    "excluded.json": "d01b6f6a6436b84811e5bf5c9002f2dd4f1f7f5a9623eb7af50cb37854531347"
+  }
+}

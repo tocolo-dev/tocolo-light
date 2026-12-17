@@ -7,6 +7,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import machine_preview
 import preview
 from boundary_count import EXACT
 from energy import digest
@@ -70,8 +71,14 @@ fn main() {
 """
 
 
-def contents(i, *, revised=False):
-    work = preview.destination(i, revised=revised)
+def contents(i, *, revised=False, candidate=False):
+    if candidate:
+        work = machine_preview.destination(i)
+        expected = machine_preview.verify(i)
+        revised = True
+    else:
+        work = preview.destination(i, revised=revised)
+        expected = preview.verify(i, revised=revised)
     extra = (
         (
             "src/revised.rs",
@@ -82,13 +89,21 @@ def contents(i, *, revised=False):
         if revised
         else ()
     )
+    if candidate:
+        extra += ("light/src/v2/numbers.rs",)
     files = {name: (work / name).read_bytes() for name in INCLUDE + extra}
     # This local crate is an implementation detail of the prototype.
     manifest = (work / "light/Cargo.toml").read_text().split("readme =")[0]
     assert 'name = "tocolo-light"' in manifest
     files["light/Cargo.toml"] = (manifest + "publish = false\n").encode()
     family = PROFILES[i][0]
-    edition = "revised preview" if revised else "original preview"
+    edition = (
+        "candidate"
+        if candidate
+        else "revised preview"
+        if revised
+        else "original preview"
+    )
     main = "revised" if revised else "preview"
     files["README.md"] = f"""# Tocolo Light internal {edition} for {family}
 
@@ -140,10 +155,17 @@ the entire fragment even on long inputs. See consumer.rs for an example.
 }
 """
         )
+    if candidate:
+        files["README.md"] += b"""
+This candidate includes extra calibration on synthetic structured text.
+GLM-4 and GLM-5 use the repeated-digit shortcut only for repeated copies
+of the same digit in the inspected bytes. The two original preview
+editions remain available in the lab for comparison.
+"""
     files["consumer.rs"] = client.encode()
     files["CALIBRATION.md"] = (ROOT / "lab/README.md").read_bytes()
-    for name, expected in preview.verify(i, revised=revised).items():
-        assert hashlib.sha256(files["src/" + name]).hexdigest() == expected
+    for name, sha in expected.items():
+        assert hashlib.sha256(files["src/" + name]).hexdigest() == sha
     return files
 
 
@@ -156,7 +178,7 @@ def write(path, files):
             z.writestr(item, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
 
 
-def test(i, path, files, *, revised=False):
+def test(i, path, files, *, revised=False, candidate=False):
     with tempfile.TemporaryDirectory(dir=preview.FOLDER) as folder:
         temp = Path(folder)
         with zipfile.ZipFile(path) as z:
@@ -174,7 +196,11 @@ def test(i, path, files, *, revised=False):
                 cwd=package,
                 check=True,
             )
-        preview.smoke(i, package / "target/release/light-preview", revised=revised)
+        exe = package / "target/release/light-preview"
+        if candidate:
+            machine_preview.smoke(i, exe)
+        else:
+            preview.smoke(i, exe, revised=revised)
         project = temp / "consumer"
         (project / "src").mkdir(parents=True)
         (project / "Cargo.toml").write_text(CONSUMER)
@@ -184,18 +210,21 @@ def test(i, path, files, *, revised=False):
         )
 
 
-def archive(i, *, revised=False):
-    preview.build(i, revised=revised)
-    files = contents(i, revised=revised)
+def archive(i, *, revised=False, candidate=False):
+    if candidate:
+        machine_preview.build(i)
+    else:
+        preview.build(i, revised=revised)
+    files = contents(i, revised=revised, candidate=candidate)
     family = PROFILES[i][0]
-    name = "revised" if revised else "preview"
+    name = "candidate" if candidate else "revised" if revised else "preview"
     path = ROOT / "dist" / "research" / f"tocolo-light-{name}-{family}.zip"
     with tempfile.TemporaryDirectory(dir=preview.FOLDER) as folder:
-        candidate = Path(folder) / path.name
-        write(candidate, files)
-        test(i, candidate, files, revised=revised)
+        staging = Path(folder) / path.name
+        write(staging, files)
+        test(i, staging, files, revised=revised, candidate=candidate)
         path.parent.mkdir(parents=True, exist_ok=True)
-        candidate.replace(path)
+        staging.replace(path)
     checksum = digest(path)
     path.with_suffix(".zip.sha256").write_text(f"{checksum}  {path.name}\n")
     print(path, path.stat().st_size, checksum)
@@ -206,10 +235,14 @@ if __name__ == "__main__":
     cli.add_argument(
         "--family", choices=[PROFILES[i][0] for i in EXACT], default="o200k"
     )
-    cli.add_argument("--revised", action="store_true")
+    editions = cli.add_mutually_exclusive_group()
+    editions.add_argument("--revised", action="store_true")
+    editions.add_argument("--candidate", action="store_true")
     args = cli.parse_args()
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
     archive(
-        next(i for i in EXACT if PROFILES[i][0] == args.family), revised=args.revised
+        next(i for i in EXACT if PROFILES[i][0] == args.family),
+        revised=args.revised,
+        candidate=args.candidate,
     )

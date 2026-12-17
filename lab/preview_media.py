@@ -7,6 +7,7 @@ import subprocess
 from collections import defaultdict
 
 import audit_runner
+import machine_preview
 import media_benchmark as media
 import panel_report
 import preview
@@ -40,10 +41,10 @@ def request(exe, model, parts, text, *, mode="balanced", valid=True):
     return row
 
 
-def fixture_check(exes):
+def fixture_check(exes, prefix=None):
     cases = defaultdict(list)
     sample = "Describe the attached example. 🌇\n"
-    control = {i: audit_runner.predict(i, [sample])[0] for i in exes}
+    control = {i: audit_runner.predict(i, [sample], prefix=prefix)[0] for i in exes}
     for kind, model, parts, expected in media.fixtures():
         if kind.startswith("gemini"):
             # These archived models map to proxy text tables. The media lab
@@ -92,14 +93,17 @@ def fixture_check(exes):
     return {g: media.stats(pairs) for g, pairs in cases.items()}
 
 
-def compare(rows):
+def compare(rows, prefix=None):
     table = defaultdict(list)
     for i, text, count, media_count in rows:
         table[i].append((text, count, media_count))
     pairs = {k: [] for k in MODES}
     for i, group in table.items():
         strings, _, _ = zip(*group, strict=True)
-        pred, _ = audit_runner.predict(i, strings)
+        # Only Gemma and Llama processor families here.
+        # Neither uses the GLM numeric rule. Reuse the independent loop.
+        assert i in (5, 8)
+        pred, _ = audit_runner.predict(i, strings, prefix=prefix)
         for k in MODES:
             for n, (_, y, m) in zip(pred[k], group, strict=True):
                 pairs[k].append((n, y, m))
@@ -112,7 +116,7 @@ def compare(rows):
     }
 
 
-def report():
+def report(*, revised=False, candidate=False):
     checks, independent, _, texts, _ = panel_report.data()
     assert all(r["differences"] == 0 for r in checks["checks"].values())
     earlier = json.loads(media.REPORT.read_bytes())
@@ -121,13 +125,22 @@ def report():
         p.name: digest(p)
         for p in (media.IMAGES, media.AUDIO, media.USAGE, media.RECORDINGS)
     }
-    exes = {i: preview.build(i) for i in (0, 5, 8)}
-    fixtures = fixture_check(exes)
+    prefix = "machine" if candidate else "technical" if revised else None
+    if candidate:
+        exes = {i: machine_preview.build(i) for i in (0, 5, 8)}
+        params = {PROFILES[i][0]: machine_preview.verify(i) for i in exes}
+    else:
+        exes = {i: preview.build(i, revised=revised) for i in (0, 5, 8)}
+        params = {PROFILES[i][0]: preview.verify(i, revised=revised) for i in exes}
+    fixtures = fixture_check(exes, prefix)
     for k, result in fixtures.items():
         assert result == earlier["recorded_and_documented"][k]
     images = compare(
-        (5 if name == media.GEMMA else 8, text, truth, value)
-        for (name, _, text), truth, value in media.mixed()
+        (
+            (5 if name == media.GEMMA else 8, text, truth, value)
+            for (name, _, text), truth, value in media.mixed()
+        ),
+        prefix,
     )
     old = earlier["timing"]["mixed"]["errors"]
     assert images["v2balanced"] == {"text": old["text"], "total": old["mixed"]}
@@ -138,8 +151,11 @@ def report():
     ]
     assert len(valid) == 185
     audio = compare(
-        (5, texts[j], independent[j][5], valid[n % len(valid)])
-        for n, j in enumerate(random.Random(12004).sample(range(len(texts)), 8192))
+        (
+            (5, texts[j], independent[j][5], valid[n % len(valid)])
+            for n, j in enumerate(random.Random(12004).sample(range(len(texts)), 8192))
+        ),
+        prefix,
     )
     for kind, case in (("images", images), ("audio", audio)):
         for name, r in case.items():
@@ -149,7 +165,7 @@ def report():
         "reference": BASE,
         "text_counts": checks["digest"],
         "metadata": earlier["sources"],
-        "params": {PROFILES[i][0]: preview.verify(i) for i in exes},
+        "params": params,
         "cli_cases": fixtures,
         "images": images,
         "audio": audio,
@@ -159,7 +175,19 @@ def report():
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--check", action="store_true")
+    variants = cli.add_mutually_exclusive_group()
+    variants.add_argument("--revised", action="store_true")
+    variants.add_argument("--candidate", action="store_true")
     args = cli.parse_args()
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
-    export(REPORT, report(), args.check)
+    name = "candidate" if args.candidate else "revised" if args.revised else "preview"
+    result = report(revised=args.revised, candidate=args.candidate)
+    if name != "preview":
+        original = json.loads(REPORT.read_bytes())
+        for key in ("cli_cases", "text_counts", "metadata"):
+            assert result[key] == original[key]
+        for kind in ("audio", "images"):
+            for op in ("v2balanced", "bytes4", "chars4"):
+                assert result[kind][op] == original[kind][op]
+    export(REPORT.with_name(f"{name}-media.json"), result, args.check)
