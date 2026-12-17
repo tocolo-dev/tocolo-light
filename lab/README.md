@@ -1219,3 +1219,117 @@ The [study](../docs/queries.md) uses a new input manifest, independent
 labels, a snapshot of all scoring parameters and a fixed set of
 comparisons. The validation stage checks agreement on the prior
 workloads first. The timing stage compares a subset of four families.
+
+### Prefix matching and bounded dictionary scans
+
+Run these after the synthetic query experiment. They use its frozen
+inputs, dictionaries and controls. The Rust tests cover variable prefix
+lengths, collisions, NULs and fractional coverage of pieces at either
+end of an interior window.
+
+```sh
+python3 lab/jump_benchmark.py test validation
+"$PY_V2" lab/jump_report.py validation
+python3 lab/jump_benchmark.py measure
+"$PY_V2" lab/jump_report.py report
+"$PY_V2" lab/jump_report.py report --check
+```
+
+The [analysis](../docs/windows.md) checks equality with the control
+dictionary on all inputs, before any timing. It includes changes caused
+by fingerprint collisions and by switching estimators at fixed lengths.
+
+### Training with titles and table definitions
+
+Use the pinned [public Daily Papers JSON](https://huggingface.co/datasets/hysts-bot-data/daily-papers/resolve/6a0392e73604480054ed684c1343d4149c15682d/data.json)
+as `target/experiments/panels/external/new/papers.json`. Only the title
+field is used. The other examples are generated locally. The overlap
+filter includes the full syntax and science test above. All previous
+inputs must be staged before generating this calibration extension.
+
+```sh
+"$PY_V2" lab/technical_inputs.py
+"$PY_V2" lab/technical_fit.py spans fast balanced extra
+"$PY_V2" lab/technical_fit.py fast balanced extra --check
+"$PY_V2" lab/stencil_fit.py ahead behind every rim outer case
+"$PY_V2" lab/block_fit.py plain tag direct
+python3 lab/stencil_benchmark.py test validation
+"$PY_V2" lab/stencil_report.py validation
+"$PY_V2" lab/stencil_report.py validation --check
+python3 lab/stencil_benchmark.py measure
+"$PY_V2" lab/stencil_report.py report
+"$PY_V2" lab/stencil_report.py report --check
+```
+
+The first fit generates 19 families. The alternate projections and
+two-pair corrections start with six. Use `--group rest` for the other
+13 families after choosing a layout. The [layout checks](../docs/stencil.md)
+compare independent Python sums and Rust counts on the same calibration
+tables. All of the panels in this step are validation data.
+
+For a prepared checkout, `python3 lab/preview.py --revised --test`
+checks and builds the two-mode o200k revision. The revised tables have
+a separate [hash manifest](revised_parameters.json), build directory
+and archive path. Use `python3 lab/preview_archive.py --revised` for
+the local source archive. Select another family with `--family`.
+
+### Independent programming, SQL and translation test
+
+Use the files below under `target/experiments/panels/external/final/`.
+The [reader](field_inputs.py) checks each digest before creating the
+panel. These are test inputs only. Keep them and all raw counts local.
+
+* [corpus.jsonl](https://huggingface.co/datasets/mteb/cqadupstack-programmers/resolve/339629ee116f204b54b1cfd50b9084199a6d415c/corpus.jsonl)
+* [sql.json](https://huggingface.co/datasets/b-mc2/sql-create-context/resolve/9d80a6a118b838d9defc3798d659a54a2ac2ff37/sql_create_context_v4.json)
+* [PAWS-X test splits](https://huggingface.co/datasets/google-research-datasets/paws-x/tree/4cd8187c404bda33cb1f62b49b001115862acf37)
+  from `LANG/test-00000-of-00001.parquet` for `de en es fr ja ko zh`.
+  Save each as `LANG.parquet`.
+
+Run after the technical extension, the six-family pilot and the
+[original adapter experiment](../docs/bridge.md). The adapter build,
+measurement and peer commands should use the same Python interpreter.
+The reporting steps use the numerical environment. Meter only one
+process at a time with other heavy work stopped.
+
+```sh
+"$PY_V2" lab/stencil_fit.py behind --group rest
+"$PY_V2" lab/block_fit.py plain --group rest
+"$PY_V2" lab/stencil_fit.py behind --group all --check
+"$PY_V2" lab/block_fit.py plain --group all --check
+"$PY_V2" lab/field_inputs.py
+python3 lab/field_references.py
+python3 lab/field_benchmark.py test adapters freeze validation
+"$PY_V2" lab/field_report.py validation
+"$PY_V2" lab/field_report.py validation --check
+python3 lab/field_benchmark.py score
+"$PY_V2" lab/field_report.py scores
+"$PY_V2" lab/field_report.py scores --check
+python3 lab/field_benchmark.py measure bridge peers
+"$PY_V2" lab/field_report.py report
+"$PY_V2" lab/field_report.py report --check
+```
+
+The [field report](../docs/field.md) checks the frozen build and tables,
+verifies controls against earlier panels, and keeps translations and
+related fields together for the paired bootstrap. The two adapters
+use the revised o200k parameters. The original adapter test stays
+available with its own executable, tables and validation files.
+
+### Reusing both sides of a prompt
+
+The [composition test](../docs/splice.md) uses existing mixed test
+texts as material for synthetic requests. These are validation inputs
+only. Run after the mixed test and technical extension. The program
+prepares the outer fragments separately, then checks every join order
+and a fresh insertion against an unsampled scan. Full tokenizers supply
+reference counts and the regular Tocolo baseline.
+
+```sh
+python3 lab/splice_benchmark.py test
+python3 lab/splice_inputs.py
+python3 lab/splice_benchmark.py validation
+"$PY_V2" lab/splice_report.py validation
+python3 lab/splice_benchmark.py measure
+"$PY_V2" lab/splice_report.py report
+"$PY_V2" lab/splice_report.py report --check
+```

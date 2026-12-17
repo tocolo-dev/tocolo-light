@@ -49,6 +49,14 @@ class TryPreviewTest(unittest.TestCase):
             self.assertIn(col, rendered)
             self.assertEqual("Tocolo counted" in rendered, ref is not None)
             self.assertNotIn("🙂", rendered)
+        with patch.object(tool.preview, "verify") as verify:
+            newer = tool.compare(0, src.encode(), revised=True)
+            verify.assert_called_once_with(0, revised=True)
+            predict.assert_called_with(0, [src], prefix="technical")
+            self.assertEqual(newer["calibration"], "revised")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                tool.display(newer)
+            self.assertIn("Revised Balanced", out.getvalue())
 
 
 if __name__ == "__main__":

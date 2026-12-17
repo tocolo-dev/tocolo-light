@@ -70,15 +70,27 @@ fn main() {
 """
 
 
-def contents(i):
-    work = preview.destination(i)
-    files = {name: (work / name).read_bytes() for name in INCLUDE}
+def contents(i, *, revised=False):
+    work = preview.destination(i, revised=revised)
+    extra = (
+        (
+            "src/revised.rs",
+            "src/splice.rs",
+            "light/src/v2/fold.rs",
+            "light/src/v2/boundary/stream/splice.rs",
+        )
+        if revised
+        else ()
+    )
+    files = {name: (work / name).read_bytes() for name in INCLUDE + extra}
     # This local crate is an implementation detail of the prototype.
     manifest = (work / "light/Cargo.toml").read_text().split("readme =")[0]
     assert 'name = "tocolo-light"' in manifest
     files["light/Cargo.toml"] = (manifest + "publish = false\n").encode()
     family = PROFILES[i][0]
-    files["README.md"] = f"""# Tocolo Light internal preview for {family}
+    edition = "revised preview" if revised else "original preview"
+    main = "revised" if revised else "preview"
+    files["README.md"] = f"""# Tocolo Light internal {edition} for {family}
 
 Local experiment. Keep the archive private. Do not publish it.
 
@@ -95,7 +107,7 @@ target/release/light-preview --help
 The library is `tocolo_light_preview`. Select `Estimator::new(FAMILY)`
 or use a supported model ID from this family. Other families are rejected.
 The example in `consumer.rs` imports the library from Rust. Use this
-directory as a path dependency. See `src/preview.rs` and `src/media.rs`
+directory as a path dependency. See `src/{main}.rs` and `src/media.rs`
 for the API and `CALIBRATION.md` for data sources and experiment details.
 The underlying source came from the separate Tocolo Light lab. The lab
 commands and their relative links assume the full lab checkout.
@@ -106,9 +118,31 @@ hard limit. The two counting modes share integer calibration tables.
 The live count processes every byte, so long messages can differ from a
 single sampled count. Never sum independently rounded chunk estimates.
 """.encode()
-    files["consumer.rs"] = CLIENT.encode()
+    client = CLIENT
+    if revised:
+        files["README.md"] += b"""
+The revised edition includes reusable summaries. Use one composer for
+all the pieces you intend to join. Summaries include raw boundary bytes
+and should stay as private as the text. Preparing a summary processes
+the entire fragment even on long inputs. See consumer.rs for an example.
+"""
+        end = client.rindex("}")
+        client = (
+            client[:end]
+            + """    let model = c.balanced_composer();
+    let greeting = model.prepare("Hello, ");
+    let name = model.prepare("世界");
+    let end = model.prepare("! 🌱");
+    assert_eq!(greeting.with_insert("世界", &end).unwrap(), e.tokens);
+    let joined = greeting.join(&name).unwrap().join(&end).unwrap();
+    assert_eq!(joined.tokens(), e.tokens);
+    assert!(!joined.estimate().sampled());
+}
+"""
+        )
+    files["consumer.rs"] = client.encode()
     files["CALIBRATION.md"] = (ROOT / "lab/README.md").read_bytes()
-    for name, expected in preview.verify(i).items():
+    for name, expected in preview.verify(i, revised=revised).items():
         assert hashlib.sha256(files["src/" + name]).hexdigest() == expected
     return files
 
@@ -122,7 +156,7 @@ def write(path, files):
             z.writestr(item, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
 
 
-def test(i, path, files):
+def test(i, path, files, *, revised=False):
     with tempfile.TemporaryDirectory(dir=preview.FOLDER) as folder:
         temp = Path(folder)
         with zipfile.ZipFile(path) as z:
@@ -140,25 +174,26 @@ def test(i, path, files):
                 cwd=package,
                 check=True,
             )
-        preview.smoke(i, package / "target/release/light-preview")
+        preview.smoke(i, package / "target/release/light-preview", revised=revised)
         project = temp / "consumer"
         (project / "src").mkdir(parents=True)
         (project / "Cargo.toml").write_text(CONSUMER)
-        (project / "src/main.rs").write_text(CLIENT)
+        (project / "src/main.rs").write_bytes(files["consumer.rs"])
         subprocess.run(
             ["cargo", "run", "--offline", "--release"], cwd=project, check=True
         )
 
 
-def archive(i):
-    preview.build(i)
-    files = contents(i)
+def archive(i, *, revised=False):
+    preview.build(i, revised=revised)
+    files = contents(i, revised=revised)
     family = PROFILES[i][0]
-    path = ROOT / "dist" / "research" / f"tocolo-light-preview-{family}.zip"
+    name = "revised" if revised else "preview"
+    path = ROOT / "dist" / "research" / f"tocolo-light-{name}-{family}.zip"
     with tempfile.TemporaryDirectory(dir=preview.FOLDER) as folder:
         candidate = Path(folder) / path.name
         write(candidate, files)
-        test(i, candidate, files)
+        test(i, candidate, files, revised=revised)
         path.parent.mkdir(parents=True, exist_ok=True)
         candidate.replace(path)
     checksum = digest(path)
@@ -171,7 +206,10 @@ if __name__ == "__main__":
     cli.add_argument(
         "--family", choices=[PROFILES[i][0] for i in EXACT], default="o200k"
     )
+    cli.add_argument("--revised", action="store_true")
     args = cli.parse_args()
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
-    archive(next(i for i in EXACT if PROFILES[i][0] == args.family))
+    archive(
+        next(i for i in EXACT if PROFILES[i][0] == args.family), revised=args.revised
+    )

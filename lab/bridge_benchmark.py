@@ -19,7 +19,7 @@ from panel_references import CURRENT
 from profiles import BASE, ROOT
 
 DIR = OUT / "bridge"
-NATIVE = DIR / "bindings/native"
+REVISED = OUT / "revised-bridge"
 REPORT = ROOT / "docs/bridge.json"
 GROUPS = ("transfer", "challenge", "8192", "128000")
 BOTH = ("fast", "balanced", "fast_bytes", "balanced_bytes", "details_fast", "bytes4")
@@ -113,57 +113,87 @@ def javascript_adapter(src):
     )
 
 
-def build():
+def excerpt(text, revised):
+    return text.replace("light-preview-", "light-revised-") if revised else text
+
+
+def build(*, revised=False):
     source = ROOT / "bindings/native"
-    preview.verify(0)
-    lib = preview.core(NATIVE)
+    folder = REVISED if revised else DIR
+    native = folder / "bindings/native"
+    preview.verify(0, revised=revised)
+    lib = preview.core(native, revised=revised)
     manifest = replace(
         (source / "Cargo.toml").read_text(),
         [('path = "../.."', f"path = {json.dumps(str(lib))}")],
     )
     release = (ROOT / "Cargo.toml").read_text().split("[profile.release]", 1)[1]
     put(
-        NATIVE / "Cargo.toml",
+        native / "Cargo.toml",
         (manifest + "\n[workspace]\n[profile.release]" + release).encode(),
     )
-    put(NATIVE / "build.rs", (source / "build.rs").read_bytes())
-    put(NATIVE / "src/lib.rs", rust((source / "src/lib.rs").read_text()).encode())
-    put(NATIVE / "src/preview.rs", (ROOT / "lab/preview.rs").read_bytes())
-    for name, path in preview.filenames(0).items():
-        put(NATIVE / "src" / name, path.read_bytes())
+    put(native / "build.rs", (source / "build.rs").read_bytes())
+    src = rust((source / "src/lib.rs").read_text())
+    if revised:
+        src = replace(
+            src, [("pub mod preview;", '#[path = "revised.rs"]\npub mod preview;')]
+        )
+        put(native / "src/revised.rs", (ROOT / "lab/revised.rs").read_bytes())
+    put(native / "src/lib.rs", src.encode())
+    put(native / "src/preview.rs", (ROOT / "lab/preview.rs").read_bytes())
+    for name, path in preview.filenames(0, revised=revised).items():
+        put(native / "src" / name, path.read_bytes())
     for args in (
         ["--release"],
         ["--profile", "wasm", "--target", "wasm32-unknown-unknown"],
     ):
-        env = dict(os.environ, CARGO_TARGET_DIR=str(NATIVE / "target"))
+        env = dict(os.environ, CARGO_TARGET_DIR=str(native / "target"))
         if "--target" in args:
             env["RUSTFLAGS"] = "-C link-arg=--export=__heap_base"
         subprocess.run(
-            ["cargo", "build", "--offline", *args], cwd=NATIVE, check=True, env=env
+            ["cargo", "build", "--offline", *args], cwd=native, check=True, env=env
         )
 
     sys.path.insert(0, str(ROOT / "scripts"))
     import package
 
-    package.TARGET = NATIVE / "target"
+    package.TARGET = native / "target"
     py = ROOT / "bindings/python/tocolo_light/__init__.py"
-    put(DIR / KIT / "__init__.py", python_adapter(py.read_text()).encode())
     put(
-        DIR / KIT / package.LIB, (package.TARGET / "release" / package.LIB).read_bytes()
+        folder / KIT / "__init__.py",
+        excerpt(python_adapter(py.read_text()), revised).encode(),
     )
-    put(DIR / KIT / "_accelerator.abi3.so", package.accelerator())
     put(
-        DIR / "core.wasm",
+        folder / KIT / package.LIB,
+        (package.TARGET / "release" / package.LIB).read_bytes(),
+    )
+    put(folder / KIT / "_accelerator.abi3.so", package.accelerator())
+    put(
+        folder / "core.wasm",
         (package.TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm").read_bytes(),
     )
     js = ROOT / "bindings/js"
     data = (js / "node.js").read_text() + (js / "engine.js").read_text()
-    put(DIR / "engine.mjs", javascript_adapter(data).encode())
+    put(folder / "engine.mjs", excerpt(javascript_adapter(data), revised).encode())
     for key, args in (
         ("python", [sys.executable, ROOT / "lab/bridge_python.py"]),
         ("node", [shutil.which("node"), ROOT / "lab/bridge_node.mjs"]),
     ):
-        path = DIR / key
+        if revised:
+            # Private copies allow both workspaces to be tested together without
+            # changing the original workers or their frozen source checksums.
+            worker_source = args[1]
+            code = excerpt(worker_source.read_text(), True)
+            before, after = {
+                "python": (
+                    'Path(__file__).resolve().parents[1] / "target/lab/boundary/bridge"',
+                    "Path(__file__).resolve().parent",
+                ),
+                "node": ('"../target/lab/boundary/bridge/"', '"./"'),
+            }[key]
+            args[1] = folder / worker_source.name
+            put(args[1], replace(code, [(before, after)]).encode())
+        path = folder / key
         put(
             path,
             (
@@ -173,22 +203,25 @@ def build():
         path.chmod(0o755)
 
 
-def fingerprint():
+def fingerprint(*, revised=False):
+    folder = REVISED if revised else DIR
+    scripts = folder if revised else ROOT / "lab"
     return {
         path.name: digest(path)
         for path in (
-            DIR / "core.wasm",
-            DIR / "engine.mjs",
-            DIR / KIT / "__init__.py",
-            DIR / KIT / "_accelerator.abi3.so",
-            DIR / KIT / "libtocolo_light.dylib",
-            ROOT / "lab/bridge_node.mjs",
-            ROOT / "lab/bridge_python.py",
+            folder / "core.wasm",
+            folder / "engine.mjs",
+            folder / KIT / "__init__.py",
+            folder / KIT / "_accelerator.abi3.so",
+            folder / KIT / "libtocolo_light.dylib",
+            scripts / "bridge_node.mjs",
+            scripts / "bridge_python.py",
         )
     }
 
 
-def test():
+def test(*, revised=False):
+    folder = REVISED if revised else DIR
     data = ["", "🦊", "h\0", "💙한글", "2" * 50, " " * 8192, "z" * 125000]
     for n in (
         1,
@@ -208,13 +241,13 @@ def test():
         131072,
     ):
         data.extend([("z81!x" * n)[:n], "é" * n, ("aゼ" * n)[:n]])
-    path = DIR / "examples.json"
+    path = folder / "examples.json"
     put(path, json.dumps(data, ensure_ascii=False).encode())
     from audit_runner import predict
 
-    expected, _ = predict(0, data)
+    expected, _ = predict(0, data, prefix="technical" if revised else None)
     for runtime in OPS:
-        with worker(str(DIR / runtime), [path], CURRENT) as (_, size, send):
+        with worker(str(folder / runtime), [path], CURRENT) as (_, size, send):
             assert size == len(data) and send("verify", 0)
             for op in ("fast", "balanced"):
                 assert tuple(send(op, 0)) == expected[op]

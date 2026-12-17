@@ -26,17 +26,26 @@ LABELS = {
 }
 
 
-def compare(i, raw, *, exact=False):
+def compare(i, raw, *, exact=False, revised=False):
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ValueError(f"Expected UTF-8 at byte {error.start}") from None
-    if not all(path.is_file() for path in preview.filenames(i).values()):
+    if not all(
+        path.is_file() for path in preview.filenames(i, revised=revised).values()
+    ):
         raise ValueError("Generate preview parameters first. See docs/preview.md")
-    estimates, _ = audit_runner.predict(i, [text])
+    if revised:
+        preview.verify(i, revised=True)
+        # Evaluate these same tables using the original six-byte loop.
+        # The lab checks the faster loop separately against these counts.
+        estimates, _ = audit_runner.predict(i, [text], prefix="technical")
+    else:
+        estimates, _ = audit_runner.predict(i, [text])
     result = {
         "family": PROFILES[i][0],
         "model": model(i),
+        "calibration": "revised" if revised else "original",
         "utf8_bytes": len(raw),
         "characters": len(text),
         "quality": "estimate",
@@ -60,6 +69,8 @@ def display(row):
     columns = f"{'Difference':>14} {'Absolute error':>16}" if truth is not None else ""
     print(f"{'Method':<21}{'Tokens':>12}{columns}")
     for key, name in LABELS.items():
+        if row["calibration"] == "revised":
+            name = name.replace("Preview", "Revised")
         value = row["estimates"][key]
         diff = ""
         if truth is not None:
@@ -80,6 +91,9 @@ def main():
         help="include regular Tocolo using the offline reference cache",
     )
     cli.add_argument("--json", action="store_true")
+    cli.add_argument(
+        "--revised", action="store_true", help="compare the revised preview"
+    )
     args = cli.parse_args()
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
@@ -94,7 +108,9 @@ def main():
         cli.error("Prepare Cargo and the pinned lab checkout first. See lab/README.md")
     idx = next(i for i in EXACT if PROFILES[i][0] == args.family)
     try:
-        result = compare(idx, sys.stdin.buffer.read(), exact=args.reference)
+        result = compare(
+            idx, sys.stdin.buffer.read(), exact=args.reference, revised=args.revised
+        )
     except (ValueError, FileNotFoundError) as error:
         cli.error(str(error))
     if args.json:

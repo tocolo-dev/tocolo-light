@@ -12,6 +12,7 @@ from profiles import PROFILES, ROOT
 
 FOLDER = DATA / "preview"
 PARAMETERS = ROOT / "lab/preview_parameters.json"
+REVISED = ROOT / "lab/revised_parameters.json"
 MANIFEST = """[workspace]
 [package]
 name = "tocolo-light-preview"
@@ -33,43 +34,54 @@ lto = "thin"
 """
 
 
-def core(folder):
+def core(folder, *, revised=False):
     # These additions are only visible inside this ignored assembly.
     return private_crate(
         folder,
         boundary=True,
-        modules=("six",),
+        modules=("six", "fold") if revised else ("six",),
         extensions=(("boundary", "stream"),),
         exposed=(("boundary", "stream"),),
     )
 
 
-def filenames(i):
+def filenames(i, *, revised=False):
     family = PROFILES[i][0]
+    base, extra = ("technical", "technical") if revised else ("command", "six")
     return {
-        "corrected.bin": OUT / f"command-corrected-{family}.bin",
-        "extra.bin": OUT / f"six-delta-{family}.bin",
+        "corrected.bin": OUT / f"{base}-corrected-{family}.bin",
+        "extra.bin": OUT / f"{extra}-delta-{family}.bin",
     }
 
 
-def verify(i):
+def verify(i, *, revised=False):
     family = PROFILES[i][0]
-    keys = json.loads(PARAMETERS.read_bytes())[family]
-    for name, path in filenames(i).items():
+    source = REVISED if revised else PARAMETERS
+    keys = json.loads(source.read_bytes())[family]
+    for name, path in filenames(i, revised=revised).items():
         if digest(path) != keys[name]:
             raise ValueError(f"Unexpected calibration for {family} ({name})")
     return keys
 
 
-def destination(i):
-    return FOLDER / PROFILES[i][0]
+def destination(i, *, revised=False):
+    return (FOLDER / "revised" if revised else FOLDER) / PROFILES[i][0]
 
 
-def prepare(i):
+def enable_splice(light):
+    # Reuse the private stream's run handling without changing its frozen source.
+    stream = light / "src/v2/boundary/stream.rs"
+    put(stream, (ROOT / "lab/stream.rs").read_bytes() + b"\npub mod splice;\n")
+    put(stream.parent / "stream/splice.rs", (ROOT / "lab/splice.rs").read_bytes())
+
+
+def prepare(i, *, revised=False):
     source = ROOT / "lab"
-    dest = destination(i)
-    expected = verify(i)
-    core(dest)
+    dest = destination(i, revised=revised)
+    expected = verify(i, revised=revised)
+    light = core(dest, revised=revised)
+    if revised:
+        enable_splice(light)
     put(dest / "Cargo.toml", MANIFEST.encode())
     for name in ("LICENSE", "NOTICE"):
         put(dest / name, (ROOT / name).read_bytes())
@@ -80,8 +92,18 @@ def prepare(i):
         ("preview_lib", "lib"),
         ("preview_cli", "main"),
     ]:
-        put(dest / f"src/{new}.rs", (source / f"{name}.rs").read_bytes())
-    for name, path in filenames(i).items():
+        data = (source / f"{name}.rs").read_bytes()
+        if revised and name == "preview_lib":
+            # Bind the same crate API to a different module in this assembly.
+            assert data.count(b"mod preview;") == 1
+            data = data.replace(
+                b"mod preview;", b'#[path = "revised.rs"]\nmod preview;'
+            )
+            put(dest / "src/revised.rs", (source / "revised.rs").read_bytes())
+            put(dest / "src/splice.rs", (source / "splice_api.rs").read_bytes())
+            data += b"\npub mod splice;\n"
+        put(dest / f"src/{new}.rs", data)
+    for name, path in filenames(i, revised=revised).items():
         copy = dest / f"src/{name}"
         put(copy, path.read_bytes())
         if digest(copy) != expected[name]:
@@ -89,7 +111,7 @@ def prepare(i):
     return dest
 
 
-def smoke(i, exe):
+def smoke(i, exe, *, revised=False):
     def run(text, *args, invalid=False):
         p = subprocess.run([exe, *args], input=text, capture_output=True, check=False)
         if invalid:
@@ -99,6 +121,9 @@ def smoke(i, exe):
         rows = [json.loads(line) for line in p.stdout.splitlines()]
         for r in rows:
             assert r["family"] == PROFILES[i][0] and r["quality"] == "estimate"
+            assert r["method"].startswith(
+                "light-revised-" if revised else "light-preview-"
+            )
             assert r["tokens"] == sum(
                 r[k + "_tokens"] for k in ("text", "image", "audio", "video")
             )
@@ -133,8 +158,8 @@ def smoke(i, exe):
     print("Verified preview", model(i), exe.stat().st_size, flush=True)
 
 
-def build(i, test=False):
-    root = prepare(i)
+def build(i, test=False, *, revised=False):
+    root = prepare(i, revised=revised)
     exe = root / "target/release/light-preview"
 
     def cargo(action, *options):
@@ -154,7 +179,7 @@ def build(i, test=False):
             "warnings",
         )
         cargo("check", "--locked", "--target", "wasm32-unknown-unknown", "--lib")
-        smoke(i, exe)
+        smoke(i, exe, revised=revised)
     print(exe, flush=True)
     return exe
 
@@ -165,8 +190,13 @@ if __name__ == "__main__":
         "--family", choices=[PROFILES[i][0] for i in EXACT], default="o200k"
     )
     cli.add_argument("--test", action="store_true")
+    cli.add_argument(
+        "--revised",
+        action="store_true",
+        help="use the separate technical calibration and revised Balanced loop",
+    )
     options = cli.parse_args()
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
     slot = next(i for i in EXACT if PROFILES[i][0] == options.family)
-    build(slot, options.test)
+    build(slot, options.test, revised=options.revised)

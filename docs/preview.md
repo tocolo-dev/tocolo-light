@@ -17,16 +17,22 @@ three-byte rates and a 1 MiB correction. Balanced uses 4 MiB more.
 The generated code includes repeated-run rates and model resolution.
 No word list, merge ranks or tokenizer artifacts are needed.
 
+The **revised preview** adds a [technical calibration](stencil.md),
+groups eight pairs in the Balanced loop and can [reuse both sides of a
+prompt](splice.md). The [original preview](transfer.md) remains available
+for comparisons. Both have the same Fast and Balanced budgets.
+
 ## Try it in the prepared checkout
 
 The local build reads just the two pinned parameter files for the
 selected family. A plain Git checkout needs to [generate those
 files](../lab/README.md#six-byte-contexts) first. A private source archive
-includes the parameters. Keep it separate from public packages.
+includes the parameters. Keep it separate from public packages. For the
+revision use the [technical extension](../lab/README.md#training-with-titles-and-table-definitions).
 
 ```sh
-python3 lab/preview.py --family o200k --test
-bin=target/lab/preview/o200k/target/release/light-preview
+python3 lab/preview.py --revised --family o200k --test
+bin=target/lab/preview/revised/o200k/target/release/light-preview
 printf 'Hello, world!' | "$bin"
 printf 'Hello, world!' | "$bin" --fast --model gpt-5.5
 printf 'first line\nsecond line\n' | "$bin" --stream
@@ -36,6 +42,8 @@ printf 'Describe this.' | "$bin" --model gpt-5.5 --image 1024 1024 high
 Use `python3 lab/preview.py --help` to list the families. Each build
 embeds one family. Unknown identifiers and mismatched families are errors.
 For a different family replace `o200k` in the build command and binary path.
+For the original build omit `--revised` and the `revised/` directory.
+For either source archive use the `package` directory and follow its README.
 The [stable CLI and adapters](../README.md) continue to work as before.
 
 For a quick comparison in the prepared research checkout, pass one UTF-8
@@ -45,13 +53,13 @@ Tocolo and the appropriate local tokenizer. The script keeps the input
 in memory. It prints counts, never the supplied text.
 
 ```sh
-printf 'Hello, 世界! 🌱' | python3 lab/try_preview.py --reference
+printf 'Hello, 世界! 🌱' | python3 lab/try_preview.py --revised --reference
 printf 'SELECT price FROM catalog' | python3 lab/try_preview.py --family qwen4 --json
 ```
 
 The two division rules round up. Trailing newlines count, so `printf`
 and `echo` can produce different results. Compilation and startup make
-this a correctness check. Use the [Rust measurements](transfer.md) for
+this a correctness check. Use the [Rust measurements](field.md) for
 per-call speed.
 
 For mixed input, supply a model ID for which both the selected family
@@ -70,7 +78,8 @@ Gemini profile. Other Gemini model IDs can require different text
 families and may be unavailable in the preview.
 
 ```sh
-bin=target/lab/preview/gemma4/target/release/light-preview
+python3 lab/preview.py --revised --family gemma4
+bin=target/lab/preview/revised/gemma4/target/release/light-preview
 printf 'Transcribe.' | "$bin" --model google/gemma-4-E2B-it --audio 48000 16000
 printf 'Describe.' | "$bin" --model gemini-3.5-flash --video 320 176 auto 10000 sound
 ```
@@ -78,7 +87,7 @@ printf 'Describe.' | "$bin" --model gemini-3.5-flash --video 320 176 auto 10000 
 ## Use the crate
 
 Point a local dependency named `tocolo-light-preview` at the generated
-directory `target/lab/preview/o200k` or at the unpacked `package` directory.
+directory `target/lab/preview/revised/o200k` or at the unpacked `package` directory.
 Resolve the model once. Reuse that estimator for successive calls.
 
 ```rust
@@ -109,9 +118,37 @@ suffix. CLI `--stream` appends one line including its terminator and
 prints one cumulative JSON result per line. Each result counts supplied
 attachments once. Rust callers can append at any UTF-8 scalar boundary.
 
+## Reuse fixed instructions and context
+
+In the revised crate, prepare the two fixed strings once. Keep the
+composer alive and use it for all pieces in the same request.
+
+```rust
+use tocolo_light_preview::{Estimator, Mode};
+
+let counter = Estimator::new("o200k").unwrap();
+let model = counter.balanced_composer();
+let left = model.prepare("Summarize this in ");
+let right = model.prepare(" sentences.\nToday was sunny.");
+let n = left.with_insert("three", &right).unwrap();
+let joined = left.join(&model.prepare("three")).unwrap().join(&right).unwrap();
+assert_eq!(joined.tokens(), n);
+assert_eq!(n, counter.tokens(
+    "Summarize this in three sentences.\nToday was sunny.",
+    Mode::Balanced,
+));
+```
+
+Use `fast_composer()` for the four-byte rule. The composer inspects
+the full text when preparing a fragment. The result can differ from a
+sampled one-shot estimate above the payload budget. Spaces and separators
+are literal. A summary retains up to five original bytes at each end.
+Treat it as private input. Use `join` to retain a new summary for future
+joins, or `with_insert` for a fresh middle and just the final count.
+
 Use the exact tokenizer or provider accounting when a context limit
 must hold. Estimators have no guaranteed error bound. A speed comparison
 with an in-process call excludes launching a CLI.
 
-[Validation experiments](six.md) · [Separate test](transfer.md) ·
+[Validation experiments](six.md) · [Revised test](field.md) ·
 [Build instructions](../lab/README.md#private-rust-preview)
