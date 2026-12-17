@@ -1,12 +1,13 @@
 """Fit integer byte-pair rates and four-byte context corrections offline.
 
-Only the dedicated v2 fit directory is used here. No evaluation reads.
+Only the two dedicated v2 calibration directories are used here.
 The sparse matrices and floating point optimizer never ship with the core.
 """
 
 import argparse
 import hashlib
 import json
+import string
 from pathlib import Path
 from time import monotonic
 
@@ -26,6 +27,16 @@ INPUTS = {
     "labels.tsv": "39c7b844905eb4bec2cbfd4045ad8fbd830a66bffb12e7133a059d238d0ffc31",
     "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
     "texts.jsonl": "a696e745731fe3e55c715e457bf7b817b3f247e11d0df1bcfbf28b4c16b99f53",
+}
+FORMATS = {
+    "groups.json": "dccda9d686f99ea1d98abc44e2e7620e7d922454774e4a6d62c34ddc18698397",
+    "labels.tsv": "e12ed345a13d2e1600a6df78a1c7d87ba97f7ead7b0b9684aa21ca7c65aee555",
+    "methods.tsv": INPUTS["methods.tsv"],
+    "texts.jsonl": "dff576d0aa7b45a3a4d7865551adec6403dbebdaf989fd37596895480f609abb",
+}
+BASE_TABLES = {
+    "context.bin": "7f5e63ae3bd498b786c4a4a6896536b9dfc8b01ad2609c8bfbc8b973e15d9afc",
+    "fast.bin": "ffc5e4a99ae511e879c085285bbeb1fdffd4d08b29302485e2871d048cb3ec15",
 }
 
 
@@ -183,35 +194,89 @@ def export(coef):
     return data
 
 
+def calibration(folder, expected):
+    for file, digest in expected.items():
+        if hashlib.sha256((folder / file).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Unexpected {folder / file}")
+    kinds = np.array(json.loads((folder / "groups.json").read_bytes()), dtype=object)
+    y = np.loadtxt(folder / "labels.tsv", dtype=np.float32)
+    assert y.shape == (len(kinds), len(PROFILES)) and np.all(y >= 0)
+    w = weights(y, kinds)
+    with (folder / "texts.jsonl").open() as raw:
+        texts = [json.loads(line).encode() for line in raw]
+    assert len(texts) == len(kinds) and all(texts)
+    return texts, y, w
+
+
+def batches(texts, step):
+    for i in range(0, len(texts), 16000):
+        yield design(texts[i : i + 16000], step)
+
+
+def refine(data, step, splits):
+    """Update only adjacent punctuation, digit and line delimiter costs.
+
+    Lock both the class prior and the four-byte table. Regress the residual
+    from the already quantized baseline on the two calibration splits.
+    """
+    n = len(PROFILES)
+    size = n * PAIR_COUNT
+    pair = np.frombuffer(data, dtype="<i2", count=size).reshape(n, -1)
+    ctx = np.frombuffer(data, dtype="i1", offset=2 * size).reshape(n, -1)
+    base = np.vstack(
+        [
+            np.zeros((GROUPS, n), dtype=np.float32),
+            pair.T.astype(np.float32) / 4096,
+            ctx.T.astype(np.float32) / 32,
+        ]
+    )
+    chars = (string.digits + string.punctuation + "\t\n\r").encode()
+    ids = np.array(sorted(lo + hi * 256 for lo in chars for hi in chars))
+    assert len(ids) == 2025
+    matrices, residuals = [], []
+    for texts, y, w in splits:
+        parts, pred = [], []
+        for x in batches(texts, step):
+            pred.append(x @ base)
+            parts.append(x[:, GROUPS + ids])
+        m = sp.vstack(parts, format="csr")
+        m.data *= np.repeat(w, np.diff(m.indptr))
+        matrices.append(m)
+        residuals.append((y - np.concatenate(pred)) * w[:, None])
+    change = solve(
+        sp.vstack(matrices, format="csr"),
+        np.concatenate(residuals),
+        np.full(len(ids), 12, dtype=np.float32),
+        steps=36,
+    )
+    corrected = pair.astype(np.int32)
+    corrected[:, ids] += np.rint(change.T * 4096).astype(np.int32)
+    if corrected.max() > 32767 or corrected.min() < -32768:
+        raise ValueError("Adjusted pair overflow")
+    return corrected.astype("<i2").tobytes() + data[2 * size :]
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--check", action="store_true")
     cli.add_argument("--output", type=Path, default=LAB)
     args = cli.parse_args()
-    for file, digest in INPUTS.items():
-        if hashlib.sha256((FIT / file).read_bytes()).hexdigest() != digest:
-            raise ValueError(f"Unexpected {file}")
-    kinds = np.array(json.loads((FIT / "groups.json").read_bytes()), dtype=object)
-    y = np.loadtxt(FIT / "labels.tsv", dtype=np.float32)
-    assert y.shape == (len(kinds), len(PROFILES)) and np.all(y >= 0)
-    w = weights(y, kinds)
-    with (FIT / "texts.jsonl").open() as raw:
-        texts = [json.loads(line).encode() for line in raw]
-    assert len(texts) == len(kinds)
-    y *= w[:, None]
+    fit = calibration(FIT, INPUTS)
+    formats = calibration(LAB / "formats", FORMATS)
+    texts, y, w = fit
     penalty = np.repeat(
         np.array([0.3, 0.9, 1.2], np.float32), [GROUPS, PAIR_COUNT, CONTEXT_COUNT]
     )
     for step, name in [(2, "fast.bin"), (1, "context.bin")]:
-        x = sp.vstack(
-            [design(texts[i : i + 16000], step) for i in range(0, len(texts), 16000)],
-            format="csr",
-        )
+        x = sp.vstack(list(batches(texts, step)), format="csr")
         x.data *= np.repeat(w, np.diff(x.indptr))
         print(name, x.shape, x.nnz, flush=True)
-        coef = solve(x, y, penalty)
+        coef = solve(x, y * w[:, None], penalty)
         data = export(coef)
         del x
+        if hashlib.sha256(data).hexdigest() != BASE_TABLES[name]:
+            raise ValueError(f"First-stage {name} differs")
+        data = refine(data, step, (fit, formats))
         if args.check:
             if data != (ROOT / "src/v2" / name).read_bytes():
                 raise ValueError(f"Regenerated {name} differs")

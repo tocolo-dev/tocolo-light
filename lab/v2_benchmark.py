@@ -15,8 +15,10 @@ DATA = ROOT / "target/lab"
 LAB = DATA / "v2"
 BENCH = LAB / "bench"
 NATIVE = LAB / "native"
-FRESH = ("alpaca", "mlqa", "code")
-VALIDATION = ("english", "external", "long", "test")
+FRESH = ("instructions", "languages", "projects", "functions", "records")
+INITIAL = ("alpaca", "mlqa", "code")
+LEGACY = ("english", "external", "long", "test")
+VALIDATION = INITIAL + LEGACY
 SIZES = (8, 32, 128, 512, 1024, 2048, 4096, 8192, 32000, 128000)
 MIXED_SIZES = (8192, 32000, 128000)
 MIXED = tuple(
@@ -30,7 +32,7 @@ TOKENX_SHA = "f7c7960bb3d050fc385dac05d7fd8c563e8f6cc7eafdf0f4a88e59eca4d57a64"
 
 
 def path(name):
-    return (LAB if name in FRESH else DATA) / name
+    return (DATA if name in LEGACY else LAB) / name
 
 
 def prepare():
@@ -54,7 +56,7 @@ def prepare():
         d = path(name)
         with (d / "texts.jsonl").open() as f:
             texts = list(map(json.loads, f))
-        if name in VALIDATION and texts != read(name)[0]:
+        if name in LEGACY and texts != read(name)[0]:
             raise ValueError("Validation texts changed")
         (BENCH / f"{name}.json").write_text(json.dumps(texts, ensure_ascii=False))
         with (d / "texts.bin").open("rb") as stream:
@@ -122,7 +124,7 @@ def inputs(names):
 
 
 def suites(kind):
-    main = FRESH + VALIDATION[:3]
+    main = FRESH + INITIAL + LEGACY[:3]
     if kind == "parallel":
         yield 0, main + tuple("t" + str(n) for n in SIZES)
         for index in ROUTES[1:]:

@@ -231,12 +231,29 @@ def layout_sensitivity(rows):
     return results
 
 
+def call_mix(kind, times, batch, truth):
+    """Pool errors from raw counts and weight each suite's time by calls."""
+    output = {}
+    for method in times[FRESH[0]]["operations"]:
+        counts = np.concatenate([batch[n]["counts"][method] for n in FRESH])
+        total_ns = sum(
+            times[n]["texts"] * times[n]["operations"][method]["ns"] for n in FRESH
+        )
+        output[method] = {
+            "runtime": "node" if kind == "node" else "rust",
+            "ns": round(total_ns / len(truth), 3),
+            "wape": pct(counts - truth, truth),
+        }
+    return output
+
+
 def report():
     data = {k: load(k) for k in FRESH + VALIDATION}
     accuracy_sets = {n: describe(n, v) for n, v in data.items()}
     truth = np.concatenate([data[k][0] for k in FRESH])
     pred = np.concatenate([data[k][1] for k in FRESH])
     times = {}
+    mix = {}
     for kind in ("parallel", "serial", "node", "mixed", "structured"):
         times[kind] = {}
         for i, names in suites(kind):
@@ -248,19 +265,15 @@ def report():
             }
             if kind == "mixed":
                 sensitivity = layout_sensitivity(repetitions[0])
-    # Summarize this particular mix without treating the smallest test
-    # suite as one third of all calls. No medians of unlike workloads.
-    primary = times["parallel"]["o200k"]
-    average_ns = {
-        key: round(
-            sum(
-                primary[n]["texts"] * primary[n]["operations"][key]["ns"] for n in FRESH
-            )
-            / len(truth),
-            3,
-        )
-        for key in primary[FRESH[0]]["operations"]
-    }
+            if i == 0 and kind in ("node", "parallel"):
+                mix.update(
+                    call_mix(kind, times[kind][family], repetitions[0], truth[:, 0])
+                )
+    for value in mix.values():
+        value["speedup_vs_regular"] = round(mix["regular"]["ns"] / value["ns"], 3)
+        value["time_vs_chars4"] = round(value["ns"] / mix["chars4"]["ns"], 3)
+    for j, key in enumerate(COLUMNS):
+        assert mix[key]["wape"] == pct(pred[:, j, 0] - truth[:, 0], truth[:, 0])
     return {
         "reference": BASE,
         "platform": platform.platform(),
@@ -280,14 +293,14 @@ def report():
                 f: digest(LAB / folder / f)
                 for f in ("texts.jsonl", "labels.tsv", "methods.tsv")
             }
-            for folder in ("fit", "runs")
+            for folder in ("fit", "formats", "runs")
         },
         "profile_wape_columns": COLUMNS,
         "profiles": PROFILES,
         "fresh": FRESH,
         "development": VALIDATION,
         "fresh_pooled": accuracy(truth, pred),
-        "fresh_o200k_doc_weighted_median_times_ns": average_ns,
+        "fresh_o200k_call_mix": mix,
         "accuracy": accuracy_sets,
         "layout_sensitivity": sensitivity,
         "warm_timings": times,

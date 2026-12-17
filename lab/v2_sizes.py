@@ -6,7 +6,7 @@ import random
 
 import tiktoken
 from profiles import ROOT
-from v2_benchmark import FRESH, MIXED_SIZES, SIZES, STRUCTURED
+from v2_benchmark import INITIAL, MIXED_SIZES, SIZES, STRUCTURED
 
 DATA = ROOT / "target/lab"
 OUT = DATA / "v2/sizes"
@@ -46,7 +46,7 @@ def sizes(enc):
 
 
 def mixed(enc):
-    sources = [corpus(DATA / "v2" / name, enc) for name in FRESH]
+    sources = [corpus(DATA / "v2" / name, enc) for name in INITIAL]
     for length in MIXED_SIZES:
         rng = random.Random(f"mixed-{length}")
         positions = [0] * len(sources)

@@ -1,187 +1,311 @@
 {
-  "alpaca": {
+  "instructions": {
     "o200k": {
       "tocount_english": {
-        "wape": 18.0124,
-        "v2_balanced_wape": 3.3714,
-        "balanced_closer": 25860,
-        "ties": 1974,
-        "texts": 29442
+        "wape": 17.9831,
+        "v2_balanced_wape": 3.3895,
+        "balanced_closer": 25796,
+        "ties": 1928,
+        "texts": 29415
       },
       "tocount_all": {
-        "wape": 32.3928,
-        "v2_balanced_wape": 3.3714,
-        "balanced_closer": 28406,
-        "ties": 379,
-        "texts": 29442
+        "wape": 32.523,
+        "v2_balanced_wape": 3.3895,
+        "balanced_closer": 28404,
+        "ties": 375,
+        "texts": 29415
       },
       "tocount_universal": {
-        "wape": 44.2689,
-        "v2_balanced_wape": 3.3714,
-        "balanced_closer": 25447,
-        "ties": 1877,
-        "texts": 29442
+        "wape": 44.7568,
+        "v2_balanced_wape": 3.3895,
+        "balanced_closer": 25394,
+        "ties": 1881,
+        "texts": 29415
       },
       "zlogic_builtin": {
-        "wape": 18.0694,
-        "v2_balanced_wape": 3.3714,
-        "balanced_closer": 22633,
-        "ties": 4369,
-        "texts": 29442
+        "wape": 18.1529,
+        "v2_balanced_wape": 3.3895,
+        "balanced_closer": 22735,
+        "ties": 4294,
+        "texts": 29415
       },
       "zlogic_mixed": {
-        "wape": 29.4163,
-        "v2_balanced_wape": 3.3714,
-        "balanced_closer": 25614,
-        "ties": 2443,
-        "texts": 29442
+        "wape": 29.4839,
+        "v2_balanced_wape": 3.3895,
+        "balanced_closer": 25522,
+        "ties": 2473,
+        "texts": 29415
       },
       "tokenx": {
-        "wape": 9.6002,
-        "v2_balanced_wape": 3.3714,
-        "balanced_closer": 18462,
-        "ties": 7060,
-        "texts": 29442
+        "wape": 9.5172,
+        "v2_balanced_wape": 3.3895,
+        "balanced_closer": 18401,
+        "ties": 7119,
+        "texts": 29415
       }
     },
     "kimi": {
       "tokenestimate": {
-        "wape": 11.6428,
-        "v2_balanced_wape": 3.6391,
-        "balanced_closer": 19935,
-        "ties": 5430,
-        "texts": 29442
+        "wape": 11.5852,
+        "v2_balanced_wape": 3.6461,
+        "balanced_closer": 19818,
+        "ties": 5504,
+        "texts": 29415
       },
       "tokenestimate_sampled": {
-        "wape": 11.6591,
-        "v2_balanced_wape": 3.6391,
-        "balanced_closer": 19939,
-        "ties": 5428,
-        "texts": 29442
+        "wape": 11.5873,
+        "v2_balanced_wape": 3.6461,
+        "balanced_closer": 19809,
+        "ties": 5507,
+        "texts": 29415
       }
     }
   },
-  "mlqa": {
+  "languages": {
     "o200k": {
       "tocount_english": {
-        "wape": 28.3658,
-        "v2_balanced_wape": 3.6342,
-        "balanced_closer": 7090,
-        "ties": 888,
-        "texts": 8948
+        "wape": 28.5917,
+        "v2_balanced_wape": 3.5779,
+        "balanced_closer": 4648,
+        "ties": 618,
+        "texts": 5863
       },
       "tocount_all": {
-        "wape": 26.5581,
-        "v2_balanced_wape": 3.6342,
-        "balanced_closer": 7847,
-        "ties": 401,
-        "texts": 8948
+        "wape": 26.7114,
+        "v2_balanced_wape": 3.5779,
+        "balanced_closer": 5142,
+        "ties": 237,
+        "texts": 5863
       },
       "tocount_universal": {
-        "wape": 69.7371,
-        "v2_balanced_wape": 3.6342,
-        "balanced_closer": 8303,
-        "ties": 313,
-        "texts": 8948
+        "wape": 69.7874,
+        "v2_balanced_wape": 3.5779,
+        "balanced_closer": 5423,
+        "ties": 183,
+        "texts": 5863
       },
       "zlogic_builtin": {
-        "wape": 12.1086,
-        "v2_balanced_wape": 3.6342,
-        "balanced_closer": 6009,
-        "ties": 1303,
-        "texts": 8948
+        "wape": 11.8013,
+        "v2_balanced_wape": 3.5779,
+        "balanced_closer": 3888,
+        "ties": 897,
+        "texts": 5863
       },
       "zlogic_mixed": {
-        "wape": 13.3588,
-        "v2_balanced_wape": 3.6342,
-        "balanced_closer": 6259,
-        "ties": 1186,
-        "texts": 8948
+        "wape": 13.2071,
+        "v2_balanced_wape": 3.5779,
+        "balanced_closer": 4106,
+        "ties": 778,
+        "texts": 5863
       },
       "tokenx": {
-        "wape": 16.8475,
-        "v2_balanced_wape": 3.6342,
-        "balanced_closer": 6341,
-        "ties": 1262,
-        "texts": 8948
+        "wape": 16.6497,
+        "v2_balanced_wape": 3.5779,
+        "balanced_closer": 4110,
+        "ties": 820,
+        "texts": 5863
       }
     },
     "kimi": {
       "tokenestimate": {
-        "wape": 13.1865,
-        "v2_balanced_wape": 2.4744,
-        "balanced_closer": 7064,
-        "ties": 841,
-        "texts": 8948
+        "wape": 13.1976,
+        "v2_balanced_wape": 2.5053,
+        "balanced_closer": 4631,
+        "ties": 570,
+        "texts": 5863
       },
       "tokenestimate_sampled": {
-        "wape": 13.4767,
-        "v2_balanced_wape": 2.4744,
-        "balanced_closer": 7073,
-        "ties": 841,
-        "texts": 8948
+        "wape": 13.4412,
+        "v2_balanced_wape": 2.5053,
+        "balanced_closer": 4636,
+        "ties": 567,
+        "texts": 5863
       }
     }
   },
-  "code": {
+  "projects": {
     "o200k": {
       "tocount_english": {
-        "wape": 22.5944,
-        "v2_balanced_wape": 2.9702,
-        "balanced_closer": 1055,
-        "ties": 14,
-        "texts": 1132
+        "wape": 22.5921,
+        "v2_balanced_wape": 3.345,
+        "balanced_closer": 602,
+        "ties": 8,
+        "texts": 663
       },
       "tocount_all": {
-        "wape": 19.7595,
-        "v2_balanced_wape": 2.9702,
-        "balanced_closer": 985,
-        "ties": 39,
-        "texts": 1132
-      },
-      "tocount_universal": {
-        "wape": 12.9447,
-        "v2_balanced_wape": 2.9702,
-        "balanced_closer": 937,
-        "ties": 27,
-        "texts": 1132
-      },
-      "zlogic_builtin": {
-        "wape": 12.0455,
-        "v2_balanced_wape": 2.9702,
-        "balanced_closer": 991,
+        "wape": 20.3672,
+        "v2_balanced_wape": 3.345,
+        "balanced_closer": 574,
         "ties": 22,
-        "texts": 1132
+        "texts": 663
+      },
+      "tocount_universal": {
+        "wape": 16.9691,
+        "v2_balanced_wape": 3.345,
+        "balanced_closer": 549,
+        "ties": 13,
+        "texts": 663
+      },
+      "zlogic_builtin": {
+        "wape": 16.096,
+        "v2_balanced_wape": 3.345,
+        "balanced_closer": 570,
+        "ties": 18,
+        "texts": 663
       },
       "zlogic_mixed": {
-        "wape": 9.4424,
-        "v2_balanced_wape": 2.9702,
-        "balanced_closer": 901,
-        "ties": 29,
-        "texts": 1132
+        "wape": 17.7843,
+        "v2_balanced_wape": 3.345,
+        "balanced_closer": 563,
+        "ties": 18,
+        "texts": 663
       },
       "tokenx": {
-        "wape": 7.0636,
-        "v2_balanced_wape": 2.9702,
-        "balanced_closer": 762,
-        "ties": 79,
-        "texts": 1132
+        "wape": 9.7385,
+        "v2_balanced_wape": 3.345,
+        "balanced_closer": 477,
+        "ties": 34,
+        "texts": 663
       }
     },
     "kimi": {
       "tokenestimate": {
-        "wape": 13.6181,
-        "v2_balanced_wape": 2.7381,
-        "balanced_closer": 991,
-        "ties": 39,
-        "texts": 1132
+        "wape": 15.5894,
+        "v2_balanced_wape": 3.4689,
+        "balanced_closer": 570,
+        "ties": 21,
+        "texts": 663
       },
       "tokenestimate_sampled": {
-        "wape": 13.786,
-        "v2_balanced_wape": 2.7381,
-        "balanced_closer": 985,
-        "ties": 38,
-        "texts": 1132
+        "wape": 15.3783,
+        "v2_balanced_wape": 3.4689,
+        "balanced_closer": 567,
+        "ties": 25,
+        "texts": 663
+      }
+    }
+  },
+  "functions": {
+    "o200k": {
+      "tocount_english": {
+        "wape": 7.0395,
+        "v2_balanced_wape": 3.3206,
+        "balanced_closer": 450,
+        "ties": 54,
+        "texts": 668
+      },
+      "tocount_all": {
+        "wape": 5.5947,
+        "v2_balanced_wape": 3.3206,
+        "balanced_closer": 340,
+        "ties": 87,
+        "texts": 668
+      },
+      "tocount_universal": {
+        "wape": 5.8738,
+        "v2_balanced_wape": 3.3206,
+        "balanced_closer": 380,
+        "ties": 84,
+        "texts": 668
+      },
+      "zlogic_builtin": {
+        "wape": 5.4831,
+        "v2_balanced_wape": 3.3206,
+        "balanced_closer": 355,
+        "ties": 57,
+        "texts": 668
+      },
+      "zlogic_mixed": {
+        "wape": 14.0853,
+        "v2_balanced_wape": 3.3206,
+        "balanced_closer": 493,
+        "ties": 56,
+        "texts": 668
+      },
+      "tokenx": {
+        "wape": 3.5671,
+        "v2_balanced_wape": 3.3206,
+        "balanced_closer": 271,
+        "ties": 81,
+        "texts": 668
+      }
+    },
+    "kimi": {
+      "tokenestimate": {
+        "wape": 31.9173,
+        "v2_balanced_wape": 4.6079,
+        "balanced_closer": 668,
+        "ties": 0,
+        "texts": 668
+      },
+      "tokenestimate_sampled": {
+        "wape": 31.8905,
+        "v2_balanced_wape": 4.6079,
+        "balanced_closer": 668,
+        "ties": 0,
+        "texts": 668
+      }
+    }
+  },
+  "records": {
+    "o200k": {
+      "tocount_english": {
+        "wape": 48.8793,
+        "v2_balanced_wape": 4.5768,
+        "balanced_closer": 2024,
+        "ties": 0,
+        "texts": 2024
+      },
+      "tocount_all": {
+        "wape": 45.4314,
+        "v2_balanced_wape": 4.5768,
+        "balanced_closer": 1983,
+        "ties": 15,
+        "texts": 2024
+      },
+      "tocount_universal": {
+        "wape": 21.1939,
+        "v2_balanced_wape": 4.5768,
+        "balanced_closer": 1633,
+        "ties": 71,
+        "texts": 2024
+      },
+      "zlogic_builtin": {
+        "wape": 12.7269,
+        "v2_balanced_wape": 4.5768,
+        "balanced_closer": 1722,
+        "ties": 64,
+        "texts": 2024
+      },
+      "zlogic_mixed": {
+        "wape": 14.5843,
+        "v2_balanced_wape": 4.5768,
+        "balanced_closer": 1658,
+        "ties": 77,
+        "texts": 2024
+      },
+      "tokenx": {
+        "wape": 5.9137,
+        "v2_balanced_wape": 4.5768,
+        "balanced_closer": 1073,
+        "ties": 145,
+        "texts": 2024
+      }
+    },
+    "kimi": {
+      "tokenestimate": {
+        "wape": 17.988,
+        "v2_balanced_wape": 4.3071,
+        "balanced_closer": 1893,
+        "ties": 21,
+        "texts": 2024
+      },
+      "tokenestimate_sampled": {
+        "wape": 18.1936,
+        "v2_balanced_wape": 4.3071,
+        "balanced_closer": 1896,
+        "ties": 22,
+        "texts": 2024
       }
     }
   }

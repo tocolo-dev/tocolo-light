@@ -225,6 +225,54 @@ fn runs_require_one_scalar_at_every_observed_position() {
 }
 
 #[test]
+fn check_structured_examples_against_o200k() {
+    // Synthetic regression examples. The reference counts are from
+    // tiktoken 0.14.0 encode_ordinary. Preserve or improve the observed
+    // absolute misses in tokens, including the two harder JSON examples.
+    let examples = [
+        (
+            r#"{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"resolve_weather","arguments":"{\"city\":\"Bern\",\"units\":\"metric\"}"}}]}"#,
+            34,
+            5,
+            6,
+        ),
+        (
+            r#"[{"offset":135,"tags":["rust","text"],"ids":[102,343,190]},{"offset":574,"tags":["bytes","pairs"],"ids":[199,800,100]}]"#,
+            42,
+            7,
+            7,
+        ),
+        (
+            "57,103.4830,-88.4023,204.9962,428.2387\n\
+             58,102.6903,-87.4000,202.6842,429.0000\n\
+             59,101.1961,-86.2676,198.1271,432.2671\n",
+            66,
+            1,
+            1,
+        ),
+        (
+            "event=report host=io-22 bytes=2291 duration=0.0021s trace=d15257f968e3",
+            27,
+            1,
+            5,
+        ),
+    ];
+    for (text, truth, dense, sparse) in examples {
+        for mode in MODES {
+            let count = Estimator::default().with_mode(mode).tokens(text);
+            let limit = match mode {
+                Mode::Balanced | Mode::Full => dense,
+                Mode::Tiny | Mode::Fast => sparse,
+            };
+            assert!(
+                count.abs_diff(truth) <= limit,
+                "{mode:?}: {count} vs {truth}"
+            );
+        }
+    }
+}
+
+#[test]
 fn v2_beats_the_character_rule_on_each_exact_regression_profile() {
     let mut lines = include_str!("accuracy.tsv").lines();
     let header = lines.next().unwrap().split('\t').collect::<Vec<_>>();

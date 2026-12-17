@@ -7,15 +7,17 @@ tokenizer files, model weights, network access or credentials.
 
 ## New Rust estimator
 
-**Try v2 Balanced for new Rust code.** On 39,522 held-out prompts, replies,
-multilingual questions and passages, and source fragments, its token-weighted
-error was **3.01%** across 19 exact local reference tokenizers. V1 Balanced
-had 5.75% and Unicode characters divided by four had 27.54%.
+**Try v2 Balanced for new Rust code.** On 38,633 held-out inputs, its
+token-weighted absolute error was **3.34%** across 19 exact local reference
+tokenizers. V1 Balanced had 5.91% and Unicode characters divided by four
+had 32.39%. Inputs include prompts, replies, multilingual Q&A, source code,
+serialized function calls and schemas, JSON and CSV.
 
-On one Apple silicon Mac, warm GPT-4o estimates were **11× to 45× faster**
-than regular Tocolo across the three sets, with 2.97% to 3.63% error.
-These are aggregate results. For GPT-4o inputs with at least 20 tokens,
-77.5% of individual estimates landed within 5% of the reference.
+On one Apple silicon Mac, the GPT-4o mix averaged **96 ns per warm call**,
+**21.6× faster** than regular Tocolo, with **3.67%** token-weighted error.
+Fast took 59 ns with 4.19% error. The estimates can miss by more than 5%
+on individual texts. For GPT-4o inputs with at least 20 tokens, 75.9% of
+Balanced estimates landed within 5% of the reference.
 [See the benchmarks, decision guide and failure cases.](docs/v2.md)
 
 ```rust

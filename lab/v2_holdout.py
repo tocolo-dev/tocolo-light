@@ -1,4 +1,4 @@
-"""Build independent texts and oracle counts after freezing the v2 scorer.
+"""Rebuild the initial v2 evaluation used as validation for the revised fit.
 
 No scorer outputs are used when selecting the evaluation split. Raw texts
 and individual reference counts stay under target/ and are never published.
@@ -15,12 +15,12 @@ from collections import Counter
 
 from profiles import PROFILES, ROOT
 from reference import oracle
+from v2_benchmark import INITIAL
 from v2_data import OUT, S, fragments, normalize, overlaps, protect
 from v2_fit import INPUTS
 from v2_runs import runs
 from v2_sources import files
 
-FRESH = ("alpaca", "mlqa", "code")
 ALPACA = "2eddafc6b977608d778aaab8dfc7e50e547b3af9826dfb9e909d9fc362e4a419"
 MLQA = "246e8089933d13007fe80684d5c5c0713d6834cf8b3b4a0ec7c66f0a0d2baac8"
 PACKAGES = {
@@ -59,9 +59,9 @@ def mlqa():
                 yield "passage", lang, p["context"]
 
 
-def code():
-    rng = random.Random(44119)
-    for package, sha in PACKAGES.items():
+def code(packages=PACKAGES, seed=44119):
+    rng = random.Random(seed)
+    for package, sha in packages.items():
         for path, body in files(package, sha):
             if path.endswith(".ts") and "/src/" in path and not path.endswith(".d.ts"):
                 language = "typescript"
@@ -89,13 +89,13 @@ def previous():
         yield from map(json.loads, f)
 
 
-def build():
+def build(suites=INITIAL, generators=(alpaca, mlqa, code), exclude=previous):
     seen = set()
     blocked = set()
-    for t in previous():
+    for t in exclude():
         seen.add(normalize(t))
         blocked.update(fragments(t))
-    for name, generate in zip(FRESH, (alpaca, mlqa, code), strict=True):
+    for name, generate in zip(suites, generators, strict=True):
         current = OUT / name
         current.mkdir(parents=True, exist_ok=True)
         groups = []

@@ -262,13 +262,13 @@ The last check reads only tracked files and needs no external Python packages.
 ## Rust v2 experiments
 
 The [v2 results](../docs/v2.md) use the same pinned local reference, ABI
-family order and ASCII run probes as v1. The v2 fitting code reads only
-a dedicated calibration split. The old external, long, English, test and
-TokenX sets are now **development or validation** for v2. No labels from
-them enter either fit. Their raw strings are used to exclude overlap.
-The three new suites were measured after selecting and freezing the
-weights, byte steps, window widths and sampling budgets. Treat these
-suites as validation if their scores guide any subsequent development.
+family order and ASCII run probes as v1. Only two dedicated calibration
+splits supply the fitting labels. The old external, long, English, test and
+TokenX sets are **development or validation** for v2. The first v2 evaluation
+and its format tests are also validation after the pair-rate refinement.
+The raw strings help exclude overlap. The five confirmation sets were
+scored after freezing the revised rates, steps, windows and sampling budgets.
+Treat these sets as validation if their scores guide subsequent changes.
 
 ### Staged data and credits
 
@@ -301,7 +301,17 @@ paths and content for every `.py` file. The code is read only as data.
 | Stage | Files |
 | --- | --- |
 | Fit | [types-node-22.20.1.tgz](https://registry.npmjs.org/@types/node/-/node-22.20.1.tgz), [babel-parser-7.29.0.tgz](https://registry.npmjs.org/@babel/parser/-/parser-7.29.0.tgz), [pydantic-2.12.5](https://pypi.org/project/pydantic/2.12.5/) and [requests-2.32.5](https://pypi.org/project/requests/2.32.5/) |
-| Evaluate | [zod-4.4.3.tgz](https://registry.npmjs.org/zod/-/zod-4.4.3.tgz), [click-8.3.1](https://pypi.org/project/click/8.3.1/), [chrono-0.4.45.crate](https://crates.io/crates/chrono/0.4.45), [clap_builder-4.6.7.crate](https://crates.io/crates/clap_builder/4.6.7), [hashbrown-0.17.2.crate](https://crates.io/crates/hashbrown/0.17.2), [rayon-1.12.0.crate](https://crates.io/crates/rayon/1.12.0) |
+| Initial evaluation | [zod-4.4.3.tgz](https://registry.npmjs.org/zod/-/zod-4.4.3.tgz), [click-8.3.1](https://pypi.org/project/click/8.3.1/), [chrono-0.4.45.crate](https://crates.io/crates/chrono/0.4.45), [clap_builder-4.6.7.crate](https://crates.io/crates/clap_builder/4.6.7), [hashbrown-0.17.2.crate](https://crates.io/crates/hashbrown/0.17.2), [rayon-1.12.0.crate](https://crates.io/crates/rayon/1.12.0) |
+| Confirmation | [urllib3-2.8.0](https://pypi.org/project/urllib3/2.8.0/), [charset-normalizer-3.5.3](https://pypi.org/project/charset-normalizer/3.5.3/), [syn-2.0.119.crate](https://crates.io/crates/syn/2.0.119), [serde-1.0.230.crate](https://crates.io/crates/serde/1.0.230), [regex-syntax-0.8.12.crate](https://crates.io/crates/regex-syntax/0.8.12) |
+
+Stage three additional evaluation files in `target/experiments/confirmation`.
+[v2_confirm.py](v2_confirm.py) verifies all digests before use.
+
+| File | Source |
+| --- | --- |
+| `bfcl-simple.json` | [Berkeley Function Calling Leaderboard](https://github.com/ShishirPatil/gorilla/blob/main/berkeley-function-call-leaderboard/bfcl_eval/data/README.md), [v4 simple Python data](https://raw.githubusercontent.com/ShishirPatil/gorilla/main/berkeley-function-call-leaderboard/bfcl_eval/data/BFCL_v4_simple_python.json) |
+| `bfcl-answers.json` | [Berkeley v4 allowed arguments](https://raw.githubusercontent.com/ShishirPatil/gorilla/main/berkeley-function-call-leaderboard/bfcl_eval/data/possible_answer/BFCL_v4_simple_python.json) |
+| `vega-datasets-2.9.0.tgz` | [Vega Datasets 2.9.0](https://registry.npmjs.org/vega-datasets/-/vega-datasets-2.9.0.tgz), see [per-dataset sources](https://github.com/vega/vega-datasets/blob/main/datapackage.json) |
 
 ### Calibration and checks
 
@@ -326,16 +336,27 @@ table before rounding. Pairs use little-endian signed 16-bit units of 1/4096
 token. Corrections use signed 8-bit units of 1/32 token. Export fails on
 overflow. The fit depends on the pinned data, row order and numerical stack.
 
+The second stage holds the four-byte tables fixed. It uses the first-stage
+corpus and 35,439 new probes from [v2_formats.py](v2_formats.py) to fit
+residuals from the quantized tables. These probes vary numeric widths,
+separators, JSON formatting and string escaping. Only the 2,025 pairs
+composed of ASCII digits, punctuation, CR, LF and tab may change. The
+adjustment takes 36 iterations with a ridge penalty of 12. Both stages
+are combined into the existing files, with no new runtime operations.
+
 ```sh
 export CARGO_NET_OFFLINE=true
 export PY_V2=/path/to/python-with-v2-lab-dependencies
 "$PY_V2" lab/v2_data.py
-"$PY_V2" lab/v2_fit.py --check
 "$PY_V2" lab/v2_runs.py --check
 "$PY_V2" lab/v2_holdout.py
 python3 lab/crosscheck.py v2/alpaca v2/mlqa v2/code
 python3 lab/v2_sizes.py
-"$PY_V2" lab/v2_benchmark.py prepare parallel serial node mixed structured
+"$PY_V2" lab/v2_formats.py
+"$PY_V2" lab/v2_fit.py --check
+"$PY_V2" lab/v2_confirm.py
+python3 lab/crosscheck.py v2/instructions v2/languages v2/projects v2/functions v2/records
+"$PY_V2" lab/v2_benchmark.py prepare parallel mixed structured serial node
 "$PY_V2" lab/v2_report.py
 ```
 
@@ -352,7 +373,7 @@ including any changed boundary counts.
 
 The mixed experiment runs the parallel reference on two arrangements of
 the same source material. [v2_sizes.py](v2_sizes.py) takes a seeded random
-proportion of the three fresh corpora, divides each section into eight pieces
+proportion of the three initial corpora, divides each section into eight pieces
 and changes their order while preserving the number of separators. No piece
 is reused within a given size and layout. The same sources are reused across
 sizes. The report records the absolute change in signed relative error in
@@ -369,8 +390,37 @@ monolingual MLQA pairs per language and nonoverlapping source fragments
 from six projects. It rejects normalized duplicates and applies the same
 passage check to previous data, the v2 fit and prior evaluation examples.
 After filtering, there are 29,442 English inputs, 8,948 MLQA inputs and
-1,132 code inputs. Pairs need not survive together. There are no new
-parameters fitted to these sets.
+1,132 code inputs. Pairs need not survive together. These sets informed
+the choice of refinement. Their labels never enter the optimization.
+
+The final evaluation excludes both calibration splits, all previous
+evaluation strings, the format stress tests, Unicode runs and earlier
+confirmation inputs under the same duplicate and passage rules. It uses
+15,000 other Alpaca pairs, 420 MLQA development pairs per language,
+different Rust and Python packages, 400 Berkeley function examples, and
+chunks of four JSON and five CSV files. The function inputs comprise
+message/schema JSON and serialized calls using the first allowed value
+per argument. CSV chunks preserve the original lines. JSON chunks are
+serialized as compact or indented arrays. No function is executed.
+The retained counts are 29,415, 5,863, 663, 668 and 2,024 respectively.
+
+For the before/after comparison, build the initial scorer in isolation
+and feed it the identical binary inputs. Each output has the same layout
+as `v2-predictions.bin`. Use `lab/v2_report.py`'s `load` and `accuracy`
+functions to compare the two, replacing the five estimator columns in
+the prediction array and retaining both length baselines. Grouping by
+the second column of `groups.json` separates calls and CSV rows.
+
+```sh
+old=target/lab/v2/initial
+mkdir -p "$old"
+git archive f8fe6f162cf04bbaf07d986229bf33c098a42f9d | tar -xf - -C "$old"
+cargo build --manifest-path "$old/Cargo.toml" --offline --release --locked \
+  -p tocolo-light-lab --bin light-eval-v2
+for group in instructions languages projects functions records; do
+  "$old/target/release/light-eval-v2" < "target/lab/v2/$group/texts.bin" > "$old/$group.bin"
+done
+```
 
 For the [additional peer comparison](../docs/v2-peers.json), complete the
 previous peer setup including `target/lab/peers/matrices.json`, then run
@@ -407,6 +457,6 @@ path = "../../../../lab/v2_kernels.rs"
 EOF
 cd target/lab/v2/kernels
 cargo run --release --offline -- \
-  ../bench/alpaca.json ../bench/mlqa.json ../bench/code.json \
+  ../bench/instructions.json ../bench/languages.json ../bench/projects.json \
   ../sizes/t512.json ../sizes/t1024.json ../sizes/t8192.json ../sizes/t128000.json
 ```
