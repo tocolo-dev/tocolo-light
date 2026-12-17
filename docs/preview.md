@@ -95,10 +95,16 @@ These two examples illustrate the limitation of length. Use the
 
 ### Size on disk
 
-The private candidate source archives for o200k, Llama 4, Gemma 4,
-Qwen 4, GLM-4 and GLM-5 occupy 18.06–18.30 MiB each, 36.26 MiB
-uncompressed. They include the local Light dependency and comparison
-tables. The candidate's own source subtree accounts for 11.00–11.24 MiB
+The [catalog builder](../lab/README.md#catalog-of-candidate-archives)
+creates one candidate source archive per verified family. In a
+prepared checkout open `dist/research/CANDIDATES.md` to pick one.
+It lists a model, the download size and a local checksum for each.
+The source packages do not include lab data or reference tokenizers.
+The scoring tables ship inside them and are linked into the binary.
+
+The 19 private candidate source archives occupy 17.65–18.33 MiB each,
+36.26 MiB uncompressed. They include the local Light dependency and
+comparison tables. The candidate's own source subtree accounts for 10.59–11.27 MiB
 compressed. The release CLI on macOS arm64 is 24.67 MiB. A published
 wrapper could package a single family separately. These numbers
 describe the prepared research build. Resident memory can differ.
