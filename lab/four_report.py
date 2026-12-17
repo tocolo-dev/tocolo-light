@@ -153,20 +153,28 @@ def performance(group, i, sha):
     }
 
 
-def peers(target, parts, hashes):
+def peers(
+    target,
+    parts,
+    hashes,
+    *,
+    folder=DIR,
+    group="applications",
+    suite=OPS,
+    reader=load,
+    method="corrected",
+):
     result = {}
-    files = {"inputs.json": digest(DIR / "inputs.json")}
+    files = {"inputs.json": digest(folder / "inputs.json")}
     for runtime, (family, ops) in METHODS.items():
         i = next(j for j in EXACT if PROFILES[j][0] == family)
         truth = target[:, i]
-        current = load("applications", i, hashes[i], files, len(truth))
-        corrected = current[OPS.index("corrected")]
+        current = reader(group, i, hashes[i], files, len(truth))
+        baseline = current[suite.index(method)]
         runs = []
         for idx in range(PROCESSES):
-            run = json.loads((DIR / f"peers-{runtime}-{idx}.json").read_bytes())
-            validate(
-                run, "applications", family, idx, files, fingerprints()[runtime], ops
-            )
+            run = json.loads((folder / f"peers-{runtime}-{idx}.json").read_bytes())
+            validate(run, group, family, idx, files, fingerprints()[runtime], ops)
             if runs:
                 assert (
                     runs[0]["counts"] == run["counts"]
@@ -176,13 +184,13 @@ def peers(target, parts, hashes):
         rows = {}
         for op in ops:
             counts = np.asarray(runs[0]["counts"][op], np.int64)
-            if op in OPS:
-                np.testing.assert_array_equal(counts, current[OPS.index(op)])
+            if op in suite:
+                np.testing.assert_array_equal(counts, current[suite.index(op)])
             val = timing(runs, op, len(truth), int(truth.sum()))
             val.update(errors(truth.tolist(), counts.tolist()))
             val["groups"] = {k: details(truth[m], counts[m]) for k, m in parts.items()}
-            delta = abs(counts - truth) - abs(corrected - truth)
-            val["corrected_closer"] = int((delta > 0).sum())
+            delta = abs(counts - truth) - abs(baseline - truth)
+            val[method + "_closer"] = int((delta > 0).sum())
             val["ties"] = int((delta == 0).sum())
             val["peer_closer"] = int((delta < 0).sum())
             rows[op] = val

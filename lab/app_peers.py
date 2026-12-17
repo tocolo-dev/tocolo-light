@@ -74,8 +74,7 @@ def programs(folder):
     return {"go": str(app), "python": str(py), "node": "node"}
 
 
-def measure():
-    group = "applications"
+def measure(group="applications", destination=DIR, inputs=paths):
     sources = fingerprints()
     read = meter()
     versions = {
@@ -83,7 +82,7 @@ def measure():
         "python": platform.python_version(),
         "go": subprocess.check_output(["go", "version"], text=True).strip(),
     }
-    with tempfile.TemporaryDirectory(dir=DIR) as tmp:
+    with tempfile.TemporaryDirectory(dir=destination) as tmp:
         programs_by_runtime = programs(Path(tmp))
         names = list(METHODS)
         for index in range(PROCESSES):
@@ -96,13 +95,16 @@ def measure():
                     read,
                     ROUNDS,
                     MILLIS,
-                    paths(group),
+                    inputs(group),
                     methods,
                     family,
                 )
                 run["tables"] = sources[runtime]
                 run["version"] = versions[runtime]
-                put(DIR / f"peers-{runtime}-{index}.json", json.dumps(run).encode())
+                put(
+                    destination / f"peers-{runtime}-{index}.json",
+                    json.dumps(run).encode(),
+                )
 
 
 if __name__ == "__main__":

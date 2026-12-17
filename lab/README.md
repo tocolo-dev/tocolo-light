@@ -973,3 +973,83 @@ The audit checks every cumulative count, including the exact reference.
 `--resume` validates existing input, weights and executable hashes on
 restart. Keep all prefixes in ignored storage. Only the aggregate
 [streaming results](../docs/stream.md) and checksums are tracked.
+
+### Six-byte contexts
+
+Use the command calibration and starts above. The 19 exact families
+share the same 785,258 training rows. No evaluation texts are added.
+The loader checks SHA-256 for each split. Keep the fitted tables under
+`target/lab/boundary`. The two preview files per family are named
+`command-corrected-<family>.bin` and `six-delta-<family>.bin`.
+[preview_parameters.json](preview_parameters.json) pins their contents.
+
+```sh
+"$PY_V2" lab/six_fit.py deep tag plain
+"$PY_V2" lab/delta_fit.py
+"$PY_V2" lab/trio_fit.py
+"$PY_V2" -m unittest discover -s lab -p 'test*.py'
+python3 lab/six_benchmark.py test validation
+"$PY_V2" lab/six_report.py validation
+python3 lab/six_benchmark.py measure
+"$PY_V2" lab/six_report.py report
+"$PY_V2" lab/six_report.py report --check
+```
+
+The three fitters accept `--check` to refit and verify stored parameters.
+The benchmark runs in its own crate and checks all reused controls.
+Run timing alone on an idle Mac. See the [six-byte comparison](../docs/six.md).
+
+### Private Rust preview
+
+After training, only the two files for the selected family are needed.
+No reference checkout, tokenizer or network is needed to assemble the
+counter. This step uses Python's standard library and Cargo. Tests include
+the `wasm32-unknown-unknown` library target. The optional archive command
+checks an explicit file list and compiles a separate consuming program
+from the unpacked source. Keep the archive local while the experiments and
+data review continue.
+
+```sh
+python3 lab/preview.py --family o200k --test
+python3 lab/preview_archive.py --family o200k
+printf 'Estimate a document.' | target/lab/preview/o200k/target/release/light-preview
+```
+
+See [the Rust and CLI guide](../docs/preview.md). The benchmark consumes
+the same `preview.rs` as the standalone crate.
+
+### Independent transfer panel
+
+Download the following upstream files into
+`target/experiments/panels/external`. [transfer_inputs.py](transfer_inputs.py)
+verifies the file contents, samples by source ID, removes duplicate
+and overlapping passages and holds all retained texts out of training.
+
+- Save [Aya human evaluation](https://huggingface.co/datasets/CohereLabs/aya_evaluation_suite/resolve/e69f652e99144bf9e5019caa6c940fa1e9a24ba3/aya_human_annotated/test-00000-of-00001.parquet) as `aya.parquet`.
+- Save [UltraChat 200k SFT test](https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k/resolve/8049631c405ae6576f93f445c6b8166f76f5505a/data/test_sft-00000-of-00001-f7dfac4afe5b93f4.parquet) as `ultrachat.parquet`.
+- Save [GitHub REST API description](https://raw.githubusercontent.com/github/rest-api-description/38eaa94c7f7a337dc780266c49e85ab360bc52d2/descriptions/api.github.com/api.github.com.json) as `api.github.com.json`.
+- Save [XNLI in all languages](https://huggingface.co/datasets/facebook/xnli/resolve/b8dd5d7af51114dbda02c0e3f6133f332186418e/all_languages/test-00000-of-00001.parquet) as `xnli.parquet`.
+
+Run the steps below after setting up the earlier long-context groups,
+six-byte comparison and peer archives. `freeze` records the actual binary,
+parameters, code hashes and outputs on the earlier validation sets.
+The new source never enters the fitters. `accuracy` and `report` both
+check the freeze before computing metrics.
+
+```sh
+"$PY_V2" lab/transfer_inputs.py
+python3 lab/transfer_references.py
+python3 lab/transfer_references.py --long
+python3 lab/transfer_benchmark.py test previous
+"$PY_V2" lab/transfer_report.py freeze
+"$PY_V2" lab/transfer_report.py freeze --check
+python3 lab/transfer_benchmark.py transfer
+"$PY_V2" lab/transfer_report.py accuracy
+python3 lab/transfer_benchmark.py measure peers
+"$PY_V2" lab/transfer_report.py report
+"$PY_V2" lab/transfer_report.py report --check
+```
+
+Run `measure` and `peers` on an idle Mac with the previously pinned
+runtimes and caches. Only aggregate results are exported. See the
+[transfer test](../docs/transfer.md) for decision rules and caveats.
