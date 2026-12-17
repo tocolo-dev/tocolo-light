@@ -13,6 +13,7 @@ packages keep their previous behavior.
 | Count often on a tight CPU budget | Preview Fast | Fewer table lookups and a smaller sample |
 | Update a growing UTF-8 string | Preview session | Only the new suffix and an open boundary need work |
 | Reuse a long template with a changing question | [Preview composer](splice.md) | A one-time scan prepares the stable pieces for reuse |
+| Score the same text for multiple families | [Transposed tables](columns.md) | Share the address calculations and fingerprint checks across families |
 | Check a hard context limit | Exact tokenizer for the actual request | Any heuristic can miss, especially near a cutoff |
 | Include attachments | [Supported media profiles](media-lab.md) | Image dimensions, audio frames or video metadata have different counting rules |
 | Use a published-style language interface | [Existing V1 adapters](bindings.md) | These exercise the integration path while the Rust experiments continue |
@@ -66,8 +67,9 @@ parameter formats and adding bindings for a new implementation until
 the accuracy and speed tradeoffs settle.
 
 A per-family build lets a consumer take only the tables it needs.
-A multi-family application should measure switching time and memory
-use first. The newest preview has 21 MiB of text parameters per
+A multi-family application can [group ready requests](columns.md)
+or use a shared scan for model comparisons. The revised preview has
+21 MiB of text parameters per
 family. Fast and Balanced share the first 17 MiB. This tradeoff is
 reasonable for a local service with a few active families. Bundling
 all tables into every browser or mobile package would be expensive.
