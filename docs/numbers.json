@@ -1,0 +1,5312 @@
+{
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "before": "961e7b4fc9493157daea70ddabf7e758c0e9039810408e8b7736c4810df55328",
+  "after": "317af439f72c6727447de3491970b991a159dcf2d7adcd4fa0ca59bfecbae89a",
+  "texts": 1129,
+  "inputs": {
+    "inputs.json": "b258911b0d9dde22a7122ea3232da1043db7737d751fa319dbdcb4f55419a2f1"
+  },
+  "families": {
+    "o200k": {
+      "tables": {
+        "corrected.bin": "8c17fdf162283615306b2df88e22d89acf3366de52a6fc61646f5d22626cdcf0",
+        "extra.bin": "02919e0be09ecbed6e9ac778110463151a0900b52be0ef240af6572308056110"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.82795,
+            "bias": -0.76021,
+            "mae": 4.34211
+          },
+          "new_balanced": {
+            "wape": 1.11021,
+            "bias": -1.03494,
+            "mae": 5.82237
+          },
+          "fast": {
+            "wape": 0.82795,
+            "bias": -0.76021,
+            "mae": 4.34211
+          },
+          "balanced": {
+            "wape": 1.11021,
+            "bias": -1.03494,
+            "mae": 5.82237
+          },
+          "whole_fast": {
+            "wape": 1.37866,
+            "bias": -1.31092,
+            "mae": 7.23026
+          },
+          "whole_balanced": {
+            "wape": 1.30716,
+            "bias": -1.23189,
+            "mae": 6.85526
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "cl100k": {
+      "tables": {
+        "corrected.bin": "b9bd1e4a9725a91e8732c7b74868c60f86f42a205e15608626daf34505bc336f",
+        "extra.bin": "6bf9b6c5d285f9e0f1978f3dea82746ad2faf335ec644d15f9585acb1f8f59f4"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.79282,
+            "bias": -0.73763,
+            "mae": 4.15789
+          },
+          "new_balanced": {
+            "wape": 1.02365,
+            "bias": -0.96092,
+            "mae": 5.36842
+          },
+          "fast": {
+            "wape": 0.79282,
+            "bias": -0.73763,
+            "mae": 4.15789
+          },
+          "balanced": {
+            "wape": 1.02365,
+            "bias": -0.96092,
+            "mae": 5.36842
+          },
+          "whole_fast": {
+            "wape": 1.30214,
+            "bias": -1.24694,
+            "mae": 6.82895
+          },
+          "whole_balanced": {
+            "wape": 1.22938,
+            "bias": -1.16666,
+            "mae": 6.44737
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "gemma4": {
+      "tables": {
+        "corrected.bin": "f40b35c1080c96ed153f3f661b66000f3ad9ad9bcf232bf079ce196da1ec3150",
+        "extra.bin": "d31157f0492d010af9ebba5910bd9a31e244f25cc27d1315968df5586d287e59"
+      },
+      "independent": "fdc746bc5b3e710a6654e00bc89977efe634aa7a4485f4633dbfad8db2b86055",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238456,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.04152,
+            "bias": -0.02307,
+            "mae": 0.65132
+          },
+          "new_balanced": {
+            "wape": 0.04655,
+            "bias": -0.02977,
+            "mae": 0.73026
+          },
+          "fast": {
+            "wape": 0.04152,
+            "bias": -0.02307,
+            "mae": 0.65132
+          },
+          "balanced": {
+            "wape": 0.04655,
+            "bias": -0.02977,
+            "mae": 0.73026
+          },
+          "whole_fast": {
+            "wape": 0.04445,
+            "bias": -0.02936,
+            "mae": 0.69737
+          },
+          "whole_balanced": {
+            "wape": 0.04278,
+            "bias": -0.02852,
+            "mae": 0.67105
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "llama3": {
+      "tables": {
+        "corrected.bin": "b75596fec6f8729041279c4582a17cce131636de2c223b89ae20dd3652d0f612",
+        "extra.bin": "291a8ef37cd040b6c6c62efbebdecdf070c27616881f21b0aac6cf4dcbedcb8c"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.82293,
+            "bias": -0.76523,
+            "mae": 4.31579
+          },
+          "new_balanced": {
+            "wape": 1.04246,
+            "bias": -0.97723,
+            "mae": 5.46711
+          },
+          "fast": {
+            "wape": 0.82293,
+            "bias": -0.76523,
+            "mae": 4.31579
+          },
+          "balanced": {
+            "wape": 1.04246,
+            "bias": -0.97723,
+            "mae": 5.46711
+          },
+          "whole_fast": {
+            "wape": 1.31845,
+            "bias": -1.26074,
+            "mae": 6.91447
+          },
+          "whole_balanced": {
+            "wape": 1.24443,
+            "bias": -1.1792,
+            "mae": 6.52632
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "llama4": {
+      "tables": {
+        "corrected.bin": "ac195f7c4fc8b44eae837bb7197178abf6149f45e2302524e3609d65443dbe1a",
+        "extra.bin": "51e8adce92332f4e9e183bbb0c37022bc502ff542dc071a8ad161f732813a152"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.89193,
+            "bias": -0.81917,
+            "mae": 4.67763
+          },
+          "new_balanced": {
+            "wape": 1.13153,
+            "bias": -1.05125,
+            "mae": 5.93421
+          },
+          "fast": {
+            "wape": 0.89193,
+            "bias": -0.81917,
+            "mae": 4.67763
+          },
+          "balanced": {
+            "wape": 1.13153,
+            "bias": -1.05125,
+            "mae": 5.93421
+          },
+          "whole_fast": {
+            "wape": 1.42382,
+            "bias": -1.35106,
+            "mae": 7.46711
+          },
+          "whole_balanced": {
+            "wape": 1.34855,
+            "bias": -1.26827,
+            "mae": 7.07237
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "qwen3": {
+      "tables": {
+        "corrected.bin": "f270a4662043c96f7628b9f41d52414c47c8136acbaa20373177bcf3e216592c",
+        "extra.bin": "22abb3e07d07c16372cc4207d239f13f01157564b8e5db489f1df1cf90196915"
+      },
+      "independent": "fdc746bc5b3e710a6654e00bc89977efe634aa7a4485f4633dbfad8db2b86055",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238456,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.04571,
+            "bias": -0.02977,
+            "mae": 0.71711
+          },
+          "new_balanced": {
+            "wape": 0.05661,
+            "bias": -0.04152,
+            "mae": 0.88816
+          },
+          "fast": {
+            "wape": 0.04571,
+            "bias": -0.02977,
+            "mae": 0.71711
+          },
+          "balanced": {
+            "wape": 0.05661,
+            "bias": -0.04152,
+            "mae": 0.88816
+          },
+          "whole_fast": {
+            "wape": 0.0541,
+            "bias": -0.04236,
+            "mae": 0.84868
+          },
+          "whole_balanced": {
+            "wape": 0.05578,
+            "bias": -0.04319,
+            "mae": 0.875
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "qwen3.5": {
+      "tables": {
+        "corrected.bin": "b40bdadfed689508914e1e38515d2e6ce471b692f7d0ccb2bc7f8fe71bd46466",
+        "extra.bin": "8a0563fb89e48399c17fb734d98791c20a8d152be16a611fc37ceb663a7fe10c"
+      },
+      "independent": "4f2f2df81fe1a5dce019bdb617b847b55ea0a9c8ecd605025c53fe154869ed67",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238482,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.04571,
+            "bias": -0.0348,
+            "mae": 0.71711
+          },
+          "new_balanced": {
+            "wape": 0.04864,
+            "bias": -0.04109,
+            "mae": 0.76316
+          },
+          "fast": {
+            "wape": 0.04571,
+            "bias": -0.0348,
+            "mae": 0.71711
+          },
+          "balanced": {
+            "wape": 0.04864,
+            "bias": -0.04109,
+            "mae": 0.76316
+          },
+          "whole_fast": {
+            "wape": 0.05074,
+            "bias": -0.04403,
+            "mae": 0.79605
+          },
+          "whole_balanced": {
+            "wape": 0.04948,
+            "bias": -0.04361,
+            "mae": 0.77632
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "qwen4": {
+      "tables": {
+        "corrected.bin": "529434bb58f743a69aed3c624b6ae18ec9302640e1251501515acf9e794c5283",
+        "extra.bin": "f8a1b1e296e030d40a7d07149f451ce49a838d06dd651a5a4e15554ce63ed3eb"
+      },
+      "independent": "4f2f2df81fe1a5dce019bdb617b847b55ea0a9c8ecd605025c53fe154869ed67",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238482,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.05493,
+            "bias": -0.04571,
+            "mae": 0.86184
+          },
+          "new_balanced": {
+            "wape": 0.06164,
+            "bias": -0.05661,
+            "mae": 0.96711
+          },
+          "fast": {
+            "wape": 0.05493,
+            "bias": -0.04571,
+            "mae": 0.86184
+          },
+          "balanced": {
+            "wape": 0.06164,
+            "bias": -0.05661,
+            "mae": 0.96711
+          },
+          "whole_fast": {
+            "wape": 0.06667,
+            "bias": -0.06332,
+            "mae": 1.04605
+          },
+          "whole_balanced": {
+            "wape": 0.06667,
+            "bias": -0.06332,
+            "mae": 1.04605
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "deepseek": {
+      "tables": {
+        "corrected.bin": "9d5571d0611a1452de3a593ad8c12148fab5d9c20edeae137f13266ab93a164a",
+        "extra.bin": "ae903836d62e3d49182efb3df0cb3ecf80eecb308dec12ee2dff77d5489060dd"
+      },
+      "independent": "c9876e02ffbaad748e660edc327b6c7c7974babb6479b24f08ee9422411c56e6",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79689,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.85206,
+            "bias": -0.78932,
+            "mae": 4.46711
+          },
+          "new_balanced": {
+            "wape": 1.03653,
+            "bias": -0.97128,
+            "mae": 5.43421
+          },
+          "fast": {
+            "wape": 0.85206,
+            "bias": -0.78932,
+            "mae": 4.46711
+          },
+          "balanced": {
+            "wape": 1.03653,
+            "bias": -0.97128,
+            "mae": 5.43421
+          },
+          "whole_fast": {
+            "wape": 1.30131,
+            "bias": -1.23856,
+            "mae": 6.82237
+          },
+          "whole_balanced": {
+            "wape": 1.22978,
+            "bias": -1.16453,
+            "mae": 6.44737
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "mistral-legacy": {
+      "tables": {
+        "corrected.bin": "6070595b6a61de9310df7dbfae5b69ea98b76ffe4285aff4757b1f4b507e81e1",
+        "extra.bin": "501d1effa661505b653e8553b198f20efe9988ad19f65110d23348be0587e3d2"
+      },
+      "independent": "1201faf77c170d7990d0cfcd7ae95aa7c45d37a1cf5217bd558b049818b03d32",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238441,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.06249,
+            "bias": -0.06249,
+            "mae": 1.0
+          },
+          "new_balanced": {
+            "wape": 0.06249,
+            "bias": -0.06249,
+            "mae": 1.0
+          },
+          "fast": {
+            "wape": 0.06249,
+            "bias": -0.06249,
+            "mae": 1.0
+          },
+          "balanced": {
+            "wape": 0.06249,
+            "bias": -0.06249,
+            "mae": 1.0
+          },
+          "whole_fast": {
+            "wape": 0.06249,
+            "bias": -0.06249,
+            "mae": 1.0
+          },
+          "whole_balanced": {
+            "wape": 0.06249,
+            "bias": -0.06249,
+            "mae": 1.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238456,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "new_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238608,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.07167,
+            "bias": -0.05155,
+            "mae": 1.125
+          },
+          "new_balanced": {
+            "wape": 0.06957,
+            "bias": -0.04945,
+            "mae": 1.09211
+          },
+          "fast": {
+            "wape": 0.07167,
+            "bias": -0.05155,
+            "mae": 1.125
+          },
+          "balanced": {
+            "wape": 0.06957,
+            "bias": -0.04945,
+            "mae": 1.09211
+          },
+          "whole_fast": {
+            "wape": 0.06999,
+            "bias": -0.04987,
+            "mae": 1.09868
+          },
+          "whole_balanced": {
+            "wape": 0.06957,
+            "bias": -0.04945,
+            "mae": 1.09211
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238456,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "new_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238456,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "new_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 298160,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.07379,
+            "bias": -0.07379,
+            "mae": 1.0
+          },
+          "new_balanced": {
+            "wape": 0.07379,
+            "bias": -0.07379,
+            "mae": 1.0
+          },
+          "fast": {
+            "wape": 0.07379,
+            "bias": -0.07379,
+            "mae": 1.0
+          },
+          "balanced": {
+            "wape": 0.07379,
+            "bias": -0.07379,
+            "mae": 1.0
+          },
+          "whole_fast": {
+            "wape": 0.07379,
+            "bias": -0.07379,
+            "mae": 1.0
+          },
+          "whole_balanced": {
+            "wape": 0.07379,
+            "bias": -0.07379,
+            "mae": 1.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238456,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "new_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_fast": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          },
+          "whole_balanced": {
+            "wape": 0.06374,
+            "bias": -0.06374,
+            "mae": 1.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "mistral": {
+      "tables": {
+        "corrected.bin": "e54418d95067898e9d5a0105c044c4d2286939f47d4b45a459c4d9668bde04c0",
+        "extra.bin": "3faa92374a02aea38cd8483023e9b79a41e18d3812b7e1982a4adbb43ec08a21"
+      },
+      "independent": "304c0ac041df2e55ca0679f82d4661b68e0d192f9cd7ba5d4f9f8bbfb89e4980",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238534,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0524,
+            "bias": -0.0524,
+            "mae": 0.82237
+          },
+          "new_balanced": {
+            "wape": 0.06708,
+            "bias": -0.06708,
+            "mae": 1.05263
+          },
+          "fast": {
+            "wape": 0.0524,
+            "bias": -0.0524,
+            "mae": 0.82237
+          },
+          "balanced": {
+            "wape": 0.06708,
+            "bias": -0.06708,
+            "mae": 1.05263
+          },
+          "whole_fast": {
+            "wape": 0.07714,
+            "bias": -0.07714,
+            "mae": 1.21053
+          },
+          "whole_balanced": {
+            "wape": 0.07672,
+            "bias": -0.07672,
+            "mae": 1.20395
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "kimi": {
+      "tables": {
+        "corrected.bin": "d62ccf8c019c19a9c4c9b38551621e6b467e2b11a22d6fd899cf19c4b7a029c2",
+        "extra.bin": "8466afdc3b350338438612e90b68a621bfd857b68f2210a3a1738b509dd490b1"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.84426,
+            "bias": -0.79157,
+            "mae": 4.42763
+          },
+          "new_balanced": {
+            "wape": 1.04497,
+            "bias": -0.97974,
+            "mae": 5.48026
+          },
+          "fast": {
+            "wape": 0.84426,
+            "bias": -0.79157,
+            "mae": 4.42763
+          },
+          "balanced": {
+            "wape": 1.04497,
+            "bias": -0.97974,
+            "mae": 5.48026
+          },
+          "whole_fast": {
+            "wape": 1.34103,
+            "bias": -1.28834,
+            "mae": 7.03289
+          },
+          "whole_balanced": {
+            "wape": 1.26325,
+            "bias": -1.19802,
+            "mae": 6.625
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "glm5": {
+      "tables": {
+        "corrected.bin": "cb3ded0e4b04963c1a36de98b2ba9320926c6b0c4863cbbcdcfe9ff09920e295",
+        "extra.bin": "02a89d04dccf08de0ab161c50f902f2b540189337dc789c56c746100cd90f3b8"
+      },
+      "independent": "2639be6cdbb90f507c58fb0936c58f11afb58bc9646ec7ccf0adb45f864def8b",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 89288,
+          "changed": {
+            "fast": 128,
+            "balanced": 123
+          },
+          "new_fast": {
+            "wape": 10.97348,
+            "bias": -10.97348,
+            "mae": 65.75839
+          },
+          "new_balanced": {
+            "wape": 10.97348,
+            "bias": -10.97348,
+            "mae": 65.75839
+          },
+          "fast": {
+            "wape": 0.91838,
+            "bias": -0.32479,
+            "mae": 5.50336
+          },
+          "balanced": {
+            "wape": 1.22189,
+            "bias": -1.07405,
+            "mae": 7.32215
+          },
+          "whole_fast": {
+            "wape": 0.8467,
+            "bias": -0.41439,
+            "mae": 5.07383
+          },
+          "whole_balanced": {
+            "wape": 1.20061,
+            "bias": -1.05277,
+            "mae": 7.19463
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 144877,
+          "changed": {
+            "fast": 149,
+            "balanced": 148
+          },
+          "new_fast": {
+            "wape": 45.12863,
+            "bias": -45.12863,
+            "mae": 430.13816
+          },
+          "new_balanced": {
+            "wape": 45.12863,
+            "bias": -45.12863,
+            "mae": 430.13816
+          },
+          "fast": {
+            "wape": 3.94818,
+            "bias": 0.45418,
+            "mae": 37.63158
+          },
+          "balanced": {
+            "wape": 4.15042,
+            "bias": 0.78066,
+            "mae": 39.55921
+          },
+          "whole_fast": {
+            "wape": 3.95301,
+            "bias": 0.45763,
+            "mae": 37.67763
+          },
+          "whole_balanced": {
+            "wape": 4.14835,
+            "bias": 0.77445,
+            "mae": 39.53947
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 144998,
+          "changed": {
+            "fast": 16,
+            "balanced": 5
+          },
+          "new_fast": {
+            "wape": 18.34094,
+            "bias": -17.5961,
+            "mae": 174.96053
+          },
+          "new_balanced": {
+            "wape": 8.37184,
+            "bias": -7.46562,
+            "mae": 79.86184
+          },
+          "fast": {
+            "wape": 0.7007,
+            "bias": 0.35311,
+            "mae": 6.68421
+          },
+          "balanced": {
+            "wape": 0.7076,
+            "bias": 0.37932,
+            "mae": 6.75
+          },
+          "whole_fast": {
+            "wape": 0.67587,
+            "bias": 0.37794,
+            "mae": 6.44737
+          },
+          "whole_balanced": {
+            "wape": 0.68208,
+            "bias": 0.40345,
+            "mae": 6.50658
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 144897,
+          "changed": {
+            "fast": 150,
+            "balanced": 151
+          },
+          "new_fast": {
+            "wape": 45.1362,
+            "bias": -45.1362,
+            "mae": 430.26974
+          },
+          "new_balanced": {
+            "wape": 45.1362,
+            "bias": -45.1362,
+            "mae": 430.26974
+          },
+          "fast": {
+            "wape": 0.7633,
+            "bias": 0.51623,
+            "mae": 7.27632
+          },
+          "balanced": {
+            "wape": 0.73155,
+            "bias": 0.48586,
+            "mae": 6.97368
+          },
+          "whole_fast": {
+            "wape": 0.6791,
+            "bias": 0.42237,
+            "mae": 6.47368
+          },
+          "whole_balanced": {
+            "wape": 0.69636,
+            "bias": 0.44514,
+            "mae": 6.63816
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 138228,
+          "changed": {
+            "fast": 149,
+            "balanced": 149
+          },
+          "new_fast": {
+            "wape": 42.48922,
+            "bias": -42.48922,
+            "mae": 386.39474
+          },
+          "new_balanced": {
+            "wape": 42.48922,
+            "bias": -42.48922,
+            "mae": 386.39474
+          },
+          "fast": {
+            "wape": 3.02471,
+            "bias": 0.44926,
+            "mae": 27.50658
+          },
+          "balanced": {
+            "wape": 3.03773,
+            "bias": 0.38704,
+            "mae": 27.625
+          },
+          "whole_fast": {
+            "wape": 3.03991,
+            "bias": 0.33857,
+            "mae": 27.64474
+          },
+          "whole_balanced": {
+            "wape": 3.02833,
+            "bias": 0.35015,
+            "mae": 27.53947
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 139092,
+          "changed": {
+            "fast": 84,
+            "balanced": 84
+          },
+          "new_fast": {
+            "wape": 28.53651,
+            "bias": -28.53651,
+            "mae": 180.41818
+          },
+          "new_balanced": {
+            "wape": 28.53651,
+            "bias": -28.53651,
+            "mae": 180.41818
+          },
+          "fast": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          },
+          "balanced": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          },
+          "whole_fast": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          },
+          "whole_balanced": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 123074,
+          "changed": {
+            "fast": 152,
+            "balanced": 152
+          },
+          "new_fast": {
+            "wape": 35.40797,
+            "bias": -35.40797,
+            "mae": 286.69737
+          },
+          "new_balanced": {
+            "wape": 35.40797,
+            "bias": -35.40797,
+            "mae": 286.69737
+          },
+          "fast": {
+            "wape": 0.67602,
+            "bias": 0.29738,
+            "mae": 5.47368
+          },
+          "balanced": {
+            "wape": 0.77921,
+            "bias": 0.65083,
+            "mae": 6.30921
+          },
+          "whole_fast": {
+            "wape": 0.48264,
+            "bias": 0.08775,
+            "mae": 3.90789
+          },
+          "whole_balanced": {
+            "wape": 0.72964,
+            "bias": 0.60126,
+            "mae": 5.90789
+          }
+        }
+      },
+      "changed": {
+        "fast": 828,
+        "balanced": 812
+      }
+    },
+    "minimax": {
+      "tables": {
+        "corrected.bin": "4f09523c477cbf10383aeeb37bd3504eae7d8ed6e0c213838e49e996dcc5e79c",
+        "extra.bin": "7298a8f0193ada9004a7c259cab3bc66d9447cca0f44847f650266be3a5c1fd7"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.843,
+            "bias": -0.78279,
+            "mae": 4.42105
+          },
+          "new_balanced": {
+            "wape": 1.0663,
+            "bias": -0.99856,
+            "mae": 5.59211
+          },
+          "fast": {
+            "wape": 0.843,
+            "bias": -0.78279,
+            "mae": 4.42105
+          },
+          "balanced": {
+            "wape": 1.0663,
+            "bias": -0.99856,
+            "mae": 5.59211
+          },
+          "whole_fast": {
+            "wape": 1.35984,
+            "bias": -1.29963,
+            "mae": 7.13158
+          },
+          "whole_balanced": {
+            "wape": 1.28081,
+            "bias": -1.21307,
+            "mae": 6.71711
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "command-a": {
+      "tables": {
+        "corrected.bin": "1320d948ccd3e3f4656eb1f264b3dfa6e9b6439453b0673f713f288efa81abff",
+        "extra.bin": "f3f0c3078db080fd4e089786c392aa31d84e5896c5bbb88e6f0c8bf0897c679e"
+      },
+      "independent": "4f2f2df81fe1a5dce019bdb617b847b55ea0a9c8ecd605025c53fe154869ed67",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238482,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.04277,
+            "bias": -0.03103,
+            "mae": 0.67105
+          },
+          "new_balanced": {
+            "wape": 0.04487,
+            "bias": -0.0348,
+            "mae": 0.70395
+          },
+          "fast": {
+            "wape": 0.04277,
+            "bias": -0.03103,
+            "mae": 0.67105
+          },
+          "balanced": {
+            "wape": 0.04487,
+            "bias": -0.0348,
+            "mae": 0.70395
+          },
+          "whole_fast": {
+            "wape": 0.04487,
+            "bias": -0.03648,
+            "mae": 0.70395
+          },
+          "whole_balanced": {
+            "wape": 0.04571,
+            "bias": -0.03732,
+            "mae": 0.71711
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "command-a-plus": {
+      "tables": {
+        "corrected.bin": "c5380521c923590ec2178ebcb370cff1eb8d93c8fbe9ad44806a8133c01450d5",
+        "extra.bin": "b7268c0d592a3b9b00651ab7c7538d18d92e60fd74e194d3e548874244e75dc9"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 4.25265,
+            "bias": 4.20247,
+            "mae": 22.30263
+          },
+          "new_balanced": {
+            "wape": 5.68651,
+            "bias": 5.66895,
+            "mae": 29.82237
+          },
+          "fast": {
+            "wape": 4.25265,
+            "bias": 4.20247,
+            "mae": 22.30263
+          },
+          "balanced": {
+            "wape": 5.68651,
+            "bias": 5.66895,
+            "mae": 29.82237
+          },
+          "whole_fast": {
+            "wape": 6.91212,
+            "bias": 6.90962,
+            "mae": 36.25
+          },
+          "whole_balanced": {
+            "wape": 6.87951,
+            "bias": 6.877,
+            "mae": 36.07895
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "mistral-large": {
+      "tables": {
+        "corrected.bin": "7d07637a5eb984090239659e09871a7a392ee99ebd625d7a6fab186b05bddc9d",
+        "extra.bin": "dde57208548f3b9483cfc5b609040682455b38403243a470e3414c074e976e88"
+      },
+      "independent": "098a69d5c3dcf3ad39b934a33ad67122465f7ec28c385d41ab12c35ecda22629",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 79490,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 79715,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 4.43455,
+            "bias": 4.38437,
+            "mae": 23.25658
+          },
+          "new_balanced": {
+            "wape": 5.89475,
+            "bias": 5.87719,
+            "mae": 30.91447
+          },
+          "fast": {
+            "wape": 4.43455,
+            "bias": 4.38437,
+            "mae": 23.25658
+          },
+          "balanced": {
+            "wape": 5.89475,
+            "bias": 5.87719,
+            "mae": 30.91447
+          },
+          "whole_fast": {
+            "wape": 7.17807,
+            "bias": 7.17556,
+            "mae": 37.64474
+          },
+          "whole_balanced": {
+            "wape": 7.13918,
+            "bias": 7.13667,
+            "mae": 37.44079
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 99400,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 79496,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    },
+    "glm4": {
+      "tables": {
+        "corrected.bin": "4a2b964143f9f6fa24e3921c2e45dd620ac56464e324fe9d948ace958c4cdee0",
+        "extra.bin": "1db1d693821befd752a771ee1c96c9da7def1bb600c92f9e2213ecb779bca37c"
+      },
+      "independent": "be56d4e68d8593c0f0fea3bcd02b512fa27657db93b8ab78f93b0ddcad38bcb4",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 89288,
+          "changed": {
+            "fast": 126,
+            "balanced": 122
+          },
+          "new_fast": {
+            "wape": 10.97348,
+            "bias": -10.97348,
+            "mae": 65.75839
+          },
+          "new_balanced": {
+            "wape": 10.97348,
+            "bias": -10.97348,
+            "mae": 65.75839
+          },
+          "fast": {
+            "wape": 1.08301,
+            "bias": -0.84558,
+            "mae": 6.48993
+          },
+          "balanced": {
+            "wape": 1.22301,
+            "bias": -1.07741,
+            "mae": 7.32886
+          },
+          "whole_fast": {
+            "wape": 1.11101,
+            "bias": -0.92958,
+            "mae": 6.65772
+          },
+          "whole_balanced": {
+            "wape": 1.20173,
+            "bias": -1.05613,
+            "mae": 7.20134
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 144877,
+          "changed": {
+            "fast": 149,
+            "balanced": 148
+          },
+          "new_fast": {
+            "wape": 45.12863,
+            "bias": -45.12863,
+            "mae": 430.13816
+          },
+          "new_balanced": {
+            "wape": 45.12863,
+            "bias": -45.12863,
+            "mae": 430.13816
+          },
+          "fast": {
+            "wape": 3.93575,
+            "bias": 0.47212,
+            "mae": 37.51316
+          },
+          "balanced": {
+            "wape": 4.12764,
+            "bias": 0.78687,
+            "mae": 39.34211
+          },
+          "whole_fast": {
+            "wape": 3.94127,
+            "bias": 0.47765,
+            "mae": 37.56579
+          },
+          "whole_balanced": {
+            "wape": 4.11521,
+            "bias": 0.78135,
+            "mae": 39.22368
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 145024,
+          "changed": {
+            "fast": 16,
+            "balanced": 5
+          },
+          "new_fast": {
+            "wape": 18.32524,
+            "bias": -17.62191,
+            "mae": 174.84211
+          },
+          "new_balanced": {
+            "wape": 8.35862,
+            "bias": -7.50359,
+            "mae": 79.75
+          },
+          "fast": {
+            "wape": 0.68127,
+            "bias": 0.30754,
+            "mae": 6.5
+          },
+          "balanced": {
+            "wape": 0.69023,
+            "bias": 0.33305,
+            "mae": 6.58553
+          },
+          "whole_fast": {
+            "wape": 0.653,
+            "bias": 0.33305,
+            "mae": 6.23026
+          },
+          "whole_balanced": {
+            "wape": 0.66196,
+            "bias": 0.35718,
+            "mae": 6.31579
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 144897,
+          "changed": {
+            "fast": 150,
+            "balanced": 151
+          },
+          "new_fast": {
+            "wape": 45.1362,
+            "bias": -45.1362,
+            "mae": 430.26974
+          },
+          "new_balanced": {
+            "wape": 45.1362,
+            "bias": -45.1362,
+            "mae": 430.26974
+          },
+          "fast": {
+            "wape": 0.75571,
+            "bias": 0.48103,
+            "mae": 7.20395
+          },
+          "balanced": {
+            "wape": 0.71085,
+            "bias": 0.44307,
+            "mae": 6.77632
+          },
+          "whole_fast": {
+            "wape": 0.6584,
+            "bias": 0.38096,
+            "mae": 6.27632
+          },
+          "whole_balanced": {
+            "wape": 0.67082,
+            "bias": 0.40304,
+            "mae": 6.39474
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 138228,
+          "changed": {
+            "fast": 149,
+            "balanced": 149
+          },
+          "new_fast": {
+            "wape": 42.48922,
+            "bias": -42.48922,
+            "mae": 386.39474
+          },
+          "new_balanced": {
+            "wape": 42.48922,
+            "bias": -42.48922,
+            "mae": 386.39474
+          },
+          "fast": {
+            "wape": 3.01531,
+            "bias": 0.395,
+            "mae": 27.42105
+          },
+          "balanced": {
+            "wape": 3.02761,
+            "bias": 0.32917,
+            "mae": 27.53289
+          },
+          "whole_fast": {
+            "wape": 3.02978,
+            "bias": 0.28214,
+            "mae": 27.55263
+          },
+          "whole_balanced": {
+            "wape": 3.01748,
+            "bias": 0.29299,
+            "mae": 27.44079
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 139092,
+          "changed": {
+            "fast": 84,
+            "balanced": 84
+          },
+          "new_fast": {
+            "wape": 28.53651,
+            "bias": -28.53651,
+            "mae": 180.41818
+          },
+          "new_balanced": {
+            "wape": 28.53651,
+            "bias": -28.53651,
+            "mae": 180.41818
+          },
+          "fast": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          },
+          "balanced": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          },
+          "whole_fast": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          },
+          "whole_balanced": {
+            "wape": 0.02301,
+            "bias": 0.02301,
+            "mae": 0.14545
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 123074,
+          "changed": {
+            "fast": 152,
+            "balanced": 152
+          },
+          "new_fast": {
+            "wape": 35.40797,
+            "bias": -35.40797,
+            "mae": 286.69737
+          },
+          "new_balanced": {
+            "wape": 35.40797,
+            "bias": -35.40797,
+            "mae": 286.69737
+          },
+          "fast": {
+            "wape": 0.65814,
+            "bias": 0.27138,
+            "mae": 5.32895
+          },
+          "balanced": {
+            "wape": 0.75321,
+            "bias": 0.61995,
+            "mae": 6.09868
+          },
+          "whole_fast": {
+            "wape": 0.47532,
+            "bias": 0.06094,
+            "mae": 3.84868
+          },
+          "whole_balanced": {
+            "wape": 0.70527,
+            "bias": 0.57201,
+            "mae": 5.71053
+          }
+        }
+      },
+      "changed": {
+        "fast": 826,
+        "balanced": 811
+      }
+    },
+    "mistral-small-3.1": {
+      "tables": {
+        "corrected.bin": "eb76bc6bfd322fdc0b5332387b38cc8eacf839b358adb915562c5b0a55d53747",
+        "extra.bin": "e31d8af7364632e8b643af89243aa5cf9ffbf5a82ccf40273aa51ed3280cc82f"
+      },
+      "independent": "304c0ac041df2e55ca0679f82d4661b68e0d192f9cd7ba5d4f9f8bbfb89e4980",
+      "groups": {
+        "binary": {
+          "texts": 149,
+          "reference": 238292,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "cycle": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "mixed": {
+          "texts": 152,
+          "reference": 238534,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.05115,
+            "bias": -0.05115,
+            "mae": 0.80263
+          },
+          "new_balanced": {
+            "wape": 0.06163,
+            "bias": -0.06163,
+            "mae": 0.96711
+          },
+          "fast": {
+            "wape": 0.05115,
+            "bias": -0.05115,
+            "mae": 0.80263
+          },
+          "balanced": {
+            "wape": 0.06163,
+            "bias": -0.06163,
+            "mae": 0.96711
+          },
+          "whole_fast": {
+            "wape": 0.06875,
+            "bias": -0.06875,
+            "mae": 1.07895
+          },
+          "whole_balanced": {
+            "wape": 0.06833,
+            "bias": -0.06833,
+            "mae": 1.07237
+          }
+        },
+        "random": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "sequence": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "uniform": {
+          "texts": 220,
+          "reference": 297940,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        },
+        "zeros": {
+          "texts": 152,
+          "reference": 238304,
+          "changed": {
+            "fast": 0,
+            "balanced": 0
+          },
+          "new_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "new_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_fast": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          },
+          "whole_balanced": {
+            "wape": 0.0,
+            "bias": 0.0,
+            "mae": 0.0
+          }
+        }
+      },
+      "changed": {
+        "fast": 0,
+        "balanced": 0
+      }
+    }
+  }
+}
