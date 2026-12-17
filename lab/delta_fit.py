@@ -42,8 +42,10 @@ def design(ids, selected, ptr, w):
     return x
 
 
-def train(check):
-    (texts, truth, weights), masks = calibration()
+def residual_fit(
+    data, masks, check, *, base="command", prefix="six", groups=(PROFILES_USED, OTHER)
+):
+    texts, truth, weights = data
     words, n, ptr = phases(texts)
     longer = contexts(texts, n, ptr)
     del texts
@@ -54,15 +56,17 @@ def train(check):
     x = design(ids, keep, ptr, w)
     penalty = np.full(SLOTS, 1.8, dtype=np.float32)
     print(len(words), x.nnz, flush=True)
-    for group in (PROFILES_USED, OTHER):
+    for group in groups:
         init = np.zeros((SLOTS, len(group)), np.float32)
         target = truth[:, group]
         residual = np.vstack([target, target - 1])
         for j, i in enumerate(group):
             name = PROFILES[i][0]
-            blob = (OUT / f"command-corrected-{name}.bin").read_bytes()
+            blob = (OUT / f"{base}-corrected-{name}.bin").read_bytes()
             fixed = base_rates(blob, words)
             residual[:, j] -= sums(fixed, ptr)
+            if masks is None:
+                continue
             mask, valid = masks(i, n, truth[:, i])
             if not valid.any():
                 continue
@@ -78,7 +82,11 @@ def train(check):
         for i, col in zip(group, coeff.T, strict=True):
             delta = np.clip(np.rint(col * 64), -128, 127).astype("i1")
             packed = np.column_stack((tags, delta.view("u1"))).tobytes()
-            write("six-delta", PROFILES[i][0], packed, check)
+            write(prefix + "-delta", PROFILES[i][0], packed, check)
+
+
+def train(check):
+    residual_fit(*calibration(), check)
 
 
 if __name__ == "__main__":

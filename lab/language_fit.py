@@ -150,7 +150,9 @@ def aligned_labels(starts, n, ptr):
     return tuple(np.concatenate([x, y]) for x, y in zip(a, b, strict=True))
 
 
-def dual(data, masks, check, corrected, prefix="dual"):
+def dual(
+    data, masks, check, corrected, prefix="dual", *, groups=(PROFILES_USED, OTHER)
+):
     texts, truth, weights = data
     which = "corrected" if corrected else "direct"
     config = MODELS[which]
@@ -164,9 +166,11 @@ def dual(data, masks, check, corrected, prefix="dual"):
         np.array([0.3, 0.9, 1.2, 1.5], np.float32),
         [GROUPS, PAIR_COUNT, len(triples), width],
     )
-    for group in (PROFILES_USED, OTHER):
+    for group in groups:
         init = np.zeros((x.shape[1], len(group)), np.float32)
         for j, i in enumerate(group):
+            if masks is None:
+                continue
             mask, valid = masks(i, n, truth[:, i])
             if not valid.any():
                 continue

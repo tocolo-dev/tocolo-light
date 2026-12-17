@@ -55,14 +55,43 @@ images. Using only the combined number would hide the text misses.
 | One image across supported profiles | 10.3 ns | 0.065 |
 | Audio sample count and rate | 5.1 ns | 0.043 |
 | Video dimensions, duration and soundtrack flag | 6.9 ns | 0.052 |
-| Balanced text on the paired inputs | 143.9 ns | 1.085 |
-| Balanced text plus one paired image | 150.9 ns | 1.148 |
+| V2 Balanced text on the paired inputs | 143.9 ns | 1.085 |
+| V2 Balanced text plus one paired image | 150.9 ns | 1.148 |
 
 All metadata were already parsed. This uses the same [Apple silicon
 meter](energy.md) and three-process protocol as the [text panel](panel.md).
 See [the full evidence](media-lab.json) for timing variation and formula
 comparisons. Network access, decoding, extraction and model resolution
 are outside the timed loop.
+
+## The two-mode preview
+
+We repeated the image comparison with the [newer Rust core](preview.md)
+and added a second validation with 8,192 text and audio pairs. Each
+audio input uses a Gemma 4 tokenizer count and one of the 185 valid
+Gemma 4 processor outputs. We sample existing texts without replacement
+within each panel and reuse processor cases. These are constructed
+workloads. No additional provider calls were made.
+
+| Method | Text in image pairs | Text + image | Text in audio pairs | Text + audio |
+| --- | ---: | ---: | ---: | ---: |
+| Bytes ÷ 4 | 30.48% | 4.67% | 32.82% | 9.91% |
+| V2 Balanced | 4.44% | 0.68% | 4.61% | 1.39% |
+| Preview Fast | 3.07% | 0.47% | 3.01% | 0.91% |
+| Preview Balanced | 2.70% | 0.41% | 2.62% | 0.79% |
+
+All four methods get the same media count. The first row illustrates how
+even a large text error can disappear into an image-heavy total. The
+absolute number of missed tokens stays exactly the same when we include
+the attachments. These figures pool all cases in each panel.
+
+Both preview modes reproduced the processor and documented examples
+above through the CLI, including rejections. We also tested a request
+combining two images, a video with sound and additional audio, then
+checked that a silent track contributes no audio tokens. That test uses
+the Gemini 3.5 Flash formula. Only the earlier Gemini 3 Flash Preview
+recordings above supply video usage evidence. See the [aggregate
+preview results](preview-media.json) and [runner](../lab/preview_media.py).
 
 ## Supported inputs
 

@@ -47,6 +47,18 @@ selected profile are accepted. Media estimates assume known metadata and
 exclude decoding. The result separates text, image, audio and video
 contributions. The combined total excludes framing, tools and output.
 
+For the Gemma 4 build, try these [metadata checks](media-lab.md#the-two-mode-preview).
+The second command routes Gemini 3.5 Flash text to the Gemma 4 family
+as an approximation. The visual and soundtrack counts use the separate
+Gemini profile. Other Gemini model IDs can require different text
+families and may be unavailable in the preview.
+
+```sh
+bin=target/lab/preview/gemma4/target/release/light-preview
+printf 'Transcribe.' | "$bin" --model google/gemma-4-E2B-it --audio 48000 16000
+printf 'Describe.' | "$bin" --model gemini-3.5-flash --video 320 176 auto 10000 sound
+```
+
 ## Use the crate
 
 Point a local dependency named `tocolo-light-preview` at the generated

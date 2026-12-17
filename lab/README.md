@@ -1053,3 +1053,76 @@ python3 lab/transfer_benchmark.py measure peers
 Run `measure` and `peers` on an idle Mac with the previously pinned
 runtimes and caches. Only aggregate results are exported. See the
 [transfer test](../docs/transfer.md) for decision rules and caveats.
+
+### Fitting from totals
+
+After the command, six-byte and transfer steps, use the same pinned
+calibration rows to fit predictors without token span data. Only the
+comparison to a neighboring route and the table blend use the 512-probe
+subsample. The full totals-only fits use all 785,258 rows. The two
+evaluations use the existing mixed and transfer panels as validation.
+
+```sh
+"$PY_V2" lab/route_fit.py counts delta blend
+"$PY_V2" lab/route_fit.py counts delta blend --check
+"$PY_V2" lab/route_report.py
+"$PY_V2" lab/route_report.py --check
+```
+
+The [comparison](../docs/routes.md) separates accuracy on 19 independently
+checked tokenizers from agreement with seven proxy estimates. The files
+with prefixes `proxy-` and `blend-` never enter the Rust preview.
+
+### Archived request totals
+
+Prepare the reference and the route experiments first. Print the pinned
+source list with `python3 lab/recorded.py --sources`. Save each URL to its
+tab-separated relative path under
+`target/experiments/panels/external/reading`. The script checks file
+hashes before parsing. The two upstream Python files are data only.
+Use CPython 3.13.1 and the earlier tiktoken cache.
+
+```sh
+python3 lab/recorded.py --check-inputs
+python3 lab/recorded.py
+python3 lab/recorded.py --check
+```
+
+This [archive replay](../docs/recorded.md) uses historical usage logs.
+It never contacts a model provider or submits a prompt. The compiled Rust
+audit runner sees only the texts and the private parameters. The Python
+side compares results to the verified historical counts.
+
+### Packed lookups
+
+Use the previous command, six-byte and transfer inputs. The compiled
+code checks four alternative group sizes against the frozen Balanced
+implementation. This is validation on previously scored groups.
+
+```sh
+python3 lab/fold_benchmark.py test
+"$PY_V2" lab/fold_fit.py suffix fold
+"$PY_V2" lab/fold_fit.py suffix fold --check
+python3 lab/fold_benchmark.py validation
+"$PY_V2" lab/fold_report.py validation
+"$PY_V2" lab/fold_report.py validation --check
+python3 lab/fold_benchmark.py measure
+"$PY_V2" lab/fold_report.py report
+"$PY_V2" lab/fold_report.py report --check
+```
+
+Run the meter on an idle Mac. The [packed table comparison](../docs/fold.md)
+includes two variants with a 2 KiB payload cap. The frozen preview and
+its parameters stay separate.
+
+### Preview and attachment metadata
+
+After the [metadata](#media-metadata), [private preview](#private-rust-preview)
+and panel steps, recheck all supported processor fixtures through both
+modes and rerun the mixed image and audio validations. This uses the
+local Gemma 4, Llama 4 and o200k builds.
+
+```sh
+python3 lab/preview_media.py
+python3 lab/preview_media.py --check
+```
