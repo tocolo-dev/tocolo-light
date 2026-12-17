@@ -80,7 +80,13 @@ def prepare():
 
 
 def native(
-    parallel, *, folder=NATIVE, light=ROOT, source="v2_bench.rs", reference=True
+    parallel,
+    *,
+    folder=NATIVE,
+    light=ROOT,
+    source="v2_bench.rs",
+    reference=True,
+    pool=False,
 ):
     folder.mkdir(parents=True, exist_ok=True)
     if parallel and not reference:
@@ -99,6 +105,7 @@ publish = false
 [dependencies]
 tocolo-light = {{ path = {json.dumps(str(light))} }}
 {dependency if reference else ""}
+{'rayon = "=1.12.0"' if pool else ""}
 serde_json = "1"
 
 [features]

@@ -725,3 +725,22 @@ Omit `--download` when the recordings are already staged. The media
 core builds independently with `no_std` for Wasm. The CLI and the
 measurement harness use a separate, ignored Cargo workspace. See the
 [scope, results and usage examples](../docs/media-lab.md).
+
+### Thread pools
+
+Run after the [cross-family panel](#cross-family-panel). Only the private
+test executable uses Rayon 1.12. Its Light dependency remains free of a
+threading runtime. `partitions.rs` belongs to a private copy of the
+boundary code and accepts a caller-supplied reduction. Timings use the
+same 19-family panel's o200k results to verify every batch sum.
+
+```sh
+python3 lab/pool_benchmark.py test
+python3 lab/pool_benchmark.py measure report
+python3 lab/pool_benchmark.py report --check
+```
+
+Keep the machine idle during `measure`. The `resume` action continues
+interrupted measurements with unchanged inputs and programs. The
+[thread study](../docs/pools.md) compares one request with batches and
+distinguishes an outside caller from a participant in the worker pool.
