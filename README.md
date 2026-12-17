@@ -5,7 +5,7 @@ small Rust core scores patterns in the input. It has zero third-party
 dependencies, runs without `std`, allocates nothing per count and needs no
 tokenizer files, model weights, network access or credentials.
 
-## New Rust estimator
+## Rust estimator
 
 **Use v2 Balanced for general counting or Fast for frequent updates.**
 Balanced is the default in `tocolo_light::v2`. On 38,633 held-out inputs, its
@@ -20,33 +20,6 @@ Fast took 59 ns with 4.19% error. The estimates can miss by more than 5%
 on individual texts. For GPT-4o inputs with at least 20 tokens, 75.9% of
 Balanced estimates landed within 5% of the reference.
 [See the benchmarks, decision guide and failure cases.](docs/v2.md)
-The [CPU energy comparison](docs/energy.md) measures both choices against
-Tocolo, TokenX, length rules and experimental sample budgets.
-The [boundary experiments](docs/boundaries.md) explore learning from
-individual token starts and test new Rust scoring rules on 19 families.
-The [stride comparison](docs/stride.md#all-three-gpt-4o-mixtures) covers
-100,270 GPT-4o inputs. Two lab prototypes reduced error and CPU energy
-relative to their Fast and Balanced counterparts. A separate
-[19-family test](docs/stride.md#can-tokenizers-share-a-correction)
-checks the cost of switching models on every call.
-The [cross-family study](docs/panel.md) checks 13,712 additional texts
-against 19 independently verified tokenizer references. It compares
-time, CPU energy, weighted error and individual misses for each method.
-The [language coverage study](docs/languages.md) shows where these
-results break down across 204 language and script combinations.
-With additional training, the [multilingual experiments](docs/world.md)
-cut weighted error to 1.88% on 109,428 unseen Wikipedia paragraphs.
-The same study examines the best possible accuracy from length alone.
-The [application test](docs/four.md) compares the latest Rust candidates,
-Tocolo, TokenX, ToCount, TokenEstimate and ZLogic on 30,261 commands,
-messages and serialized tool definitions.
-The [short-request experiment](docs/pieces.md) tries a dictionary of
-common token pieces. Switching to it through 64 bytes achieved 3.33%
-weighted error on 44,911 new texts and a median 15.2× speedup vs Tocolo.
-The [command study](docs/commands.md) tests improved handling of
-decomposed accents, repeated whitespace and box drawing characters.
-See [adapter measurements](docs/distribution-lab.md) for Python and
-JavaScript call costs, package sizes and model switching.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};
@@ -66,6 +39,27 @@ cargo run --release --locked --offline -- --v2 --model gpt-4o --json 'hello worl
 V2 is opt-in through Rust and the CLI. The existing top-level Rust API,
 the CLI without `--v2` and all language bindings keep their v1 behavior.
 This local prototype is separate from Tocolo. No packages have been published.
+
+## Research preview
+
+The [two-mode Rust preview](docs/preview.md) learns how often tokens start
+in the middle of a short sequence of bytes. Fast reads up to four bytes
+of context per step. Balanced sees six. Both borrow UTF-8 and share
+integer tables. The preview also has an append-only session and
+[estimates for media metadata](docs/media-lab.md).
+
+On a [new test of 24,642 texts](docs/transfer.md), Fast averaged
+**3.02% weighted error** and Balanced **2.09%**, versus **25.93%** for
+UTF-8 length divided by four. Median speedups over regular Tocolo were
+**33×** and **14×** across 19 locally verified tokenizer families on
+one Apple M5 Max. Of the model and input pairs with at least 20 actual
+tokens, 82.2% of Balanced estimates landed within 5%. Use the exact
+tokenizer to enforce a hard limit.
+
+This private build needs separate calibration files. It leaves the V1
+and V2 APIs intact. The [research guide](docs/research.md) covers
+the full sequence of experiments, other libraries, CPU energy, thread
+pools, language bindings and limitations.
 
 ## Existing v1 estimator
 

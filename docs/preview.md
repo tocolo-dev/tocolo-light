@@ -38,6 +38,22 @@ embeds one family. Unknown identifiers and mismatched families are errors.
 For a different family replace `o200k` in the build command and binary path.
 The [stable CLI and adapters](../README.md) continue to work as before.
 
+For a quick comparison in the prepared research checkout, pass one UTF-8
+prompt on standard input. This also needs the pinned Cargo lockfile and
+the offline lab dependencies. The optional reference column uses regular
+Tocolo and the appropriate local tokenizer. The script keeps the input
+in memory. It prints counts, never the supplied text.
+
+```sh
+printf 'Hello, 世界! 🌱' | python3 lab/try_preview.py --reference
+printf 'SELECT price FROM catalog' | python3 lab/try_preview.py --family qwen4 --json
+```
+
+The two division rules round up. Trailing newlines count, so `printf`
+and `echo` can produce different results. Compilation and startup make
+this a correctness check. Use the [Rust measurements](transfer.md) for
+per-call speed.
+
 For mixed input, supply a model ID for which both the selected family
 and a [media rule](media-lab.md) exist. A text alias alone does not
 determine an image budget. `--audio FRAMES HZ` takes a frame count per

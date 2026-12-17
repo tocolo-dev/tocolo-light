@@ -1126,3 +1126,96 @@ local Gemma 4, Llama 4 and o200k builds.
 python3 lab/preview_media.py
 python3 lab/preview_media.py --check
 ```
+
+### Technical holdout
+
+Use the packed and transfer builds and calibration tables. Download these
+four pinned files into `target/experiments/panels/external/practical/`
+under the linked filenames. The generator checks SHA-256 before reading.
+
+* [swe.parquet](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/c104f840cc67f8b6eec6f759ebc8b2693d585d4a/data/test-00000-of-00001.parquet)
+* [sql.parquet](https://huggingface.co/datasets/xlangai/spider/resolve/0c350918f3f29ec754f1181c65cdce76cd6c133c/spider/validation-00000-of-00001.parquet)
+* [science.parquet](https://huggingface.co/datasets/BeIR/scifact/resolve/b3b5335604bf5ee3c4447671af975ea25143d4f5/corpus/corpus-00000-of-00001.parquet)
+* [hermes.json](https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1/resolve/dae3e1d28cfbcf4b915c04ea1e072030529b4bda/json-mode-agentic.json)
+
+```sh
+"$PY_V2" lab/practical_inputs.py
+python3 lab/practical_references.py
+python3 lab/practical_benchmark.py freeze
+python3 lab/practical_benchmark.py score
+"$PY_V2" lab/practical_report.py scores
+python3 lab/practical_benchmark.py measure
+"$PY_V2" lab/practical_report.py report
+"$PY_V2" lab/practical_report.py report --check
+```
+
+This [test](../docs/practical.md) keeps source row IDs for the bootstrap.
+Once the results informed the calibration experiment below, all of these
+examples became validation inputs. No evaluation text enters a fit.
+
+### Preview bindings
+
+For a single input comparison, use the [local preview helper](../docs/preview.md#try-it-in-the-prepared-checkout).
+It reads the same pinned family tables as the Rust preview and needs
+the Cargo lockfile in the isolated reference export. Include
+`--reference` to also run the pinned tokenizer.
+
+After the transfer benchmarks, use the same CPython 3.13.1, Node 22.17.0
+and Mac toolchain, including the Rust Wasm target. The following creates
+private versions of the existing adapters under
+`target/lab/boundary/bridge`. It loads the verified o200k preview tables
+and checks valid and invalid inputs, metadata and agreement with Rust.
+There is no change to the packages in `bindings/`.
+
+```sh
+python3 lab/bridge_benchmark.py build test
+python3 lab/bridge_benchmark.py measure report
+python3 lab/bridge_benchmark.py report --check
+```
+
+The [measurements](../docs/bridge.md) distinguish pre-existing strings,
+UTF-8 buffers, freshly decoded Python strings and prevalidated buffers
+already inside Wasm memory. Use an idle host for all measurements.
+
+### Synthetic queries and unseen titles
+
+First generate all earlier calibration and evaluation inputs, including
+the technical panel. The query generator uses their normalized content
+only to exclude duplicates and overlapping passages. It never connects
+to a database. It labels synthetic text locally with the pinned reference.
+
+```sh
+"$PY_V2" lab/query_inputs.py
+"$PY_V2" lab/query_fit.py spans fast balanced extra pieces
+"$PY_V2" lab/query_fit.py fast balanced extra pieces --check
+```
+
+The additional `query-` tables are private experiments. The `extra`
+step leaves the existing Fast parameters fixed. The dictionaries under
+`target/lab/boundary/queries/` come only from aligned calibration
+pieces, with the same NFC additions as before. Keep them local.
+
+Use the following evaluation files under
+`target/experiments/panels/external/transfer13/`. Only their contents
+as text are used. The two SQL sources supply queries in different styles.
+
+* [bird.jsonl](https://huggingface.co/datasets/birdsql/bird_mini_dev/resolve/5b256b5a9c17478f06ed6912612e9a14d17065c8/data/mini_dev_sqlite.jsonl)
+* [gretel.parquet](https://huggingface.co/datasets/gretelai/synthetic_text_to_sql/resolve/740ab236e64503fba51be1101df7a1be83bf455d/synthetic_text_to_sql_test.snappy.parquet)
+* [scidocs.parquet](https://huggingface.co/datasets/BeIR/scidocs/resolve/acebceec772628c6679d76d6cff30ad517d17f4e/corpus/corpus-00000-of-00001.parquet)
+
+```sh
+"$PY_V2" lab/query_test_inputs.py
+python3 lab/query_references.py
+python3 lab/query_benchmark.py test freeze validation
+"$PY_V2" lab/query_report.py validation
+python3 lab/query_benchmark.py score
+"$PY_V2" lab/query_report.py scores
+python3 lab/query_benchmark.py measure
+"$PY_V2" lab/query_report.py report
+"$PY_V2" lab/query_report.py report --check
+```
+
+The [study](../docs/queries.md) uses a new input manifest, independent
+labels, a snapshot of all scoring parameters and a fixed set of
+comparisons. The validation stage checks agreement on the prior
+workloads first. The timing stage compares a subset of four families.

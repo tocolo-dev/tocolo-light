@@ -1,0 +1,79 @@
+# Choosing a counter
+
+Use the [V2 Rust API](v2.md) to build against the tracked crate today.
+To try the newest work, run the [two-mode research preview](preview.md).
+The preview is a separate Rust crate assembled in the ignored build
+directory. It includes a CLI, an append-only session and optional media
+metadata. Existing callers and language packages keep their previous
+behavior.
+
+| Goal | Start here | Why |
+| --- | --- | --- |
+| Estimate a whole prompt | Preview Balanced | Lowest weighted error of our two preview modes |
+| Count often on a tight CPU budget | Preview Fast | Fewer table lookups and a smaller sample |
+| Update a growing UTF-8 string | Preview session | Only the new suffix and an open boundary need work |
+| Check a hard context limit | Exact tokenizer for the actual request | Any heuristic can miss, especially near a cutoff |
+| Include attachments | [Supported media profiles](media-lab.md) | Image dimensions, audio frames or video metadata have different counting rules |
+| Use a published-style language interface | [Existing V1 adapters](bindings.md) | These exercise the integration path while the Rust experiments continue |
+
+## What the numbers mean
+
+Use the [frozen transfer test](transfer.md) for the best estimate of
+how well the preview compared with regular Tocolo, sampled Tocolo and
+other libraries on new data. The largest accuracy difference between
+Fast and Balanced is easy to see on multilingual text and commands.
+On 128k-token contexts the older V2 Balanced remains competitive.
+
+* Weighted error answers how many tokens we missed across a workload,
+  adding up the magnitude of each miss. Positive and negative errors
+  cannot cancel.
+* The share within 5% answers how often an individual estimate was
+  close. Below 20 tokens one token already exceeds 5%, so we separately
+  report the share within one token.
+* Time per call and CPU joules per million calls describe the same
+  workload. Small values are good. A 10× speedup means a call takes
+  one tenth as long as the comparison.
+* A locally verified tokenizer, a count from another estimator, and a
+  recorded API total answer different questions. See [route adaptation](routes.md)
+  and [recorded requests](recorded.md) for the distinction.
+
+## Experiment index
+
+Each study links to an aggregate report and the [lab procedures](../lab/README.md).
+Results depend on the mix of text, model choices, software build and machine.
+Only compare rows within the same test. Once a set guides a change, it becomes
+validation data for later experiments.
+
+| Question | Studies |
+| --- | --- |
+| Why does a fixed divisor struggle? | [Same-length inputs and the best possible length rule](world.md#can-we-beat-dividing-by-four-without-touching-the-contents) |
+| How does the first Rust design work? | [V1 accuracy](accuracy.md), [V2](v2.md), [CPU and energy](energy.md) |
+| How can a table replace tokenization? | [Learning starts](boundaries.md), [three-byte stride and sharing](stride.md), [six-byte corrections](six.md), [packing two answers](fold.md) |
+| How well does it generalize across models and languages? | [19 tokenizer families](panel.md), [FLORES](languages.md), [WiLI](world.md), [frozen preview](transfer.md) |
+| What about short, code-like and structured inputs? | [Applications and other libraries](four.md), [greedy dictionaries](pieces.md), [commands and formatting](commands.md), [technical text](practical.md), [SQL and titles](queries.md) |
+| Where does the time go in real software? | [Thread pools](pools.md), [packaging](distribution-lab.md), [preview from Python and Node](bridge.md), [Wasm input staging](staged.md), [incremental counting](stream.md) |
+
+## Packaging direction
+
+Keep the project independent through the experiments. Use Rust for
+one implementation and a shared set of test vectors. Keep language
+interfaces thin. A small surface with Fast and Balanced, plus a way
+to reuse state for appends, covers the main use cases. Delay stabilizing
+parameter formats and adding bindings for a new implementation until
+the accuracy and speed tradeoffs settle.
+
+A per-family build lets a consumer take only the tables it needs.
+A multi-family application should measure switching time and memory
+use first. The newest preview has 21 MiB of text parameters per
+family. Fast and Balanced share the first 17 MiB. This tradeoff is
+reasonable for a local service with a few active families. Bundling
+all tables into every browser or mobile package would be expensive.
+A compiled Rust binding is most attractive on the server. For browser
+strings, most of the work can be encoding or validation. A host-side
+window sampler deserves a separate compatibility contract.
+
+A future Tocolo integration could resolve a model once and make Light
+an optional preflight check. Keep the exact path available and report
+whether a result is an estimate, what it counted and whether it sampled.
+No published package or existing Tocolo checkout is required for an
+assembled preview.

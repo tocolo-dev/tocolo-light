@@ -1,0 +1,1249 @@
+{
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "parameters": {
+    "corrected.bin": "46fe77fa6bc2cf1eae329e3b11968c0964a7a0534ab389a69d5f9d7142b67d80",
+    "extra.bin": "ab3a3a3c37bfd1964e6fa5122007f196de0070242d95e6c29d5ab0567215f76c"
+  },
+  "python": "3.13.1",
+  "node": "v22.17.0",
+  "processes": 3,
+  "rounds": 5,
+  "target_batch_ms": 100,
+  "groups": {
+    "transfer": {
+      "documents": 24642,
+      "inputs": {
+        "inputs.json": "fcbd1ff44650b8abb2870ebfc238b1324e4dcf43c45f4e7bb8773dc7f90dd46f"
+      },
+      "accuracy": {
+        "fast": {
+          "wape": 3.4549,
+          "bias_pct": 1.9805,
+          "within_5_pct_20_plus": 67.133,
+          "p90_pct_20_plus": 10.0,
+          "worst_abs_tokens": 520
+        },
+        "balanced": {
+          "wape": 2.4562,
+          "bias_pct": 1.0899,
+          "within_5_pct_20_plus": 76.083,
+          "p90_pct_20_plus": 8.696,
+          "worst_abs_tokens": 223
+        },
+        "chars4": {
+          "wape": 25.3097,
+          "bias_pct": 11.2887,
+          "within_5_pct_20_plus": 9.204,
+          "p90_pct_20_plus": 48.193,
+          "worst_abs_tokens": 5887
+        },
+        "bytes4": {
+          "wape": 25.8318,
+          "bias_pct": 21.5732,
+          "within_5_pct_20_plus": 9.619,
+          "p90_pct_20_plus": 64.286,
+          "worst_abs_tokens": 4410
+        },
+        "units4": {
+          "wape": 25.3101,
+          "bias_pct": 11.289,
+          "within_5_pct_20_plus": 9.204,
+          "p90_pct_20_plus": 48.193,
+          "worst_abs_tokens": 5887
+        }
+      },
+      "rust": {
+        "fast": {
+          "ns": 121.6038,
+          "uJ": 0.9106516,
+          "J_per_million_input_tokens": 0.00807612,
+          "cores": 0.999,
+          "cpu_ns": 121.529,
+          "instructions": 2401.8,
+          "cycles": 532.1,
+          "process_ns": [121.1991, 123.1952, 121.6038],
+          "process_uJ": [0.9228265, 0.9087173, 0.9106516],
+          "wape": 3.4549
+        },
+        "balanced": {
+          "ns": 288.7007,
+          "uJ": 2.1798248,
+          "J_per_million_input_tokens": 0.0193318,
+          "cores": 0.999,
+          "cpu_ns": 288.521,
+          "instructions": 5796.7,
+          "cycles": 1254.7,
+          "process_ns": [288.7007, 288.8733, 288.6139],
+          "process_uJ": [2.2067315, 2.1688767, 2.1798248],
+          "wape": 2.4562
+        },
+        "regular": {
+          "ns": 3938.6574,
+          "uJ": 22.9878099,
+          "J_per_million_input_tokens": 0.20386764,
+          "cores": 0.999,
+          "cpu_ns": 3935.98,
+          "instructions": 38078.8,
+          "cycles": 17480.2,
+          "process_ns": [3824.5399, 3987.5484, 3938.6574],
+          "process_uJ": [24.1296547, 22.6008945, 22.9878099],
+          "wape": 0.0
+        },
+        "sampled": {
+          "ns": 3937.1035,
+          "uJ": 23.116966,
+          "J_per_million_input_tokens": 0.20501306,
+          "cores": 0.999,
+          "cpu_ns": 3934.162,
+          "instructions": 38626.6,
+          "cycles": 17663.0,
+          "process_ns": [3881.4144, 4055.2529, 3937.1035],
+          "process_uJ": [24.2928939, 22.7365194, 23.116966],
+          "wape": 0.0
+        }
+      },
+      "python": {
+        "fast": {
+          "ns": 174.3559,
+          "uJ": 1.3333766,
+          "J_per_million_input_tokens": 0.01182506,
+          "cores": 0.999,
+          "cpu_ns": 174.252,
+          "instructions": 3718.3,
+          "cycles": 761.9,
+          "process_ns": [171.8508, 174.3559, 180.6942],
+          "process_uJ": [1.3333766, 1.3179732, 1.335491]
+        },
+        "balanced": {
+          "ns": 341.4056,
+          "uJ": 2.5931032,
+          "J_per_million_input_tokens": 0.02299696,
+          "cores": 0.999,
+          "cpu_ns": 341.244,
+          "instructions": 6869.6,
+          "cycles": 1490.4,
+          "process_ns": [336.0225, 341.4056, 351.8635],
+          "process_uJ": [2.5931032, 2.5743492, 2.6200271]
+        },
+        "fast_bytes": {
+          "ns": 276.6004,
+          "uJ": 1.8722682,
+          "J_per_million_input_tokens": 0.01660423,
+          "cores": 0.999,
+          "cpu_ns": 276.438,
+          "instructions": 5003.0,
+          "cycles": 1226.0,
+          "process_ns": [270.8725, 276.6004, 287.1455],
+          "process_uJ": [1.9193295, 1.8722682, 1.8254326]
+        },
+        "balanced_bytes": {
+          "ns": 445.8278,
+          "uJ": 3.1110414,
+          "J_per_million_input_tokens": 0.0275903,
+          "cores": 0.999,
+          "cpu_ns": 445.589,
+          "instructions": 8154.3,
+          "cycles": 1957.6,
+          "process_ns": [436.0501, 445.8278, 459.3886],
+          "process_uJ": [3.1906969, 3.1110414, 3.0852598]
+        },
+        "details_fast": {
+          "ns": 709.4383,
+          "uJ": 5.5023202,
+          "J_per_million_input_tokens": 0.04879739,
+          "cores": 0.999,
+          "cpu_ns": 708.998,
+          "instructions": 18716.8,
+          "cycles": 3113.0,
+          "process_ns": [709.4383, 708.7375, 727.0159],
+          "process_uJ": [5.5853131, 5.4752625, 5.5023202]
+        },
+        "bytes4": {
+          "ns": 29.0702,
+          "uJ": 0.2273736,
+          "J_per_million_input_tokens": 0.00201647,
+          "cores": 0.999,
+          "cpu_ns": 29.077,
+          "instructions": 803.7,
+          "cycles": 125.2,
+          "process_ns": [29.1907, 28.5843, 29.0702],
+          "process_uJ": [0.2273736, 0.2233193, 0.2290933]
+        },
+        "chars4": {
+          "ns": 28.9085,
+          "uJ": 0.2222214,
+          "J_per_million_input_tokens": 0.00197077,
+          "cores": 0.999,
+          "cpu_ns": 28.912,
+          "instructions": 785.9,
+          "cycles": 125.0,
+          "process_ns": [29.3682, 28.6967, 28.9085],
+          "process_uJ": [0.2246613, 0.2202357, 0.2222214]
+        },
+        "ctypes_fast": {
+          "ns": 911.7706,
+          "uJ": 7.1382439,
+          "J_per_million_input_tokens": 0.06330559,
+          "cores": 0.999,
+          "cpu_ns": 911.33,
+          "instructions": 25768.3,
+          "cycles": 3968.8,
+          "process_ns": [911.7706, 900.8319, 921.8715],
+          "process_uJ": [7.2244258, 7.0312692, 7.1382439]
+        },
+        "decode_fast": {
+          "ns": 494.964,
+          "uJ": 3.3813189,
+          "J_per_million_input_tokens": 0.02998726,
+          "cores": 0.999,
+          "cpu_ns": 494.622,
+          "instructions": 9387.1,
+          "cycles": 2203.1,
+          "process_ns": [488.5447, 494.964, 519.7469],
+          "process_uJ": [3.4918716, 3.3813189, 3.2706608]
+        },
+        "decode_length": {
+          "ns": 198.3706,
+          "uJ": 1.3237271,
+          "J_per_million_input_tokens": 0.01173949,
+          "cores": 0.999,
+          "cpu_ns": 198.236,
+          "instructions": 3816.8,
+          "cycles": 889.2,
+          "process_ns": [197.2783, 198.3706, 207.7849],
+          "process_uJ": [1.3598777, 1.3237271, 1.2664937]
+        }
+      },
+      "node": {
+        "fast": {
+          "ns": 478.9003,
+          "uJ": 3.0756497,
+          "J_per_million_input_tokens": 0.02727643,
+          "cores": 1.001,
+          "cpu_ns": 479.067,
+          "instructions": 12195.4,
+          "cycles": 2047.6,
+          "process_ns": [478.9003, 460.5582, 580.4111],
+          "process_uJ": [3.0756497, 3.1758299, 3.0722692]
+        },
+        "balanced": {
+          "ns": 731.8997,
+          "uJ": 4.9555956,
+          "J_per_million_input_tokens": 0.04394875,
+          "cores": 1.001,
+          "cpu_ns": 732.574,
+          "instructions": 18472.5,
+          "cycles": 3186.8,
+          "process_ns": [731.8997, 729.6052, 1023.2672],
+          "process_uJ": [4.8531125, 4.9555956, 5.0366274]
+        },
+        "fast_bytes": {
+          "ns": 455.9808,
+          "uJ": 2.8257902,
+          "J_per_million_input_tokens": 0.02506055,
+          "cores": 1.001,
+          "cpu_ns": 456.298,
+          "instructions": 9864.7,
+          "cycles": 1965.1,
+          "process_ns": [455.9808, 439.6148, 660.3772],
+          "process_uJ": [2.8257902, 2.9370416, 2.6448159]
+        },
+        "balanced_bytes": {
+          "ns": 720.894,
+          "uJ": 4.7005748,
+          "J_per_million_input_tokens": 0.0416871,
+          "cores": 1.0,
+          "cpu_ns": 721.323,
+          "instructions": 16142.8,
+          "cycles": 3106.5,
+          "process_ns": [720.894, 693.7771, 886.3289],
+          "process_uJ": [4.6014668, 4.7005748, 4.7326053]
+        },
+        "details_fast": {
+          "ns": 485.8113,
+          "uJ": 3.2120429,
+          "J_per_million_input_tokens": 0.02848604,
+          "cores": 1.001,
+          "cpu_ns": 486.226,
+          "instructions": 12405.2,
+          "cycles": 2093.0,
+          "process_ns": [485.8113, 474.1585, 673.7631],
+          "process_uJ": [3.2120429, 3.2581415, 2.9048762]
+        },
+        "bytes4": {
+          "ns": 3.6533,
+          "uJ": 0.0323845,
+          "J_per_million_input_tokens": 0.0002872,
+          "cores": 1.001,
+          "cpu_ns": 3.657,
+          "instructions": 109.0,
+          "cycles": 15.7,
+          "process_ns": [3.6533, 3.601, 3.9668],
+          "process_uJ": [0.0324425, 0.0323845, 0.0304055]
+        },
+        "units4": {
+          "ns": 3.5916,
+          "uJ": 0.0310592,
+          "J_per_million_input_tokens": 0.00027545,
+          "cores": 1.001,
+          "cpu_ns": 3.596,
+          "instructions": 106.0,
+          "cycles": 15.5,
+          "process_ns": [3.5916, 3.5638, 5.0031],
+          "process_uJ": [0.0312765, 0.0310592, 0.0272287]
+        },
+        "resident_fast": {
+          "ns": 212.5276,
+          "uJ": 1.5389609,
+          "J_per_million_input_tokens": 0.01364829,
+          "cores": 1.001,
+          "cpu_ns": 212.63,
+          "instructions": 6157.5,
+          "cycles": 915.9,
+          "process_ns": [212.5276, 206.4378, 317.2316],
+          "process_uJ": [1.5549922, 1.5389609, 1.3622859]
+        },
+        "resident_balanced": {
+          "ns": 469.0518,
+          "uJ": 3.2724962,
+          "J_per_million_input_tokens": 0.02902217,
+          "cores": 1.001,
+          "cpu_ns": 469.566,
+          "instructions": 12435.9,
+          "cycles": 2021.1,
+          "process_ns": [469.0518, 456.2417, 808.3032],
+          "process_uJ": [3.2724962, 3.2716585, 3.272506]
+        }
+      }
+    },
+    "challenge": {
+      "documents": 24275,
+      "inputs": {
+        "inputs.json": "ac6f567e3a6a11b07b761384275ca704dbdea25487050f41d0562e155d9dd791"
+      },
+      "accuracy": {
+        "fast": {
+          "wape": 5.3819,
+          "bias_pct": 0.0445,
+          "within_5_pct_20_plus": 75.91,
+          "p90_pct_20_plus": 10.0,
+          "worst_abs_tokens": 37
+        },
+        "balanced": {
+          "wape": 4.3737,
+          "bias_pct": -0.3772,
+          "within_5_pct_20_plus": 81.436,
+          "p90_pct_20_plus": 9.091,
+          "worst_abs_tokens": 38
+        },
+        "chars4": {
+          "wape": 40.9373,
+          "bias_pct": -35.5948,
+          "within_5_pct_20_plus": 3.541,
+          "p90_pct_20_plus": 85.593,
+          "worst_abs_tokens": 434
+        },
+        "bytes4": {
+          "wape": 40.3465,
+          "bias_pct": 4.7358,
+          "within_5_pct_20_plus": 6.618,
+          "p90_pct_20_plus": 82.609,
+          "worst_abs_tokens": 311
+        },
+        "units4": {
+          "wape": 40.9373,
+          "bias_pct": -35.5948,
+          "within_5_pct_20_plus": 3.541,
+          "p90_pct_20_plus": 85.593,
+          "worst_abs_tokens": 434
+        }
+      },
+      "rust": {
+        "fast": {
+          "ns": 25.6382,
+          "uJ": 0.1819694,
+          "J_per_million_input_tokens": 0.01235051,
+          "cores": 0.999,
+          "cpu_ns": 25.622,
+          "instructions": 558.9,
+          "cycles": 111.2,
+          "process_ns": [25.6382, 25.4121, 26.2516],
+          "process_uJ": [0.1819694, 0.1810631, 0.1866578],
+          "wape": 5.3819
+        },
+        "balanced": {
+          "ns": 43.9259,
+          "uJ": 0.3085035,
+          "J_per_million_input_tokens": 0.02093855,
+          "cores": 0.999,
+          "cpu_ns": 43.899,
+          "instructions": 897.8,
+          "cycles": 191.0,
+          "process_ns": [43.5342, 43.9259, 44.2211],
+          "process_uJ": [0.3081079, 0.3085035, 0.3146225],
+          "wape": 4.3737
+        },
+        "regular": {
+          "ns": 1059.6215,
+          "uJ": 6.2391271,
+          "J_per_million_input_tokens": 0.42345793,
+          "cores": 0.999,
+          "cpu_ns": 1058.924,
+          "instructions": 12393.3,
+          "cycles": 4662.8,
+          "process_ns": [1039.9099, 1059.6215, 1078.3342],
+          "process_uJ": [6.2929841, 6.2391271, 6.0201768],
+          "wape": 0.0
+        },
+        "sampled": {
+          "ns": 1078.4483,
+          "uJ": 6.323247,
+          "J_per_million_input_tokens": 0.42916726,
+          "cores": 0.999,
+          "cpu_ns": 1077.639,
+          "instructions": 12938.4,
+          "cycles": 4716.7,
+          "process_ns": [1052.9639, 1078.4483, 1090.7286],
+          "process_uJ": [6.423763, 6.323247, 6.1607445],
+          "wape": 0.0
+        }
+      },
+      "python": {
+        "fast": {
+          "ns": 71.689,
+          "uJ": 0.469271,
+          "J_per_million_input_tokens": 0.03185005,
+          "cores": 1.0,
+          "cpu_ns": 71.696,
+          "instructions": 1560.4,
+          "cycles": 300.8,
+          "process_ns": [85.5633, 63.7595, 71.689],
+          "process_uJ": [0.4253862, 0.469271, 0.4731154]
+        },
+        "balanced": {
+          "ns": 101.4127,
+          "uJ": 0.6136677,
+          "J_per_million_input_tokens": 0.04165045,
+          "cores": 1.0,
+          "cpu_ns": 101.447,
+          "instructions": 1914.1,
+          "cycles": 423.1,
+          "process_ns": [142.6769, 82.3956, 101.4127],
+          "process_uJ": [0.6092459, 0.6136677, 0.6207973]
+        },
+        "fast_bytes": {
+          "ns": 97.4006,
+          "uJ": 0.6191548,
+          "J_per_million_input_tokens": 0.04202287,
+          "cores": 1.0,
+          "cpu_ns": 97.354,
+          "instructions": 2036.0,
+          "cycles": 419.3,
+          "process_ns": [122.8395, 94.0293, 97.4006],
+          "process_uJ": [0.5522901, 0.6376697, 0.6191548]
+        },
+        "balanced_bytes": {
+          "ns": 125.0638,
+          "uJ": 0.7732705,
+          "J_per_million_input_tokens": 0.05248291,
+          "cores": 1.0,
+          "cpu_ns": 125.022,
+          "instructions": 2389.6,
+          "cycles": 536.9,
+          "process_ns": [125.0638, 112.399, 138.2425],
+          "process_uJ": [0.7494783, 0.7732705, 0.7801039]
+        },
+        "details_fast": {
+          "ns": 607.5342,
+          "uJ": 4.4637782,
+          "J_per_million_input_tokens": 0.30296262,
+          "cores": 1.0,
+          "cpu_ns": 607.621,
+          "instructions": 16423.3,
+          "cycles": 2573.7,
+          "process_ns": [737.1897, 569.5106, 607.5342],
+          "process_uJ": [3.8793593, 4.4637782, 4.4876715]
+        },
+        "bytes4": {
+          "ns": 25.5851,
+          "uJ": 0.1855878,
+          "J_per_million_input_tokens": 0.01259609,
+          "cores": 1.0,
+          "cpu_ns": 25.585,
+          "instructions": 693.6,
+          "cycles": 104.5,
+          "process_ns": [25.8656, 23.6935, 25.5851],
+          "process_uJ": [0.1696467, 0.1855878, 0.1862191]
+        },
+        "chars4": {
+          "ns": 23.6199,
+          "uJ": 0.1836544,
+          "J_per_million_input_tokens": 0.01246487,
+          "cores": 1.0,
+          "cpu_ns": 23.624,
+          "instructions": 691.3,
+          "cycles": 101.6,
+          "process_ns": [23.698, 23.3812, 23.6199],
+          "process_uJ": [0.1807537, 0.1847571, 0.1836544]
+        },
+        "ctypes_fast": {
+          "ns": 795.551,
+          "uJ": 6.1228718,
+          "J_per_million_input_tokens": 0.41556752,
+          "cores": 1.0,
+          "cpu_ns": 795.333,
+          "instructions": 23559.7,
+          "cycles": 3425.0,
+          "process_ns": [931.6577, 777.6562, 795.551],
+          "process_uJ": [5.6546971, 6.1228718, 6.1764105]
+        },
+        "decode_fast": {
+          "ns": 193.486,
+          "uJ": 1.2461159,
+          "J_per_million_input_tokens": 0.08457556,
+          "cores": 1.0,
+          "cpu_ns": 193.461,
+          "instructions": 3836.0,
+          "cycles": 828.1,
+          "process_ns": [234.931, 181.3347, 193.486],
+          "process_uJ": [1.1266041, 1.2619239, 1.2461159]
+        },
+        "decode_length": {
+          "ns": 104.3452,
+          "uJ": 0.5479971,
+          "J_per_million_input_tokens": 0.0371933,
+          "cores": 1.0,
+          "cpu_ns": 104.366,
+          "instructions": 2082.4,
+          "cycles": 412.9,
+          "process_ns": [105.6905, 91.5051, 104.3452],
+          "process_uJ": [0.5479971, 0.6401458, 0.5305008]
+        }
+      },
+      "node": {
+        "fast": {
+          "ns": 152.3304,
+          "uJ": 1.0509628,
+          "J_per_million_input_tokens": 0.07133026,
+          "cores": 1.0,
+          "cpu_ns": 152.373,
+          "instructions": 3826.0,
+          "cycles": 656.3,
+          "process_ns": [152.3304, 148.7298, 200.7852],
+          "process_uJ": [1.0509628, 1.0575326, 0.8439287]
+        },
+        "balanced": {
+          "ns": 181.8795,
+          "uJ": 1.2228144,
+          "J_per_million_input_tokens": 0.08299405,
+          "cores": 1.001,
+          "cpu_ns": 181.978,
+          "instructions": 4392.2,
+          "cycles": 782.7,
+          "process_ns": [181.8795, 171.4969, 276.5347],
+          "process_uJ": [1.2391344, 1.2228144, 1.0237567]
+        },
+        "fast_bytes": {
+          "ns": 155.4811,
+          "uJ": 1.0405452,
+          "J_per_million_input_tokens": 0.0706232,
+          "cores": 1.0,
+          "cpu_ns": 155.548,
+          "instructions": 3512.2,
+          "cycles": 669.9,
+          "process_ns": [155.4811, 150.0926, 210.4595],
+          "process_uJ": [1.0426885, 1.0405452, 0.827048]
+        },
+        "balanced_bytes": {
+          "ns": 184.2171,
+          "uJ": 1.2085999,
+          "J_per_million_input_tokens": 0.08202929,
+          "cores": 1.0,
+          "cpu_ns": 184.258,
+          "instructions": 4078.3,
+          "cycles": 793.7,
+          "process_ns": [184.2171, 176.9467, 304.6079],
+          "process_uJ": [1.2085999, 1.2116641, 1.0322049]
+        },
+        "details_fast": {
+          "ns": 169.6321,
+          "uJ": 1.1455487,
+          "J_per_million_input_tokens": 0.07774993,
+          "cores": 1.001,
+          "cpu_ns": 169.772,
+          "instructions": 4129.8,
+          "cycles": 730.0,
+          "process_ns": [169.6321, 161.7858, 212.7796],
+          "process_uJ": [1.1600312, 1.1455487, 0.8631923]
+        },
+        "bytes4": {
+          "ns": 3.5821,
+          "uJ": 0.0315005,
+          "J_per_million_input_tokens": 0.00213798,
+          "cores": 1.001,
+          "cpu_ns": 3.585,
+          "instructions": 110.0,
+          "cycles": 15.4,
+          "process_ns": [3.5821, 3.4745, 4.6927],
+          "process_uJ": [0.0318698, 0.0315005, 0.02505]
+        },
+        "units4": {
+          "ns": 3.2737,
+          "uJ": 0.0282097,
+          "J_per_million_input_tokens": 0.00191463,
+          "cores": 1.0,
+          "cpu_ns": 3.274,
+          "instructions": 107.0,
+          "cycles": 14.1,
+          "process_ns": [3.2737, 3.2147, 4.3098],
+          "process_uJ": [0.0282097, 0.0282425, 0.0229744]
+        },
+        "resident_fast": {
+          "ns": 49.3457,
+          "uJ": 0.3427768,
+          "J_per_million_input_tokens": 0.02326472,
+          "cores": 1.001,
+          "cpu_ns": 49.38,
+          "instructions": 1361.2,
+          "cycles": 212.4,
+          "process_ns": [49.3457, 47.5848, 74.4412],
+          "process_uJ": [0.34707, 0.3427768, 0.2868835]
+        },
+        "resident_balanced": {
+          "ns": 85.4037,
+          "uJ": 0.5218067,
+          "J_per_million_input_tokens": 0.03541572,
+          "cores": 1.001,
+          "cpu_ns": 85.499,
+          "instructions": 1928.3,
+          "cycles": 367.1,
+          "process_ns": [85.4037, 75.9255, 143.3542],
+          "process_uJ": [0.5436454, 0.5218067, 0.4663535]
+        }
+      }
+    },
+    "8192": {
+      "documents": 660,
+      "inputs": {
+        "grouped8192.json": "490816d05bbe1a179d997da289877552a7aa6362f0dd4c127050a206a674bd41",
+        "interleaved8192.json": "9657456ea031adb03e3f9da1d8fe5a65de5aa1974e72328b242ae9a9485984b1"
+      },
+      "accuracy": {
+        "fast": {
+          "wape": 2.9549,
+          "bias_pct": 1.5269,
+          "within_5_pct_20_plus": 83.939,
+          "p90_pct_20_plus": 6.091,
+          "worst_abs_tokens": 1350
+        },
+        "balanced": {
+          "wape": 1.4069,
+          "bias_pct": 0.6662,
+          "within_5_pct_20_plus": 99.697,
+          "p90_pct_20_plus": 2.911,
+          "worst_abs_tokens": 561
+        },
+        "chars4": {
+          "wape": 8.1628,
+          "bias_pct": 2.9298,
+          "within_5_pct_20_plus": 39.697,
+          "p90_pct_20_plus": 16.687,
+          "worst_abs_tokens": 2726
+        },
+        "bytes4": {
+          "wape": 17.1043,
+          "bias_pct": 17.0386,
+          "within_5_pct_20_plus": 10.0,
+          "p90_pct_20_plus": 37.459,
+          "worst_abs_tokens": 5030
+        },
+        "units4": {
+          "wape": 8.1142,
+          "bias_pct": 2.981,
+          "within_5_pct_20_plus": 39.697,
+          "p90_pct_20_plus": 16.498,
+          "worst_abs_tokens": 2726
+        }
+      },
+      "rust": {
+        "fast": {
+          "ns": 914.9123,
+          "uJ": 5.9945018,
+          "J_per_million_input_tokens": 0.00073009,
+          "cores": 0.999,
+          "cpu_ns": 914.369,
+          "instructions": 10604.8,
+          "cycles": 4069.9,
+          "process_ns": [914.9123, 1235.2121, 896.559],
+          "process_uJ": [5.9945018, 6.4002163, 5.9814677],
+          "wape": 2.9549
+        },
+        "balanced": {
+          "ns": 5522.8828,
+          "uJ": 39.1437103,
+          "J_per_million_input_tokens": 0.00476742,
+          "cores": 0.999,
+          "cpu_ns": 5518.477,
+          "instructions": 84704.6,
+          "cycles": 24290.4,
+          "process_ns": [5522.8828, 8180.091, 5499.6911],
+          "process_uJ": [38.9678411, 39.6014912, 39.1437103],
+          "wape": 1.4069
+        },
+        "regular": {
+          "ns": 256547.9167,
+          "uJ": 1582.5030076,
+          "J_per_million_input_tokens": 0.19273753,
+          "cores": 0.999,
+          "cpu_ns": 256362.562,
+          "instructions": 2661418.1,
+          "cycles": 1160090.2,
+          "process_ns": [256547.9167, 293984.0909, 255719.4455],
+          "process_uJ": [1582.5030076, 1456.754253, 1587.738147],
+          "wape": 0.0
+        },
+        "sampled": {
+          "ns": 257188.1303,
+          "uJ": 1585.8615939,
+          "J_per_million_input_tokens": 0.19314658,
+          "cores": 0.999,
+          "cpu_ns": 257000.253,
+          "instructions": 2661794.0,
+          "cycles": 1166827.4,
+          "process_ns": [257188.1303, 321647.2227, 254500.3167],
+          "process_uJ": [1589.1090424, 1454.7504682, 1585.8615939],
+          "wape": 0.0
+        }
+      },
+      "python": {
+        "fast": {
+          "ns": 1133.274,
+          "uJ": 7.3533085,
+          "J_per_million_input_tokens": 0.00089558,
+          "cores": 0.999,
+          "cpu_ns": 1132.487,
+          "instructions": 15705.4,
+          "cycles": 4962.5,
+          "process_ns": [1133.274, 1114.157, 2476.3063],
+          "process_uJ": [7.3533085, 7.5827586, 7.1537969]
+        },
+        "balanced": {
+          "ns": 5721.5011,
+          "uJ": 39.6999376,
+          "J_per_million_input_tokens": 0.00483517,
+          "cores": 1.0,
+          "cpu_ns": 5718.437,
+          "instructions": 85755.5,
+          "cycles": 25156.5,
+          "process_ns": [5721.5011, 5702.6117, 11003.851],
+          "process_uJ": [39.6999376, 40.6243323, 33.7585258]
+        },
+        "fast_bytes": {
+          "ns": 11315.9272,
+          "uJ": 62.2672435,
+          "J_per_million_input_tokens": 0.0075837,
+          "cores": 0.999,
+          "cpu_ns": 11309.213,
+          "instructions": 129220.9,
+          "cycles": 51645.7,
+          "process_ns": [11309.42, 11315.9272, 14186.4727],
+          "process_uJ": [62.2672435, 62.6086754, 42.6994891]
+        },
+        "balanced_bytes": {
+          "ns": 15827.8598,
+          "uJ": 93.0248738,
+          "J_per_million_input_tokens": 0.01132976,
+          "cores": 1.0,
+          "cpu_ns": 15816.938,
+          "instructions": 199267.9,
+          "cycles": 70957.1,
+          "process_ns": [15827.8598, 15702.1023, 24694.9314],
+          "process_uJ": [93.0248738, 96.9198952, 72.808847]
+        },
+        "details_fast": {
+          "ns": 1740.8198,
+          "uJ": 11.9984081,
+          "J_per_million_input_tokens": 0.00146132,
+          "cores": 0.999,
+          "cpu_ns": 1740.004,
+          "instructions": 30998.3,
+          "cycles": 7638.2,
+          "process_ns": [1740.8198, 1728.1062, 3489.5297],
+          "process_uJ": [11.9984081, 12.3349895, 11.0822066]
+        },
+        "bytes4": {
+          "ns": 39.3762,
+          "uJ": 0.3090069,
+          "J_per_million_input_tokens": 3.763e-05,
+          "cores": 1.0,
+          "cpu_ns": 39.335,
+          "instructions": 1157.8,
+          "cycles": 171.3,
+          "process_ns": [39.3531, 39.3762, 74.1212],
+          "process_uJ": [0.3090069, 0.3097006, 0.2634985]
+        },
+        "chars4": {
+          "ns": 43.0018,
+          "uJ": 0.3151272,
+          "J_per_million_input_tokens": 3.838e-05,
+          "cores": 1.0,
+          "cpu_ns": 42.982,
+          "instructions": 1157.6,
+          "cycles": 186.4,
+          "process_ns": [43.0018, 40.7371, 72.9078],
+          "process_uJ": [0.3151272, 0.3182242, 0.2616284]
+        },
+        "ctypes_fast": {
+          "ns": 1935.9588,
+          "uJ": 13.373792,
+          "J_per_million_input_tokens": 0.00162883,
+          "cores": 0.999,
+          "cpu_ns": 1934.863,
+          "instructions": 37920.4,
+          "cycles": 8536.8,
+          "process_ns": [1882.4818, 1935.9588, 3701.5341],
+          "process_uJ": [13.373792, 13.8699997, 12.1515048]
+        },
+        "decode_fast": {
+          "ns": 29209.8063,
+          "uJ": 187.5579864,
+          "J_per_million_input_tokens": 0.02284322,
+          "cores": 0.999,
+          "cpu_ns": 29192.024,
+          "instructions": 546499.8,
+          "cycles": 131387.6,
+          "process_ns": [29209.8063, 28799.5581, 35253.9139],
+          "process_uJ": [187.5579864, 193.7064495, 129.7134191]
+        },
+        "decode_length": {
+          "ns": 12565.1224,
+          "uJ": 74.5503821,
+          "J_per_million_input_tokens": 0.0090797,
+          "cores": 1.0,
+          "cpu_ns": 12559.198,
+          "instructions": 211201.4,
+          "cycles": 55882.7,
+          "process_ns": [12565.1224, 12316.8803, 14759.1311],
+          "process_uJ": [74.5503821, 77.6144179, 54.6833241]
+        }
+      },
+      "node": {
+        "fast": {
+          "ns": 27985.8061,
+          "uJ": 165.4618237,
+          "J_per_million_input_tokens": 0.02015206,
+          "cores": 1.0,
+          "cpu_ns": 27982.418,
+          "instructions": 709735.2,
+          "cycles": 127613.2,
+          "process_ns": [25369.5179, 27985.8061, 33326.0482],
+          "process_uJ": [165.4618237, 180.3124619, 118.6723003]
+        },
+        "balanced": {
+          "ns": 33967.6388,
+          "uJ": 206.7783812,
+          "J_per_million_input_tokens": 0.02518413,
+          "cores": 1.001,
+          "cpu_ns": 33971.351,
+          "instructions": 853284.6,
+          "cycles": 154030.8,
+          "process_ns": [31488.0303, 33967.6388, 52022.8747],
+          "process_uJ": [206.7783812, 226.1694827, 164.1089384]
+        },
+        "fast_bytes": {
+          "ns": 15969.7285,
+          "uJ": 94.6587544,
+          "J_per_million_input_tokens": 0.01152876,
+          "cores": 1.0,
+          "cpu_ns": 15964.463,
+          "instructions": 223154.2,
+          "cycles": 72386.9,
+          "process_ns": [15961.8758, 15969.7285, 20497.672],
+          "process_uJ": [94.6587544, 95.7531395, 64.6166684]
+        },
+        "balanced_bytes": {
+          "ns": 22064.5022,
+          "uJ": 136.5367682,
+          "J_per_million_input_tokens": 0.0166292,
+          "cores": 1.0,
+          "cpu_ns": 22065.206,
+          "instructions": 366738.0,
+          "cycles": 98632.8,
+          "process_ns": [22064.5022, 21819.8232, 37123.3458],
+          "process_uJ": [136.5367682, 141.1304959, 108.5413727]
+        },
+        "details_fast": {
+          "ns": 27972.5063,
+          "uJ": 166.1031992,
+          "J_per_million_input_tokens": 0.02023018,
+          "cores": 1.0,
+          "cpu_ns": 27972.233,
+          "instructions": 709874.1,
+          "cycles": 127587.8,
+          "process_ns": [25046.8165, 27972.5063, 33538.2321],
+          "process_uJ": [166.1031992, 180.2219035, 118.2618567]
+        },
+        "bytes4": {
+          "ns": 3.4549,
+          "uJ": 0.0279172,
+          "J_per_million_input_tokens": 3.4e-06,
+          "cores": 1.0,
+          "cpu_ns": 3.454,
+          "instructions": 109.1,
+          "cycles": 15.1,
+          "process_ns": [3.4452, 3.4549, 4.8573],
+          "process_uJ": [0.0279172, 0.0281802, 0.0235959]
+        },
+        "units4": {
+          "ns": 4.185,
+          "uJ": 0.0314125,
+          "J_per_million_input_tokens": 3.83e-06,
+          "cores": 1.0,
+          "cpu_ns": 4.186,
+          "instructions": 106.1,
+          "cycles": 18.2,
+          "process_ns": [4.185, 4.0888, 6.6751],
+          "process_uJ": [0.0314788, 0.0314125, 0.0259499]
+        },
+        "resident_fast": {
+          "ns": 1297.7637,
+          "uJ": 8.0294427,
+          "J_per_million_input_tokens": 0.00097793,
+          "cores": 1.001,
+          "cpu_ns": 1298.916,
+          "instructions": 23248.4,
+          "cycles": 5794.7,
+          "process_ns": [1297.7637, 1294.4662, 3038.8422],
+          "process_uJ": [8.0294427, 8.344491, 7.3392185]
+        },
+        "resident_balanced": {
+          "ns": 7424.0049,
+          "uJ": 51.9334444,
+          "J_per_million_input_tokens": 0.00632512,
+          "cores": 1.0,
+          "cpu_ns": 7426.575,
+          "instructions": 166856.4,
+          "cycles": 32228.9,
+          "process_ns": [7424.0049, 7214.7784, 16005.4735],
+          "process_uJ": [51.9334444, 52.0934753, 46.4898898]
+        }
+      }
+    },
+    "128000": {
+      "documents": 40,
+      "inputs": {
+        "grouped128000.json": "161a3f3f5dd6ecea52d146ac557c217e5604e4ecaffe61c7e5ee720645abb3ca",
+        "interleaved128000.json": "c747665b739b1d652a792e4097cf46243225b595490e7cafa9a70f796aa9854a"
+      },
+      "accuracy": {
+        "fast": {
+          "wape": 2.7725,
+          "bias_pct": 1.1447,
+          "within_5_pct_20_plus": 87.5,
+          "p90_pct_20_plus": 5.316,
+          "worst_abs_tokens": 11893
+        },
+        "balanced": {
+          "wape": 1.2454,
+          "bias_pct": 0.6977,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 2.915,
+          "worst_abs_tokens": 4331
+        },
+        "chars4": {
+          "wape": 8.0891,
+          "bias_pct": 2.5214,
+          "within_5_pct_20_plus": 35.0,
+          "p90_pct_20_plus": 14.611,
+          "worst_abs_tokens": 32845
+        },
+        "bytes4": {
+          "wape": 17.4282,
+          "bias_pct": 17.4282,
+          "within_5_pct_20_plus": 5.0,
+          "p90_pct_20_plus": 42.858,
+          "worst_abs_tokens": 68368
+        },
+        "units4": {
+          "wape": 8.0378,
+          "bias_pct": 2.5756,
+          "within_5_pct_20_plus": 35.0,
+          "p90_pct_20_plus": 14.611,
+          "worst_abs_tokens": 32845
+        }
+      },
+      "rust": {
+        "fast": {
+          "ns": 821.1798,
+          "uJ": 5.62704,
+          "J_per_million_input_tokens": 4.395e-05,
+          "cores": 0.999,
+          "cpu_ns": 820.641,
+          "instructions": 10608.1,
+          "cycles": 3591.8,
+          "process_ns": [821.1798, 837.6908, 818.2483],
+          "process_uJ": [5.62704, 5.5753272, 5.6469721],
+          "wape": 2.7725
+        },
+        "balanced": {
+          "ns": 11989.144,
+          "uJ": 80.8184944,
+          "J_per_million_input_tokens": 0.0006313,
+          "cores": 0.999,
+          "cpu_ns": 11980.213,
+          "instructions": 171268.3,
+          "cycles": 52591.4,
+          "process_ns": [11989.144, 11936.1892, 12508.7214],
+          "process_uJ": [80.8184944, 79.7162706, 81.4166649],
+          "wape": 1.2454
+        },
+        "regular": {
+          "ns": 682270.05,
+          "uJ": 23600.4160125,
+          "J_per_million_input_tokens": 0.1843511,
+          "cores": 10.255,
+          "cpu_ns": 6997244.006,
+          "instructions": 51156841.6,
+          "cycles": 29800851.9,
+          "process_ns": [693941.6687, 673117.1875, 682270.05],
+          "process_uJ": [23600.4160125, 23606.0868375, 23321.3525938],
+          "wape": 0.0
+        },
+        "sampled": {
+          "ns": 441972.05,
+          "uJ": 10965.9586958,
+          "J_per_million_input_tokens": 0.08565894,
+          "cores": 11.553,
+          "cpu_ns": 5071405.383,
+          "instructions": 21655534.1,
+          "cycles": 21667163.8,
+          "process_ns": [441972.05, 428598.0917, 442998.2625],
+          "process_uJ": [10965.9586958, 11059.3666875, 10858.5799625],
+          "wape": 0.736
+        }
+      },
+      "python": {
+        "fast": {
+          "ns": 1266.5907,
+          "uJ": 6.4132598,
+          "J_per_million_input_tokens": 5.01e-05,
+          "cores": 1.0,
+          "cpu_ns": 1266.676,
+          "instructions": 15722.3,
+          "cycles": 5349.0,
+          "process_ns": [989.088, 1266.5907, 1494.8674],
+          "process_uJ": [7.0659602, 6.4132598, 5.7758256]
+        },
+        "balanced": {
+          "ns": 23102.7621,
+          "uJ": 83.4986726,
+          "J_per_million_input_tokens": 0.00065224,
+          "cores": 1.0,
+          "cpu_ns": 23106.192,
+          "instructions": 172212.9,
+          "cycles": 97368.2,
+          "process_ns": [12156.5183, 23102.7621, 30767.0884],
+          "process_uJ": [83.4986726, 88.6621517, 79.7835886]
+        },
+        "fast_bytes": {
+          "ns": 190045.3538,
+          "uJ": 714.3497596,
+          "J_per_million_input_tokens": 0.00558004,
+          "cores": 0.999,
+          "cpu_ns": 189999.6,
+          "instructions": 1857343.9,
+          "cycles": 803373.0,
+          "process_ns": [170935.2083, 190045.3538, 199798.2385],
+          "process_uJ": [911.5849517, 714.3497596, 623.2260654]
+        },
+        "balanced_bytes": {
+          "ns": 221163.975,
+          "uJ": 777.9880273,
+          "J_per_million_input_tokens": 0.00607714,
+          "cores": 1.0,
+          "cpu_ns": 220908.594,
+          "instructions": 2014075.6,
+          "cycles": 947152.2,
+          "process_ns": [183890.2536, 221163.975, 236275.2841],
+          "process_uJ": [996.2612946, 777.9880273, 708.0166205]
+        },
+        "details_fast": {
+          "ns": 2100.4754,
+          "uJ": 11.1363895,
+          "J_per_million_input_tokens": 8.699e-05,
+          "cores": 1.0,
+          "cpu_ns": 2100.285,
+          "instructions": 31007.5,
+          "cycles": 9026.5,
+          "process_ns": [1583.5643, 2100.4754, 2469.7716],
+          "process_uJ": [11.761011, 11.1363895, 9.9270395]
+        },
+        "bytes4": {
+          "ns": 45.786,
+          "uJ": 0.2708778,
+          "J_per_million_input_tokens": 2.12e-06,
+          "cores": 1.0,
+          "cpu_ns": 45.789,
+          "instructions": 1175.6,
+          "cycles": 191.6,
+          "process_ns": [39.0982, 45.786, 46.5865],
+          "process_uJ": [0.3086144, 0.2708778, 0.2324614]
+        },
+        "chars4": {
+          "ns": 45.0276,
+          "uJ": 0.2803562,
+          "J_per_million_input_tokens": 2.19e-06,
+          "cores": 1.0,
+          "cpu_ns": 45.029,
+          "instructions": 1176.1,
+          "cycles": 187.6,
+          "process_ns": [40.4524, 45.0276, 48.0714],
+          "process_uJ": [0.3172721, 0.2803562, 0.2344886]
+        },
+        "ctypes_fast": {
+          "ns": 2381.7799,
+          "uJ": 12.8719815,
+          "J_per_million_input_tokens": 0.00010055,
+          "cores": 0.999,
+          "cpu_ns": 2379.911,
+          "instructions": 37937.7,
+          "cycles": 10212.8,
+          "process_ns": [1772.8698, 2381.7799, 2835.985],
+          "process_uJ": [13.2764732, 12.8719815, 10.9965675]
+        },
+        "decode_fast": {
+          "ns": 589530.205,
+          "uJ": 2359.856255,
+          "J_per_million_input_tokens": 0.01843366,
+          "cores": 0.999,
+          "cpu_ns": 589420.625,
+          "instructions": 8569543.9,
+          "cycles": 2517081.7,
+          "process_ns": [533445.0, 589530.205, 615161.455],
+          "process_uJ": [3223.45328, 2359.856255, 2164.950405]
+        },
+        "decode_length": {
+          "ns": 241974.9045,
+          "uJ": 1043.0146591,
+          "J_per_million_input_tokens": 0.00814735,
+          "cores": 0.999,
+          "cpu_ns": 241956.157,
+          "instructions": 3440508.8,
+          "cycles": 1033678.0,
+          "process_ns": [209276.9979, 241974.9045, 251696.98],
+          "process_uJ": [1311.8391375, 1043.0146591, 927.545675]
+        }
+      },
+      "node": {
+        "fast": {
+          "ns": 393303.275,
+          "uJ": 2448.3419786,
+          "J_per_million_input_tokens": 0.01912486,
+          "cores": 1.0,
+          "cpu_ns": 394676.489,
+          "instructions": 10698259.6,
+          "cycles": 1739033.6,
+          "process_ns": [385931.8464, 418011.7536, 393303.275],
+          "process_uJ": [2562.1229929, 2322.0299214, 2448.3419786]
+        },
+        "balanced": {
+          "ns": 423563.5393,
+          "uJ": 2593.0864958,
+          "J_per_million_input_tokens": 0.02025551,
+          "cores": 1.0,
+          "cpu_ns": 423908.929,
+          "instructions": 11010094.9,
+          "cycles": 1795779.4,
+          "process_ns": [399355.6571, 423563.5393, 431832.1167],
+          "process_uJ": [2667.4657036, 2441.0056625, 2593.0864958]
+        },
+        "fast_bytes": {
+          "ns": 242421.4023,
+          "uJ": 1318.9470591,
+          "J_per_million_input_tokens": 0.01030276,
+          "cores": 1.0,
+          "cpu_ns": 242681.818,
+          "instructions": 3238996.1,
+          "cycles": 1044185.6,
+          "process_ns": [230178.125, 242421.4023, 247324.8114],
+          "process_uJ": [1380.3624773, 1243.0948045, 1318.9470591]
+        },
+        "balanced_bytes": {
+          "ns": 260686.875,
+          "uJ": 1467.3919675,
+          "J_per_million_input_tokens": 0.01146231,
+          "cores": 1.0,
+          "cpu_ns": 260874.582,
+          "instructions": 3552949.0,
+          "cycles": 1123512.2,
+          "process_ns": [244875.3795, 260686.875, 282266.7833],
+          "process_uJ": [1484.3367818, 1351.1148, 1467.3919675]
+        },
+        "details_fast": {
+          "ns": 382934.9714,
+          "uJ": 2439.2748607,
+          "J_per_million_input_tokens": 0.01905403,
+          "cores": 1.0,
+          "cpu_ns": 383116.371,
+          "instructions": 10698272.5,
+          "cycles": 1672248.3,
+          "process_ns": [380960.4179, 382934.9714, 392373.8107],
+          "process_uJ": [2560.9707786, 2310.0756714, 2439.2748607]
+        },
+        "bytes4": {
+          "ns": 3.6863,
+          "uJ": 0.0290915,
+          "J_per_million_input_tokens": 2.3e-07,
+          "cores": 1.0,
+          "cpu_ns": 3.688,
+          "instructions": 109.8,
+          "cycles": 15.9,
+          "process_ns": [3.6145, 3.6863, 3.8643],
+          "process_uJ": [0.0290915, 0.0287658, 0.0304405]
+        },
+        "units4": {
+          "ns": 4.1912,
+          "uJ": 0.0320646,
+          "J_per_million_input_tokens": 2.5e-07,
+          "cores": 1.0,
+          "cpu_ns": 4.194,
+          "instructions": 106.8,
+          "cycles": 18.1,
+          "process_ns": [4.0828, 4.1912, 4.3167],
+          "process_uJ": [0.0320646, 0.0319924, 0.0337195]
+        },
+        "resident_fast": {
+          "ns": 1216.9722,
+          "uJ": 7.7681593,
+          "J_per_million_input_tokens": 6.068e-05,
+          "cores": 1.001,
+          "cpu_ns": 1221.109,
+          "instructions": 23250.8,
+          "cycles": 5259.8,
+          "process_ns": [1188.8352, 1216.9722, 1245.9265],
+          "process_uJ": [7.7681593, 7.6017962, 8.0849499]
+        },
+        "resident_balanced": {
+          "ns": 18286.9755,
+          "uJ": 111.8880408,
+          "J_per_million_input_tokens": 0.000874,
+          "cores": 1.0,
+          "cpu_ns": 18296.875,
+          "instructions": 337243.7,
+          "cycles": 78803.3,
+          "process_ns": [16792.198, 18286.9755, 26192.7405],
+          "process_uJ": [111.8880408, 111.0965924, 127.2943545]
+        }
+      }
+    }
+  },
+  "tested_files": {
+    "core.wasm": "1bf61a4f54d331ad73d6a075d0ad66d7c3fd42ebe00ce01a897534246e485fc6",
+    "engine.mjs": "38cfc1cadade4d09c10f83ab874f9f6f73da607d68254337b981043a0505cb5a",
+    "__init__.py": "e0ce9a1b0b2aa04f5064465406ea1397c95cc82d7a2ec4cb7103b9266e68e7e4",
+    "_accelerator.abi3.so": "0d69f4e4b939a56613791ef5d3b8f83666824c7a01f8a181de031669bd682438",
+    "libtocolo_light.dylib": "66efd0e9ff75100c4659f4e5e53fe3418d0795f96608e926536fd75025ba0a52",
+    "bridge_node.mjs": "e14becee289f7a35f1d47a7dc32f9a48c7505faf71ae7ce4dcb40a15315b605c",
+    "bridge_python.py": "f09d24e4541fbc513d45c7b2ba242ee7ea024129915684c4615f70d22b8ba8b8"
+  }
+}

@@ -100,7 +100,9 @@ modes run on one thread.
 Every method below processes the same 24,642 texts. Each section uses
 one target tokenizer. The comparison includes whatever the library
 does inside its own runtime once texts and estimators are ready.
-These numbers compare implementations as measured. They do not isolate
+These numbers compare implementations as measured. The [Python and Node
+follow-up](bridge.md) measures calls to Light inside those two runtimes.
+The native comparisons here do not isolate
 a programming language's contribution or include an FFI crossing.
 
 | o200k target | Runtime | Weighted error | ns per call | CPU J per million |
@@ -233,3 +235,6 @@ limit. At 2,048, only 1,465 pairs were actually over budget. Zero observed
 misses there give no guarantee. For a **hard limit**, count the final
 assembled request with the actual tokenizer and include its framing,
 tools and attachments.
+
+See also the [technical holdout](practical.md), which shows why the
+Balanced speedup can fall below 10× on a different mix of inputs.
