@@ -954,3 +954,22 @@ python3 lab/staged_benchmark.py report --check
 Run `measure` on an idle Mac. Independent span reconstruction and
 the full-string Wasm control check byte counts and estimates.
 See [window results](../docs/staged.md).
+
+### Incremental counts
+
+Start with the command fits, the pinned independent encoders and the
+512, 8k and 128k contexts from the energy study. Use CPython 3.13 with the
+tokenizer cache for the audit. On an idle Apple silicon Mac run
+
+```sh
+python3 lab/stream_benchmark.py prepare test
+python3 lab/stream_benchmark.py audit
+python3 lab/stream_benchmark.py measure
+"$PY_V2" lab/stream_benchmark.py report
+"$PY_V2" lab/stream_benchmark.py report --check
+```
+
+The audit checks every cumulative count, including the exact reference.
+`--resume` validates existing input, weights and executable hashes on
+restart. Keep all prefixes in ignored storage. Only the aggregate
+[streaming results](../docs/stream.md) and checksums are tracked.
