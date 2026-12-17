@@ -176,6 +176,7 @@ impl<const N: usize> Stream<'_, N> {
         rounded_wide(self.total + i128::from(pending), self.bytes)
     }
 
+    /// Total UTF-8 bytes in this prefix, across all successful appends.
     pub fn total_bytes(&self) -> usize {
         self.bytes
     }

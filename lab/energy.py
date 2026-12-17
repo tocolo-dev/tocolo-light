@@ -52,7 +52,9 @@ def put(file, payload):
         file.write_bytes(payload)
 
 
-def private_crate(folder, *, boundary=False, stride=False, modules=(), extensions=()):
+def private_crate(
+    folder, *, boundary=False, stride=False, modules=(), extensions=(), exposed=()
+):
     # Only this ignored crate sees experimental code. No features or APIs
     # are added to the library used by consumers.
     light = folder / "light"
@@ -63,6 +65,7 @@ def private_crate(folder, *, boundary=False, stride=False, modules=(), extension
     )
     assert len(set(extra)) == len(extra)
     assert all(parent in extra for parent, _ in extensions)
+    assert set(exposed).issubset(extensions)
     for source in [ROOT / "build.rs", *(ROOT / "src").rglob("*")]:
         if not source.is_file():
             continue
@@ -83,7 +86,8 @@ def private_crate(folder, *, boundary=False, stride=False, modules=(), extension
                     light / f"src/v2/{module}/{name}.rs",
                     (ROOT / f"lab/{name}.rs").read_bytes(),
                 )
-                data += f"\nmod {name};\n".encode()
+                visibility = "pub " if (parent, name) in exposed else ""
+                data += f"\n{visibility}mod {name};\n".encode()
         put(light / f"src/v2/{module}.rs", data)
     return light
 

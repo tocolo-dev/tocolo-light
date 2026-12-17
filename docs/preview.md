@@ -1,0 +1,89 @@
+# Run the internal Rust preview
+
+This is a separate experiment for 19 locally verifiable text tokenizer
+families. There are two choices for a complete text. Both use one CPU
+thread, borrow valid UTF-8, perform integer lookups and allocate nothing
+per estimate. The library builds without `std` and without registry
+dependencies. Standard input, parsing and printing are CLI work.
+
+| Choose | How it works | Cost on long strings |
+| --- | --- | --- |
+| Fast | Estimate starts in each byte pair using the byte before it, then apply a four-byte correction. | 2 KiB of interior samples |
+| Balanced | Add a correction conditional on the two bytes on each side of the pair. | 4 KiB, rising to 8 KiB at 32 KiB and 16 KiB at 128 KiB |
+
+Both preserve the ends of the text. The payload budget excludes
+lookaround and boundary checks. The two modes share a 16 MiB table of
+three-byte rates and a 1 MiB correction. Balanced uses 4 MiB more.
+The generated code includes repeated-run rates and model resolution.
+No word list, merge ranks or tokenizer artifacts are needed.
+
+## Try it in the prepared checkout
+
+The local build reads just the two pinned parameter files for the
+selected family. A plain Git checkout needs to [generate those
+files](../lab/README.md#six-byte-contexts) first. A private source archive
+includes the parameters. Keep it separate from public packages.
+
+```sh
+python3 lab/preview.py --family o200k --test
+bin=target/lab/preview/o200k/target/release/light-preview
+printf 'Hello, world!' | "$bin"
+printf 'Hello, world!' | "$bin" --fast --model gpt-5.5
+printf 'first line\nsecond line\n' | "$bin" --stream
+printf 'Describe this.' | "$bin" --model gpt-5.5 --image 1024 1024 high
+```
+
+Use `python3 lab/preview.py --help` to list the families. Each build
+embeds one family. Unknown identifiers and mismatched families are errors.
+For a different family replace `o200k` in the build command and binary path.
+The [stable CLI and adapters](../README.md) continue to work as before.
+
+For mixed input, supply a model ID for which both the selected family
+and a [media rule](media-lab.md) exist. A text alias alone does not
+determine an image budget. `--audio FRAMES HZ` takes a frame count per
+channel. `--video WIDTH HEIGHT DETAIL MS sound|silent` needs a duration
+and explicit soundtrack status. Only combinations supported by the
+selected profile are accepted. Media estimates assume known metadata and
+exclude decoding. The result separates text, image, audio and video
+contributions. The combined total excludes framing, tools and output.
+
+## Use the crate
+
+Point a local dependency named `tocolo-light-preview` at the generated
+directory `target/lab/preview/o200k` or at the unpacked `package` directory.
+Resolve the model once. Reuse that estimator for successive calls.
+
+```rust
+use tocolo_light_preview::{Estimator, Mode};
+
+let counter = Estimator::new("gpt-5.5").unwrap();
+let n = counter.tokens("Hello, world!", Mode::Fast);
+let result = counter.estimate("Hello, world!", Mode::Balanced);
+assert_eq!(result.family.name(), "o200k");
+assert_eq!(result.quality, "estimate");
+assert!(n > 0 && !result.sampled());
+
+let mut live = counter.session();
+live.push("Hel").unwrap();
+let checkpoint = live;
+live.push("lo, world!").unwrap();
+assert_eq!(live.estimate().tokens, n);
+live = checkpoint;
+live.push("p!").unwrap();
+assert_eq!(live.estimate().total_bytes, 5);
+```
+
+The [incremental path](stream.md) applies Fast's underlying four-byte
+scoring rule to the complete prefix without sampling. Tracking the open
+boundary avoids accumulating separate rounding errors. A copy of the
+state is a checkpoint. Save one before an edit and replay the changed
+suffix. CLI `--stream` appends one line including its terminator and
+prints one cumulative JSON result per line. Each result counts supplied
+attachments once. Rust callers can append at any UTF-8 scalar boundary.
+
+Use the exact tokenizer or provider accounting when a context limit
+must hold. Estimators have no guaranteed error bound. A speed comparison
+with an in-process call excludes launching a CLI.
+
+[Validation experiments](six.md) · [Separate test](transfer.md) ·
+[Build instructions](../lab/README.md#private-rust-preview)
