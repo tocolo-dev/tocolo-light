@@ -37,6 +37,9 @@ results break down across 204 language and script combinations.
 With additional training, the [multilingual experiments](docs/world.md)
 cut weighted error to 1.88% on 109,428 unseen Wikipedia paragraphs.
 The same study examines the best possible accuracy from length alone.
+The [application test](docs/four.md) compares the latest Rust candidates,
+Tocolo, TokenX, ToCount, TokenEstimate and ZLogic on 30,261 commands,
+messages and serialized tool definitions.
 See [adapter measurements](docs/distribution-lab.md) for Python and
 JavaScript call costs, package sizes and model switching.
 

@@ -838,3 +838,37 @@ command times the mixed and long contexts on four families. The second
 times a seeded subset of 24 paragraphs per language on all 19 exact
 families. It verifies every timed prediction against previously saved
 counts. See [accuracy, speed and energy](../docs/world.md).
+
+### Four-byte lookups and application inputs
+
+Start with the multilingual experiments above, the TokenX npm archive and
+the pinned [peer source archives](../docs/peers.md). Put the following
+under `target/experiments/panels/external`. [app_inputs.py](app_inputs.py)
+checks all file digests.
+
+- Keep [MASSIVE v1.0](https://amazon-massive-nlu-dataset.s3.amazonaws.com/amazon-massive-dataset-1.0.tar.gz)
+  as `amazon-massive-dataset-1.0.tar.gz`.
+- Save [OASST1 validation](https://huggingface.co/datasets/OpenAssistant/oasst1/resolve/main/data/validation-00000-of-00001-134b8fd0c89408b6.parquet)
+  as `oasst1.parquet`.
+- Use [BFCL's pinned data directory](https://github.com/ShishirPatil/gorilla/tree/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/data).
+  Take the six `BFCL_v4_*.json` files listed in `app_inputs.BFCL`.
+
+```sh
+"$PY_V2" lab/four_fit.py high middle mini patch
+python3 lab/four_benchmark.py test validation
+"$PY_V2" lab/four_report.py validation
+"$PY_V2" lab/app_inputs.py
+python3 lab/app_references.py
+python3 lab/four_benchmark.py applications
+"$PY_V2" lab/four_report.py accuracy
+python3 lab/four_benchmark.py measure
+python3 lab/app_peers.py
+"$PY_V2" lab/four_report.py report
+"$PY_V2" lab/four_report.py report --check
+```
+
+Use `--check` for a byte-for-byte refit. Run timing on an idle Mac with
+CPython 3.13.1, Node 22.17.0 and Go 1.27.4. The peer runner builds a
+temporary offline Go module and sets up pinned Python sources. Native
+measurements use the earlier time and CPU energy protocol. See the
+[results and limitations](../docs/four.md).
