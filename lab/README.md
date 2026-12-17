@@ -934,3 +934,23 @@ prints estimates from the compared methods. The timed commands require an
 idle Mac. They run four representative families on previous validation
 inputs and all 19 on the held-out commands and formatting. The
 [study](../docs/commands.md) gives the tradeoffs and observed failure cases.
+
+### JavaScript windows
+
+Start with the adapter, mixed panel, long context and TokenX setup above.
+These experiments do not alter the existing browser or Node packages.
+Use CPython 3.13.1 with the same tiktoken cache and Node 22.17.0.
+
+```sh
+python3 lab/adapter_benchmark.py build test
+node --check lab/staged.mjs
+node --check lab/staged_worker.mjs
+python3 lab/staged_benchmark.py test
+python3 lab/staged_benchmark.py measure
+python3 lab/staged_benchmark.py report
+python3 lab/staged_benchmark.py report --check
+```
+
+Run `measure` on an idle Mac. Independent span reconstruction and
+the full-string Wasm control check byte counts and estimates.
+See [window results](../docs/staged.md).
