@@ -1,0 +1,527 @@
+{
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "recordings_revision": "14fe0e18a7ab181c586af65ede1f5e3d29626447",
+  "recording_files_digest": "e6c0d289314a819a2425eca090c5a1445472b907a46b3668d2e0454407be2a28",
+  "sources": {
+    "image-processors.json": "5cefb52a970f8a7dd22c21b690b1f1e12f2922a74628e4bd4d5f5c9bb2f18640",
+    "gemma-cohere-audio-results.json": "ba93fe9bbf08867bf43318655ca2bd69d9b5feece4d3a8a91e7fdef8df731bd7",
+    "multimodal-recordings.json": "4bc883095fd1c78999bd7c6a0c0d5afdaa07efcf91c5db62ffaa8d313fe270a9",
+    "recorded-media.json": "0d0e96f2c5415dba8a2f668f7301b5ac5864e6f524ecd947d6159d0797792456"
+  },
+  "recorded_and_documented": {
+    "gemma4_processor": {
+      "cases": 72,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 72,
+      "equal": 72,
+      "reference_total": 34608,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "llama4_processor": {
+      "cases": 20,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 20,
+      "equal": 20,
+      "reference_total": 29040,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "gemma4_audio_processor": {
+      "cases": 195,
+      "both_reject": 10,
+      "different_acceptance": 0,
+      "compared": 185,
+      "equal": 185,
+      "reference_total": 53065,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "gemini25_developer": {
+      "cases": 4,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 4,
+      "equal": 4,
+      "reference_total": 496,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "gemini25_vertex_transfer": {
+      "cases": 2,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2,
+      "equal": 0,
+      "reference_total": 200,
+      "absolute_error": 38,
+      "worst_error": 19,
+      "wape": 19.0
+    },
+    "gpt6_documented": {
+      "cases": 3,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 3,
+      "equal": 3,
+      "reference_total": 6687,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "gemini_recorded_image": {
+      "cases": 5,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 5,
+      "equal": 5,
+      "reference_total": 6570,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "gemini_recorded_audio": {
+      "cases": 4,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 4,
+      "equal": 4,
+      "reference_total": 386,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "gemini_recorded_video": {
+      "cases": 4,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 4,
+      "equal": 4,
+      "reference_total": 1952,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    }
+  },
+  "tocolo_formula_agreement": {
+    "image gpt-5.4": {
+      "cases": 9700,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 9700,
+      "equal": 9700,
+      "reference_total": 36718678,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gpt-5.5": {
+      "cases": 9700,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 9700,
+      "equal": 9700,
+      "reference_total": 46973371,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gpt-6-astra": {
+      "cases": 9700,
+      "both_reject": 944,
+      "different_acceptance": 0,
+      "compared": 8756,
+      "equal": 8756,
+      "reference_total": 56987841,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image claude-sonnet-4-6": {
+      "cases": 2425,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2425,
+      "equal": 2425,
+      "reference_total": 2845108,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image claude-opus-4-7": {
+      "cases": 2425,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2425,
+      "equal": 2425,
+      "reference_total": 8058044,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image claude-sonnet-5-5": {
+      "cases": 2425,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2425,
+      "equal": 2425,
+      "reference_total": 8058044,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gemini-2.5-flash": {
+      "cases": 7275,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 7275,
+      "equal": 7275,
+      "reference_total": 16137902559501642,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gemini-3-flash-preview": {
+      "cases": 12125,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 12125,
+      "equal": 12125,
+      "reference_total": 12418457,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gemini-3.5-flash": {
+      "cases": 12125,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 12125,
+      "equal": 12125,
+      "reference_total": 12418457,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gemini-4-argon": {
+      "cases": 12125,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 12125,
+      "equal": 12125,
+      "reference_total": 12418457,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image gemini-4-hydrogen": {
+      "cases": 12125,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 12125,
+      "equal": 12125,
+      "reference_total": 12418457,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image google/gemma-4-31B-it": {
+      "cases": 9700,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 9700,
+      "equal": 9700,
+      "reference_total": 4690586,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image meta-llama/Llama-4-Scout-17B-16E-Instruct": {
+      "cases": 2425,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2425,
+      "equal": 2425,
+      "reference_total": 5475845,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image Qwen/Qwen3.5-9B": {
+      "cases": 2425,
+      "both_reject": 13,
+      "different_acceptance": 0,
+      "compared": 2412,
+      "equal": 2412,
+      "reference_total": 25096430,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "image Qwen/Qwen4-35B-A3B": {
+      "cases": 2425,
+      "both_reject": 13,
+      "different_acceptance": 0,
+      "compared": 2412,
+      "equal": 2412,
+      "reference_total": 25096430,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "video gemini-3-flash-preview": {
+      "cases": 2200,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2200,
+      "equal": 2200,
+      "reference_total": 92610088,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "video gemini-3.5-flash": {
+      "cases": 2200,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2200,
+      "equal": 2200,
+      "reference_total": 92610088,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "video gemini-4-argon": {
+      "cases": 2200,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2200,
+      "equal": 2200,
+      "reference_total": 92610088,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "video gemini-4-hydrogen": {
+      "cases": 2200,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 2200,
+      "equal": 2200,
+      "reference_total": 92610088,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "audio gemini-3-flash-preview": {
+      "cases": 42,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 42,
+      "equal": 42,
+      "reference_total": 121527,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "audio gemini-3.5-flash": {
+      "cases": 42,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 42,
+      "equal": 42,
+      "reference_total": 121527,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "audio gemini-4-argon": {
+      "cases": 42,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 42,
+      "equal": 42,
+      "reference_total": 121527,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "audio gemini-4-hydrogen": {
+      "cases": 42,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 42,
+      "equal": 42,
+      "reference_total": 121527,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    },
+    "audio gemini-2.5-flash": {
+      "cases": 42,
+      "both_reject": 0,
+      "different_acceptance": 0,
+      "compared": 42,
+      "equal": 42,
+      "reference_total": 155550,
+      "absolute_error": 0,
+      "worst_error": 0,
+      "wape": 0.0
+    }
+  },
+  "timing": {
+    "images": {
+      "inputs": 1920,
+      "metadata": {
+        "ns": 10.3301,
+        "uJ": 0.0653372,
+        "cores": 0.999,
+        "cpu_ns": 10.323,
+        "instructions": 209.0,
+        "cycles": 45.2,
+        "process_ns": [10.3301, 10.3025, 10.597],
+        "process_uJ": [0.0655408, 0.0653372, 0.063947]
+      },
+      "reference_metadata": {
+        "ns": 79.6744,
+        "uJ": 0.4850243,
+        "cores": 0.999,
+        "cpu_ns": 79.625,
+        "instructions": 1630.9,
+        "cycles": 351.4,
+        "process_ns": [79.5846, 79.6744, 81.817],
+        "process_uJ": [0.4850243, 0.4879078, 0.4670047]
+      }
+    },
+    "audio": {
+      "inputs": 1792,
+      "metadata": {
+        "ns": 5.0893,
+        "uJ": 0.0433547,
+        "cores": 0.999,
+        "cpu_ns": 5.086,
+        "instructions": 176.9,
+        "cycles": 22.0,
+        "process_ns": [5.0893, 5.4595, 5.0825],
+        "process_uJ": [0.0433547, 0.0437522, 0.0431663]
+      },
+      "reference_metadata": {
+        "ns": 19.8248,
+        "uJ": 0.1388362,
+        "cores": 0.999,
+        "cpu_ns": 19.816,
+        "instructions": 598.2,
+        "cycles": 86.6,
+        "process_ns": [19.8248, 21.9001, 19.8073],
+        "process_uJ": [0.137608, 0.1511385, 0.1388362]
+      }
+    },
+    "videos": {
+      "inputs": 2048,
+      "metadata": {
+        "ns": 6.8695,
+        "uJ": 0.0519776,
+        "cores": 0.999,
+        "cpu_ns": 6.865,
+        "instructions": 226.5,
+        "cycles": 29.3,
+        "process_ns": [6.8695, 7.1143, 6.6948],
+        "process_uJ": [0.0519776, 0.0521181, 0.0516254]
+      },
+      "reference_metadata": {
+        "ns": 69.5875,
+        "uJ": 0.4952991,
+        "cores": 0.999,
+        "cpu_ns": 69.552,
+        "instructions": 2061.5,
+        "cycles": 303.8,
+        "process_ns": [69.5875, 68.1752, 69.6514],
+        "process_uJ": [0.4952991, 0.4802815, 0.4961373]
+      }
+    },
+    "mixed": {
+      "inputs": 8192,
+      "metadata": {
+        "ns": 6.7304,
+        "uJ": 0.0521087,
+        "cores": 0.999,
+        "cpu_ns": 6.726,
+        "instructions": 210.5,
+        "cycles": 29.1,
+        "process_ns": [6.6983, 6.7304, 6.9494],
+        "process_uJ": [0.0518522, 0.0521087, 0.053188]
+      },
+      "reference_metadata": {
+        "ns": 54.1405,
+        "uJ": 0.3765907,
+        "cores": 0.999,
+        "cpu_ns": 54.104,
+        "instructions": 1502.4,
+        "cycles": 236.2,
+        "process_ns": [55.16, 54.1405, 52.5499],
+        "process_uJ": [0.3765907, 0.3810732, 0.3567847]
+      },
+      "text": {
+        "ns": 143.8998,
+        "uJ": 1.084503,
+        "cores": 1.0,
+        "cpu_ns": 143.878,
+        "instructions": 3840.8,
+        "cycles": 617.3,
+        "process_ns": [147.0681, 138.7857, 143.8998],
+        "process_uJ": [1.0885824, 1.0719475, 1.084503]
+      },
+      "mixed": {
+        "ns": 150.8732,
+        "uJ": 1.1474633,
+        "cores": 0.999,
+        "cpu_ns": 150.765,
+        "instructions": 4045.3,
+        "cycles": 652.6,
+        "process_ns": [150.8732, 148.3058, 150.999],
+        "process_uJ": [1.1474633, 1.141659, 1.1518082]
+      },
+      "errors": {
+        "text": {
+          "cases": 8192,
+          "both_reject": 0,
+          "different_acceptance": 0,
+          "compared": 8192,
+          "equal": 1184,
+          "reference_total": 1025351,
+          "absolute_error": 45514,
+          "worst_error": 586,
+          "wape": 4.43887
+        },
+        "metadata": {
+          "cases": 8192,
+          "both_reject": 0,
+          "different_acceptance": 0,
+          "compared": 8192,
+          "equal": 8192,
+          "reference_total": 5666618,
+          "absolute_error": 0,
+          "worst_error": 0,
+          "wape": 0.0
+        },
+        "mixed": {
+          "cases": 8192,
+          "both_reject": 0,
+          "different_acceptance": 0,
+          "compared": 8192,
+          "equal": 1184,
+          "reference_total": 6691969,
+          "absolute_error": 45514,
+          "worst_error": 586,
+          "wape": 0.68013
+        }
+      }
+    }
+  }
+}

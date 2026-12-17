@@ -701,3 +701,27 @@ Run `measure` on an otherwise idle Apple silicon Mac. `resume` continues
 an interrupted run with unchanged code, tables and inputs. The report
 checks identical predictions in each process, methodology fingerprints
 and exact reference parity. See [results and limitations](../docs/panel.md).
+
+### Media metadata
+
+Run the [cross-family panel](#cross-family-panel) first. The pinned
+reference supplies image and audio processor fixtures under
+`tests/fixtures/contracts` and `docs/evidence`. The additional
+[Pydantic AI recordings](https://github.com/pydantic/pydantic-ai/tree/14fe0e18a7ab181c586af65ede1f5e3d29626447/tests/models/cassettes/test_multimodal_tool_returns)
+are 13 revision-pinned public fixtures. The optional download reads
+only their static files. The extractor checks their combined manifest
+before parsing with PyYAML's safe C loader. It uses local `ffprobe` and
+`ffmpeg` to recover dimensions, the video stream duration, soundtrack
+presence and decoded sample counts. Keep the cache under `target/`.
+
+```sh
+"$PY_V2" lab/media_recordings.py --download
+python3 lab/media_benchmark.py prepare test
+python3 lab/media_benchmark.py measure report
+python3 lab/media_benchmark.py report --check
+```
+
+Omit `--download` when the recordings are already staged. The media
+core builds independently with `no_std` for Wasm. The CLI and the
+measurement harness use a separate, ignored Cargo workspace. See the
+[scope, results and usage examples](../docs/media-lab.md).
