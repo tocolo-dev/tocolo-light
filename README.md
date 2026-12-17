@@ -48,13 +48,24 @@ of context per step. Balanced sees six. Both borrow UTF-8 and share
 integer tables. The preview also has an append-only session and
 [estimates for media metadata](docs/media-lab.md).
 
-On a [new test of 24,642 texts](docs/transfer.md), Fast averaged
-**3.02% weighted error** and Balanced **2.09%**, versus **25.93%** for
-UTF-8 length divided by four. Median speedups over regular Tocolo were
-**33×** and **14×** across 19 locally verified tokenizer families on
-one Apple M5 Max. Of the model and input pairs with at least 20 actual
-tokens, 82.2% of Balanced estimates landed within 5%. Use the exact
-tokenizer to enforce a hard limit.
+On [42,343 new texts](docs/field.md) covering programming, SQL and
+translated sentences, revised Fast averaged **3.02% weighted error**
+and Balanced **2.62%** across 19 locally verified tokenizers. Median
+speedups over regular Tocolo were **20.6×** and **10.8×** on one Apple
+M5 Max. Fast cleared 10× on every family, Balanced on 17 of 19.
+
+| Ready Rust counter | Weighted error | ns per call | CPU µJ per call |
+| --- | ---: | ---: | ---: |
+| UTF-8 bytes ÷ 4 | 16.88% | ~0.68 | ~0.0047 |
+| Unicode characters ÷ 4 | 21.66% | 15.6 | 0.106 |
+| Revised Fast | 3.02% | 60.7 | 0.451 |
+| Revised Balanced | 2.62% | 115 | 0.817 |
+| Regular Tocolo | 0% | 1,247 | 7.578 |
+
+Of the text and family pairs with at least 20 actual tokens, 76.8%
+of Balanced estimates landed within 5%. Use an exact tokenizer to
+enforce a hard limit. On an [earlier mixed test of 24,642 texts](docs/transfer.md)
+the original preview reached 3.02% for Fast and 2.09% for Balanced.
 
 This private build needs separate calibration files. It leaves the V1
 and V2 APIs intact. The [research guide](docs/research.md) covers

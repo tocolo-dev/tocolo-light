@@ -3,26 +3,28 @@
 Use the [V2 Rust API](v2.md) to build against the tracked crate today.
 To try the newest work, run the [two-mode research preview](preview.md).
 The preview is a separate Rust crate assembled in the ignored build
-directory. It includes a CLI, an append-only session and optional media
-metadata. Existing callers and language packages keep their previous
-behavior.
+directory. It includes a CLI, an append-only session, reusable prompt
+fragments and optional media metadata. Existing callers and language
+packages keep their previous behavior.
 
 | Goal | Start here | Why |
 | --- | --- | --- |
 | Estimate a whole prompt | Preview Balanced | Lowest weighted error of our two preview modes |
 | Count often on a tight CPU budget | Preview Fast | Fewer table lookups and a smaller sample |
 | Update a growing UTF-8 string | Preview session | Only the new suffix and an open boundary need work |
+| Reuse a long template with a changing question | [Preview composer](splice.md) | A one-time scan prepares the stable pieces for reuse |
 | Check a hard context limit | Exact tokenizer for the actual request | Any heuristic can miss, especially near a cutoff |
 | Include attachments | [Supported media profiles](media-lab.md) | Image dimensions, audio frames or video metadata have different counting rules |
 | Use a published-style language interface | [Existing V1 adapters](bindings.md) | These exercise the integration path while the Rust experiments continue |
 
 ## What the numbers mean
 
-Use the [frozen transfer test](transfer.md) for the best estimate of
-how well the preview compared with regular Tocolo, sampled Tocolo and
-other libraries on new data. The largest accuracy difference between
-Fast and Balanced is easy to see on multilingual text and commands.
-On 128k-token contexts the older V2 Balanced remains competitive.
+Use the [programming, SQL and translation test](field.md) for revised
+Fast and Balanced on short inputs and [the mixed test](transfer.md)
+for the original preview on longer, more varied text. Both include
+regular and sampled Tocolo, other libraries and repeated measurements
+across 19 families. On 128k-token contexts the older V2 Balanced
+remains competitive.
 
 * Weighted error answers how many tokens we missed across a workload,
   adding up the magnitude of each miss. Positive and negative errors
@@ -51,6 +53,7 @@ validation data for later experiments.
 | How can a table replace tokenization? | [Learning starts](boundaries.md), [three-byte stride and sharing](stride.md), [six-byte corrections](six.md), [packing two answers](fold.md) |
 | How well does it generalize across models and languages? | [19 tokenizer families](panel.md), [FLORES](languages.md), [WiLI](world.md), [frozen preview](transfer.md) |
 | What about short, code-like and structured inputs? | [Applications and other libraries](four.md), [greedy dictionaries](pieces.md), [commands and formatting](commands.md), [technical text](practical.md), [SQL and titles](queries.md) |
+| How did the revision improve? | [Windowed dictionary](windows.md), [training and lookup pilot](stencil.md), [independent comparison](field.md) |
 | Where does the time go in real software? | [Thread pools](pools.md), [packaging](distribution-lab.md), [preview from Python and Node](bridge.md), [Wasm input staging](staged.md), [incremental counting](stream.md) |
 
 ## Packaging direction
