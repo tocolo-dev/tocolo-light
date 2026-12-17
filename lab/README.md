@@ -491,3 +491,90 @@ every text. The report checks the public counts against the original
 benchmark and checks regular Tocolo against the independent labels. Raw
 responses, input files and batch counters stay under `target/`. `build`
 alone runs the offline Rust builds without starting energy measurement.
+
+### Token boundary experiments
+
+The [alternative Rust scorers](../docs/boundaries.md) run only in an
+ignored copy of the crate under `target/lab/boundary`. Run the v2 setup
+first, including the calibration data, 26 reference routes, the validation
+inputs, tiktoken cache and prepared Rust benchmark inputs. The accuracy
+checks use the Python environments described under
+[Calibration and checks](#calibration-and-checks). Timing and energy
+measurement have the additional prerequisites in
+[CPU energy and sample budgets](#cpu-energy-and-sample-budgets).
+
+Place these five unmodified crates.io archives alongside the other code
+sources in `target/experiments/code`. [boundary_holdout.py](boundary_holdout.py)
+pins their hashes and the previous data scripts pin the other inputs.
+
+| Crate | Version |
+| --- | --- |
+| smallvec | 1.16.6 |
+| url | 2.5.8 |
+| tracing | 0.1.44 |
+| time | 0.3.55 |
+| winnow | 1.0.5 |
+
+The two calibration splits are read by [boundary_labels.py](boundary_labels.py).
+It reassembles every token's bytes into the original text and checks both
+exact counts and token length digests. The [fit](boundary_fit.py) accepts
+only those two pinned splits. It uses an empirical prior and 56 iterations
+of the v2 solver. Keep the generated tables, source archives and raw
+predictions local.
+
+```sh
+export CARGO_NET_OFFLINE=true
+"$PY_V2" -m unittest discover -s lab -p 'test_*.py'
+python3 lab/boundary_labels.py
+"$PY_V2" lab/boundary_fit.py
+"$PY_V2" lab/boundary_fit.py --check
+python3 lab/boundary_benchmark.py test
+"$PY_V2" lab/boundary_holdout.py
+python3 lab/boundary_benchmark.py prepare
+```
+
+Preparation verifies 70,986 counts with tiktoken. The four additional
+sets use previously unselected Alpaca pairs and MLQA paragraphs, five
+new Rust packages and ten different Vega data files. The v2 duplicate
+and overlap exclusions include the earlier evaluations. These data
+must remain outside calibration, including any later changes to the fit.
+
+For other exact references, the isolated Rust worker gets token spans
+from the local Tocolo export. Each supported text must be partitioned
+exactly, and the number of starts must agree with the pinned counts.
+Unsupported spans are left out of the prior. The total-count fit still
+uses those calibration examples. The report compares against the saved
+v2 and two-profile results. The command below the checks sends a single
+UTF-8 input through the same Rust scoring path. It includes any trailing
+newline and reports estimates only.
+
+```sh
+"$PY_V2" lab/boundary_profiles.py spans fit report
+"$PY_V2" lab/boundary_profiles.py fit report --check
+printf '%s' 'hello world' | "$PY_V2" lab/boundary_profiles.py count --family o200k
+```
+
+Complete the CPU energy study first. The sampling report cross-checks
+shared input predictions with its local raw runs. The sampling comparison
+uses seven processes per runtime on the two short mixtures and three on
+each remaining workload. Run timed batches without other compute jobs.
+`pilot` is optional and
+writes its own short measurements. The full experiment runs grouped,
+shuffled and alternating-family controls. The second experiment holds
+the tables fixed and changes the sampling policy. It also measures
+length rules, the 512-byte switch, regular and sampled Tocolo, and
+TokenX in its own Node process.
+
+```sh
+python3 lab/boundary_benchmark.py pilot measure
+python3 lab/boundary_report.py
+python3 lab/boundary_report.py --check
+python3 lab/boundary_sampling.py measure report
+python3 lab/boundary_sampling.py report --check
+```
+
+Use `--check` with the original measurements to reproduce a report
+exactly. New timings differ. The report checks include the SHA-256
+digests of the input files and scorer tables, identical counts between
+processes, correct reference counts, and invariance to input order and
+switching between GPT-4o and GPT-4.

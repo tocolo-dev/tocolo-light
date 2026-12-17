@@ -22,6 +22,8 @@ Balanced estimates landed within 5% of the reference.
 [See the benchmarks, decision guide and failure cases.](docs/v2.md)
 The [CPU energy comparison](docs/energy.md) measures both choices against
 Tocolo, TokenX, length rules and experimental sample budgets.
+The [boundary experiments](docs/boundaries.md) explore learning from
+individual token starts and test new Rust scoring rules on 19 families.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};

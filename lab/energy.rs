@@ -1,23 +1,10 @@
 //! In-process wall timer. A separate parent reads the CPU counters while
 //! this process is blocked on stdin. Input parsing and model setup happen once.
 #![forbid(unsafe_code)]
-use std::hint::black_box;
-use std::io::{self, BufRead, Write};
-use std::time::Instant;
+mod metered;
+use metered::Operation;
 use tocolo::{Counter, Options, SampleOptions};
 use tocolo_light::{Estimator, v2};
-
-type Operation<'a> = (&'static str, &'a dyn Fn(&str) -> u64);
-
-fn batch(texts: &[String], op: &dyn Fn(&str) -> u64, reps: usize) -> u128 {
-    let start = Instant::now();
-    for _ in 0..reps {
-        for text in texts {
-            black_box(op(black_box(text.as_str())));
-        }
-    }
-    start.elapsed().as_nanos()
-}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -36,11 +23,6 @@ fn main() {
     let tiny = balanced.with_mode(v2::Mode::Tiny);
     let fast = balanced.with_mode(v2::Mode::Fast);
     let full = balanced.with_mode(v2::Mode::Full);
-    let mut texts = Vec::new();
-    for file in args {
-        texts.extend(serde_json::from_slice::<Vec<String>>(&std::fs::read(file).unwrap()).unwrap());
-    }
-    assert!(!texts.is_empty());
     let ops: &[Operation] = &[
         ("floor", &|_| 0),
         ("bytes4", &|s| s.len().div_ceil(4) as u64),
@@ -75,29 +57,12 @@ fn main() {
                 .tokens
         }),
     ];
-    println!("{}", texts.len());
-    io::stdout().flush().unwrap();
-    for line in io::stdin().lock().lines() {
-        let line = line.unwrap();
-        let (name, n) = line.split_once(' ').unwrap();
-        let reps = n.parse().unwrap();
-        if name == "verify" {
-            for text in &texts {
-                assert_eq!(fast.capped(text, 512), tiny.tokens(text));
-                assert_eq!(fast.capped(text, 2048), fast.tokens(text));
-                let cap = v2::Mode::Balanced.payload(text.len()).max(4096);
-                assert_eq!(balanced.capped(text, cap), balanced.tokens(text));
-            }
-            println!("true");
-        } else {
-            let op = ops.iter().find(|op| op.0 == name).unwrap().1;
-            if reps == 0 {
-                let counts = texts.iter().map(|s| op(s)).collect::<Vec<u64>>();
-                println!("{}", serde_json::to_string(&counts).unwrap());
-            } else {
-                println!("{}", batch(&texts, op, reps));
-            }
+    metered::serve(args, ops, |texts| {
+        for text in texts {
+            assert_eq!(fast.capped(text, 512), tiny.tokens(text));
+            assert_eq!(fast.capped(text, 2048), fast.tokens(text));
+            let cap = v2::Mode::Balanced.payload(text.len()).max(4096);
+            assert_eq!(balanced.capped(text, cap), balanced.tokens(text));
         }
-        io::stdout().flush().unwrap();
-    }
+    });
 }

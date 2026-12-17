@@ -10,6 +10,8 @@ at least 20 tokens.
 These are warm, local counts on one Apple M5 Max. Energy is the CPU
 energy attributed to the counting process by macOS. It excludes the
 rest of the machine and any cost of running an LLM.
+The [boundary experiments](boundaries.md) use this same measurement
+method to compare new scorers with the two recommended modes.
 
 ## What a million calls cost
 

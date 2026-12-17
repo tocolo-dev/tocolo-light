@@ -52,10 +52,9 @@ def put(file, payload):
         file.write_bytes(payload)
 
 
-def build():
+def private_crate(folder, *, boundary=False):
     # Only this ignored crate sees experimental code. No features or APIs
     # are added to the library used by consumers.
-    folder = OUT / "native"
     light = folder / "light"
     manifest = (ROOT / "Cargo.toml").read_bytes().split(b"[workspace]")[0]
     put(light / "Cargo.toml", manifest)
@@ -65,8 +64,18 @@ def build():
         data = source.read_bytes()
         if source == ROOT / "src/v2/mod.rs":
             data += b"\nmod experiments;\n"
+            if boundary:
+                data += b"pub mod boundary;\n"
         put(light / source.relative_to(ROOT), data)
     put(light / "src/v2/experiments.rs", (ROOT / "lab/energy_caps.rs").read_bytes())
+    if boundary:
+        put(light / "src/v2/boundary.rs", (ROOT / "lab/boundary.rs").read_bytes())
+    return light
+
+
+def build():
+    folder = OUT / "native"
+    light = private_crate(folder)
     for key in ("parallel", "serial"):
         exe = native(key == "parallel", folder=folder, light=light, source="energy.rs")
         shutil.copy2(exe, OUT / key)
@@ -75,6 +84,7 @@ def build():
 def meter():
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise RuntimeError("CPU energy requires macOS on Apple silicon")
+    OUT.mkdir(parents=True, exist_ok=True)
     lib = OUT / "meter.dylib"
     subprocess.run(
         [
@@ -105,14 +115,14 @@ def meter():
 
 
 @contextmanager
-def worker(key, files):
+def worker(key, files, model=MODEL):
     if key == "node":
         peer = DATA / "tokenx/tokenx.mjs"
         if digest(peer) != TOKENX_SHA:
             raise ValueError("Stage TokenX 2.2.1 with lab/tokenx.py")
         cmd = ["node", ROOT / "lab/energy_tokenx.mjs", peer]
     else:
-        cmd = [OUT / key, MODEL]
+        cmd = [OUT / key, model]
     child = subprocess.Popen(
         [*cmd, *files],
         stdin=subprocess.PIPE,
@@ -150,13 +160,24 @@ def operations(key, group):
 
 
 def measure(group, key, index, read, rounds, millis):
-    names = GROUPS[group]
-    files = list(inputs(names))
-    methods = list(operations(key, group))
+    return observe(
+        group,
+        key,
+        index,
+        read,
+        rounds,
+        millis,
+        list(inputs(GROUPS[group])),
+        operations(key, group),
+    )
+
+
+def observe(group, key, index, read, rounds, millis, files, methods, model=MODEL):
+    methods = list(methods)
     rng = random.Random(62081 + index)
     result = {
         "group": group,
-        "model": MODEL,
+        "model": model,
         "reference": BASE,
         "key": key,
         "files": {p.name: digest(p) for p in files},
@@ -167,8 +188,8 @@ def measure(group, key, index, read, rounds, millis):
         "counts": {},
     }
     print(group, key, index, flush=True)
-    with worker(key, files) as (pid, size, command):
-        if key == "parallel" and not command("verify", 0):
+    with worker(key, files, model) as (pid, size, command):
+        if key not in ("node", "serial") and not command("verify", 0):
             raise ValueError("Cap control mismatch")
         rates = {}
         for op in methods:
