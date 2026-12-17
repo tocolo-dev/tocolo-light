@@ -79,8 +79,16 @@ def prepare():
                 )
 
 
-def native(parallel, *, folder=NATIVE, light=ROOT, source="v2_bench.rs"):
+def native(
+    parallel, *, folder=NATIVE, light=ROOT, source="v2_bench.rs", reference=True
+):
     folder.mkdir(parents=True, exist_ok=True)
+    if parallel and not reference:
+        raise ValueError("The parallel feature belongs to the reference tokenizer")
+    dependency = (
+        f"tocolo = {{ path = {json.dumps(str(REF))}, default-features = false, "
+        'features = ["bundled-openai", "portable-spm", "fs", "simd"] }'
+    )
     manifest = f"""[workspace]
 [package]
 name = "v2-benchmark"
@@ -90,11 +98,11 @@ publish = false
 
 [dependencies]
 tocolo-light = {{ path = {json.dumps(str(light))} }}
-tocolo = {{ path = {json.dumps(str(REF))}, default-features = false, features = ["bundled-openai", "portable-spm", "fs", "simd"] }}
+{dependency if reference else ""}
 serde_json = "1"
 
 [features]
-parallel = ["tocolo/parallel"]
+parallel = {json.dumps(["tocolo/parallel"] if reference else [])}
 
 [profile.release]
 lto = "thin"

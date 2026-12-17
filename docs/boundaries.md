@@ -10,6 +10,8 @@ Keep [Fast and Balanced](v2.md#choose-a-mode) as the two recommended
 choices. These experiments live in the [Rust lab](../lab/README.md#token-boundary-experiments).
 They leave the Rust library, CLI, C ABI and language bindings unchanged.
 The new tables are generated locally.
+The [next study](stride.md) tests these choices and one lookup per
+three bytes on 26,144 additional inputs.
 
 ## How to read the results
 

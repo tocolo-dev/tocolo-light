@@ -2,13 +2,12 @@
 
 import argparse
 import json
-import struct
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 from boundary_benchmark import files
+from boundary_count import COLUMNS, DIR, EXACT, TABLES, build, count
 from boundary_fit import (
     FIT,
     INPUTS,
@@ -21,34 +20,12 @@ from boundary_fit import (
 )
 from boundary_labels import OUT, PROFILES_USED, SUITES
 from boundary_report import export
-from energy import digest, private_crate
+from energy import digest
 from profiles import BASE, PROFILES, ROOT
-from v2_benchmark import BENCH, FRESH, SIZES, STRUCTURED, inputs, native
+from v2_benchmark import BENCH, FRESH, SIZES, STRUCTURED, inputs
 
-DIR = OUT / "profiles"
-EXACT = tuple(i for i, p in enumerate(PROFILES) if p[2] == "exact")
 OTHER = tuple(i for i in EXACT if i not in PROFILES_USED)
 REPORT = ROOT / "docs/boundary-profiles.json"
-TABLES = ("direct8", "paired", "corrected8")
-COLUMNS = (
-    "fast",
-    "balanced",
-    *TABLES,
-    "switch512",
-    "direct_auto",
-    "corrected_auto",
-    "corrected8k",
-)
-
-
-def build():
-    folder = DIR / "native"
-    return native(
-        False,
-        folder=folder,
-        light=private_crate(folder, boundary=True),
-        source="boundary_families.rs",
-    )
 
 
 def verify(mask, lengths, y):
@@ -120,8 +97,7 @@ def spans():
 VARIANTS = ("direct", "paired", "corrected")
 
 
-def fit_others(check=False, only=None):
-    texts, truth, weights = model_data()
+def mask_loader():
     coverage = json.loads((DIR / "coverage.json").read_bytes())
 
     def masks(i, lengths, y):
@@ -135,6 +111,12 @@ def fit_others(check=False, only=None):
         starts[:-1] = mask
         return starts, valid
 
+    return masks
+
+
+def fit_others(check=False, only=None):
+    texts, truth, weights = model_data()
+    masks = mask_loader()
     for name in VARIANTS:
         if only and only != name:
             continue
@@ -287,21 +269,6 @@ def report(check):
         "validation_o200k": validation(exe),
     }
     export(REPORT, result, check)
-
-
-def count(family):
-    model = next(PROFILES[i][1] for i in EXACT if PROFILES[i][0] == family)
-    for name in TABLES:
-        if not (OUT / f"{name}-{family}.bin").is_file():
-            raise SystemExit(f"Stage the experimental tables for {family} first")
-    exe = build()
-    text = sys.stdin.buffer.read()
-    text.decode("utf-8")
-    data = subprocess.check_output([exe, "score", model, OUT, "-"], input=text)
-    estimates = dict(
-        zip(COLUMNS, struct.unpack(f"<{len(COLUMNS)}Q", data), strict=True)
-    )
-    print(json.dumps({"family": family, "bytes": len(text), "estimates": estimates}))
 
 
 if __name__ == "__main__":

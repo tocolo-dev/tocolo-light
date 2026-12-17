@@ -52,7 +52,7 @@ def put(file, payload):
         file.write_bytes(payload)
 
 
-def private_crate(folder, *, boundary=False):
+def private_crate(folder, *, boundary=False, stride=False):
     # Only this ignored crate sees experimental code. No features or APIs
     # are added to the library used by consumers.
     light = folder / "light"
@@ -66,10 +66,14 @@ def private_crate(folder, *, boundary=False):
             data += b"\nmod experiments;\n"
             if boundary:
                 data += b"pub mod boundary;\n"
+            if stride:
+                data += b"pub mod stride;\n"
         put(light / source.relative_to(ROOT), data)
     put(light / "src/v2/experiments.rs", (ROOT / "lab/energy_caps.rs").read_bytes())
     if boundary:
         put(light / "src/v2/boundary.rs", (ROOT / "lab/boundary.rs").read_bytes())
+    if stride:
+        put(light / "src/v2/stride.rs", (ROOT / "lab/stride.rs").read_bytes())
     return light
 
 

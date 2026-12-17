@@ -59,9 +59,9 @@ def rust():
 
 
 def tables():
-    rng = random.Random(52482)
-    with tarfile.open(checked(FILES / "vega-datasets-2.9.0.tgz", VEGA)) as archive:
-        for name in (
+    return vega_tables(
+        52482,
+        (
             "birdstrikes.csv",
             "github.csv",
             "us-employment.csv",
@@ -72,7 +72,14 @@ def tables():
             "population.json",
             "political-contributions.json",
             "unemployment-across-industries.json",
-        ):
+        ),
+    )
+
+
+def vega_tables(seed, names):
+    rng = random.Random(seed)
+    with tarfile.open(checked(FILES / "vega-datasets-2.9.0.tgz", VEGA)) as archive:
+        for name in names:
             blob = archive.extractfile("package/data/" + name).read().decode()
             csv = name.endswith(".csv")
             rows = blob.splitlines(keepends=True) if csv else json.loads(blob)

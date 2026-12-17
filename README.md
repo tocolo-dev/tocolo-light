@@ -24,6 +24,9 @@ The [CPU energy comparison](docs/energy.md) measures both choices against
 Tocolo, TokenX, length rules and experimental sample budgets.
 The [boundary experiments](docs/boundaries.md) explore learning from
 individual token starts and test new Rust scoring rules on 19 families.
+The [latest independent check](docs/stride.md) compares a single lookup
+per three bytes, a second scorer that uses more context and both current
+modes. These alternatives are available in the lab only.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};

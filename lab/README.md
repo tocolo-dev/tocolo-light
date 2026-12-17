@@ -578,3 +578,52 @@ exactly. New timings differ. The report checks include the SHA-256
 digests of the input files and scorer tables, identical counts between
 processes, correct reference counts, and invariance to input order and
 switching between GPT-4o and GPT-4.
+
+### One lookup per three bytes
+
+Run the token boundary setup through `boundary_profiles.py spans fit`
+first, then the earlier sampling comparison. The latest
+[comparison](../docs/stride.md) uses only previously unseen examples
+for the main result. The earlier datasets remain validation inputs.
+
+Stage six source packages under `target/experiments/code` using the same
+archive and Python tree conventions as the v2 experiment. These are
+HTTPX 0.28.1, Jinja2 3.1.6, Flask 3.1.3, AnyIO 4.15.1, itertools 0.15.0
+and crossbeam-channel 0.5.17. [stride_inputs.py](stride_inputs.py)
+pins their digests and separates previous selections from this one.
+It also reads the MLQA and Alpaca archives and nine additional data
+files from the pinned Vega archive.
+
+```sh
+"$PY_V2" lab/stride_fit.py
+"$PY_V2" lab/stride_fit.py --check
+"$PY_V2" lab/stride_inputs.py
+python3 lab/stride_benchmark.py prepare test
+"$PY_V2" -m unittest discover -s lab -p 'test_*.py'
+printf '%s' 'hello world' | python3 lab/boundary_count.py --family o200k --reference
+```
+
+The `prepare` step validates all 52,288 OpenAI labels against tiktoken.
+The comparison command works with standard Python and the staged tables.
+Pass `--reference` for the local exact count and signed errors, or `--json`
+for all the experimental columns including both three-byte budgets.
+Keep the lab-only binaries separate from public packages.
+The Rust worker uses a private copy of the library, loads its tables
+before timing and never contacts a service.
+
+```sh
+python3 lab/stride_benchmark.py measure
+python3 lab/stride_report.py
+python3 lab/stride_report.py --check
+python3 lab/family_order.py measure report
+python3 lab/family_order.py report --check
+```
+
+The first report checks seven processes per runtime on the new GPT-4o
+set and three on each other workload. Accuracy transfer covers all 19
+locally exact profiles. It cross-checks the previous sampling results
+on all overlapping methods and inputs. The order experiment runs five
+fresh processes per request order. It keeps all profiles resident at once,
+requiring about 1 GiB of table memory. The same 26,144 requests are sent
+in alternating and grouped order. Every routed estimate must be identical
+after undoing the permutation. Generated weights and raw runs stay local.

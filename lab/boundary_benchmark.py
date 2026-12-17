@@ -85,11 +85,11 @@ def shuffle(texts):
     return [texts[i] for i in order]
 
 
-def prepare():
+def prepare_sets(suites):
     import tiktoken
 
     enc = [tiktoken.get_encoding(f"{PROFILES[i][0]}_base") for i in PROFILES_USED]
-    for name in SUITES:
+    for name in suites:
         d = LAB / name
         texts = []
         with (d / "texts.jsonl").open() as raw, (d / "labels.tsv").open() as labels:
@@ -101,6 +101,10 @@ def prepare():
                 texts.append(text)
         put(OUT / f"{name}.json", json.dumps(texts, ensure_ascii=False).encode())
         print(name, len(texts), flush=True)
+
+
+def prepare():
+    prepare_sets(SUITES)
     mix = [s for file in inputs(FRESH) for s in json.loads(file.read_bytes())]
     assert len(mix) % 2 == 1
     put(OUT / "shuffled.json", json.dumps(shuffle(mix), ensure_ascii=False).encode())

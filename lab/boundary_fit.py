@@ -50,13 +50,14 @@ def hash32(words):
 
 
 def windows(texts, step):
-    """Select centers at even byte offsets, or all internal gaps for step 1."""
+    """Select a center every step bytes, or all internal gaps for step 1."""
+    assert step in (1, 2, 3)
     lengths = np.array(list(map(len, texts)), dtype=np.int32)
-    counts = lengths - 1 if step == 1 else (lengths + 1) // 2
+    counts = lengths - 1 if step == 1 else (lengths + step - 1) // step
     ptr = np.zeros(len(texts) + 1, dtype=np.int32)
     counts.cumsum(out=ptr[1:])
-    # Start of the input plus its three padding bytes. A centered window
-    # starts one byte before its first center and has one right neighbor.
+    # A window starts one byte before its first center. Step 3 uses
+    # the high three bytes and ignores the extra byte on the left.
     start = (lengths + 3).cumsum(dtype=np.int32) - lengths - 3
     padded = b"\xff" * 3
     raw = padded + padded.join(texts) + padded

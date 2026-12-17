@@ -13,6 +13,7 @@ from v2_benchmark import DATA, LAB
 OUT = DATA / "boundary"
 PROFILES_USED = (0, 1)
 SUITES = ("dialogue3", "multilingual3", "rust3", "tables3")
+RESERVED = ("exchange4", "reading4", "source4", "records4")
 LENGTHS = {
     (
         "fit",

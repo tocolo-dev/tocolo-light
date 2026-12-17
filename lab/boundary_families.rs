@@ -6,9 +6,9 @@ use std::{
     path::Path,
 };
 use tocolo::{Counter, Error, Options};
-use tocolo_light::v2::{Estimator, Mode, boundary::Boundary};
+use tocolo_light::v2::{Estimator, Mode, boundary::Boundary, stride::Triples};
 
-fn spans(model: &str, cache: &Path, files: impl Iterator<Item = String>) {
+fn tokenizer(model: &str, cache: &Path) -> Counter {
     let reference = Counter::new(
         model,
         Options {
@@ -18,6 +18,11 @@ fn spans(model: &str, cache: &Path, files: impl Iterator<Item = String>) {
     )
     .unwrap();
     assert_eq!(reference.text_quality().to_string(), "exact");
+    reference
+}
+
+fn spans(model: &str, cache: &Path, files: impl Iterator<Item = String>) {
+    let reference = tokenizer(model, cache);
     eprintln!("{}", reference.text_method());
     let mut out = BufWriter::new(io::stdout().lock());
     for file in files {
@@ -78,7 +83,8 @@ fn score(model: &str, folder: &Path, files: impl Iterator<Item = String>) {
     };
     let mut out = BufWriter::new(io::stdout().lock());
     for file in files {
-        let texts: Vec<String> = if file == "-" {
+        let with_stride = file == "-stride";
+        let texts: Vec<String> = if file == "-" || with_stride {
             let mut text = String::new();
             io::stdin().read_to_string(&mut text).unwrap();
             vec![text]
@@ -88,6 +94,14 @@ fn score(model: &str, folder: &Path, files: impl Iterator<Item = String>) {
         for t in texts {
             for n in counts(&t) {
                 out.write_all(&n.to_le_bytes()).unwrap();
+            }
+            if with_stride {
+                let weights = read("stride3");
+                let stride = Triples::new(base, &weights);
+                out.write_all(&stride.tokens::<128>(&t).to_le_bytes())
+                    .unwrap();
+                out.write_all(&stride.tokens::<64>(&t).to_le_bytes())
+                    .unwrap();
             }
         }
     }
@@ -100,6 +114,11 @@ fn main() {
     let model = args.next().unwrap();
     let folder = args.next().unwrap();
     match task.as_str() {
+        "reference" => {
+            let text = io::read_to_string(io::stdin().lock()).unwrap();
+            let reference = tokenizer(&model, Path::new(&folder));
+            println!("{}", reference.text_tokens(&text).unwrap());
+        }
         "spans" => spans(&model, Path::new(&folder), args),
         "score" => score(&model, Path::new(&folder), args),
         _ => panic!("Unknown task"),
