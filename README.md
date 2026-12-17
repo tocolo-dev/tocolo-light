@@ -7,7 +7,8 @@ tokenizer files, model weights, network access or credentials.
 
 ## New Rust estimator
 
-**Try v2 Balanced for new Rust code.** On 38,633 held-out inputs, its
+**Use v2 Balanced for general counting or Fast for frequent updates.**
+Balanced is the default in `tocolo_light::v2`. On 38,633 held-out inputs, its
 token-weighted absolute error was **3.34%** across 19 exact local reference
 tokenizers. V1 Balanced had 5.91% and Unicode characters divided by four
 had 32.39%. Inputs include prompts, replies, multilingual Q&A, source code,
@@ -19,6 +20,8 @@ Fast took 59 ns with 4.19% error. The estimates can miss by more than 5%
 on individual texts. For GPT-4o inputs with at least 20 tokens, 75.9% of
 Balanced estimates landed within 5% of the reference.
 [See the benchmarks, decision guide and failure cases.](docs/v2.md)
+The [CPU energy comparison](docs/energy.md) measures both choices against
+Tocolo, TokenX, length rules and experimental sample budgets.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};

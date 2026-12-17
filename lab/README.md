@@ -460,3 +460,34 @@ cargo run --release --offline -- \
   ../bench/instructions.json ../bench/languages.json ../bench/projects.json \
   ../sizes/t512.json ../sizes/t1024.json ../sizes/t8192.json ../sizes/t128000.json
 ```
+
+
+### CPU energy and sample budgets
+
+Run the v2 setup above first, including the paired GPT-4o runs, the mixed
+sizes and the pinned TokenX checkout. The energy experiment needs macOS
+on Apple silicon with a recent SDK, a working task energy counter, Node
+and a C compiler. It requires no administrator privileges. Use the same
+Rust toolchain and Python environment as the time benchmark. Keep the
+system otherwise idle. The lab uses the local reference export only.
+
+```sh
+python3 lab/energy.py pilot
+python3 lab/energy.py measure
+python3 lab/energy_report.py
+python3 lab/energy_report.py --check
+```
+
+The pilot uses short batches on two workloads. Its output stays separate
+from the three-process measurements. `--check` verifies the aggregate
+against the stored local runs. A new measurement will have different
+times and energy estimates. Review [the methodology](../docs/energy.md)
+before replacing any published numbers.
+
+`energy.py` builds both configurations of Tocolo and an isolated copy of
+Light with [private caps](energy_caps.rs) under `target/lab/energy`.
+The helper must reproduce Tiny, Fast and Balanced at their usual caps on
+every text. The report checks the public counts against the original
+benchmark and checks regular Tocolo against the independent labels. Raw
+responses, input files and batch counters stay under `target/`. `build`
+alone runs the offline Rust builds without starting energy measurement.

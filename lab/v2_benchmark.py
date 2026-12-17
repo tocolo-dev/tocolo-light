@@ -79,8 +79,8 @@ def prepare():
                 )
 
 
-def native(parallel):
-    NATIVE.mkdir(parents=True, exist_ok=True)
+def native(parallel, *, folder=NATIVE, light=ROOT, source="v2_bench.rs"):
+    folder.mkdir(parents=True, exist_ok=True)
     manifest = f"""[workspace]
 [package]
 name = "v2-benchmark"
@@ -89,7 +89,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-tocolo-light = {{ path = {json.dumps(str(ROOT))} }}
+tocolo-light = {{ path = {json.dumps(str(light))} }}
 tocolo = {{ path = {json.dumps(str(REF))}, default-features = false, features = ["bundled-openai", "portable-spm", "fs", "simd"] }}
 serde_json = "1"
 
@@ -102,16 +102,16 @@ strip = "symbols"
 
 [[bin]]
 name = "v2-benchmark"
-path = {json.dumps(str(ROOT / "lab/v2_bench.rs"))}
+path = {json.dumps(str(ROOT / "lab" / source))}
 """
-    (NATIVE / "Cargo.toml").write_text(manifest)
+    (folder / "Cargo.toml").write_text(manifest)
     # Start with the reference's pinned dependencies in this isolated workspace.
-    shutil.copyfile(REF / "Cargo.lock", NATIVE / "Cargo.lock")
+    shutil.copyfile(REF / "Cargo.lock", folder / "Cargo.lock")
     args = ["cargo", "build", "--offline", "--release", "--bin", "v2-benchmark"]
     if parallel:
         args.extend(["--features", "parallel"])
-    subprocess.run(args, check=True, cwd=NATIVE)
-    return NATIVE / "target/release/v2-benchmark"
+    subprocess.run(args, check=True, cwd=folder)
+    return folder / "target/release/v2-benchmark"
 
 
 def inputs(names):

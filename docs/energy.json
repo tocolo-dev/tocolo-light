@@ -1,0 +1,2711 @@
+{
+  "model": "gpt-4o",
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "source": "proc_pid_rusage RUSAGE_INFO_V6 ri_energy_nj",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "node": "v22.17.0",
+  "tokenx": "2.2.1",
+  "processes": 3,
+  "rounds": 5,
+  "target_batch_ms": 100,
+  "experimental": [
+    "dense512",
+    "dense1024",
+    "dense2048",
+    "wide",
+    "switch256",
+    "switch512",
+    "middle"
+  ],
+  "tables": {
+    "context.bin": "eb15c877649508a420d6eabd9915857fd7240fb8b6771fe550a05f1c064a5a39",
+    "fast.bin": "6b6ba01e29579db5c527348730d9e03896cbff2c10cc5def715612b32b27a1a4",
+    "runs.bin": "a4c4d0ed8a19a473c4f3b7f7885f84e28b7c801f833d96f44d57a6821d451281"
+  },
+  "groups": {
+    "mix": {
+      "files": {
+        "instructions.json": "070379385eed9ed939c9f5c6ed0bb1741a4c75c0b122a7420935c00698a3d3cf",
+        "languages.json": "a64b96cd1b86900c372c173069517f2bc6fe34093b1cc5aaefd00258708a6eed",
+        "projects.json": "fb08127bd38c5889e16ba40f1ec3b870a75767110bcd52a83e0a8e09c6b9f4e1",
+        "functions.json": "e2483ba9fb74cdcdd0d9524db8f163b64faeb49b970e79459553df5e784d565f",
+        "records.json": "729e1d76d87f11a9a2f813fabc1954c7786fe7b30f6518aa9363da73d233a6df"
+      },
+      "calls": 38633,
+      "input_bytes": 11955791,
+      "input_tokens": 2843908,
+      "at_least_20": 20178,
+      "max_idle_50ms_nj": {
+        "parallel": 0,
+        "serial": 0,
+        "node": 0
+      },
+      "min_batch_ms": {
+        "parallel": 77.76,
+        "serial": 97.74,
+        "node": 270.3
+      },
+      "methods": {
+        "floor": {
+          "ns": 0.6895,
+          "uJ": 0.0044233,
+          "J_per_million_input_tokens": 6.009e-05,
+          "cores": 0.998,
+          "cpu_ns": 0.689,
+          "instructions": 13.0,
+          "cycles": 3.0,
+          "process_ns": [
+            0.678,
+            0.7068,
+            0.6895
+          ],
+          "process_uJ": [
+            0.004647,
+            0.0043974,
+            0.0044233
+          ]
+        },
+        "bytes4": {
+          "ns": 0.7011,
+          "uJ": 0.0046512,
+          "J_per_million_input_tokens": 6.318e-05,
+          "cores": 0.998,
+          "cpu_ns": 0.691,
+          "instructions": 15.0,
+          "cycles": 3.0,
+          "process_ns": [
+            0.6792,
+            0.7011,
+            0.7031
+          ],
+          "process_uJ": [
+            0.0047219,
+            0.0046512,
+            0.0045985
+          ],
+          "wape": 28.8603,
+          "bias_pct": 5.6017,
+          "within_5_pct_20_plus": 9.689,
+          "p90_pct_20_plus": 50.0,
+          "worst_abs_tokens": 4700,
+          "wape_by_input": {
+            "instructions": 27.7139,
+            "languages": 29.9628,
+            "projects": 17.8417,
+            "functions": 11.067,
+            "records": 40.1275
+          }
+        },
+        "chars4": {
+          "ns": 22.1497,
+          "uJ": 0.1339351,
+          "J_per_million_input_tokens": 0.00181944,
+          "cores": 0.996,
+          "cpu_ns": 21.965,
+          "instructions": 260.7,
+          "cycles": 93.3,
+          "process_ns": [
+            21.1827,
+            22.1497,
+            22.2339
+          ],
+          "process_uJ": [
+            0.1399934,
+            0.1332667,
+            0.1339351
+          ],
+          "wape": 27.6014,
+          "bias_pct": -3.8645,
+          "within_5_pct_20_plus": 9.332,
+          "p90_pct_20_plus": 48.621,
+          "worst_abs_tokens": 5262,
+          "wape_by_input": {
+            "instructions": 27.6405,
+            "languages": 23.5687,
+            "projects": 19.0408,
+            "functions": 11.0841,
+            "records": 40.1275
+          }
+        },
+        "v1": {
+          "ns": 165.7604,
+          "uJ": 0.9813081,
+          "J_per_million_input_tokens": 0.01333056,
+          "cores": 0.999,
+          "cpu_ns": 165.668,
+          "instructions": 3439.5,
+          "cycles": 718.5,
+          "process_ns": [
+            163.7309,
+            165.7604,
+            166.1145
+          ],
+          "process_uJ": [
+            1.0109898,
+            0.96577,
+            0.9813081
+          ],
+          "wape": 5.7916,
+          "bias_pct": 0.7971,
+          "within_5_pct_20_plus": 51.779,
+          "p90_pct_20_plus": 13.333,
+          "worst_abs_tokens": 1409,
+          "wape_by_input": {
+            "instructions": 6.486,
+            "languages": 6.2238,
+            "projects": 5.7366,
+            "functions": 6.6721,
+            "records": 4.0484
+          }
+        },
+        "tiny": {
+          "ns": 53.6279,
+          "uJ": 0.3637277,
+          "J_per_million_input_tokens": 0.00494105,
+          "cores": 0.998,
+          "cpu_ns": 53.581,
+          "instructions": 1270.1,
+          "cycles": 231.7,
+          "process_ns": [
+            53.6279,
+            52.3356,
+            54.1887
+          ],
+          "process_uJ": [
+            0.3678943,
+            0.3607112,
+            0.3637277
+          ],
+          "wape": 5.2583,
+          "bias_pct": 0.0473,
+          "within_5_pct_20_plus": 64.551,
+          "p90_pct_20_plus": 10.0,
+          "worst_abs_tokens": 1128,
+          "wape_by_input": {
+            "instructions": 4.4516,
+            "languages": 5.3083,
+            "projects": 5.6594,
+            "functions": 5.2382,
+            "records": 6.3362
+          }
+        },
+        "fast": {
+          "ns": 58.781,
+          "uJ": 0.4065957,
+          "J_per_million_input_tokens": 0.00552339,
+          "cores": 0.999,
+          "cpu_ns": 58.737,
+          "instructions": 1383.3,
+          "cycles": 254.2,
+          "process_ns": [
+            58.4207,
+            61.1362,
+            58.781
+          ],
+          "process_uJ": [
+            0.4099475,
+            0.4065499,
+            0.4065957
+          ],
+          "wape": 4.1949,
+          "bias_pct": 0.1552,
+          "within_5_pct_20_plus": 68.183,
+          "p90_pct_20_plus": 9.506,
+          "worst_abs_tokens": 1025,
+          "wape_by_input": {
+            "instructions": 4.1928,
+            "languages": 4.1294,
+            "projects": 3.7741,
+            "functions": 4.5499,
+            "records": 4.5533
+          }
+        },
+        "balanced": {
+          "ns": 100.1398,
+          "uJ": 0.7114138,
+          "J_per_million_input_tokens": 0.00966418,
+          "cores": 0.999,
+          "cpu_ns": 100.1,
+          "instructions": 2676.1,
+          "cycles": 431.4,
+          "process_ns": [
+            100.1398,
+            100.2938,
+            100.0433
+          ],
+          "process_uJ": [
+            0.7119233,
+            0.7114138,
+            0.7094333
+          ],
+          "wape": 3.6748,
+          "bias_pct": 0.0478,
+          "within_5_pct_20_plus": 75.885,
+          "p90_pct_20_plus": 8.0,
+          "worst_abs_tokens": 917,
+          "wape_by_input": {
+            "instructions": 3.3895,
+            "languages": 3.5779,
+            "projects": 3.345,
+            "functions": 3.3206,
+            "records": 4.5768
+          }
+        },
+        "full": {
+          "ns": 105.0825,
+          "uJ": 0.7417888,
+          "J_per_million_input_tokens": 0.01007681,
+          "cores": 0.999,
+          "cpu_ns": 104.979,
+          "instructions": 2764.0,
+          "cycles": 454.7,
+          "process_ns": [
+            105.0825,
+            111.252,
+            104.8487
+          ],
+          "process_uJ": [
+            0.7423572,
+            0.7413554,
+            0.7417888
+          ],
+          "wape": 3.6101,
+          "bias_pct": 0.0423,
+          "within_5_pct_20_plus": 75.934,
+          "p90_pct_20_plus": 8.0,
+          "worst_abs_tokens": 865,
+          "wape_by_input": {
+            "instructions": 3.3895,
+            "languages": 3.5539,
+            "projects": 2.9972,
+            "functions": 3.3206,
+            "records": 4.5647
+          }
+        },
+        "dense512": {
+          "ns": 82.0685,
+          "uJ": 0.5795332,
+          "J_per_million_input_tokens": 0.00787266,
+          "cores": 0.999,
+          "cpu_ns": 82.031,
+          "instructions": 2207.0,
+          "cycles": 353.8,
+          "process_ns": [
+            81.0914,
+            82.0685,
+            84.4617
+          ],
+          "process_uJ": [
+            0.5804926,
+            0.5795332,
+            0.5759095
+          ],
+          "wape": 4.7974,
+          "bias_pct": -0.1202,
+          "within_5_pct_20_plus": 72.113,
+          "p90_pct_20_plus": 8.696,
+          "worst_abs_tokens": 907,
+          "wape_by_input": {
+            "instructions": 3.7004,
+            "languages": 4.918,
+            "projects": 5.4284,
+            "functions": 3.7577,
+            "records": 6.2499
+          }
+        },
+        "dense1024": {
+          "ns": 90.5764,
+          "uJ": 0.6329597,
+          "J_per_million_input_tokens": 0.00859843,
+          "cores": 0.999,
+          "cpu_ns": 90.457,
+          "instructions": 2389.8,
+          "cycles": 387.9,
+          "process_ns": [
+            88.4921,
+            93.4461,
+            90.5764
+          ],
+          "process_uJ": [
+            0.6361209,
+            0.6329597,
+            0.6314975
+          ],
+          "wape": 4.1229,
+          "bias_pct": -0.1707,
+          "within_5_pct_20_plus": 74.864,
+          "p90_pct_20_plus": 8.271,
+          "worst_abs_tokens": 882,
+          "wape_by_input": {
+            "instructions": 3.4241,
+            "languages": 4.0702,
+            "projects": 4.0553,
+            "functions": 3.3268,
+            "records": 5.5603
+          }
+        },
+        "dense2048": {
+          "ns": 96.7857,
+          "uJ": 0.686886,
+          "J_per_million_input_tokens": 0.00933099,
+          "cores": 0.999,
+          "cpu_ns": 96.719,
+          "instructions": 2567.9,
+          "cycles": 417.7,
+          "process_ns": [
+            95.5111,
+            101.2402,
+            96.7857
+          ],
+          "process_uJ": [
+            0.6876988,
+            0.686886,
+            0.6824371
+          ],
+          "wape": 3.754,
+          "bias_pct": -0.0034,
+          "within_5_pct_20_plus": 75.761,
+          "p90_pct_20_plus": 8.0,
+          "worst_abs_tokens": 867,
+          "wape_by_input": {
+            "instructions": 3.3904,
+            "languages": 3.6826,
+            "projects": 3.6685,
+            "functions": 3.3206,
+            "records": 4.5889
+          }
+        },
+        "wide": {
+          "ns": 60.7693,
+          "uJ": 0.4187523,
+          "J_per_million_input_tokens": 0.00568853,
+          "cores": 0.999,
+          "cpu_ns": 60.719,
+          "instructions": 1419.3,
+          "cycles": 262.6,
+          "process_ns": [
+            60.7693,
+            63.4045,
+            60.4503
+          ],
+          "process_uJ": [
+            0.4221767,
+            0.4187523,
+            0.4175374
+          ],
+          "wape": 4.1631,
+          "bias_pct": 0.1795,
+          "within_5_pct_20_plus": 68.292,
+          "p90_pct_20_plus": 9.489,
+          "worst_abs_tokens": 989,
+          "wape_by_input": {
+            "instructions": 4.1922,
+            "languages": 4.0326,
+            "projects": 3.7191,
+            "functions": 4.5499,
+            "records": 4.5493
+          }
+        },
+        "switch256": {
+          "ns": 76.7596,
+          "uJ": 0.5380641,
+          "J_per_million_input_tokens": 0.00730932,
+          "cores": 0.999,
+          "cpu_ns": 76.701,
+          "instructions": 1645.4,
+          "cycles": 332.0,
+          "process_ns": [
+            75.1185,
+            83.1037,
+            76.7596
+          ],
+          "process_uJ": [
+            0.5395456,
+            0.5380641,
+            0.5366072
+          ],
+          "wape": 3.9768,
+          "bias_pct": 0.0231,
+          "within_5_pct_20_plus": 72.634,
+          "p90_pct_20_plus": 8.333,
+          "worst_abs_tokens": 1025,
+          "wape_by_input": {
+            "instructions": 3.7393,
+            "languages": 4.0493,
+            "projects": 3.7584,
+            "functions": 3.7996,
+            "records": 4.5107
+          }
+        },
+        "switch512": {
+          "ns": 84.1117,
+          "uJ": 0.5954382,
+          "J_per_million_input_tokens": 0.00808872,
+          "cores": 0.998,
+          "cpu_ns": 84.048,
+          "instructions": 1869.2,
+          "cycles": 361.6,
+          "process_ns": [
+            82.2877,
+            84.1117,
+            85.3359
+          ],
+          "process_uJ": [
+            0.59957,
+            0.5954382,
+            0.5928465
+          ],
+          "wape": 3.9154,
+          "bias_pct": -0.0208,
+          "within_5_pct_20_plus": 74.165,
+          "p90_pct_20_plus": 8.235,
+          "worst_abs_tokens": 1025,
+          "wape_by_input": {
+            "instructions": 3.5871,
+            "languages": 3.9907,
+            "projects": 3.7406,
+            "functions": 3.7391,
+            "records": 4.5745
+          }
+        },
+        "middle": {
+          "ns": 86.4088,
+          "uJ": 0.6057743,
+          "J_per_million_input_tokens": 0.00822913,
+          "cores": 0.996,
+          "cpu_ns": 86.022,
+          "instructions": 1909.8,
+          "cycles": 369.2,
+          "process_ns": [
+            84.0589,
+            86.4088,
+            88.256
+          ],
+          "process_uJ": [
+            0.614118,
+            0.6057743,
+            0.6051708
+          ],
+          "wape": 3.8837,
+          "bias_pct": 0.0035,
+          "within_5_pct_20_plus": 74.274,
+          "p90_pct_20_plus": 8.197,
+          "worst_abs_tokens": 989,
+          "wape_by_input": {
+            "instructions": 3.5864,
+            "languages": 3.8938,
+            "projects": 3.6855,
+            "functions": 3.7391,
+            "records": 4.5705
+          }
+        },
+        "regular": {
+          "ns": 2214.0112,
+          "uJ": 11.6015006,
+          "J_per_million_input_tokens": 0.15760031,
+          "cores": 0.997,
+          "cpu_ns": 2199.688,
+          "instructions": 21261.2,
+          "cycles": 9602.1,
+          "process_ns": [
+            2042.2555,
+            2446.5073,
+            2214.0112
+          ],
+          "process_uJ": [
+            11.8488684,
+            11.6015006,
+            11.3769953
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "instructions": 0.0,
+            "languages": 0.0,
+            "projects": 0.0,
+            "functions": 0.0,
+            "records": 0.0
+          }
+        },
+        "sampled": {
+          "ns": 2127.0212,
+          "uJ": 11.5541643,
+          "J_per_million_input_tokens": 0.15695727,
+          "cores": 0.997,
+          "cpu_ns": 2124.429,
+          "instructions": 21801.5,
+          "cycles": 9316.8,
+          "process_ns": [
+            2070.7971,
+            2147.0893,
+            2127.0212
+          ],
+          "process_uJ": [
+            11.9550386,
+            11.4094405,
+            11.5541643
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "instructions": 0.0,
+            "languages": 0.0,
+            "projects": 0.0,
+            "functions": 0.0,
+            "records": 0.0
+          }
+        },
+        "serial_regular": {
+          "ns": 2137.3923,
+          "uJ": 11.4858077,
+          "J_per_million_input_tokens": 0.15602868,
+          "cores": 0.999,
+          "cpu_ns": 2132.808,
+          "instructions": 21217.2,
+          "cycles": 9451.3,
+          "process_ns": [
+            2137.3923,
+            2289.0335,
+            2075.7923
+          ],
+          "process_uJ": [
+            11.894449,
+            11.4858077,
+            11.3131441
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "instructions": 0.0,
+            "languages": 0.0,
+            "projects": 0.0,
+            "functions": 0.0,
+            "records": 0.0
+          }
+        },
+        "serial_sampled": {
+          "ns": 2143.8688,
+          "uJ": 11.5105562,
+          "J_per_million_input_tokens": 0.15636487,
+          "cores": 0.999,
+          "cpu_ns": 2141.171,
+          "instructions": 21823.9,
+          "cycles": 9460.8,
+          "process_ns": [
+            2143.8688,
+            2249.046,
+            2092.9603
+          ],
+          "process_uJ": [
+            11.9788274,
+            11.5105562,
+            11.4408126
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "instructions": 0.0,
+            "languages": 0.0,
+            "projects": 0.0,
+            "functions": 0.0,
+            "records": 0.0
+          }
+        },
+        "tokenx": {
+          "ns": 7277.0753,
+          "uJ": 52.3051878,
+          "J_per_million_input_tokens": 0.71053857,
+          "cores": 0.994,
+          "cpu_ns": 7228.913,
+          "instructions": 212168.2,
+          "cycles": 30808.9,
+          "process_ns": [
+            7277.0753,
+            7311.216,
+            7151.8165
+          ],
+          "process_uJ": [
+            52.0167993,
+            52.3051878,
+            52.6174104
+          ],
+          "wape": 10.2457,
+          "bias_pct": -1.6399,
+          "within_5_pct_20_plus": 33.546,
+          "p90_pct_20_plus": 20.833,
+          "worst_abs_tokens": 2019,
+          "wape_by_input": {
+            "instructions": 9.5172,
+            "languages": 16.6497,
+            "projects": 9.7385,
+            "functions": 3.5671,
+            "records": 5.9137
+          }
+        }
+      }
+    },
+    "512": {
+      "files": {
+        "t512.json": "1cbf03eadc92f900878e0fd8055e2eb793fdb328f1518ba1377621913aa1c0f0"
+      },
+      "calls": 4966,
+      "input_bytes": 11779792,
+      "input_tokens": 2542592,
+      "at_least_20": 4966,
+      "max_idle_50ms_nj": {
+        "parallel": 0,
+        "serial": 0,
+        "node": 0
+      },
+      "min_batch_ms": {
+        "parallel": 55.73,
+        "serial": 112.7,
+        "node": 267.2
+      },
+      "methods": {
+        "floor": {
+          "ns": 0.6906,
+          "uJ": 0.0038955,
+          "J_per_million_input_tokens": 7.61e-06,
+          "cores": 0.997,
+          "cpu_ns": 0.69,
+          "instructions": 13.0,
+          "cycles": 3.0,
+          "process_ns": [
+            0.6905,
+            0.6919,
+            0.6906
+          ],
+          "process_uJ": [
+            0.0040246,
+            0.0038831,
+            0.0038955
+          ]
+        },
+        "bytes4": {
+          "ns": 0.7008,
+          "uJ": 0.0042363,
+          "J_per_million_input_tokens": 8.27e-06,
+          "cores": 0.998,
+          "cpu_ns": 0.699,
+          "instructions": 15.0,
+          "cycles": 3.0,
+          "process_ns": [
+            0.6901,
+            0.7415,
+            0.7008
+          ],
+          "process_uJ": [
+            0.0042363,
+            0.0041913,
+            0.0042644
+          ],
+          "wape": 16.7145,
+          "bias_pct": 15.898,
+          "within_5_pct_20_plus": 7.35,
+          "p90_pct_20_plus": 26.758,
+          "worst_abs_tokens": 339,
+          "wape_by_input": {
+            "t512": 16.7145
+          }
+        },
+        "chars4": {
+          "ns": 71.8115,
+          "uJ": 0.5624343,
+          "J_per_million_input_tokens": 0.0010985,
+          "cores": 0.999,
+          "cpu_ns": 71.761,
+          "instructions": 1252.9,
+          "cycles": 309.5,
+          "process_ns": [
+            71.8115,
+            103.8235,
+            71.0369
+          ],
+          "process_uJ": [
+            0.5648551,
+            0.4589712,
+            0.5624343
+          ],
+          "wape": 16.5082,
+          "bias_pct": 15.6314,
+          "within_5_pct_20_plus": 8.014,
+          "p90_pct_20_plus": 26.562,
+          "worst_abs_tokens": 342,
+          "wape_by_input": {
+            "t512": 16.5082
+          }
+        },
+        "v1": {
+          "ns": 580.7599,
+          "uJ": 3.761716,
+          "J_per_million_input_tokens": 0.0073471,
+          "cores": 0.998,
+          "cpu_ns": 579.984,
+          "instructions": 14429.0,
+          "cycles": 2492.8,
+          "process_ns": [
+            579.2611,
+            763.8422,
+            580.7599
+          ],
+          "process_uJ": [
+            3.7746083,
+            2.8926027,
+            3.761716
+          ],
+          "wape": 4.3285,
+          "bias_pct": 3.2444,
+          "within_5_pct_20_plus": 63.814,
+          "p90_pct_20_plus": 8.789,
+          "worst_abs_tokens": 108,
+          "wape_by_input": {
+            "t512": 4.3285
+          }
+        },
+        "tiny": {
+          "ns": 150.989,
+          "uJ": 1.0929451,
+          "J_per_million_input_tokens": 0.00213466,
+          "cores": 0.994,
+          "cpu_ns": 149.619,
+          "instructions": 4261.2,
+          "cycles": 634.3,
+          "process_ns": [
+            150.989,
+            226.0285,
+            143.8896
+          ],
+          "process_uJ": [
+            1.0929451,
+            0.9270361,
+            1.0949173
+          ],
+          "wape": 4.5998,
+          "bias_pct": 1.0617,
+          "within_5_pct_20_plus": 61.74,
+          "p90_pct_20_plus": 9.375,
+          "worst_abs_tokens": 144,
+          "wape_by_input": {
+            "t512": 4.5998
+          }
+        },
+        "fast": {
+          "ns": 447.9116,
+          "uJ": 3.3420142,
+          "J_per_million_input_tokens": 0.00652737,
+          "cores": 0.998,
+          "cpu_ns": 447.389,
+          "instructions": 14326.8,
+          "cycles": 1908.4,
+          "process_ns": [
+            445.157,
+            492.7079,
+            447.9116
+          ],
+          "process_uJ": [
+            3.3297351,
+            3.4102686,
+            3.3420142
+          ],
+          "wape": 2.0157,
+          "bias_pct": 0.9144,
+          "within_5_pct_20_plus": 94.462,
+          "p90_pct_20_plus": 4.297,
+          "worst_abs_tokens": 98,
+          "wape_by_input": {
+            "t512": 2.0157
+          }
+        },
+        "balanced": {
+          "ns": 681.8499,
+          "uJ": 5.1296836,
+          "J_per_million_input_tokens": 0.01001891,
+          "cores": 0.999,
+          "cpu_ns": 681.119,
+          "instructions": 20047.2,
+          "cycles": 2936.8,
+          "process_ns": [
+            681.8499,
+            1137.7183,
+            681.1609
+          ],
+          "process_uJ": [
+            5.1296836,
+            4.5718613,
+            5.1362037
+          ],
+          "wape": 1.5136,
+          "bias_pct": 0.5555,
+          "within_5_pct_20_plus": 98.268,
+          "p90_pct_20_plus": 3.125,
+          "worst_abs_tokens": 76,
+          "wape_by_input": {
+            "t512": 1.5136
+          }
+        },
+        "full": {
+          "ns": 694.6567,
+          "uJ": 5.1269156,
+          "J_per_million_input_tokens": 0.01001351,
+          "cores": 0.997,
+          "cpu_ns": 690.938,
+          "instructions": 20039.6,
+          "cycles": 2957.2,
+          "process_ns": [
+            694.6567,
+            1042.6106,
+            689.4136
+          ],
+          "process_uJ": [
+            5.1269156,
+            4.7160598,
+            5.1319129
+          ],
+          "wape": 1.5136,
+          "bias_pct": 0.5555,
+          "within_5_pct_20_plus": 98.268,
+          "p90_pct_20_plus": 3.125,
+          "worst_abs_tokens": 76,
+          "wape_by_input": {
+            "t512": 1.5136
+          }
+        },
+        "dense512": {
+          "ns": 235.5317,
+          "uJ": 1.7568521,
+          "J_per_million_input_tokens": 0.00343135,
+          "cores": 0.997,
+          "cpu_ns": 234.694,
+          "instructions": 7207.6,
+          "cycles": 1014.4,
+          "process_ns": [
+            235.5317,
+            250.9126,
+            234.9587
+          ],
+          "process_uJ": [
+            1.7568521,
+            1.7231059,
+            1.7656084
+          ],
+          "wape": 4.4259,
+          "bias_pct": 0.6709,
+          "within_5_pct_20_plus": 63.713,
+          "p90_pct_20_plus": 9.18,
+          "worst_abs_tokens": 129,
+          "wape_by_input": {
+            "t512": 4.4259
+          }
+        },
+        "dense1024": {
+          "ns": 400.5303,
+          "uJ": 3.0450412,
+          "J_per_million_input_tokens": 0.00594735,
+          "cores": 0.998,
+          "cpu_ns": 399.521,
+          "instructions": 13283.5,
+          "cycles": 1721.9,
+          "process_ns": [
+            395.9705,
+            439.9678,
+            400.5303
+          ],
+          "process_uJ": [
+            3.0450412,
+            2.7477816,
+            3.0638245
+          ],
+          "wape": 2.9359,
+          "bias_pct": 0.6222,
+          "within_5_pct_20_plus": 82.28,
+          "p90_pct_20_plus": 6.055,
+          "worst_abs_tokens": 84,
+          "wape_by_input": {
+            "t512": 2.9359
+          }
+        },
+        "dense2048": {
+          "ns": 732.2585,
+          "uJ": 5.7210884,
+          "J_per_million_input_tokens": 0.011174,
+          "cores": 0.999,
+          "cpu_ns": 731.767,
+          "instructions": 25957.0,
+          "cycles": 3159.1,
+          "process_ns": [
+            731.7359,
+            801.5463,
+            732.2585
+          ],
+          "process_uJ": [
+            5.7210884,
+            5.2593138,
+            5.7444546
+          ],
+          "wape": 1.6889,
+          "bias_pct": 0.5539,
+          "within_5_pct_20_plus": 97.1,
+          "p90_pct_20_plus": 3.516,
+          "worst_abs_tokens": 73,
+          "wape_by_input": {
+            "t512": 1.6889
+          }
+        },
+        "wide": {
+          "ns": 397.7534,
+          "uJ": 2.8045926,
+          "J_per_million_input_tokens": 0.00547772,
+          "cores": 0.997,
+          "cpu_ns": 396.031,
+          "instructions": 9959.0,
+          "cycles": 1687.4,
+          "process_ns": [
+            397.7534,
+            428.1344,
+            389.1851
+          ],
+          "process_uJ": [
+            2.7874798,
+            2.886793,
+            2.8045926
+          ],
+          "wape": 1.8599,
+          "bias_pct": 0.9103,
+          "within_5_pct_20_plus": 96.536,
+          "p90_pct_20_plus": 3.906,
+          "worst_abs_tokens": 101,
+          "wape_by_input": {
+            "t512": 1.8599
+          }
+        },
+        "middle": {
+          "ns": 404.5738,
+          "uJ": 2.8096059,
+          "J_per_million_input_tokens": 0.00548751,
+          "cores": 0.989,
+          "cpu_ns": 399.266,
+          "instructions": 9966.2,
+          "cycles": 1686.5,
+          "process_ns": [
+            392.2102,
+            405.1324,
+            404.5738
+          ],
+          "process_uJ": [
+            2.8096059,
+            2.8601815,
+            2.8011918
+          ],
+          "wape": 1.8599,
+          "bias_pct": 0.9103,
+          "within_5_pct_20_plus": 96.536,
+          "p90_pct_20_plus": 3.906,
+          "worst_abs_tokens": 101,
+          "wape_by_input": {
+            "t512": 1.8599
+          }
+        },
+        "regular": {
+          "ns": 12174.3984,
+          "uJ": 63.6961312,
+          "J_per_million_input_tokens": 0.12440651,
+          "cores": 0.999,
+          "cpu_ns": 12160.512,
+          "instructions": 99277.0,
+          "cycles": 53227.6,
+          "process_ns": [
+            12174.3984,
+            14938.662,
+            12031.1116
+          ],
+          "process_uJ": [
+            65.8637412,
+            61.1086917,
+            63.6961312
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "t512": 0.0
+          }
+        },
+        "sampled": {
+          "ns": 12126.9297,
+          "uJ": 64.2427388,
+          "J_per_million_input_tokens": 0.1254741,
+          "cores": 0.997,
+          "cpu_ns": 12088.397,
+          "instructions": 99969.3,
+          "cycles": 52847.8,
+          "process_ns": [
+            11903.3007,
+            13274.0803,
+            12126.9297
+          ],
+          "process_uJ": [
+            64.2427388,
+            62.498418,
+            64.2627157
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "t512": 0.0
+          }
+        },
+        "serial_regular": {
+          "ns": 13212.9396,
+          "uJ": 63.706189,
+          "J_per_million_input_tokens": 0.12442615,
+          "cores": 0.999,
+          "cpu_ns": 13148.204,
+          "instructions": 99269.4,
+          "cycles": 57064.6,
+          "process_ns": [
+            13212.9396,
+            16905.4068,
+            11715.9686
+          ],
+          "process_uJ": [
+            65.5035502,
+            50.2160342,
+            63.706189
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "t512": 0.0
+          }
+        },
+        "serial_sampled": {
+          "ns": 14556.5764,
+          "uJ": 63.8369211,
+          "J_per_million_input_tokens": 0.12468149,
+          "cores": 0.999,
+          "cpu_ns": 14495.675,
+          "instructions": 99890.1,
+          "cycles": 61830.7,
+          "process_ns": [
+            14556.5764,
+            16786.6911,
+            11586.6895
+          ],
+          "process_uJ": [
+            67.7393529,
+            51.8025264,
+            63.8369211
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "t512": 0.0
+          }
+        },
+        "tokenx": {
+          "ns": 56854.2757,
+          "uJ": 407.5844986,
+          "J_per_million_input_tokens": 0.79606347,
+          "cores": 0.998,
+          "cpu_ns": 56577.116,
+          "instructions": 1687713.0,
+          "cycles": 241489.4,
+          "process_ns": [
+            54130.1097,
+            67983.471,
+            56854.2757
+          ],
+          "process_uJ": [
+            407.5844986,
+            302.2889154,
+            410.7379114
+          ],
+          "wape": 4.0378,
+          "bias_pct": 1.6221,
+          "within_5_pct_20_plus": 69.17,
+          "p90_pct_20_plus": 8.398,
+          "worst_abs_tokens": 161,
+          "wape_by_input": {
+            "t512": 4.0378
+          }
+        }
+      }
+    },
+    "8192": {
+      "files": {
+        "grouped8192.json": "490816d05bbe1a179d997da289877552a7aa6362f0dd4c127050a206a674bd41",
+        "interleaved8192.json": "9657456ea031adb03e3f9da1d8fe5a65de5aa1974e72328b242ae9a9485984b1"
+      },
+      "calls": 660,
+      "input_bytes": 25368444,
+      "input_tokens": 5419038,
+      "at_least_20": 660,
+      "max_idle_50ms_nj": {
+        "parallel": 0,
+        "serial": 0,
+        "node": 0
+      },
+      "min_batch_ms": {
+        "parallel": 34.76,
+        "serial": 183.19,
+        "node": 575.6
+      },
+      "methods": {
+        "floor": {
+          "ns": 0.6929,
+          "uJ": 0.0038363,
+          "J_per_million_input_tokens": 4.7e-07,
+          "cores": 0.998,
+          "cpu_ns": 0.693,
+          "instructions": 13.0,
+          "cycles": 3.0,
+          "process_ns": [
+            0.6895,
+            0.7162,
+            0.6929
+          ],
+          "process_uJ": [
+            0.0040395,
+            0.0038242,
+            0.0038363
+          ]
+        },
+        "bytes4": {
+          "ns": 0.6969,
+          "uJ": 0.0041635,
+          "J_per_million_input_tokens": 5.1e-07,
+          "cores": 0.999,
+          "cpu_ns": 0.696,
+          "instructions": 15.0,
+          "cycles": 3.0,
+          "process_ns": [
+            0.6969,
+            0.7076,
+            0.6862
+          ],
+          "process_uJ": [
+            0.0041999,
+            0.0041635,
+            0.0041048
+          ],
+          "wape": 17.1043,
+          "bias_pct": 17.0386,
+          "within_5_pct_20_plus": 10.0,
+          "p90_pct_20_plus": 37.459,
+          "worst_abs_tokens": 5030,
+          "wape_by_input": {
+            "grouped8192": 17.1044,
+            "interleaved8192": 17.1042
+          }
+        },
+        "chars4": {
+          "ns": 1166.6093,
+          "uJ": 8.9658197,
+          "J_per_million_input_tokens": 0.00109197,
+          "cores": 0.999,
+          "cpu_ns": 1165.847,
+          "instructions": 18611.4,
+          "cycles": 5024.8,
+          "process_ns": [
+            1165.8517,
+            1246.9771,
+            1166.6093
+          ],
+          "process_uJ": [
+            8.9389044,
+            9.0259336,
+            8.9658197
+          ],
+          "wape": 8.1628,
+          "bias_pct": 2.9298,
+          "within_5_pct_20_plus": 39.697,
+          "p90_pct_20_plus": 16.687,
+          "worst_abs_tokens": 2726,
+          "wape_by_input": {
+            "grouped8192": 8.1629,
+            "interleaved8192": 8.1627
+          }
+        },
+        "v1": {
+          "ns": 869.2798,
+          "uJ": 4.8899119,
+          "J_per_million_input_tokens": 0.00059556,
+          "cores": 0.999,
+          "cpu_ns": 868.525,
+          "instructions": 15834.9,
+          "cycles": 3720.0,
+          "process_ns": [
+            869.2798,
+            1185.047,
+            842.0375
+          ],
+          "process_uJ": [
+            4.9419716,
+            4.8078421,
+            4.8899119
+          ],
+          "wape": 4.7019,
+          "bias_pct": 1.6577,
+          "within_5_pct_20_plus": 63.788,
+          "p90_pct_20_plus": 9.86,
+          "worst_abs_tokens": 2017,
+          "wape_by_input": {
+            "grouped8192": 4.3618,
+            "interleaved8192": 5.042
+          }
+        },
+        "tiny": {
+          "ns": 187.7854,
+          "uJ": 1.2336225,
+          "J_per_million_input_tokens": 0.00015025,
+          "cores": 0.999,
+          "cpu_ns": 187.652,
+          "instructions": 4268.9,
+          "cycles": 813.2,
+          "process_ns": [
+            187.7854,
+            224.5073,
+            186.8175
+          ],
+          "process_uJ": [
+            1.2336225,
+            1.2367905,
+            1.2239977
+          ],
+          "wape": 5.7161,
+          "bias_pct": 1.8743,
+          "within_5_pct_20_plus": 52.879,
+          "p90_pct_20_plus": 12.459,
+          "worst_abs_tokens": 3083,
+          "wape_by_input": {
+            "grouped8192": 5.3067,
+            "interleaved8192": 6.1254
+          }
+        },
+        "fast": {
+          "ns": 835.4615,
+          "uJ": 4.385275,
+          "J_per_million_input_tokens": 0.0005341,
+          "cores": 0.998,
+          "cpu_ns": 833.799,
+          "instructions": 14604.9,
+          "cycles": 3566.3,
+          "process_ns": [
+            717.6326,
+            835.4615,
+            863.487
+          ],
+          "process_uJ": [
+            4.3029557,
+            4.4119637,
+            4.385275
+          ],
+          "wape": 3.2893,
+          "bias_pct": 1.483,
+          "within_5_pct_20_plus": 79.697,
+          "p90_pct_20_plus": 7.051,
+          "worst_abs_tokens": 2392,
+          "wape_by_input": {
+            "grouped8192": 3.0739,
+            "interleaved8192": 3.5047
+          }
+        },
+        "balanced": {
+          "ns": 2989.4482,
+          "uJ": 24.2820882,
+          "J_per_million_input_tokens": 0.00295738,
+          "cores": 0.999,
+          "cpu_ns": 2986.086,
+          "instructions": 103665.8,
+          "cycles": 12848.1,
+          "process_ns": [
+            2952.1732,
+            4494.7275,
+            2989.4482
+          ],
+          "process_uJ": [
+            24.2820882,
+            23.089327,
+            24.341134
+          ],
+          "wape": 1.4674,
+          "bias_pct": 0.4555,
+          "within_5_pct_20_plus": 99.242,
+          "p90_pct_20_plus": 3.056,
+          "worst_abs_tokens": 484,
+          "wape_by_input": {
+            "grouped8192": 1.4864,
+            "interleaved8192": 1.4485
+          }
+        },
+        "full": {
+          "ns": 10540.2553,
+          "uJ": 80.8661311,
+          "J_per_million_input_tokens": 0.00984892,
+          "cores": 0.999,
+          "cpu_ns": 10528.801,
+          "instructions": 322153.7,
+          "cycles": 45389.4,
+          "process_ns": [
+            10535.6903,
+            11420.6439,
+            10540.2553
+          ],
+          "process_uJ": [
+            80.5985154,
+            81.9140522,
+            80.8661311
+          ],
+          "wape": 0.9209,
+          "bias_pct": 0.4298,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 1.9,
+          "worst_abs_tokens": 372,
+          "wape_by_input": {
+            "grouped8192": 0.9203,
+            "interleaved8192": 0.9215
+          }
+        },
+        "dense512": {
+          "ns": 318.2556,
+          "uJ": 2.000678,
+          "J_per_million_input_tokens": 0.00024367,
+          "cores": 0.998,
+          "cpu_ns": 317.64,
+          "instructions": 7217.8,
+          "cycles": 1364.1,
+          "process_ns": [
+            308.8914,
+            390.5277,
+            318.2556
+          ],
+          "process_uJ": [
+            2.000678,
+            2.0516853,
+            1.9984905
+          ],
+          "wape": 5.3112,
+          "bias_pct": 0.9891,
+          "within_5_pct_20_plus": 56.667,
+          "p90_pct_20_plus": 11.533,
+          "worst_abs_tokens": 2799,
+          "wape_by_input": {
+            "grouped8192": 4.8343,
+            "interleaved8192": 5.7882
+          }
+        },
+        "dense1024": {
+          "ns": 515.942,
+          "uJ": 3.4812411,
+          "J_per_million_input_tokens": 0.00042399,
+          "cores": 0.999,
+          "cpu_ns": 515.522,
+          "instructions": 13298.0,
+          "cycles": 2237.0,
+          "process_ns": [
+            515.942,
+            630.5208,
+            514.5707
+          ],
+          "process_uJ": [
+            3.4812411,
+            3.5101027,
+            3.4576396
+          ],
+          "wape": 4.501,
+          "bias_pct": 0.7172,
+          "within_5_pct_20_plus": 62.424,
+          "p90_pct_20_plus": 9.49,
+          "worst_abs_tokens": 2075,
+          "wape_by_input": {
+            "grouped8192": 4.08,
+            "interleaved8192": 4.9221
+          }
+        },
+        "dense2048": {
+          "ns": 1129.4063,
+          "uJ": 7.1047652,
+          "J_per_million_input_tokens": 0.00086531,
+          "cores": 0.999,
+          "cpu_ns": 1128.388,
+          "instructions": 26390.4,
+          "cycles": 4911.5,
+          "process_ns": [
+            1129.4063,
+            1790.1361,
+            1123.0138
+          ],
+          "process_uJ": [
+            7.1047652,
+            7.5829574,
+            7.0321102
+          ],
+          "wape": 3.0509,
+          "bias_pct": 0.7462,
+          "within_5_pct_20_plus": 82.727,
+          "p90_pct_20_plus": 6.369,
+          "worst_abs_tokens": 1627,
+          "wape_by_input": {
+            "grouped8192": 2.864,
+            "interleaved8192": 3.2378
+          }
+        },
+        "wide": {
+          "ns": 1654.7883,
+          "uJ": 8.8711474,
+          "J_per_million_input_tokens": 0.00108044,
+          "cores": 0.996,
+          "cpu_ns": 1648.384,
+          "instructions": 28980.0,
+          "cycles": 7147.6,
+          "process_ns": [
+            1521.7584,
+            2801.8008,
+            1654.7883
+          ],
+          "process_uJ": [
+            8.8711474,
+            9.1664507,
+            8.8096084
+          ],
+          "wape": 2.3708,
+          "bias_pct": 1.3583,
+          "within_5_pct_20_plus": 91.061,
+          "p90_pct_20_plus": 4.788,
+          "worst_abs_tokens": 1270,
+          "wape_by_input": {
+            "grouped8192": 2.1684,
+            "interleaved8192": 2.5732
+          }
+        },
+        "middle": {
+          "ns": 1735.04,
+          "uJ": 14.2552217,
+          "J_per_million_input_tokens": 0.00173618,
+          "cores": 0.999,
+          "cpu_ns": 1733.94,
+          "instructions": 57016.9,
+          "cycles": 7477.7,
+          "process_ns": [
+            1729.3675,
+            1814.3646,
+            1735.04
+          ],
+          "process_uJ": [
+            14.2552217,
+            14.5481546,
+            14.2326192
+          ],
+          "wape": 1.762,
+          "bias_pct": 1.1771,
+          "within_5_pct_20_plus": 97.273,
+          "p90_pct_20_plus": 3.52,
+          "worst_abs_tokens": 748,
+          "wape_by_input": {
+            "grouped8192": 1.7316,
+            "interleaved8192": 1.7923
+          }
+        },
+        "regular": {
+          "ns": 285995.6439,
+          "uJ": 1575.7083803,
+          "J_per_million_input_tokens": 0.19190999,
+          "cores": 0.999,
+          "cpu_ns": 285828.788,
+          "instructions": 2669143.8,
+          "cycles": 1248081.5,
+          "process_ns": [
+            278976.8939,
+            398705.303,
+            285995.6439
+          ],
+          "process_uJ": [
+            1575.7083803,
+            1660.3714045,
+            1552.7429742
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped8192": 0.0,
+            "interleaved8192": 0.0
+          }
+        },
+        "sampled": {
+          "ns": 315786.4258,
+          "uJ": 1568.6621621,
+          "J_per_million_input_tokens": 0.19105181,
+          "cores": 0.998,
+          "cpu_ns": 313929.608,
+          "instructions": 2669759.4,
+          "cycles": 1352695.5,
+          "process_ns": [
+            280275.6318,
+            331237.1212,
+            315786.4258
+          ],
+          "process_uJ": [
+            1563.7034924,
+            1568.6621621,
+            1587.274847
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped8192": 0.0,
+            "interleaved8192": 0.0
+          }
+        },
+        "serial_regular": {
+          "ns": 309462.8788,
+          "uJ": 1594.1617,
+          "J_per_million_input_tokens": 0.19415747,
+          "cores": 0.996,
+          "cpu_ns": 308084.406,
+          "instructions": 2665766.7,
+          "cycles": 1331015.0,
+          "process_ns": [
+            279232.6394,
+            331946.5909,
+            309462.8788
+          ],
+          "process_uJ": [
+            1549.9039803,
+            1610.5570348,
+            1594.1617
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped8192": 0.0,
+            "interleaved8192": 0.0
+          }
+        },
+        "serial_sampled": {
+          "ns": 337619.3182,
+          "uJ": 1613.882447,
+          "J_per_million_input_tokens": 0.19655932,
+          "cores": 0.997,
+          "cpu_ns": 336614.015,
+          "instructions": 2668053.8,
+          "cycles": 1434385.8,
+          "process_ns": [
+            283806.7545,
+            337619.3182,
+            349781.4394
+          ],
+          "process_uJ": [
+            1563.279347,
+            1613.882447,
+            1628.9508242
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped8192": 0.0,
+            "interleaved8192": 0.0
+          }
+        },
+        "tokenx": {
+          "ns": 892875.4409,
+          "uJ": 6395.0411106,
+          "J_per_million_input_tokens": 0.77887019,
+          "cores": 0.999,
+          "cpu_ns": 890421.276,
+          "instructions": 25970349.7,
+          "cycles": 3809673.2,
+          "process_ns": [
+            876387.9424,
+            892875.4409,
+            907035.0379
+          ],
+          "process_uJ": [
+            6393.8083,
+            6453.4402136,
+            6395.0411106
+          ],
+          "wape": 5.2926,
+          "bias_pct": -0.6383,
+          "within_5_pct_20_plus": 56.97,
+          "p90_pct_20_plus": 10.298,
+          "worst_abs_tokens": 2355,
+          "wape_by_input": {
+            "grouped8192": 5.2926,
+            "interleaved8192": 5.2925
+          }
+        }
+      }
+    },
+    "32000": {
+      "files": {
+        "grouped32000.json": "381d527e768870229cb636081500536c7859655d38a8a9eab5b3573b59317443",
+        "interleaved32000.json": "cf9d88692f5bc45ec14ec6583abd83743e2df6049074d0694db7c6170f131796"
+      },
+      "calls": 168,
+      "input_bytes": 25266664,
+      "input_tokens": 5379077,
+      "at_least_20": 168,
+      "max_idle_50ms_nj": {
+        "parallel": 0,
+        "serial": 0,
+        "node": 0
+      },
+      "min_batch_ms": {
+        "parallel": 50.49,
+        "serial": 95.65,
+        "node": 610.24
+      },
+      "methods": {
+        "floor": {
+          "ns": 0.711,
+          "uJ": 0.003938,
+          "J_per_million_input_tokens": 1.2e-07,
+          "cores": 0.999,
+          "cpu_ns": 0.711,
+          "instructions": 13.0,
+          "cycles": 3.1,
+          "process_ns": [
+            0.711,
+            0.7192,
+            0.7063
+          ],
+          "process_uJ": [
+            0.0038801,
+            0.003938,
+            0.0041096
+          ]
+        },
+        "bytes4": {
+          "ns": 0.723,
+          "uJ": 0.0042335,
+          "J_per_million_input_tokens": 1.3e-07,
+          "cores": 0.995,
+          "cpu_ns": 0.718,
+          "instructions": 15.0,
+          "cycles": 3.1,
+          "process_ns": [
+            0.723,
+            0.723,
+            0.7114
+          ],
+          "process_uJ": [
+            0.0042335,
+            0.0041745,
+            0.0043034
+          ],
+          "wape": 17.4316,
+          "bias_pct": 17.4316,
+          "within_5_pct_20_plus": 5.952,
+          "p90_pct_20_plus": 38.726,
+          "worst_abs_tokens": 19212,
+          "wape_by_input": {
+            "grouped32000": 17.4316,
+            "interleaved32000": 17.4316
+          }
+        },
+        "chars4": {
+          "ns": 4491.6114,
+          "uJ": 34.7064961,
+          "J_per_million_input_tokens": 0.00108396,
+          "cores": 0.999,
+          "cpu_ns": 4487.765,
+          "instructions": 72503.9,
+          "cycles": 19310.4,
+          "process_ns": [
+            4491.6114,
+            4537.8333,
+            4474.0251
+          ],
+          "process_uJ": [
+            34.7064961,
+            35.0529182,
+            34.6801051
+          ],
+          "wape": 8.0884,
+          "bias_pct": 2.9729,
+          "within_5_pct_20_plus": 35.714,
+          "p90_pct_20_plus": 16.474,
+          "worst_abs_tokens": 9942,
+          "wape_by_input": {
+            "grouped32000": 8.0884,
+            "interleaved32000": 8.0884
+          }
+        },
+        "v1": {
+          "ns": 657.3031,
+          "uJ": 4.1223163,
+          "J_per_million_input_tokens": 0.00012875,
+          "cores": 0.999,
+          "cpu_ns": 655.567,
+          "instructions": 15711.1,
+          "cycles": 2821.6,
+          "process_ns": [
+            657.3031,
+            662.4022,
+            646.9089
+          ],
+          "process_uJ": [
+            4.1204659,
+            4.1248301,
+            4.1223163
+          ],
+          "wape": 4.5228,
+          "bias_pct": 2.2917,
+          "within_5_pct_20_plus": 64.286,
+          "p90_pct_20_plus": 9.28,
+          "worst_abs_tokens": 5193,
+          "wape_by_input": {
+            "grouped32000": 4.055,
+            "interleaved32000": 4.9905
+          }
+        },
+        "tiny": {
+          "ns": 176.1275,
+          "uJ": 1.2167486,
+          "J_per_million_input_tokens": 3.8e-05,
+          "cores": 0.999,
+          "cpu_ns": 175.973,
+          "instructions": 4265.3,
+          "cycles": 759.7,
+          "process_ns": [
+            176.1275,
+            176.326,
+            173.756
+          ],
+          "process_uJ": [
+            1.2167486,
+            1.2269462,
+            1.2150878
+          ],
+          "wape": 5.7028,
+          "bias_pct": 1.2762,
+          "within_5_pct_20_plus": 54.167,
+          "p90_pct_20_plus": 11.374,
+          "worst_abs_tokens": 8513,
+          "wape_by_input": {
+            "grouped32000": 5.1085,
+            "interleaved32000": 6.297
+          }
+        },
+        "fast": {
+          "ns": 568.5635,
+          "uJ": 3.9606446,
+          "J_per_million_input_tokens": 0.0001237,
+          "cores": 0.999,
+          "cpu_ns": 568.161,
+          "instructions": 14599.6,
+          "cycles": 2450.7,
+          "process_ns": [
+            568.5635,
+            576.6221,
+            558.0984
+          ],
+          "process_uJ": [
+            3.9606446,
+            3.9834343,
+            3.9543389
+          ],
+          "wape": 3.5251,
+          "bias_pct": 1.2097,
+          "within_5_pct_20_plus": 76.786,
+          "p90_pct_20_plus": 7.374,
+          "worst_abs_tokens": 5172,
+          "wape_by_input": {
+            "grouped32000": 2.944,
+            "interleaved32000": 4.1063
+          }
+        },
+        "balanced": {
+          "ns": 9750.0488,
+          "uJ": 55.3209051,
+          "J_per_million_input_tokens": 0.00172779,
+          "cores": 0.998,
+          "cpu_ns": 9684.896,
+          "instructions": 208454.0,
+          "cycles": 41849.7,
+          "process_ns": [
+            9750.0488,
+            9844.7726,
+            8931.6757
+          ],
+          "process_uJ": [
+            55.3209051,
+            55.9263645,
+            55.2981992
+          ],
+          "wape": 1.2762,
+          "bias_pct": 0.3963,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 2.48,
+          "worst_abs_tokens": 1452,
+          "wape_by_input": {
+            "grouped32000": 1.158,
+            "interleaved32000": 1.3943
+          }
+        },
+        "full": {
+          "ns": 40916.3831,
+          "uJ": 312.7601909,
+          "J_per_million_input_tokens": 0.00976817,
+          "cores": 0.999,
+          "cpu_ns": 40891.227,
+          "instructions": 1260090.7,
+          "cycles": 176155.8,
+          "process_ns": [
+            40916.3831,
+            40993.7337,
+            40640.7905
+          ],
+          "process_uJ": [
+            312.668162,
+            315.4429508,
+            312.7601909
+          ],
+          "wape": 0.7567,
+          "bias_pct": 0.4377,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 1.418,
+          "worst_abs_tokens": 996,
+          "wape_by_input": {
+            "grouped32000": 0.7567,
+            "interleaved32000": 0.7567
+          }
+        },
+        "dense512": {
+          "ns": 272.8895,
+          "uJ": 1.9275019,
+          "J_per_million_input_tokens": 6.02e-05,
+          "cores": 0.997,
+          "cpu_ns": 272.189,
+          "instructions": 7212.8,
+          "cycles": 1173.4,
+          "process_ns": [
+            272.8895,
+            274.5491,
+            270.5373
+          ],
+          "process_uJ": [
+            1.9275019,
+            1.9374435,
+            1.9225822
+          ],
+          "wape": 5.6713,
+          "bias_pct": 0.7637,
+          "within_5_pct_20_plus": 51.786,
+          "p90_pct_20_plus": 11.945,
+          "worst_abs_tokens": 10134,
+          "wape_by_input": {
+            "grouped32000": 4.7632,
+            "interleaved32000": 6.5794
+          }
+        },
+        "dense1024": {
+          "ns": 448.3035,
+          "uJ": 3.3279465,
+          "J_per_million_input_tokens": 0.00010394,
+          "cores": 0.999,
+          "cpu_ns": 448.067,
+          "instructions": 13293.8,
+          "cycles": 1931.0,
+          "process_ns": [
+            448.3035,
+            459.923,
+            447.6902
+          ],
+          "process_uJ": [
+            3.3279465,
+            3.3602191,
+            3.3214525
+          ],
+          "wape": 4.5296,
+          "bias_pct": 1.1292,
+          "within_5_pct_20_plus": 66.667,
+          "p90_pct_20_plus": 9.533,
+          "worst_abs_tokens": 5755,
+          "wape_by_input": {
+            "grouped32000": 3.9264,
+            "interleaved32000": 5.1329
+          }
+        },
+        "dense2048": {
+          "ns": 918.3763,
+          "uJ": 6.6626938,
+          "J_per_million_input_tokens": 0.00020809,
+          "cores": 0.999,
+          "cpu_ns": 917.897,
+          "instructions": 26385.8,
+          "cycles": 3966.8,
+          "process_ns": [
+            918.3763,
+            930.7765,
+            912.886
+          ],
+          "process_uJ": [
+            6.6626938,
+            6.6652103,
+            6.6299022
+          ],
+          "wape": 3.39,
+          "bias_pct": 0.6444,
+          "within_5_pct_20_plus": 79.167,
+          "p90_pct_20_plus": 7.511,
+          "worst_abs_tokens": 4162,
+          "wape_by_input": {
+            "grouped32000": 2.8316,
+            "interleaved32000": 3.9484
+          }
+        },
+        "wide": {
+          "ns": 1237.1335,
+          "uJ": 8.1697264,
+          "J_per_million_input_tokens": 0.00025516,
+          "cores": 0.999,
+          "cpu_ns": 1236.256,
+          "instructions": 28966.4,
+          "cycles": 5338.3,
+          "process_ns": [
+            1237.1335,
+            1290.0173,
+            1227.3762
+          ],
+          "process_uJ": [
+            8.1697264,
+            8.1841238,
+            8.1291441
+          ],
+          "wape": 2.6034,
+          "bias_pct": 1.2935,
+          "within_5_pct_20_plus": 86.905,
+          "p90_pct_20_plus": 5.238,
+          "worst_abs_tokens": 4007,
+          "wape_by_input": {
+            "grouped32000": 2.4453,
+            "interleaved32000": 2.7616
+          }
+        },
+        "middle": {
+          "ns": 2791.1729,
+          "uJ": 16.7861279,
+          "J_per_million_input_tokens": 0.00052427,
+          "cores": 0.999,
+          "cpu_ns": 2786.998,
+          "instructions": 57719.5,
+          "cycles": 12088.5,
+          "process_ns": [
+            2791.1729,
+            3163.1011,
+            2694.326
+          ],
+          "process_uJ": [
+            16.7861279,
+            16.9712933,
+            16.692726
+          ],
+          "wape": 1.8479,
+          "bias_pct": 1.1326,
+          "within_5_pct_20_plus": 97.024,
+          "p90_pct_20_plus": 3.779,
+          "worst_abs_tokens": 3134,
+          "wape_by_input": {
+            "grouped32000": 1.8344,
+            "interleaved32000": 1.8614
+          }
+        },
+        "regular": {
+          "ns": 322184.6458,
+          "uJ": 8059.3319524,
+          "J_per_million_input_tokens": 0.25171006,
+          "cores": 9.132,
+          "cpu_ns": 2932548.485,
+          "instructions": 16267332.4,
+          "cycles": 12496354.1,
+          "process_ns": [
+            334435.0179,
+            322184.6458,
+            319075.8929
+          ],
+          "process_uJ": [
+            8059.3319524,
+            8061.1122262,
+            8032.1554107
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped32000": 0.0,
+            "interleaved32000": 0.0
+          }
+        },
+        "sampled": {
+          "ns": 152486.4836,
+          "uJ": 3520.0719449,
+          "J_per_million_input_tokens": 0.10993932,
+          "cores": 10.938,
+          "cpu_ns": 1667254.216,
+          "instructions": 6591261.8,
+          "cycles": 7124779.1,
+          "process_ns": [
+            152548.9211,
+            150594.061,
+            152486.4836
+          ],
+          "process_uJ": [
+            3520.0719449,
+            3524.4855923,
+            3506.9266622
+          ],
+          "wape": 1.723,
+          "bias_pct": -0.0032,
+          "within_5_pct_20_plus": 94.643,
+          "p90_pct_20_plus": 3.451,
+          "worst_abs_tokens": 4203,
+          "wape_by_input": {
+            "grouped32000": 1.5207,
+            "interleaved32000": 1.9254
+          }
+        },
+        "serial_regular": {
+          "ns": 1106549.6012,
+          "uJ": 6069.6203095,
+          "J_per_million_input_tokens": 0.18956713,
+          "cores": 0.999,
+          "cpu_ns": 1105575.149,
+          "instructions": 10451580.5,
+          "cycles": 4840410.4,
+          "process_ns": [
+            1106549.6012,
+            1137253.4702,
+            1098192.4643
+          ],
+          "process_uJ": [
+            6071.7942917,
+            5902.0116845,
+            6069.6203095
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped32000": 0.0,
+            "interleaved32000": 0.0
+          }
+        },
+        "serial_sampled": {
+          "ns": 284660.4643,
+          "uJ": 1550.060006,
+          "J_per_million_input_tokens": 0.04841167,
+          "cores": 0.999,
+          "cpu_ns": 284401.664,
+          "instructions": 2655948.2,
+          "cycles": 1248100.8,
+          "process_ns": [
+            284660.4643,
+            293656.6647,
+            279895.8333
+          ],
+          "process_uJ": [
+            1550.060006,
+            1504.8684554,
+            1552.9111409
+          ],
+          "wape": 1.723,
+          "bias_pct": -0.0032,
+          "within_5_pct_20_plus": 94.643,
+          "p90_pct_20_plus": 3.451,
+          "worst_abs_tokens": 4203,
+          "wape_by_input": {
+            "grouped32000": 1.5207,
+            "interleaved32000": 1.9254
+          }
+        },
+        "tokenx": {
+          "ns": 3739223.7083,
+          "uJ": 26295.4949107,
+          "J_per_million_input_tokens": 0.82126416,
+          "cores": 1.015,
+          "cpu_ns": 3795990.821,
+          "instructions": 104913981.0,
+          "cycles": 16271385.9,
+          "process_ns": [
+            3760830.8571,
+            3739223.7083,
+            3679360.8631
+          ],
+          "process_uJ": [
+            26295.4949107,
+            26411.8062798,
+            26151.7031548
+          ],
+          "wape": 5.1229,
+          "bias_pct": -0.683,
+          "within_5_pct_20_plus": 60.714,
+          "p90_pct_20_plus": 10.64,
+          "worst_abs_tokens": 6985,
+          "wape_by_input": {
+            "grouped32000": 5.1229,
+            "interleaved32000": 5.1229
+          }
+        }
+      }
+    },
+    "128000": {
+      "files": {
+        "grouped128000.json": "161a3f3f5dd6ecea52d146ac557c217e5604e4ecaffe61c7e5ee720645abb3ca",
+        "interleaved128000.json": "c747665b739b1d652a792e4097cf46243225b595490e7cafa9a70f796aa9854a"
+      },
+      "calls": 40,
+      "input_bytes": 24052752,
+      "input_tokens": 5120754,
+      "at_least_20": 40,
+      "max_idle_50ms_nj": {
+        "parallel": 0,
+        "serial": 0,
+        "node": 0
+      },
+      "min_batch_ms": {
+        "parallel": 88.51,
+        "serial": 87.12,
+        "node": 604.59
+      },
+      "methods": {
+        "floor": {
+          "ns": 0.7195,
+          "uJ": 0.0038916,
+          "J_per_million_input_tokens": 3e-08,
+          "cores": 0.993,
+          "cpu_ns": 0.71,
+          "instructions": 13.1,
+          "cycles": 3.0,
+          "process_ns": [
+            0.7195,
+            0.7152,
+            0.7219
+          ],
+          "process_uJ": [
+            0.003932,
+            0.0037996,
+            0.0038916
+          ]
+        },
+        "bytes4": {
+          "ns": 0.7182,
+          "uJ": 0.0042171,
+          "J_per_million_input_tokens": 3e-08,
+          "cores": 0.995,
+          "cpu_ns": 0.718,
+          "instructions": 15.1,
+          "cycles": 3.1,
+          "process_ns": [
+            0.7182,
+            0.7215,
+            0.7102
+          ],
+          "process_uJ": [
+            0.0041421,
+            0.0042171,
+            0.0042823
+          ],
+          "wape": 17.4282,
+          "bias_pct": 17.4282,
+          "within_5_pct_20_plus": 5.0,
+          "p90_pct_20_plus": 42.858,
+          "worst_abs_tokens": 68368,
+          "wape_by_input": {
+            "grouped128000": 17.4282,
+            "interleaved128000": 17.4282
+          }
+        },
+        "chars4": {
+          "ns": 18131.9814,
+          "uJ": 139.0976004,
+          "J_per_million_input_tokens": 0.00108654,
+          "cores": 0.996,
+          "cpu_ns": 18056.967,
+          "instructions": 289666.7,
+          "cycles": 77146.1,
+          "process_ns": [
+            18419.3527,
+            18131.9814,
+            18126.7362
+          ],
+          "process_uJ": [
+            140.001889,
+            139.0976004,
+            138.3864621
+          ],
+          "wape": 8.0891,
+          "bias_pct": 2.5214,
+          "within_5_pct_20_plus": 35.0,
+          "p90_pct_20_plus": 14.611,
+          "worst_abs_tokens": 32845,
+          "wape_by_input": {
+            "grouped128000": 8.0891,
+            "interleaved128000": 8.0891
+          }
+        },
+        "v1": {
+          "ns": 630.8002,
+          "uJ": 3.9264496,
+          "J_per_million_input_tokens": 3.067e-05,
+          "cores": 0.998,
+          "cpu_ns": 626.762,
+          "instructions": 15830.1,
+          "cycles": 2653.2,
+          "process_ns": [
+            631.8317,
+            630.8002,
+            617.3156
+          ],
+          "process_uJ": [
+            3.9486932,
+            3.9264496,
+            3.9246462
+          ],
+          "wape": 4.6474,
+          "bias_pct": 2.0746,
+          "within_5_pct_20_plus": 60.0,
+          "p90_pct_20_plus": 8.99,
+          "worst_abs_tokens": 15810,
+          "wape_by_input": {
+            "grouped128000": 4.0846,
+            "interleaved128000": 5.2102
+          }
+        },
+        "tiny": {
+          "ns": 180.5456,
+          "uJ": 1.2382084,
+          "J_per_million_input_tokens": 9.67e-06,
+          "cores": 0.998,
+          "cpu_ns": 180.274,
+          "instructions": 4275.3,
+          "cycles": 771.2,
+          "process_ns": [
+            178.364,
+            182.3514,
+            180.5456
+          ],
+          "process_uJ": [
+            1.2472232,
+            1.2382084,
+            1.2379367
+          ],
+          "wape": 6.724,
+          "bias_pct": 1.7824,
+          "within_5_pct_20_plus": 45.0,
+          "p90_pct_20_plus": 12.884,
+          "worst_abs_tokens": 26997,
+          "wape_by_input": {
+            "grouped128000": 6.4978,
+            "interleaved128000": 6.9502
+          }
+        },
+        "fast": {
+          "ns": 559.7489,
+          "uJ": 3.9687051,
+          "J_per_million_input_tokens": 3.1e-05,
+          "cores": 0.997,
+          "cpu_ns": 554.991,
+          "instructions": 14611.9,
+          "cycles": 2373.4,
+          "process_ns": [
+            559.7489,
+            551.3802,
+            560.6695
+          ],
+          "process_uJ": [
+            4.0054759,
+            3.9687051,
+            3.9506753
+          ],
+          "wape": 3.2411,
+          "bias_pct": 1.5978,
+          "within_5_pct_20_plus": 85.0,
+          "p90_pct_20_plus": 6.829,
+          "worst_abs_tokens": 22776,
+          "wape_by_input": {
+            "grouped128000": 3.2305,
+            "interleaved128000": 3.2518
+          }
+        },
+        "balanced": {
+          "ns": 8293.3058,
+          "uJ": 53.9370483,
+          "J_per_million_input_tokens": 0.00042132,
+          "cores": 0.997,
+          "cpu_ns": 8265.453,
+          "instructions": 209689.3,
+          "cycles": 35334.6,
+          "process_ns": [
+            8293.3058,
+            7951.258,
+            8365.5452
+          ],
+          "process_uJ": [
+            54.9166177,
+            53.8247663,
+            53.9370483
+          ],
+          "wape": 1.1879,
+          "bias_pct": 0.5893,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 2.398,
+          "worst_abs_tokens": 3755,
+          "wape_by_input": {
+            "grouped128000": 1.1403,
+            "interleaved128000": 1.2355
+          }
+        },
+        "full": {
+          "ns": 164370.4438,
+          "uJ": 1243.0860875,
+          "J_per_million_input_tokens": 0.00971018,
+          "cores": 0.995,
+          "cpu_ns": 163557.878,
+          "instructions": 5038083.1,
+          "cycles": 697796.3,
+          "process_ns": [
+            164370.4438,
+            166052.7083,
+            163143.6117
+          ],
+          "process_uJ": [
+            1254.6266031,
+            1243.0860875,
+            1236.5197922
+          ],
+          "wape": 0.6392,
+          "bias_pct": 0.3819,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 1.283,
+          "worst_abs_tokens": 1885,
+          "wape_by_input": {
+            "grouped128000": 0.6392,
+            "interleaved128000": 0.6392
+          }
+        },
+        "dense512": {
+          "ns": 282.0444,
+          "uJ": 1.9711464,
+          "J_per_million_input_tokens": 1.54e-05,
+          "cores": 0.998,
+          "cpu_ns": 281.421,
+          "instructions": 7221.3,
+          "cycles": 1201.7,
+          "process_ns": [
+            282.0444,
+            286.3396,
+            281.2607
+          ],
+          "process_uJ": [
+            1.9835692,
+            1.9711464,
+            1.9655104
+          ],
+          "wape": 6.3087,
+          "bias_pct": 1.9044,
+          "within_5_pct_20_plus": 50.0,
+          "p90_pct_20_plus": 12.949,
+          "worst_abs_tokens": 23135,
+          "wape_by_input": {
+            "grouped128000": 5.8729,
+            "interleaved128000": 6.7445
+          }
+        },
+        "dense1024": {
+          "ns": 463.5428,
+          "uJ": 3.3920615,
+          "J_per_million_input_tokens": 2.65e-05,
+          "cores": 0.995,
+          "cpu_ns": 460.963,
+          "instructions": 13304.5,
+          "cycles": 1961.2,
+          "process_ns": [
+            463.5428,
+            452.6072,
+            464.6497
+          ],
+          "process_uJ": [
+            3.3953737,
+            3.3920615,
+            3.3500525
+          ],
+          "wape": 5.5972,
+          "bias_pct": 1.8376,
+          "within_5_pct_20_plus": 55.0,
+          "p90_pct_20_plus": 11.765,
+          "worst_abs_tokens": 20475,
+          "wape_by_input": {
+            "grouped128000": 5.343,
+            "interleaved128000": 5.8515
+          }
+        },
+        "dense2048": {
+          "ns": 907.2104,
+          "uJ": 6.6471069,
+          "J_per_million_input_tokens": 5.192e-05,
+          "cores": 0.995,
+          "cpu_ns": 904.343,
+          "instructions": 26400.5,
+          "cycles": 3863.2,
+          "process_ns": [
+            901.5372,
+            916.4794,
+            907.2104
+          ],
+          "process_uJ": [
+            6.6857086,
+            6.6471069,
+            6.595017
+          ],
+          "wape": 3.1103,
+          "bias_pct": 0.8569,
+          "within_5_pct_20_plus": 85.0,
+          "p90_pct_20_plus": 5.633,
+          "worst_abs_tokens": 18707,
+          "wape_by_input": {
+            "grouped128000": 3.0468,
+            "interleaved128000": 3.1737
+          }
+        },
+        "wide": {
+          "ns": 1116.2244,
+          "uJ": 7.7255418,
+          "J_per_million_input_tokens": 6.035e-05,
+          "cores": 0.992,
+          "cpu_ns": 1104.624,
+          "instructions": 28983.6,
+          "cycles": 4691.8,
+          "process_ns": [
+            1116.2244,
+            1093.9968,
+            1142.4025
+          ],
+          "process_uJ": [
+            7.746602,
+            7.7255418,
+            7.6971258
+          ],
+          "wape": 2.0344,
+          "bias_pct": 0.6095,
+          "within_5_pct_20_plus": 97.5,
+          "p90_pct_20_plus": 4.354,
+          "worst_abs_tokens": 8932,
+          "wape_by_input": {
+            "grouped128000": 2.1741,
+            "interleaved128000": 1.8948
+          }
+        },
+        "middle": {
+          "ns": 2241.1389,
+          "uJ": 15.5622896,
+          "J_per_million_input_tokens": 0.00012156,
+          "cores": 0.996,
+          "cpu_ns": 2230.969,
+          "instructions": 57733.0,
+          "cycles": 9569.4,
+          "process_ns": [
+            2323.6031,
+            2241.1389,
+            2214.1303
+          ],
+          "process_uJ": [
+            15.6956073,
+            15.5622896,
+            15.4911006
+          ],
+          "wape": 2.1816,
+          "bias_pct": 1.2621,
+          "within_5_pct_20_plus": 92.5,
+          "p90_pct_20_plus": 4.425,
+          "worst_abs_tokens": 8558,
+          "wape_by_input": {
+            "grouped128000": 1.7992,
+            "interleaved128000": 2.5639
+          }
+        },
+        "regular": {
+          "ns": 724015.3688,
+          "uJ": 23779.7044187,
+          "J_per_million_input_tokens": 0.18575159,
+          "cores": 10.107,
+          "cpu_ns": 7346651.3,
+          "instructions": 51321236.0,
+          "cycles": 31333293.6,
+          "process_ns": [
+            749273.7,
+            724015.3688,
+            715432.0312
+          ],
+          "process_uJ": [
+            23466.1451812,
+            24149.9672625,
+            23779.7044187
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped128000": 0.0,
+            "interleaved128000": 0.0
+          }
+        },
+        "sampled": {
+          "ns": 463907.9875,
+          "uJ": 11333.5123,
+          "J_per_million_input_tokens": 0.08853003,
+          "cores": 11.371,
+          "cpu_ns": 5297991.492,
+          "instructions": 22234396.1,
+          "cycles": 22648564.7,
+          "process_ns": [
+            481831.25,
+            458962.915,
+            463907.9875
+          ],
+          "process_uJ": [
+            11258.2595583,
+            11450.551825,
+            11333.5123
+          ],
+          "wape": 0.736,
+          "bias_pct": 0.2512,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 1.427,
+          "worst_abs_tokens": 3648,
+          "wape_by_input": {
+            "grouped128000": 0.6735,
+            "interleaved128000": 0.7984
+          }
+        },
+        "serial_regular": {
+          "ns": 4947992.7,
+          "uJ": 23907.815225,
+          "J_per_million_input_tokens": 0.1867523,
+          "cores": 0.997,
+          "cpu_ns": 4932923.95,
+          "instructions": 42266674.6,
+          "cycles": 21171702.8,
+          "process_ns": [
+            6707665.625,
+            4947992.7,
+            4732461.45
+          ],
+          "process_uJ": [
+            22017.675325,
+            23907.815225,
+            24705.152575
+          ],
+          "wape": 0.0,
+          "bias_pct": 0.0,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 0.0,
+          "worst_abs_tokens": 0,
+          "wape_by_input": {
+            "grouped128000": 0.0,
+            "interleaved128000": 0.0
+          }
+        },
+        "serial_sampled": {
+          "ns": 1252450.6917,
+          "uJ": 6164.368575,
+          "J_per_million_input_tokens": 0.04815204,
+          "cores": 0.994,
+          "cpu_ns": 1245697.567,
+          "instructions": 10146617.7,
+          "cycles": 5315112.8,
+          "process_ns": [
+            1439896.3625,
+            1252450.6917,
+            1218394.7875
+          ],
+          "process_uJ": [
+            6458.9327875,
+            6042.37155,
+            6164.368575
+          ],
+          "wape": 0.736,
+          "bias_pct": 0.2512,
+          "within_5_pct_20_plus": 100.0,
+          "p90_pct_20_plus": 1.427,
+          "worst_abs_tokens": 3648,
+          "wape_by_input": {
+            "grouped128000": 0.6735,
+            "interleaved128000": 0.7984
+          }
+        },
+        "tokenx": {
+          "ns": 15836854.175,
+          "uJ": 113656.126175,
+          "J_per_million_input_tokens": 0.88780774,
+          "cores": 1.069,
+          "cpu_ns": 16891519.8,
+          "instructions": 451484672.6,
+          "cycles": 72073026.5,
+          "process_ns": [
+            16557910.4,
+            15658509.375,
+            15836854.175
+          ],
+          "process_uJ": [
+            111089.773475,
+            115091.789225,
+            113656.126175
+          ],
+          "wape": 5.6094,
+          "bias_pct": -1.1373,
+          "within_5_pct_20_plus": 60.0,
+          "p90_pct_20_plus": 10.907,
+          "worst_abs_tokens": 23341,
+          "wape_by_input": {
+            "grouped128000": 5.6094,
+            "interleaved128000": 5.6094
+          }
+        }
+      }
+    }
+  }
+}
