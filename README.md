@@ -40,6 +40,9 @@ The same study examines the best possible accuracy from length alone.
 The [application test](docs/four.md) compares the latest Rust candidates,
 Tocolo, TokenX, ToCount, TokenEstimate and ZLogic on 30,261 commands,
 messages and serialized tool definitions.
+The [short-request experiment](docs/pieces.md) tries a dictionary of
+common token pieces. Switching to it through 64 bytes achieved 3.33%
+weighted error on 44,911 new texts and a median 15.2× speedup vs Tocolo.
 See [adapter measurements](docs/distribution-lab.md) for Python and
 JavaScript call costs, package sizes and model switching.
 

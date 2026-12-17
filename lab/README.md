@@ -872,3 +872,33 @@ CPython 3.13.1, Node 22.17.0 and Go 1.27.4. The peer runner builds a
 temporary offline Go module and sets up pinned Python sources. Native
 measurements use the earlier time and CPU energy protocol. See the
 [results and limitations](../docs/four.md).
+
+### Recognizing pieces on short inputs
+
+Start with the previous application study. Keep all inputs under
+`target/experiments/panels/external`. In addition to MASSIVE, use
+[CLINC150](https://raw.githubusercontent.com/clinc/oos-eval/master/data/data_full.json)
+as `clinc.json`, [MBPP](https://raw.githubusercontent.com/google-research/google-research/master/mbpp/mbpp.jsonl)
+as `mbpp.jsonl` and the
+[second OASST1 partition](https://huggingface.co/datasets/OpenAssistant/oasst1/resolve/main/data/train-00000-of-00001-b42a775f407cee45.parquet)
+as `oasst-more.parquet`. The source and derived files are pinned by SHA-256.
+
+```sh
+"$PY_V2" lab/piece_fit.py
+"$PY_V2" lab/piece_fit.py --check
+python3 lab/piece_benchmark.py test validation
+"$PY_V2" lab/piece_report.py validation
+"$PY_V2" lab/piece_inputs.py
+python3 lab/piece_references.py
+python3 lab/piece_benchmark.py requests
+"$PY_V2" lab/piece_report.py accuracy
+python3 lab/piece_benchmark.py measure
+"$PY_V2" lab/piece_report.py report
+"$PY_V2" lab/piece_report.py report --check
+```
+
+Run `measure` on an idle Mac. The offline builder itself uses only the
+standard library, the calibration byte stream and observed starts. Every
+terminal is verified after compaction. Keep the byte dictionaries and
+per-text outputs private under `target/lab/boundary/pieces`.
+See [experiments and limitations](../docs/pieces.md).
