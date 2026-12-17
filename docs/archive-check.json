@@ -1,0 +1,148 @@
+{
+  "consumer": "0f8ca9c45b820aa4e71bcfa5cf8ed01237c22cd191ef0b30e7cc4b99dafb88d6",
+  "driver": "43cd0046a422a1630caf1cb117e75bb42499a998995776c6e891a397c92f7693",
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "inputs": {
+    "everyday": {
+      "everyday.json": "ff2446c6ff1b4b0484d393e7bdd92413a2c736b4b3ad0e3c44c17e8691b80d54"
+    },
+    "longform": {
+      "longform.json": "942a523d41a7da2f77fd1e022e5b6c52a2452b8d455cb8b2c9c80438cccef0bc"
+    }
+  },
+  "cases": {
+    "o200k": {
+      "archive": "d2e440971611df15e10f3ca0aaa4b027a2780fe29922ecae27c2c4987f5cf7cf",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "cl100k": {
+      "archive": "c374a3d746397b25a85f372ae306ea19ce9aeae58938957e311aadd0159da9b6",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "gemma4": {
+      "archive": "9a133c68e6a287e28224fc1a6505c3da0cee7f849ad47ec07d3044b9a342e45d",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "llama3": {
+      "archive": "3a5f1593e45a9859b6e57a27f9e93f959d9ec43da9bc3d74ef31158d425f37ea",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "llama4": {
+      "archive": "1e4fb9c44c61cc71df57cd87cc196e815d069403a2b23af6b9b408f86b1aac37",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "qwen3": {
+      "archive": "329094d758a4d57da97b7633badb6b90f143501982562b855fb8b52cf2b05ffd",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "qwen3.5": {
+      "archive": "3b5c2b24d355d11b9684bff770f2583c2afe45f178afa49c9a37ee0779ebdbe5",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "qwen4": {
+      "archive": "976fe5c9dabac17cd4e0a0612f539c5ab891739206d329e5edf2c8ba2331e2da",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "deepseek": {
+      "archive": "d757f9e35b058149e70030d85ecf34ff6d35307ba8bdce57f26d264932bd307d",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "mistral-legacy": {
+      "archive": "ee2fc12dba47ff3e258cd0bf533c1eac9db7d1c52e04e5391a54ae182ce4c1c0",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "mistral": {
+      "archive": "041b3abaac2e6a89eb1ae1652df59d35a3d5b2a0f269f3ccfc5f44beb710860c",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "kimi": {
+      "archive": "ade3e02e20ed3568280fcdb04fb3e9e5512537c51cffa273680bd085a0aeef68",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "glm5": {
+      "archive": "58b3395c325abee2e9389471ab6ba2dbf2ccd7e68c5a4344e79850d4b9ec649f",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "minimax": {
+      "archive": "f3f819b2927dbe513e626bcd1d045ec64517f2d31bc72d8d73da6e2d032c174b",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "command-a": {
+      "archive": "2428a727f3c9786663d432797c3aff13cd5ccc619cce9be52c9f63680e5b3086",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "command-a-plus": {
+      "archive": "1b16ec2112fef55db3e234e0a4a39db82031e3210c037b31f5d32d075cf12255",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "mistral-large": {
+      "archive": "cb523a621008ec91a05df138e7fe47523a6c047a0be4979b431b3720547db7e2",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "glm4": {
+      "archive": "cc6ecb89ccb221d5911776b26b2b5e8af0bf9844a9ac842b7462754f33b0d738",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    },
+    "mistral-small-3.1": {
+      "archive": "7db443040e098093f961a0afaea506c56f1caa110fffc080efcf4bbb227845ae",
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309
+      }
+    }
+  }
+}
