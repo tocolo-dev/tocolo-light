@@ -1,0 +1,313 @@
+{
+  "reference": "aeb5862095ad4af98f802563f786329bfdb76568",
+  "sources": {
+    "selective.rs": "b3d114ccb860a554985da4924079f00847cf0dc68259f49f8b460c52721b3e54",
+    "selective_preview.py": "b1329fbc17b473baf608141e577b49418a1060b9158d9009c94b7bb45125032f",
+    "selective_consumer.rs": "b3b3519232c72bb6ea77d1fe51cfe5c9e5d6eb19805e2ee98f4ba8ff302e2410",
+    "multirate.rs": "0825e1ccdb49158646fadadd916645529020c07e28b49e190d8e48ef2ed68ec1"
+  },
+  "predictions": {
+    "everyday": {
+      "everyday.json": "ff2446c6ff1b4b0484d393e7bdd92413a2c736b4b3ad0e3c44c17e8691b80d54"
+    },
+    "longform": {
+      "longform.json": "942a523d41a7da2f77fd1e022e5b6c52a2452b8d455cb8b2c9c80438cccef0bc"
+    },
+    "documents": {
+      "inputs.json": "20883f4c6c0468a770f0a793b5ee54746a4b717747d7353968128ecb50f30f93"
+    },
+    "confirm": {
+      "inputs.json": "6504affb3b1dbc20c8e3abf146c14bcdbcd17c04d27b5fd46da6061061b388da"
+    },
+    "syntax": {
+      "inputs.json": "e86125699cd6fab42451216758cbdd122f40afa1112345a6f97d830c3402dc0c"
+    }
+  },
+  "archives": [
+    {
+      "family": "o200k",
+      "example_model": "gpt-5.5",
+      "sha256": "77463ef851b78cc44356873d890bb167fe301473e44f519a7409605e7094cf4b",
+      "archive": "tocolo-light-selective-o200k.zip",
+      "bytes": 19135688,
+      "unpacked_bytes": 38035616,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "cl100k",
+      "example_model": "gpt-4",
+      "sha256": "ec2d6b44ac4d3b42ef880f9498087d4ace116c5f418a5d12de74cfb3cb4eec5a",
+      "archive": "tocolo-light-selective-cl100k.zip",
+      "bytes": 18508763,
+      "unpacked_bytes": 38035618,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "gemma4",
+      "example_model": "google/gemma-4-31B-it",
+      "sha256": "a73021f7a2669bfb3fbc7e2429ee3185f322c83f894a19ccb24914a220683330",
+      "archive": "tocolo-light-selective-gemma4.zip",
+      "bytes": 19099556,
+      "unpacked_bytes": 38035618,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "llama3",
+      "example_model": "meta-llama/Llama-3.1-8B-Instruct",
+      "sha256": "62051d407c2db1ef22baccf21dc56be1b37d21ed3f29ec98d2d955c6c33994af",
+      "archive": "tocolo-light-selective-llama3.zip",
+      "bytes": 18953814,
+      "unpacked_bytes": 38035618,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "llama4",
+      "example_model": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+      "sha256": "a9648311fca85576d80052b5338d4895f8e59c0e5bc89f332267931f212aa61c",
+      "archive": "tocolo-light-selective-llama4.zip",
+      "bytes": 19193009,
+      "unpacked_bytes": 38035618,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "qwen3",
+      "example_model": "Qwen/Qwen3-8B",
+      "sha256": "f15809a70c8bf2cec091c4a5aaf94c71ce63a21b4c735676b5fa97de63c5a4eb",
+      "archive": "tocolo-light-selective-qwen3.zip",
+      "bytes": 18977740,
+      "unpacked_bytes": 38035616,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "qwen3.5",
+      "example_model": "Qwen/Qwen3.5-9B",
+      "sha256": "8d3efeaeae7d802f67ca51419472e8c0d0a0ed5e7f03568e1f05f13dd6e0387d",
+      "archive": "tocolo-light-selective-qwen3.5.zip",
+      "bytes": 19142965,
+      "unpacked_bytes": 38035620,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "qwen4",
+      "example_model": "Qwen/Qwen4-35B-A3B",
+      "sha256": "101282d846c51ee88696c45fdf7947446a9d030da79dcc325abb5919ef450e10",
+      "archive": "tocolo-light-selective-qwen4.zip",
+      "bytes": 19098805,
+      "unpacked_bytes": 38035616,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "deepseek",
+      "example_model": "deepseek-ai/DeepSeek-V3",
+      "sha256": "747366505097a4387d2c8e76dba9e95496dcce9a508856ba5b2f23bdb2e3c36e",
+      "archive": "tocolo-light-selective-deepseek.zip",
+      "bytes": 18988636,
+      "unpacked_bytes": 38035622,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "mistral-legacy",
+      "example_model": "mistralai/Mistral-7B-Instruct-v0.3",
+      "sha256": "e81a2b804020005f9fb3be63805209820e68cd2a45765048089d3c3bdb9c762d",
+      "archive": "tocolo-light-selective-mistral-legacy.zip",
+      "bytes": 19221195,
+      "unpacked_bytes": 38035634,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "mistral",
+      "example_model": "mistralai/Mistral-Small-4-119B-2603",
+      "sha256": "ec1234b70eab10a477311dd08ffc5348892bccab71636e50f56b8b67ca51b354",
+      "archive": "tocolo-light-selective-mistral.zip",
+      "bytes": 18976628,
+      "unpacked_bytes": 38035620,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "kimi",
+      "example_model": "moonshotai/Kimi-K2.6",
+      "sha256": "50237bdb0fe0f481405df633ebe80e69dd01e77e61685988a9b32be80de6a847",
+      "archive": "tocolo-light-selective-kimi.zip",
+      "bytes": 18968096,
+      "unpacked_bytes": 38035614,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "glm5",
+      "example_model": "zai-org/GLM-5",
+      "sha256": "32094574e6ce101a6048b0b54baf475b88010945fc3998e2f5e53e9b47516242",
+      "archive": "tocolo-light-selective-glm5.zip",
+      "bytes": 19013802,
+      "unpacked_bytes": 38035614,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "minimax",
+      "example_model": "MiniMaxAI/MiniMax-M2",
+      "sha256": "22c10a73deee0a85e97e3b57d2642c6688a4ffd5a8c1e2251afc80cd11c97587",
+      "archive": "tocolo-light-selective-minimax.zip",
+      "bytes": 19051967,
+      "unpacked_bytes": 38035620,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "command-a",
+      "example_model": "command-a-03-2025",
+      "sha256": "3d724834f44933025f5b0ccd1d899e7083f073c85c433cb31aa4fada624d28d0",
+      "archive": "tocolo-light-selective-command-a.zip",
+      "bytes": 19000130,
+      "unpacked_bytes": 38035624,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "command-a-plus",
+      "example_model": "command-a-plus-05-2026",
+      "sha256": "efa72672ae84cc8844ed870327da17445882ac1199be4e025edcae9cf9c2628a",
+      "archive": "tocolo-light-selective-command-a-plus.zip",
+      "bytes": 19172182,
+      "unpacked_bytes": 38035634,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "mistral-large",
+      "example_model": "mistralai/Mistral-Large-4-1T-A52B",
+      "sha256": "33435bcbcee23a94710f0a5f795cfe74357818c9d40a3b2f00b8816a1ec3cf35",
+      "archive": "tocolo-light-selective-mistral-large.zip",
+      "bytes": 19228224,
+      "unpacked_bytes": 38035632,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "glm4",
+      "example_model": "zai-org/GLM-4.5",
+      "sha256": "278f35d0ac93f2d1721f811af26d6e4af3ed70369147e5b723f65a2c9ee07598",
+      "archive": "tocolo-light-selective-glm4.zip",
+      "bytes": 18942889,
+      "unpacked_bytes": 38035614,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    },
+    {
+      "family": "mistral-small-3.1",
+      "example_model": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+      "sha256": "a259238667ffbea6350621edbabc6d8d99fd5bbc37e847293a447cf4777ce4ab",
+      "archive": "tocolo-light-selective-mistral-small-3.1.zip",
+      "bytes": 18950117,
+      "unpacked_bytes": 38035640,
+      "verified_texts": {
+        "everyday": 13169,
+        "longform": 309,
+        "documents": 832,
+        "confirm": 2601,
+        "syntax": 50481
+      }
+    }
+  ]
+}
