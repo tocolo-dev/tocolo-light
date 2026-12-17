@@ -9,13 +9,13 @@ keywords = ["tokens", "tokenizer", "llm", "estimation", "no-std"]
 categories = ["text-processing", "algorithms", "no-std"]
 readme = "README.md"
 include = [
-    "Cargo.toml", "Cargo.lock", "build.rs", "README.md", "LICENSE", "NOTICE",
+    "Cargo.toml", "Cargo.lock", "build.rs", "/README.md", "LICENSE", "NOTICE",
     "src/**", "tests/*.rs", "tests/*.tsv", "examples/**", "docs/**",
-    "lab/README.md",
+    "lab/README.md", "bindings/js/README.md", "bindings/python/README.md",
 ]
 
 [workspace]
-members = ["bindings/native", "lab"]
+members = ["bindings/native", "lab/runner"]
 default-members = ["."]
 exclude = ["target/reference"]
 resolver = "3"

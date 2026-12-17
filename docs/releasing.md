@@ -20,13 +20,19 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-ligh
 cargo check --target wasm32-unknown-unknown --lib --locked --offline
 python3 scripts/headers.py --check
 cargo package --locked --offline -p tocolo-light
+python3 scripts/test_crate.py
 ```
 
+The crate check compares runtime files, reference cases, credits and
+documentation with the checkout. It runs the packaged Rust tests and
+builds a separate consumer of the v1 and v2 APIs. The private runner
+lives in `lab/runner` so that Cargo can include `lab/README.md`.
+
 Repeat the tests with the minimum supported Rust version. Also verify the
-packaged crate from `target/package`, the CLI with stdin and a file, and a
-fresh checkout without `target/` or `dist/`. The pinned source export for
-the lab is optional. Follow [the lab guide](../lab/README.md) to redo the
-calibration, reference checks, accuracy and timing reports.
+CLI with stdin and a file, and a fresh checkout without `target/` or `dist/`.
+The pinned source export for the lab is optional. Follow
+[the lab guide](../lab/README.md) to redo the calibration, reference checks,
+accuracy and timing reports.
 
 ## Test installed artifacts
 
