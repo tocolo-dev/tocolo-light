@@ -43,6 +43,8 @@ messages and serialized tool definitions.
 The [short-request experiment](docs/pieces.md) tries a dictionary of
 common token pieces. Switching to it through 64 bytes achieved 3.33%
 weighted error on 44,911 new texts and a median 15.2× speedup vs Tocolo.
+The [command study](docs/commands.md) tests improved handling of
+decomposed accents, repeated whitespace and box drawing characters.
 See [adapter measurements](docs/distribution-lab.md) for Python and
 JavaScript call costs, package sizes and model switching.
 

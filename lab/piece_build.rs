@@ -163,6 +163,16 @@ fn main() {
     };
     fs::write(&args[2], encode(&direct)).unwrap();
     fs::write(&args[3], encode(&inverse)).unwrap();
+    if let Some(path) = args.get(4) {
+        // Optional intermediate for deriving canonically equivalent forms
+        // of the aligned pieces. The caller uses a temporary directory.
+        let mut buf = Vec::new();
+        for (s, _) in forward {
+            buf.push(u8::try_from(s.len()).unwrap());
+            buf.extend_from_slice(s);
+        }
+        fs::write(path, buf).unwrap();
+    }
     println!("{} {} {}", bytes, direct.len() * 4, inverse.len() * 4);
 }
 

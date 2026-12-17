@@ -902,3 +902,35 @@ standard library, the calibration byte stream and observed starts. Every
 terminal is verified after compaction. Keep the byte dictionaries and
 per-text outputs private under `target/lab/boundary/pieces`.
 See [experiments and limitations](../docs/pieces.md).
+
+### Command training and Unicode variants
+
+This uses the same sources as the application and piece experiments. The
+new training rows come from MASSIVE's train split and synthetic formatting.
+The separate test uses development IDs and novel formatting lengths. The
+learning code never reads those test counts. All variants use the local
+reference revision. Use Python 3.12 for the pinned Unicode expansion.
+
+```sh
+"$PY_V2" lab/command_inputs.py
+"$PY_V2" lab/command_fit.py spans corrected direct
+"$PY_V2" lab/command_pieces.py
+"$PY_V2" lab/command_pieces.py --check
+python3 lab/command_references.py
+python3 lab/command_benchmark.py test validation
+"$PY_V2" lab/command_report.py validation
+python3 lab/command_benchmark.py challenge
+"$PY_V2" lab/command_report.py accuracy
+python3 lab/command_benchmark.py measure time-test
+"$PY_V2" lab/command_report.py report
+"$PY_V2" lab/command_report.py report --check
+printf 'Can we count the tokens in this new message?' |
+  python3 lab/command_benchmark.py count --model gpt-5.5
+```
+
+Use `--check` with the fitting tasks other than `spans` to refit in memory
+and verify the saved tables. The command runner reads the fitted tables and
+prints estimates from the compared methods. The timed commands require an
+idle Mac. They run four representative families on previous validation
+inputs and all 19 on the held-out commands and formatting. The
+[study](../docs/commands.md) gives the tradeoffs and observed failure cases.
