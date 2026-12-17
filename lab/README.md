@@ -1333,3 +1333,70 @@ python3 lab/splice_benchmark.py measure
 "$PY_V2" lab/splice_report.py report
 "$PY_V2" lab/splice_report.py report --check
 ```
+
+### Multi-family counting
+
+Use the revised tables and the frozen comparison above. The [transposed
+scanner](columns.rs) groups the inputs for the same lookup across multiple
+families. It uses a single set of six-byte fingerprints and checks the
+family order before running. The benchmark keeps a separate scalar
+copy to validate every output lane. In a deployment the transposed
+layout can replace the individual tables for the families in that group.
+
+```sh
+"$PY_V2" lab/columns_benchmark.py test assemble validation
+"$PY_V2" lab/columns_benchmark.py validation --check
+"$PY_V2" lab/columns_benchmark.py measure
+"$PY_V2" lab/columns_benchmark.py report
+"$PY_V2" lab/columns_benchmark.py report --check
+```
+
+See the [results](../docs/columns.md) for single-query model switching
+and estimating one prompt on multiple families. The latter times include
+materializing all answers. Startup, sorting and transposition are outside
+the loop.
+
+### Three and five lookups per block
+
+These [experiments](../docs/lean.md) keep the technical calibration set
+unchanged. The single-lookup baselines use the earlier fitting code with
+the same technical inputs. The two new fits jointly solve for coefficients
+over two pairs and a shared block correction. Interleaved even and odd
+alignments keep separate row boundaries, including empty second phases.
+
+```sh
+"$PY_V2" lab/lean_fit.py direct three five
+"$PY_V2" lab/lean_fit.py stride --group all
+"$PY_V2" lab/lean_fit.py direct three five --check
+"$PY_V2" lab/lean_fit.py stride --group all --check
+python3 lab/lean_benchmark.py test validation
+"$PY_V2" lab/lean_report.py validation
+"$PY_V2" lab/lean_report.py validation --check
+python3 lab/lean_benchmark.py measure
+"$PY_V2" lab/lean_report.py report
+"$PY_V2" lab/lean_report.py report --check
+```
+
+The benchmark only modifies the private copy of `block.rs`. This
+keeps all loop and sampling decisions fixed while varying how a tag
+is checked. The Rust tests cover all 16,777,216 combinations of slot
+values and incoming tags. The report checks every implementation
+against its control and independently recomputes the integer sums
+for ordinary unsampled inputs on four panels.
+
+### Structured stress inputs
+
+The [generator](structure_inputs.py) uses fixed seeds per source,
+target size and repetition. The 720 strings cover 15 categories.
+Some generators finish a record or JSON array after reaching the target
+size. Run after the field and four-byte block tests, with their frozen
+parameters and workers available. The actual [test](../docs/structure.md)
+checks every reference locally and reuses the frozen Rust executables.
+These synthetic cases are for testing only.
+
+```sh
+"$PY_V2" lab/structure_inputs.py
+python3 lab/structure.py reference score
+"$PY_V2" lab/structure.py report
+"$PY_V2" lab/structure.py report --check
+```
