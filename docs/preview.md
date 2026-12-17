@@ -20,7 +20,9 @@ No word list, merge ranks or tokenizer artifacts are needed.
 The **revised preview** adds a [technical calibration](stencil.md),
 groups eight pairs in the Balanced loop and can [reuse both sides of a
 prompt](splice.md). The [original preview](transfer.md) remains available
-for comparisons. Both have the same Fast and Balanced budgets.
+for comparisons. The [candidate](confirm.md) adds synthetic calibration
+and a [specific rule for GLM digit runs](numbers.md). All three have
+the same Fast and Balanced budgets.
 
 ## Try it in the prepared checkout
 
@@ -43,8 +45,17 @@ Use `python3 lab/preview.py --help` to list the families. Each build
 embeds one family. Unknown identifiers and mismatched families are errors.
 For a different family replace `o200k` in the build command and binary path.
 For the original build omit `--revised` and the `revised/` directory.
-For either source archive use the `package` directory and follow its README.
+For a source archive use the `package` directory and follow its README.
 The [stable CLI and adapters](../README.md) continue to work as before.
+
+The candidate has a separate [build and test procedure](../lab/README.md#synthetic-training-and-independent-confirmation).
+To try that version after generating the parameters, run
+
+```sh
+python3 lab/machine_preview.py --family o200k --test
+bin=target/lab/preview/candidate/o200k/target/release/light-preview
+printf 'Describe this.' | "$bin" --model gpt-5.5
+```
 
 For a quick comparison in the prepared research checkout, pass one UTF-8
 prompt on standard input. This also needs the pinned Cargo lockfile and
@@ -54,6 +65,7 @@ in memory. It prints counts, never the supplied text.
 
 ```sh
 printf 'Hello, 世界! 🌱' | python3 lab/try_preview.py --revised --reference
+printf '20394827109' | python3 lab/try_preview.py --candidate --family glm5 --reference
 printf 'SELECT price FROM catalog' | python3 lab/try_preview.py --family qwen4 --json
 ```
 
@@ -61,6 +73,37 @@ The two division rules round up. Trailing newlines count, so `printf`
 and `echo` can produce different results. Compilation and startup make
 this a correctness check. Use the [Rust measurements](field.md) for
 per-call speed.
+
+### Two strings with the same length
+
+Each string below contains 62 ASCII characters. The division rules
+have to give them the same estimate. The o200k tokenizer counts
+**12** tokens in the request and **40** in the hexadecimal string.
+
+```sh
+printf '%s' 'Please summarize this report and list three next steps for me.' | python3 lab/try_preview.py --candidate --reference
+printf '%s' '3e23a8a1a494336e4f45c14170afef8a1427dc9e8341f99b9e83193a4cbca7' | python3 lab/try_preview.py --candidate --reference
+```
+
+| Text | Divide by four | Candidate Fast | Candidate Balanced | Actual |
+| --- | ---: | ---: | ---: | ---: |
+| Request | 16 | 12 | 13 | 12 |
+| Hexadecimal | 16 | 40 | 40 | 40 |
+
+These two examples illustrate the limitation of length. Use the
+[independent test](confirm.md) to compare accuracy.
+
+### Size on disk
+
+The private candidate source archives for o200k, Llama 4, Gemma 4,
+Qwen 4, GLM-4 and GLM-5 occupy 18.06–18.30 MiB each, 36.26 MiB
+uncompressed. They include the local Light dependency and comparison
+tables. The candidate's own source subtree accounts for 11.00–11.24 MiB
+compressed. The release CLI on macOS arm64 is 24.67 MiB. A published
+wrapper could package a single family separately. These numbers
+describe the prepared research build. Resident memory can differ.
+
+### Combining text and media
 
 For mixed input, supply a model ID for which both the selected family
 and a [media rule](media-lab.md) exist. A text alias alone does not

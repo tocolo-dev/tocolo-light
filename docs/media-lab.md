@@ -77,21 +77,27 @@ workloads. No additional provider calls were made.
 | --- | ---: | ---: | ---: | ---: |
 | Bytes ÷ 4 | 30.48% | 4.67% | 32.82% | 9.91% |
 | V2 Balanced | 4.44% | 0.68% | 4.61% | 1.39% |
-| Preview Fast | 3.07% | 0.47% | 3.01% | 0.91% |
-| Preview Balanced | 2.70% | 0.41% | 2.62% | 0.79% |
+| Original Fast | 3.07% | 0.47% | 3.01% | 0.91% |
+| Original Balanced | 2.70% | 0.41% | 2.62% | 0.79% |
+| Revised Fast | 2.93% | 0.45% | 2.90% | 0.88% |
+| Revised Balanced | 2.53% | 0.39% | 2.50% | 0.76% |
+| Candidate Fast | 2.88% | 0.44% | 2.84% | 0.86% |
+| Candidate Balanced | 2.49% | 0.38% | 2.45% | 0.74% |
 
-All four methods get the same media count. The first row illustrates how
+All rows use the same media count. The first row illustrates how
 even a large text error can disappear into an image-heavy total. The
 absolute number of missed tokens stays exactly the same when we include
 the attachments. These figures pool all cases in each panel.
 
-Both preview modes reproduced the processor and documented examples
+In all three versions, both modes reproduced the processor and documented examples
 above through the CLI, including rejections. We also tested a request
 combining two images, a video with sound and additional audio, then
 checked that a silent track contributes no audio tokens. That test uses
 the Gemini 3.5 Flash formula. Only the earlier Gemini 3 Flash Preview
-recordings above supply video usage evidence. See the [aggregate
-preview results](preview-media.json) and [runner](../lab/preview_media.py).
+recordings above supply video usage evidence. The [runner](../lab/preview_media.py)
+verifies the Rust and CLI counts and saves separate reports for the
+[original](preview-media.json), [revised](revised-media.json) and
+[candidate](candidate-media.json) previews.
 
 ## Supported inputs
 
