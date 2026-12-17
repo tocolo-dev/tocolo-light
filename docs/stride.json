@@ -2137,6 +2137,235 @@
       }
     }
   },
+  "combined_gpt_4o": {
+    "groups": [
+      "mix-gpt-4o",
+      "new-gpt-4o",
+      "reserved-gpt-4o"
+    ],
+    "calls": 100270,
+    "tokens": 9943870,
+    "at_least_20": 56373,
+    "methods": {
+      "bytes4": {
+        "wape": 30.6834,
+        "bias_pct": -1.3409,
+        "within_5_pct_20_plus": 9.966,
+        "p90_pct_20_plus": 50.794,
+        "worst_abs_tokens": 4700,
+        "ns": 0.6664,
+        "uJ": 0.0047803
+      },
+      "chars4": {
+        "wape": 29.0095,
+        "bias_pct": -11.9285,
+        "within_5_pct_20_plus": 9.505,
+        "p90_pct_20_plus": 49.231,
+        "worst_abs_tokens": 5262,
+        "ns": 22.0108,
+        "uJ": 0.159448
+      },
+      "stride3_small": {
+        "wape": 4.2773,
+        "bias_pct": 0.1857,
+        "within_5_pct_20_plus": 63.63,
+        "p90_pct_20_plus": 9.615,
+        "worst_abs_tokens": 761,
+        "ns": 45.0129,
+        "uJ": 0.3336087
+      },
+      "stride3": {
+        "wape": 4.1824,
+        "bias_pct": 0.1943,
+        "within_5_pct_20_plus": 63.839,
+        "p90_pct_20_plus": 9.557,
+        "worst_abs_tokens": 722,
+        "ns": 47.1253,
+        "uJ": 0.355035
+      },
+      "fast": {
+        "wape": 4.0652,
+        "bias_pct": 0.0806,
+        "within_5_pct_20_plus": 65.375,
+        "p90_pct_20_plus": 10.0,
+        "worst_abs_tokens": 1025,
+        "ns": 66.4044,
+        "uJ": 0.4839602
+      },
+      "balanced": {
+        "wape": 3.6465,
+        "bias_pct": -0.3417,
+        "within_5_pct_20_plus": 73.833,
+        "p90_pct_20_plus": 8.333,
+        "worst_abs_tokens": 917,
+        "ns": 115.8095,
+        "uJ": 0.863527
+      },
+      "switch512": {
+        "wape": 3.8138,
+        "bias_pct": -0.1072,
+        "within_5_pct_20_plus": 71.87,
+        "p90_pct_20_plus": 8.571,
+        "worst_abs_tokens": 1025,
+        "ns": 89.3611,
+        "uJ": 0.6832969
+      },
+      "direct_auto": {
+        "wape": 3.6861,
+        "bias_pct": -0.2361,
+        "within_5_pct_20_plus": 71.009,
+        "p90_pct_20_plus": 8.553,
+        "worst_abs_tokens": 1006,
+        "ns": 59.5316,
+        "uJ": 0.4542801
+      },
+      "corrected_auto": {
+        "wape": 3.2142,
+        "bias_pct": -0.1375,
+        "within_5_pct_20_plus": 79.412,
+        "p90_pct_20_plus": 7.202,
+        "worst_abs_tokens": 968,
+        "ns": 100.0018,
+        "uJ": 0.7533612
+      },
+      "regular": {
+        "wape": 0.0,
+        "bias_pct": 0.0,
+        "within_5_pct_20_plus": 100.0,
+        "p90_pct_20_plus": 0.0,
+        "worst_abs_tokens": 0,
+        "ns": 2521.7486,
+        "uJ": 15.9371385
+      },
+      "sampled": {
+        "wape": 0.0,
+        "bias_pct": 0.0,
+        "within_5_pct_20_plus": 100.0,
+        "p90_pct_20_plus": 0.0,
+        "worst_abs_tokens": 0,
+        "ns": 2542.9411,
+        "uJ": 16.1051204
+      },
+      "tokenx": {
+        "wape": 9.6302,
+        "bias_pct": -3.1438,
+        "within_5_pct_20_plus": 34.291,
+        "p90_pct_20_plus": 21.739,
+        "worst_abs_tokens": 2019,
+        "ns": 8793.3297,
+        "uJ": 66.0371101
+      }
+    },
+    "sensitivity": {
+      "source_tokens": {
+        "instructions": 1075696,
+        "languages": 634930,
+        "projects": 464928,
+        "functions": 64507,
+        "records": 603847,
+        "dialogue3": 850699,
+        "multilingual3": 849245,
+        "rust3": 917585,
+        "tables3": 1481697,
+        "exchange4": 799238,
+        "reading4": 1020711,
+        "source4": 396451,
+        "records4": 784336
+      },
+      "comparisons": {
+        "stride3_minus_fast": {
+          "lower_error_sources": 7,
+          "omit_one_percentage_points": {
+            "instructions": 0.0407,
+            "languages": 0.1055,
+            "projects": 0.1585,
+            "functions": 0.124,
+            "records": 0.1807,
+            "dialogue3": 0.0552,
+            "multilingual3": 0.0965,
+            "rust3": 0.1374,
+            "tables3": 0.0213,
+            "exchange4": 0.2164,
+            "reading4": 0.0966,
+            "source4": 0.1398,
+            "records4": 0.1363
+          }
+        },
+        "direct_auto_minus_fast": {
+          "lower_error_sources": 10,
+          "omit_one_percentage_points": {
+            "instructions": -0.4284,
+            "languages": -0.3848,
+            "projects": -0.3518,
+            "functions": -0.3685,
+            "records": -0.3428,
+            "dialogue3": -0.4216,
+            "multilingual3": -0.3902,
+            "rust3": -0.3039,
+            "tables3": -0.5832,
+            "exchange4": -0.2723,
+            "reading4": -0.3902,
+            "source4": -0.3671,
+            "records4": -0.343
+          }
+        },
+        "direct_auto_minus_balanced": {
+          "lower_error_sources": 8,
+          "omit_one_percentage_points": {
+            "instructions": -0.0563,
+            "languages": 0.0248,
+            "projects": 0.0664,
+            "functions": 0.0449,
+            "records": 0.1045,
+            "dialogue3": -0.0353,
+            "multilingual3": 0.0211,
+            "rust3": 0.1173,
+            "tables3": 0.0834,
+            "exchange4": 0.0439,
+            "reading4": 0.0106,
+            "source4": 0.0423,
+            "records4": 0.0448
+          }
+        },
+        "direct_auto_minus_switch512": {
+          "lower_error_sources": 10,
+          "omit_one_percentage_points": {
+            "instructions": -0.22,
+            "languages": -0.1257,
+            "projects": -0.0897,
+            "functions": -0.1207,
+            "records": -0.0738,
+            "dialogue3": -0.2019,
+            "multilingual3": -0.1275,
+            "rust3": -0.0285,
+            "tables3": -0.2794,
+            "exchange4": -0.0941,
+            "reading4": -0.1267,
+            "source4": -0.1059,
+            "records4": -0.0836
+          }
+        },
+        "corrected_auto_minus_balanced": {
+          "lower_error_sources": 13,
+          "omit_one_percentage_points": {
+            "instructions": -0.4779,
+            "languages": -0.452,
+            "projects": -0.4205,
+            "functions": -0.4252,
+            "records": -0.3877,
+            "dialogue3": -0.4626,
+            "multilingual3": -0.46,
+            "rust3": -0.4742,
+            "tables3": -0.3431,
+            "exchange4": -0.3851,
+            "reading4": -0.4676,
+            "source4": -0.4416,
+            "records4": -0.4194
+          }
+        }
+      }
+    }
+  },
   "reserved_exact": {
     "columns": [
       "bytes4",

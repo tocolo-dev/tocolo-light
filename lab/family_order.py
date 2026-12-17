@@ -20,12 +20,11 @@ from energy import (
 )
 from energy_report import errors, timing
 from profiles import PROFILES
-from stride_benchmark import EXACT, paths, tables
+from stride_benchmark import EXACT, paths
 from stride_report import reserved
 from v2_benchmark import native
 
 DIR = OUT / "order"
-NATIVE = OUT / "order-native"
 REPORT = ROOT / "docs/family-order.json"
 ORDERS = ("grouped", "rotating")
 OPS = (
@@ -37,16 +36,33 @@ OPS = (
     "corrected_auto",
     "paired",
 )
+SHARED_OPS = (
+    "fixed_o200k",
+    "fast",
+    "balanced",
+    "direct_auto",
+    "corrected_auto",
+    "averaged",
+    "shared",
+    "copied",
+    "small16",
+    "small18",
+)
 PASSES = 5
 
 
-def ordered():
+def shuffled_ids(n):
+    shuffled = list(range(n))
+    random.Random(58721).shuffle(shuffled)
+    return shuffled
+
+
+def ordered(shared=False):
     labels, *_ = reserved()
     texts = [s for p in paths("reserved", MODEL) for s in json.loads(p.read_bytes())]
     n = len(texts)
     assert n == len(labels) and n % len(EXACT) == 0
-    shuffled = list(range(n))
-    random.Random(58721).shuffle(shuffled)
+    shuffled = shuffled_ids(n)
     grouped = [j for i in range(len(EXACT)) for j in range(i, n, len(EXACT))]
     # A shuffled text always has the same family. Preserve the order of
     # each family's requests when collecting them into consecutive runs.
@@ -60,59 +76,77 @@ def ordered():
             [texts[shuffled[i]] for i in index], ensure_ascii=False
         ).encode()
         result[order] = (config, DIR / f"{order}.json", data)
+    if shared:
+        _, path, data = result["rotating"]
+        result["single"] = (f"grouped,{n},o200k", path, data)
     return result, truth, fixed, grouped
 
 
-def hashes():
+def hashes(shared=False):
+    keys = (
+        ("direct8", "corrected8", "shared", "small16", "small18")
+        if shared
+        else ("stride3", "direct8", "corrected8", "paired")
+    )
     weights = {}
+    if shared:
+        weights["shared-context.bin"] = digest(OUT / "shared-context.bin")
     for i in EXACT:
-        family = PROFILES[i][0]
-        weights.update(tables(family))
-        p = OUT / f"paired-{family}.bin"
-        weights[p.name] = digest(p)
+        for key in keys:
+            p = OUT / f"{key}-{PROFILES[i][0]}.bin"
+            weights[p.name] = digest(p)
     return weights
 
 
-def build():
+def build(shared=False):
+    folder = OUT / ("shared-native" if shared else "order-native")
     return native(
         False,
-        folder=NATIVE,
-        light=private_crate(NATIVE, boundary=True, stride=True),
-        source="family_order.rs",
+        folder=folder,
+        light=private_crate(folder, boundary=True, stride=not shared),
+        source="shared.rs" if shared else "family_order.rs",
         reference=False,
     )
 
 
-def measure():
-    exe = build()
-    orders, *_ = ordered()
+def measure(shared=False):
+    exe = build(shared)
+    orders, *_ = ordered(shared)
+    methods = SHARED_OPS if shared else OPS
+    folder = OUT / "shared" if shared else DIR
+    folder.mkdir(exist_ok=True)
+    names = (*ORDERS, "single") if shared else ORDERS
     for _, file, data in orders.values():
         put(file, data)
     read = meter()
-    weights = hashes()
+    weights = hashes(shared)
     for i in range(PASSES):
-        for name in ORDERS if i % 2 == 0 else reversed(ORDERS):
+        for name in names if i % 2 == 0 else reversed(names):
             config, file, _ = orders[name]
-            run = observe(name, str(exe), i, read, ROUNDS, MILLIS, [file], OPS, config)
+            run = observe(
+                name, str(exe), i, read, ROUNDS, MILLIS, [file], methods, config
+            )
             run["tables"] = weights
-            (DIR / f"{name}-{i}.json").write_text(json.dumps(run))
-    if weights != hashes():
+            (folder / f"{name}-{i}.json").write_text(json.dumps(run))
+    if weights != hashes(shared):
         raise ValueError("Changed weights")
 
 
-def report():
+def report(shared=False):
     if not __debug__:
         raise RuntimeError("Run with validation checks enabled")
-    orders, truth, fixed, grouped = ordered()
-    weights = hashes()
+    orders, truth, fixed, grouped = ordered(shared)
+    methods = SHARED_OPS if shared else OPS
+    folder = OUT / "shared" if shared else DIR
+    weights = hashes(shared)
     output, counts = {}, {}
     for name, (config, file, raw) in orders.items():
         assert file.read_bytes() == raw
         files = {file.name: digest(file)}
         runs = []
         for i in range(PASSES):
-            run = json.loads((DIR / f"{name}-{i}.json").read_bytes())
-            validate(run, name, config, i, files, weights, OPS)
+            run = json.loads((folder / f"{name}-{i}.json").read_bytes())
+            validate(run, name, config, i, files, weights, methods)
             if runs:
                 assert run["counts"] == runs[0]["counts"]
             runs.append(run)
@@ -125,16 +159,36 @@ def report():
             ),
             "methods": {
                 op: timing(
-                    runs, op, len(truth), sum(fixed if op == "fixed_o200k" else truth)
+                    runs,
+                    op,
+                    len(truth),
+                    sum(fixed if op == "fixed_o200k" or name == "single" else truth),
                 )
-                for op in OPS
+                for op in methods
             },
         }
+        if shared:
+            assert counts[name]["shared"] == counts[name]["copied"]
+            if name == "single":
+                assert counts[name]["fixed_o200k"] == counts[name]["corrected_auto"]
+            else:
+                old = json.loads((DIR / f"{name}-0.json").read_bytes())["counts"]
+                for op in old.keys() & counts[name].keys():
+                    assert counts[name][op] == old[op]
+            for op, values in counts[name].items():
+                target = fixed if op == "fixed_o200k" or name == "single" else truth
+                if name == "grouped":
+                    target = [target[i] for i in grouped]
+                output[name]["methods"][op].update(errors(target, values))
     accuracy = {}
-    for op in OPS:
+    for op in methods:
         v = counts["rotating"][op]
         assert counts["grouped"][op] == [v[i] for i in grouped]
         accuracy[op] = errors(fixed if op == "fixed_o200k" else truth, v)["wape"]
+        if shared:
+            assert all(
+                output[name]["methods"][op]["wape"] == accuracy[op] for name in ORDERS
+            )
     earlier = json.loads((ROOT / "docs/stride.json").read_bytes())
     assert (
         accuracy["fixed_o200k"]

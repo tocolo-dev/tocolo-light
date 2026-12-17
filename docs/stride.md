@@ -12,6 +12,49 @@ stride** is the low-cost candidate and **Corrected** is the accuracy
 candidate. **Direct** is worth keeping in the lab as a middle ground.
 The answer [changes when switching families](#switching-among-19-families).
 
+## All three GPT-4o mixtures
+
+Across **100,270 texts**, Direct took about half the time of Balanced and
+used **47% less CPU energy**. Its weighted error was 0.04 percentage
+points higher. Corrected improved on Balanced in all three measures.
+The three-byte stride was faster and used less energy than Fast, though
+it had 0.12 percentage points more error overall.
+
+| Method | Time per input | CPU J per million calls | Weighted error | Within 5% |
+| --- | ---: | ---: | ---: | ---: |
+| Known UTF-8 byte length / 4 | ~0.7 ns | 0.0048 | 30.68% | 10.0% |
+| Unicode scalar count / 4 | 22.0 ns | 0.159 | 29.01% | 9.5% |
+| Three-byte stride | 47.1 ns | 0.355 | 4.18% | 63.8% |
+| **Direct** | **59.5 ns** | **0.454** | **3.69%** | **71.0%** |
+| V2 Fast | 66.4 ns | 0.484 | 4.07% | 65.4% |
+| Balanced through 512 bytes, then Fast | 89.4 ns | 0.683 | 3.81% | 71.9% |
+| **Corrected** | **100.0 ns** | **0.753** | **3.21%** | **79.4%** |
+| V2 Balanced | 115.8 ns | 0.864 | 3.65% | 73.8% |
+| Regular Tocolo | 2,522 ns | 15.94 | 0% | 100% |
+| Tocolo sampled | 2,543 ns | 16.11 | 0% | 100% |
+| TokenX in Node | 8,793 ns | 66.04 | 9.63% | 34.3% |
+
+This combines the three mixtures below as validation. We pooled the
+individual absolute misses over 9,943,870 reference tokens. The last
+column counts the share of 56,373 inputs with 20 or more tokens that
+landed within 5% of their true count. Time and energy weight each
+mixture's measured costs by the number of calls. The 512-token blocks
+and constructed long contexts are separate tests.
+
+Direct and Corrected were 42.4× and 25.2× faster than regular Tocolo.
+Against the Unicode rule they took 2.7× and 4.5× as long. A 512-byte
+switch still had a slightly higher hit rate than Direct, but added
+about 50% more time and energy. It can be useful with the existing
+library while we evaluate the new scorers.
+
+**How much depends on the mix?** Corrected improved on Balanced in
+all 13 GPT-4o input groups. Removing any one group left a gain of 0.34
+to 0.48 percentage points. Direct beat Fast in 10 groups and Balanced
+in eight. Against Balanced, omitting one group could change Direct's
+result from 0.06 points better to 0.12 points worse. Treat those two
+as close on aggregate error. This sensitivity check measures changes
+in the input mix. It does not give statistical confidence intervals.
+
 ## Try the local comparison
 
 With the [lab tables and local reference](../lab/README.md#one-lookup-per-three-bytes)
@@ -28,7 +71,7 @@ in memory. Omit `--reference` to skip the exact tokenization. This command
 includes startup, building the worker if needed and reading the tables.
 The timings below isolate the counting loop after setup.
 
-## Cost and accuracy on the same inputs
+## The newest 26,144 inputs
 
 Each row processes the same 3,000,736 GPT-4o reference tokens. Lower
 time, energy and error are better. **Within 5%** counts how often an
@@ -133,8 +176,8 @@ count to enforce a hard limit.
 Across the **19 exact local reference families**, the same new texts
 contain 64,932,007 reference tokens. Corrected reduced pooled error from
 **2.99% to 2.42%** versus Balanced and won in all 19. The three-byte stride
-beat Fast in 16 families. Direct beat Fast in all 19. The seven additional families without
-exact local reference counts are excluded.
+beat Fast in 16 families. Direct beat Fast in all 19. The seven additional
+families without exact local reference counts are excluded.
 
 | Weighted error over 19 families | Three-byte stride | Fast | Direct | Corrected | Balanced |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -179,6 +222,66 @@ and 211 and 215 ns for Balanced. In an earlier build with an unused
 reference dependency, timing varied much more between processes.
 Corrected was slower than Balanced in every rotating trial of both
 builds. Small energy differences varied between runs.
+
+## Can tokenizers share a correction?
+
+**Yes, if we refit each family's base table.** The four-byte corrections
+for the 19 tokenizers often look alike. We averaged each signed byte
+across the families, rounded once, then kept that common table fixed.
+The new fit subtracts its contribution from the local boundary estimates
+and from whole-text totals before learning the family-specific rates.
+This uses the same 520,547 calibration inputs as before.
+
+To separate the benefit of memory reuse from accuracy changes, we ran
+the same scorer with either one common table or 19 identical copies.
+The estimates matched on every input. With the family changing on every
+call, **sharing saved 28% in time and 19% in CPU energy**. With only one
+family loaded the difference was below 1% on both measures.
+
+| Rotating 19 families | Time | CPU µJ | Weighted error | Within 5%¹ |
+| --- | ---: | ---: | ---: | ---: |
+| Fast | 127 ns | 0.936 | 3.60% | 61.4% |
+| Direct | 131 ns | 0.861 | 2.87% | 75.2% |
+| Averaged corrections, original rates | 201 ns | 1.319 | 3.52% | 74.4% |
+| **Shared corrections, refit rates** | **205 ns** | **1.335** | **2.46%** | **81.5%** |
+| Separate 64 KiB corrections | 206 ns | 1.362 | 2.61% | 79.1% |
+| Balanced | 219 ns | 1.645 | 2.99% | 74.3% |
+| Separate 256 KiB corrections | 230 ns | 1.461 | 2.47% | 80.7% |
+| Identical copies, refit rates | 284 ns | 1.648 | 2.46% | 81.5% |
+| Corrected, separate 1 MiB corrections | 291 ns | 1.654 | 2.38% | 82.7% |
+
+¹ Of requests with 20 or more reference tokens. Each text was assigned
+to one family, keeping the same assignments as in the preceding test.
+
+- With requests **grouped by family**, the common table took 154 ns and
+  1.083 µJ. Balanced took 145 ns and 1.097 µJ. Independent 64 KiB tables
+  were a good compromise at 130 ns and 0.870 µJ with 2.61% error.
+- With **only GPT-4o** on the shuffled inputs, sharing bought little.
+  Independent 64 KiB tables took 107 ns and 0.807 µJ with 3.24% error.
+  The original Corrected scorer took 133 ns and 1.010 µJ with 2.99% error.
+  Each comparison here includes the same request routing code.
+- Replaying **every text on every family** in the 26,144-input set,
+  simply averaging the corrections gave Mistral Legacy 10.82% error.
+  After refitting that fell to 2.07%. Pooled over all 19 families,
+  sharing beat Balanced in all three validation mixtures. On the newest
+  mixture it improved on Balanced in every family, though the multilingual
+  subset still favored Balanced, 2.76% versus 2.80%.
+
+| Pooled error, 19 families | Balanced | Direct | Shared, refit | Corrected |
+| --- | ---: | ---: | ---: | ---: |
+| 38,633 inputs | 3.34% | 3.42% | 2.92% | 2.87% |
+| 35,493 inputs | 3.68% | 3.63% | 3.32% | 3.33% |
+| 26,144 inputs | 2.99% | 2.91% | 2.49% | 2.42% |
+
+This was a separate validation run. Each of three orders used five
+fresh processes and five randomized rounds per process. The shortest
+batch took 66.47 ms. The 15 idle controls read zero. We replayed the
+requests one family at a time and checked every routed prediction. These
+results measure warm counting with preselected profiles. They exclude
+the cost of loading the tables or looking up model names.
+
+[Shared correction data](shared.json) ·
+[Reproduction instructions](../lab/README.md#shared-correction-experiment)
 
 ## Measurement and limits
 

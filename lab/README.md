@@ -627,3 +627,26 @@ fresh processes per request order. It keeps all profiles resident at once,
 requiring about 1 GiB of table memory. The same 26,144 requests are sent
 in alternating and grouped order. Every routed estimate must be identical
 after undoing the permutation. Generated weights and raw runs stay local.
+
+### Shared correction experiment
+
+Complete the preceding family order run first. The second experiment
+uses its two request orders and adds the shuffled texts with GPT-4o as
+the only active profile. It compares one common 1 MiB correction table
+to 19 identical copies and separately trained corrections at 64 KiB,
+256 KiB and 1 MiB per family. Each scorer has its own family-specific
+trigram table. The worker keeps about 1.6 GiB of weights resident while
+comparing all the methods with all 19 families active.
+
+```sh
+"$PY_V2" lab/shared_fit.py
+"$PY_V2" lab/shared_fit.py --check
+python3 lab/shared_report.py measure report
+python3 lab/shared_report.py report --check
+```
+
+The fit reads the previous calibration tables and the original
+calibration data only. Run the timing step without other compute jobs.
+The report compares the new Rust results on 100,270 validation inputs
+per family with the earlier reports. It checks the timing worker's
+predictions against one-family runs, down to each routed request.

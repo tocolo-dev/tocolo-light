@@ -15,14 +15,20 @@ pub struct Boundary<'a, const N: usize, const K: usize, const B: usize = PAIRS, 
 impl<'a, const N: usize, const K: usize, const B: usize, const P: usize> Boundary<'a, N, K, B, P> {
     /// Read pre-quantized weights. The caller chooses the fitted family.
     pub fn new(base: Estimator, data: &'a [u8]) -> Self {
+        let (rates, context) = data.split_at(B * P);
+        Self::from_parts(base, rates, context)
+    }
+
+    /// Borrow a family-specific rate table and a possibly shared correction.
+    pub fn from_parts(base: Estimator, p: &'a [u8], h: &'a [u8]) -> Self {
         const {
             assert!(N == 0 || N.is_power_of_two() && N >= 65536);
             assert!(matches!(K, 1 | 4));
             assert!(B == PAIRS || B == 1 << 24);
             assert!(P == 2 || (P == 1 && B == 1 << 24));
         }
-        assert_eq!(data.len(), B * P + N * K);
-        let (p, h) = data.split_at(B * P);
+        assert_eq!(p.len(), B * P);
+        assert_eq!(h.len(), N * K);
         Self {
             base,
             rates: p.as_chunks::<P>().0.try_into().unwrap(),
@@ -274,6 +280,31 @@ mod tests {
                 assert_eq!(got, want, "length {n} cap {cap}");
             }
         }
+    }
+
+    #[test]
+    fn independent_rates_can_share_the_same_correction() {
+        type Scorer<'a> = Boundary<'a, { 1 << 18 }, 1, { 1 << 24 }, 1>;
+        let rates = vec![87u8; 1 << 24];
+        let other = vec![89u8; 1 << 24];
+        let context: Vec<u8> = (0..1 << 18).map(|i| (i % 9 - 4) as u8).collect();
+        let base = Estimator::default();
+        let a = Scorer::from_parts(base, &rates, &context);
+        let b = Scorer::from_parts(base, &other, &context);
+        assert!(core::ptr::eq(a.context, b.context));
+        let text = "The workers share data. 日本語🦊".repeat(1024);
+        for m in [&a, &b] {
+            for cap in [512, 4096, 16384] {
+                assert_eq!(
+                    m.tokens::<2, true, 64>(&text, cap),
+                    scalar(m, &text, 2, true, cap, 64)
+                );
+            }
+        }
+        assert_ne!(
+            a.tokens::<2, true, 64>(&text, 4096),
+            b.tokens::<2, true, 64>(&text, 4096)
+        );
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Same routed requests in two orders with all weights resident.
 #![forbid(unsafe_code)]
 mod metered;
+mod routing;
 
 use metered::Operation;
-use std::{cell::Cell, fs, path::Path};
+use std::{fs, path::Path};
 use tocolo_light::v2::{Estimator, Mode, boundary::Boundary, stride::Triples};
 
 struct Tables {
@@ -52,22 +53,7 @@ fn main() {
             }
         })
         .collect();
-    assert!(requests.is_multiple_of(models.len()));
-    // Precompute both orders. The timed path always advances a cursor and
-    // reads one family ID, including in the grouped control.
-    let ids: Vec<_> = (0..requests)
-        .map(|i| match order {
-            "grouped" => i / (requests / models.len()),
-            "rotating" => i % models.len(),
-            _ => panic!("Unknown order"),
-        })
-        .collect();
-    let pos = Cell::new(0usize);
-    let select = || {
-        let i = pos.get();
-        pos.set(if i + 1 == requests { 0 } else { i + 1 });
-        &models[ids[i]]
-    };
+    let select = routing::selector(order, requests, &models);
     let cap = |s: &str| Mode::Balanced.payload(s.len()).max(4096);
     let ops: &[Operation] = &[
         // The same single-family scorer in both text orders isolates the

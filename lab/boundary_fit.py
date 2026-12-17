@@ -147,7 +147,7 @@ def features(words, ptr, config):
     return x, (pair, left, triple, key, keep), tags, triples
 
 
-def prior(keys, labels, width, triple_count):
+def prior(keys, labels, width, triple_count, *, known=None):
     pair, left, triple, key, keep = keys
     right_start, left_start = labels
     y = right_start if left_start is None else right_start + left_start
@@ -166,6 +166,10 @@ def prior(keys, labels, width, triple_count):
         residual -= costs[left]
     parts = [group, costs - group[COARSE]]
     if triple is not None:
+        # Keep full pair rates for backoff. Let the triple fit only the
+        # residual left after the fixed four-byte correction, if any.
+        if known is not None:
+            residual -= known
         adjustment = np.bincount(triple, residual, minlength=triple_count) / (
             np.bincount(triple, minlength=triple_count) + 3
         )
@@ -217,14 +221,30 @@ def load_sizes(family):
     return np.frombuffer(data, dtype=np.uint8)
 
 
-def fit(config, texts, truth, weights, profiles=PROFILES_USED, mask_loader=None):
+def fit(
+    config,
+    texts,
+    truth,
+    weights,
+    profiles=PROFILES_USED,
+    mask_loader=None,
+    *,
+    shared=None,
+):
     width = (1 << config.bits) if config.bits else 0
     words, lengths, ptr = windows(texts, config.step)
     x, keys, tags, triples = features(words, ptr, config)
+    offsets = None
+    if shared is not None:
+        if config != MODELS["direct"] or shared.shape != (1 << 20,):
+            raise ValueError("Shared corrections require stride-two direct rates")
+        offsets = shared[hash32(words) >> 12].astype(np.float32) / 32
+        contribution = np.add.reduceat(offsets, ptr[:-1])
     del words
     init = []
     for j, i in enumerate(profiles):
         current = keys
+        local = offsets
         if mask_loader is None:
             sizes = load_sizes(PROFILES[i][0])
             labels = targets(
@@ -239,13 +259,18 @@ def fit(config, texts, truth, weights, profiles=PROFILES_USED, mask_loader=None)
             labels = centered(starts, lengths, ptr, config.step)
             if not valid.all():
                 keep = valid.repeat(np.diff(ptr))
+                if shared is not None:
+                    local = offsets[keep]
                 current = tuple(k[keep] if k is not None else None for k in keys)
                 labels = tuple(v[keep] if v is not None else None for v in labels)
-        init.append(prior(current, labels, width, len(triples)))
+        init.append(prior(current, labels, width, len(triples), known=local))
     anchor = np.stack(init, axis=1)
     del keys, current
     x.data *= np.repeat(weights, np.diff(x.indptr))
-    y = (truth - int(config.step == 1)) * weights[:, None]
+    y = truth - int(config.step == 1)
+    if shared is not None:
+        y = y - contribution[:, None]
+    y = y * weights[:, None]
     penalty = np.repeat(
         np.array([0.3, 0.9, 1.2, 1.5 if config.triple else 1.2], np.float32),
         [GROUPS, PAIR_COUNT, len(triples), width],

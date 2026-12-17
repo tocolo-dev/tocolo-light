@@ -191,6 +191,77 @@ def transfer(data, results):
     }
 
 
+def source_sensitivity(counts, sets):
+    """Recompute each paired difference with one input group omitted."""
+    truth = counts["regular"]
+    tokens, misses = {}, {}
+    start = 0
+    for group in sets:
+        for p in paths(group, MODEL):
+            end = start + len(json.loads(p.read_bytes()))
+            assert p.stem not in tokens
+            refs = truth[start:end]
+            tokens[p.stem] = sum(refs)
+            misses[p.stem] = {
+                k: sum(abs(t - v) for t, v in zip(refs, values[start:end], strict=True))
+                for k, values in counts.items()
+            }
+            start = end
+    assert start == len(truth)
+    total = sum(tokens.values())
+    comparisons = {}
+    for a, b in (
+        ("stride3", "fast"),
+        ("direct_auto", "fast"),
+        ("direct_auto", "balanced"),
+        ("direct_auto", "switch512"),
+        ("corrected_auto", "balanced"),
+    ):
+        differences = {k: v[a] - v[b] for k, v in misses.items()}
+        delta = sum(differences.values())
+        comparisons[f"{a}_minus_{b}"] = {
+            "lower_error_sources": sum(v < 0 for v in differences.values()),
+            "omit_one_percentage_points": {
+                k: round(100 * (delta - v) / (total - tokens[k]), 4)
+                for k, v in differences.items()
+            },
+        }
+    return {"source_tokens": tokens, "comparisons": comparisons}
+
+
+def combined(groups):
+    """Pool exact error totals and weight the three measured costs by call count."""
+    sets = ("mix", "new", "reserved")
+    names = [f"{name}-{MODEL}" for name in sets]
+    counts = {key: [] for key in groups[names[0]]["methods"]}
+    for name in names:
+        for runtime in ("native", "node"):
+            raw = json.loads((DIR / f"{name}-{runtime}-0.json").read_bytes())
+            for key, values in raw["counts"].items():
+                counts[key].extend(values)
+    calls = sum(groups[k]["calls"] for k in names)
+    tokens = sum(groups[k]["tokens"] for k in names)
+    truth = counts["regular"]
+    assert sum(truth) == tokens and all(len(v) == calls for v in counts.values())
+    methods = {}
+    for key, values in counts.items():
+        scores = errors(truth, values)
+        for metric, places in (("ns", 4), ("uJ", 7)):
+            total = sum(
+                groups[k]["methods"][key][metric] * groups[k]["calls"] for k in names
+            )
+            scores[metric] = round(total / calls, places)
+        methods[key] = scores
+    return {
+        "groups": names,
+        "calls": calls,
+        "tokens": tokens,
+        "at_least_20": sum(t >= 20 for t in truth),
+        "methods": methods,
+        "sensitivity": source_sensitivity(counts, sets),
+    }
+
+
 def report():
     if not __debug__:
         raise RuntimeError("Validation checks are required")
@@ -214,6 +285,7 @@ def report():
         "reserved_sources": data[4],
         "reserved_kinds": Counter(data[3]),
         "groups": groups,
+        "combined_gpt_4o": combined(groups),
         "reserved_exact": transfer(data, groups),
     }
 

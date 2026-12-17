@@ -76,6 +76,21 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(select(np.array([a, b]), 4)[1], b)
         self.assertEqual(select(np.array([a, a, b]), 4)[1], a)
 
+    def test_fixed_context_changes_only_the_trigram_residual(self):
+        # Two occurrences of the first key and one of the second. Each
+        # trigram estimate borrows three observations from the pair prior.
+        pair = np.array([3, 3, 8])
+        left = np.array([2, 2, 4])
+        keys = (pair, left, np.array([0, 0, 1]), None, None)
+        labels = (np.array([1, 0, 1]), np.array([1, 1, 0]))
+        fixed = np.array([0.25, 0.5, -0.125])
+        base = prior(keys, labels, 0, 2)
+        adjusted = prior(keys, labels, 0, 2, known=fixed)
+        np.testing.assert_array_equal(adjusted[:-2], base[:-2])
+        np.testing.assert_allclose(
+            adjusted[-2:] - base[-2:], [-0.75 / 5, 0.125 / 4], atol=1e-7
+        )
+
     def test_trigram_order_and_signed_quantization(self):
         # The rates for ab and bc must be added in little-endian order.
         coeff = np.zeros(GROUPS + PAIR_COUNT + 2, dtype=np.float32)
