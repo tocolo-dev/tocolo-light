@@ -245,5 +245,7 @@ directly. The Rust rows start from a borrowed UTF-8 string.
 Balanced was closer on 31,120 inputs, the standard TokenEstimate preset
 on 4,440 and they tied on 6,783. This measures the selected presets.
 Other calibration choices and other workloads can change the gaps.
+The [same-runtime comparison](kimi.md) also measures Light from Go,
+including validation, allocations and reuse of an immutable string.
 
 [Full results](field.json) · [Reproduction](../lab/README.md#training-with-titles-and-table-definitions) · [Run the preview](preview.md)

@@ -100,3 +100,5 @@ sends one lane back for independent verification. Report generation
 also checks every rotated and reordered count against the corresponding
 scalar prediction. See the [results](columns.json), [energy method](energy.md)
 and [reproduction steps](../lab/README.md#multi-family-counting).
+The [follow-up](rows.md) changes how the shared fingerprints and
+corrections are stored and checks every result against this scan.
