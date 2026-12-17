@@ -53,7 +53,7 @@ def design(words, ptr):
     return x, (lead, left, right, key), triples
 
 
-def prior(keys, labels, size):
+def prior(keys, labels, size, *, context=None, width=0, packed=False):
     lead, left, right, key = keys
     a, b, c = labels
     n = np.bincount(lead, minlength=256)
@@ -74,12 +74,20 @@ def prior(keys, labels, size):
     marginal = (first + group[LEAD]) / (n + 1)
     pair = (obs + group[COARSE]) / (count + 1)
     err = a + b + c - marginal[lead] - pair[left] - pair[right]
-    adjustment = np.bincount(key, err, minlength=size) / (
-        np.bincount(key, minlength=size) + 3
-    )
-    return np.concatenate(
-        [group, marginal - group[LEAD], pair - group[COARSE], adjustment]
-    ).astype(np.float32)
+    parts = [group, marginal - group[LEAD], pair - group[COARSE]]
+    if not packed:
+        adjustment = np.bincount(key, err, minlength=size) / (
+            np.bincount(key, minlength=size) + 3
+        )
+        parts.append(adjustment)
+        if context is not None:
+            err -= adjustment[key]
+    if context is not None:
+        parts.append(
+            np.bincount(context, err, minlength=width)
+            / (np.bincount(context, minlength=width) + 6)
+        )
+    return np.concatenate(parts).astype(np.float32)
 
 
 def pack(coeff, triples):
@@ -99,11 +107,11 @@ def pack(coeff, triples):
     return out.tobytes()
 
 
-def train(check):
-    texts, truth, weights = model_data()
+def train(check, *, data=None, source=None, name="stride3"):
+    texts, truth, weights = model_data() if data is None else data
     words, lengths, ptr = windows(texts, 3)
     x, keys, triples = design(words >> 8, ptr)
-    masks = mask_loader()
+    masks = mask_loader() if source is None else source
     anchors = {}
     for i in EXACT:
         mask, valid = masks(i, lengths, truth[:, i])
@@ -130,7 +138,7 @@ def train(check):
         y = (truth[:, group] - START) * weights[:, None]
         coeff = init + solve(x, y - x @ init, penalty)
         for i, column in zip(group, coeff.T, strict=True):
-            write("stride3", PROFILES[i][0], pack(column, triples), check)
+            write(name, PROFILES[i][0], pack(column, triples), check)
 
 
 if __name__ == "__main__":

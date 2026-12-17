@@ -24,11 +24,14 @@ The [CPU energy comparison](docs/energy.md) measures both choices against
 Tocolo, TokenX, length rules and experimental sample budgets.
 The [boundary experiments](docs/boundaries.md) explore learning from
 individual token starts and test new Rust scoring rules on 19 families.
-The [latest comparison](docs/stride.md#all-three-gpt-4o-mixtures) covers
+The [stride comparison](docs/stride.md#all-three-gpt-4o-mixtures) covers
 100,270 GPT-4o inputs. Two lab prototypes reduced error and CPU energy
 relative to their Fast and Balanced counterparts. A separate
 [19-family test](docs/stride.md#can-tokenizers-share-a-correction)
 checks the cost of switching models on every call.
+The [cross-family study](docs/panel.md) checks 13,712 additional texts
+against 19 independently verified tokenizer references. It compares
+time, CPU energy, weighted error and individual misses for each method.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};

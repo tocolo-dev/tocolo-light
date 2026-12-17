@@ -1,30 +1,60 @@
-//! One table lookup per three successive bytes, only in the private lab crate.
+//! Disjoint three-byte blocks, with optional preceding-byte context.
+//! All layouts live in the private lab crate.
 use super::{Estimator, Mode, Run, offset, runs};
 
 const TABLE_SIZE: usize = 1 << 24;
+const SPLIT: usize = 2 << 16;
 const BIAS: i64 = 64;
 const FIRST: i64 = 40;
 const BLOCKS: usize = 8;
 
 /// Borrow one offline table of 8-bit rates, in units of 1/64 token.
-pub struct Triples<'a> {
+pub struct Triples<'a, const N: usize = 0, const B: usize = TABLE_SIZE> {
     base: Estimator,
-    table: &'a [u8; TABLE_SIZE],
+    table: &'a [u8; B],
+    context: &'a [u8; N],
 }
 
 impl<'a> Triples<'a> {
     /// The table must be calibrated for this family.
     pub fn new(base: Estimator, data: &'a [u8]) -> Self {
+        Self::from_bytes(base, data)
+    }
+}
+
+impl<'a, const N: usize, const B: usize> Triples<'a, N, B> {
+    /// N selects no correction, the preceding pair, or a four-byte hash.
+    pub fn from_bytes(base: Estimator, data: &'a [u8]) -> Self {
+        const {
+            assert!(B == TABLE_SIZE || B == SPLIT);
+            assert!(matches!(N, 0 | 65536 | 262144));
+        }
+        let (table, context) = data.split_at(B);
         Self {
             base,
-            table: data.try_into().unwrap(),
+            table: table.try_into().unwrap(),
+            context: context.try_into().unwrap(),
         }
     }
 
     #[inline(always)]
     fn lookup(&self, bytes: [u8; 4]) -> i64 {
-        // The low byte only lets us express the other three as one load.
-        i64::from(self.table[(u32::from_le_bytes(bytes) >> 8) as usize])
+        let word = u32::from_le_bytes(bytes);
+        let key = (word >> 8) as usize;
+        let value = if B == SPLIT {
+            i64::from(self.table[key & 65535]) + i64::from(self.table[65536 + (key >> 8)]) - BIAS
+        } else {
+            i64::from(self.table[key])
+        };
+        if N == 0 {
+            return value;
+        }
+        let index = if N == 65536 {
+            word & 65535
+        } else {
+            word.wrapping_mul(0x9e37_79b9) >> 14
+        };
+        value + 2 * i64::from(self.context[index as usize] as i8)
     }
 
     #[inline(always)]
@@ -119,18 +149,43 @@ mod tests {
     use super::*;
     use std::{string::String, vec, vec::Vec};
 
-    fn plain(table: &[u8], text: &str, windows: usize) -> u64 {
+    fn plain<const N: usize, const B: usize>(
+        model: &Triples<N, B>,
+        text: &str,
+        windows: usize,
+    ) -> u64 {
         if text.is_empty() {
             return 0;
         }
         let costs: Vec<i64> = text
             .as_bytes()
             .chunks(3)
-            .map(|part| {
+            .enumerate()
+            .map(|(index, part)| {
                 let mut t = [255u8; 3];
                 t[..part.len()].copy_from_slice(part);
                 let key = t[0] as usize + 256 * t[1] as usize + 65536 * t[2] as usize;
-                i64::from(table[key]) - 64
+                let base = if B == SPLIT {
+                    i64::from(model.table[key % 65536]) + i64::from(model.table[65536 + key / 256])
+                        - 128
+                } else {
+                    i64::from(model.table[key]) - 64
+                };
+                if N == 0 {
+                    return base;
+                }
+                let prev = if index == 0 {
+                    255
+                } else {
+                    text.as_bytes()[index * 3 - 1] as usize
+                };
+                let idx = if N == 65536 {
+                    prev + 256 * t[0] as usize
+                } else {
+                    let hash = ((key * 256 + prev) as u64 * 2654435769) as u32;
+                    ((u64::from(hash) * N as u64) >> 32) as usize
+                };
+                base + 2 * i64::from(model.context[idx] as i8)
             })
             .collect();
         let n = costs.len();
@@ -157,7 +212,17 @@ mod tests {
             *x = (i % 83 + 47) as u8;
         }
         let counter = Triples::new(Estimator::default(), &table);
-        let base = "¿Hasta cuándo? 今日は！🐍 fn main() {} ".repeat(1024);
+        let mut expanded = table.clone();
+        expanded.extend((0..262144).map(|i| (i % 15 - 7) as u8));
+        let bridge =
+            Triples::<65536>::from_bytes(Estimator::default(), &expanded[..TABLE_SIZE + 65536]);
+        let quad = Triples::<262144>::from_bytes(Estimator::default(), &expanded);
+        let split = Triples::<262144, SPLIT>::from_bytes(
+            Estimator::default(),
+            &expanded[TABLE_SIZE - SPLIT..],
+        );
+        // Start in ASCII so even a two-byte prefix exercises the table.
+        let base = "a¿Hasta cuándo? 今日は！🐍 fn main() {} ".repeat(1024);
         for n in (0..130)
             .chain(1532..1550)
             .chain(3068..3087)
@@ -167,12 +232,21 @@ mod tests {
             while text.len() < n {
                 text.push('!');
             }
-            assert_eq!(counter.tokens::<64>(&text), plain(&table, &text, 64));
-            assert_eq!(counter.tokens::<128>(&text), plain(&table, &text, 128));
+            assert_eq!(counter.tokens::<64>(&text), plain(&counter, &text, 64));
+            assert_eq!(counter.tokens::<128>(&text), plain(&counter, &text, 128));
+            assert_eq!(bridge.tokens::<128>(&text), plain(&bridge, &text, 128));
+            assert_eq!(quad.tokens::<128>(&text), plain(&quad, &text, 128));
+            assert_eq!(split.tokens::<128>(&text), plain(&split, &text, 128));
         }
         let fast = Estimator::default().with_mode(Mode::Fast);
-        for text in ["123".repeat(10000), " ".repeat(5000), "🦀".repeat(12345)] {
+        for text in [
+            String::from("¿"),
+            "123".repeat(10000),
+            " ".repeat(5000),
+            "🦀".repeat(12345),
+        ] {
             assert_eq!(counter.tokens::<128>(&text), fast.tokens(&text));
+            assert_eq!(split.tokens::<128>(&text), fast.tokens(&text));
         }
     }
 }

@@ -25,7 +25,7 @@ impl<'a, const N: usize, const K: usize, const B: usize, const P: usize> Boundar
             assert!(N == 0 || N.is_power_of_two() && N >= 65536);
             assert!(matches!(K, 1 | 4));
             assert!(B == PAIRS || B == 1 << 24);
-            assert!(P == 2 || (P == 1 && B == 1 << 24));
+            assert!(matches!(P, 1 | 2));
         }
         assert_eq!(p.len(), B * P);
         assert_eq!(h.len(), N * K);
@@ -330,6 +330,10 @@ mod tests {
             *cell += (i % 19) as u8;
         }
         check::<0, 1, { 1 << 24 }, 1, 2, true, 32>(&direct);
+        let mut pairs = direct[..PAIRS].to_vec();
+        check::<0, 1, PAIRS, 1, 2, true, 64>(&pairs);
+        pairs.extend((0..PAIRS).map(|i| (i as i32 % 7 - 3) as u8));
+        check::<PAIRS, 1, PAIRS, 1, 2, true, 64>(&pairs);
         direct.extend((0..PAIRS).map(|i| (i as i32 % 9 - 4) as u8));
         check::<PAIRS, 1, { 1 << 24 }, 1, 2, true, 32>(&direct);
         check::<PAIRS, 1, { 1 << 24 }, 1, 2, true, 64>(&direct);

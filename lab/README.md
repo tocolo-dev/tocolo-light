@@ -650,3 +650,54 @@ calibration data only. Run the timing step without other compute jobs.
 The report compares the new Rust results on 100,270 validation inputs
 per family with the earlier reports. It checks the timing worker's
 predictions against one-family runs, down to each routed request.
+
+### Cross-family panel
+
+Stage the earlier boundary, stride and paired tables first, including the
+19 boundary masks. Use the same pinned reference, tokenizer artifacts,
+TokenX bundle, local tiktoken cache and calibration data. This study adds
+the Hugging Face `tokenizers` 0.22.2 Python package alongside tiktoken
+0.14.0 for an independent encoding pass. It uses Python 3.13 for timing
+and the existing `$PY_V2` Python environment for data preparation and
+fitting. Every new raw input and generated table remains under `target/`.
+
+Place these inputs in `target/experiments/panels/`. File names and SHA-256
+digests are pinned in [panel_inputs.py](panel_inputs.py).
+
+- `tydi-validation.parquet` comes from the
+  [TyDi QA secondary task](https://huggingface.co/datasets/google-research-datasets/tydiqa/tree/main/secondary_task).
+  Extract questions and passages as separate texts in nine languages.
+- `dialogsum.test.jsonl` comes from [DialogSum](https://github.com/cylnlp/DialogSum/tree/main/DialogSum_Data).
+  Use the dialogue and its first summary separately.
+- `gsm8k-test.jsonl` comes from [GSM8K](https://github.com/openai/grade-school-math/tree/master/grade_school_math/data).
+  Keep the question separate from the full worked solution.
+- In `target/experiments/code/` place the crates.io archives for
+  serde_json 1.0.157, tokio 1.54.1, regex 1.13.2 and
+  unicode-segmentation 1.14.0. Read Rust source as text.
+
+The input builder reuses the previous whole-text and long-fragment
+exclusions. Every retained row receives a local reference for all 26
+profiles. Only the 19 exact routes enter accuracy metrics. The second
+encoder pass counts ordinary tokens without a chat template. Differences
+from the pinned reference are tallied and the independent counts take
+precedence. The seven remaining columns measure agreement only.
+
+```sh
+"$PY_V2" lab/panel_inputs.py
+python3 lab/panel_references.py
+"$PY_V2" lab/compact_fit.py
+"$PY_V2" lab/context_fit.py
+python3 lab/panel_benchmark.py test develop
+python3 lab/panel_benchmark.py measure
+python3 lab/panel_report.py
+python3 lab/panel_report.py --check
+```
+
+Use `--check` on either fit to reproduce the frozen tables byte for byte.
+Fitting sees only the earlier `fit` and `formats` directories. The paired
+training outputs supply the shared correction. The seven proxy fits use
+only sequence totals. `develop` scores the three earlier comparison sets.
+Run `measure` on an otherwise idle Apple silicon Mac. `resume` continues
+an interrupted run with unchanged code, tables and inputs. The report
+checks identical predictions in each process, methodology fingerprints
+and exact reference parity. See [results and limitations](../docs/panel.md).
