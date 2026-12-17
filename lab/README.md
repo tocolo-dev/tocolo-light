@@ -1400,3 +1400,151 @@ python3 lab/structure.py reference score
 "$PY_V2" lab/structure.py report
 "$PY_V2" lab/structure.py report --check
 ```
+
+### Decimal digit checks
+
+A [stress failure](../docs/structure.md) motivated a narrow rule for
+GLM-4 and GLM-5. The [comparison](../docs/numbers.md) keeps both
+implementations. The [overlay](numerals.py) touches only the private
+copy and rejects an unexpected original implementation. The tests
+exercise whole text, interrupted runs, every streaming split used
+by the worker and both fragment association orders. All 19 families
+also get a separate tokenizer reference. This input set is validation.
+
+```sh
+python3 lab/number_benchmark.py test
+python3 lab/number_inputs.py
+python3 lab/number_benchmark.py score
+"$PY_V2" lab/number_benchmark.py report
+"$PY_V2" lab/number_benchmark.py report --check
+```
+
+### Adjacent fingerprint rows
+
+The [second multi-family experiment](../docs/rows.md) starts from the
+verified transpositions and checksums in the multi-family test. It
+changes only the arrangement of the six-byte lookup and the width of
+the accumulator in the inner loop. The [assembly](rows_benchmark.py)
+reuses the exact original sampling, run handling, edge and rounding
+code. The timed loop includes computing and materializing every
+answer. Rearranging the data happens before timing.
+
+```sh
+"$PY_V2" lab/rows_benchmark.py build test
+"$PY_V2" lab/rows_benchmark.py test --check
+"$PY_V2" lab/rows_benchmark.py measure report
+"$PY_V2" lab/rows_benchmark.py report --check
+```
+
+### Go caller on the Kimi family
+
+The [Go comparison](../docs/kimi.md) requires the pinned TokenEstimate
+source, Go with cgo, a C compiler, macOS arm64 for the current library
+linking and meter, and the original Rust, field and mixed runs. All
+new files are built in `target/lab/boundary/go-kimi`. A private copy
+of the existing Go adapter checks each string. The [additional helper](kimi/light/scalar.go)
+can also accept an immutable string wrapped after validating it in Go.
+Do not pass arbitrary strings to the trusted UTF-8 ABI.
+
+```sh
+python3 lab/kimi_bridge.py build test
+python3 lab/kimi_bridge.py test --check
+python3 lab/kimi_bridge.py measure report
+python3 lab/kimi_bridge.py report --check
+```
+
+### Synthetic training and independent confirmation
+
+Run after the technical extension, verified field panel, four-byte
+block fits, structured stress test and decimal investigation. The
+[training generator](machine_inputs.py) uses only a synthetic grammar,
+seeded formatting and random values. The overlap filter sees the
+prior tests only for exclusion. Generate training first. We check for
+overlap again when building the independent test.
+
+Use these three pinned files under `target/experiments/panels/external/confirm/`
+for evaluation only. The [reader](confirm_inputs.py) verifies the
+SHA-256 of each.
+
+* [math.jsonl from MATH-500](https://huggingface.co/datasets/HuggingFaceH4/MATH-500/resolve/6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be/test.jsonl)
+* [stripe.json from the Stripe OpenAPI specification](https://raw.githubusercontent.com/stripe/openapi/5c8a12aa590678845b5c19de47378aa099ff78bf/openapi/spec3.json)
+* [emoji-test.txt from Unicode 16](https://www.unicode.org/Public/emoji/16.0/emoji-test.txt)
+
+```sh
+"$PY_V2" lab/machine_inputs.py
+"$PY_V2" lab/confirm_inputs.py
+python3 lab/machine_pins.py --check
+python3 lab/confirm_references.py
+"$PY_V2" lab/machine_fit.py spans fast
+"$PY_V2" lab/machine_fit.py anchor balanced extra blocks
+"$PY_V2" lab/machine_fit.py fast balanced extra blocks --check
+python3 lab/confirm_benchmark.py parameters --check
+python3 lab/confirm_benchmark.py test freeze validation
+"$PY_V2" lab/confirm_report.py validation
+"$PY_V2" lab/confirm_report.py validation --check
+python3 lab/confirm_benchmark.py score
+"$PY_V2" lab/confirm_report.py scores
+"$PY_V2" lab/confirm_report.py scores --check
+python3 lab/confirm_benchmark.py measure
+"$PY_V2" lab/confirm_report.py report
+"$PY_V2" lab/confirm_report.py report --check
+```
+
+The anchor task reproduces the earlier six-family block tables without
+writing them. The extra task keeps the revised Fast table fixed and
+relearns only the longer correction. The primary candidates replace both
+tables. We verify raw text counts and hash the generated inputs, tables,
+sources and executable before collecting the candidate predictions.
+The report checks that changing only the numeric route leaves all other
+families unchanged. The two new ways to read each six-byte correction
+must leave every estimate unchanged. The bootstrap resamples math
+problems with their solutions, and separates API and emoji inputs.
+
+In a prepared checkout the optional candidate uses its own directory.
+
+```sh
+python3 lab/machine_preview.py --family o200k --test
+printf 'hello' | python3 lab/try_preview.py --candidate --reference
+python3 lab/preview_archive.py --family o200k --candidate
+python3 lab/preview_media.py --revised
+python3 lab/preview_media.py --candidate
+python3 lab/preview_media.py --revised --check
+python3 lab/preview_media.py --candidate --check
+```
+
+Only the two shared scoring tables are embedded in a candidate
+archive. Block, length-switch and residual-only experiments stay in
+the lab. See [comparison results](../docs/confirm.md).
+
+### Intact documents and progressive samples
+
+Run after the [confirmation test](#synthetic-training-and-independent-confirmation)
+and the [Kimi definition check](#go-caller-on-the-kimi-family). Place the
+[pinned LongBench data.zip](https://huggingface.co/datasets/zai-org/LongBench/resolve/5e628be450b7e67fb7ae6e201bd6d8f7056f7672/data.zip)
+at `target/experiments/panels/external/contexts/longbench.zip`. Keep
+the archive and document bodies local. The [reader](document_inputs.py)
+checks its SHA-256 and draws 128 contexts per source before exclusions.
+The [independent verifier](document_references.py) pins the resulting
+text, annotations, groups and exclusions.
+
+```sh
+"$PY_V2" lab/document_inputs.py
+python3 lab/document_references.py
+python3 lab/document_benchmark.py test freeze validation
+"$PY_V2" lab/document_report.py validation
+"$PY_V2" lab/document_report.py validation --check
+python3 lab/document_benchmark.py freeze --check
+python3 lab/document_benchmark.py score
+"$PY_V2" lab/document_report.py scores
+"$PY_V2" lab/document_report.py scores --check
+python3 lab/document_benchmark.py measure
+"$PY_V2" lab/document_report.py report
+"$PY_V2" lab/document_report.py report --check
+```
+
+The [worker](document_bench.rs) checks nested stratification, unchanged
+counts at the maximum budget and agreement with Fast at 2 KiB. Budget
+diagnostics run outside the timing loop. The [report](document_report.py)
+uses a bootstrap stratified by source with the same resampled documents
+for every family and every method. The 19 timing comparisons use
+the same prompts and IDs as accuracy. See [document results](../docs/documents.md).

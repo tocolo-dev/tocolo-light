@@ -20,9 +20,11 @@ packages keep their previous behavior.
 
 ## What the numbers mean
 
-Use the [programming, SQL and translation test](field.md) for revised
-Fast and Balanced on short inputs and [the mixed test](transfer.md)
-for the original preview on longer, more varied text. Both include
+For the newest tables, see [math, schemas and emoji](confirm.md) and
+[intact long documents](documents.md). Use the [programming, SQL and
+translation test](field.md) for revised Fast and Balanced on short inputs
+and [the mixed test](transfer.md) for the original preview on longer,
+more varied text. These two earlier reports include
 regular and sampled Tocolo, other libraries and repeated measurements
 across 19 families. On 128k-token contexts the older V2 Balanced
 remains competitive.
@@ -54,8 +56,11 @@ validation data for later experiments.
 | How can a table replace tokenization? | [Learning starts](boundaries.md), [three-byte stride and sharing](stride.md), [six-byte corrections](six.md), [packing two answers](fold.md) |
 | How well does it generalize across models and languages? | [19 tokenizer families](panel.md), [FLORES](languages.md), [WiLI](world.md), [frozen preview](transfer.md) |
 | What about short, code-like and structured inputs? | [Applications and other libraries](four.md), [greedy dictionaries](pieces.md), [commands and formatting](commands.md), [technical text](practical.md), [SQL and titles](queries.md) |
-| How did the revision improve? | [Windowed dictionary](windows.md), [training and lookup pilot](stencil.md), [independent comparison](field.md) |
-| Where does the time go in real software? | [Thread pools](pools.md), [packaging](distribution-lab.md), [preview from Python and Node](bridge.md), [Wasm input staging](staged.md), [incremental counting](stream.md) |
+| How did the revision improve? | [Windowed dictionary](windows.md), [training and lookup pilot](stencil.md), [independent comparison](field.md), [joint fits and faster lookups](lean.md) |
+| What still breaks on complex text? | [Structured stress test](structure.md), [repeated and mixed digits](numbers.md), [math, API descriptions and emoji](confirm.md) |
+| What happens on long documents? | [Natural contexts, fixed budgets and early stopping](documents.md) |
+| Where does the time go in real software? | [Thread pools](pools.md), [packaging](distribution-lab.md), [Python and Node](bridge.md), [Go and Kimi](kimi.md), [Wasm input staging](staged.md), [incremental counting](stream.md) |
+| What work can be shared? | [Prompt fragments](splice.md), [multiple tokenizer families](columns.md), [correction layouts](rows.md) |
 
 ## Packaging direction
 
@@ -69,8 +74,8 @@ the accuracy and speed tradeoffs settle.
 A per-family build lets a consumer take only the tables it needs.
 A multi-family application can [group ready requests](columns.md)
 or use a shared scan for model comparisons. The revised preview has
-21 MiB of text parameters per
-family. Fast and Balanced share the first 17 MiB. This tradeoff is
+21 MiB of text parameters per family. Fast and Balanced share the
+first 17 MiB. This tradeoff is
 reasonable for a local service with a few active families. Bundling
 all tables into every browser or mobile package would be expensive.
 A compiled Rust binding is most attractive on the server. For browser
