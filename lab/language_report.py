@@ -114,17 +114,21 @@ def groups(group):
     }, (names, indices)
 
 
-def load(group, i, sha, files, size):
-    file = DIR / f"{group}-{i}.bin"
+def read_predictions(file, methods, sha, files, size):
     log = json.loads(file.with_suffix(".json").read_bytes())
     assert log == {
         "files": files,
         "tables": sha,
-        "ops": list(OPS),
+        "ops": list(methods),
         "sha256": digest(file),
     }
-    pred = np.fromfile(file, "<u4").reshape(len(OPS), size)
+    pred = np.fromfile(file, "<u4").reshape(len(methods), size)
     assert pred.min() >= 1
+    return pred
+
+
+def load(group, i, sha, files, size):
+    pred = read_predictions(DIR / f"{group}-{i}.bin", OPS, sha, files, size)
     if group != "flores":
         prior = (
             PANEL / f"dev-{i}.json"
@@ -142,7 +146,7 @@ def prediction_stats(pred, actual):
     gap = np.abs(pred - actual)
     k = actual >= 20
     hits = (20 * gap[:, k] <= actual[k]).mean(axis=1)
-    small = gap[:, ~k].mean(axis=1)
+    small = gap[:, ~k].mean(axis=1) if not k.all() else np.full(len(gap), np.nan)
     return {
         "wape": 100 * gap.sum(axis=1) / actual.sum(),
         "within_5_pct_20_plus": 100 * hits,
@@ -155,27 +159,41 @@ def evaluate(group, hashes):
     target = truth(group)
     parts, language = groups(group)
     files = {p.name: digest(p) for p in paths(group)}
+    verification = (SOURCE, DIR) if group == "flores" else None
+    return aggregate(
+        group, hashes, files, OPS, load, target, parts, language, verification
+    )
+
+
+def independent_counts(target, source, folder):
+    independent = json.loads((folder / "counts.json").read_bytes())
+    with (source / "texts.jsonl").open() as raw:
+        assert list(map(json.loads, raw)) == json.loads(
+            (folder / "inputs.json").read_bytes()
+        )
+    out = target.copy()
+    for i in EXACT:
+        original = target[:, i]
+        check = independent["checks"][PROFILES[i][0]]
+        path = folder / f"truth-{i}.bin"
+        assert check["sha256"] == digest(path)
+        second = np.fromfile(path, "<u4").astype(np.int64)
+        assert check["documents"] == len(original) == len(second)
+        assert (second != original).sum() == check["differences"]
+        assert np.abs(second - original).sum() == check["absolute_gap"]
+        out[:, i] = second
+    return out, independent
+
+
+def aggregate(group, hashes, files, ops, loader, target, parts, language, verification):
     detail = []
     by_part = {k: [] for k in parts}
     all_lang = []
-    if group == "flores":
-        independent = json.loads((DIR / "counts.json").read_bytes())
-        with (SOURCE / "texts.jsonl").open() as raw:
-            assert list(map(json.loads, raw)) == json.loads(
-                (DIR / "inputs.json").read_bytes()
-            )
+    if verification:
+        target, independent = independent_counts(target, *verification)
     for i in EXACT:
         t = target[:, i]
-        if group == "flores":
-            check = independent["checks"][PROFILES[i][0]]
-            path = DIR / f"truth-{i}.bin"
-            assert check["sha256"] == digest(path)
-            second = np.fromfile(path, "<u4").astype(np.int64)
-            assert check["documents"] == len(t) == len(second)
-            assert (second != t).sum() == check["differences"]
-            assert np.abs(second - t).sum() == check["absolute_gap"]
-            t = second
-        pred = load(group, i, hashes[i], files, len(t))
+        pred = loader(group, i, hashes[i], files, len(t))
         detail.append(prediction_stats(pred, t))
         gap = np.abs(pred - t)
         for k, mask in parts.items():
@@ -189,8 +207,12 @@ def evaluate(group, hashes):
                 np.asarray([100 * np.bincount(index, g) / denom for g in gap])
             )
     out = {"documents": len(target), "inputs": files, "methods": {}, "groups": {}}
-    for j, op in enumerate(OPS):
-        row = {k: round(fmean(float(d[k][j]) for d in detail), 4) for k in detail[0]}
+    for j, op in enumerate(ops):
+        row = {
+            k: round(fmean(float(d[k][j]) for d in detail), 4)
+            for k in detail[0]
+            if all(np.isfinite(d[k][j]) for d in detail)
+        }
         row["families_under_5"] = sum(int(d["wape"][j] <= 5) for d in detail)
         row["max_wape"] = round(max(float(d["wape"][j]) for d in detail), 4)
         out["methods"][op] = row
@@ -198,18 +220,18 @@ def evaluate(group, hashes):
         out["groups"][k] = {
             "documents": int(parts[k].sum()),
             "wape": dict(
-                zip(OPS, np.mean(results, axis=0).round(4).tolist(), strict=True)
+                zip(ops, np.mean(results, axis=0).round(4).tolist(), strict=True)
             ),
         }
     out["families"] = {
-        PROFILES[i][0]: dict(zip(OPS, r["wape"].round(4).tolist(), strict=True))
+        PROFILES[i][0]: dict(zip(ops, r["wape"].round(4).tolist(), strict=True))
         for i, r in zip(EXACT, detail, strict=True)
     }
     if language:
         scores = np.mean(all_lang, axis=0)
         out["column_names"] = names.tolist()
         out["columns"] = {}
-        for j, op in enumerate(OPS):
+        for j, op in enumerate(ops):
             z = scores[j]
             out["columns"][op] = {
                 "wape_by_column": z.round(4).tolist(),
@@ -219,6 +241,7 @@ def evaluate(group, hashes):
                 "worst_columns": [str(names[k]) for k in np.argsort(z)[-5:][::-1]],
                 "macro_wape": round(float(z.mean()), 4),
             }
+    if verification:
         out["independent"] = independent
     return out
 

@@ -78,7 +78,7 @@ impl<'a, const N: usize, const B: usize> Triples<'a, N, B> {
     /// Use up to S windows of eight triples plus both document ends.
     pub fn tokens<const S: usize>(&self, text: &str) -> u64 {
         const {
-            assert!(matches!(S, 64 | 128));
+            assert!(matches!(S, 8 | 16 | 32 | 64 | 128));
         }
         let b = text.as_bytes();
         let n = b.len();
@@ -224,6 +224,9 @@ mod tests {
         // Start in ASCII so even a two-byte prefix exercises the table.
         let base = "a¿Hasta cuándo? 今日は！🐍 fn main() {} ".repeat(1024);
         for n in (0..130)
+            .chain(189..204)
+            .chain(381..396)
+            .chain(765..780)
             .chain(1532..1550)
             .chain(3068..3087)
             .chain([4097, 16384, 32767])
@@ -232,6 +235,9 @@ mod tests {
             while text.len() < n {
                 text.push('!');
             }
+            assert_eq!(counter.tokens::<8>(&text), plain(&counter, &text, 8));
+            assert_eq!(counter.tokens::<16>(&text), plain(&counter, &text, 16));
+            assert_eq!(counter.tokens::<32>(&text), plain(&counter, &text, 32));
             assert_eq!(counter.tokens::<64>(&text), plain(&counter, &text, 64));
             assert_eq!(counter.tokens::<128>(&text), plain(&counter, &text, 128));
             assert_eq!(bridge.tokens::<128>(&text), plain(&bridge, &text, 128));

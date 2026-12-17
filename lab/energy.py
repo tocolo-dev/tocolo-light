@@ -52,28 +52,39 @@ def put(file, payload):
         file.write_bytes(payload)
 
 
-def private_crate(folder, *, boundary=False, stride=False):
+def private_crate(folder, *, boundary=False, stride=False, modules=(), extensions=()):
     # Only this ignored crate sees experimental code. No features or APIs
     # are added to the library used by consumers.
     light = folder / "light"
     manifest = (ROOT / "Cargo.toml").read_bytes().split(b"[workspace]")[0]
     put(light / "Cargo.toml", manifest)
+    extra = (
+        (("boundary",) if boundary else ()) + (("stride",) if stride else ()) + modules
+    )
+    assert len(set(extra)) == len(extra)
+    assert all(parent in extra for parent, _ in extensions)
     for source in [ROOT / "build.rs", *(ROOT / "src").rglob("*")]:
         if not source.is_file():
             continue
         data = source.read_bytes()
         if source == ROOT / "src/v2/mod.rs":
             data += b"\nmod experiments;\n"
-            if boundary:
-                data += b"pub mod boundary;\n"
-            if stride:
-                data += b"pub mod stride;\n"
+            for module in extra:
+                data += f"pub mod {module};\n".encode()
         put(light / source.relative_to(ROOT), data)
     put(light / "src/v2/experiments.rs", (ROOT / "lab/energy_caps.rs").read_bytes())
-    if boundary:
-        put(light / "src/v2/boundary.rs", (ROOT / "lab/boundary.rs").read_bytes())
-    if stride:
-        put(light / "src/v2/stride.rs", (ROOT / "lab/stride.rs").read_bytes())
+    # Write each file once, in final form, so repeated lab CLI calls can
+    # reuse Cargo's release build without touching the source timestamps.
+    for module in extra:
+        data = (ROOT / f"lab/{module}.rs").read_bytes()
+        for parent, name in extensions:
+            if parent == module:
+                put(
+                    light / f"src/v2/{module}/{name}.rs",
+                    (ROOT / f"lab/{name}.rs").read_bytes(),
+                )
+                data += f"\nmod {name};\n".encode()
+        put(light / f"src/v2/{module}.rs", data)
     return light
 
 

@@ -3,6 +3,8 @@
 import argparse
 import json
 import subprocess
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import stride_fit
@@ -37,33 +39,51 @@ PINNED = {
 }
 
 
-def source():
-    for name, expected in PINNED.items():
-        assert digest(EXTRA / name) == expected, name
-    assert digest(EXTRA / "methods.tsv") == INPUTS["methods.tsv"]
-    with (EXTRA / "texts.jsonl").open() as stream:
+@dataclass(frozen=True)
+class Calibration:
+    folder: Path
+    output: Path
+    digests: dict[str, str]
+    kind: str
+
+
+SENTENCES = Calibration(EXTRA, DATA, PINNED, "sentence")
+
+
+def source(spec=SENTENCES):
+    folder = spec.folder
+    for name, expected in spec.digests.items():
+        assert digest(folder / name) == expected, name
+    assert digest(folder / "methods.tsv") == INPUTS["methods.tsv"]
+    with (folder / "texts.jsonl").open() as stream:
         texts = [json.loads(line).encode() for line in stream]
-    y = np.loadtxt(EXTRA / "labels.tsv", dtype=np.float32)
-    groups = json.loads((EXTRA / "groups.json").read_bytes())
+    y = np.loadtxt(folder / "labels.tsv", dtype=np.float32)
+    groups = json.loads((folder / "groups.json").read_bytes())
     assert len(groups) == len(texts) and y.shape == (len(groups), len(PROFILES))
-    assert all(row[:2] == ["sentences6", "sentence"] for row in groups)
+    assert all(row[:2] == [folder.name, spec.kind] for row in groups)
     importance = weights(y, np.asarray([row[1] for row in groups])) ** 0.9
     return texts, y, importance
 
 
-def spans():
+def spans(spec=SENTENCES):
     exe = build()
-    texts, y, _ = source()
+    texts, y, _ = source(spec)
     n = np.array(list(map(len, texts)), dtype=np.int32)
-    methods = (EXTRA / "methods.tsv").read_text().splitlines()
+    methods = (spec.folder / "methods.tsv").read_text().splitlines()
     coverage = {}
-    DATA.mkdir(parents=True, exist_ok=True)
+    spec.output.mkdir(parents=True, exist_ok=True)
     for i in EXACT:
         family, model, _ = PROFILES[i]
-        path = DATA / f"{family}.starts"
+        path = spec.output / f"{family}.starts"
         with path.open("wb") as out:
             result = subprocess.run(
-                [exe, "spans", model, ROOT / "target/assets", EXTRA / "texts.jsonl"],
+                [
+                    exe,
+                    "spans",
+                    model,
+                    ROOT / "target/assets",
+                    spec.folder / "texts.jsonl",
+                ],
                 stdout=out,
                 stderr=subprocess.PIPE,
                 check=True,
@@ -76,20 +96,22 @@ def spans():
             "total": len(n),
         }
         print(family, int(valid.sum()), len(n), flush=True)
-    put(DATA / "coverage.json", json.dumps(coverage, sort_keys=True).encode())
+    put(spec.output / "coverage.json", json.dumps(coverage, sort_keys=True).encode())
 
 
 def augmented():
-    texts, y, wt = model_data()
+    return extend(model_data(), mask_loader(), SENTENCES)
+
+
+def extend(data, previous, spec):
+    texts, y, wt = data
     split = len(texts)
-    more, labels, importance = source()
-    texts.extend(more)
-    coverage = json.loads((DATA / "coverage.json").read_bytes())
-    previous = mask_loader()
+    more, labels, importance = source(spec)
+    coverage = json.loads((spec.output / "coverage.json").read_bytes())
 
     def masks(i, lengths, truth):
         family = PROFILES[i][0]
-        path = DATA / f"{family}.starts"
+        path = spec.output / f"{family}.starts"
         assert digest(path) == coverage[family]["sha256"]
         extra = np.fromfile(path, "u1")
         valid = verify(extra, lengths[split:], truth[split:])
@@ -97,7 +119,11 @@ def augmented():
         mask = np.concatenate([base[:-1], extra, np.zeros(1, np.float32)])
         return mask, np.concatenate([known, valid])
 
-    return (texts, np.vstack([y, labels]), np.concatenate([wt, importance])), masks
+    return (
+        texts + more,
+        np.vstack([y, labels]),
+        np.concatenate([wt, importance]),
+    ), masks
 
 
 def phases(texts):
@@ -124,7 +150,7 @@ def aligned_labels(starts, n, ptr):
     return tuple(np.concatenate([x, y]) for x, y in zip(a, b, strict=True))
 
 
-def dual(data, masks, check, corrected):
+def dual(data, masks, check, corrected, prefix="dual"):
     texts, truth, weights = data
     which = "corrected" if corrected else "direct"
     config = MODELS[which]
@@ -156,7 +182,7 @@ def dual(data, masks, check, corrected):
         coeff = init + solve(x, y - x @ init, penalty)
         for i, column in zip(group, coeff.T, strict=True):
             raw = pack_trigrams(quantize(column, tags, triples))
-            write("dual-" + which, PROFILES[i][0], raw, check)
+            write(prefix + "-" + which, PROFILES[i][0], raw, check)
 
 
 def train(name, check):

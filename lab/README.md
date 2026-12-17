@@ -802,3 +802,39 @@ reads the `dist/v2-preview` crate and native zip snapshot. That snapshot
 and the tracked file counts are historical. Future builds can differ in
 archive metadata, compression and file size. Compare the recorded
 `docs/footprint.json` before refreshing it.
+
+### Multilingual paragraphs and sampling
+
+Run after [language coverage](#language-coverage). Put Martin Thoma's
+[WiLI-2018 archive](https://zenodo.org/records/841984) in
+`target/experiments/panels/universal/wili-2018.zip`. The input builder
+checks its SHA-256. The fit appends only `wiki7` to the earlier calibration
+rows and loads physical starts only when the reference spans account for
+the full input. `paragraphs7` is a separate test split. The verifier
+checks all local counts without loading any Light weights.
+
+```sh
+"$PY_V2" lab/world_inputs.py
+"$PY_V2" lab/world_fit.py spans corrected direct stride
+python3 lab/world_references.py
+python3 lab/world_benchmark.py test validation
+"$PY_V2" lab/world_report.py validation
+python3 lab/world_benchmark.py paragraphs
+"$PY_V2" lab/world_report.py accuracy
+python3 lab/world_benchmark.py measure time-test
+"$PY_V2" lab/world_report.py report
+"$PY_V2" lab/world_report.py report --check
+"$PY_V2" lab/length_bound.py
+printf 'Why is a byte count insufficient?' |
+  python3 lab/world_benchmark.py count --model gpt-5.5
+```
+
+The validation report fingerprints all 57 new tables and their earlier
+controls before the paragraph results are compiled. `--check` on the
+fitting commands other than `spans` repeats the optimization and compares
+every byte. Use an idle Mac for `measure` and `time-test`. Add `--resume`
+to reuse verified whole processes from the same executable. The first
+command times the mixed and long contexts on four families. The second
+times a seeded subset of 24 paragraphs per language on all 19 exact
+families. It verifies every timed prediction against previously saved
+counts. See [accuracy, speed and energy](../docs/world.md).

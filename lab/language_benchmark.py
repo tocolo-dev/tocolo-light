@@ -21,7 +21,7 @@ from energy import (
 )
 from panel_benchmark import paths as panel_files
 from panel_references import model, reference
-from profiles import PROFILES, ROOT
+from profiles import PROFILES
 from v2_benchmark import LAB, native
 
 NATIVE = OUT / "language-native"
@@ -66,9 +66,9 @@ TIMED = OPS[4:]
 JOBS = (("panel", 0), ("panel", 5), ("panel", 8), ("panel", 11), ("128000", 0))
 
 
-def check_inputs():
-    for k, d in PINNED.items():
-        assert digest(SOURCE / k) == d, k
+def check_inputs(source=SOURCE, pinned=PINNED):
+    for k, d in pinned.items():
+        assert digest(source / k) == d, k
 
 
 def paths(group):
@@ -89,15 +89,15 @@ def pack(values):
     return data.tobytes()
 
 
-def verify():
+def verify(source=SOURCE, pinned=PINNED, output=DIR):
     import tiktoken
     import tokenizers
 
-    check_inputs()
-    with (SOURCE / "texts.jsonl").open() as stream:
+    check_inputs(source, pinned)
+    with (source / "texts.jsonl").open() as stream:
         texts = list(map(json.loads, stream))
-    put(DIR / "inputs.json", json.dumps(texts, ensure_ascii=False).encode())
-    routes = (SOURCE / "methods.tsv").read_text().splitlines()
+    put(output / "inputs.json", json.dumps(texts, ensure_ascii=False).encode())
+    routes = (source / "methods.tsv").read_text().splitlines()
     checks = {}
     for i in EXACT:
         name, quality, route = routes[i].split("\t")
@@ -105,9 +105,9 @@ def verify():
         assert (name, quality) == (original, expected)
         engine, count = reference(i, route)
         independent = [count(t) for t in texts]
-        file = DIR / f"truth-{i}.bin"
+        file = output / f"truth-{i}.bin"
         put(file, pack(independent))
-        with (SOURCE / "labels.tsv").open() as f:
+        with (source / "labels.tsv").open() as f:
             gaps = [
                 abs(x - int(row.split()[i]))
                 for x, row in zip(independent, f, strict=True)
@@ -122,7 +122,7 @@ def verify():
         print(family, len(texts), checks[family]["differences"], sum(gaps), flush=True)
         del count
     put(
-        DIR / "counts.json",
+        output / "counts.json",
         json.dumps(
             {
                 "checks": checks,
@@ -134,37 +134,38 @@ def verify():
 
 
 def build():
-    light = private_crate(NATIVE, boundary=True, stride=True)
-    place = light / "src/v2"
-    put(place / "boundary/overlap.rs", (ROOT / "lab/overlap.rs").read_bytes())
-    file = place / "boundary.rs"
-    put(file, file.read_bytes() + b"\nmod overlap;\n")
+    light = private_crate(
+        NATIVE, boundary=True, stride=True, extensions=(("boundary", "overlap"),)
+    )
     return native(
         False, folder=NATIVE, light=light, source="language_bench.rs", reference=False
     )
 
 
 def score(exe, group):
-    files = paths(group)
+    capture(exe, group, paths(group), OPS, weights, DIR)
+
+
+def capture(exe, group, files, ops, manifest, output, profiles=EXACT, route=model):
     keys = {p.name: digest(p) for p in files}
-    for i in EXACT:
-        print(group, model(i), flush=True)
-        with worker(str(exe), files, model(i)) as (_, size, command):
+    for i in profiles:
+        print(group, route(i), flush=True)
+        with worker(str(exe), files, route(i)) as (_, size, command):
             assert command("verify", 0)
             predictions = bytearray()
-            for op in OPS:
+            for op in ops:
                 counts = command(op, 0)
                 assert len(counts) == size
                 predictions.extend(pack(counts))
-        path = DIR / f"{group}-{i}.bin"
+        path = output / f"{group}-{i}.bin"
         put(path, predictions)
         put(
             path.with_suffix(".json"),
             json.dumps(
                 {
                     "files": keys,
-                    "tables": weights(i),
-                    "ops": OPS,
+                    "tables": manifest(i),
+                    "ops": ops,
                     "sha256": digest(path),
                 }
             ).encode(),

@@ -9,6 +9,8 @@ only one of 19 tokenizer families stayed under 5% on this broader set.
 These are private experiments. The current Rust API and language packages
 are unchanged. [Full results](languages.json) include every family, the
 per-language breakdown, individual hit rates, bias and timing ranges.
+The [follow-up](world.md) tests a broader fit on a separate paragraph
+set and reports smaller-budget experiments.
 
 ## Two changes we can measure separately
 
