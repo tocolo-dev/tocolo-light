@@ -744,3 +744,34 @@ Keep the machine idle during `measure`. The `resume` action continues
 interrupted measurements with unchanged inputs and programs. The
 [thread study](../docs/pools.md) compares one request with batches and
 distinguishes an outside caller from a participant in the worker pool.
+
+### Language coverage
+
+Start with the cross-family panel, the corrections and the long contexts.
+Stage the following files under `target/experiments/panels/languages`.
+`language_inputs.py` pins each SHA-256. The
+[Tatoeba exports](https://downloads.tatoeba.org/exports/per_language/)
+are rolling snapshots. For each three-letter identifier except `flores`,
+save `<code>/<code>_sentences.tsv.bz2` as `<code>.tsv.bz2`. Use the
+[FLORES-200 devtest parquet](https://huggingface.co/datasets/yash9439/flores200/blob/main/devtest.parquet)
+as `flores.parquet`. Preserve the original files under `target/` for
+repeatability. A new snapshot requires a separate study.
+
+```sh
+"$PY_V2" lab/language_inputs.py
+"$PY_V2" lab/language_fit.py spans direct corrected stride dual-direct dual-corrected
+python3 lab/language_benchmark.py test verify validation
+"$PY_V2" lab/language_report.py --validation
+python3 lab/language_benchmark.py flores measure
+"$PY_V2" lab/language_report.py
+"$PY_V2" lab/language_report.py --check
+printf 'Can the same estimator count this question?' |
+  python3 lab/language_benchmark.py count --model gpt-5.5
+```
+
+The fit reads only `fit`, `formats` and `sentences6` plus the corresponding
+source masks. Use `--check` on the fit tasks other than `spans` to verify
+the saved weights. The `verify` stage uses the independent encoders from
+the earlier panel. Score validation first and keep FLORES separate.
+Use an otherwise idle Mac for `measure`. The [language study](../docs/languages.md)
+explains when training both byte alignments helped and where it failed.

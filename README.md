@@ -32,6 +32,8 @@ checks the cost of switching models on every call.
 The [cross-family study](docs/panel.md) checks 13,712 additional texts
 against 19 independently verified tokenizer references. It compares
 time, CPU energy, weighted error and individual misses for each method.
+The [language coverage study](docs/languages.md) shows where these
+results break down across 204 language and script combinations.
 
 ```rust
 use tocolo_light::v2::{Estimator, Mode};
