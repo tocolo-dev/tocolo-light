@@ -16,10 +16,11 @@ from profiles import PROFILES, ROOT
 DIR = OUT / "density"
 PARAMETERS = ROOT / "lab/density_parameters.json"
 WIDTH = 16
+MODES = {"rates": 48, "paired": 48, "high": 16}
 
 
-def table(i):
-    return DIR / f"rates-{PROFILES[i][0]}.bin"
+def table(i, mode="rates"):
+    return DIR / f"{mode}-{PROFILES[i][0]}.bin"
 
 
 @cache
@@ -44,6 +45,14 @@ def windows(texts):
     offsets = np.repeat(first + 1 - WIDTH * span, n) + WIDTH * np.arange(n.sum())
     data = np.frombuffer(b"".join(texts), dtype="u1")
     return data[offsets[:, None] + np.arange(WIDTH + 2)]
+
+
+def pairing(texts):
+    """Pair each block with one half a document away. Singletons cancel."""
+    n = np.maximum(np.array(list(map(len, texts)), np.int64) - 3, 0) // WIDTH
+    length = np.repeat(n, n)
+    start = np.repeat(np.cumsum(n) - n, n)
+    return start + (np.arange(len(length)) - start + length // 2) % length
 
 
 def design(chunks):
@@ -76,7 +85,8 @@ def response(chunks, families):
 def quantize(gram, target):
     """Ridge fit followed by exact integer coordinate improvements."""
     # Coefficients for the ordinary high and low terms must add without overflow.
-    top = np.array([63] * 32 + [127] * 16)
+    assert len(target) in (16, 48)
+    top = np.array([63] * (len(target) - 16) + [127] * 16)
     theta = np.linalg.solve(gram.astype(np.float64), target)
     q = np.clip(np.rint(theta), -top, top).astype(np.int64)
     for _ in range(64):
@@ -98,11 +108,13 @@ def quantize(gram, target):
 def fit(check):
     (texts, truth, _), _ = machine_fit.data()
     assert len(texts) == len(truth) == 894014
-    gram = np.eye(48, dtype=np.int64) * 64
-    cross = np.zeros((48, len(EXACT)), np.int64)
+    gram = {k: np.eye(n, dtype=np.int64) * 64 for k, n in MODES.items()}
+    cross = {k: np.zeros((n, len(EXACT)), np.int64) for k, n in MODES.items()}
     total = 0
+    matched = 0
     for start in range(0, len(texts), 8192):
-        blocks = windows(texts[start : start + 8192])
+        batch = texts[start : start + 8192]
+        blocks = windows(batch)
         if not len(blocks):
             continue
         # Products and per-chunk sums of these small integers fit in
@@ -111,27 +123,47 @@ def fit(check):
         y = response(blocks, EXACT)
         assert (x[:, :16] + x[:, 32:]).sum() == len(blocks) * WIDTH
         assert (x[:, :16].sum(1) == x[:, 16:32].sum(1)).all()
-        a = x.T @ x
-        b = x.T @ y
-        assert (a == np.rint(a)).all() and (b == np.rint(b)).all()
-        gram += a.astype(np.int64)
-        cross += b.astype(np.int64)
+        partner = pairing(batch)
+        delta = x - x[partner]
+        high = delta[:, :16] + delta[:, 32:]
+        target = y - y[partner]
+        matched += int(np.count_nonzero(partner != np.arange(len(x))))
+        for mode, features, goal in (
+            ("rates", x, y),
+            ("paired", delta, target),
+            ("high", high, target),
+        ):
+            a = features.T @ features
+            b = features.T @ goal
+            assert (a == np.rint(a)).all() and (b == np.rint(b)).all()
+            gram[mode] += a.astype(np.int64)
+            cross[mode] += b.astype(np.int64)
         total += len(x)
     trained = {}
-    for i, col in zip(EXACT, cross.T, strict=True):
-        values = quantize(gram, col)
-        payload = values.tobytes()
-        assert len(payload) == 48
-        if check:
-            assert table(i).read_bytes() == payload
-        else:
-            put(table(i), payload)
-        trained[PROFILES[i][0]] = digest(table(i))
-    print(total, "complete training blocks,", len(trained), "families")
+    for mode, width in MODES.items():
+        trained[mode] = {}
+        for i, col in zip(EXACT, cross[mode].T, strict=True):
+            payload = quantize(gram[mode], col).tobytes()
+            path = table(i, mode)
+            assert len(payload) == width
+            if check:
+                assert path.read_bytes() == payload
+            else:
+                put(path, payload)
+            trained[mode][PROFILES[i][0]] = digest(path)
+    print(
+        total,
+        "complete training blocks,",
+        matched,
+        "contrasts,",
+        len(EXACT),
+        "families",
+    )
     export(
         PARAMETERS,
         {
             "blocks": total,
+            "paired_blocks": matched,
             "rows": len(texts),
             "calibration": digest(ROOT / "lab/machine_fit.py"),
             "source": digest(ROOT / "lab/density_fit.py"),

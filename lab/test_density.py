@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 from density_audit import div, spans
-from density_fit import design, quantize, response, windows
+from density_fit import design, pairing, quantize, response, windows
 
 
 class TestDensity(unittest.TestCase):
@@ -18,6 +18,13 @@ class TestDensity(unittest.TestCase):
             [v.tobytes() for v in items],
             [a[1:19], a[17:35], a[33:51], a[49:67], b[1:19], b[17:35]],
         )
+
+    def test_contrasts_never_cross_text_boundaries(self):
+        texts = [b"." * (n * 16 + 3) for n in (1, 0, 4, 3, 2, 0)]
+        order = pairing(texts)
+        np.testing.assert_array_equal(order, [0, 3, 4, 1, 2, 6, 7, 5, 9, 8])
+        np.testing.assert_array_equal(np.sort(order), np.arange(len(windows(texts))))
+        self.assertEqual(len(pairing([b"a", b""])), 0)
 
     def test_repeat_has_its_own_score(self):
         blocks = windows([b"0" + bytes([0, 0, 1, 1, 3, 3, 5, 5, 9]) + b" " * 20])
@@ -46,6 +53,8 @@ class TestDensity(unittest.TestCase):
         target = np.array([1024, -1024, 0, 4] * 12, dtype=np.int64)
         q = quantize(gram, target)
         np.testing.assert_array_equal(q, [63, -63, 0, 1] * 8 + [127, -127, 0, 1] * 4)
+        small = quantize(gram[:16, :16], target[:16])
+        np.testing.assert_array_equal(small, [127, -127, 0, 1] * 4)
 
     def test_phases_are_disjoint_for_every_budget(self):
         for width in (16, 64):

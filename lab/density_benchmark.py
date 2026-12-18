@@ -10,7 +10,7 @@ from arch_checks import test_native
 from boundary_count import EXACT
 from boundary_labels import OUT
 from boundary_report import export
-from density_fit import DIR, PARAMETERS, table
+from density_fit import DIR, MODES, PARAMETERS, table
 from energy import digest, put
 from language_benchmark import capture
 from profiles import BASE, PROFILES, ROOT
@@ -22,7 +22,19 @@ FROZEN = DIR / "frozen.json"
 GROUPS = (*previous.GROUPS, *previous.VALIDATE)
 CONTROLS = ("bytes4", "chars4", "direct4", "next_fast", "next_balanced")
 SAMPLES = ("narrow512", "narrow1024", "narrow2048")
-VECTOR = ("coarse", "scalar512", "vector512", "vector512x8", "vector1024", "vector2048")
+VECTOR = (
+    "coarse",
+    "scalar512",
+    "vector512",
+    "vector512x8",
+    "vector1024",
+    "vector2048",
+    "paired512",
+    "paired512x8",
+    "paired1024",
+    "high512",
+    "high1024",
+)
 OPS = (*CONTROLS, *SAMPLES, *VECTOR)
 JOBS = tuple(
     (g, i)
@@ -44,7 +56,7 @@ def timed(group):
 def weights(i):
     params = previous.weights(i)
     return {k: params[k] for k in ("corrected.bin", "extra.bin", "quick-direct")} | {
-        "rates": digest(table(i))
+        mode: digest(table(i, mode)) for mode in MODES
     }
 
 
@@ -96,8 +108,11 @@ def snapshot():
     for i in EXACT:
         name = PROFILES[i][0]
         data = weights(i)
-        assert data["rates"] == params["parameters"][name]
-        assert all(orig["parameters"][name][k] == data[k] for k in data if k != "rates")
+        for k in MODES:
+            assert data[k] == params["parameters"][k][name]
+        assert all(
+            orig["parameters"][name][k] == data[k] for k in data if k not in MODES
+        )
         tables[name] = data
     files = (
         "density.rs",

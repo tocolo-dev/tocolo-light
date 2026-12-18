@@ -44,8 +44,10 @@ def reference(g, i, tables, files):
     equal(v["scalar512"], v["vector512"])
     for cap in (512, 1024, 2048):
         keys = [f"narrow{cap}", f"vector{cap}"]
+        if cap <= 1024:
+            keys += [f"paired{cap}", f"high{cap}"]
         if cap == 512:
-            keys += ["coarse", "vector512x8"]
+            keys += ["coarse", "vector512x8", "paired512x8"]
         use = sizes(g) <= cap + 4
         for k in keys:
             equal(v[k][use], v["next_fast"][use])
@@ -73,6 +75,11 @@ def summarize(g, tables):
         ("vector512x8", 512),
         ("vector1024", 1024),
         ("vector2048", 2048),
+        ("paired512", 512),
+        ("paired512x8", 512),
+        ("paired1024", 1024),
+        ("high512", 512),
+        ("high1024", 1024),
     ):
         use = sizes(g) > cap + 4
         if not use.any():

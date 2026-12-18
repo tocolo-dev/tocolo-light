@@ -140,12 +140,27 @@ def run():
             family = PROFILES[i][0]
             data = (OUT / f"machine-corrected-{family}.bin").read_bytes()
             rates = memoryview(table(i).read_bytes()).cast("b")
+            paired = memoryview(table(i, "paired").read_bytes()).cast("b")
+            hi = table(i, "high").read_bytes()
+            high = memoryview(hi + bytes(16) + hi).cast("b")
             with worker(EXE, [path], light(i)) as (_, size, cmd):
                 assert size == len(texts) + len(specials)
                 assert cmd("verify", 0)
                 got = {k: cmd(k, 0) for k in (*SAMPLES, *VECTOR)}
                 for row, s in enumerate(texts):
-                    for k, v in counts(s, data, rates).items():
+                    expected = counts(s, data, rates)
+                    for key, prices, small in (
+                        ("paired", paired, "vector512"),
+                        ("high", high, "vector512x8"),
+                    ):
+                        new = counts(s, data, prices)
+                        if small in new:
+                            expected[key + "512"] = new[small]
+                            if key == "paired":
+                                expected["paired512x8"] = new["vector512x8"]
+                        if "vector1024" in new:
+                            expected[key + "1024"] = new["vector1024"]
+                    for k, v in expected.items():
                         assert got[k][row] == v, (family, row, k, got[k][row], v)
     print(
         len(texts),

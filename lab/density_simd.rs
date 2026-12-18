@@ -9,7 +9,7 @@ use tocolo_light::v2::boundary::{
 pub type Fast<'a> = Boundary<'a, { 1 << 20 }, 1, { 1 << 24 }, 1>;
 
 #[derive(Clone, Copy)]
-struct Registers<S: Simd> {
+struct Registers<S: Simd, const HIGH: bool> {
     cpu: S,
     high: i8x16<S>,
     low: i8x16<S>,
@@ -18,7 +18,7 @@ struct Registers<S: Simd> {
     second: i16x8<S>,
 }
 
-impl<S: Simd> Registers<S> {
+impl<S: Simd, const HIGH: bool> Registers<S, HIGH> {
     #[inline(always)]
     fn new(cpu: S, p: &Prices) -> Self {
         Self {
@@ -32,16 +32,20 @@ impl<S: Simd> Registers<S> {
     }
 }
 
-impl<S: Simd> Scan for Registers<S> {
+impl<S: Simd, const HIGH: bool> Scan for Registers<S, HIGH> {
     #[inline(always)]
     fn block(&mut self, bytes: &[u8; 17]) {
-        let prev = u8x16::from_slice(self.cpu, &bytes[..16]);
         let now = u8x16::from_slice(self.cpu, &bytes[1..]);
         let key = now >> 4;
         let high = self.high.swizzle_dyn_within_blocks(key);
-        let low = self.low.swizzle_dyn_within_blocks(now & 15);
-        let same = self.repeat.swizzle_dyn_within_blocks(key);
-        let costs = prev.simd_eq(now).select(same, high + low);
+        let costs = if HIGH {
+            high
+        } else {
+            let prev = u8x16::from_slice(self.cpu, &bytes[..16]);
+            let low = self.low.swizzle_dyn_within_blocks(now & 15);
+            let same = self.repeat.swizzle_dyn_within_blocks(key);
+            prev.simd_eq(now).select(same, high + low)
+        };
         // 256 blocks × [-128,127] fits in each i16 lane exactly.
         let (a, b) = costs.widen();
         self.first += a;
@@ -63,7 +67,12 @@ pub fn count<const CAP: usize, const LIMIT: usize, const ONLY: bool>(
     prices: &Prices,
     text: &str,
 ) -> u64 {
-    dispatch!(level,s => scorer.adjust::<CAP,LIMIT,ONLY,_>(text,Registers::new(s,prices)))
+    dispatch!(level,s => scorer.adjust::<CAP,LIMIT,ONLY,_>(text,Registers::<_,false>::new(s,prices)))
+}
+
+#[inline(always)]
+pub fn high<const CAP: usize>(level: Level, scorer: &Fast<'_>, prices: &Prices, text: &str) -> u64 {
+    dispatch!(level,s => scorer.adjust::<CAP,4096,false,_>(text,Registers::<_,true>::new(s,prices)))
 }
 
 #[cfg(test)]
@@ -96,12 +105,22 @@ mod tests {
             // and verify the partial sums after each block.
             for prev in 0..=255u8 {
                 let mut scalar = Scalar::new(&prices);
-                let mut vector = Registers::new(simd, &prices);
+                let mut vector = Registers::<_, false>::new(simd, &prices);
+                let only = Prices {
+                    high: prices.high,
+                    low: [0; 16],
+                    repeat: prices.high,
+                };
+                let mut simple = Registers::<_, true>::new(simd, &only);
+                let mut control = Scalar::new(&only);
                 for now in 0..=255u8 {
                     let b = core::array::from_fn(|j| if j % 2 == 0 { prev } else { now });
                     scalar.block(&b);
                     vector.block(&b);
                     assert_eq!(scalar.sum(), vector.sum());
+                    simple.block(&b);
+                    control.block(&b);
+                    assert_eq!(control.sum(), simple.sum());
                 }
             }
         }
