@@ -1,0 +1,150 @@
+{
+  "selective_index": "cd34410abcb7dc45b315e2cba8a726cb177ff43b8a05a5a6c2e027e22654498f",
+  "steady_report": "c776188ed1040eaf5a0fa09517a4fae80eacae6a4514820c8d17ffc9e37fc7ae",
+  "source": {
+    "draft_preview.py": "2ccb69a3803142fb1fb40def0d43668e807b029ebffaf99e63c0b560b797a1cc",
+    "draft_api.rs": "7c2d7a7af9a0bdb5d2c3501def9989b39a74ca35badaf466a3afd86f780133c1",
+    "draft_example.rs": "08ea9f2ecd66f6b81a4bf2242af6e69c4719eceb226d0ad7bdb0d154012a74cc",
+    "draft_consumer.rs": "ce2715b289772c9589d8755c9d836089f402ef0bea04f7fe7aec0e75e92537e0",
+    "steady.rs": "fa7094f2f79bc8070e150f0ecdb93480b4d69bcb26b97e791eacf01a33661b40"
+  },
+  "per_family": {
+    "texts": 11664,
+    "proposals": 46656
+  },
+  "families": {
+    "o200k": {
+      "parent": "77463ef851b78cc44356873d890bb167fe301473e44f519a7409605e7094cf4b",
+      "inputs": "932ba8a64600156c2a7db762d697790fa8927e97b8e5c2bccaf8b8e43e3365da",
+      "program": "light-edit-o200k",
+      "binary": "2499b7c4c3972566d7e47f3e23dc1f2a3c0671b680afdea6df345ea1e92686c5",
+      "bytes": 22582464
+    },
+    "cl100k": {
+      "parent": "ec2d6b44ac4d3b42ef880f9498087d4ace116c5f418a5d12de74cfb3cb4eec5a",
+      "inputs": "524f958abf2c87afe31de5ecb258b82cbcbcf698a59a06da9b54bc0983f4fb16",
+      "program": "light-edit-cl100k",
+      "binary": "ad5eb79be97909dc20d34c72c03e031aafb001b2f405ce8b136779444fbdb40d",
+      "bytes": 22582464
+    },
+    "gemma4": {
+      "parent": "a73021f7a2669bfb3fbc7e2429ee3185f322c83f894a19ccb24914a220683330",
+      "inputs": "40e202f114cb74608b57ce0fa0a2113d64525acbff7f6fb078f2d22d5db0b6a2",
+      "program": "light-edit-gemma4",
+      "binary": "8942d2b1c1894dcdc921f53edfde1f54e94bb96a4489c31cb7eeee0743b13f26",
+      "bytes": 22582464
+    },
+    "llama3": {
+      "parent": "62051d407c2db1ef22baccf21dc56be1b37d21ed3f29ec98d2d955c6c33994af",
+      "inputs": "ca6016ff08d2a279bf7cac3f9e4dd297779d3f4eee1fd38ce326558bf7e9d478",
+      "program": "light-edit-llama3",
+      "binary": "41c76211cfe0fe050b5559e8ae9da4f0481afafd1c594a722f5bd85a754f15d4",
+      "bytes": 22582464
+    },
+    "llama4": {
+      "parent": "a9648311fca85576d80052b5338d4895f8e59c0e5bc89f332267931f212aa61c",
+      "inputs": "289a8851d753dba7f8bedae16d2c403a48f3a72d174c11b24212812ad866c94b",
+      "program": "light-edit-llama4",
+      "binary": "183d771bab5002fc29cf42788a94a49d383c699cacbf9b8231d6ebfa7e017119",
+      "bytes": 22582464
+    },
+    "qwen3": {
+      "parent": "f15809a70c8bf2cec091c4a5aaf94c71ce63a21b4c735676b5fa97de63c5a4eb",
+      "inputs": "394373cc5e5535fd488254ce877db68a5b9657a327fcabcc196ead018b19f11e",
+      "program": "light-edit-qwen3",
+      "binary": "74b3276850796edf9b4043ea8ac9ba4abb691ad2a8c23b58dff9a16c0fbd6381",
+      "bytes": 22582464
+    },
+    "qwen3.5": {
+      "parent": "8d3efeaeae7d802f67ca51419472e8c0d0a0ed5e7f03568e1f05f13dd6e0387d",
+      "inputs": "65c6e0e3993d06544d2d330777938c733b301a647525bcaf7a6485119a6ebf8a",
+      "program": "light-edit-qwen3.5",
+      "binary": "91415ba7239d4c7816d0e31b7a0abf3a8f704fe3529cde5a7b75858a5820f92a",
+      "bytes": 22582464
+    },
+    "qwen4": {
+      "parent": "101282d846c51ee88696c45fdf7947446a9d030da79dcc325abb5919ef450e10",
+      "inputs": "e6518694831024dd7f2c562d3b603bae058af59b78fcdb54f38954463c4047b9",
+      "program": "light-edit-qwen4",
+      "binary": "16087e057d4ae66ae27fbd203922f18423adad333bc282fae09adab093bf33ac",
+      "bytes": 22582464
+    },
+    "deepseek": {
+      "parent": "747366505097a4387d2c8e76dba9e95496dcce9a508856ba5b2f23bdb2e3c36e",
+      "inputs": "61cad721d65a00c54fbcc4ed9437e7d3aebb2d792185fd7349439a711f80b7e8",
+      "program": "light-edit-deepseek",
+      "binary": "3ea153b70768b3a93273770f57b8ea9d6967f038d6f34224a686b4af9a755924",
+      "bytes": 22582464
+    },
+    "mistral-legacy": {
+      "parent": "e81a2b804020005f9fb3be63805209820e68cd2a45765048089d3c3bdb9c762d",
+      "inputs": "bd1faee7cad1bd45f4aebd1650dede0893c5aa1d00563bb7aa8d9f121c24b8a0",
+      "program": "light-edit-mistral-legacy",
+      "binary": "956a8a0d5b7af665b2a4eda278d145388f1003394c424723903a4ff56bd36038",
+      "bytes": 22582464
+    },
+    "mistral": {
+      "parent": "ec1234b70eab10a477311dd08ffc5348892bccab71636e50f56b8b67ca51b354",
+      "inputs": "54a3e8e58dadf83b59d701fff6f117f449756a5c675750a8e4b26e649773ece1",
+      "program": "light-edit-mistral",
+      "binary": "c6fb8c475bbcf04d4659f1189b9e0131f74794171b536aa923d332fe78a3ee16",
+      "bytes": 22582464
+    },
+    "kimi": {
+      "parent": "50237bdb0fe0f481405df633ebe80e69dd01e77e61685988a9b32be80de6a847",
+      "inputs": "982151b5ed5ea52a9956e8575c11cb217efcb42bc8ee5be87094f2835e03bbf1",
+      "program": "light-edit-kimi",
+      "binary": "eefb28eb2aa856921913f710c9e054f635d0f0075980f0b95b86d917d7f1a3cb",
+      "bytes": 22582464
+    },
+    "glm5": {
+      "parent": "32094574e6ce101a6048b0b54baf475b88010945fc3998e2f5e53e9b47516242",
+      "inputs": "147067c0cf59143b9e6f58a7181afac3bda953fadd1af5dcf43d4578cde29aef",
+      "program": "light-edit-glm5",
+      "binary": "1af56a8ee1eb312c799c55b4d2bece3eaaacd0efc198681ed021c919b910d4e9",
+      "bytes": 22582464
+    },
+    "minimax": {
+      "parent": "22c10a73deee0a85e97e3b57d2642c6688a4ffd5a8c1e2251afc80cd11c97587",
+      "inputs": "3740ffb373fa7ba24343b1a2dcb68e82b4782bd005df04ecf100ecb8e5a6601d",
+      "program": "light-edit-minimax",
+      "binary": "28a4d7b050ef50bc8148b3c2963e799719b012b0c6bc7c311f96e322a7b69257",
+      "bytes": 22582464
+    },
+    "command-a": {
+      "parent": "3d724834f44933025f5b0ccd1d899e7083f073c85c433cb31aa4fada624d28d0",
+      "inputs": "2712f595cd1a28b53384f1cb70c03bd98ee6cafde7bdfbc8bedbd93759df992b",
+      "program": "light-edit-command-a",
+      "binary": "b9abf7c6442f822ea83c31229e4eca5fb5162b466e2defe3052e19a9d0ddb999",
+      "bytes": 22582464
+    },
+    "command-a-plus": {
+      "parent": "efa72672ae84cc8844ed870327da17445882ac1199be4e025edcae9cf9c2628a",
+      "inputs": "e30fb675c538084aaf1be437c6e1b0a84c848bdb9decc2de6a536f0116e679aa",
+      "program": "light-edit-command-a-plus",
+      "binary": "41ff6563c9753a5a850f3575ac7f8f727c5feab4c36e6a4d1b9d7112e783e3a1",
+      "bytes": 22582464
+    },
+    "mistral-large": {
+      "parent": "33435bcbcee23a94710f0a5f795cfe74357818c9d40a3b2f00b8816a1ec3cf35",
+      "inputs": "9dd419c439c9d4773448d386c10e64e062b4079c05aa22a544f825a61a5597b4",
+      "program": "light-edit-mistral-large",
+      "binary": "1594951bf14276513ea25945cb5aaf8e683c35ca6f9fc1b6aa08ff5d978030fe",
+      "bytes": 22582464
+    },
+    "glm4": {
+      "parent": "278f35d0ac93f2d1721f811af26d6e4af3ed70369147e5b723f65a2c9ee07598",
+      "inputs": "5644b12f8946e67e87ee6fb5c98b34b29b9ca4f04827f065db8e528e9f72b671",
+      "program": "light-edit-glm4",
+      "binary": "8c4cd44e113e181a6a822d4d1f4e838ebf1242b473c273c0424e86168474f174",
+      "bytes": 22582464
+    },
+    "mistral-small-3.1": {
+      "parent": "a259238667ffbea6350621edbabc6d8d99fd5bbc37e847293a447cf4777ce4ab",
+      "inputs": "de9a8413202c79af0de9ca2fc6431b05e6e892a43902c0b36c29c6e6cedbb5ea",
+      "program": "light-edit-mistral-small-3.1",
+      "binary": "4a5be29c4e376ae1dc995461d70309e6a1ffffda9a0dc98f854b9776e2555083",
+      "bytes": 22582464
+    }
+  }
+}
