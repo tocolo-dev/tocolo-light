@@ -1,0 +1,554 @@
+{
+  "scores": "47e27b7adb23c8880d94cff7c3bc7fe34265d6534b4657cbc297ab24bd6f87b2",
+  "training": 894014,
+  "normalized_duplicates": 0,
+  "substring_matches": 116,
+  "commands_zh": {
+    "all": {
+      "texts": 1849,
+      "methods": {
+        "selective": {
+          "wape": 7.20234,
+          "worst_family": 11.72193,
+          "families_under_5": 5,
+          "exact": 19692,
+          "over_one": 2169,
+          "estimates": 35131
+        },
+        "adaptive": {
+          "wape": 6.03237,
+          "worst_family": 11.99341,
+          "families_under_5": 8,
+          "exact": 22966,
+          "over_one": 1753,
+          "estimates": 35131
+        },
+        "phrase4": {
+          "wape": 1.04348,
+          "worst_family": 3.24801,
+          "families_under_5": 19,
+          "exact": 33004,
+          "over_one": 165,
+          "estimates": 35131
+        },
+        "folded": {
+          "wape": 0.98368,
+          "worst_family": 3.23832,
+          "families_under_5": 19,
+          "exact": 33128,
+          "over_one": 152,
+          "estimates": 35131
+        },
+        "brief512": {
+          "wape": 0.98368,
+          "worst_family": 3.23832,
+          "families_under_5": 19,
+          "exact": 33128,
+          "over_one": 152,
+          "estimates": 35131
+        }
+      }
+    },
+    "absent": {
+      "texts": 1801,
+      "methods": {
+        "selective": {
+          "wape": 7.20689,
+          "worst_family": 11.6892,
+          "families_under_5": 5,
+          "exact": 18960,
+          "over_one": 2164,
+          "estimates": 34219
+        },
+        "adaptive": {
+          "wape": 6.02059,
+          "worst_family": 11.95375,
+          "families_under_5": 8,
+          "exact": 22241,
+          "over_one": 1748,
+          "estimates": 34219
+        },
+        "phrase4": {
+          "wape": 1.0499,
+          "worst_family": 3.26279,
+          "families_under_5": 19,
+          "exact": 32104,
+          "over_one": 165,
+          "estimates": 34219
+        },
+        "folded": {
+          "wape": 0.98944,
+          "worst_family": 3.25299,
+          "families_under_5": 19,
+          "exact": 32228,
+          "over_one": 152,
+          "estimates": 34219
+        },
+        "brief512": {
+          "wape": 0.98944,
+          "worst_family": 3.25299,
+          "families_under_5": 19,
+          "exact": 32228,
+          "over_one": 152,
+          "estimates": 34219
+        }
+      }
+    },
+    "absent_longer_than_four": {
+      "texts": 1719,
+      "methods": {
+        "selective": {
+          "wape": 7.15509,
+          "worst_family": 11.60518,
+          "families_under_5": 5,
+          "exact": 17810,
+          "over_one": 2142,
+          "estimates": 32661
+        },
+        "adaptive": {
+          "wape": 5.94753,
+          "worst_family": 11.87438,
+          "families_under_5": 8,
+          "exact": 21091,
+          "over_one": 1726,
+          "estimates": 32661
+        },
+        "phrase4": {
+          "wape": 1.0589,
+          "worst_family": 3.3001,
+          "families_under_5": 19,
+          "exact": 30566,
+          "over_one": 165,
+          "estimates": 32661
+        },
+        "folded": {
+          "wape": 0.99737,
+          "worst_family": 3.29013,
+          "families_under_5": 19,
+          "exact": 30690,
+          "over_one": 152,
+          "estimates": 32661
+        },
+        "brief512": {
+          "wape": 0.99737,
+          "worst_family": 3.29013,
+          "families_under_5": 19,
+          "exact": 30690,
+          "over_one": 152,
+          "estimates": 32661
+        }
+      }
+    }
+  },
+  "commands_ja": {
+    "all": {
+      "texts": 1857,
+      "methods": {
+        "selective": {
+          "wape": 5.20062,
+          "worst_family": 9.61757,
+          "families_under_5": 11,
+          "exact": 20126,
+          "over_one": 2149,
+          "estimates": 35283
+        },
+        "adaptive": {
+          "wape": 5.19869,
+          "worst_family": 9.60242,
+          "families_under_5": 11,
+          "exact": 20124,
+          "over_one": 2145,
+          "estimates": 35283
+        },
+        "phrase4": {
+          "wape": 5.18862,
+          "worst_family": 9.59485,
+          "families_under_5": 11,
+          "exact": 20159,
+          "over_one": 2145,
+          "estimates": 35283
+        },
+        "folded": {
+          "wape": 5.18862,
+          "worst_family": 9.59485,
+          "families_under_5": 11,
+          "exact": 20159,
+          "over_one": 2145,
+          "estimates": 35283
+        },
+        "brief512": {
+          "wape": 5.19055,
+          "worst_family": 9.61,
+          "families_under_5": 11,
+          "exact": 20161,
+          "over_one": 2149,
+          "estimates": 35283
+        }
+      }
+    },
+    "absent": {
+      "texts": 1801,
+      "methods": {
+        "selective": {
+          "wape": 5.22513,
+          "worst_family": 9.65067,
+          "families_under_5": 11,
+          "exact": 19217,
+          "over_one": 2149,
+          "estimates": 34219
+        },
+        "adaptive": {
+          "wape": 5.22317,
+          "worst_family": 9.63532,
+          "families_under_5": 11,
+          "exact": 19215,
+          "over_one": 2145,
+          "estimates": 34219
+        },
+        "phrase4": {
+          "wape": 5.21713,
+          "worst_family": 9.63532,
+          "families_under_5": 11,
+          "exact": 19236,
+          "over_one": 2145,
+          "estimates": 34219
+        },
+        "folded": {
+          "wape": 5.21713,
+          "worst_family": 9.63532,
+          "families_under_5": 11,
+          "exact": 19236,
+          "over_one": 2145,
+          "estimates": 34219
+        },
+        "brief512": {
+          "wape": 5.21909,
+          "worst_family": 9.65067,
+          "families_under_5": 11,
+          "exact": 19238,
+          "over_one": 2149,
+          "estimates": 34219
+        }
+      }
+    },
+    "absent_longer_than_four": {
+      "texts": 1788,
+      "methods": {
+        "selective": {
+          "wape": 5.21267,
+          "worst_family": 9.6253,
+          "families_under_5": 11,
+          "exact": 19047,
+          "over_one": 2148,
+          "estimates": 33972
+        },
+        "adaptive": {
+          "wape": 5.21071,
+          "worst_family": 9.60991,
+          "families_under_5": 11,
+          "exact": 19045,
+          "over_one": 2144,
+          "estimates": 33972
+        },
+        "phrase4": {
+          "wape": 5.20863,
+          "worst_family": 9.60991,
+          "families_under_5": 11,
+          "exact": 19052,
+          "over_one": 2144,
+          "estimates": 33972
+        },
+        "folded": {
+          "wape": 5.20863,
+          "worst_family": 9.60991,
+          "families_under_5": 11,
+          "exact": 19052,
+          "over_one": 2144,
+          "estimates": 33972
+        },
+        "brief512": {
+          "wape": 5.21059,
+          "worst_family": 9.6253,
+          "families_under_5": 11,
+          "exact": 19054,
+          "over_one": 2148,
+          "estimates": 33972
+        }
+      }
+    }
+  },
+  "questions": {
+    "all": {
+      "texts": 2890,
+      "methods": {
+        "selective": {
+          "wape": 8.44228,
+          "worst_family": 12.70915,
+          "families_under_5": 3,
+          "exact": 24798,
+          "over_one": 6487,
+          "estimates": 54910
+        },
+        "adaptive": {
+          "wape": 7.06426,
+          "worst_family": 11.53171,
+          "families_under_5": 6,
+          "exact": 28476,
+          "over_one": 3663,
+          "estimates": 54910
+        },
+        "phrase4": {
+          "wape": 1.98282,
+          "worst_family": 5.31398,
+          "families_under_5": 18,
+          "exact": 47256,
+          "over_one": 665,
+          "estimates": 54910
+        },
+        "folded": {
+          "wape": 1.99647,
+          "worst_family": 5.29333,
+          "families_under_5": 18,
+          "exact": 47228,
+          "over_one": 687,
+          "estimates": 54910
+        },
+        "brief512": {
+          "wape": 2.00209,
+          "worst_family": 5.29333,
+          "families_under_5": 18,
+          "exact": 47221,
+          "over_one": 705,
+          "estimates": 54910
+        }
+      }
+    },
+    "absent": {
+      "texts": 2890,
+      "methods": {
+        "selective": {
+          "wape": 8.44228,
+          "worst_family": 12.70915,
+          "families_under_5": 3,
+          "exact": 24798,
+          "over_one": 6487,
+          "estimates": 54910
+        },
+        "adaptive": {
+          "wape": 7.06426,
+          "worst_family": 11.53171,
+          "families_under_5": 6,
+          "exact": 28476,
+          "over_one": 3663,
+          "estimates": 54910
+        },
+        "phrase4": {
+          "wape": 1.98282,
+          "worst_family": 5.31398,
+          "families_under_5": 18,
+          "exact": 47256,
+          "over_one": 665,
+          "estimates": 54910
+        },
+        "folded": {
+          "wape": 1.99647,
+          "worst_family": 5.29333,
+          "families_under_5": 18,
+          "exact": 47228,
+          "over_one": 687,
+          "estimates": 54910
+        },
+        "brief512": {
+          "wape": 2.00209,
+          "worst_family": 5.29333,
+          "families_under_5": 18,
+          "exact": 47221,
+          "over_one": 705,
+          "estimates": 54910
+        }
+      }
+    },
+    "absent_longer_than_four": {
+      "texts": 2875,
+      "methods": {
+        "selective": {
+          "wape": 8.44259,
+          "worst_family": 12.69858,
+          "families_under_5": 3,
+          "exact": 24585,
+          "over_one": 6487,
+          "estimates": 54625
+        },
+        "adaptive": {
+          "wape": 7.06186,
+          "worst_family": 11.51876,
+          "families_under_5": 6,
+          "exact": 28263,
+          "over_one": 3663,
+          "estimates": 54625
+        },
+        "phrase4": {
+          "wape": 1.9825,
+          "worst_family": 5.31436,
+          "families_under_5": 18,
+          "exact": 46990,
+          "over_one": 665,
+          "estimates": 54625
+        },
+        "folded": {
+          "wape": 1.99618,
+          "worst_family": 5.29366,
+          "families_under_5": 18,
+          "exact": 46962,
+          "over_one": 687,
+          "estimates": 54625
+        },
+        "brief512": {
+          "wape": 2.00181,
+          "worst_family": 5.29366,
+          "families_under_5": 18,
+          "exact": 46955,
+          "over_one": 705,
+          "estimates": 54625
+        }
+      }
+    }
+  },
+  "assistance": {
+    "all": {
+      "texts": 589,
+      "methods": {
+        "selective": {
+          "wape": 5.35396,
+          "worst_family": 8.19863,
+          "families_under_5": 8,
+          "exact": 2409,
+          "over_one": 5831,
+          "estimates": 11191
+        },
+        "adaptive": {
+          "wape": 4.29729,
+          "worst_family": 7.29771,
+          "families_under_5": 11,
+          "exact": 3154,
+          "over_one": 4848,
+          "estimates": 11191
+        },
+        "phrase4": {
+          "wape": 3.56101,
+          "worst_family": 7.34596,
+          "families_under_5": 14,
+          "exact": 4584,
+          "over_one": 4276,
+          "estimates": 11191
+        },
+        "folded": {
+          "wape": 3.59277,
+          "worst_family": 7.46215,
+          "families_under_5": 14,
+          "exact": 4586,
+          "over_one": 4278,
+          "estimates": 11191
+        },
+        "brief512": {
+          "wape": 4.90904,
+          "worst_family": 7.7065,
+          "families_under_5": 9,
+          "exact": 4495,
+          "over_one": 4511,
+          "estimates": 11191
+        }
+      }
+    },
+    "absent": {
+      "texts": 577,
+      "methods": {
+        "selective": {
+          "wape": 5.35379,
+          "worst_family": 8.19899,
+          "families_under_5": 8,
+          "exact": 2210,
+          "over_one": 5831,
+          "estimates": 10963
+        },
+        "adaptive": {
+          "wape": 4.29671,
+          "worst_family": 7.29522,
+          "families_under_5": 11,
+          "exact": 2955,
+          "over_one": 4848,
+          "estimates": 10963
+        },
+        "phrase4": {
+          "wape": 3.56213,
+          "worst_family": 7.34764,
+          "families_under_5": 14,
+          "exact": 4360,
+          "over_one": 4276,
+          "estimates": 10963
+        },
+        "folded": {
+          "wape": 3.59391,
+          "worst_family": 7.46389,
+          "families_under_5": 14,
+          "exact": 4362,
+          "over_one": 4278,
+          "estimates": 10963
+        },
+        "brief512": {
+          "wape": 4.91069,
+          "worst_family": 7.70835,
+          "families_under_5": 9,
+          "exact": 4271,
+          "over_one": 4511,
+          "estimates": 10963
+        }
+      }
+    },
+    "absent_longer_than_four": {
+      "texts": 572,
+      "methods": {
+        "selective": {
+          "wape": 5.35071,
+          "worst_family": 8.19697,
+          "families_under_5": 8,
+          "exact": 2155,
+          "over_one": 5820,
+          "estimates": 10868
+        },
+        "adaptive": {
+          "wape": 4.29342,
+          "worst_family": 7.28967,
+          "families_under_5": 11,
+          "exact": 2900,
+          "over_one": 4837,
+          "estimates": 10868
+        },
+        "phrase4": {
+          "wape": 3.56206,
+          "worst_family": 7.34718,
+          "families_under_5": 14,
+          "exact": 4273,
+          "over_one": 4276,
+          "estimates": 10868
+        },
+        "folded": {
+          "wape": 3.59384,
+          "worst_family": 7.46345,
+          "families_under_5": 14,
+          "exact": 4275,
+          "over_one": 4278,
+          "estimates": 10868
+        },
+        "brief512": {
+          "wape": 4.91087,
+          "worst_family": 7.70796,
+          "families_under_5": 9,
+          "exact": 4184,
+          "over_one": 4511,
+          "estimates": 10868
+        }
+      }
+    }
+  }
+}

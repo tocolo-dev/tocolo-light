@@ -6,9 +6,16 @@ import numpy as np
 import phrase_pack
 from phrase_benchmark import eligible, first_probe, segments, short_candidate
 from phrase_fit import MASK, features, han, pack, solve, unpack
+from phrase_overlap import matching
 
 
 class TestPhrases(unittest.TestCase):
+    def test_full_input_inside_longer_training_text(self):
+        candidates = ["今", "今天", "今天有空", "a b", "丙丁"]
+        self.assertEqual(
+            matching(["问今天有空吗", "A\tb", "甲丙", "丁乙"], candidates), {0, 1, 2, 3}
+        )
+
     def test_shorter_matches_make_some_longer_entries_redundant(self):
         costs = {pack(s): 1 for s in ("一二", "三四", "四五")}
         words = {"一二三": 1, "一二三四": 2, "三四五": 2, "二三四五": 2, "一二三五": 2}

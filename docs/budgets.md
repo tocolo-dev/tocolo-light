@@ -35,7 +35,7 @@ the 8,192-token limit by 24,892 tokens.
 | --- | ---: | ---: | ---: | ---: |
 | Complex, 128 | 2,966 | 6.00% | 1 | 12 |
 | Everyday, 512 | 6,948 | 2.78% | 0 | 3 |
-| Documents, 8,192 | 1,531 | 9.69% | 1 | 0 |
+| Documents, 8,192 | 1,531 | 9.68% | 1 | 0 |
 | Long Chinese, 8,192 | 623 | 10.61% | 0 | 0 |
 
 The document that got through was an English MultiFieldQA context

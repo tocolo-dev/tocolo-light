@@ -9,6 +9,19 @@ metadata keep their existing behavior.
 
 ## Try one input
 
+In the prepared checkout on the test Mac, run this from the repository
+root. It returns an estimate of 13 for o200k. The exact count is 12.
+
+```sh
+printf '%s' 'Please summarize this report and list three next steps for me.' | dist/research/selective/bin/light-o200k --selective
+```
+
+The other local Apple silicon executables and checksums are listed
+in `dist/research/selective/bin/LOCAL.md`. Each executable is about
+24.70 MiB. They are private builds for this computer.
+
+## Build from the archives
+
 In the prepared checkout, open `dist/research/selective/SELECTIVE.md`
 for the family list and archive hashes. For the o200k family on macOS,
 run the following from the root of Tocolo Light. Choose a fresh output
