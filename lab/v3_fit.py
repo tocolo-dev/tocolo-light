@@ -1,18 +1,22 @@
-"""Fit and export the unified all-26 v3 tables (V3-PTF128+S4M) strictly from
+"""Fit and export the unified all-26 v3 tables (V3-PTF128+S4M-R5) strictly from
 the official 894,014-text calibration splits (zero validation/evaluation data used).
 
 Architecture (12.38 MiB raw RAM for ALL 26 families, including proxy profiles):
   - Shared cross-family RMS tags: tri_tags (128 KiB), four_tags (128 KiB)
-  - Shared Hybrid Rank-3 Six: 1,048,576 x u32 [tag:u8, u1:i8, u2:i8, u3:i8] (4.00 MiB)
-    where u1 is CG-refined universal 6-gram delta and (u2, u3) are top-2 centered
-    orthogonal cross-family SVD components across all 18 exact-span tokenizers.
+  - Shared Bit-Packed Rank-5 Six: 1,048,576 x u32 = 4.00 MiB
+    packing [tag:8, u1:6, u2:5, u3:5, u4:4, u5:4] into ONE aligned u32 load.
+    All 5 orthonormal basis vectors (universal + top-4 centered SVD modes across
+    all 18 exact-span tokenizers) are jointly solved against document-level
+    post-Stage-1 residuals via exact orthonormal 5-RHS Jacobi-PCG.
   - Per-family full-rank tables (320 KiB/fam x 26 = 8.13 MiB):
-    Pair (64 KiB u8, bias +64), Tri (128 KiB i8), Four (128 KiB i8), plus 3 x i16
-    fixed-point multipliers for the shared Six basis (1/4096 token per i8 unit).
+    Pair (64 KiB u8, bias +64), Tri (128 KiB i8), Four (128 KiB i8), plus 5 x i16
+    fixed-point multipliers for the shared Six basis (1/4096 token per basis unit).
+    Total-only and proxy families are initialized via shrunk non-negative (NNLS)
+    convex combinations of the 18 exact-span converged weights before PCG.
 
 On-disk files written to src/v3/ (expanded once at compile time by build.rs):
-  - src/v3/shared.bin   (de-interleaved tags + basis planes)
-  - src/v3/families.bin (lossless MST parent-delta encoded per-family tables)
+  - src/v3/shared.bin   (v2: de-interleaved tags + 5 low-bit signed basis planes)
+  - src/v3/families.bin (v2: 5 x i16 multipliers + lossless MST parent-delta tables)
 """
 
 import argparse
@@ -26,6 +30,7 @@ import zlib
 from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
+from scipy.optimize import nnls
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.environ.get("TOCOLO_LIGHT_DATA", ROOT))
@@ -45,9 +50,12 @@ EXACT = tuple(i for i, (_, _, lvl) in enumerate(PROFILES) if lvl == "exact")
 N_FAMS = len(PROFILES)
 S3 = 1 << 17  # 131,072 Tri slots (128 KiB tags + 128 KiB/fam)
 S4 = 1 << 17  # 131,072 Four slots (128 KiB tags + 128 KiB/fam)
-S6 = 1 << 20  # 1,048,576 Six slots (4.00 MiB shared u32 Rank-3)
+S6 = 1 << 20  # 1,048,576 Six slots (4.00 MiB shared u32 Rank-5)
+RANK6 = 5
+BITS6 = (6, 5, 5, 4, 4)  # 6 + 5 + 5 + 4 + 4 = 24 bits (+ 8-bit tag = 32 bits)
 PAIR_COUNT = 1 << 16
 MAGIC = b"TLV3"
+FORMAT_VERSION = 2
 
 
 def _group(b: int) -> int:
@@ -295,8 +303,7 @@ class UniqueIndex64:
         impact = self.freq.astype(np.float32) * rms
         impact[self.freq < min_freq] = 0.0
         order = np.argsort(impact, kind="mergesort")
-        nz = impact[order] > 0.0
-        order = order[nz]
+        order = order[impact[order] > 0.0]
         ok = self.u_k[order]
         tags = np.zeros(self.slots, dtype=np.uint8)
         win_u = np.full(self.slots, -1, dtype=np.int32)
@@ -311,7 +318,7 @@ class UniqueIndex64:
             keep &= self.mask_allow
         return tags, mean_init, keep
 
-    def select_hybrid_r3(self, r_iter, n_fams, min_freq=2):
+    def select_orthonormal_rank(self, r_iter, n_fams, rank=RANK6, min_freq=2):
         m_mat = np.empty((self.n_u, n_fams), dtype=np.float32)
         for fi, r in enumerate(r_iter):
             rv = r[self.active_idx] if self.active_idx is not None else r
@@ -320,8 +327,7 @@ class UniqueIndex64:
         impact = self.freq.astype(np.float32) * rms
         impact[self.freq < min_freq] = 0.0
         order = np.argsort(impact, kind="mergesort")
-        nz = impact[order] > 0.0
-        order = order[nz]
+        order = order[impact[order] > 0.0]
         ok = self.u_k[order]
         tags = np.zeros(self.slots, dtype=np.uint8)
         win_u = np.full(self.slots, -1, dtype=np.int32)
@@ -338,23 +344,36 @@ class UniqueIndex64:
         gram = (m_cent * fw[:, None]).T @ m_cent
         eigvals, eigvecs = np.linalg.eigh(gram)
         idx_desc = np.argsort(eigvals)[::-1]
-        v2 = eigvecs[:, idx_desc[:2]]
-        u2 = (m_cent @ v2).astype(np.float32)
+        eigvecs = eigvecs[:, idx_desc]
 
-        u2_q = np.zeros((self.slots, 2), dtype=np.int8)
-        sc2 = np.ones(2, dtype=np.float32)
-        for c in range(2):
-            p = float(np.percentile(np.abs(u2[:, c]), 99.95))
-            sc = max(p / 127.0, 1e-6)
-            sc2[c] = sc
-            u2_q[valid, c] = np.clip(np.rint(u2[:, c] / sc), -127, 127).astype(np.int8)
+        v_orth = np.empty((n_fams, rank), dtype=np.float64)
+        v_orth[:, 0] = 1.0 / np.sqrt(n_fams)
+        v_orth[:, 1:] = eigvecs[:, : rank - 1]
+        for c in range(1, rank):
+            v = v_orth[:, c]
+            v -= v_orth[:, :c] @ (v_orth[:, :c].T @ v)
+            v_orth[:, c] = v / np.linalg.norm(v)
+
+        u_init = np.zeros((self.slots, rank), dtype=np.float32)
+        u_init[valid, :] = (m_sub @ v_orth).astype(np.float32)
 
         keep = (self.tags_all == tags[self.keys]) & valid[self.keys]
         if self.mask_allow is not None:
             keep &= self.mask_allow
-        mean_init = np.zeros(self.slots, dtype=np.float32)
-        mean_init[valid] = m_mean[:, 0].astype(np.float32)
-        return tags, mean_init, u2_q, sc2, keep
+        return tags, u_init, v_orth, valid, keep
+
+
+def quantize_bits(u_f32: np.ndarray, valid: np.ndarray, bits_per_col):
+    slots, rank = u_f32.shape
+    uq = np.zeros((slots, rank), dtype=np.int8)
+    scales = np.ones(rank, dtype=np.float32)
+    for c, bits in enumerate(bits_per_col):
+        max_q = (1 << (bits - 1)) - 1
+        p = float(np.percentile(np.abs(u_f32[valid, c]), 99.95))
+        sc = np.float32(max(p / max_q, 1e-6))
+        uq[:, c] = np.clip(np.rint(u_f32[:, c] / sc), -max_q, max_q).astype(np.int8)
+        scales[c] = sc
+    return uq, scales
 
 
 def build_mst(rows_u8: np.ndarray):
@@ -428,6 +447,7 @@ def main():
     freq_p = np.bincount(p_right, minlength=PAIR_COUNT) + np.bincount(p_left, minlength=PAIR_COUNT)
     grp_den = np.bincount(COARSE, freq_p) + 1.0
     off = GROUPS + PAIR_COUNT
+    n_cols_s1 = GROUPS + PAIR_COUNT + S3 + S4
 
     u_w3, inv_w3, cnt_w3 = np.unique(w3, return_inverse=True, return_counts=True)
     inv_w3 = inv_w3.astype(np.int32)
@@ -475,7 +495,6 @@ def main():
     t4, m4_u, kp4 = idx4.select_shared_rms((load_fam_r0_r1(fi)[2] for fi in span_fams), len(span_fams), min_freq=2)
     print(f"Selected shared RMS Tri/Four tags in {time.monotonic()-t0:.1f}s")
 
-    # 2. Fit universal Stage-1 on y19_mean
     x_raw = sp.hstack([
         x_base2,
         sparse_from_ids(idx3.keys, S3, ptr, kp3),
@@ -486,24 +505,92 @@ def main():
     tx_w = x_w.T.tocsr()
     col_sq_w = np.asarray(tx_w.multiply(tx_w).sum(axis=1)).ravel()
 
+    pair_all = np.empty((N_FAMS, PAIR_COUNT), dtype=np.uint8)
+    tri_all = np.empty((N_FAMS, S3), dtype=np.int8)
+    four_all = np.empty((N_FAMS, S4), dtype=np.int8)
+    m6_all = np.empty((N_FAMS, RANK6), dtype=np.int16)
+    r_tot_all = np.empty((n_rows, N_FAMS), dtype=np.float32)
+
+    # 2. Fit Stage-1 for ALL 18 exact-span families first (used both for exact orthonormal 5-RHS Six CG
+    #    and for shrunk NNLS priors on the 8 total-only/proxy families!)
+    span_cols = np.empty((n_cols_s1, len(span_fams)), dtype=np.float32)
+    pen_span = np.repeat(np.array([0.3, 0.9, 1.2, 1.5], np.float32), [GROUPS, PAIR_COUNT, S3, S4])
+
+    for start in range(0, len(span_fams), 6):
+        batch = span_fams[start : start + 6]
+        tb = time.monotonic()
+        inits = np.empty((n_cols_s1, len(batch)), dtype=np.float32)
+        yb = np.empty((n_rows, len(batch)), dtype=np.float32)
+        for ci, fi in enumerate(batch):
+            yb[:, ci] = np.concatenate([truth[:, fi], truth[:, fi] - 1.0])
+            p_init, r0, _ = load_fam_r0_r1(fi)
+            sel3 = idx3.keys[kp3]
+            i3 = (np.bincount(sel3, r0[kp3], minlength=S3) / (np.bincount(sel3, minlength=S3) + 3.0)).astype(np.float32)
+            r1_act = (r0 - np.where(kp3, i3[idx3.keys], np.float32(0.0))).astype(np.float32)
+            sel4 = idx4.keys[kp4]
+            i4 = (np.bincount(sel4, r1_act[kp4], minlength=S4) / (np.bincount(sel4, minlength=S4) + 4.0)).astype(np.float32)
+            inits[:, ci] = np.concatenate([p_init, i3, i4])
+        ry = (yb - x_raw @ inits) * w_vec[:, None]
+        cols = inits + solve_cg(x_w, ry, pen_span, steps=56, tx=tx_w, col_sq=col_sq_w)
+        for ci, fi in enumerate(batch):
+            si = start + ci
+            col = cols[:, ci]
+            span_cols[:, si] = col
+            pf = col[COARSE] + col[GROUPS:off]
+            pq = np.clip(np.rint(pf * 64.0) + 64.0, 0, 255).astype(np.uint8)
+            tq = np.clip(np.rint(col[off : off + S3] * 64.0), -128, 127).astype(np.int8)
+            fq = np.clip(np.rint(col[off + S3 :] * 64.0), -128, 127).astype(np.int8)
+            pair_all[fi] = pq; tri_all[fi] = tq; four_all[fi] = fq
+            pq_f = (pq.astype(np.float32) - 64.0) / 64.0
+            tq_f = tq.astype(np.float32) / 64.0
+            fq_f = fq.astype(np.float32) / 64.0
+            fx = pq_f[p_left] + pq_f[p_right] + np.where(kp3, tq_f[idx3.keys], np.float32(0.0)) + np.where(kp4, fq_f[idx4.keys], np.float32(0.0))
+            s1 = np.add.reduceat(np.append(fx, np.float32(0.0)), ptr[:-1]); s1[zero_mask] = 0.0
+            r_tot_all[:, fi] = yb[:, ci] - s1
+        print(f"  Fitted exact-span Stage-1 {[PROFILES[i][0] for i in batch]} in {time.monotonic()-tb:.1f}s")
+
+    # 3. Fit universal Stage-1 prior + shrunk NNLS exact-span priors for the 8 total-only/proxy families!
     y19_mean = truth[:, list(EXACT)].mean(axis=1, keepdims=True).astype(np.float32)
     y_univ_dual = np.vstack([y19_mean, y19_mean - 1.0])
     iu = np.concatenate([pair_init_u, m3_u, m4_u]).astype(np.float32)
-    pu = np.repeat(np.array([0.3, 0.9, 1.2, 1.5], np.float32), [GROUPS, PAIR_COUNT, S3, S4])
-    ry_u = (y_univ_dual - x_raw @ iu[:, None]) * w_vec[:, None]
-    cu = iu + solve_cg(x_w, ry_u, pu, steps=56, tx=tx_w, col_sq=col_sq_w).ravel()
-    pf_u = cu[COARSE] + cu[GROUPS:off]
-    pq_u = (np.clip(np.rint(pf_u * 64.0) + 64.0, 0, 255).astype(np.uint8).astype(np.float32) - 64.0) / 64.0
-    t_univ_prior = cu[off : off + S3].astype(np.float32)
-    f_univ_prior = cu[off + S3 :].astype(np.float32)
-    tq_u = np.clip(np.rint(t_univ_prior * 64.0), -128, 127).astype(np.int8).astype(np.float32) / 64.0
-    fq_u = np.clip(np.rint(f_univ_prior * 64.0), -128, 127).astype(np.int8).astype(np.float32) / 64.0
-    fx_u = pq_u[p_left] + pq_u[p_right] + np.where(kp3, tq_u[idx3.keys], np.float32(0.0)) + np.where(kp4, fq_u[idx4.keys], np.float32(0.0))
-    su = np.add.reduceat(np.append(fx_u, np.float32(0.0)), ptr[:-1]); su[zero_mask] = 0.0
-    r_u_tot = y_univ_dual[:, 0] - su
-    del fx_u, su
+    cu = iu + solve_cg(x_w, (y_univ_dual - x_raw @ iu[:, None]) * w_vec[:, None], pen_span, steps=56, tx=tx_w, col_sq=col_sq_w).ravel()
+    univ_prior = np.concatenate([pair_init_u, cu[off : off + S3], cu[off + S3 :]]).astype(np.float32)
 
-    # 3. Build Shared Hybrid Rank-3 Six (1,048,576 slots x u32 = 4.00 MiB)
+    total_only_fams = [fi for fi in range(N_FAMS) if fi not in span_set]
+    A_cal = truth[:, span_fams].astype(np.float64) * weights[:, None]
+    pen_proxy = np.repeat(np.array([0.3, 0.9, 1.8, 2.2], np.float32), [GROUPS, PAIR_COUNT, S3, S4])
+    tb = time.monotonic()
+    inits_p = np.empty((n_cols_s1, len(total_only_fams)), dtype=np.float32)
+    yb_p = np.empty((n_rows, len(total_only_fams)), dtype=np.float32)
+    for ci, fi in enumerate(total_only_fams):
+        yb_p[:, ci] = np.concatenate([truth[:, fi], truth[:, fi] - 1.0])
+        w_nn, _ = nnls(A_cal, truth[:, fi].astype(np.float64) * weights)
+        wape_nn = float(np.abs(truth[:, span_fams] @ w_nn - truth[:, fi]).sum() / truth[:, fi].sum())
+        alpha = float(np.exp(-((wape_nn / 0.05) ** 2)))
+        inits_p[:, ci] = alpha * (span_cols @ w_nn.astype(np.float32)) + (1.0 - alpha) * univ_prior
+        top2 = np.argsort(w_nn)[::-1][:2]
+        top_s = ", ".join(f"{PROFILES[span_fams[k]][0]}:{w_nn[k]:.2f}" for k in top2)
+        print(f"    Shrunk-NNLS {PROFILES[fi][0]:15s}: cal_wape={wape_nn*100:5.2f}%, alpha={alpha:.3f} | {top_s}")
+    ry_p = (yb_p - x_raw @ inits_p) * w_vec[:, None]
+    cols_p = inits_p + solve_cg(x_w, ry_p, pen_proxy, steps=56, tx=tx_w, col_sq=col_sq_w)
+    for ci, fi in enumerate(total_only_fams):
+        col = cols_p[:, ci]
+        pf = col[COARSE] + col[GROUPS:off]
+        pq = np.clip(np.rint(pf * 64.0) + 64.0, 0, 255).astype(np.uint8)
+        tq = np.clip(np.rint(col[off : off + S3] * 64.0), -128, 127).astype(np.int8)
+        fq = np.clip(np.rint(col[off + S3 :] * 64.0), -128, 127).astype(np.int8)
+        pair_all[fi] = pq; tri_all[fi] = tq; four_all[fi] = fq
+        pq_f = (pq.astype(np.float32) - 64.0) / 64.0
+        tq_f = tq.astype(np.float32) / 64.0
+        fq_f = fq.astype(np.float32) / 64.0
+        fx = pq_f[p_left] + pq_f[p_right] + np.where(kp3, tq_f[idx3.keys], np.float32(0.0)) + np.where(kp4, fq_f[idx4.keys], np.float32(0.0))
+        s1 = np.add.reduceat(np.append(fx, np.float32(0.0)), ptr[:-1]); s1[zero_mask] = 0.0
+        r_tot_all[:, fi] = yb_p[:, ci] - s1
+    del span_cols, x_raw, x_w, tx_w, col_sq_w
+    print(f"  Fitted total-only/proxy Stage-1 in {time.monotonic()-tb:.1f}s")
+
+    # 4. Build Shared Bit-Packed Rank-5 Six (1,048,576 slots x u32 = 4.00 MiB)
+    #    using exact orthonormal 5-RHS Jacobi PCG on all 18 exact-span post-Stage-1 residuals!
     k4 = idx4.keys
     denom4 = np.bincount(k4[kp4], minlength=S4).astype(np.float32) + 4.0
 
@@ -513,109 +600,52 @@ def main():
             f_mean = np.bincount(k4[kp4], r1[kp4], minlength=S4).astype(np.float32) / denom4
             yield (r1 - np.where(kp4, f_mean[k4], np.float32(0.0))).astype(np.float32)
 
-    t6, m6, u6_23_q, sc6_23, kp6 = idx6.select_hybrid_r3(iter_r2(), len(span_fams), min_freq=2)
-    x6u = sparse_from_ids(idx6.keys, S6, ptr, kp6)
-    ry6 = (r_u_tot[:, None] - x6u @ m6[:, None]) * w_vec[:, None]
-    x6u.data *= w_vec.repeat(np.diff(x6u.indptr))
-    u6_1_i8 = np.clip(np.rint((m6 + solve_cg(x6u, ry6, np.full(S6, 1.8, np.float32), steps=56).ravel()) * 64.0), -128, 127).astype(np.int8)
-    del x6u, ry6
+    t6, u_init5, v_orth5, valid6, kp6 = idx6.select_orthonormal_rank(iter_r2(), len(span_fams), rank=RANK6, min_freq=2)
+    x6 = sparse_from_ids(idx6.keys, S6, ptr, kp6)
+    x6_w = x6.copy()
+    x6_w.data *= w_vec.repeat(np.diff(x6_w.indptr))
+    r_tot_18 = r_tot_all[:, span_fams]
+    r_proj5 = (r_tot_18 @ v_orth5).astype(np.float32)
+    ry6 = (r_proj5 - x6 @ u_init5) * w_vec[:, None]
+    u_sol5 = u_init5 + solve_cg(x6_w, ry6, np.full(S6, 2.0, np.float32), steps=56)
+    del x6, x6_w, ry6, r_proj5
 
-    b6_f = np.column_stack([
-        u6_1_i8.astype(np.float32) / 64.0,
-        u6_23_q.astype(np.float32) * sc6_23[None, :],
-    ])
-    cols_6 = np.empty((n_rows, 3), dtype=np.float32)
-    for c in range(3):
+    u6_q, sc6 = quantize_bits(u_sol5, valid6, BITS6)
+    b6_f = u6_q.astype(np.float32) * sc6[None, :]
+    cols_6 = np.empty((n_rows, RANK6), dtype=np.float32)
+    for c in range(RANK6):
         v = np.where(kp6, b6_f[idx6.keys, c], np.float32(0.0))
         s = np.add.reduceat(np.append(v, np.float32(0.0)), ptr[:-1]); s[zero_mask] = 0.0
         cols_6[:, c] = s
     del b6_f, kp6, idx6
-    print(f"Fitted Shared Hybrid Rank-3 Six ({S6:,} slots) in {time.monotonic()-t0:.1f}s")
-
-    # 4. Fit ALL 26 FAMILIES in multi-RHS batches
-    pair_all = np.empty((N_FAMS, PAIR_COUNT), dtype=np.uint8)
-    tri_all = np.empty((N_FAMS, S3), dtype=np.int8)
-    four_all = np.empty((N_FAMS, S4), dtype=np.int8)
-    m6_all = np.empty((N_FAMS, 3), dtype=np.int16)
 
     a6 = cols_6 * w_vec[:, None]
-    ata6 = a6.T @ a6 + 2.0 * np.eye(3)
-    w6_prior = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    ata6 = a6.T @ a6 + 2.0 * np.eye(RANK6)
+    for fi in range(N_FAMS):
+        rt = r_tot_all[:, fi] * w_vec
+        w6_f = np.linalg.solve(ata6, a6.T @ rt)
+        m_vals = [int(round(float(w6_f[c]) * float(sc6[c]) * 4096.0)) for c in range(RANK6)]
+        assert all(-32768 <= v <= 32767 for v in m_vals), f"m6 overflow for {PROFILES[fi][0]}: {m_vals}"
+        m6_all[fi] = np.array(m_vals, dtype=np.int16)
+    print(f"Fitted Shared Bit-Packed Rank-5 Six ({S6:,} slots, bits={BITS6}) in {time.monotonic()-t0:.1f}s")
 
-    def fit_batch(fams, has_spans):
-        k = len(fams)
-        inits = np.empty((GROUPS + PAIR_COUNT + S3 + S4, k), dtype=np.float32)
-        y_b = np.empty((n_rows, k), dtype=np.float32)
-        for col_i, fi in enumerate(fams):
-            y_b[:, col_i] = np.concatenate([truth[:, fi], truth[:, fi] - 1.0])
-            if has_spans:
-                p_init, r0, _ = load_fam_r0_r1(fi)
-                sel3 = idx3.keys[kp3]
-                i3 = (np.bincount(sel3, r0[kp3], minlength=S3) / (np.bincount(sel3, minlength=S3) + 3.0)).astype(np.float32)
-                r1_act = (r0 - np.where(kp3, i3[idx3.keys], np.float32(0.0))).astype(np.float32)
-                sel4 = idx4.keys[kp4]
-                i4 = (np.bincount(sel4, r1_act[kp4], minlength=S4) / (np.bincount(sel4, minlength=S4) + 4.0)).astype(np.float32)
-                inits[:, col_i] = np.concatenate([p_init, i3, i4])
-            else:
-                inits[:, col_i] = np.concatenate([pair_init_u, t_univ_prior, f_univ_prior])
-        p3, p4 = (1.2, 1.5) if has_spans else (1.8, 2.2)
-        pen = np.repeat(np.array([0.3, 0.9, p3, p4], np.float32), [GROUPS, PAIR_COUNT, S3, S4])
-        ry = (y_b - x_raw @ inits) * w_vec[:, None]
-        cols = inits + solve_cg(x_w, ry, pen, steps=56, tx=tx_w, col_sq=col_sq_w)
-
-        for col_i, fi in enumerate(fams):
-            col = cols[:, col_i]
-            pf = col[COARSE] + col[GROUPS:off]
-            pq_u8 = np.clip(np.rint(pf * 64.0) + 64.0, 0, 255).astype(np.uint8)
-            tq_i8 = np.clip(np.rint(col[off : off + S3] * 64.0), -128, 127).astype(np.int8)
-            fq_i8 = np.clip(np.rint(col[off + S3 :] * 64.0), -128, 127).astype(np.int8)
-            pair_all[fi] = pq_u8
-            tri_all[fi] = tq_i8
-            four_all[fi] = fq_i8
-
-            pq_f = (pq_u8.astype(np.float32) - 64.0) / 64.0
-            tq_f = tq_i8.astype(np.float32) / 64.0
-            fq_f = fq_i8.astype(np.float32) / 64.0
-            fx = pq_f[p_left] + pq_f[p_right] + np.where(kp3, tq_f[idx3.keys], np.float32(0.0)) + np.where(kp4, fq_f[idx4.keys], np.float32(0.0))
-            s1 = np.add.reduceat(np.append(fx, np.float32(0.0)), ptr[:-1]); s1[zero_mask] = 0.0
-            rt = (y_b[:, col_i] - s1) * w_vec
-            w6_f = w6_prior + np.linalg.solve(ata6, a6.T @ (rt - a6 @ w6_prior))
-            m6_all[fi] = np.array([
-                int(round(float(w6_f[0]) * 64.0)),
-                int(round(float(w6_f[1]) * float(sc6_23[0]) * 4096.0)),
-                int(round(float(w6_f[2]) * float(sc6_23[1]) * 4096.0)),
-            ], dtype=np.int16)
-
-    for start in range(0, len(span_fams), 6):
-        batch = span_fams[start : start + 6]
-        tb = time.monotonic()
-        fit_batch(batch, has_spans=True)
-        print(f"  Fitted exact-span batch {[PROFILES[i][0] for i in batch]} in {time.monotonic()-tb:.1f}s")
-
-    total_only_fams = [fi for fi in range(N_FAMS) if fi not in span_set]
-    tb = time.monotonic()
-    fit_batch(total_only_fams, has_spans=False)
-    print(f"  Fitted total-only/proxy batch {[PROFILES[i][0] for i in total_only_fams]} in {time.monotonic()-tb:.1f}s")
-
-    # 5. Pack src/v3/shared.bin (de-interleaved) & src/v3/families.bin (MST parent-delta)
+    # 5. Pack src/v3/shared.bin (v2: de-interleaved tags + 5 basis planes) & families.bin (v2: MST delta)
     comb_u8 = np.hstack([pair_all, tri_all.view(np.uint8), four_all.view(np.uint8)])
     order, parent = build_mst(comb_u8)
     print("MST parent-delta tree (first 12):", [(PROFILES[v][0], PROFILES[parent[v]][0] if parent[v] != 255 else "ROOT") for v in order[:12]])
 
     shared_bytes = (
         MAGIC
-        + struct.pack("<IIII", 1, S3, S4, S6)
+        + struct.pack("<IIIII", FORMAT_VERSION, S3, S4, S6, RANK6)
         + t3.tobytes()
         + t4.tobytes()
         + t6.tobytes()
-        + u6_1_i8.tobytes()
-        + u6_23_q[:, 0].tobytes()
-        + u6_23_q[:, 1].tobytes()
+        + b"".join(u6_q[:, c].tobytes() for c in range(RANK6))
     )
 
     fam_bytes = (
         MAGIC
-        + struct.pack("<IIII", 1, N_FAMS, S3, S4)
+        + struct.pack("<IIIII", FORMAT_VERSION, N_FAMS, S3, S4, RANK6)
         + m6_all.astype("<i2").tobytes()
         + bytes(order)
         + bytes(parent)
@@ -637,7 +667,7 @@ def main():
                 rec[fam] = ((rec[par].astype(np.uint16) + chunk.astype(np.uint16)) & 255).astype(np.uint8)
         assert np.array_equal(rec, expected), "MST round-trip mismatch!"
 
-    hdr_len = 20 + N_FAMS * 6 + N_FAMS * 2
+    hdr_len = 24 + N_FAMS * RANK6 * 2 + N_FAMS * 2
     p_len = N_FAMS * PAIR_COUNT
     t_len = N_FAMS * S3
     check_mst(fam_bytes[hdr_len : hdr_len + p_len], pair_all)
@@ -658,7 +688,7 @@ def main():
     z6_f, z9_f = len(zlib.compress(fam_bytes, 6)), len(zlib.compress(fam_bytes, 9))
     z6_all = len(zlib.compress(shared_bytes + fam_bytes, 6))
     z9_all = len(zlib.compress(shared_bytes + fam_bytes, 9))
-    print(f"\nExported src/v3 in {time.monotonic()-t0:.1f}s:")
+    print(f"\nExported src/v3 (v2 R5-65544) in {time.monotonic()-t0:.1f}s:")
     print(f"  shared.bin  : raw={len(shared_bytes)/1048576:5.2f} MiB | z6={z6_s/1048576:5.2f}M | z9={z9_s/1048576:5.2f}M | sha256={hashlib.sha256(shared_bytes).hexdigest()[:16]}")
     print(f"  families.bin: raw={len(fam_bytes)/1048576:5.2f} MiB | z6={z6_f/1048576:5.2f}M | z9={z9_f/1048576:5.2f}M | sha256={hashlib.sha256(fam_bytes).hexdigest()[:16]}")
     print(f"  TOTAL (26f) : raw={(len(shared_bytes)+len(fam_bytes))/1048576:5.2f} MiB | z6={z6_all/1048576:5.2f}M | z9={z9_all/1048576:5.2f}M")

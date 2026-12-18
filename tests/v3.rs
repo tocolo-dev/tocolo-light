@@ -21,10 +21,8 @@ struct Oracle {
     t3: Vec<u8>,
     t4: Vec<u8>,
     t6: Vec<u8>,
-    u1: Vec<i8>,
-    u2: Vec<i8>,
-    u3: Vec<i8>,
-    m6: Vec<[i64; 3]>,
+    u: [Vec<i8>; 5],
+    m6: Vec<[i64; 5]>,
     pairs: Vec<Vec<u8>>,
     tris: Vec<Vec<i8>>,
     fours: Vec<Vec<i8>>,
@@ -35,34 +33,41 @@ impl Oracle {
         let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
         let sh = include_bytes!("../src/v3/shared.bin");
         assert_eq!(&sh[..4], b"TLV3");
+        assert_eq!(u32_le(&sh[4..8]), 2);
         let s3 = u32_le(&sh[8..12]);
         let s4 = u32_le(&sh[12..16]);
         let s6 = u32_le(&sh[16..20]);
-        let mut p = 20;
+        let rank6 = u32_le(&sh[20..24]);
+        assert_eq!(rank6, 5);
+        let mut p = 24;
         let t3 = sh[p..p + s3].to_vec();
         p += s3;
         let t4 = sh[p..p + s4].to_vec();
         p += s4;
         let t6 = sh[p..p + s6].to_vec();
         p += s6;
-        let u1: Vec<i8> = sh[p..p + s6].iter().map(|&v| v as i8).collect();
-        p += s6;
-        let u2: Vec<i8> = sh[p..p + s6].iter().map(|&v| v as i8).collect();
-        p += s6;
-        let u3: Vec<i8> = sh[p..p + s6].iter().map(|&v| v as i8).collect();
+        let u = core::array::from_fn(|_| {
+            let plane: Vec<i8> = sh[p..p + s6].iter().map(|&v| v as i8).collect();
+            p += s6;
+            plane
+        });
 
         let fb = include_bytes!("../src/v3/families.bin");
         assert_eq!(&fb[..4], b"TLV3");
+        assert_eq!(u32_le(&fb[4..8]), 2);
         let rows = u32_le(&fb[8..12]);
-        let mut q = 20;
+        assert_eq!(u32_le(&fb[20..24]), 5);
+        let mut q = 24;
         let mut m6 = Vec::with_capacity(rows);
         for _ in 0..rows {
             m6.push([
                 i64::from(i16::from_le_bytes([fb[q], fb[q + 1]])),
                 i64::from(i16::from_le_bytes([fb[q + 2], fb[q + 3]])),
                 i64::from(i16::from_le_bytes([fb[q + 4], fb[q + 5]])),
+                i64::from(i16::from_le_bytes([fb[q + 6], fb[q + 7]])),
+                i64::from(i16::from_le_bytes([fb[q + 8], fb[q + 9]])),
             ]);
-            q += 6;
+            q += 10;
         }
         let order = &fb[q..q + rows];
         q += rows;
@@ -104,9 +109,7 @@ impl Oracle {
             t3,
             t4,
             t6,
-            u1,
-            u2,
-            u3,
+            u,
             m6,
             pairs,
             tris,
@@ -148,9 +151,7 @@ impl Oracle {
             let mut d6 = 0i64;
             if self.t6[i6] == (h6 >> 36) as u8 {
                 let m = self.m6[fi];
-                d6 = m[0] * i64::from(self.u1[i6])
-                    + m[1] * i64::from(self.u2[i6])
-                    + m[2] * i64::from(self.u3[i6]);
+                d6 = (0..5).map(|c| m[c] * i64::from(self.u[c][i6])).sum();
             }
             sum += i128::from((v64 << 6) + d6);
         }
@@ -426,4 +427,72 @@ fn v3_beats_v2_and_chars_per_four_on_accuracy_regression() {
         tot_v3_sel < tot_v2_bal && tot_v3_bal < tot_v2_bal,
         "v3 ({tot_v3_sel}/{tot_v3_bal}) should beat v2 ({tot_v2_bal}) and chars/4 ({tot_rule})"
     );
+}
+
+#[test]
+fn fits_truncate_and_chunks_preserve_utf8_and_budget_invariants() {
+    let docs = [
+        "",
+        "hello world",
+        "🔥🚀✨😀🙂",
+        "中文日本語한국어 — mixed UTF-8! ",
+        "fn count(x: &str) -> u64 { /* 中文測試 🚀 12345 */ 42 }\n",
+        "000000000000000000000000000000000000000000000000000000000000000000000000",
+    ];
+    let long = docs[4].repeat(180);
+    let dense = "1234567890".repeat(400);
+    let mut all_docs: Vec<&str> = docs.to_vec();
+    all_docs.push(&long);
+    all_docs.push(&dense);
+
+    for model in ["gpt-4o", "claude-modern", "kimi", "glm5", "cl100k"] {
+        let est = Estimator::new(model).unwrap();
+        let full = est.with_mode(Mode::Full);
+        for &doc in &all_docs {
+            // fits() must agree with tokens() <= max_tokens across all modes and edge budgets.
+            for mode in MODES {
+                let c = est.with_mode(mode);
+                let tok = c.tokens(doc);
+                assert!(c.fits(doc, tok));
+                if tok > 0 {
+                    assert!(!c.fits(doc, tok - 1));
+                }
+                assert!(c.fits(doc, doc.len() as u64));
+                assert!(c.fits(doc, u64::MAX));
+            }
+            assert_eq!(est.prefix_within_tokens(doc, 0), 0);
+            assert_eq!(est.truncate(doc, 0), "");
+            assert_eq!(est.chunks(doc, 0).count(), 0);
+
+            for budget in [1u64, 2, 5, 16, 64, 256, 1024] {
+                let cut = est.prefix_within_tokens(doc, budget);
+                assert!(doc.is_char_boundary(cut));
+                let prefix = est.truncate(doc, budget);
+                assert_eq!(prefix.len(), cut);
+                assert!(
+                    full.tokens(prefix) <= budget,
+                    "{model} budget={budget} got={} prefix={prefix:?}",
+                    full.tokens(prefix)
+                );
+                if cut < doc.len() {
+                    // Adding the next char should exceed budget (tight prefix).
+                    let next = doc.ceil_char_boundary(cut + 1);
+                    assert!(
+                        full.tokens(&doc[..next]) > budget,
+                        "{model} budget={budget} not tight at cut={cut} next={next}"
+                    );
+                }
+
+                // Chunks must reconstruct doc losslessly and stay within budget (except >budget single chars).
+                let pieces: Vec<&str> = est.chunks(doc, budget).collect();
+                assert_eq!(pieces.concat(), doc, "{model} budget={budget}");
+                for chunk in pieces {
+                    assert!(!chunk.is_empty());
+                    if chunk.chars().count() > 1 {
+                        assert!(full.tokens(chunk) <= budget);
+                    }
+                }
+            }
+        }
+    }
 }

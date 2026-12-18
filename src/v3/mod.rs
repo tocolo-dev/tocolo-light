@@ -1,5 +1,5 @@
 //! Unified all-26 raw-text token estimator using shared-tag full-rank byte
-//! contexts (`Pair + Tri + Four`) and a single-load Rank-3 shared 6-byte basis.
+//! contexts (`Pair + Tri + Four`) and a single-load bit-packed Rank-5 shared 6-byte basis.
 //!
 //! All five modes (`Tiny`, `Fast`, `Selective`, `Balanced`, `Full`), plus
 //! zero-allocation append-only [`Stream`] and O(1) associative [`Fragment`]
@@ -39,7 +39,7 @@ const MASK48: u64 = 0xffff_ffff_ffff;
 static TRI_TAGS: &[u8; S3] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_tri_tags.bin"));
 static FOUR_TAGS: &[u8; S4] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_four_tags.bin"));
 static SIX: &[u8; S6 * 4] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_six.bin"));
-static M6: &[u8; ROWS * 6] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_m6.bin"));
+static M6: &[u8; ROWS * 10] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_m6.bin"));
 static FAMS: &[u8; ROWS * FAM_STRIDE] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin"));
 
 /// Sampling and scoring policy for the unified v3 estimator.
@@ -205,7 +205,118 @@ impl Estimator {
     pub fn prepare(self, text: &str) -> Fragment {
         Fragment::from_family(self.family, text)
     }
+
+    /// Return `true` when the estimated token count does not exceed `max_tokens`.
+    ///
+    /// Takes O(1) time without scanning `text` whenever `text.len() <= max_tokens`
+    /// because every estimated count is bounded above by the UTF-8 byte length.
+    #[inline]
+    pub fn fits(self, text: &str, max_tokens: u64) -> bool {
+        (text.len() as u64) <= max_tokens || self.tokens(text) <= max_tokens
+    }
+
+    /// Find the UTF-8 byte length of the longest prefix whose [`Mode::Full`]
+    /// token estimate stays within `max_tokens`, in a single O(result) pass
+    /// with zero allocations (never scanning beyond the budget).
+    pub fn prefix_within_tokens(self, text: &str, max_tokens: u64) -> usize {
+        if max_tokens == 0 || text.is_empty() {
+            return 0;
+        }
+        if (text.len() as u64) <= max_tokens {
+            return text.len();
+        }
+        const MIN_STEP: usize = 64;
+        const MAX_STEP: usize = 4096;
+        let mut stream = self.stream();
+        let mut pos = 0usize;
+        let mut cur_tokens = 0u64;
+        let mut cap_step = MAX_STEP;
+        while pos < text.len() {
+            let rem = max_tokens.saturating_sub(cur_tokens);
+            let step = (rem.min(cap_step as u64) as usize).max(MIN_STEP);
+            let target = (pos + step).min(text.len());
+            let mut next = text.floor_char_boundary(target);
+            if next == pos {
+                next = text.ceil_char_boundary(pos + 1);
+            }
+            let checkpoint = stream;
+            stream.push(&text[pos..next]);
+            let after = stream.tokens();
+            if after > max_tokens {
+                stream = checkpoint;
+                if next - pos > MIN_STEP {
+                    cap_step = ((next - pos) / 2).max(MIN_STEP);
+                    continue;
+                }
+                let mut best = pos;
+                for (rel, ch) in text[pos..next].char_indices() {
+                    let end = pos + rel + ch.len_utf8();
+                    stream.push(&text[pos + rel..end]);
+                    if stream.tokens() > max_tokens {
+                        return best;
+                    }
+                    best = end;
+                }
+                return best;
+            }
+            pos = next;
+            cur_tokens = after;
+            cap_step = MAX_STEP;
+        }
+        text.len()
+    }
+
+    /// Return the longest UTF-8 prefix of `text` whose [`Mode::Full`] token
+    /// estimate does not exceed `max_tokens`, in a single O(result) pass.
+    #[inline]
+    pub fn truncate(self, text: &str, max_tokens: u64) -> &str {
+        &text[..self.prefix_within_tokens(text, max_tokens)]
+    }
+
+    /// Split `text` into non-overlapping UTF-8 slices each fitting within
+    /// `max_tokens` (using [`Mode::Full`]), with zero allocations.
+    ///
+    /// Returns an empty iterator when `max_tokens == 0`. If a single Unicode
+    /// scalar exceeds `max_tokens`, it is yielded on its own to guarantee
+    /// forward progress and full coverage (`chunks.concat() == text`).
+    #[inline]
+    pub const fn chunks<'a>(self, text: &'a str, max_tokens: u64) -> Chunks<'a> {
+        Chunks {
+            estimator: self,
+            rest: text,
+            max_tokens,
+        }
+    }
 }
+
+/// Zero-allocation iterator produced by [`Estimator::chunks`].
+#[derive(Clone, Debug)]
+pub struct Chunks<'a> {
+    estimator: Estimator,
+    rest: &'a str,
+    max_tokens: u64,
+}
+
+impl<'a> Iterator for Chunks<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.max_tokens == 0 || self.rest.is_empty() {
+            return None;
+        }
+        let mut cut = self
+            .estimator
+            .prefix_within_tokens(self.rest, self.max_tokens);
+        if cut == 0 {
+            cut = self.rest.chars().next()?.len_utf8();
+        }
+        let (head, tail) = self.rest.split_at(cut);
+        self.rest = tail;
+        Some(head)
+    }
+}
+
+impl core::iter::FusedIterator for Chunks<'_> {}
 
 /// Convenience entry point using `o200k` and [`Mode::Selective`].
 pub fn estimate(text: &str) -> Estimate {
@@ -220,7 +331,7 @@ struct FamTables<'a> {
     pair: &'a [u8; PAIRS],
     tri: &'a [u8; S3],
     four: &'a [u8; S4],
-    m6: [i64; 3],
+    m6: [i32; 5],
 }
 
 impl<'a> FamTables<'a> {
@@ -230,11 +341,13 @@ impl<'a> FamTables<'a> {
         let row = &FAMS.as_chunks::<FAM_STRIDE>().0[idx];
         let (pair_s, rest) = row.split_at(PAIRS);
         let (tri_s, four_s) = rest.split_at(S3);
-        let m_raw = &M6.as_chunks::<6>().0[idx];
+        let m_raw = &M6.as_chunks::<10>().0[idx];
         let m6 = [
-            i64::from(i16::from_le_bytes([m_raw[0], m_raw[1]])),
-            i64::from(i16::from_le_bytes([m_raw[2], m_raw[3]])),
-            i64::from(i16::from_le_bytes([m_raw[4], m_raw[5]])),
+            i32::from(i16::from_le_bytes([m_raw[0], m_raw[1]])),
+            i32::from(i16::from_le_bytes([m_raw[2], m_raw[3]])),
+            i32::from(i16::from_le_bytes([m_raw[4], m_raw[5]])),
+            i32::from(i16::from_le_bytes([m_raw[6], m_raw[7]])),
+            i32::from(i16::from_le_bytes([m_raw[8], m_raw[9]])),
         ];
         Self {
             pair: pair_s.try_into().unwrap(),
@@ -254,27 +367,32 @@ impl<'a> FamTables<'a> {
     fn tri_64(&self, x: u32) -> i64 {
         let h = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
         let slot = (h >> 47) as usize;
-        let hit = i64::from(TRI_TAGS[slot] == (h >> 39) as u8);
-        hit * i64::from(self.tri[slot] as i8)
+        let mask = -i64::from(TRI_TAGS[slot] == (h >> 39) as u8);
+        mask & i64::from(self.tri[slot] as i8)
     }
 
     #[inline(always)]
     fn four_64(&self, x: u32) -> i64 {
         let h = u64::from(x).wrapping_mul(MULT64);
         let slot = (h >> 47) as usize;
-        let hit = i64::from(FOUR_TAGS[slot] == (h >> 39) as u8);
-        hit * i64::from(self.four[slot] as i8)
+        let mask = -i64::from(FOUR_TAGS[slot] == (h >> 39) as u8);
+        mask & i64::from(self.four[slot] as i8)
     }
 
     #[inline(always)]
     fn six_4096(&self, w: u64) -> i64 {
         let h = (w & MASK48).wrapping_mul(MULT64);
         let word = u32::from_le_bytes(SIX.as_chunks::<4>().0[(h >> 44) as usize]);
-        let hit = i64::from((word as u8) == (h >> 36) as u8);
-        let u1 = i64::from((word >> 8) as u8 as i8);
-        let u2 = i64::from((word >> 16) as u8 as i8);
-        let u3 = i64::from((word >> 24) as u8 as i8);
-        hit * (self.m6[0] * u1 + self.m6[1] * u2 + self.m6[2] * u3)
+        let mask = -i32::from((word as u8) == (h >> 36) as u8);
+        let s = word as i32;
+        let u1 = (s << 18) >> 26;
+        let u2 = (s << 13) >> 27;
+        let u3 = (s << 8) >> 27;
+        let u4 = (s << 4) >> 28;
+        let u5 = s >> 28;
+        let a = self.m6[0] * u1 + self.m6[1] * u2;
+        let b = self.m6[2] * u3 + self.m6[3] * u4;
+        i64::from(mask & ((a + b) + self.m6[4] * u5))
     }
 
     /// Pair + Tri + Four in 1/64 token units WITHOUT subtracting 128 (bias hoisted by caller).
@@ -488,12 +606,13 @@ fn section_selective_4096(mut b: &[u8], f: &FamTables<'_>) -> i64 {
         let p = block & 3;
         let o0 = p * 2;
         let o1 = (p + 4) * 2;
-        ssum4096_4x += f.six_4096(u64::from_le_bytes(b[o0..o0 + 8].try_into().unwrap()));
-        ssum4096_4x += f.six_4096(u64::from_le_bytes(b[o1..o1 + 8].try_into().unwrap()));
+        ssum4096_4x += f.six_4096(u64::from_le_bytes(b[o0..o0 + 8].try_into().unwrap()))
+            + f.six_4096(u64::from_le_bytes(b[o1..o1 + 8].try_into().unwrap()));
         for i in 0..8 {
             let start = i * 2;
-            let c = u32::from_le_bytes(b[start + 1..start + 5].try_into().unwrap());
-            bsum64 += f.ptf_raw_64(c);
+            bsum64 += f.ptf_raw_64(u32::from_le_bytes(
+                b[start + 1..start + 5].try_into().unwrap(),
+            ));
         }
         n_pairs += 8;
         block += 1;

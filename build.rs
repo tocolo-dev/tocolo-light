@@ -108,12 +108,13 @@ fn u32_le(b: &[u8]) -> u32 {
 fn expand_v3(out: &std::path::Path, profiles: usize) {
     let shared = fs::read("src/v3/shared.bin").expect("missing src/v3/shared.bin");
     assert_eq!(&shared[..4], b"TLV3");
-    assert_eq!(u32_le(&shared[4..8]), 1);
+    assert_eq!(u32_le(&shared[4..8]), 2);
     let s3 = u32_le(&shared[8..12]) as usize;
     let s4 = u32_le(&shared[12..16]) as usize;
     let s6 = u32_le(&shared[16..20]) as usize;
-    assert_eq!((s3, s4, s6), (1 << 17, 1 << 17, 1 << 20));
-    let mut pos = 20;
+    let rank6 = u32_le(&shared[20..24]) as usize;
+    assert_eq!((s3, s4, s6, rank6), (1 << 17, 1 << 17, 1 << 20, 5));
+    let mut pos = 24;
     let t3 = &shared[pos..pos + s3];
     pos += s3;
     let t4 = &shared[pos..pos + s4];
@@ -126,12 +127,32 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     pos += s6;
     let u3 = &shared[pos..pos + s6];
     pos += s6;
+    let u4 = &shared[pos..pos + s6];
+    pos += s6;
+    let u5 = &shared[pos..pos + s6];
+    pos += s6;
     assert_eq!(pos, shared.len());
 
-    // Interleave [tag, u1, u2, u3] into one u32 per 6-byte slot for a single load.
+    // Bit-pack [tag:8, u1:6, u2:5, u3:5, u4:4, u5:4] into ONE aligned u32 per 6-byte slot.
     let mut six = Vec::with_capacity(s6 * 4);
     for i in 0..s6 {
-        six.extend_from_slice(&[t6[i], u1[i], u2[i], u3[i]]);
+        let q1 = u1[i] as i8;
+        let q2 = u2[i] as i8;
+        let q3 = u3[i] as i8;
+        let q4 = u4[i] as i8;
+        let q5 = u5[i] as i8;
+        assert!((-31..=31).contains(&q1));
+        assert!((-15..=15).contains(&q2));
+        assert!((-15..=15).contains(&q3));
+        assert!((-7..=7).contains(&q4));
+        assert!((-7..=7).contains(&q5));
+        let word = u32::from(t6[i])
+            | ((u32::from(u1[i]) & 0x3f) << 8)
+            | ((u32::from(u2[i]) & 0x1f) << 14)
+            | ((u32::from(u3[i]) & 0x1f) << 19)
+            | ((u32::from(u4[i]) & 0x0f) << 24)
+            | ((u32::from(u5[i]) & 0x0f) << 28);
+        six.extend_from_slice(&word.to_le_bytes());
     }
     fs::write(out.join("v3_tri_tags.bin"), t3).unwrap();
     fs::write(out.join("v3_four_tags.bin"), t4).unwrap();
@@ -141,13 +162,14 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     // and lay them out contiguously per family (320 KiB/fam) for cache locality.
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
-    assert_eq!(u32_le(&fam_raw[4..8]), 1);
+    assert_eq!(u32_le(&fam_raw[4..8]), 2);
     assert_eq!(u32_le(&fam_raw[8..12]) as usize, profiles);
     assert_eq!(u32_le(&fam_raw[12..16]) as usize, s3);
     assert_eq!(u32_le(&fam_raw[16..20]) as usize, s4);
-    let mut fpos = 20;
-    let m6 = &fam_raw[fpos..fpos + profiles * 6];
-    fpos += profiles * 6;
+    assert_eq!(u32_le(&fam_raw[20..24]) as usize, rank6);
+    let mut fpos = 24;
+    let m6 = &fam_raw[fpos..fpos + profiles * rank6 * 2];
+    fpos += profiles * rank6 * 2;
     let order = &fam_raw[fpos..fpos + profiles];
     fpos += profiles;
     let parent = &fam_raw[fpos..fpos + profiles];
