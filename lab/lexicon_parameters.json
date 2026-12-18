@@ -1,0 +1,434 @@
+{
+  "previous": "6c9ead0794916636afdb740bc999d79b477717fe28d1c2591d54ee76a53e0674",
+  "sources": {
+    "lexicon_fit.py": "0a35a17cbd1687a2463e7ed3f24dacfcf771a44e1ad514e09532406fce8c6b38",
+    "lexicon.rs": "b4323483b33f09e612dc22b8e3e4d38c9206e58b8fcd724fee8ee3d601ff22d1",
+    "lexicon_bench.rs": "5e84d1f19c2a75c0e9b023a67a4e060ea613d941e961f7a54d8623dba18e6442"
+  },
+  "calibration": {
+    "codes.bin": "cae0b6d0c749f328965d5bd1da00335ecae628562db3451556cb72a9a41eb4f5",
+    "calibration.bin": "d8ba5d431c7b113f75a23f890c53976faf89fd6d9bfdc62dc386a20710bce291"
+  },
+  "keys": 446433,
+  "characters": 32708,
+  "parameters": {
+    "o200k": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "cd8890d2cd6c38890afc2ad5be5b66b1795a3340dabf0dfb658e2c3798312594",
+        "probe": "6be70f86bf136f44c26dae31d941a68386e436c799d9789a0ff7d90b30271bb4",
+        "cost": "b88916ca84cfe934bf4859a11a1da6163a60b0095fed1902073b199a0157fa72",
+        "trained": "bceb6dec36616c49a545bafe25fbc04cb36c03ccdbceae12e8abad146886c52d",
+        "extended": "46f954f245bdbe262851e334b17dde6fa4eb66359e15daa707d1ea6a8cf40ca0"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 1400,
+          "bytes": 415380
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 2914,
+          "bytes": 439604
+        }
+      }
+    },
+    "cl100k": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "3bfc660585846a23379441b120a79f17e8b037e240c64d498fb38dbdc0d00d70",
+        "probe": "925e72ded9c37bdad653d83c988d4862a04292d008982e058612e7a99bc2e736",
+        "cost": "ec366fb8ec8de967fdafa8657b0dbaab7e10a6c066d532a0463366b0d77f2298",
+        "trained": "06dfae04a13288d146ed9f1c31d749909b09f4d8d146ad25f1b1989378a476df",
+        "extended": "f517f7bc5788ef98845172921e744c95e69ca9472f641a8b2942fb565b2e37d9"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 226,
+          "bytes": 396596
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 258,
+          "bytes": 397108
+        }
+      }
+    },
+    "gemma4": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "978a67638f09c462d93a4703ae6bcd03f598ba7cfe112f4dce59ffb2023f1bad",
+        "probe": "f9b8c12dca4a900c191047256c47b93479f63109b973dd20c3ab0859b704b13f",
+        "cost": "94ca8be32ea13ebf66daab4fc642a840cf165d9f34d1f6caf6d028075ccefe46",
+        "trained": "88e5c2154604c07c29740ce234dd79cc721e7203d34d4f3aad097a6061016b68",
+        "extended": "cd6b5b498ef130411c22a7065a23292f9fba1ffa99565afd9f37612872f4d979"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 5028,
+          "bytes": 473428
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 6337,
+          "bytes": 494372
+        }
+      }
+    },
+    "llama3": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "60b43bdba4e063815ff27bb3214c87fefc719aaed9a4d144f9f41dfcfbe610b9",
+        "probe": "b6f5bab625400159e400bda37572f241d9e619d01c1b7afb35e05dc13d3a3c9b",
+        "cost": "16c52dd8be1533c85b5430b50656c030716cd7954bfe1a472396383ace553da4",
+        "trained": "956b4325707cb748488b18e8c83ed67315aa1137bee9001d271c482af605e19d",
+        "extended": "e8744d432b5608fea321083fa9815670b73d0443b942452ac2c0ed7400358142"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 1125,
+          "bytes": 410980
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 1320,
+          "bytes": 414100
+        }
+      }
+    },
+    "llama4": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "e9cffa1c15d3e27857212f1830d7478b397450a8ed7b1c75b28422289a25a47b",
+        "probe": "20fb3ea28251284fb3b7543f4fc3db4943c35cb5199eacc4a4b10345d4abb192",
+        "cost": "463a7d8549e6aaaeea1a54e91142b06200ecfac7136d403ab0f9f80f00d2a07a",
+        "trained": "cf5720d4d7a4e690c140fd31cd34ff7b44df07f961f3eb892f9654dcb7cc74e3",
+        "extended": "b18d27debf2ecc06ad96ce8af878b1ba034737e39566043295776e6b83efad82"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 4604,
+          "bytes": 466644
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 5653,
+          "bytes": 483428
+        }
+      }
+    },
+    "qwen3": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "2783926df970d824b510e195f24b5582d808ccbcf5a197d9221534c23c19d589",
+        "probe": "75229985220ec764f1440838ce8d075752dfd90b5e43b9885e082bd2b77aa5a5",
+        "cost": "409ce8e26c0dbf47ba694188dc1bb95dfa7e1b4456d10a051b8199da747ef116",
+        "trained": "3ff0b09cc0a807a2c4ca27147958bc348165a3b80136baadd4a57e35f12103cf",
+        "extended": "d3e8c3c1271c3c9b45922714f22bbc263b936ff1b69575e1d453e22eda213dc4"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 4108,
+          "bytes": 458708
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 6527,
+          "bytes": 497412
+        }
+      }
+    },
+    "qwen3.5": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "c6729f632e01ccfa8672a69c24ec7d6e967848a9001f8fd8b1cff1961d71fa03",
+        "probe": "7aa3960a73f7259d27aa1f8f4cc391207c9cc5cd3221bf78afb56fa448d5c5ad",
+        "cost": "5018d9050cf90d46866f2fda0ac288ad39a3975b5755ad060768eb972001da22",
+        "trained": "40adf77fe549926fc0dd444b93cdf9e5786603284b54920819d5f522b99419f2",
+        "extended": "cbdf2a52ef46819144be13e87f7e79dc180a12a2855047af9fe5bee74179c7aa"
+      },
+      "indices": {
+        "trained": {
+          "slots": 131072,
+          "longer": 13196,
+          "bytes": 1390548
+        },
+        "extended": {
+          "slots": 131072,
+          "longer": 26741,
+          "bytes": 1607268
+        }
+      }
+    },
+    "qwen4": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "c6729f632e01ccfa8672a69c24ec7d6e967848a9001f8fd8b1cff1961d71fa03",
+        "probe": "2e543567d24fbec06abe1a31822cc1d3b74344698ad39d158ce5f1506a8069b3",
+        "cost": "5018d9050cf90d46866f2fda0ac288ad39a3975b5755ad060768eb972001da22",
+        "trained": "83eccf91f01b23e6a991aab195a1fce04f3b68ec1cc42c702d5da22427d908a0",
+        "extended": "ebbbb70031cf098171475a90155e9d1cc6b24ad53c18701605e9359035c91592"
+      },
+      "indices": {
+        "trained": {
+          "slots": 131072,
+          "longer": 13192,
+          "bytes": 1390484
+        },
+        "extended": {
+          "slots": 131072,
+          "longer": 26757,
+          "bytes": 1607524
+        }
+      }
+    },
+    "deepseek": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "49f0a604803f9eefead820274f49f42babe155adeb72ff3ae142cb48ee196bd6",
+        "probe": "5560987b1bf4091c2baf50642d63e988be6c99c1a1640cb6cecc31e5d2eabc0f",
+        "cost": "6fef8e99173472997886dd1ed6658abe530ca91763c8e9c37c340384eedd5b73",
+        "trained": "9098dfe173f6bc7391d0dc3bd7775bbd53d7d709c3ebf4361458a9f781f344d3",
+        "extended": "6e4d71bf973b8df29d378604d19f877b406febba0b2cf12c80159e4b2dbbdb92"
+      },
+      "indices": {
+        "trained": {
+          "slots": 65536,
+          "longer": 5873,
+          "bytes": 749092
+        },
+        "extended": {
+          "slots": 65536,
+          "longer": 10629,
+          "bytes": 825188
+        }
+      }
+    },
+    "mistral-legacy": {
+      "prefix": 1,
+      "hashes": {
+        "hints": "d5aced3b17a16b61a1d3bfe69f3b945627233e300ed527f320fab5d0380d341e",
+        "probe": "77ad801849c00cbe5e036fea93462cd2c36b9feb16dc1b147225ed40d20921b2",
+        "cost": "c4f1b103391c4a47ceac82e2beb4cca45393b7c061a80b0cea6d7a3814586641",
+        "trained": "c230e0e1f76b0971cdc7721b76068e7da05eb810b0cfe0c9512b1c783e238674",
+        "extended": "f68d6e52e352fe678ef2e835a06e157dad56fadd4370689c5bb461548c86f8c1"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 94,
+          "bytes": 394484
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 95,
+          "bytes": 394500
+        }
+      }
+    },
+    "mistral": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "72081bf1458c905dbff07f49d2a7578375d68035feff6d9c5e898d9713fef32c",
+        "probe": "bc7840f78b69d32e76707dbfb9cbee96b0fd515c43ab1fe867c54a76b145407e",
+        "cost": "ff488d754e6d27cdb4beef876abd23fb49a507a4baecccd48a3566a1642a8dc3",
+        "trained": "b77c5c75502ef304ea75f09bc8b2162deb7384b88a375d3dab74750831900ed2",
+        "extended": "9003861f676102177ebd2a0b16f01eeab7c32fbff615879967b74a0d48ad065a"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 3311,
+          "bytes": 445956
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 3779,
+          "bytes": 453444
+        }
+      }
+    },
+    "kimi": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "1188c2c4737ed8b9bc39b973428dd00bd883309a6c9a32f567579491ee2216e5",
+        "probe": "5e7b56e6314e0a43699aa0c5996aeb874dcec82923b5d70c3f50fc7fb5957fb1",
+        "cost": "33a309c007a931a24fed5f7d560dad67a3a635612d072fbc9889d0e26c891aa4",
+        "trained": "0efb719854ee0fb41e89d40cc4ba2a6a60afefa285a0f18b6411c92197df15f9",
+        "extended": "f06ef06409f45fb760f824b39c2e89cd74630256c7b246486e7e2c32e1eb1718"
+      },
+      "indices": {
+        "trained": {
+          "slots": 131072,
+          "longer": 10278,
+          "bytes": 1343860
+        },
+        "extended": {
+          "slots": 131072,
+          "longer": 30490,
+          "bytes": 1667252
+        }
+      }
+    },
+    "glm5": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "d176226f5f9fe45f03859b8507bd038256ce7f206c411ef66eee24f1fee67b84",
+        "probe": "07a4e7e566f8c8d2399af70a96d9a0c5532c82ea37655c922c9707401598c098",
+        "cost": "9d992cb8cf55ab65b281da54c1255c641188252c7e68a3a0ba51b8ab2ae9bd1d",
+        "trained": "807a35664db8127e61b0ea300e5bf67f1fe92a46365a0fe31d98a4d263063a53",
+        "extended": "c943e06d6f6071832e32a4887f65f443582d9673dd83e2254406ef90fc9685ba"
+      },
+      "indices": {
+        "trained": {
+          "slots": 65536,
+          "longer": 4512,
+          "bytes": 727316
+        },
+        "extended": {
+          "slots": 65536,
+          "longer": 8714,
+          "bytes": 794548
+        }
+      }
+    },
+    "minimax": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "4e97a3568661a366814b8ce9f7bf4c0e2a4a167e2243c3b52b9a090b4b8945d2",
+        "probe": "5b5091bdb87a7f94d61d9159e8aaddebbc39c816645bc90ea916f1967b7564f7",
+        "cost": "d099a510a7c2291d13855057b396db08e87a396f4d7558ca518f17fb4d756536",
+        "trained": "f888d79a9c6786758acb9c34928808b9e82f829c2168c43309ad12c88bfee249",
+        "extended": "d443091211326246af32637ccda1ad0899804cf8701321a4797a2fed9e250bed"
+      },
+      "indices": {
+        "trained": {
+          "slots": 65536,
+          "longer": 14562,
+          "bytes": 888116
+        },
+        "extended": {
+          "slots": 65536,
+          "longer": 22876,
+          "bytes": 1021140
+        }
+      }
+    },
+    "command-a": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "7d71514de0d994eb46d6aac7a84afaefc56e8dc82fa121069275ae4b30dbcb80",
+        "probe": "fcf454e175d04515f9a3b7f0796d3b812171e268edb79c4e696973883185f656",
+        "cost": "a3d628d5c15ffb82341c6b1b94556f4e0952e661edc9a447a8f215e1b0d59bcb",
+        "trained": "e3b11e61f5194b2b005de5904f6a1e5aec4f78cca83c75c48066f35343652f1f",
+        "extended": "24c94c22994c20d7e23f8509ae418d9f8b9bd222be4e4e036c2ab69266374e17"
+      },
+      "indices": {
+        "trained": {
+          "slots": 65536,
+          "longer": 7191,
+          "bytes": 770180
+        },
+        "extended": {
+          "slots": 65536,
+          "longer": 9117,
+          "bytes": 800996
+        }
+      }
+    },
+    "command-a-plus": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "5febcb53c3759a06bf1ddc721a864fda3ebf89cce399a2a13c4000e850096f08",
+        "probe": "9dfdf071df9567759eb557c883b4ebb67831d900abf1a2326b73a1a7e7441c5a",
+        "cost": "c0fa73ca3f978bcf204aab122c999879efe51721a4725ff7644f7e6a3cd5f1e9",
+        "trained": "9a30970552fc6b84e2a8e37066a3ad9d7cc019b6c0f16a5c0bbb146263d3d94b",
+        "extended": "05b01dc260349a9aca63c015c33d0855ecb9d98e286246c4cdfbe0b9f1bf143d"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 7918,
+          "bytes": 519668
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 8968,
+          "bytes": 536468
+        }
+      }
+    },
+    "mistral-large": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "2dc8ca3d06e9f307a4305764907adcf4cb8e0067dd453a42eb99a8bda39be71d",
+        "probe": "cc6526c8b051a9f76aaafb553d9de13d0e0f5f0c6645b4616a4b7353943bf9df",
+        "cost": "1e576afd28a6692d567c4521847370ca4a1cf9abbd4b9a4a73d252ce8d73969f",
+        "trained": "93a976abcf8587f34e9b1e98fe18494fb040e867d42fda46b75f4f20c03414a4",
+        "extended": "725b315f88fd378707efea6308467305c604dcb44b44530d2dcc74977953fa67"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 1941,
+          "bytes": 424036
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 2572,
+          "bytes": 434132
+        }
+      }
+    },
+    "glm4": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "d176226f5f9fe45f03859b8507bd038256ce7f206c411ef66eee24f1fee67b84",
+        "probe": "4676dd1a86806722ad5686d489358280a8fa7e0585d523f073a8a3ecbca40823",
+        "cost": "d0d6194ea3a5b813b3837e5b34bce70020fdd31880ab542af2aca285d39afaf6",
+        "trained": "337ee483362615a79c2ca7b6d6145db225b4248fc559cef634d6c32c839797eb",
+        "extended": "71c60a79684d2c40b42936289ede685e5a355baf689ef156e5318010e77767e2"
+      },
+      "indices": {
+        "trained": {
+          "slots": 65536,
+          "longer": 4512,
+          "bytes": 727316
+        },
+        "extended": {
+          "slots": 65536,
+          "longer": 8714,
+          "bytes": 794548
+        }
+      }
+    },
+    "mistral-small-3.1": {
+      "prefix": 0,
+      "hashes": {
+        "hints": "72081bf1458c905dbff07f49d2a7578375d68035feff6d9c5e898d9713fef32c",
+        "probe": "bc7840f78b69d32e76707dbfb9cbee96b0fd515c43ab1fe867c54a76b145407e",
+        "cost": "ff488d754e6d27cdb4beef876abd23fb49a507a4baecccd48a3566a1642a8dc3",
+        "trained": "0c0a2095b6b4760f0421bcc2d944a99adaeeb71266c0cb118fbca5de9b28de0e",
+        "extended": "8542ca00a47c646f856d60f360defaf8c232bbb44e0142832dc1af6bfdd587bb"
+      },
+      "indices": {
+        "trained": {
+          "slots": 32768,
+          "longer": 3311,
+          "bytes": 445956
+        },
+        "extended": {
+          "slots": 32768,
+          "longer": 3779,
+          "bytes": 453444
+        }
+      }
+    }
+  }
+}
