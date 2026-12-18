@@ -8,6 +8,7 @@ from collections import Counter
 
 import guard_benchmark as guards
 import han_fit as han
+import phrase_pack
 from arch_checks import test_native
 from boundary_count import EXACT
 from boundary_labels import OUT
@@ -49,7 +50,11 @@ def build():
     v2 = core / "src/v2"
     mod = v2 / "han.rs"
     put(mod, mod.read_bytes() + b"\npub mod phrase;\n")
-    put(v2 / "han/phrase.rs", (ROOT / "lab/phrase.rs").read_bytes())
+    put(
+        v2 / "han/phrase.rs",
+        (ROOT / "lab/phrase.rs").read_bytes() + b"\npub mod packed;\n",
+    )
+    put(v2 / "han/phrase/packed.rs", (ROOT / "lab/packed_phrase.rs").read_bytes())
     native(True, folder=NATIVE, light=core, source="phrase_bench.rs")
     test_native(NATIVE)
 
@@ -259,6 +264,16 @@ def fit(i, check):
     payload = b"".join(solve(matrix[keep, 2:], labels, n).tobytes() for n in WIDTHS)
     han.write(path(i, "features"), raw, check)
     han.write(path(i, "coefficients"), payload, check)
+    linear = solve(phrase_pack.folded(matrix[keep, 2:]), labels, 4)
+    han.write(path(i, "folded"), linear.tobytes(), check)
+    lookup = phrase_pack.table(
+        arg[0],
+        arg[2],
+        pack,
+        np.fromfile(DIR / "keys.bin", dtype="<u8"),
+        np.fromfile(DIR / "frequency.bin", dtype="<u4"),
+    )
+    han.write(path(i, "ending"), lookup, check)
     print(PROFILES[i][0], len(expected), "verified", len(labels), "used", flush=True)
 
 
@@ -276,7 +291,14 @@ def manifest():
         data[PROFILES[i][0]] = {
             "digests": {
                 k: digest(path(i, k))
-                for k in ("probes", "words", "features", "coefficients")
+                for k in (
+                    "probes",
+                    "words",
+                    "features",
+                    "coefficients",
+                    "folded",
+                    "ending",
+                )
             },
             "stored": lengths,
         }
@@ -285,7 +307,13 @@ def manifest():
         "prior": digest(han.PARAMETERS),
         "sources": {
             name: digest(ROOT / "lab" / name)
-            for name in ("phrase_fit.py", "phrase.rs", "phrase_bench.rs")
+            for name in (
+                "phrase_fit.py",
+                "phrase_pack.py",
+                "packed_phrase.rs",
+                "phrase.rs",
+                "phrase_bench.rs",
+            )
         },
         "fragments": {k: digest(DIR / k) for k in ("keys.bin", "frequency.bin")},
         "distinct": (DIR / "keys.bin").stat().st_size // 8,

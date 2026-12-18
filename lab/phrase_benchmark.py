@@ -16,6 +16,8 @@ from profiles import BASE, PROFILES, ROOT
 from world_benchmark import REPRESENTATIVE, light, record
 
 FROZEN = DIR / "frozen.json"
+NATIVE = fit.NATIVE
+LEARNED = ("words", "coefficients", "ending", "folded")
 VALIDATE = (*previous.VALIDATE, *previous.GROUPS)
 CONTROLS = (
     "bytes4",
@@ -27,7 +29,20 @@ CONTROLS = (
     "split",
     "dense",
 )
-VARIANTS = ("phrase2", "phrase3", "phrase4", "uncut", "phrase128", "phrase512")
+VARIANTS = (
+    "phrase2",
+    "phrase3",
+    "phrase4",
+    "uncut",
+    "phrase128",
+    "phrase512",
+    "folded",
+    "ending",
+    "ending128",
+    "ending512",
+    "brief128",
+    "brief512",
+)
 OPS = (*CONTROLS, *VARIANTS)
 AUDIT = (*previous.GROUPS, *GROUPS)
 JOBS = tuple((g, i) for g in ("everyday", "reading", *AUDIT) for i in REPRESENTATIVE)
@@ -49,7 +64,7 @@ def timed(g):
 def weights(i):
     return {
         **previous.prior.weights(i),
-        **{k: digest(fit.path(i, k)) for k in ("words", "coefficients")},
+        **{k: digest(fit.path(i, k)) for k in LEARNED},
     }
 
 
@@ -63,11 +78,13 @@ def snapshots():
         family = PROFILES[i][0]
         table = weights(i)
         assert all(table[k] == v for k, v in prev["parameters"][family].items())
-        for k in ("words", "coefficients"):
+        for k in LEARNED:
             assert table[k] == params["parameters"][family]["digests"][k]
         tables[family] = table
     sources = (
         "phrase.rs",
+        "packed_phrase.rs",
+        "phrase_pack.py",
         "phrase_bench.rs",
         "phrase_fit.py",
         "phrase_inputs.py",
@@ -117,6 +134,15 @@ def first_probe(s):
 def eligible(s):
     h = sum("\u4e00" <= c < "\ua000" for c in s)
     return h >= 2 and 4 * h >= len(s.encode())
+
+
+def short_candidate(s):
+    """Independent routing predicate for the versions with no intermediate fallback."""
+    if not first_probe(s) or fit.KANA.search(s):
+        return False
+    return eligible(s) or (
+        fit.RUN.search(s) is not None and sum(map(len, fit.HAN.findall(s))) >= 2
+    )
 
 
 def segments(s):

@@ -43,7 +43,9 @@ def model(i):
     coeff = np.fromfile(fit.path(i, "coefficients"), dtype="<i2").reshape(
         3, fit.DIM + 1
     )
-    return fit.unpack_data(i), coeff.tolist()
+    collapsed = np.fromfile(fit.path(i, "folded"), dtype="<i2")
+    assert len(collapsed) == fit.DIM + 1
+    return fit.unpack_data(i), coeff.tolist(), collapsed.tolist()
 
 
 @functools.cache
@@ -58,6 +60,7 @@ def details(g):
         np.array([len(s.encode()) for s in texts]),
         np.array(list(map(len, texts))),
         np.array([s.isascii() for s in texts]),
+        np.array([len(s) <= 512 and suite.short_candidate(s) for s in texts]),
     )
 
 
@@ -74,7 +77,7 @@ def audit(g, i, sha, p):
             len(pieces),
         )
         costs = raw[0].tolist()
-    dictionary, theta = model(i)
+    dictionary, theta, collapsed = model(i)
 
     @functools.lru_cache(maxsize=512)
     def phrase(text):
@@ -87,20 +90,24 @@ def audit(g, i, sha, p):
             values[n + 11 : 15] = [0] * (4 - n)
             total = sum(a * b for a, b in zip(values + [1], row, strict=True))
             answers.append(min(limit, max(1, (total + 2048) // 4096)))
+        fixed = [x[0], x[1], 0, x[3] + sum(x[12:15]), 0, *x[5:12], 0, 0, 0, x[15], 1]
+        total = sum(a * b for a, b in zip(fixed, collapsed, strict=True))
+        answers.append(min(limit, max(1, (total + 2048) // 4096)))
         return answers
 
-    expected = np.tile(p["adaptive"], (3, 1))
+    expected = np.tile(p["adaptive"], (4, 1))
     for j in plain:
         expected[:, j] = phrase(texts[j])
     equal(p["uncut"], expected[2])
     for j, parts in splits.items():
-        predicted = [0, 0, 0]
+        predicted = [0, 0, 0, 0]
         for s, is_byte in parts:
-            answers = [costs[pieces[s]]] * 3 if is_byte else phrase(s)
+            answers = [costs[pieces[s]]] * 4 if is_byte else phrase(s)
             for k, price in enumerate(answers):
                 predicted[k] += price
         expected[:, j] = predicted
-    for n, row in zip(fit.WIDTHS, expected, strict=True):
+    equal(p["folded"], expected[3])
+    for n, row in zip(fit.WIDTHS, expected[:3], strict=True):
         equal(row, p[f"phrase{n}"])
 
 
@@ -113,18 +120,25 @@ def reference(g, i, sha, files):
         y, controls = old.reference(g, i, prior, files)
     z = read_predictions(DIR / f"{g}-{i}.bin", OPS, sha, files, len(y)).astype(np.int64)
     p = dict(zip(OPS, z, strict=True))
-    sizes, chars, ascii_only = details(g)
+    sizes, chars, ascii_only, short = details(g)
     assert (z <= sizes).all()
     if controls:
         for k in CONTROLS:
             equal(p[k], controls[k])
     equal(p["bytes4"], (sizes + 3) // 4)
     equal(p["chars4"], (chars + 3) // 4)
+    equal(p["ending"], p["folded"])
     for cap in (128, 512):
         equal(p[f"phrase{cap}"], np.where(sizes <= cap, p["phrase4"], p["adaptive"]))
+        equal(p[f"ending{cap}"], np.where(sizes <= cap, p["folded"], p["adaptive"]))
+        equal(
+            p[f"brief{cap}"],
+            np.where(short & (sizes <= cap), p["folded"], p["selective"]),
+        )
     bypass = ascii_only | (sizes < 6) | (sizes > 4096)
     for k in suite.VARIANTS:
-        equal(p[k][bypass], p["adaptive"][bypass])
+        expected = "selective" if k.startswith("brief") else "adaptive"
+        equal(p[k][bypass], p[expected][bypass])
     if g in AUDIT:
         audit(g, i, prior, p)
     return y, p
@@ -142,6 +156,9 @@ def differences(g, y, z):
         "phrase3",
         "phrase4",
         "uncut",
+        "ending",
+        "brief512",
+        "selective",
     )
     draws = paired.bootstrap(
         y, [z[k] for k in needed], [(np.ones(len(ids), dtype=bool), groups)]
@@ -156,6 +173,10 @@ def differences(g, y, z):
         ("phrase3", "phrase2"),
         ("phrase4", "phrase3"),
         ("phrase4", "uncut"),
+        ("ending", "phrase4"),
+        ("ending", "adaptive"),
+        ("brief512", "selective"),
+        ("brief512", "ending"),
     ):
         delta = abs(z[a] - y) - abs(z[b] - y)
         rates = delta.sum(axis=1) / y.sum(axis=1)

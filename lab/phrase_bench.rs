@@ -16,7 +16,10 @@ use tocolo_light::v2::{
     guard::Guard,
     han::{
         FIELDS, FIRST, Linear, Rates, SYMBOLS,
-        phrase::{Book, Trial},
+        phrase::{
+            Book, Trial,
+            packed::{CHARS, Packed},
+        },
         scan::{Cached, ENTRIES},
     },
     policy::Policy,
@@ -141,6 +144,15 @@ fn main() {
         cached,
     };
     let trial = Trial::new(original, &words, &read("phrases/coefficients"));
+    let ending = read("phrases/ending");
+    let folded = read("phrases/folded");
+    let mut characters = vec![0; CHARS];
+    let index = Packed::new(
+        &trial,
+        &ending,
+        &folded,
+        characters.as_mut_slice().try_into().unwrap(),
+    );
     let old = trial.prior();
     let ops: &[Operation] = &[
         ("bytes4", &|s| s.len().div_ceil(4) as u64),
@@ -157,6 +169,12 @@ fn main() {
         ("uncut", &|s| trial.tokens::<4, 4096, false>(s)),
         ("phrase128", &|s| trial.tokens::<4, 128, true>(s)),
         ("phrase512", &|s| trial.tokens::<4, 512, true>(s)),
+        ("folded", &|s| index.tokens::<false, 4096>(s)),
+        ("ending", &|s| index.tokens::<true, 4096>(s)),
+        ("ending128", &|s| index.tokens::<true, 128>(s)),
+        ("ending512", &|s| index.tokens::<true, 512>(s)),
+        ("brief128", &|s| index.brief::<128>(s)),
+        ("brief512", &|s| index.brief::<512>(s)),
         ("regular", &|s| {
             reference.as_ref().unwrap().text_tokens(s).unwrap()
         }),
@@ -174,12 +192,21 @@ fn main() {
             if s.len() <= 2048 {
                 assert_eq!(candidate.tokens(s, Mode::Fast), count);
             }
-            for (_, f) in &ops[8..14] {
+            assert_eq!(
+                index.tokens::<true, 4096>(s),
+                index.tokens::<false, 4096>(s)
+            );
+            for (name, f) in &ops[8..ops.len() - 1] {
                 let z = f(s);
                 assert_eq!(z == 0, s.is_empty());
                 assert!(z <= s.len() as u64);
                 if s.is_ascii() || s.len() > 4096 {
-                    assert_eq!(z, old.adaptive(s));
+                    let expected = if name.starts_with("brief") {
+                        old.policy.selective(s)
+                    } else {
+                        old.adaptive(s)
+                    };
+                    assert_eq!(z, expected);
                 }
             }
         }
