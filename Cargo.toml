@@ -14,6 +14,11 @@ include = [
     "lab/README.md", "bindings/js/README.md", "bindings/python/README.md",
 ]
 
+[features]
+default = ["v2", "v3"]
+v2 = []
+v3 = []
+
 [workspace]
 members = ["bindings/native", "lab/runner"]
 default-members = ["."]

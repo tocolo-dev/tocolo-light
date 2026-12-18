@@ -1,4 +1,5 @@
 //! Behavioral tests and an independent, byte-at-a-time scoring oracle.
+#![cfg(feature = "v2")]
 use tocolo_light::{
     Family,
     v2::{self, Estimator, Mode},

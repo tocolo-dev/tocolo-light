@@ -18,10 +18,14 @@
 
 mod catalog;
 mod density;
+#[cfg(any(feature = "v2", feature = "v3"))]
 mod runs;
 mod sample;
 mod scan;
+#[cfg(feature = "v2")]
 pub mod v2;
+#[cfg(feature = "v3")]
+pub mod v3;
 
 use core::fmt;
 
