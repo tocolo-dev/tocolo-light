@@ -1,9 +1,7 @@
 //! One family-specific rate for a repeated scalar, including a single
 //! occurrence. Keep this special case off the ordinary ASCII path.
-use super::{Mode, ROWS, span, width};
-
-const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
-static RATES: &[u8; ROWS * SCALARS] = include_bytes!("runs.bin");
+use super::{Mode, span, width};
+use crate::runs;
 
 pub(super) fn count(text: &str, index: usize, mode: Mode, budget: usize) -> Option<u64> {
     let first = text.chars().next()?;
@@ -37,20 +35,8 @@ pub(super) fn count(text: &str, index: usize, mode: Mode, budget: usize) -> Opti
             }
         }
     }
-    // Basic multilingual plane excluding ASCII and surrogates, then the
-    // supplementary symbols from U+1F000 up to (excluding) U+1FC00.
-    let key = match first as usize {
-        c @ 128..0xd800 => c - 128,
-        c @ 0xe000..0x10000 => c - 128 - 0x800,
-        c @ 0x1f000..0x1fc00 => c - 128 - 0x800 - 0xf000,
-        _ => return None,
-    };
-    let rate = u128::from(RATES[index * SCALARS + key]);
+    let rate = runs::scalar_rate(index, first)?;
     // The probe length is 48 scalars. Respect Light's non-empty count range
     // even when a reference normalizes part or all of a repeated input.
-    Some(
-        (rate * (len / w) as u128)
-            .div_ceil(48)
-            .clamp(1, len as u128) as u64,
-    )
+    Some(runs::scale_rate(rate, len, w))
 }

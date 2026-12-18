@@ -92,7 +92,7 @@ class Estimate:
 class Estimator:
     """Reuse this object for repeated calls. Unrecognized models raise ValueError."""
 
-    __slots__ = ("_id", "_mode")
+    __slots__ = ("_id", "_mode", "_family")
 
     def __init__(self, model: str = "o200k", mode: Mode = "balanced"):
         if not isinstance(model, str):
@@ -104,10 +104,11 @@ class Estimator:
         if self._id < 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
         self._mode = _MODES.index(mode)
+        self._family = _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
 
     @property
     def family(self) -> str:
-        return _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
+        return self._family
 
     @property
     def mode(self) -> Mode:
@@ -145,10 +146,10 @@ class Estimator:
         """Estimate tokens and include the actual sampling budget used."""
         if _accelerator is not None:
             tokens, scored, size = _accelerator.count(self._id, self._mode, text, True)
-            return Estimate(tokens, self.family, self.mode, scored, size)
+            return Estimate(tokens, self._family, _MODES[self._mode], scored, size)
         result, size = self._count(text)
         return Estimate(
-            result.tokens, self.family, self.mode, result.sampled_bytes, size
+            result.tokens, self._family, _MODES[self._mode], result.sampled_bytes, size
         )
 
 

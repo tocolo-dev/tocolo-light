@@ -18,6 +18,7 @@
 
 mod catalog;
 mod density;
+mod runs;
 mod sample;
 mod scan;
 pub mod v2;

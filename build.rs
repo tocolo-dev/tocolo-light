@@ -1,6 +1,6 @@
 //! Expand compact calibration data once, on the build host. The runtime
 //! reads final costs directly and never parses or allocates model tables.
-use std::{env, fs, path::PathBuf};
+use std::{collections::HashMap, env, fs, path::PathBuf};
 
 #[path = "src/groups.rs"]
 mod groups;
@@ -25,6 +25,7 @@ fn main() {
         "corrections.bin",
         "density.bin",
         "tiers.bin",
+        "v2/runs.bin",
     ] {
         println!("cargo:rerun-if-changed=src/{path}");
     }
@@ -68,4 +69,25 @@ fn main() {
         );
     }
     fs::write(out.join("density.bin"), dense).unwrap();
+
+    // Deduplicate the 1.69 MiB Unicode repeated-scalar table into 16-scalar
+    // pages (~392 KiB total, 4.3x smaller binary/RAM, O(1) runtime lookup).
+    let runs = include_bytes!("src/v2/runs.bin");
+    const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
+    const PAGE: usize = 16;
+    assert_eq!(runs.len(), profiles * SCALARS);
+    assert_eq!(SCALARS % PAGE, 0);
+    let mut seen: HashMap<[u8; PAGE], u16> = HashMap::new();
+    let mut pages = Vec::new();
+    let mut index = Vec::with_capacity((runs.len() / PAGE) * 2);
+    for &block in runs.as_chunks::<PAGE>().0 {
+        let next = seen.len();
+        let id = *seen.entry(block).or_insert_with(|| {
+            pages.extend_from_slice(&block);
+            u16::try_from(next).expect("runs page index overflow")
+        });
+        index.extend_from_slice(&id.to_le_bytes());
+    }
+    fs::write(out.join("runs_pages.bin"), &pages).unwrap();
+    fs::write(out.join("runs_index.bin"), &index).unwrap();
 }

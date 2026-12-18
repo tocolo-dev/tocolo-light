@@ -6,13 +6,14 @@ fn pairs(text: &str, cap: usize, point: impl Fn(u32) -> i64) -> u64 {
     if n == 0 {
         return 0;
     }
+    let body = n.saturating_sub(3) / 2;
+    let take = cap / 2;
+    let coverage = if body <= take { n } else { cap };
     if !b[0].is_ascii()
-        && let Some(count) = unicode(text, n.min(cap))
+        && let Some(count) = unicode(text, coverage)
     {
         return count;
     }
-    let body = n.saturating_sub(3) / 2;
-    let take = cap / 2;
     let mut run = candidate(b);
     if body <= take
         && let Some(byte) = run.filter(|&v| matches(v, b))

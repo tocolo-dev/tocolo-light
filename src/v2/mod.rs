@@ -272,6 +272,19 @@ fn ends<const STEP: usize>(b: &[u8], p: &Rates, h: &Context) -> i64 {
         }
 }
 
+// GLM-4 and GLM-5 tokenize varied or non-zero digit runs at very different
+// rates from repeated zeros. Keep the per-byte shortcut only for identical
+// digits in those two families and use the local scorer for mixtures.
+#[inline]
+fn run_candidate(bytes: &[u8], family: Family) -> Option<Run> {
+    match Run::candidate(bytes) {
+        Some(Run::Digit) if matches!(family.index(), 16 | 22) => {
+            (bytes[0] == bytes[bytes.len() - 1]).then_some(Run::Byte(bytes[0]))
+        }
+        other => other,
+    }
+}
+
 #[inline]
 fn score<const STEP: usize>(
     b: &[u8],
@@ -281,7 +294,7 @@ fn score<const STEP: usize>(
     h: &Context,
 ) -> u64 {
     let len = b.len();
-    let mut run = Run::candidate(b);
+    let mut run = run_candidate(b, family);
     if budget == len
         && let Some(r) = run.filter(|r| r.matches(b))
     {

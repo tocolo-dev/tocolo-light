@@ -22,8 +22,16 @@ OUT = ROOT / "target/lab/small"
 REPORT = ROOT / "docs/policies.json"
 FAMILIES = {name: i for i, (name, _, level) in enumerate(PROFILES) if level == "exact"}
 METHODS = {
-    "direct": ("direct4", "light-quick-direct", "n.min(4096)"),
-    "fast": ("next_fast", "light-revised-machine-corrected", "n.min(2048)"),
+    "direct": (
+        "direct4",
+        "light-quick-direct",
+        "if n.saturating_sub(3)/2 <= 2048 {n} else {4096}",
+    ),
+    "fast": (
+        "next_fast",
+        "light-revised-machine-corrected",
+        "if n.saturating_sub(3)/2 <= 1024 {n} else {2048}",
+    ),
     "selective": (
         "selective",
         "light-revised-machine-selective",
@@ -32,7 +40,7 @@ METHODS = {
     "balanced": (
         "next_balanced",
         "light-revised-machine-six",
-        "n.min(score::budget(n))",
+        "{let cap = score::budget(n); if n.saturating_sub(6)/2 <= cap/2 {n} else {cap}}",
     ),
 }
 ALL = tuple(METHODS)

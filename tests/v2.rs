@@ -142,6 +142,25 @@ fn profiles_metadata_and_runs() {
             assert_eq!(q.tokens(&digits[..n]), n as u64);
             assert_eq!(g.tokens(&" ".repeat(n)), n.div_ceil(128) as u64);
         }
+        // GLM-4 and GLM-5 score mixed digit sequences locally rather than
+        // mapping them onto the all-zeros repeat rate, while still using
+        // each digit's own per-byte rate for uniform digit runs.
+        for name in ["glm4", "glm5"] {
+            let c = Estimator::new(name).unwrap().with_mode(mode);
+            assert!(matches!(c.family().index(), 16 | 22));
+            for n in [6, 30, 100, 2049, 4097] {
+                let mixed = "1234567890".repeat(n / 10 + 1);
+                let slice = &mixed[..n];
+                assert_eq!(
+                    c.tokens(slice),
+                    direct(slice, c.family(), mode),
+                    "{name} {mode:?} {n}"
+                );
+            }
+            assert_eq!(c.tokens(&"0".repeat(100)), 34);
+            assert_eq!(c.tokens(&"7".repeat(100)), 67);
+            assert!(c.tokens(&"1234567890".repeat(10)) > 50);
+        }
     }
 }
 
