@@ -20,4 +20,16 @@ int main(void) {
     assert(tocolo_light_v1_estimate(id, 4, NULL, 0, &result) == TOCOLO_LIGHT_INVALID_MODE);
     assert(tocolo_light_v1_estimate(id, 0, NULL, 2, &result) == TOCOLO_LIGHT_INVALID_BUFFER);
     assert(result.tokens == 2 && result.sampled_bytes == 11);
+
+    /* Unified v3 C ABI checks (additive, preserves v1 contract). */
+    tocolo_light_result v3 = {0};
+    assert(tocolo_light_v3_estimate(id, TOCOLO_LIGHT_SELECTIVE,
+                                    (const uint8_t *)"hello world", 11, &v3) == 0);
+    assert(v3.tokens == 2 && v3.sampled_bytes == 11);
+    assert(tocolo_light_v3_estimate_valid_utf8(id, TOCOLO_LIGHT_FULL,
+                                               (const uint8_t *)"hello world", 11, &v3) == 0);
+    assert(v3.tokens == 2 && v3.sampled_bytes == 11);
+    assert(tocolo_light_v3_estimate(id, 5, NULL, 0, &v3) == TOCOLO_LIGHT_INVALID_MODE);
+    assert(tocolo_light_v3_estimate(id, TOCOLO_LIGHT_SELECTIVE,
+                                    (const uint8_t *)"\xff", 1, &v3) == TOCOLO_LIGHT_INVALID_UTF8);
 }

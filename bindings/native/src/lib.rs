@@ -162,6 +162,92 @@ pub unsafe extern "C" fn tocolo_light_v1_estimate_valid_utf8(
     unsafe { evaluate(id, mode, data, len, out, true) }
 }
 
+#[cfg(feature = "v3")]
+unsafe fn evaluate_v3(
+    id: i32,
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut ResultV1,
+    trusted: bool,
+) -> i32 {
+    use light::v3;
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+        return BAD_FAMILY;
+    };
+    let mode = match mode {
+        0 => v3::Mode::Balanced,
+        1 => v3::Mode::Fast,
+        2 => v3::Mode::Full,
+        3 => v3::Mode::Tiny,
+        4 => v3::Mode::Selective,
+        _ => return BAD_MODE,
+    };
+    // SAFETY: caller guarantees a readable input buffer for the call.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: only the prevalidated entry point sets trusted = true.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(text) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        text
+    };
+    let result = v3::Estimator::from_family(family)
+        .with_mode(mode)
+        .estimate(text);
+    // SAFETY: out points to caller-owned writable storage separate from data.
+    unsafe {
+        out.write_unaligned(ResultV1 {
+            tokens: result.tokens,
+            sampled_bytes: result.sampled_bytes as u64,
+        })
+    };
+    0
+}
+
+/// Validate the entire input and score with the unified all-26 v3 estimator.
+///
+/// # Safety
+/// Non-empty input must be readable and immutable. The output must point to
+/// writable storage for a ResultV1 separate from the input.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_estimate(
+    id: i32,
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut ResultV1,
+) -> i32 {
+    // SAFETY: the caller supplies valid pointers. Bytes will be validated.
+    unsafe { evaluate_v3(id, mode, data, len, out, false) }
+}
+
+/// Bypass linear UTF-8 validation for trusted language adapters using v3.
+///
+/// # Safety
+/// All input bytes must already be valid UTF-8, including bytes outside the sample.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_estimate_valid_utf8(
+    id: i32,
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut ResultV1,
+) -> i32 {
+    // SAFETY: by the stronger UTF-8 precondition above.
+    unsafe { evaluate_v3(id, mode, data, len, out, true) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +314,50 @@ mod tests {
                 0
             );
             assert_eq!((result.tokens, result.sampled_bytes), (0, 0));
+        }
+    }
+
+    #[cfg(feature = "v3")]
+    #[test]
+    fn v3_c_abi_validates_and_matches_rust() {
+        let mut result = ResultV1 {
+            tokens: 99,
+            sampled_bytes: 99,
+        };
+        let sample = b"hello world from v3 C ABI!";
+        // SAFETY: valid buffers and intentional error cases checked fail-closed.
+        unsafe {
+            assert_eq!(
+                tocolo_light_v3_estimate(0, 5, sample.as_ptr(), sample.len(), &mut result),
+                BAD_MODE
+            );
+            assert_eq!(
+                tocolo_light_v3_estimate(0, 4, b"\xff".as_ptr(), 1, &mut result),
+                BAD_UTF8
+            );
+            assert_eq!((result.tokens, result.sampled_bytes), (99, 99));
+            for mode in 0..=4 {
+                assert_eq!(
+                    tocolo_light_v3_estimate(3, mode, sample.as_ptr(), sample.len(), &mut result),
+                    0
+                );
+                let mut trusted = ResultV1::default();
+                assert_eq!(
+                    tocolo_light_v3_estimate_valid_utf8(
+                        3,
+                        mode,
+                        sample.as_ptr(),
+                        sample.len(),
+                        &mut trusted
+                    ),
+                    0
+                );
+                assert_eq!(
+                    (result.tokens, result.sampled_bytes),
+                    (trusted.tokens, trusted.sampled_bytes)
+                );
+                assert!(result.tokens > 0);
+            }
         }
     }
 }

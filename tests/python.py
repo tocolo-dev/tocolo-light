@@ -71,5 +71,29 @@ if light._accelerator is not None:
 
 assert len(light.families()) == 26
 assert light.estimate("hello world").tokens == 2
+
+# Exercise unified all-26 v3 estimator across all modes and proxy profiles.
+for mode in ("selective", "balanced", "fast", "full", "tiny"):
+    v3 = light.V3Estimator("claude-modern", mode)
+    r3 = v3.estimate("hello world from v3!")
+    assert r3 == light.estimate_v3("hello world from v3!", "claude-modern", mode)
+    assert r3.tokens == v3.tokens("hello world from v3!") == v3.tokens(b"hello world from v3!")
+    assert r3.method == "tocolo-light-v3" and r3.quality == "estimate"
+    assert r3.family == "claude-modern" and r3.mode == mode and not r3.sampled
+v3_glm = light.V3Estimator("glm5")
+assert v3_glm.tokens("0" * 100) == 34 and v3_glm.tokens("7" * 100) == 67
+assert v3_glm.tokens("1234567890" * 10) > 50
+for bad in [
+    lambda: light.V3Estimator("unknown"),
+    lambda: light.V3Estimator("o200k", "turbo"),
+    lambda: light.estimate_v3(b"abc\xff"),
+]:
+    try:
+        bad()
+    except (ValueError, TypeError):
+        pass
+    else:
+        raise AssertionError("Invalid v3 input accepted")
+
 backend = "abi3" if light._accelerator else "portable"
-print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} vectors")
+print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + v3 checks")

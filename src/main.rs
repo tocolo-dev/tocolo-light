@@ -4,24 +4,46 @@ use std::{
     io::{self, Read, Write},
     process::ExitCode,
 };
-use tocolo_light::{Estimator, Family, Mode, v2};
+#[cfg(feature = "v2")]
+use tocolo_light::v2;
+#[cfg(feature = "v3")]
+use tocolo_light::v3;
+use tocolo_light::{Estimator, Family, Mode};
 
 const HELP: &str = "Estimate raw text tokens locally.
 
-Usage: tocolo-light [--v2] [--model ID] [--mode tiny|fast|balanced|full] [--json] [TEXT]
+Usage: tocolo-light [--v2|--v3] [--model ID] [--mode tiny|fast|selective|balanced|full] [--json] [TEXT]
        tocolo-light [OPTIONS] --file PATH
        tocolo-light --families
 
 Without TEXT or --file, reads all stdin including any trailing newline.
-Use -- before a literal beginning with '-'. Defaults to o200k and balanced.
-Use --v2 for the experimental Rust scorer with larger sample budgets.
+Use -- before a literal beginning with '-'. Defaults to o200k and balanced
+(or selective with --v3).
+Use --v3 for the unified all-26 scorer with 6-byte context and selective mode.
+Use --v2 for the legacy second-generation Rust scorer.
 All modes estimate. Full scans every byte. Chat framing and media are excluded.";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    V1,
+    V2,
+    V3,
+}
+
+#[derive(Clone, Copy)]
+enum CliMode {
+    Tiny,
+    Fast,
+    Selective,
+    Balanced,
+    Full,
+}
 
 fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let mut model = "o200k".to_owned();
-    let mut mode = Mode::Balanced;
+    let mut cli_mode: Option<CliMode> = None;
     let mut json = false;
-    let mut use_v2 = false;
+    let mut engine = Engine::V1;
     let mut text = None;
     let mut file = None;
     let mut args = env::args_os().skip(1);
@@ -34,7 +56,18 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
             }
             "--families" => return Ok(writeln!(out, "{}", Family::NAMES.join("\n"))?),
             "--json" => json = true,
-            "--v2" => use_v2 = true,
+            "--v2" => {
+                if engine == Engine::V3 {
+                    return Err("cannot combine --v2 and --v3".into());
+                }
+                engine = Engine::V2;
+            }
+            "--v3" => {
+                if engine == Engine::V2 {
+                    return Err("cannot combine --v2 and --v3".into());
+                }
+                engine = Engine::V3;
+            }
             "-m" | "--model" => {
                 model = args
                     .next()
@@ -43,13 +76,20 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
                     .map_err(|_| "invalid model name")?;
             }
             "--mode" => {
-                mode = match args.next().and_then(|v| v.into_string().ok()).as_deref() {
-                    Some("tiny") => Mode::Tiny,
-                    Some("fast") => Mode::Fast,
-                    Some("balanced") => Mode::Balanced,
-                    Some("full") => Mode::Full,
-                    _ => return Err("expected --mode tiny, fast, balanced or full".into()),
-                }
+                cli_mode = Some(
+                    match args.next().and_then(|v| v.into_string().ok()).as_deref() {
+                        Some("tiny") => CliMode::Tiny,
+                        Some("fast") => CliMode::Fast,
+                        Some("selective") => CliMode::Selective,
+                        Some("balanced") => CliMode::Balanced,
+                        Some("full") => CliMode::Full,
+                        _ => {
+                            return Err(
+                                "expected --mode tiny, fast, selective, balanced or full".into()
+                            );
+                        }
+                    },
+                );
             }
             "--file" if file.is_none() => file = Some(args.next().ok_or("missing file path")?),
             "--" if text.is_none() => {
@@ -69,18 +109,20 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("expected one quoted text argument".into()),
         }
     }
-    let counter = Estimator::new(&model)?.with_mode(mode);
-    let experimental = if use_v2 {
-        let selected = match mode {
-            Mode::Balanced => v2::Mode::Balanced,
-            Mode::Fast => v2::Mode::Fast,
-            Mode::Full => v2::Mode::Full,
-            Mode::Tiny => v2::Mode::Tiny,
-        };
-        Some(v2::Estimator::from_family(counter.family()).with_mode(selected))
-    } else {
-        None
-    };
+    let family = Family::resolve(&model)?;
+    // Validate mode compatibility before reading stdin/file.
+    if engine != Engine::V3 && matches!(cli_mode, Some(CliMode::Selective)) {
+        return Err("--mode selective requires --v3".into());
+    }
+    #[cfg(not(feature = "v2"))]
+    if engine == Engine::V2 {
+        return Err("binary was built without the v2 feature".into());
+    }
+    #[cfg(not(feature = "v3"))]
+    if engine == Engine::V3 {
+        return Err("binary was built without the v3 feature".into());
+    }
+
     let input = match (text, file) {
         (Some(text), None) => text,
         (None, Some(path)) => fs::read_to_string(path)?,
@@ -91,9 +133,47 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err("supply either TEXT or --file".into()),
     };
-    match experimental {
-        Some(c) => print_count(out, json, c.estimate(&input), c.mode().name()),
-        None => print_count(out, json, counter.estimate(&input), mode.name()),
+
+    match engine {
+        Engine::V1 => {
+            let mode = match cli_mode.unwrap_or(CliMode::Balanced) {
+                CliMode::Tiny => Mode::Tiny,
+                CliMode::Fast => Mode::Fast,
+                CliMode::Balanced => Mode::Balanced,
+                CliMode::Full => Mode::Full,
+                CliMode::Selective => unreachable!(),
+            };
+            let c = Estimator::from_family(family).with_mode(mode);
+            print_count(out, json, c.estimate(&input), mode.name())
+        }
+        #[cfg(feature = "v2")]
+        Engine::V2 => {
+            let mode = match cli_mode.unwrap_or(CliMode::Balanced) {
+                CliMode::Tiny => v2::Mode::Tiny,
+                CliMode::Fast => v2::Mode::Fast,
+                CliMode::Balanced => v2::Mode::Balanced,
+                CliMode::Full => v2::Mode::Full,
+                CliMode::Selective => unreachable!(),
+            };
+            let c = v2::Estimator::from_family(family).with_mode(mode);
+            print_count(out, json, c.estimate(&input), mode.name())
+        }
+        #[cfg(not(feature = "v2"))]
+        Engine::V2 => unreachable!(),
+        #[cfg(feature = "v3")]
+        Engine::V3 => {
+            let mode = match cli_mode.unwrap_or(CliMode::Selective) {
+                CliMode::Tiny => v3::Mode::Tiny,
+                CliMode::Fast => v3::Mode::Fast,
+                CliMode::Selective => v3::Mode::Selective,
+                CliMode::Balanced => v3::Mode::Balanced,
+                CliMode::Full => v3::Mode::Full,
+            };
+            let c = v3::Estimator::from_family(family).with_mode(mode);
+            print_count(out, json, c.estimate(&input), mode.name())
+        }
+        #[cfg(not(feature = "v3"))]
+        Engine::V3 => unreachable!(),
     }
 }
 

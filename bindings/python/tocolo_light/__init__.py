@@ -10,14 +10,37 @@ from pathlib import Path as _Path
 from typing import Literal
 
 __version__ = "0.1.0"
-__all__ = ["Estimate", "Estimator", "Mode", "__version__", "estimate", "families"]
+__all__ = [
+    "Estimate",
+    "Estimator",
+    "Mode",
+    "V3Estimator",
+    "V3Mode",
+    "__version__",
+    "estimate",
+    "estimate_v3",
+    "families",
+]
 
 Mode = Literal["balanced", "fast", "full", "tiny"]
+V3Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
 _MODES = ("balanced", "fast", "full", "tiny")
+_V3_MODES = ("balanced", "fast", "full", "tiny", "selective")
 
 
 class _Output(_c.Structure):
     _fields_ = [("tokens", _c.c_uint64), ("sampled_bytes", _c.c_uint64)]
+
+
+def _configure_estimate_fn(fn):
+    fn.argtypes = [
+        _c.c_int32,
+        _c.c_int32,
+        _c.c_void_p,
+        _c.c_size_t,
+        _c.POINTER(_Output),
+    ]
+    fn.restype = _c.c_int32
 
 
 def _load():
@@ -37,14 +60,11 @@ def _load():
     lib.tocolo_light_v1_resolve.argtypes = [_c.c_char_p, _c.c_size_t]
     lib.tocolo_light_v1_resolve.restype = _c.c_int32
     for fn in (lib.tocolo_light_v1_estimate, lib.tocolo_light_v1_estimate_valid_utf8):
-        fn.argtypes = [
-            _c.c_int32,
-            _c.c_int32,
-            _c.c_void_p,
-            _c.c_size_t,
-            _c.POINTER(_Output),
-        ]
-        fn.restype = _c.c_int32
+        _configure_estimate_fn(fn)
+    for name in ("tocolo_light_v3_estimate", "tocolo_light_v3_estimate_valid_utf8"):
+        fn = getattr(lib, name, None)
+        if fn is not None:
+            _configure_estimate_fn(fn)
     return lib
 
 
@@ -78,15 +98,36 @@ class Estimate:
 
     tokens: int
     family: str
-    mode: Mode
+    mode: str
     sampled_bytes: int
     total_bytes: int
     quality: Literal["estimate"] = "estimate"
-    method: Literal["tocolo-light-v1"] = "tocolo-light-v1"
+    method: Literal["tocolo-light-v1", "tocolo-light-v3"] = "tocolo-light-v1"
 
     @property
     def sampled(self) -> bool:
         return self.sampled_bytes < self.total_bytes
+
+
+def _ctypes_count(
+    checked_fn, valid_utf8_fn, fam_id: int, mode_id: int, text: str | bytes
+) -> tuple[_Output, int]:
+    result = _Output()
+    if isinstance(text, str) and _utf8 is not None:
+        length = _c.c_ssize_t()
+        pointer = _utf8(text, _c.byref(length))
+        size = length.value
+        status = valid_utf8_fn(fam_id, mode_id, pointer, size, _c.byref(result))
+    else:
+        if isinstance(text, str):
+            text = str.encode(text)
+        if not isinstance(text, bytes):
+            raise TypeError("expected str or UTF-8 bytes")
+        size = bytes.__len__(text)
+        status = checked_fn(fam_id, mode_id, text, size, _c.byref(result))
+    if status:
+        raise ValueError("Expected valid UTF-8 bytes")
+    return result, size
 
 
 class Estimator:
@@ -115,26 +156,13 @@ class Estimator:
         return _MODES[self._mode]
 
     def _count(self, text: str | bytes) -> tuple[_Output, int]:
-        result = _Output()
-        if isinstance(text, str) and _utf8 is not None:
-            length = _c.c_ssize_t()
-            pointer = _utf8(text, _c.byref(length))
-            size = length.value
-            status = _lib.tocolo_light_v1_estimate_valid_utf8(
-                self._id, self._mode, pointer, size, _c.byref(result)
-            )
-        else:
-            if isinstance(text, str):
-                text = str.encode(text)
-            if not isinstance(text, bytes):
-                raise TypeError("expected str or UTF-8 bytes")
-            size = bytes.__len__(text)
-            status = _lib.tocolo_light_v1_estimate(
-                self._id, self._mode, text, size, _c.byref(result)
-            )
-        if status:
-            raise ValueError("Expected valid UTF-8 bytes")
-        return result, size
+        return _ctypes_count(
+            _lib.tocolo_light_v1_estimate,
+            _lib.tocolo_light_v1_estimate_valid_utf8,
+            self._id,
+            self._mode,
+            text,
+        )
 
     def tokens(self, text: str | bytes) -> int:
         """Estimate tokens, omitting metadata."""
@@ -153,8 +181,82 @@ class Estimator:
         )
 
 
+class V3Estimator:
+    """Unified all-26 v3 estimator (defaults to o200k and selective mode)."""
+
+    __slots__ = ("_id", "_mode", "_family")
+
+    def __init__(self, model: str = "o200k", mode: V3Mode = "selective"):
+        if not isinstance(model, str):
+            raise TypeError("model must be a string")
+        if mode not in _V3_MODES:
+            raise ValueError("mode must be selective, balanced, fast, full or tiny")
+        if _accelerator is None and not hasattr(_lib, "tocolo_light_v3_estimate"):
+            raise RuntimeError("Loaded native library was built without v3 support")
+        name = str.encode(model)
+        self._id = _lib.tocolo_light_v1_resolve(name, len(name))
+        if self._id < 0:
+            raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
+        self._mode = _V3_MODES.index(mode)
+        self._family = _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
+
+    @property
+    def family(self) -> str:
+        return self._family
+
+    @property
+    def mode(self) -> V3Mode:
+        return _V3_MODES[self._mode]
+
+    def _count(self, text: str | bytes) -> tuple[_Output, int]:
+        return _ctypes_count(
+            _lib.tocolo_light_v3_estimate,
+            _lib.tocolo_light_v3_estimate_valid_utf8,
+            self._id,
+            self._mode,
+            text,
+        )
+
+    def tokens(self, text: str | bytes) -> int:
+        """Estimate tokens with v3, omitting metadata."""
+        if _accelerator is not None:
+            return _accelerator.count_v3(self._id, self._mode, text, False)
+        return self._count(text)[0].tokens
+
+    def estimate(self, text: str | bytes) -> Estimate:
+        """Estimate tokens with v3 and include sampling metadata."""
+        if _accelerator is not None:
+            tokens, scored, size = _accelerator.count_v3(
+                self._id, self._mode, text, True
+            )
+            return Estimate(
+                tokens,
+                self._family,
+                _V3_MODES[self._mode],
+                scored,
+                size,
+                method="tocolo-light-v3",
+            )
+        result, size = self._count(text)
+        return Estimate(
+            result.tokens,
+            self._family,
+            _V3_MODES[self._mode],
+            result.sampled_bytes,
+            size,
+            method="tocolo-light-v3",
+        )
+
+
 def estimate(
     text: str | bytes, model: str = "o200k", mode: Mode = "balanced"
 ) -> Estimate:
-    """Convenience entry point for a single estimate."""
+    """Convenience entry point for a single v1 estimate."""
     return Estimator(model, mode).estimate(text)
+
+
+def estimate_v3(
+    text: str | bytes, model: str = "o200k", mode: V3Mode = "selective"
+) -> Estimate:
+    """Convenience entry point for a single unified all-26 v3 estimate."""
+    return V3Estimator(model, mode).estimate(text)

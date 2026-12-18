@@ -21,6 +21,7 @@ def main():
         "docs/v2.md",
         "docs/v2.json",
         "docs/v2-peers.json",
+        "docs/v3.md",
         "tests/accuracy.tsv",
         "tests/contract.tsv",
     ]
@@ -68,7 +69,7 @@ publish = false
 tocolo-light = {{ path = "../{package}" }}
 """)
         (client / "src/main.rs").write_text(
-            """use tocolo_light::{Estimate, Estimator, v2};
+            """use tocolo_light::{Estimate, Estimator, v2, v3};
 
 fn main() {
     let old: Estimate = Estimator::new("gpt-4o").unwrap().estimate("hello world");
@@ -85,6 +86,16 @@ fn main() {
         assert_eq!(result.sampled(), mode != v2::Mode::Full);
         assert_eq!(result.sampled_bytes, mode.payload(text.len()));
     }
+    let c3 = v3::Estimator::new("claude-modern").unwrap();
+    let r3: v3::Estimate = c3.estimate("hello world");
+    assert_eq!(r3.method, "tocolo-light-v3");
+    assert_eq!(r3.mode, v3::Mode::Selective);
+    let mut s = c3.stream();
+    s.push("hello ");
+    s.push("world");
+    assert_eq!(s.tokens(), c3.with_mode(v3::Mode::Full).tokens("hello world"));
+    let f = c3.prepare("hello ").join(c3.prepare("world")).unwrap();
+    assert_eq!(f.tokens(), s.tokens());
 }
 """
         )

@@ -2,6 +2,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
+const v3Modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
 let wasm, scratch, bytes, view;
 
 function init() {
@@ -97,4 +98,49 @@ class Estimator {
 
 function estimate(text, model, mode) {
   return new Estimator(model, mode).estimate(text);
+}
+
+class V3Estimator {
+  #id;
+  #mode;
+  #family;
+  constructor(model = "o200k", mode = "selective") {
+    if (typeof model !== "string") throw new TypeError("Expected a model or family name");
+    this.#mode = v3Modes.indexOf(mode);
+    if (this.#mode < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
+    init();
+    if (typeof wasm.tocolo_light_v3_estimate !== "function") {
+      throw new Error("WebAssembly module was built without v3 support");
+    }
+    const length = write(model);
+    this.#id = wasm.tocolo_light_v1_resolve(scratch + 16, length);
+    bytes.fill(0, 0, length);
+    if (this.#id < 0) throw new RangeError("Unknown Tocolo Light model or family");
+    this.#family = familyName(this.#id);
+  }
+  get family() { return this.#family; }
+  get mode() { return v3Modes[this.#mode]; }
+  #count(text, details) {
+    const totalBytes = write(text);
+    const fn = typeof text === "string" ? wasm.tocolo_light_v3_estimate_valid_utf8
+      : wasm.tocolo_light_v3_estimate;
+    try {
+      const code = fn(this.#id, this.#mode, scratch + 16, totalBytes, scratch);
+      if (code) throw new TypeError("Expected valid UTF-8");
+      const tokens = view.getUint32(0, true);
+      if (!details) return tokens;
+      const sampledBytes = view.getUint32(8, true);
+      return { tokens, quality: "estimate", method: "tocolo-light-v3",
+        family: this.#family, mode: v3Modes[this.#mode], sampledBytes, totalBytes,
+        sampled: sampledBytes < totalBytes };
+    } finally {
+      bytes.fill(0, 0, totalBytes);
+    }
+  }
+  estimate(text) { return this.#count(text, true); }
+  tokens(text) { return this.#count(text, false); }
+}
+
+function estimateV3(text, model, mode) {
+  return new V3Estimator(model, mode).estimate(text);
 }

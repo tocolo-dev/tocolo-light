@@ -30,4 +30,23 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(lib.estimate("123".repeat(1000000)).tokens, 1000000);
   assert.equal(lib.estimate("abc").totalBytes,3);
 }
-console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "vectors each");
+for (const lib of [cjs, esm]) {
+  for (const mode of ["selective", "balanced", "fast", "full", "tiny"]) {
+    const v3 = new lib.V3Estimator("claude-modern", mode);
+    const res = v3.estimate("hello world");
+    assert.equal(res.method, "tocolo-light-v3");
+    assert.equal(res.family, "claude-modern");
+    assert.equal(res.mode, mode);
+    assert.equal(res.tokens, v3.tokens("hello world"));
+    assert.equal(res.tokens, lib.estimateV3("hello world", "claude-modern", mode).tokens);
+    assert.equal(res.sampled, false);
+  }
+  const glm = new lib.V3Estimator("glm5");
+  assert.equal(glm.tokens("0".repeat(100)), 34);
+  assert.equal(glm.tokens("7".repeat(100)), 67);
+  assert.throws(() => new lib.V3Estimator("", "selective"), RangeError);
+  assert.throws(() => new lib.V3Estimator("o200k", "turbo"), RangeError);
+  assert.throws(() => lib.estimateV3(new Uint8Array([255])), TypeError);
+}
+assert.throws(() => new browser.V3Estimator("o200k"), /without v3 support/);
+console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "v1 vectors + v3 checks");

@@ -103,3 +103,41 @@ fn experimental_mode_is_explicit_and_reports_its_budget() {
     );
     assert_eq!(run(&["--v2"], b"\xff").status.code(), Some(2));
 }
+
+#[cfg(feature = "v3")]
+#[test]
+fn v3_cli_modes_and_metadata() {
+    let body = "δ€w".repeat(1000);
+    for (mode, scored) in [
+        ("tiny", 512),
+        ("fast", 2048),
+        ("selective", 4096),
+        ("balanced", 4096),
+        ("full", body.len()),
+    ] {
+        let out = run(&["--json", "--v3", "--mode", mode], body.as_bytes());
+        assert!(out.status.success());
+        let s = String::from_utf8(out.stdout).unwrap();
+        assert!(s.contains(r#""method":"tocolo-light-v3""#));
+        assert!(s.contains(r#""quality":"estimate""#));
+        assert!(s.contains(&format!(
+            r#""mode":"{mode}","sampled_bytes":{scored},"total_bytes":{},"sampled":{}"#,
+            body.len(),
+            scored < body.len()
+        )));
+    }
+    // Default --v3 mode is selective.
+    let def = run(
+        &["--json", "--v3", "-m", "claude-modern", "hello world"],
+        b"",
+    );
+    assert!(def.status.success());
+    let s = String::from_utf8(def.stdout).unwrap();
+    assert!(s.contains(r#""family":"claude-modern""#));
+    assert!(s.contains(r#""mode":"selective""#));
+    assert_eq!(run(&["--v2", "--v3", "hi"], b"").status.code(), Some(2));
+    assert_eq!(
+        run(&["--mode", "selective", "hi"], b"").status.code(),
+        Some(2)
+    );
+}

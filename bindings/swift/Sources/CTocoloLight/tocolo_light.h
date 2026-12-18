@@ -9,8 +9,9 @@ extern "C" {
 
 /* Every result is a raw text estimate. No framing, media or strict bounds. */
 #define TOCOLO_LIGHT_METHOD "tocolo-light-v1"
+#define TOCOLO_LIGHT_V3_METHOD "tocolo-light-v3"
 enum { TOCOLO_LIGHT_BALANCED = 0, TOCOLO_LIGHT_FAST = 1, TOCOLO_LIGHT_FULL = 2,
-       TOCOLO_LIGHT_TINY = 3 };
+       TOCOLO_LIGHT_TINY = 3, TOCOLO_LIGHT_SELECTIVE = 4 };
 enum { TOCOLO_LIGHT_OK = 0, TOCOLO_LIGHT_UNKNOWN_FAMILY = -1,
        TOCOLO_LIGHT_INVALID_UTF8 = -2, TOCOLO_LIGHT_INVALID_MODE = -3,
        TOCOLO_LIGHT_INVALID_BUFFER = -4 };
@@ -37,6 +38,17 @@ int32_t tocolo_light_v1_estimate(int32_t id, int32_t mode, const uint8_t *data,
 /* Trusted adapters ONLY. Passing invalid UTF-8 here is undefined behavior.
    This skips the linear validation pass when validity is already guaranteed. */
 int32_t tocolo_light_v1_estimate_valid_utf8(int32_t id, int32_t mode,
+                                            const uint8_t *data, size_t len,
+                                            tocolo_light_result *out);
+
+/* Unified all-26 v3 estimator (modes 0..=4, including TOCOLO_LIGHT_SELECTIVE).
+   Resolves family IDs with tocolo_light_v1_resolve. Same memory contract as v1. */
+int32_t tocolo_light_v3_estimate(int32_t id, int32_t mode, const uint8_t *data,
+                                 size_t len, tocolo_light_result *out);
+
+/* Trusted adapters ONLY for the v3 estimator. All input bytes must already be
+   valid UTF-8, including bytes outside the sample. */
+int32_t tocolo_light_v3_estimate_valid_utf8(int32_t id, int32_t mode,
                                             const uint8_t *data, size_t len,
                                             tocolo_light_result *out);
 #ifdef __cplusplus

@@ -175,6 +175,21 @@ def native():
 
 def javascript():
     flags = os.environ.get("RUSTFLAGS", "") + " -C link-arg=--export=__heap_base"
+    # Build the slim v1-only WASM for inlined browser bundles and the single-file
+    # HTML playground (stays ~400 KiB, well under V8's 8 MiB main-thread sync cap).
+    cargo(
+        "--profile",
+        "wasm",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "tocolo-light-native",
+        "--no-default-features",
+        env={"RUSTFLAGS": flags.strip()},
+    )
+    wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
+    browser_binary = wasm.read_bytes()
+    # Build the full v1+v3 WASM for Node (loaded from core.wasm) and standalone use.
     cargo(
         "--profile",
         "wasm",
@@ -184,11 +199,10 @@ def javascript():
         "tocolo-light-native",
         env={"RUSTFLAGS": flags.strip()},
     )
-    wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
     binary = wasm.read_bytes()
     shutil.copyfile(wasm, DIST / f"tocolo-light-{VERSION}.wasm")
     src = ROOT / "bindings/js"
-    payload = base64.b64encode(binary).decode()
+    payload = base64.b64encode(browser_binary).decode()
     js = (src / "engine.js").read_text()
     browser = (src / "browser.js").read_text().replace("__TOCOLO_LIGHT_WASM__", payload)
     template = (ROOT / "examples/playground.html").read_text()
@@ -197,7 +211,7 @@ def javascript():
         "/* __SAMPLES__ */ []", examples
     )
     (DIST / "tocolo-light.html").write_text(html)
-    names = "{ Estimator, estimate, families }"
+    names = "{ Estimator, V3Estimator, estimate, estimateV3, families }"
     assert json.loads((src / "package.json").read_text())["version"] == VERSION
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         stage = Path(directory)

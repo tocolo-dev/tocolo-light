@@ -76,6 +76,12 @@ def native(cwd):
         )
     )
     assert experimental == {**data, "method": "tocolo-light-v2"}
+    unified = json.loads(
+        subprocess.check_output(
+            [counter, "--v3", "--json", "-m", "gpt-4o", "hello world"], cwd=directory
+        )
+    )
+    assert unified == {**data, "mode": "selective", "method": "tocolo-light-v3"}
     if os.name == "posix":
         # Use only the extracted headers, shared library and fixtures.
         program = directory / "native_test"
