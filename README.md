@@ -48,27 +48,76 @@ of context per step. Balanced sees six. Both borrow UTF-8 and share
 integer tables. The preview also has an append-only session and
 [estimates for media metadata](docs/media-lab.md).
 
-On [42,343 new texts](docs/field.md) covering programming, SQL and
-translated sentences, revised Fast averaged **3.02% weighted error**
-and Balanced **2.62%** across 19 locally verified tokenizers. Median
-speedups over regular Tocolo were **20.6×** and **10.8×** on one Apple
-M5 Max. Fast cleared 10× on every family, Balanced on 17 of 19.
+On [13,169 new everyday texts](docs/policies.md), Fast averaged
+**2.64% weighted error** and Balanced **1.91%**. Both stayed below 5%
+for each of 19 locally verified tokenizer families. On 309 separate
+long Chinese contexts, Balanced stayed below 5% for all 19. Fast
+met that accuracy target for 12. These are raw-text estimates.
 
-| Ready Rust counter | Weighted error | ns per call | CPU µJ per call |
+The [opt-in Selective build](docs/selective.md) met both targets of
+10× speed and at most 5% weighted error on all 19 families in both
+tests. It used the same 21 MiB of tables as Balanced. On everyday
+inputs it took 191 ns per call at 2.33% error and used an estimated
+1.43 CPU joules per million calls. The benchmarks use ready Rust
+counters on one Apple M5 Max.
+
+In the prepared checkout on the test Mac, try the standalone Rust build.
+
+```sh
+printf '%s' 'Please summarize this report and list three next steps for me.' | dist/research/selective/bin/light-o200k --selective
+```
+
+The candidate uses [synthetic training](docs/confirm.md) alongside
+real text. On a separate test of 2,601 math problems,
+solutions, API fragments and emoji sequences, Fast was **21.3×**
+as fast as regular Tocolo and Balanced **11.0×**. These are medians
+of paired speed ratios across the same 19 tokenizers on one
+Apple M5 Max. Fast exceeded 10× on all 19 families, Balanced on 16.
+
+| Rust counter on math, API and emoji | Weighted error | ns per call | CPU µJ per call |
 | --- | ---: | ---: | ---: |
-| UTF-8 bytes ÷ 4 | 16.88% | ~0.68 | ~0.0047 |
-| Unicode characters ÷ 4 | 21.66% | 15.6 | 0.106 |
-| Revised Fast | 3.02% | 60.7 | 0.451 |
-| Revised Balanced | 2.62% | 115 | 0.817 |
-| Regular Tocolo | 0% | 1,247 | 7.578 |
+| UTF-8 bytes ÷ 4 | 28.69% | ~0.68 | ~0.0041 |
+| Unicode characters ÷ 4 | 31.36% | 11.3 | 0.093 |
+| Candidate Fast | 2.98% | 83.4 | 0.644 |
+| Candidate Balanced | 2.87% | 160.7 | 1.169 |
+| Regular Tocolo | 0% | 1,832 | 10.619 |
+| Sampled Tocolo | 0% | 1,798 | 10.686 |
 
-Of the text and family pairs with at least 20 actual tokens, 76.8%
-of Balanced estimates landed within 5%. Use an exact tokenizer to
-enforce a hard limit. On an [earlier mixed test of 24,642 texts](docs/transfer.md)
-the original preview reached 3.02% for Fast and 2.09% for Balanced.
+Weighted error sums absolute misses, divides by actual tokens and
+averages across families. Of the counts with at least 20 actual
+tokens, 84.45% of Balanced estimates landed within 5%. Use an exact
+tokenizer to enforce a hard limit. On [832 intact documents](docs/documents.md)
+the same methods averaged 3.86% for Fast and 2.52% for Balanced.
+The [earlier revision](docs/field.md) reached 3.02% and 2.62% on
+42,343 programming, SQL and translated texts.
+
+Inspect the measurements in the checkout with Python 3.10 or newer.
+The [scorecard](lab/scorecard.py) uses only saved aggregate results.
+
+```sh
+python3 lab/scorecard.py
+python3 lab/scorecard.py --test everyday --pareto
+python3 lab/scorecard.py --test documents --family o200k --hardware
+python3 lab/scorecard.py --caller node --relative tokenx
+python3 lab/budget_card.py --test documents --band 10
+```
+
+In the prepared checkout, [compare your own text](docs/research.md#try-a-workload-in-the-prepared-checkout)
+with the pinned tokenizer. The worker reads one JSON string per line
+and reports aggregate accuracy locally.
+
+The [budget replay](docs/budgets.md) checks whether a text would
+fit a chosen token budget. On 15,808 document and tokenizer pairs
+at 8,192 tokens, characters divided by four made 2,744 wrong decisions.
+Selective made 215. Adding an exact check within 10% of the limit
+left one mistake and reduced throughput to 7.1× regular Tocolo
+on the four timed families. Always use the actual tokenizer for a
+strict limit.
 
 This private build needs separate calibration files. It leaves the V1
-and V2 APIs intact. The [research guide](docs/research.md) covers
+and V2 APIs intact. The [experiments with larger tables](docs/suffix.md)
+and [script-specific choices](docs/policies.md) run in their own
+benchmark programs. The [research guide](docs/research.md) covers
 the full sequence of experiments, other libraries, CPU energy, thread
 pools, language bindings and limitations.
 
