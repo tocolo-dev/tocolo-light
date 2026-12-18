@@ -116,18 +116,58 @@ fn main() {
     let second = read("lexicon/extended");
     let mut rows1 = vec![0; SIZE];
     let mut rows2 = vec![0; SIZE];
-    let trained = Lexicon::new(
+    let raw_training = read("lexicon/training-trie");
+    let raw_proposals = read("lexicon/proposal-trie");
+    let mut rows3 = vec![0; SIZE];
+    let mut rows4 = vec![0; SIZE];
+    let local = Lexicon::<true>::new(
+        &alphabet,
+        &cost,
+        &raw_training,
+        rows3.as_mut_slice().try_into().unwrap(),
+    );
+    let trie = Lexicon::<true>::new(
+        &alphabet,
+        &cost,
+        &raw_proposals,
+        rows4.as_mut_slice().try_into().unwrap(),
+    );
+    let trained = Lexicon::<false>::new(
         &alphabet,
         &cost,
         &first,
         rows1.as_mut_slice().try_into().unwrap(),
     );
-    let full = Lexicon::new(
+    let full = Lexicon::<false>::new(
         &alphabet,
         &cost,
         &second,
         rows2.as_mut_slice().try_into().unwrap(),
     );
+
+    let mut prices = vec![0; SIZE];
+    let additive = trie.additive(prices.as_mut_slice().try_into().unwrap());
+    let separated = |s: &str| trie.separated(s, tiny).unwrap_or_else(|| prior(s));
+    let shortcut = |s: &str| {
+        additive
+            .as_ref()
+            .and_then(|table| table.estimate(s))
+            .unwrap_or_else(|| separated(s))
+    };
+    let fast = |s: &str| candidate.tokens(s, Mode::Fast);
+    let short_fast = |s: &str| {
+        if s.len() > 512 {
+            return fast(s);
+        }
+        additive
+            .as_ref()
+            .and_then(|table| table.estimate(s))
+            .or_else(|| trie.separated(s, fast))
+            .unwrap_or_else(|| fast(s))
+    };
+    let short_selective = |s: &str| {
+        if s.len() > 512 { prior(s) } else { shortcut(s) }
+    };
 
     macro_rules! estimate {
         ($data:ident,$n:literal,$test:literal,$initial:literal,$cap:literal) => {
@@ -177,12 +217,36 @@ fn main() {
                 .mixed::<true, true>(s, tiny)
                 .unwrap_or_else(|| prior(s))
         }),
+        ("walk", &|s| {
+            trie.mixed::<true, true>(s, tiny)
+                .unwrap_or_else(|| prior(s))
+        }),
+        ("walk_local", &|s| {
+            local
+                .mixed::<true, true>(s, tiny)
+                .unwrap_or_else(|| prior(s))
+        }),
+        ("separated", &separated),
+        ("shortcut", &shortcut),
+        ("short_selective", &short_selective),
+        ("short_fast", &short_fast),
         ("regular", &|s| {
             reference.as_ref().unwrap().text_tokens(s).unwrap()
         }),
     ];
     metered::serve(args, ops, |texts| {
         for s in texts {
+            assert_eq!(shortcut(s), separated(s));
+            if s.len() > 512 {
+                assert_eq!(short_selective(s), prior(s));
+                assert_eq!(short_fast(s), fast(s));
+            } else {
+                assert_eq!(short_selective(s), separated(s));
+                assert_eq!(
+                    short_fast(s),
+                    trie.separated(s, fast).unwrap_or_else(|| fast(s))
+                );
+            }
             let mut stream = candidate.session();
             assert_eq!(stream.push(s).unwrap(), stream.estimate().tokens);
             assert_eq!(
@@ -204,12 +268,27 @@ fn main() {
                 expected.filter(|_| s.len() <= 512),
                 full.estimate::<10, true, true, 512>(s, prior)
             );
-            for (_, f) in &ops[6..ops.len() - 1] {
+            assert_eq!(
+                trie.mixed::<true, true>(s, tiny),
+                full.mixed::<true, false>(s, prior)
+            );
+            assert_eq!(
+                local.mixed::<true, true>(s, tiny),
+                trained.mixed::<true, false>(s, prior)
+            );
+            for (name, f) in &ops[6..ops.len() - 1] {
                 let value = f(s);
                 assert_eq!(value == 0, s.is_empty());
                 assert!(value <= s.len() as u64);
                 if s.is_ascii() || s.len() > 4096 {
-                    assert_eq!(value, prior(s));
+                    assert_eq!(
+                        value,
+                        if *name == "short_fast" {
+                            fast(s)
+                        } else {
+                            prior(s)
+                        }
+                    );
                 }
             }
         }

@@ -11,6 +11,7 @@ import kana_report
 import lexicon_benchmark as suite
 import lexicon_fit as fit
 import lexicon_references
+import lexicon_trie
 import numpy as np
 import phrase_references
 import policy_references
@@ -101,7 +102,10 @@ def model(i):
     assert (DIR / "codes.bin").read_bytes() == fit.ALPHABET.encode("utf-16le")
     assert data == fit.path(i, "cost").read_bytes()
     for name, candidates in (("trained", trained), ("extended", extended)):
-        assert unpack(fit.path(i, name).read_bytes()) == fit.essential(candidates)
+        baseline = unpack(fit.path(i, name).read_bytes())
+        assert baseline == fit.essential(candidates)
+        trie = "training-trie" if name == "trained" else "proposal-trie"
+        assert lexicon_trie.unpack(fit.path(i, trie).read_bytes()) == baseline
     return data[0], dict(zip(fit.ALPHABET, data[1:], strict=True)), trained, extended
 
 
@@ -112,16 +116,18 @@ def audit(g, i, p, sha):
     methods = ("trained4", "trained10", "index2", "index4", "index10")
     table = np.tile(p["selective"], (len(methods) + 1, 1))
     mixed = np.tile(p["selective"], (3, 1))
+    fast = p["next_fast"].copy()
+    costs = fast_costs = []
     if fragments:
         path = suite.partfile(g)
         assert json.loads(path.read_bytes()) == list(fragments)
-        costs = read_predictions(
+        costs, fast_costs = read_predictions(
             DIR / f"parts-{g}-{i}.bin",
-            ("selective",),
+            suite.FRAGMENT_OPS,
             sha,
             {path.name: digest(path)},
             len(fragments),
-        )[0].tolist()
+        ).tolist()
 
     @functools.lru_cache(maxsize=4096)
     def literal(t):
@@ -138,16 +144,20 @@ def audit(g, i, p, sha):
 
     for j, (parts, joined) in routed.items():
         limit = len(texts[j].encode())
-        a = b = anchor
+        a = b = c = anchor
         for t, gap in joined:
             if gap:
                 price = costs[fragments[t]]
                 a += price
                 b += price
+                c += fast_costs[fragments[t]]
             else:
                 value = literal(t)
                 a += value[1]
                 b += value[4]
+                c += value[4]
+        if limit <= 512:
+            fast[j] = max(1, min(limit, c))
         mixed[0, j] = max(1, min(limit, a))
         mixed[1, j] = max(1, min(limit, b))
         if not parts:
@@ -170,6 +180,27 @@ def audit(g, i, p, sha):
         equal(p[name], expected)
     for name, expected in zip(("local10", "mixed10", "joined10"), mixed, strict=True):
         equal(p[name], expected)
+
+    def divide(plan, prices):
+        value = anchor * (1 - len(plan))
+        for s, joined in plan:
+            if joined:
+                price = anchor + sum(
+                    prices[fragments[t]] if gap else literal(t)[4] for t, gap in joined
+                )
+                value += max(1, min(len(s.encode()), price))
+            else:
+                value += prices[fragments[s]]
+        return value
+
+    split = mixed[1].copy()
+    for j, plan in suite.cuts(g).items():
+        limit = len(texts[j].encode())
+        split[j] = max(1, min(limit, divide(plan, costs)))
+        if limit <= 512:
+            fast[j] = max(1, min(limit, divide(plan, fast_costs)))
+    equal(p["separated"], split)
+    equal(p["short_fast"], fast)
 
 
 @functools.cache
@@ -218,10 +249,19 @@ def reference(g, i, sha, files):
     bypass = np.ones(len(size), bool)
     bypass[ids] = False
     for k in suite.MODES:
-        equal(p[k][bypass], p["selective"][bypass])
+        if k not in ("separated", "shortcut", "short_selective", "short_fast"):
+            equal(p[k][bypass], p["selective"][bypass])
+    bypass[list(suite.cuts(g))] = False
+    equal(p["separated"][bypass], p["selective"][bypass])
+    equal(p["separated"], p["shortcut"])
+    equal(p["short_selective"], np.where(size <= 512, p["separated"], p["selective"]))
+    fallback = bypass | (size > 512)
+    equal(p["short_fast"][fallback], p["next_fast"][fallback])
     equal(p["index10"], p["linear10"])
     equal(p["index10"], p["triples10"])
     equal(p["rapid10"], p["mixed10"])
+    equal(p["walk"], p["mixed10"])
+    equal(p["walk_local"], p["local10"])
     equal(p["brief10"], np.where(size <= 512, p["index10"], p["selective"]))
     return y, p
 
@@ -264,6 +304,7 @@ def differences(g, y, z):
     ]
     _, index = np.unique(groups, return_inverse=True)
     methods = (
+        "next_fast",
         "next_balanced",
         "selective",
         "expanded",
@@ -278,23 +319,35 @@ def differences(g, y, z):
         "joined10",
         "mixed10",
         "local10",
+        "separated",
+        "short_selective",
+        "short_fast",
     )
     draws = paired.bootstrap(
         y, [z[k] for k in methods], [(np.ones(len(groups), bool), index)]
     )
     res = dict(zip(methods, draws, strict=True))
     out = {}
-    for a, k in [("index10", k) for k in methods if k != "index10"] + [
-        ("mixed10", k)
-        for k in (
-            "index10",
-            "local10",
-            "joined10",
-            "selective",
-            "kana",
-            "next_balanced",
-        )
-    ]:
+    for a, k in (
+        [("index10", k) for k in methods if k != "index10"]
+        + [
+            ("mixed10", k)
+            for k in (
+                "index10",
+                "local10",
+                "joined10",
+                "selective",
+                "kana",
+                "next_balanced",
+            )
+        ]
+        + [
+            ("short_fast", "next_fast"),
+            ("short_selective", "selective"),
+            ("separated", "selective"),
+            ("separated", "mixed10"),
+        ]
+    ):
         diff = abs(z[a] - y) - abs(z[k] - y)
         error = diff.sum(1) / y.sum(1)
         out[a + "_minus_" + k] = {
@@ -322,6 +375,7 @@ def summarize(g, tables):
         "texts": len(size),
         "routed": sum(bool(parts) for parts, _ in suite.layout(g)[1].values()),
         "routed_mixed": len(ids),
+        "split": len(suite.cuts(g)),
         "methods": {
             k: scores(y, p) | {"exact": int((p == y).sum())} for k, p in z.items()
         },

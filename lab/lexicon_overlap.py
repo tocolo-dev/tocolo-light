@@ -19,6 +19,8 @@ COMMANDS = tuple(g for g in GROUPS if g.startswith("directives_"))
 COMPARE = (
     "bytes4",
     "chars4",
+    "next_fast",
+    "next_balanced",
     "selective",
     "expanded",
     "kana",
@@ -28,6 +30,9 @@ COMPARE = (
     "brief10",
     "local10",
     "mixed10",
+    "separated",
+    "short_fast",
+    "short_selective",
 )
 
 

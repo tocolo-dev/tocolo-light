@@ -3,8 +3,11 @@
 import random
 import unittest
 
+import lexicon_trie
+import numpy as np
 from kana_report import literal
-from lexicon_benchmark import join_spaces, pieces
+from lexicon_benchmark import join_spaces, pieces, split_plan
+from lexicon_edges import edits, prefix
 from lexicon_fit import ALPHABET, RANK, essential, layout, pack, phrases, serialize
 from lexicon_inputs import chosen
 from lexicon_overlap import COMMANDS, shared_ids
@@ -12,6 +15,43 @@ from lexicon_report import unpack
 
 
 class TestLexicon(unittest.TestCase):
+    def test_bytes_at_boundaries(self):
+        s = "漢😀안녕하세요"
+        for n in range(1, 1 + len(s.encode())):
+            self.assertEqual(len(prefix(s, n).encode()), n)
+        self.assertEqual(prefix(s, 3), "漢")
+        self.assertEqual(prefix(s, 6), "漢?|!")
+        self.assertEqual(prefix(s, 7), "漢😀")
+
+    def test_single_edit_errors_do_not_cross_lists(self):
+        y = np.array([[2, 3, 3, 3, 100, 101, 100, 100]])
+        z = np.array([[2, 3, 1, 1, 100, 101, 100, 100]])
+        summary = edits(y, {"test": z})
+        self.assertEqual(summary["actual_change"]["max_abs"], 1)
+        m = summary["methods"]["test"]
+        self.assertEqual(m["neighbors"]["max_abs"], 0)
+        self.assertEqual(m["crossing"]["transitions"], 2)
+        self.assertEqual(m["crossing"]["max_abs"], 2)
+        self.assertEqual(m["false_decreases"], 1)
+        self.assertEqual(m["decreases"], 2)
+
+    def test_split_disjoint_runs_and_keep_routable_fragments(self):
+        self.assertEqual(
+            split_plan("****오늘\n\n\n\n🧊🧊🧊🧊九十"),
+            [
+                ("****", []),
+                ("오늘", [("오늘", False)]),
+                ("\n" * 4, []),
+                ("🧊" * 4, []),
+                ("九十", [("九十", False)]),
+            ],
+        )
+        self.assertEqual(split_plan("漢....字"), [("漢", []), ("....", []), ("字", [])])
+        self.assertEqual(split_plan("九十---今日"), [])
+        self.assertEqual(split_plan("----漢"), [])
+        self.assertEqual(split_plan("九十" + "!" * 4091), [])
+        self.assertEqual(split_plan("一" * 4), [("一" * 4, [])])
+
     def test_spacing_and_extra_probes(self):
         self.assertEqual(
             join_spaces(pieces("한국어 x 한글")),
@@ -83,6 +123,23 @@ class TestLexicon(unittest.TestCase):
         self.assertEqual(unpack(data), prices)
         self.assertEqual(data, pack(dict(reversed(list(prices.items())))))
         self.assertEqual(unpack(pack({})), {})
+        compiled = lexicon_trie.pack(prices)
+        self.assertEqual(lexicon_trie.unpack(compiled), prices)
+        self.assertEqual(
+            compiled, lexicon_trie.pack(dict(reversed(list(prices.items()))))
+        )
+
+    def test_suffixes_share_an_unpriced_intermediate_node(self):
+        terms = {
+            "間違いない": 3,
+            "違いない": 2,
+            "分からない": 3,
+            "食べられない": 2,
+            "止まらない": 1,
+        }
+        data = lexicon_trie.pack(terms)
+        self.assertEqual(lexicon_trie.unpack(data), terms)
+        self.assertEqual(lexicon_trie.unpack(lexicon_trie.pack({})), {})
 
     def test_no_redundant_discount_is_needed(self):
         rng = random.Random(4121)

@@ -2,8 +2,8 @@
   "previous": "6c9ead0794916636afdb740bc999d79b477717fe28d1c2591d54ee76a53e0674",
   "sources": {
     "lexicon_fit.py": "0a35a17cbd1687a2463e7ed3f24dacfcf771a44e1ad514e09532406fce8c6b38",
-    "lexicon.rs": "b4323483b33f09e612dc22b8e3e4d38c9206e58b8fcd724fee8ee3d601ff22d1",
-    "lexicon_bench.rs": "5e84d1f19c2a75c0e9b023a67a4e060ea613d941e961f7a54d8623dba18e6442"
+    "lexicon.rs": "f11105805324bd771dc7eb36e5900064dfa3dfead41f3b3be1bc70c983daa7e8",
+    "lexicon_bench.rs": "e61f8544e45cce0dd12ee5749fdb1031f3e4407a444d6059a316166c353c4ae0"
   },
   "calibration": {
     "codes.bin": "cae0b6d0c749f328965d5bd1da00335ecae628562db3451556cb72a9a41eb4f5",

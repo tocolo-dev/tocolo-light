@@ -6,6 +6,7 @@ import json
 
 import kana_benchmark as previous
 import lexicon_fit as fit
+import lexicon_trie as trie
 from boundary_count import EXACT
 from boundary_report import export
 from energy import digest, put
@@ -44,11 +45,19 @@ MODES = (
     "mixed10",
     "rapid10",
     "local10",
+    "walk",
+    "walk_local",
+    "separated",
+    "shortcut",
+    "short_selective",
+    "short_fast",
 )
 OPS = (*CONTROLS, *MODES)
+FRAGMENT_OPS = ("selective", "next_fast")
+RUN = previous.previous.fit.RUN
 JOBS = tuple(
     (g, i)
-    for g in ("everyday", "dialogs_ja", *GROUPS)
+    for g in ("everyday", "dialogs_ja", "separators", *GROUPS)
     for i in (*REPRESENTATIVE, 13, 18)
 )
 assert PROFILES[13][0] == "mistral-legacy" and PROFILES[18][0] == "minimax"
@@ -70,7 +79,7 @@ def runfile(g, i, j):
 def weights(i):
     return {
         **previous.weights(i),
-        **{"lexicon-" + k: digest(fit.path(i, k)) for k in fit.TABLES},
+        **{"lexicon-" + k: digest(fit.path(i, k)) for k in (*fit.TABLES, *trie.FILES)},
     }
 
 
@@ -79,6 +88,8 @@ def snapshot():
     check_inputs(SOURCE, pinned())
     params = json.loads(fit.PARAMETERS.read_bytes())
     assert params == fit.manifest()
+    compiled = trie.manifest()
+    assert json.loads(trie.PARAMETERS.read_bytes()) == compiled
     config = {}
     for i in EXACT:
         name = PROFILES[i][0]
@@ -88,11 +99,16 @@ def snapshot():
             v["lexicon-" + k] == params["parameters"][name]["hashes"][k]
             for k in fit.TABLES
         )
+        assert all(
+            v["lexicon-" + k] == compiled["parameters"][name][k]["sha256"]
+            for k in trie.FILES
+        )
         config[name] = v
     files = (
         "lexicon.rs",
         "lexicon_bench.rs",
         "lexicon_fit.py",
+        "lexicon_trie.py",
         "lexicon_inputs.py",
         "lexicon_references.py",
         "lexicon_benchmark.py",
@@ -105,6 +121,7 @@ def snapshot():
         "parameters": config,
         "previous": digest(previous.FROZEN),
         "fit": digest(fit.PARAMETERS),
+        "trie": digest(trie.PARAMETERS),
         "sources": {k: digest(ROOT / "lab" / k) for k in files},
         "input_manifest": pinned(),
         "inputs": {
@@ -122,10 +139,10 @@ def check_frozen():
     return data
 
 
-def pieces(s, wide=False):
+def eligible(s, wide):
     raw = s.encode()
-    if not 6 <= len(raw) <= 4096 or previous.previous.fit.RUN.search(s):
-        return []
+    if not 6 <= len(raw) <= 4096:
+        return False
 
     def probe(k):
         while raw[k] & 192 == 128:
@@ -138,9 +155,14 @@ def pieces(s, wide=False):
         and not probe(len(raw) // 2)
         and (not wide or not (probe(len(raw) // 4) or probe(3 * len(raw) // 4)))
     ):
+        return False
+    return sum(c in fit.SCRIPT for c in s) >= 2
+
+
+def pieces(s, wide=False):
+    if not eligible(s, wide) or RUN.search(s):
         return []
-    if sum(c in fit.SCRIPT for c in s) < 2:
-        return []
+    raw = s.encode()
     parts = []
     pos = 0
     missing = 0
@@ -176,9 +198,44 @@ def join_spaces(parts):
     return result
 
 
+def split_plan(s):
+    """Runs always go to Selective. Probe the remaining pieces as new strings."""
+    if not eligible(s, True):
+        return []
+    pos = 0
+    plan = []
+    for hit in RUN.finditer(s):
+        if pos < hit.start():
+            t = s[pos : hit.start()]
+            plan.append((t, join_spaces(pieces(t, True))))
+        plan.append((hit.group(), []))
+        pos = hit.end()
+    if pos and pos < len(s):
+        plan.append((s[pos:], join_spaces(pieces(s[pos:], True))))
+    assert not plan or "".join(t for t, _ in plan) == s
+    return plan
+
+
+@functools.cache
+def texts_for(g):
+    return [s for file in paths(g) for s in json.loads(file.read_bytes())]
+
+
+@functools.cache
+def cuts(g):
+    return {
+        j: plan
+        for j, s in enumerate(texts_for(g))
+        if not s.isascii()
+        and len(s) <= 4096
+        and RUN.search(s)
+        and (plan := split_plan(s))
+    }
+
+
 @functools.cache
 def layout(g):
-    texts = [s for file in paths(g) for s in json.loads(file.read_bytes())]
+    texts = texts_for(g)
     routed = {}
     fragments = {}
     for j, s in enumerate(texts):
@@ -189,6 +246,12 @@ def layout(g):
             assert "".join(t for t, _ in joined) == s
             routed[j] = (base, joined)
             for part, ordinary in base + joined:
+                if ordinary:
+                    fragments.setdefault(part, len(fragments))
+    for j, plan in cuts(g).items():
+        assert j not in routed
+        for s, joined in plan:
+            for part, ordinary in joined or [(s, True)]:
                 if ordinary:
                     fragments.setdefault(part, len(fragments))
     return texts, routed, fragments
@@ -230,7 +293,7 @@ def run(stage, check, resume):
                     previous.EXE,
                     "parts-" + g,
                     [file],
-                    ("selective",),
+                    FRAGMENT_OPS,
                     previous.weights,
                     DIR,
                     EXACT,
