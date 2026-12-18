@@ -7,7 +7,7 @@ import os as _os
 import sys as _sys
 from dataclasses import dataclass
 from pathlib import Path as _Path
-from typing import Literal
+from typing import Iterable, Iterator, Literal, overload
 
 __version__ = "0.1.0"
 __all__ = [
@@ -65,6 +65,20 @@ def _load():
         fn = getattr(lib, name, None)
         if fn is not None:
             _configure_estimate_fn(fn)
+    for name in (
+        "tocolo_light_v3_prefix_within_tokens",
+        "tocolo_light_v3_prefix_within_tokens_valid_utf8",
+    ):
+        fn = getattr(lib, name, None)
+        if fn is not None:
+            fn.argtypes = [
+                _c.c_int32,
+                _c.c_void_p,
+                _c.c_size_t,
+                _c.c_uint64,
+                _c.POINTER(_c.c_uint64),
+            ]
+            fn.restype = _c.c_int32
     return lib
 
 
@@ -222,6 +236,88 @@ class V3Estimator:
         if _accelerator is not None:
             return _accelerator.count_v3(self._id, self._mode, text, False)
         return self._count(text)[0].tokens
+
+    def tokens_batch(self, texts: Iterable[str | bytes]) -> list[int]:
+        """Estimate tokens for an iterable of str or UTF-8 bytes in one native batch."""
+        if _accelerator is not None:
+            return _accelerator.count_v3_batch(self._id, self._mode, texts)
+        return [self._count(t)[0].tokens for t in texts]
+
+    def fits(self, text: str | bytes, max_tokens: int) -> bool:
+        """Return True when the estimated token count does not exceed max_tokens."""
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+            raise ValueError("max_tokens must be a non-negative integer")
+        if isinstance(text, str):
+            if text.isascii() and len(text) <= max_tokens:
+                return True
+        elif isinstance(text, bytes):
+            # Validate UTF-8 even if short, matching tokens() contract.
+            return self.tokens(text) <= max_tokens
+        else:
+            raise TypeError("expected str or UTF-8 bytes")
+        return self.tokens(text) <= max_tokens
+
+    def prefix_within_tokens(self, text: str | bytes, max_tokens: int) -> int:
+        """Return the UTF-8 byte offset of the longest v3 Full prefix fitting within max_tokens."""
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+            raise ValueError("max_tokens must be a non-negative integer")
+        if _accelerator is not None:
+            return _accelerator.prefix_v3(self._id, text, max_tokens)
+        cut = _c.c_uint64()
+        if isinstance(text, str) and _utf8 is not None:
+            length = _c.c_ssize_t()
+            pointer = _utf8(text, _c.byref(length))
+            status = _lib.tocolo_light_v3_prefix_within_tokens_valid_utf8(
+                self._id, pointer, length.value, max_tokens, _c.byref(cut)
+            )
+        else:
+            raw = str.encode(text) if isinstance(text, str) else text
+            if not isinstance(raw, bytes):
+                raise TypeError("expected str or UTF-8 bytes")
+            status = _lib.tocolo_light_v3_prefix_within_tokens(
+                self._id, raw, len(raw), max_tokens, _c.byref(cut)
+            )
+        if status:
+            raise ValueError("Expected valid UTF-8 bytes")
+        return cut.value
+
+    @overload
+    def truncate(self, text: str, max_tokens: int) -> str: ...
+    @overload
+    def truncate(self, text: bytes, max_tokens: int) -> bytes: ...
+
+    def truncate(self, text: str | bytes, max_tokens: int) -> str | bytes:
+        """Return the longest UTF-8 prefix of text fitting within max_tokens."""
+        cut = self.prefix_within_tokens(text, max_tokens)
+        if isinstance(text, bytes):
+            return text[:cut]
+        if cut == 0:
+            return ""
+        raw = str.encode(text)
+        if cut >= len(raw):
+            return text
+        return raw[:cut].decode("utf-8")
+
+    def chunks(self, text: str, max_tokens: int) -> Iterator[str]:
+        """Yield non-overlapping UTF-8 slices of text each fitting within max_tokens."""
+        if not isinstance(text, str):
+            raise TypeError("chunks expects a str")
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+            raise ValueError("max_tokens must be a non-negative integer")
+        if max_tokens == 0 or not text:
+            return
+        raw = str.encode(text)
+        pos = 0
+        total = len(raw)
+        while pos < total:
+            view = raw[pos:]
+            cut = self.prefix_within_tokens(view, max_tokens)
+            if cut == 0:
+                # Single scalar exceeds max_tokens; advance by one UTF-8 scalar.
+                lead = raw[pos]
+                cut = 1 if lead < 0x80 else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
+            yield raw[pos : pos + cut].decode("utf-8")
+            pos += cut
 
     def estimate(self, text: str | bytes) -> Estimate:
         """Estimate tokens with v3 and include sampling metadata."""

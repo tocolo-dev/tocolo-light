@@ -74,5 +74,18 @@ public:
         return {result.tokens, result.sampled_bytes, text.size(), family(), mode_};
     }
     uint64_t tokens(std::string_view text) const { return estimate(text).tokens; }
+    bool fits(std::string_view text, uint64_t max_tokens) const {
+        return text.size() <= max_tokens || tokens(text) <= max_tokens;
+    }
+    size_t prefix_within_tokens(std::string_view text, uint64_t max_tokens) const {
+        uint64_t cut = 0;
+        int32_t status = tocolo_light_v3_prefix_within_tokens(id_,
+            reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens, &cut);
+        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+        return static_cast<size_t>(cut);
+    }
+    std::string_view truncate(std::string_view text, uint64_t max_tokens) const {
+        return text.substr(0, prefix_within_tokens(text, max_tokens));
+    }
 };
 } // namespace tocolo_light

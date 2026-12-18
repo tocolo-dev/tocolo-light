@@ -140,4 +140,25 @@ fn v3_cli_modes_and_metadata() {
         run(&["--mode", "selective", "hi"], b"").status.code(),
         Some(2)
     );
+    let tr = run(
+        &["--v3", "-m", "gpt-4o", "--truncate", "4"],
+        b"The quick brown fox jumps over the lazy dog.",
+    );
+    assert!(tr.status.success());
+    let prefix = String::from_utf8(tr.stdout).unwrap();
+    assert!(!prefix.is_empty() && prefix.len() < 44);
+    assert!(
+        tocolo_light::v3::Estimator::new("gpt-4o")
+            .unwrap()
+            .with_mode(tocolo_light::v3::Mode::Full)
+            .tokens(&prefix)
+            <= 4
+    );
+    assert_eq!(run(&["--truncate", "4", "hi"], b"").status.code(), Some(2));
+    assert_eq!(
+        run(&["--v3", "--json", "--truncate", "4", "hi"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
 }

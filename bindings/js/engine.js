@@ -139,6 +139,55 @@ class V3Estimator {
   }
   estimate(text) { return this.#count(text, true); }
   tokens(text) { return this.#count(text, false); }
+  tokensBatch(texts) {
+    const out = [];
+    for (const item of texts) out.push(this.#count(item, false));
+    return out;
+  }
+  fits(text, maxTokens) {
+    if (!Number.isInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative integer maxTokens");
+    return this.#count(text, false) <= maxTokens;
+  }
+  prefixWithinTokens(text, maxTokens) {
+    if (!Number.isInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative integer maxTokens");
+    const totalBytes = write(text);
+    const fn = typeof text === "string"
+      ? wasm.tocolo_light_v3_prefix_within_tokens_valid_utf8
+      : wasm.tocolo_light_v3_prefix_within_tokens;
+    try {
+      const code = fn(this.#id, scratch + 16, totalBytes, BigInt(maxTokens), scratch);
+      if (code) throw new TypeError("Expected valid UTF-8");
+      return view.getUint32(0, true);
+    } finally {
+      bytes.fill(0, 0, totalBytes);
+    }
+  }
+  truncate(text, maxTokens) {
+    const cut = this.prefixWithinTokens(text, maxTokens);
+    if (text instanceof Uint8Array) return text.subarray(0, cut);
+    if (cut === 0) return "";
+    const encoded = encoder.encode(text);
+    return cut >= encoded.byteLength ? text : decoder.decode(encoded.subarray(0, cut));
+  }
+  *chunks(text, maxTokens) {
+    if (typeof text !== "string") throw new TypeError("Expected a string");
+    if (!Number.isInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative integer maxTokens");
+    if (maxTokens === 0 || text.length === 0) return;
+    const encoded = encoder.encode(text);
+    let pos = 0;
+    while (pos < encoded.byteLength) {
+      let cut = this.prefixWithinTokens(encoded.subarray(pos), maxTokens);
+      if (cut === 0) {
+        const lead = encoded[pos];
+        cut = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      }
+      yield decoder.decode(encoded.subarray(pos, pos + cut));
+      pos += cut;
+    }
+  }
 }
 
 function estimateV3(text, model, mode) {

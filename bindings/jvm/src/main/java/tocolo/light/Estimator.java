@@ -37,6 +37,8 @@ public final class Estimator {
         int tocolo_light_v1_resolve(byte[] name, SizeT length);
         Pointer tocolo_light_v1_family_name(int id);
         int tocolo_light_v1_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
+        int tocolo_light_v3_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
+        int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
     }
 
     private static final Abi LIBRARY = Native.load("tocolo_light", Abi.class);
@@ -89,4 +91,72 @@ public final class Estimator {
     }
 
     public long tokens(String text) { return estimate(text).tokens(); }
+
+    public enum V3Mode {
+        BALANCED(0), FAST(1), FULL(2), TINY(3), SELECTIVE(4);
+        private final int code;
+        V3Mode(int code) { this.code = code; }
+    }
+
+    public record V3Estimate(long tokens, long sampledBytes, long totalBytes, String family, V3Mode mode) {
+        public boolean sampled() { return sampledBytes < totalBytes; }
+        public String method() { return "tocolo-light-v3"; }
+        public String quality() { return "estimate"; }
+    }
+
+    /** Unified all-26 v3 estimator (defaults to o200k and SELECTIVE). */
+    public static final class V3 {
+        private final int id;
+        private final String family;
+        private final V3Mode mode;
+
+        public V3() { this("o200k", V3Mode.SELECTIVE); }
+        public V3(String model) { this(model, V3Mode.SELECTIVE); }
+        public V3(String model, V3Mode mode) {
+            this.mode = Objects.requireNonNull(mode);
+            Utf8 input = encode(model);
+            id = LIBRARY.tocolo_light_v1_resolve(input.data(), new SizeT(input.length()));
+            if (id < 0) throw new IllegalArgumentException("Unknown Tocolo Light model or family");
+            family = LIBRARY.tocolo_light_v1_family_name(id).getString(0, "US-ASCII");
+        }
+
+        public String family() { return family; }
+        public V3Mode mode() { return mode; }
+
+        public V3Estimate estimate(String text) {
+            Utf8 input = encode(text);
+            long[] output = new long[2];
+            int status = LIBRARY.tocolo_light_v3_estimate_valid_utf8(id, mode.code, input.data(),
+                new SizeT(input.length()), output);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return new V3Estimate(output[0], output[1], input.length(), family, mode);
+        }
+
+        public long tokens(String text) { return estimate(text).tokens(); }
+
+        public boolean fits(String text, long maxTokens) {
+            if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
+            return tokens(text) <= maxTokens;
+        }
+
+        public int prefixWithinTokens(String text, long maxTokens) {
+            if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
+            Utf8 input = encode(text);
+            long[] cut = new long[1];
+            int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_valid_utf8(id, input.data(),
+                new SizeT(input.length()), maxTokens, cut);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return Math.toIntExact(cut[0]);
+        }
+
+        public String truncate(String text, long maxTokens) {
+            Utf8 input = encode(text);
+            long[] cut = new long[1];
+            int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_valid_utf8(id, input.data(),
+                new SizeT(input.length()), maxTokens, cut);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            int n = Math.toIntExact(cut[0]);
+            return n >= input.length() ? text : new String(input.data(), 0, n, StandardCharsets.UTF_8);
+        }
+    }
 }

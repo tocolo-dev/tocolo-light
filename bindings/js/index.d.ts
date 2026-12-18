@@ -22,7 +22,13 @@ export declare class V3Estimator {
   readonly family: string;
   readonly mode: V3Mode;
   tokens(text: string | Uint8Array): number;
+  tokensBatch(texts: Iterable<string | Uint8Array>): number[];
   estimate(text: string | Uint8Array): Estimate;
+  fits(text: string | Uint8Array, maxTokens: number): boolean;
+  prefixWithinTokens(text: string | Uint8Array, maxTokens: number): number;
+  truncate(text: string, maxTokens: number): string;
+  truncate(text: Uint8Array, maxTokens: number): Uint8Array;
+  chunks(text: string, maxTokens: number): IterableIterator<string>;
 }
 export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode): Estimate;
 export declare function estimateV3(text: string | Uint8Array, model?: string, mode?: V3Mode): Estimate;

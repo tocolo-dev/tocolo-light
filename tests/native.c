@@ -32,4 +32,15 @@ int main(void) {
     assert(tocolo_light_v3_estimate(id, 5, NULL, 0, &v3) == TOCOLO_LIGHT_INVALID_MODE);
     assert(tocolo_light_v3_estimate(id, TOCOLO_LIGHT_SELECTIVE,
                                     (const uint8_t *)"\xff", 1, &v3) == TOCOLO_LIGHT_INVALID_UTF8);
+    uint64_t cut = 999;
+    assert(tocolo_light_v3_prefix_within_tokens(id, (const uint8_t *)"\xff", 1, 2, &cut)
+           == TOCOLO_LIGHT_INVALID_UTF8);
+    assert(cut == 999);
+    assert(tocolo_light_v3_prefix_within_tokens(id, (const uint8_t *)"hello world from C", 18,
+                                                2, &cut) == 0);
+    assert(cut > 0 && cut < 18);
+    uint64_t cut_trusted = 0;
+    assert(tocolo_light_v3_prefix_within_tokens_valid_utf8(
+               id, (const uint8_t *)"hello world from C", 18, 2, &cut_trusted) == 0);
+    assert(cut == cut_trusted);
 }

@@ -33,4 +33,24 @@ final class EstimatorTests: XCTestCase {
         }
         XCTAssertThrowsError(try Estimator(model: "unknown"))
     }
+
+    func testV3() throws {
+        for mode in [V3Mode.selective, .balanced, .fast, .full, .tiny] {
+            let e = try V3Estimator(model: "claude-modern", mode: mode)
+            let v = try e.estimate("hello world from Swift v3!")
+            XCTAssertEqual(v.family, "claude-modern")
+            XCTAssertEqual(v.method, "tocolo-light-v3")
+            XCTAssertEqual(v.mode, mode)
+            XCTAssertGreaterThan(v.tokens, 0)
+            XCTAssertFalse(v.sampled)
+        }
+        let o = try V3Estimator(model: "gpt-4o")
+        let doc = String(repeating: "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n", count: 20)
+        let trunc = try o.truncate(doc, maxTokens: 32)
+        XCTAssertGreaterThan(trunc.utf8.count, 0)
+        XCTAssertLessThan(trunc.utf8.count, doc.utf8.count)
+        XCTAssertTrue(try o.fits("hello world", maxTokens: 2))
+        XCTAssertFalse(try o.fits("hello world", maxTokens: 1))
+        XCTAssertThrowsError(try V3Estimator(model: "unknown"))
+    }
 }

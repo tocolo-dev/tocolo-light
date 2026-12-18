@@ -248,6 +248,78 @@ pub unsafe extern "C" fn tocolo_light_v3_estimate_valid_utf8(
     unsafe { evaluate_v3(id, mode, data, len, out, true) }
 }
 
+#[cfg(feature = "v3")]
+unsafe fn prefix_v3(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    out_bytes: *mut u64,
+    trusted: bool,
+) -> i32 {
+    use light::v3;
+    if out_bytes.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+        return BAD_FAMILY;
+    };
+    // SAFETY: caller guarantees a readable input buffer for the call.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: only the prevalidated entry point sets trusted = true.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(text) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        text
+    };
+    let cut = v3::Estimator::from_family(family).prefix_within_tokens(text, max_tokens);
+    // SAFETY: out_bytes points to caller-owned writable storage separate from data.
+    unsafe { out_bytes.write_unaligned(cut as u64) };
+    0
+}
+
+/// Find the UTF-8 byte offset of the longest prefix fitting within `max_tokens`
+/// under `v3::Mode::Full` in a single O(result) pass.
+///
+/// # Safety
+/// Non-empty input must be readable and immutable. `out_bytes` must point to
+/// writable storage for a `u64` separate from the input.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    out_bytes: *mut u64,
+) -> i32 {
+    // SAFETY: caller supplies valid pointers; input is validated as UTF-8.
+    unsafe { prefix_v3(id, data, len, max_tokens, out_bytes, false) }
+}
+
+/// Trusted-UTF-8 variant of `tocolo_light_v3_prefix_within_tokens`.
+///
+/// # Safety
+/// All input bytes must already be valid UTF-8.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_valid_utf8(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    out_bytes: *mut u64,
+) -> i32 {
+    // SAFETY: by the stronger UTF-8 precondition above.
+    unsafe { prefix_v3(id, data, len, max_tokens, out_bytes, true) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +430,29 @@ mod tests {
                 );
                 assert!(result.tokens > 0);
             }
+            let mut cut = 123u64;
+            assert_eq!(
+                tocolo_light_v3_prefix_within_tokens(0, b"\xff".as_ptr(), 1, 5, &mut cut),
+                BAD_UTF8
+            );
+            assert_eq!(cut, 123);
+            assert_eq!(
+                tocolo_light_v3_prefix_within_tokens(0, sample.as_ptr(), sample.len(), 3, &mut cut),
+                0
+            );
+            let mut cut_trusted = 0u64;
+            assert_eq!(
+                tocolo_light_v3_prefix_within_tokens_valid_utf8(
+                    0,
+                    sample.as_ptr(),
+                    sample.len(),
+                    3,
+                    &mut cut_trusted
+                ),
+                0
+            );
+            assert_eq!(cut, cut_trusted);
+            assert!(cut > 0 && (cut as usize) < sample.len());
         }
     }
 }

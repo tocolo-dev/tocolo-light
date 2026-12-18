@@ -83,10 +83,25 @@ for mode in ("selective", "balanced", "fast", "full", "tiny"):
 v3_glm = light.V3Estimator("glm5")
 assert v3_glm.tokens("0" * 100) == 34 and v3_glm.tokens("7" * 100) == 67
 assert v3_glm.tokens("1234567890" * 10) > 50
+batch_inputs = ["hello world", b"fn main() {}", "中文測試 🚀", ""]
+v3_o = light.V3Estimator("gpt-4o", "selective")
+assert v3_o.tokens_batch(batch_inputs) == [v3_o.tokens(x) for x in batch_inputs]
+assert v3_o.fits("hello world", 2) and not v3_o.fits("hello world", 1)
+doc_py = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n" * 40
+cut_py = v3_o.prefix_within_tokens(doc_py, 32)
+assert 0 < cut_py < len(doc_py.encode())
+trunc_py = v3_o.truncate(doc_py, 32)
+assert light.V3Estimator("gpt-4o", "full").tokens(trunc_py) <= 32
+assert v3_o.truncate(doc_py.encode(), 32) == trunc_py.encode()
+pieces_py = list(v3_o.chunks(doc_py, 32))
+assert "".join(pieces_py) == doc_py and len(pieces_py) >= 4
 for bad in [
     lambda: light.V3Estimator("unknown"),
     lambda: light.V3Estimator("o200k", "turbo"),
     lambda: light.estimate_v3(b"abc\xff"),
+    lambda: v3_o.tokens_batch(["ok", b"\xff"]),
+    lambda: v3_o.prefix_within_tokens(b"\xff", 5),
+    lambda: v3_o.fits("hello", -1),
 ]:
     try:
         bad()

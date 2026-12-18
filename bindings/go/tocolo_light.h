@@ -51,6 +51,21 @@ int32_t tocolo_light_v3_estimate(int32_t id, int32_t mode, const uint8_t *data,
 int32_t tocolo_light_v3_estimate_valid_utf8(int32_t id, int32_t mode,
                                             const uint8_t *data, size_t len,
                                             tocolo_light_result *out);
+
+/* Find the UTF-8 byte length of the longest prefix whose v3 Full token estimate
+   does not exceed max_tokens, in a single O(result) pass with zero allocations.
+   Writes the valid UTF-8 byte offset to *out_bytes. Errors leave *out_bytes untouched. */
+int32_t tocolo_light_v3_prefix_within_tokens(int32_t id, const uint8_t *data,
+                                             size_t len, uint64_t max_tokens,
+                                             uint64_t *out_bytes);
+
+/* Trusted adapters ONLY for v3 prefix budget search. All input bytes must
+   already be valid UTF-8. */
+int32_t tocolo_light_v3_prefix_within_tokens_valid_utf8(int32_t id,
+                                                        const uint8_t *data,
+                                                        size_t len,
+                                                        uint64_t max_tokens,
+                                                        uint64_t *out_bytes);
 #ifdef __cplusplus
 }
 #endif

@@ -27,4 +27,19 @@ end
 invalid { TocoloLight::Estimator.new("unknown") }
 invalid { TocoloLight::Estimator.new("o200k", mode: :other) }
 invalid { TocoloLight::Estimator.new.estimate("\xff") }
-puts "Ruby OK · #{rows} vectors"
+
+TocoloLight::V3_MODES.each do |mode|
+  v3 = TocoloLight::V3Estimator.new("claude-modern", mode: mode)
+  res = v3.estimate("hello world from Ruby v3!")
+  raise "v3 mismatch" unless res.family == "claude-modern" && res.mode == mode &&
+                             res.method == "tocolo-light-v3" && res.tokens > 0 && !res.sampled?
+end
+o = TocoloLight::V3Estimator.new("gpt-4o")
+doc = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n" * 20
+trunc = o.truncate(doc, 32)
+raise "truncate failed" unless trunc.bytesize > 0 && trunc.bytesize < doc.bytesize && trunc.valid_encoding?
+raise "fits failed" unless o.fits?("hello world", 2) && !o.fits?("hello world", 1)
+invalid { TocoloLight::V3Estimator.new("unknown") }
+invalid { TocoloLight::V3Estimator.new("o200k", mode: :other) }
+invalid { o.truncate("\xff", 5) }
+puts "Ruby OK · #{rows} v1 vectors + v3 checks"

@@ -6,6 +6,7 @@ require "fiddle"
 module TocoloLight
   VERSION = "0.1.0"
   MODES = %i[balanced fast full tiny].freeze
+  V3_MODES = %i[balanced fast full tiny selective].freeze
 
   module Native
     extend self
@@ -29,6 +30,20 @@ module TocoloLight
     RESOLVE = bind("resolve", [PTR, LEN], INT)
     FAMILY = bind("family_name", [INT], PTR)
     COUNT = bind("estimate", [INT, INT, PTR, LEN, PTR], INT)
+    COUNT_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_estimate"], [INT, INT, PTR, LEN, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    PREFIX_V3 = begin
+      Fiddle::Function.new(
+        LIB["tocolo_light_v3_prefix_within_tokens"],
+        [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, PTR],
+        INT
+      )
+    rescue Fiddle::DLError
+      nil
+    end
 
     def self.buffer(text)
       raise TypeError, "Expected String" unless text.is_a?(String)
@@ -78,6 +93,70 @@ module TocoloLight
 
     def tokens(text)
       estimate(text).tokens
+    end
+  end
+
+  V3Estimate = Struct.new(:tokens, :sampled_bytes, :total_bytes, :family, :mode, keyword_init: true) do
+    def quality
+      "estimate"
+    end
+
+    def method
+      "tocolo-light-v3"
+    end
+
+    def sampled?
+      sampled_bytes < total_bytes
+    end
+  end
+
+  class V3Estimator
+    attr_reader :family, :mode
+
+    def initialize(model = "o200k", mode: :selective)
+      raise LoadError, "Loaded library was built without v3 support" unless Native::COUNT_V3
+      @mode = mode
+      @index = V3_MODES.index(mode)
+      raise ArgumentError, "Invalid Tocolo Light v3 mode" unless @index
+      bytes = Native.buffer(model)
+      @id = Native::RESOLVE.call(bytes, bytes.bytesize)
+      raise ArgumentError, "Unknown Tocolo Light model or family" if @id.negative?
+      @family = Native::FAMILY.call(@id).to_s.freeze
+      freeze
+    end
+
+    def estimate(text)
+      bytes = Native.buffer(text)
+      output = Fiddle::Pointer.malloc(16, Fiddle::RUBY_FREE)
+      status = Native::COUNT_V3.call(@id, @index, bytes, bytes.bytesize, output)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      tokens, sampled = output[0, 16].unpack("Q2")
+      V3Estimate.new(tokens: tokens, sampled_bytes: sampled, total_bytes: bytes.bytesize,
+                     family: @family, mode: @mode).freeze
+    end
+
+    def tokens(text)
+      estimate(text).tokens
+    end
+
+    def fits?(text, max_tokens)
+      raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
+      tokens(text) <= max_tokens
+    end
+
+    def prefix_within_tokens(text, max_tokens)
+      raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
+      bytes = Native.buffer(text)
+      output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+      status = Native::PREFIX_V3.call(@id, bytes, bytes.bytesize, max_tokens, output)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      output[0, 8].unpack1("Q")
+    end
+
+    def truncate(text, max_tokens)
+      cut = prefix_within_tokens(text, max_tokens)
+      bytes = Native.buffer(text)
+      bytes.byteslice(0, cut).force_encoding(Encoding::UTF_8)
     end
   end
 end

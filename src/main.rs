@@ -13,6 +13,7 @@ use tocolo_light::{Estimator, Family, Mode};
 const HELP: &str = "Estimate raw text tokens locally.
 
 Usage: tocolo-light [--v2|--v3] [--model ID] [--mode tiny|fast|selective|balanced|full] [--json] [TEXT]
+       tocolo-light --v3 [--model ID] --truncate TOKENS [TEXT | --file PATH]
        tocolo-light [OPTIONS] --file PATH
        tocolo-light --families
 
@@ -43,6 +44,7 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let mut model = "o200k".to_owned();
     let mut cli_mode: Option<CliMode> = None;
     let mut json = false;
+    let mut truncate_budget: Option<u64> = None;
     let mut engine = Engine::V1;
     let mut text = None;
     let mut file = None;
@@ -56,6 +58,17 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
             }
             "--families" => return Ok(writeln!(out, "{}", Family::NAMES.join("\n"))?),
             "--json" => json = true,
+            "--truncate" => {
+                let raw = args
+                    .next()
+                    .ok_or("missing token budget after --truncate")?
+                    .into_string()
+                    .map_err(|_| "invalid token budget")?;
+                truncate_budget = Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| "expected non-negative integer after --truncate")?,
+                );
+            }
             "--v2" => {
                 if engine == Engine::V3 {
                     return Err("cannot combine --v2 and --v3".into());
@@ -114,6 +127,14 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     if engine != Engine::V3 && matches!(cli_mode, Some(CliMode::Selective)) {
         return Err("--mode selective requires --v3".into());
     }
+    if truncate_budget.is_some() {
+        if engine != Engine::V3 {
+            return Err("--truncate requires --v3".into());
+        }
+        if json {
+            return Err("cannot combine --truncate and --json".into());
+        }
+    }
     #[cfg(not(feature = "v2"))]
     if engine == Engine::V2 {
         return Err("binary was built without the v2 feature".into());
@@ -170,7 +191,13 @@ fn run(mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
                 CliMode::Full => v3::Mode::Full,
             };
             let c = v3::Estimator::from_family(family).with_mode(mode);
-            print_count(out, json, c.estimate(&input), mode.name())
+            if let Some(budget) = truncate_budget {
+                let prefix = c.truncate(&input, budget);
+                out.write_all(prefix.as_bytes())?;
+                Ok(())
+            } else {
+                print_count(out, json, c.estimate(&input), mode.name())
+            }
         }
         #[cfg(not(feature = "v3"))]
         Engine::V3 => unreachable!(),

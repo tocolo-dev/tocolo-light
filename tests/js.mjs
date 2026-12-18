@@ -44,6 +44,19 @@ for (const lib of [cjs, esm]) {
   const glm = new lib.V3Estimator("glm5");
   assert.equal(glm.tokens("0".repeat(100)), 34);
   assert.equal(glm.tokens("7".repeat(100)), 67);
+  const o = new lib.V3Estimator("gpt-4o", "selective");
+  assert.deepEqual(o.tokensBatch(["hello world", Buffer.from("fn main() {}"), "中文🚀"]),
+    [o.tokens("hello world"), o.tokens("fn main() {}"), o.tokens("中文🚀")]);
+  assert.equal(o.fits("hello world", 2), true);
+  assert.equal(o.fits("hello world", 1), false);
+  const doc = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n".repeat(30);
+  const cut = o.prefixWithinTokens(doc, 32);
+  assert.ok(cut > 0 && cut < Buffer.byteLength(doc));
+  const trunc = o.truncate(doc, 32);
+  assert.ok(new lib.V3Estimator("gpt-4o", "full").tokens(trunc) <= 32);
+  const chunks = [...o.chunks(doc, 32)];
+  assert.equal(chunks.join(""), doc);
+  assert.ok(chunks.length >= 3);
   assert.throws(() => new lib.V3Estimator("", "selective"), RangeError);
   assert.throws(() => new lib.V3Estimator("o200k", "turbo"), RangeError);
   assert.throws(() => lib.estimateV3(new Uint8Array([255])), TypeError);
