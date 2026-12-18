@@ -8,6 +8,10 @@ directory. It includes a CLI, an append-only session, reusable prompt
 fragments and optional media metadata. Existing callers and language
 packages keep their previous behavior.
 
+For a comparison of **Direct, Fast, Selective and Balanced**, see
+[the single-family builds](small.md). It covers code size, shared
+tables, package downloads and the case for one public default.
+
 | Goal | Start here | Why |
 | --- | --- | --- |
 | Estimate a whole prompt | Preview Balanced | Lowest weighted error of our two preview modes |
@@ -138,6 +142,7 @@ validation data for later experiments.
 | What still breaks on complex text? | [Structured stress test](structure.md), [repeated and mixed digits](numbers.md), [math, API descriptions and emoji](confirm.md) |
 | Can we make the short scans cheaper? | [Direct, three-byte stride and two four-byte designs](quad.md), [one lookup with two neighbors](projection.md), [wider tables and memory layouts](suffix.md) |
 | When does it help to choose a different method? | [Fresh tests of length and script choices](policies.md) |
+| How much would it cost to keep several methods? | [Standalone Rust code, package sizes and shared tables](small.md) |
 | What happens on long documents? | [Natural contexts, fixed budgets and early stopping](documents.md), [different sampling rates for corrections](multirate.md) |
 | How long can a single estimate take? | [Median, 95th and 99th percentiles on shuffled requests](latency.md) |
 | Will an approximate check choose the right model size? | [Decisions with and without an exact count near the limit](budgets.md) |
