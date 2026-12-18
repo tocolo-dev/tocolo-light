@@ -5,7 +5,36 @@ small Rust core scores patterns in the input. It has zero third-party
 dependencies, runs without `std`, allocates nothing per count and needs no
 tokenizer files, model weights, network access or credentials.
 
-## Rust estimator
+## Unified v3 estimator
+
+**`tocolo_light::v3` is the new unified all-26 frontier engine** (default mode
+`Mode::Selective`, 12.77 MiB total embedded tables across all 26 model families
+including Claude, Gemini, and Grok — 2.6 MiB smaller than `v2`). On held-out
+`policy19`, `v3` achieves **19/19 exact families ≤ 5% WAPE** on both everyday
+(**2.28%** `Selective` / **2.00%** `Balanced`) and longform (**1.94%**
+`Selective` / **1.91%** `Balanced`) benchmarks, **2.21% / 1.26%** on the 7 proxy
+families, and **3.25%** on `challenge10` (down from 14.14% in `v2` and 56.44%
+for `chars / 4`), while adding zero-allocation [`v3::Stream`] and O(1)
+associative [`v3::Fragment`] composition (~40 ns join, ~130 ns 53 KB prompt
+splice). [See the v3 architecture, benchmarks, and Cargo features.](docs/v3.md)
+
+```rust
+use tocolo_light::v3::{Estimator, Mode};
+
+let counter = Estimator::new("gpt-4o").unwrap();
+let result = counter.estimate("hello world");
+assert_eq!(result.method, "tocolo-light-v3");
+let mut stream = counter.stream();
+stream.push("hello ");
+stream.push("world");
+assert_eq!(stream.tokens(), counter.with_mode(Mode::Full).tokens("hello world"));
+```
+
+```sh
+cargo run --release --locked --offline -- --v3 --model gpt-4o --json 'hello world'
+```
+
+## Rust v2 estimator
 
 **Use v2 Balanced for general counting or Fast for frequent updates.**
 Balanced is the default in `tocolo_light::v2`. On 38,633 held-out inputs, its
