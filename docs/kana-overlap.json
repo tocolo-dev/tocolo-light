@@ -1,0 +1,1606 @@
+{
+  "scores": "4f2b433882c2f788078b5d6269b3a3d6e8c7e965e216b8785dd0f678424b7906",
+  "training": 894014,
+  "observed_four": 1007057,
+  "normalized_duplicates": 0,
+  "substring_matches": 68,
+  "requests_ja": {
+    "all": {
+      "texts": 1478,
+      "methods": {
+        "chars4": {
+          "wape": 56.81641,
+          "worst_family": 75.26221,
+          "families_under_5": 0,
+          "exact": 294,
+          "over_one": 26481,
+          "estimates": 28082
+        },
+        "next_balanced": {
+          "wape": 5.16595,
+          "worst_family": 9.44897,
+          "families_under_5": 11,
+          "exact": 16018,
+          "over_one": 1709,
+          "estimates": 28082
+        },
+        "selective": {
+          "wape": 5.16832,
+          "worst_family": 9.47737,
+          "families_under_5": 11,
+          "exact": 16015,
+          "over_one": 1711,
+          "estimates": 28082
+        },
+        "folded": {
+          "wape": 5.15487,
+          "worst_family": 9.4395,
+          "families_under_5": 11,
+          "exact": 16049,
+          "over_one": 1711,
+          "estimates": 28082
+        },
+        "observed": {
+          "wape": 2.88271,
+          "worst_family": 8.15187,
+          "families_under_5": 15,
+          "exact": 21134,
+          "over_one": 864,
+          "estimates": 28082
+        },
+        "pure": {
+          "wape": 2.78208,
+          "worst_family": 7.80155,
+          "families_under_5": 17,
+          "exact": 21350,
+          "over_one": 864,
+          "estimates": 28082
+        },
+        "expanded": {
+          "wape": 2.86369,
+          "worst_family": 8.03825,
+          "families_under_5": 15,
+          "exact": 21163,
+          "over_one": 855,
+          "estimates": 28082
+        },
+        "kana": {
+          "wape": 2.86207,
+          "worst_family": 8.03825,
+          "families_under_5": 15,
+          "exact": 21171,
+          "over_one": 855,
+          "estimates": 28082
+        }
+      }
+    },
+    "absent": {
+      "texts": 1439,
+      "methods": {
+        "chars4": {
+          "wape": 56.85782,
+          "worst_family": 75.26664,
+          "families_under_5": 0,
+          "exact": 243,
+          "over_one": 25931,
+          "estimates": 27341
+        },
+        "next_balanced": {
+          "wape": 5.17928,
+          "worst_family": 9.48548,
+          "families_under_5": 11,
+          "exact": 15408,
+          "over_one": 1707,
+          "estimates": 27341
+        },
+        "selective": {
+          "wape": 5.18167,
+          "worst_family": 9.51423,
+          "families_under_5": 11,
+          "exact": 15405,
+          "over_one": 1709,
+          "estimates": 27341
+        },
+        "folded": {
+          "wape": 5.16806,
+          "worst_family": 9.4759,
+          "families_under_5": 11,
+          "exact": 15439,
+          "over_one": 1709,
+          "estimates": 27341
+        },
+        "observed": {
+          "wape": 2.88845,
+          "worst_family": 8.16327,
+          "families_under_5": 15,
+          "exact": 20484,
+          "over_one": 862,
+          "estimates": 27341
+        },
+        "pure": {
+          "wape": 2.78658,
+          "worst_family": 7.80876,
+          "families_under_5": 16,
+          "exact": 20700,
+          "over_one": 862,
+          "estimates": 27341
+        },
+        "expanded": {
+          "wape": 2.8692,
+          "worst_family": 8.04829,
+          "families_under_5": 15,
+          "exact": 20513,
+          "over_one": 853,
+          "estimates": 27341
+        },
+        "kana": {
+          "wape": 2.86797,
+          "worst_family": 8.04829,
+          "families_under_5": 15,
+          "exact": 20519,
+          "over_one": 853,
+          "estimates": 27341
+        }
+      }
+    },
+    "longer": {
+      "texts": 1430,
+      "methods": {
+        "chars4": {
+          "wape": 56.84426,
+          "worst_family": 75.25254,
+          "families_under_5": 0,
+          "exact": 243,
+          "over_one": 25829,
+          "estimates": 27170
+        },
+        "next_balanced": {
+          "wape": 5.16629,
+          "worst_family": 9.4653,
+          "families_under_5": 11,
+          "exact": 15295,
+          "over_one": 1707,
+          "estimates": 27170
+        },
+        "selective": {
+          "wape": 5.16869,
+          "worst_family": 9.4941,
+          "families_under_5": 11,
+          "exact": 15292,
+          "over_one": 1709,
+          "estimates": 27170
+        },
+        "folded": {
+          "wape": 5.16127,
+          "worst_family": 9.4749,
+          "families_under_5": 11,
+          "exact": 15311,
+          "over_one": 1709,
+          "estimates": 27170
+        },
+        "observed": {
+          "wape": 2.8904,
+          "worst_family": 8.17894,
+          "families_under_5": 15,
+          "exact": 20325,
+          "over_one": 862,
+          "estimates": 27170
+        },
+        "pure": {
+          "wape": 2.78834,
+          "worst_family": 7.82375,
+          "families_under_5": 16,
+          "exact": 20541,
+          "over_one": 862,
+          "estimates": 27170
+        },
+        "expanded": {
+          "wape": 2.87111,
+          "worst_family": 8.06374,
+          "families_under_5": 15,
+          "exact": 20354,
+          "over_one": 853,
+          "estimates": 27170
+        },
+        "kana": {
+          "wape": 2.87049,
+          "worst_family": 8.06374,
+          "families_under_5": 15,
+          "exact": 20357,
+          "over_one": 853,
+          "estimates": 27170
+        }
+      }
+    },
+    "unseen_four": {
+      "texts": 62,
+      "methods": {
+        "chars4": {
+          "wape": 58.06482,
+          "worst_family": 74.92163,
+          "families_under_5": 0,
+          "exact": 40,
+          "over_one": 1023,
+          "estimates": 1178
+        },
+        "next_balanced": {
+          "wape": 7.676,
+          "worst_family": 13.68421,
+          "families_under_5": 4,
+          "exact": 710,
+          "over_one": 50,
+          "estimates": 1178
+        },
+        "selective": {
+          "wape": 7.676,
+          "worst_family": 13.68421,
+          "families_under_5": 4,
+          "exact": 710,
+          "over_one": 50,
+          "estimates": 1178
+        },
+        "folded": {
+          "wape": 7.40479,
+          "worst_family": 12.98246,
+          "families_under_5": 5,
+          "exact": 728,
+          "over_one": 50,
+          "estimates": 1178
+        },
+        "observed": {
+          "wape": 2.29499,
+          "worst_family": 8.93417,
+          "families_under_5": 17,
+          "exact": 1024,
+          "over_one": 20,
+          "estimates": 1178
+        },
+        "pure": {
+          "wape": 2.55183,
+          "worst_family": 9.09091,
+          "families_under_5": 17,
+          "exact": 1010,
+          "over_one": 23,
+          "estimates": 1178
+        },
+        "expanded": {
+          "wape": 2.27652,
+          "worst_family": 8.93417,
+          "families_under_5": 18,
+          "exact": 1025,
+          "over_one": 20,
+          "estimates": 1178
+        },
+        "kana": {
+          "wape": 2.26002,
+          "worst_family": 8.62069,
+          "families_under_5": 18,
+          "exact": 1027,
+          "over_one": 20,
+          "estimates": 1178
+        }
+      }
+    }
+  },
+  "requests_zh": {
+    "all": {
+      "texts": 1480,
+      "methods": {
+        "chars4": {
+          "wape": 57.93321,
+          "worst_family": 75.96969,
+          "families_under_5": 0,
+          "exact": 318,
+          "over_one": 24916,
+          "estimates": 28120
+        },
+        "next_balanced": {
+          "wape": 7.15194,
+          "worst_family": 11.55398,
+          "families_under_5": 6,
+          "exact": 16078,
+          "over_one": 1699,
+          "estimates": 28120
+        },
+        "selective": {
+          "wape": 7.14789,
+          "worst_family": 11.54175,
+          "families_under_5": 6,
+          "exact": 16079,
+          "over_one": 1695,
+          "estimates": 28120
+        },
+        "folded": {
+          "wape": 0.88467,
+          "worst_family": 2.92212,
+          "families_under_5": 19,
+          "exact": 26682,
+          "over_one": 130,
+          "estimates": 28120
+        },
+        "observed": {
+          "wape": 2.71192,
+          "worst_family": 7.73528,
+          "families_under_5": 15,
+          "exact": 22994,
+          "over_one": 341,
+          "estimates": 28120
+        },
+        "pure": {
+          "wape": 2.52022,
+          "worst_family": 7.82572,
+          "families_under_5": 17,
+          "exact": 23216,
+          "over_one": 287,
+          "estimates": 28120
+        },
+        "expanded": {
+          "wape": 2.45447,
+          "worst_family": 7.73528,
+          "families_under_5": 17,
+          "exact": 23303,
+          "over_one": 255,
+          "estimates": 28120
+        },
+        "kana": {
+          "wape": 0.88467,
+          "worst_family": 2.92212,
+          "families_under_5": 19,
+          "exact": 26682,
+          "over_one": 130,
+          "estimates": 28120
+        }
+      }
+    },
+    "absent": {
+      "texts": 1451,
+      "methods": {
+        "chars4": {
+          "wape": 57.95667,
+          "worst_family": 75.97028,
+          "families_under_5": 0,
+          "exact": 251,
+          "over_one": 24646,
+          "estimates": 27569
+        },
+        "next_balanced": {
+          "wape": 7.15967,
+          "worst_family": 11.54794,
+          "families_under_5": 6,
+          "exact": 15626,
+          "over_one": 1697,
+          "estimates": 27569
+        },
+        "selective": {
+          "wape": 7.15558,
+          "worst_family": 11.53562,
+          "families_under_5": 6,
+          "exact": 15627,
+          "over_one": 1693,
+          "estimates": 27569
+        },
+        "folded": {
+          "wape": 0.88995,
+          "worst_family": 2.9332,
+          "families_under_5": 19,
+          "exact": 26134,
+          "over_one": 130,
+          "estimates": 27569
+        },
+        "observed": {
+          "wape": 2.70641,
+          "worst_family": 7.65471,
+          "families_under_5": 15,
+          "exact": 22507,
+          "over_one": 341,
+          "estimates": 27569
+        },
+        "pure": {
+          "wape": 2.51319,
+          "worst_family": 7.74602,
+          "families_under_5": 17,
+          "exact": 22729,
+          "over_one": 287,
+          "estimates": 27569
+        },
+        "expanded": {
+          "wape": 2.44689,
+          "worst_family": 7.65471,
+          "families_under_5": 17,
+          "exact": 22816,
+          "over_one": 255,
+          "estimates": 27569
+        },
+        "kana": {
+          "wape": 0.88995,
+          "worst_family": 2.9332,
+          "families_under_5": 19,
+          "exact": 26134,
+          "over_one": 130,
+          "estimates": 27569
+        }
+      }
+    },
+    "longer": {
+      "texts": 1377,
+      "methods": {
+        "chars4": {
+          "wape": 57.82598,
+          "worst_family": 75.89028,
+          "families_under_5": 0,
+          "exact": 226,
+          "over_one": 23821,
+          "estimates": 26163
+        },
+        "next_balanced": {
+          "wape": 7.07303,
+          "worst_family": 11.45624,
+          "families_under_5": 6,
+          "exact": 14641,
+          "over_one": 1676,
+          "estimates": 26163
+        },
+        "selective": {
+          "wape": 7.06887,
+          "worst_family": 11.44366,
+          "families_under_5": 6,
+          "exact": 14642,
+          "over_one": 1672,
+          "estimates": 26163
+        },
+        "folded": {
+          "wape": 0.89891,
+          "worst_family": 2.95523,
+          "families_under_5": 19,
+          "exact": 24743,
+          "over_one": 130,
+          "estimates": 26163
+        },
+        "observed": {
+          "wape": 2.68064,
+          "worst_family": 7.41534,
+          "families_under_5": 15,
+          "exact": 21265,
+          "over_one": 332,
+          "estimates": 26163
+        },
+        "pure": {
+          "wape": 2.50756,
+          "worst_family": 7.50864,
+          "families_under_5": 17,
+          "exact": 21452,
+          "over_one": 283,
+          "estimates": 26163
+        },
+        "expanded": {
+          "wape": 2.43992,
+          "worst_family": 7.41534,
+          "families_under_5": 17,
+          "exact": 21539,
+          "over_one": 251,
+          "estimates": 26163
+        },
+        "kana": {
+          "wape": 0.89891,
+          "worst_family": 2.95523,
+          "families_under_5": 19,
+          "exact": 24743,
+          "over_one": 130,
+          "estimates": 26163
+        }
+      }
+    },
+    "unseen_four": {
+      "texts": 406,
+      "methods": {
+        "chars4": {
+          "wape": 59.04459,
+          "worst_family": 76.46318,
+          "families_under_5": 0,
+          "exact": 115,
+          "over_one": 6802,
+          "estimates": 7714
+        },
+        "next_balanced": {
+          "wape": 8.45055,
+          "worst_family": 13.64943,
+          "families_under_5": 4,
+          "exact": 4206,
+          "over_one": 612,
+          "estimates": 7714
+        },
+        "selective": {
+          "wape": 8.45055,
+          "worst_family": 13.64943,
+          "families_under_5": 4,
+          "exact": 4206,
+          "over_one": 612,
+          "estimates": 7714
+        },
+        "folded": {
+          "wape": 1.08526,
+          "worst_family": 3.40038,
+          "families_under_5": 19,
+          "exact": 7267,
+          "over_one": 50,
+          "estimates": 7714
+        },
+        "observed": {
+          "wape": 3.19998,
+          "worst_family": 8.36333,
+          "families_under_5": 15,
+          "exact": 6217,
+          "over_one": 106,
+          "estimates": 7714
+        },
+        "pure": {
+          "wape": 2.93639,
+          "worst_family": 8.55389,
+          "families_under_5": 15,
+          "exact": 6305,
+          "over_one": 101,
+          "estimates": 7714
+        },
+        "expanded": {
+          "wape": 2.75414,
+          "worst_family": 8.36333,
+          "families_under_5": 15,
+          "exact": 6364,
+          "over_one": 79,
+          "estimates": 7714
+        },
+        "kana": {
+          "wape": 1.08526,
+          "worst_family": 3.40038,
+          "families_under_5": 19,
+          "exact": 7267,
+          "over_one": 50,
+          "estimates": 7714
+        }
+      }
+    }
+  },
+  "dialogs_ja": {
+    "all": {
+      "texts": 75,
+      "methods": {
+        "chars4": {
+          "wape": 61.69153,
+          "worst_family": 77.25639,
+          "families_under_5": 0,
+          "exact": 3,
+          "over_one": 1405,
+          "estimates": 1425
+        },
+        "next_balanced": {
+          "wape": 3.00994,
+          "worst_family": 6.34921,
+          "families_under_5": 15,
+          "exact": 365,
+          "over_one": 592,
+          "estimates": 1425
+        },
+        "selective": {
+          "wape": 3.61875,
+          "worst_family": 7.8597,
+          "families_under_5": 14,
+          "exact": 351,
+          "over_one": 631,
+          "estimates": 1425
+        },
+        "folded": {
+          "wape": 3.52793,
+          "worst_family": 7.60369,
+          "families_under_5": 14,
+          "exact": 352,
+          "over_one": 627,
+          "estimates": 1425
+        },
+        "observed": {
+          "wape": 2.86255,
+          "worst_family": 11.29032,
+          "families_under_5": 15,
+          "exact": 571,
+          "over_one": 461,
+          "estimates": 1425
+        },
+        "pure": {
+          "wape": 3.17943,
+          "worst_family": 8.32053,
+          "families_under_5": 15,
+          "exact": 518,
+          "over_one": 540,
+          "estimates": 1425
+        },
+        "expanded": {
+          "wape": 2.77495,
+          "worst_family": 10.72709,
+          "families_under_5": 15,
+          "exact": 584,
+          "over_one": 456,
+          "estimates": 1425
+        },
+        "kana": {
+          "wape": 2.77495,
+          "worst_family": 10.72709,
+          "families_under_5": 15,
+          "exact": 584,
+          "over_one": 456,
+          "estimates": 1425
+        }
+      }
+    },
+    "absent": {
+      "texts": 75,
+      "methods": {
+        "chars4": {
+          "wape": 61.69153,
+          "worst_family": 77.25639,
+          "families_under_5": 0,
+          "exact": 3,
+          "over_one": 1405,
+          "estimates": 1425
+        },
+        "next_balanced": {
+          "wape": 3.00994,
+          "worst_family": 6.34921,
+          "families_under_5": 15,
+          "exact": 365,
+          "over_one": 592,
+          "estimates": 1425
+        },
+        "selective": {
+          "wape": 3.61875,
+          "worst_family": 7.8597,
+          "families_under_5": 14,
+          "exact": 351,
+          "over_one": 631,
+          "estimates": 1425
+        },
+        "folded": {
+          "wape": 3.52793,
+          "worst_family": 7.60369,
+          "families_under_5": 14,
+          "exact": 352,
+          "over_one": 627,
+          "estimates": 1425
+        },
+        "observed": {
+          "wape": 2.86255,
+          "worst_family": 11.29032,
+          "families_under_5": 15,
+          "exact": 571,
+          "over_one": 461,
+          "estimates": 1425
+        },
+        "pure": {
+          "wape": 3.17943,
+          "worst_family": 8.32053,
+          "families_under_5": 15,
+          "exact": 518,
+          "over_one": 540,
+          "estimates": 1425
+        },
+        "expanded": {
+          "wape": 2.77495,
+          "worst_family": 10.72709,
+          "families_under_5": 15,
+          "exact": 584,
+          "over_one": 456,
+          "estimates": 1425
+        },
+        "kana": {
+          "wape": 2.77495,
+          "worst_family": 10.72709,
+          "families_under_5": 15,
+          "exact": 584,
+          "over_one": 456,
+          "estimates": 1425
+        }
+      }
+    },
+    "longer": {
+      "texts": 75,
+      "methods": {
+        "chars4": {
+          "wape": 61.69153,
+          "worst_family": 77.25639,
+          "families_under_5": 0,
+          "exact": 3,
+          "over_one": 1405,
+          "estimates": 1425
+        },
+        "next_balanced": {
+          "wape": 3.00994,
+          "worst_family": 6.34921,
+          "families_under_5": 15,
+          "exact": 365,
+          "over_one": 592,
+          "estimates": 1425
+        },
+        "selective": {
+          "wape": 3.61875,
+          "worst_family": 7.8597,
+          "families_under_5": 14,
+          "exact": 351,
+          "over_one": 631,
+          "estimates": 1425
+        },
+        "folded": {
+          "wape": 3.52793,
+          "worst_family": 7.60369,
+          "families_under_5": 14,
+          "exact": 352,
+          "over_one": 627,
+          "estimates": 1425
+        },
+        "observed": {
+          "wape": 2.86255,
+          "worst_family": 11.29032,
+          "families_under_5": 15,
+          "exact": 571,
+          "over_one": 461,
+          "estimates": 1425
+        },
+        "pure": {
+          "wape": 3.17943,
+          "worst_family": 8.32053,
+          "families_under_5": 15,
+          "exact": 518,
+          "over_one": 540,
+          "estimates": 1425
+        },
+        "expanded": {
+          "wape": 2.77495,
+          "worst_family": 10.72709,
+          "families_under_5": 15,
+          "exact": 584,
+          "over_one": 456,
+          "estimates": 1425
+        },
+        "kana": {
+          "wape": 2.77495,
+          "worst_family": 10.72709,
+          "families_under_5": 15,
+          "exact": 584,
+          "over_one": 456,
+          "estimates": 1425
+        }
+      }
+    }
+  },
+  "reading_ja": {
+    "all": {
+      "texts": 3285,
+      "methods": {
+        "chars4": {
+          "wape": 63.40959,
+          "worst_family": 76.96057,
+          "families_under_5": 0,
+          "exact": 14,
+          "over_one": 62324,
+          "estimates": 62415
+        },
+        "next_balanced": {
+          "wape": 5.13876,
+          "worst_family": 8.70427,
+          "families_under_5": 10,
+          "exact": 20867,
+          "over_one": 15249,
+          "estimates": 62415
+        },
+        "selective": {
+          "wape": 5.30052,
+          "worst_family": 8.8824,
+          "families_under_5": 10,
+          "exact": 20675,
+          "over_one": 15787,
+          "estimates": 62415
+        },
+        "folded": {
+          "wape": 5.29967,
+          "worst_family": 8.8824,
+          "families_under_5": 10,
+          "exact": 20670,
+          "over_one": 15794,
+          "estimates": 62415
+        },
+        "observed": {
+          "wape": 1.94147,
+          "worst_family": 6.07838,
+          "families_under_5": 18,
+          "exact": 44118,
+          "over_one": 3652,
+          "estimates": 62415
+        },
+        "pure": {
+          "wape": 2.84179,
+          "worst_family": 6.62477,
+          "families_under_5": 18,
+          "exact": 38619,
+          "over_one": 7204,
+          "estimates": 62415
+        },
+        "expanded": {
+          "wape": 1.84733,
+          "worst_family": 5.76215,
+          "families_under_5": 18,
+          "exact": 44701,
+          "over_one": 3341,
+          "estimates": 62415
+        },
+        "kana": {
+          "wape": 1.84733,
+          "worst_family": 5.76215,
+          "families_under_5": 18,
+          "exact": 44701,
+          "over_one": 3341,
+          "estimates": 62415
+        }
+      }
+    },
+    "absent": {
+      "texts": 3285,
+      "methods": {
+        "chars4": {
+          "wape": 63.40959,
+          "worst_family": 76.96057,
+          "families_under_5": 0,
+          "exact": 14,
+          "over_one": 62324,
+          "estimates": 62415
+        },
+        "next_balanced": {
+          "wape": 5.13876,
+          "worst_family": 8.70427,
+          "families_under_5": 10,
+          "exact": 20867,
+          "over_one": 15249,
+          "estimates": 62415
+        },
+        "selective": {
+          "wape": 5.30052,
+          "worst_family": 8.8824,
+          "families_under_5": 10,
+          "exact": 20675,
+          "over_one": 15787,
+          "estimates": 62415
+        },
+        "folded": {
+          "wape": 5.29967,
+          "worst_family": 8.8824,
+          "families_under_5": 10,
+          "exact": 20670,
+          "over_one": 15794,
+          "estimates": 62415
+        },
+        "observed": {
+          "wape": 1.94147,
+          "worst_family": 6.07838,
+          "families_under_5": 18,
+          "exact": 44118,
+          "over_one": 3652,
+          "estimates": 62415
+        },
+        "pure": {
+          "wape": 2.84179,
+          "worst_family": 6.62477,
+          "families_under_5": 18,
+          "exact": 38619,
+          "over_one": 7204,
+          "estimates": 62415
+        },
+        "expanded": {
+          "wape": 1.84733,
+          "worst_family": 5.76215,
+          "families_under_5": 18,
+          "exact": 44701,
+          "over_one": 3341,
+          "estimates": 62415
+        },
+        "kana": {
+          "wape": 1.84733,
+          "worst_family": 5.76215,
+          "families_under_5": 18,
+          "exact": 44701,
+          "over_one": 3341,
+          "estimates": 62415
+        }
+      }
+    },
+    "longer": {
+      "texts": 3285,
+      "methods": {
+        "chars4": {
+          "wape": 63.40959,
+          "worst_family": 76.96057,
+          "families_under_5": 0,
+          "exact": 14,
+          "over_one": 62324,
+          "estimates": 62415
+        },
+        "next_balanced": {
+          "wape": 5.13876,
+          "worst_family": 8.70427,
+          "families_under_5": 10,
+          "exact": 20867,
+          "over_one": 15249,
+          "estimates": 62415
+        },
+        "selective": {
+          "wape": 5.30052,
+          "worst_family": 8.8824,
+          "families_under_5": 10,
+          "exact": 20675,
+          "over_one": 15787,
+          "estimates": 62415
+        },
+        "folded": {
+          "wape": 5.29967,
+          "worst_family": 8.8824,
+          "families_under_5": 10,
+          "exact": 20670,
+          "over_one": 15794,
+          "estimates": 62415
+        },
+        "observed": {
+          "wape": 1.94147,
+          "worst_family": 6.07838,
+          "families_under_5": 18,
+          "exact": 44118,
+          "over_one": 3652,
+          "estimates": 62415
+        },
+        "pure": {
+          "wape": 2.84179,
+          "worst_family": 6.62477,
+          "families_under_5": 18,
+          "exact": 38619,
+          "over_one": 7204,
+          "estimates": 62415
+        },
+        "expanded": {
+          "wape": 1.84733,
+          "worst_family": 5.76215,
+          "families_under_5": 18,
+          "exact": 44701,
+          "over_one": 3341,
+          "estimates": 62415
+        },
+        "kana": {
+          "wape": 1.84733,
+          "worst_family": 5.76215,
+          "families_under_5": 18,
+          "exact": 44701,
+          "over_one": 3341,
+          "estimates": 62415
+        }
+      }
+    },
+    "unseen_four": {
+      "texts": 359,
+      "methods": {
+        "chars4": {
+          "wape": 66.17779,
+          "worst_family": 77.42031,
+          "families_under_5": 0,
+          "exact": 5,
+          "over_one": 6793,
+          "estimates": 6821
+        },
+        "next_balanced": {
+          "wape": 6.67125,
+          "worst_family": 11.05457,
+          "families_under_5": 4,
+          "exact": 2685,
+          "over_one": 1138,
+          "estimates": 6821
+        },
+        "selective": {
+          "wape": 6.68066,
+          "worst_family": 11.08284,
+          "families_under_5": 4,
+          "exact": 2679,
+          "over_one": 1140,
+          "estimates": 6821
+        },
+        "folded": {
+          "wape": 6.68066,
+          "worst_family": 11.08284,
+          "families_under_5": 4,
+          "exact": 2679,
+          "over_one": 1140,
+          "estimates": 6821
+        },
+        "observed": {
+          "wape": 1.42344,
+          "worst_family": 5.28335,
+          "families_under_5": 18,
+          "exact": 5686,
+          "over_one": 106,
+          "estimates": 6821
+        },
+        "pure": {
+          "wape": 2.63705,
+          "worst_family": 5.4566,
+          "families_under_5": 17,
+          "exact": 5115,
+          "over_one": 400,
+          "estimates": 6821
+        },
+        "expanded": {
+          "wape": 1.20188,
+          "worst_family": 5.28335,
+          "families_under_5": 18,
+          "exact": 5834,
+          "over_one": 84,
+          "estimates": 6821
+        },
+        "kana": {
+          "wape": 1.20188,
+          "worst_family": 5.28335,
+          "families_under_5": 18,
+          "exact": 5834,
+          "over_one": 84,
+          "estimates": 6821
+        }
+      }
+    }
+  },
+  "related_ja": {
+    "all": {
+      "texts": 1867,
+      "methods": {
+        "chars4": {
+          "wape": 62.65575,
+          "worst_family": 75.25533,
+          "families_under_5": 0,
+          "exact": 0,
+          "over_one": 35473,
+          "estimates": 35473
+        },
+        "next_balanced": {
+          "wape": 4.05083,
+          "worst_family": 6.86423,
+          "families_under_5": 13,
+          "exact": 7506,
+          "over_one": 15366,
+          "estimates": 35473
+        },
+        "selective": {
+          "wape": 4.3452,
+          "worst_family": 7.04794,
+          "families_under_5": 12,
+          "exact": 6968,
+          "over_one": 16416,
+          "estimates": 35473
+        },
+        "folded": {
+          "wape": 4.34034,
+          "worst_family": 7.03077,
+          "families_under_5": 12,
+          "exact": 6978,
+          "over_one": 16394,
+          "estimates": 35473
+        },
+        "observed": {
+          "wape": 3.10542,
+          "worst_family": 6.82474,
+          "families_under_5": 17,
+          "exact": 12610,
+          "over_one": 10716,
+          "estimates": 35473
+        },
+        "pure": {
+          "wape": 3.61349,
+          "worst_family": 6.39379,
+          "families_under_5": 17,
+          "exact": 10755,
+          "over_one": 13180,
+          "estimates": 35473
+        },
+        "expanded": {
+          "wape": 3.05955,
+          "worst_family": 6.5569,
+          "families_under_5": 18,
+          "exact": 12725,
+          "over_one": 10569,
+          "estimates": 35473
+        },
+        "kana": {
+          "wape": 3.05839,
+          "worst_family": 6.55346,
+          "families_under_5": 18,
+          "exact": 12736,
+          "over_one": 10562,
+          "estimates": 35473
+        }
+      }
+    },
+    "absent": {
+      "texts": 1867,
+      "methods": {
+        "chars4": {
+          "wape": 62.65575,
+          "worst_family": 75.25533,
+          "families_under_5": 0,
+          "exact": 0,
+          "over_one": 35473,
+          "estimates": 35473
+        },
+        "next_balanced": {
+          "wape": 4.05083,
+          "worst_family": 6.86423,
+          "families_under_5": 13,
+          "exact": 7506,
+          "over_one": 15366,
+          "estimates": 35473
+        },
+        "selective": {
+          "wape": 4.3452,
+          "worst_family": 7.04794,
+          "families_under_5": 12,
+          "exact": 6968,
+          "over_one": 16416,
+          "estimates": 35473
+        },
+        "folded": {
+          "wape": 4.34034,
+          "worst_family": 7.03077,
+          "families_under_5": 12,
+          "exact": 6978,
+          "over_one": 16394,
+          "estimates": 35473
+        },
+        "observed": {
+          "wape": 3.10542,
+          "worst_family": 6.82474,
+          "families_under_5": 17,
+          "exact": 12610,
+          "over_one": 10716,
+          "estimates": 35473
+        },
+        "pure": {
+          "wape": 3.61349,
+          "worst_family": 6.39379,
+          "families_under_5": 17,
+          "exact": 10755,
+          "over_one": 13180,
+          "estimates": 35473
+        },
+        "expanded": {
+          "wape": 3.05955,
+          "worst_family": 6.5569,
+          "families_under_5": 18,
+          "exact": 12725,
+          "over_one": 10569,
+          "estimates": 35473
+        },
+        "kana": {
+          "wape": 3.05839,
+          "worst_family": 6.55346,
+          "families_under_5": 18,
+          "exact": 12736,
+          "over_one": 10562,
+          "estimates": 35473
+        }
+      }
+    },
+    "longer": {
+      "texts": 1867,
+      "methods": {
+        "chars4": {
+          "wape": 62.65575,
+          "worst_family": 75.25533,
+          "families_under_5": 0,
+          "exact": 0,
+          "over_one": 35473,
+          "estimates": 35473
+        },
+        "next_balanced": {
+          "wape": 4.05083,
+          "worst_family": 6.86423,
+          "families_under_5": 13,
+          "exact": 7506,
+          "over_one": 15366,
+          "estimates": 35473
+        },
+        "selective": {
+          "wape": 4.3452,
+          "worst_family": 7.04794,
+          "families_under_5": 12,
+          "exact": 6968,
+          "over_one": 16416,
+          "estimates": 35473
+        },
+        "folded": {
+          "wape": 4.34034,
+          "worst_family": 7.03077,
+          "families_under_5": 12,
+          "exact": 6978,
+          "over_one": 16394,
+          "estimates": 35473
+        },
+        "observed": {
+          "wape": 3.10542,
+          "worst_family": 6.82474,
+          "families_under_5": 17,
+          "exact": 12610,
+          "over_one": 10716,
+          "estimates": 35473
+        },
+        "pure": {
+          "wape": 3.61349,
+          "worst_family": 6.39379,
+          "families_under_5": 17,
+          "exact": 10755,
+          "over_one": 13180,
+          "estimates": 35473
+        },
+        "expanded": {
+          "wape": 3.05955,
+          "worst_family": 6.5569,
+          "families_under_5": 18,
+          "exact": 12725,
+          "over_one": 10569,
+          "estimates": 35473
+        },
+        "kana": {
+          "wape": 3.05839,
+          "worst_family": 6.55346,
+          "families_under_5": 18,
+          "exact": 12736,
+          "over_one": 10562,
+          "estimates": 35473
+        }
+      }
+    },
+    "unseen_four": {
+      "texts": 13,
+      "methods": {
+        "chars4": {
+          "wape": 64.53991,
+          "worst_family": 73.81404,
+          "families_under_5": 0,
+          "exact": 0,
+          "over_one": 247,
+          "estimates": 247
+        },
+        "next_balanced": {
+          "wape": 4.80048,
+          "worst_family": 10.18519,
+          "families_under_5": 11,
+          "exact": 57,
+          "over_one": 93,
+          "estimates": 247
+        },
+        "selective": {
+          "wape": 4.7939,
+          "worst_family": 9.87654,
+          "families_under_5": 11,
+          "exact": 58,
+          "over_one": 93,
+          "estimates": 247
+        },
+        "folded": {
+          "wape": 4.7939,
+          "worst_family": 9.87654,
+          "families_under_5": 11,
+          "exact": 58,
+          "over_one": 93,
+          "estimates": 247
+        },
+        "observed": {
+          "wape": 2.47308,
+          "worst_family": 3.94089,
+          "families_under_5": 19,
+          "exact": 125,
+          "over_one": 33,
+          "estimates": 247
+        },
+        "pure": {
+          "wape": 3.16567,
+          "worst_family": 4.6798,
+          "families_under_5": 19,
+          "exact": 120,
+          "over_one": 60,
+          "estimates": 247
+        },
+        "expanded": {
+          "wape": 2.44184,
+          "worst_family": 3.94089,
+          "families_under_5": 19,
+          "exact": 126,
+          "over_one": 33,
+          "estimates": 247
+        },
+        "kana": {
+          "wape": 2.44184,
+          "worst_family": 3.94089,
+          "families_under_5": 19,
+          "exact": 126,
+          "over_one": 33,
+          "estimates": 247
+        }
+      }
+    }
+  },
+  "related_zh": {
+    "all": {
+      "texts": 1709,
+      "methods": {
+        "chars4": {
+          "wape": 64.46495,
+          "worst_family": 77.16842,
+          "families_under_5": 0,
+          "exact": 4,
+          "over_one": 32459,
+          "estimates": 32471
+        },
+        "next_balanced": {
+          "wape": 4.97142,
+          "worst_family": 6.77041,
+          "families_under_5": 10,
+          "exact": 6862,
+          "over_one": 14025,
+          "estimates": 32471
+        },
+        "selective": {
+          "wape": 5.05837,
+          "worst_family": 6.81188,
+          "families_under_5": 10,
+          "exact": 6820,
+          "over_one": 14184,
+          "estimates": 32471
+        },
+        "folded": {
+          "wape": 3.25665,
+          "worst_family": 4.96374,
+          "families_under_5": 19,
+          "exact": 13178,
+          "over_one": 8180,
+          "estimates": 32471
+        },
+        "observed": {
+          "wape": 3.94995,
+          "worst_family": 6.25778,
+          "families_under_5": 13,
+          "exact": 11783,
+          "over_one": 10462,
+          "estimates": 32471
+        },
+        "pure": {
+          "wape": 4.27432,
+          "worst_family": 6.32516,
+          "families_under_5": 11,
+          "exact": 10495,
+          "over_one": 11810,
+          "estimates": 32471
+        },
+        "expanded": {
+          "wape": 3.55413,
+          "worst_family": 5.71429,
+          "families_under_5": 15,
+          "exact": 12658,
+          "over_one": 9420,
+          "estimates": 32471
+        },
+        "kana": {
+          "wape": 3.25665,
+          "worst_family": 4.96374,
+          "families_under_5": 19,
+          "exact": 13178,
+          "over_one": 8180,
+          "estimates": 32471
+        }
+      }
+    },
+    "absent": {
+      "texts": 1709,
+      "methods": {
+        "chars4": {
+          "wape": 64.46495,
+          "worst_family": 77.16842,
+          "families_under_5": 0,
+          "exact": 4,
+          "over_one": 32459,
+          "estimates": 32471
+        },
+        "next_balanced": {
+          "wape": 4.97142,
+          "worst_family": 6.77041,
+          "families_under_5": 10,
+          "exact": 6862,
+          "over_one": 14025,
+          "estimates": 32471
+        },
+        "selective": {
+          "wape": 5.05837,
+          "worst_family": 6.81188,
+          "families_under_5": 10,
+          "exact": 6820,
+          "over_one": 14184,
+          "estimates": 32471
+        },
+        "folded": {
+          "wape": 3.25665,
+          "worst_family": 4.96374,
+          "families_under_5": 19,
+          "exact": 13178,
+          "over_one": 8180,
+          "estimates": 32471
+        },
+        "observed": {
+          "wape": 3.94995,
+          "worst_family": 6.25778,
+          "families_under_5": 13,
+          "exact": 11783,
+          "over_one": 10462,
+          "estimates": 32471
+        },
+        "pure": {
+          "wape": 4.27432,
+          "worst_family": 6.32516,
+          "families_under_5": 11,
+          "exact": 10495,
+          "over_one": 11810,
+          "estimates": 32471
+        },
+        "expanded": {
+          "wape": 3.55413,
+          "worst_family": 5.71429,
+          "families_under_5": 15,
+          "exact": 12658,
+          "over_one": 9420,
+          "estimates": 32471
+        },
+        "kana": {
+          "wape": 3.25665,
+          "worst_family": 4.96374,
+          "families_under_5": 19,
+          "exact": 13178,
+          "over_one": 8180,
+          "estimates": 32471
+        }
+      }
+    },
+    "longer": {
+      "texts": 1709,
+      "methods": {
+        "chars4": {
+          "wape": 64.46495,
+          "worst_family": 77.16842,
+          "families_under_5": 0,
+          "exact": 4,
+          "over_one": 32459,
+          "estimates": 32471
+        },
+        "next_balanced": {
+          "wape": 4.97142,
+          "worst_family": 6.77041,
+          "families_under_5": 10,
+          "exact": 6862,
+          "over_one": 14025,
+          "estimates": 32471
+        },
+        "selective": {
+          "wape": 5.05837,
+          "worst_family": 6.81188,
+          "families_under_5": 10,
+          "exact": 6820,
+          "over_one": 14184,
+          "estimates": 32471
+        },
+        "folded": {
+          "wape": 3.25665,
+          "worst_family": 4.96374,
+          "families_under_5": 19,
+          "exact": 13178,
+          "over_one": 8180,
+          "estimates": 32471
+        },
+        "observed": {
+          "wape": 3.94995,
+          "worst_family": 6.25778,
+          "families_under_5": 13,
+          "exact": 11783,
+          "over_one": 10462,
+          "estimates": 32471
+        },
+        "pure": {
+          "wape": 4.27432,
+          "worst_family": 6.32516,
+          "families_under_5": 11,
+          "exact": 10495,
+          "over_one": 11810,
+          "estimates": 32471
+        },
+        "expanded": {
+          "wape": 3.55413,
+          "worst_family": 5.71429,
+          "families_under_5": 15,
+          "exact": 12658,
+          "over_one": 9420,
+          "estimates": 32471
+        },
+        "kana": {
+          "wape": 3.25665,
+          "worst_family": 4.96374,
+          "families_under_5": 19,
+          "exact": 13178,
+          "over_one": 8180,
+          "estimates": 32471
+        }
+      }
+    },
+    "unseen_four": {
+      "texts": 741,
+      "methods": {
+        "chars4": {
+          "wape": 64.63468,
+          "worst_family": 76.58559,
+          "families_under_5": 0,
+          "exact": 4,
+          "over_one": 14067,
+          "estimates": 14079
+        },
+        "next_balanced": {
+          "wape": 5.17745,
+          "worst_family": 7.00858,
+          "families_under_5": 8,
+          "exact": 2936,
+          "over_one": 6135,
+          "estimates": 14079
+        },
+        "selective": {
+          "wape": 5.26548,
+          "worst_family": 7.06477,
+          "families_under_5": 8,
+          "exact": 2939,
+          "over_one": 6217,
+          "estimates": 14079
+        },
+        "folded": {
+          "wape": 3.55554,
+          "worst_family": 5.29679,
+          "families_under_5": 17,
+          "exact": 5512,
+          "over_one": 3814,
+          "estimates": 14079
+        },
+        "observed": {
+          "wape": 4.04213,
+          "worst_family": 6.49844,
+          "families_under_5": 12,
+          "exact": 5164,
+          "over_one": 4519,
+          "estimates": 14079
+        },
+        "pure": {
+          "wape": 4.46471,
+          "worst_family": 6.51819,
+          "families_under_5": 11,
+          "exact": 4463,
+          "over_one": 5258,
+          "estimates": 14079
+        },
+        "expanded": {
+          "wape": 3.57825,
+          "worst_family": 5.86244,
+          "families_under_5": 18,
+          "exact": 5560,
+          "over_one": 4009,
+          "estimates": 14079
+        },
+        "kana": {
+          "wape": 3.55554,
+          "worst_family": 5.29679,
+          "families_under_5": 17,
+          "exact": 5512,
+          "over_one": 3814,
+          "estimates": 14079
+        }
+      }
+    }
+  }
+}

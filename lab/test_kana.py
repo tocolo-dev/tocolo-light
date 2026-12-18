@@ -5,10 +5,27 @@ import unittest
 import numpy as np
 from kana_benchmark import pieces, starts
 from kana_fit import ALPHABET, LOW, decode, encode, pack, useful
+from kana_overlap import novel
 from kana_report import literal
 
 
 class TestKana(unittest.TestCase):
+    def test_novel_four_needs_a_full_window_and_tests_every_offset(self):
+        old = np.array([encode("明日は雨")], dtype=np.uint64)
+        np.testing.assert_array_equal(
+            novel(
+                [
+                    "明日は",
+                    "明日Xは雨",
+                    "晴れです",
+                    "あ明日は雨だ",
+                    "今日は晴れX明日は雨",
+                ],
+                old,
+            ),
+            [False, False, True, False, False],
+        )
+
     def test_alphabet_roundtrip(self):
         self.assertLessEqual(len(ALPHABET), LOW)
         for i, c in enumerate(ALPHABET, 1):
