@@ -12,11 +12,30 @@ mod scan;
 #[path = "src/weights.rs"]
 mod weights;
 
+// Ten modern frontier families (one per major provider/generation) used to
+// derive the zero-disk-cost model-agnostic Universal profile (row 26).
+const FRONTIER: [usize; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
+
 fn word(bytes: &[u8]) -> u16 {
     u16::from_le_bytes([bytes[0], bytes[1]])
 }
 
+/// Exact round-ties-even median of 10 integer values (pure integer arithmetic).
+fn median10(mut vals: [i32; 10]) -> i32 {
+    vals.sort_unstable();
+    let sum = vals[4] + vals[5];
+    let half = sum.div_euclid(2);
+    if (sum & 1) != 0 && (half & 1) != 0 {
+        half + 1
+    } else {
+        half
+    }
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_V2");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_V3");
     for path in [
         "groups.rs",
         "pairs.rs",
@@ -72,7 +91,9 @@ fn main() {
 
     // Deduplicate the 1.69 MiB Unicode repeated-scalar table into 16-scalar
     // pages (~392 KiB total, 4.3x smaller binary/RAM, O(1) runtime lookup).
-    if env::var_os("CARGO_FEATURE_V2").is_some() || env::var_os("CARGO_FEATURE_V3").is_some() {
+    // When v3 is enabled, also append row 26 = element-wise frontier median.
+    let has_v3 = env::var_os("CARGO_FEATURE_V3").is_some();
+    if env::var_os("CARGO_FEATURE_V2").is_some() || has_v3 {
         let runs = include_bytes!("src/v2/runs.bin");
         const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
         const PAGE: usize = 16;
@@ -80,23 +101,52 @@ fn main() {
         assert_eq!(SCALARS % PAGE, 0);
         let mut seen: HashMap<[u8; PAGE], u16> = HashMap::new();
         let mut pages = Vec::new();
-        let mut index = Vec::with_capacity((runs.len() / PAGE) * 2);
-        for &block in runs.as_chunks::<PAGE>().0 {
+        let rows = profiles + usize::from(has_v3);
+        let mut index = Vec::with_capacity((rows * SCALARS / PAGE) * 2);
+        let mut push_block = |block: [u8; PAGE]| {
             let next = seen.len();
             let id = *seen.entry(block).or_insert_with(|| {
                 pages.extend_from_slice(&block);
                 u16::try_from(next).expect("runs page index overflow")
             });
             index.extend_from_slice(&id.to_le_bytes());
+        };
+        for &block in runs.as_chunks::<PAGE>().0 {
+            push_block(block);
+        }
+        if has_v3 {
+            let mut univ_runs = vec![0u8; SCALARS];
+            for s in 0..SCALARS {
+                let mut vals = [0i32; 10];
+                for (k, &fi) in FRONTIER.iter().enumerate() {
+                    vals[k] = i32::from(runs[fi * SCALARS + s]);
+                }
+                univ_runs[s] = median10(vals) as u8;
+            }
+            for &block in univ_runs.as_chunks::<PAGE>().0 {
+                push_block(block);
+            }
         }
         fs::write(out.join("runs_pages.bin"), &pages).unwrap();
         fs::write(out.join("runs_index.bin"), &index).unwrap();
     }
 
-    // Expand unified all-26 v3 parameter tables once on the build host.
-    if env::var_os("CARGO_FEATURE_V3").is_some() {
+    // Expand unified all-26 (+ Universal row 26) v3 parameter tables once on the build host.
+    if has_v3 {
         println!("cargo:rerun-if-changed=src/v3/shared.bin");
         println!("cargo:rerun-if-changed=src/v3/families.bin");
+        let mut univ_run = Vec::with_capacity(256 * 2);
+        for b in 0..256 {
+            let mut vals = [0i32; 10];
+            for (k, &fi) in FRONTIER.iter().enumerate() {
+                vals[k] = i32::from(i16::from_le_bytes(
+                    rates[fi * scan::EXPANDED + scan::REPEAT + b],
+                ));
+            }
+            let med = median10(vals) as i16;
+            univ_run.extend_from_slice(&med.to_le_bytes());
+        }
+        fs::write(out.join("v3_univ_run.bin"), &univ_run).unwrap();
         expand_v3(&out, profiles);
     }
 }
@@ -206,12 +256,52 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     assert_eq!(fpos, fam_raw.len());
 
     let fam_stride = PAIRS + s3 + s4;
-    let mut fams = Vec::with_capacity(profiles * fam_stride);
+    let mut fams = Vec::with_capacity((profiles + 1) * fam_stride);
     for fi in 0..profiles {
         fams.extend_from_slice(&pairs[fi]);
         fams.extend_from_slice(&tris[fi]);
         fams.extend_from_slice(&fours[fi]);
     }
-    fs::write(out.join("v3_m6.bin"), m6).unwrap();
+    // Derive row 26 (Universal model-agnostic frontier median) at zero disk cost.
+    let mut u_pairs = vec![0u8; PAIRS];
+    for i in 0..PAIRS {
+        let mut vals = [0i32; 10];
+        for (k, &fi) in FRONTIER.iter().enumerate() {
+            vals[k] = i32::from(pairs[fi][i]);
+        }
+        u_pairs[i] = median10(vals).clamp(0, 255) as u8;
+    }
+    let mut u_tris = vec![0u8; s3];
+    for i in 0..s3 {
+        let mut vals = [0i32; 10];
+        for (k, &fi) in FRONTIER.iter().enumerate() {
+            vals[k] = i32::from(tris[fi][i] as i8);
+        }
+        u_tris[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
+    }
+    let mut u_fours = vec![0u8; s4];
+    for i in 0..s4 {
+        let mut vals = [0i32; 10];
+        for (k, &fi) in FRONTIER.iter().enumerate() {
+            vals[k] = i32::from(fours[fi][i] as i8);
+        }
+        u_fours[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
+    }
+    fams.extend_from_slice(&u_pairs);
+    fams.extend_from_slice(&u_tris);
+    fams.extend_from_slice(&u_fours);
+
+    let mut m6_all = Vec::with_capacity((profiles + 1) * rank6 * 2);
+    m6_all.extend_from_slice(m6);
+    for c in 0..rank6 {
+        let mut vals = [0i32; 10];
+        for (k, &fi) in FRONTIER.iter().enumerate() {
+            let o = fi * rank6 * 2 + c * 2;
+            vals[k] = i32::from(i16::from_le_bytes([m6[o], m6[o + 1]]));
+        }
+        let med = median10(vals).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        m6_all.extend_from_slice(&med.to_le_bytes());
+    }
+    fs::write(out.join("v3_m6.bin"), &m6_all).unwrap();
     fs::write(out.join("v3_fams.bin"), &fams).unwrap();
 }

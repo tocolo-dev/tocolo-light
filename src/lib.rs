@@ -62,6 +62,42 @@ impl Family {
             .map_err(|_| UnknownModel)
     }
 
+    /// Resolve a model identifier flexibly by trimming ASCII whitespace,
+    /// trying an exact [`Self::resolve`] match first, and then applying
+    /// provider/family prefix heuristics for newer snapshots or variants.
+    ///
+    /// Returns `None` for empty, non-ASCII, control-character, unrecognized,
+    /// or contradictory provider/model identifiers (e.g. `"anthropic/gpt-4o"`).
+    pub fn resolve_loose(name: &str) -> Option<Self> {
+        let s = name.trim_ascii();
+        if s.is_empty() || !s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            return None;
+        }
+        if let Ok(exact) = Self::resolve(s) {
+            return Some(exact);
+        }
+        let (provider, stem) = if let Some((prefix, rest)) = s.rsplit_once('/') {
+            let prov = prefix.rsplit_once('/').map_or(prefix, |(_, p)| p);
+            (prov, rest)
+        } else if let Some((prefix, rest)) = s.split_once('.')
+            && provider_group(prefix).is_some()
+        {
+            (prefix, rest)
+        } else {
+            ("", s)
+        };
+        if stem.is_empty() {
+            return None;
+        }
+        let (fam, stem_group) = match_stem_loose(stem)?;
+        if let Some(pg) = provider_group(provider)
+            && pg != stem_group
+        {
+            return None;
+        }
+        Some(fam)
+    }
+
     /// The canonical profile name.
     pub const fn name(self) -> &'static str {
         catalog::NAMES[self.0 as usize]
@@ -122,7 +158,7 @@ impl Mode {
 
 /// A raw-text estimate. This excludes all request framing, tools and media.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Estimate<M = Mode> {
+pub struct Estimate<M = Mode, F = Family> {
     /// Estimated number of tokens. Zero for empty text.
     pub tokens: u64,
     /// Always `"estimate"`.
@@ -130,7 +166,7 @@ pub struct Estimate<M = Mode> {
     /// Stable scoring method identifier.
     pub method: &'static str,
     /// Selected profile, after alias resolution.
-    pub family: Family,
+    pub family: F,
     /// Selected work budget.
     pub mode: M,
     /// Number of bytes scored, excluding boundary checks and lookbehind.
@@ -139,7 +175,7 @@ pub struct Estimate<M = Mode> {
     pub total_bytes: usize,
 }
 
-impl<M: Copy> Estimate<M> {
+impl<M: Copy, F: Copy> Estimate<M, F> {
     /// Whether some of the payload was skipped.
     pub const fn sampled(self) -> bool {
         self.sampled_bytes < self.total_bytes
@@ -207,6 +243,189 @@ impl Estimator {
 /// Estimate raw text with the default `o200k` profile and balanced sampling.
 pub fn estimate(text: &str) -> Estimate {
     Estimator::default().estimate(text)
+}
+
+#[inline]
+fn starts_with_ci(s: &str, prefix: &str) -> bool {
+    let sb = s.as_bytes();
+    let pb = prefix.as_bytes();
+    sb.len() >= pb.len() && sb[..pb.len()].eq_ignore_ascii_case(pb)
+}
+
+#[inline]
+fn has_token_prefix_ci(s: &str, prefix: &str) -> bool {
+    starts_with_ci(s, prefix)
+        && matches!(
+            s.as_bytes().get(prefix.len()),
+            None | Some(b'-' | b'.' | b'_' | b':')
+        )
+}
+
+fn provider_group(provider: &str) -> Option<u8> {
+    if provider.eq_ignore_ascii_case("openai") {
+        Some(0)
+    } else if provider.eq_ignore_ascii_case("anthropic") {
+        Some(1)
+    } else if provider.eq_ignore_ascii_case("google") {
+        Some(2)
+    } else if provider.eq_ignore_ascii_case("meta") || provider.eq_ignore_ascii_case("meta-llama") {
+        Some(3)
+    } else if provider.eq_ignore_ascii_case("qwen") {
+        Some(4)
+    } else if provider.eq_ignore_ascii_case("deepseek")
+        || provider.eq_ignore_ascii_case("deepseek-ai")
+    {
+        Some(5)
+    } else if provider.eq_ignore_ascii_case("mistral") || provider.eq_ignore_ascii_case("mistralai")
+    {
+        Some(6)
+    } else if provider.eq_ignore_ascii_case("moonshot")
+        || provider.eq_ignore_ascii_case("moonshotai")
+    {
+        Some(7)
+    } else if provider.eq_ignore_ascii_case("zai-org")
+        || provider.eq_ignore_ascii_case("zhipu")
+        || provider.eq_ignore_ascii_case("thudm")
+    {
+        Some(8)
+    } else if provider.eq_ignore_ascii_case("xai") || provider.eq_ignore_ascii_case("x-ai") {
+        Some(9)
+    } else if provider.eq_ignore_ascii_case("minimax") || provider.eq_ignore_ascii_case("minimaxai")
+    {
+        Some(10)
+    } else if provider.eq_ignore_ascii_case("cohere")
+        || provider.eq_ignore_ascii_case("cohereforai")
+    {
+        Some(11)
+    } else {
+        None
+    }
+}
+
+fn match_stem_loose(stem: &str) -> Option<(Family, u8)> {
+    // Provider groups match provider_group() above (0..=11).
+    let (id, group) = if starts_with_ci(stem, "gpt-4o") || starts_with_ci(stem, "gpt-4.") {
+        (0, 0) // o200k
+    } else if starts_with_ci(stem, "cl100k")
+        || starts_with_ci(stem, "gpt-3")
+        || starts_with_ci(stem, "gpt-4")
+        || starts_with_ci(stem, "text-embedding")
+    {
+        (1, 0) // cl100k
+    } else if starts_with_ci(stem, "o200k")
+        || starts_with_ci(stem, "gpt")
+        || starts_with_ci(stem, "chatgpt")
+        || starts_with_ci(stem, "codex")
+        || has_token_prefix_ci(stem, "o1")
+        || has_token_prefix_ci(stem, "o3")
+        || has_token_prefix_ci(stem, "o4")
+        || has_token_prefix_ci(stem, "o5")
+    {
+        (0, 0) // o200k
+    } else if starts_with_ci(stem, "claude-opus-4-7")
+        || starts_with_ci(stem, "claude-opus-4-8")
+        || starts_with_ci(stem, "claude-opus-4-9")
+        || starts_with_ci(stem, "claude-opus-4.7")
+        || starts_with_ci(stem, "claude-opus-4.8")
+        || starts_with_ci(stem, "claude-opus-4.9")
+    {
+        (3, 1) // claude-modern
+    } else if starts_with_ci(stem, "claude-3")
+        || starts_with_ci(stem, "claude-2")
+        || starts_with_ci(stem, "claude-instant")
+        || starts_with_ci(stem, "claude-sonnet-4")
+        || starts_with_ci(stem, "claude-haiku-4")
+        || starts_with_ci(stem, "claude-opus-4")
+    {
+        (2, 1) // claude-legacy
+    } else if starts_with_ci(stem, "claude") {
+        (3, 1) // claude-modern
+    } else if starts_with_ci(stem, "gemini-embedding") {
+        (24, 2) // gemma2
+    } else if starts_with_ci(stem, "gemini-3.1-pro") || starts_with_ci(stem, "gemini-3.5") {
+        (5, 2) // gemma4
+    } else if starts_with_ci(stem, "gemini-1")
+        || starts_with_ci(stem, "gemini-2")
+        || starts_with_ci(stem, "gemini-3")
+        || starts_with_ci(stem, "gemini-live-2")
+    {
+        (4, 2) // gemma3
+    } else if starts_with_ci(stem, "gemini") {
+        (6, 2) // gemini4
+    } else if starts_with_ci(stem, "gemma-2") || starts_with_ci(stem, "gemma2") {
+        (24, 2) // gemma2
+    } else if starts_with_ci(stem, "gemma-3") || starts_with_ci(stem, "gemma3") {
+        (4, 2) // gemma3
+    } else if starts_with_ci(stem, "gemma") {
+        (5, 2) // gemma4
+    } else if starts_with_ci(stem, "llama-3") || starts_with_ci(stem, "llama3") {
+        (7, 3) // llama3
+    } else if starts_with_ci(stem, "llama") {
+        (8, 3) // llama4
+    } else if starts_with_ci(stem, "qwen3.5")
+        || starts_with_ci(stem, "qwen-3.5")
+        || starts_with_ci(stem, "qwen3.6")
+        || starts_with_ci(stem, "qwen-3.6")
+        || starts_with_ci(stem, "qwen3.7")
+        || starts_with_ci(stem, "qwen-3.7")
+        || starts_with_ci(stem, "qwen3.8")
+        || starts_with_ci(stem, "qwen-3.8")
+    {
+        (10, 4) // qwen3.5
+    } else if starts_with_ci(stem, "qwen2")
+        || starts_with_ci(stem, "qwen-2")
+        || starts_with_ci(stem, "qwen3")
+        || starts_with_ci(stem, "qwen-3")
+        || starts_with_ci(stem, "qwq")
+    {
+        (9, 4) // qwen3
+    } else if starts_with_ci(stem, "qwen") {
+        (11, 4) // qwen4
+    } else if starts_with_ci(stem, "deepseek") {
+        (12, 5) // deepseek
+    } else if starts_with_ci(stem, "mistral-large") {
+        (21, 6) // mistral-large
+    } else if starts_with_ci(stem, "mistral-small-3.1") {
+        (25, 6) // mistral-small-3.1
+    } else if starts_with_ci(stem, "mixtral") || starts_with_ci(stem, "mistral-7b") {
+        (13, 6) // mistral-legacy
+    } else if starts_with_ci(stem, "mistral")
+        || starts_with_ci(stem, "ministral")
+        || starts_with_ci(stem, "codestral")
+        || starts_with_ci(stem, "devstral")
+        || starts_with_ci(stem, "pixtral")
+        || starts_with_ci(stem, "magistral")
+    {
+        (14, 6) // mistral
+    } else if starts_with_ci(stem, "kimi") || starts_with_ci(stem, "moonshot") {
+        (15, 7) // kimi
+    } else if starts_with_ci(stem, "glm-4") || starts_with_ci(stem, "glm4") {
+        (22, 8) // glm4
+    } else if starts_with_ci(stem, "glm") {
+        (16, 8) // glm5
+    } else if starts_with_ci(stem, "grok-2")
+        || starts_with_ci(stem, "grok-3")
+        || starts_with_ci(stem, "grok-4.0")
+        || starts_with_ci(stem, "grok-4.1")
+        || starts_with_ci(stem, "grok-4.2")
+        || starts_with_ci(stem, "grok-4.3")
+        || starts_with_ci(stem, "grok-4-")
+    {
+        (23, 9) // grok-early
+    } else if starts_with_ci(stem, "grok") {
+        (17, 9) // grok
+    } else if starts_with_ci(stem, "minimax") {
+        (18, 10) // minimax
+    } else if starts_with_ci(stem, "command-a-plus") {
+        (20, 11) // command-a-plus
+    } else if starts_with_ci(stem, "command-a") || starts_with_ci(stem, "command-r") {
+        (19, 11) // command-a
+    } else if starts_with_ci(stem, "command") {
+        (20, 11) // command-a-plus
+    } else {
+        return None;
+    };
+    Some((Family(id), group))
 }
 
 #[cfg(test)]

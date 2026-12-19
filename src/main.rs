@@ -12,16 +12,17 @@ use tocolo_light::{Estimator, Family, Mode};
 
 const HELP: &str = "Estimate raw text tokens locally.
 
-Usage: tocolo-light [--v2|--v3] [--model ID] [--mode tiny|fast|selective|balanced|full] [--json] [TEXT]
-       tocolo-light --v3 [--model ID] [--mode MODE] [--json] --fits TOKENS [TEXT | --file PATH]
-       tocolo-light --v3 [--model ID] --truncate TOKENS [TEXT | --file PATH]
+Usage: tocolo-light [--v2|--v3] [--model ID] [--mode tiny|fast|selective|balanced|full] [--loose] [--json] [TEXT]
+       tocolo-light --v3 [--model ID] [--mode MODE] [--loose] [--json] --fits TOKENS [TEXT | --file PATH]
+       tocolo-light --v3 [--model ID] [--loose] --truncate TOKENS [TEXT | --file PATH]
        tocolo-light [OPTIONS] --file PATH
        tocolo-light --families
 
 Without TEXT or --file, reads all stdin including any trailing newline.
 Use -- before a literal beginning with '-'. Defaults to o200k and balanced
-(or selective with --v3).
-Use --v3 for the unified all-26 scorer with 6-byte context and selective mode.
+(or universal and selective with --v3).
+Use --v3 for the unified all-26 (+ universal) scorer with 6-byte context and selective mode.
+Use --loose with --v3 to match future model snapshots by prefix and fall back to universal.
 Use --v2 for the legacy second-generation Rust scorer.
 --fits exits 0 when the estimate is within TOKENS, 1 when over budget, 2 on error.
 All modes estimate. Full scans every byte. Chat framing and media are excluded.";
@@ -43,7 +44,8 @@ enum CliMode {
 }
 
 fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
-    let mut model = "o200k".to_owned();
+    let mut model: Option<String> = None;
+    let mut loose = false;
     let mut cli_mode: Option<CliMode> = None;
     let mut json = false;
     let mut fits_budget: Option<u64> = None;
@@ -68,6 +70,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 return Ok(true);
             }
             "--json" => json = true,
+            "--loose" => loose = true,
             "--fits" => {
                 let raw = args
                     .next()
@@ -103,11 +106,12 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 engine = Engine::V3;
             }
             "-m" | "--model" => {
-                model = args
-                    .next()
-                    .ok_or("missing model")?
-                    .into_string()
-                    .map_err(|_| "invalid model name")?;
+                model = Some(
+                    args.next()
+                        .ok_or("missing model")?
+                        .into_string()
+                        .map_err(|_| "invalid model name")?,
+                );
             }
             "--mode" => {
                 cli_mode = Some(
@@ -143,10 +147,12 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             _ => return Err("expected one quoted text argument".into()),
         }
     }
-    let family = Family::resolve(&model)?;
-    // Validate mode compatibility before reading stdin/file.
+    // Validate option compatibility before reading stdin/file.
     if engine != Engine::V3 && matches!(cli_mode, Some(CliMode::Selective)) {
         return Err("--mode selective requires --v3".into());
+    }
+    if loose && engine != Engine::V3 {
+        return Err("--loose requires --v3".into());
     }
     if fits_budget.is_some() && engine != Engine::V3 {
         return Err("--fits requires --v3".into());
@@ -171,6 +177,26 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         return Err("binary was built without the v3 feature".into());
     }
 
+    // Resolve model/profile before reading stdin/file.
+    let v1_family = if engine != Engine::V3 {
+        Some(match model.as_deref() {
+            Some(m) => Family::resolve(m)?,
+            None => Family::default(),
+        })
+    } else {
+        None
+    };
+    #[cfg(feature = "v3")]
+    let v3_profile = if engine == Engine::V3 {
+        Some(match model.as_deref() {
+            Some(m) if loose => v3::Profile::resolve_loose(m),
+            Some(m) => v3::Profile::resolve(m)?,
+            None => v3::Profile::Universal,
+        })
+    } else {
+        None
+    };
+
     let input = match (text, file) {
         (Some(text), None) => text,
         (None, Some(path)) => fs::read_to_string(path)?,
@@ -191,8 +217,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 CliMode::Full => Mode::Full,
                 CliMode::Selective => unreachable!(),
             };
-            let c = Estimator::from_family(family).with_mode(mode);
-            print_count(out, json, c.estimate(&input), mode.name())?;
+            let c = Estimator::from_family(v1_family.unwrap()).with_mode(mode);
+            let r = c.estimate(&input);
+            print_count(out, json, r, r.family.name(), mode.name())?;
             Ok(true)
         }
         #[cfg(feature = "v2")]
@@ -204,8 +231,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 CliMode::Full => v2::Mode::Full,
                 CliMode::Selective => unreachable!(),
             };
-            let c = v2::Estimator::from_family(family).with_mode(mode);
-            print_count(out, json, c.estimate(&input), mode.name())?;
+            let c = v2::Estimator::from_family(v1_family.unwrap()).with_mode(mode);
+            let r = c.estimate(&input);
+            print_count(out, json, r, r.family.name(), mode.name())?;
             Ok(true)
         }
         #[cfg(not(feature = "v2"))]
@@ -219,14 +247,14 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 CliMode::Balanced => v3::Mode::Balanced,
                 CliMode::Full => v3::Mode::Full,
             };
-            let c = v3::Estimator::from_family(family).with_mode(mode);
+            let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
             if let Some(budget) = truncate_budget {
                 let prefix = c.truncate(&input, budget);
                 out.write_all(prefix.as_bytes())?;
                 Ok(true)
             } else {
                 let result = c.estimate(&input);
-                print_count(out, json, result, mode.name())?;
+                print_count(out, json, result, result.family.name(), mode.name())?;
                 Ok(fits_budget.is_none_or(|budget| result.tokens <= budget))
             }
         }
@@ -235,10 +263,11 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     }
 }
 
-fn print_count<M: Copy>(
+fn print_count<M: Copy, F: Copy>(
     mut out: impl Write,
     json: bool,
-    result: tocolo_light::Estimate<M>,
+    result: tocolo_light::Estimate<M, F>,
+    family: &str,
     mode: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if json {
@@ -249,7 +278,7 @@ fn print_count<M: Copy>(
             result.tokens,
             result.quality,
             result.method,
-            result.family.name(),
+            family,
             mode,
             result.sampled_bytes,
             result.total_bytes,

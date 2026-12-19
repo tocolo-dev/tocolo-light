@@ -4,7 +4,7 @@
 
 use tocolo_light::{
     Family,
-    v3::{self, Estimator, Fragment, JoinError, Mode, Stream},
+    v3::{self, Estimator, Fragment, JoinError, Mode, Profile, Stream},
 };
 
 const MODES: [Mode; 5] = [
@@ -169,7 +169,7 @@ fn unrolled_full_agrees_with_independent_oracle_all_26_families() {
             text.push_str(["a", "Z", "0", "我", "é", "💪", "!", "\0", "\r\n", " "][i % 10]);
             assert_eq!(
                 c.tokens(&text),
-                oracle.full_no_runs(&text, c.family()),
+                oracle.full_no_runs(&text, c.family().unwrap()),
                 "{name} len={}",
                 text.len()
             );
@@ -185,7 +185,10 @@ fn unrolled_full_agrees_with_independent_oracle_all_26_families() {
             "\0a\0",
             "カタカナ",
         ] {
-            assert_eq!(c.tokens(sample), oracle.full_no_runs(sample, c.family()));
+            assert_eq!(
+                c.tokens(sample),
+                oracle.full_no_runs(sample, c.family().unwrap())
+            );
         }
     }
 }
@@ -331,7 +334,15 @@ fn profiles_metadata_sampling_and_glm_digits() {
     share::<Stream>();
     share::<Fragment>();
     assert_eq!(v3::estimate("hello world").method, "tocolo-light-v3");
+    assert_eq!(v3::estimate("hello world").family, Profile::Universal);
+    assert_eq!(v3::estimate("hello world").family.name(), "universal");
+    assert_eq!(
+        v3::tokens("hello world"),
+        v3::estimate("hello world").tokens
+    );
     assert_eq!(Estimator::default().mode(), Mode::Selective);
+    assert_eq!(Estimator::default().profile(), Profile::Universal);
+    assert_eq!(Estimator::default().family(), None);
 
     for name in Family::NAMES {
         for mode in MODES {
@@ -495,4 +506,184 @@ fn fits_truncate_and_chunks_preserve_utf8_and_budget_invariants() {
             }
         }
     }
+}
+
+#[test]
+fn universal_profile_shorthands_resolve_loose_and_raw_validation() {
+    // 1. Universal no-arg profile works across all modes, streams, fragments, and runs.
+    let u = Estimator::universal();
+    assert_eq!(u, Estimator::default());
+    assert_eq!(u, Estimator::new("universal").unwrap());
+    assert_eq!(u, Estimator::new("AUTO").unwrap());
+    assert_eq!(u.profile(), Profile::Universal);
+    assert_eq!(u.profile().index(), v3::UNIVERSAL_INDEX);
+    assert_eq!(
+        Profile::from_index(v3::UNIVERSAL_INDEX),
+        Some(Profile::Universal)
+    );
+    assert_eq!(Profile::from_index(v3::UNIVERSAL_INDEX + 1), None);
+
+    let sample = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\nfn main() {}";
+    let full_u = u.with_mode(Mode::Full).tokens(sample);
+    for mode in MODES {
+        let est = u.with_mode(mode).estimate(sample);
+        assert_eq!(est.family, Profile::Universal);
+        assert_eq!(est.family.name(), "universal");
+        assert!(est.tokens > 0 && est.tokens <= sample.len() as u64);
+    }
+    // Stream and Fragment parity for Universal (including ASCII and Unicode runs).
+    for text in [sample, &"0".repeat(100), &"🔥".repeat(30), &"中".repeat(40)] {
+        let want = u.with_mode(Mode::Full).tokens(text);
+        let mut st = u.stream();
+        let mid = text.floor_char_boundary(text.len() / 2);
+        st.push(&text[..mid]);
+        st.push(&text[mid..]);
+        assert_eq!(st.tokens(), want);
+        assert_eq!(st.profile(), Profile::Universal);
+        assert_eq!(st.family(), None);
+        let fa = u.prepare(&text[..mid]);
+        let fb = u.prepare(&text[mid..]);
+        assert_eq!(fa.join(fb).unwrap().tokens(), want);
+    }
+    // Cross-profile join (Universal vs o200k) fails closed.
+    assert_eq!(
+        Fragment::universal("hi")
+            .join(Fragment::new("gpt", "there").unwrap())
+            .unwrap_err(),
+        JoinError::DifferentFamily
+    );
+
+    // 2. Universal beats both chars/4 and o200k cross-family on accuracy.tsv!
+    let mut lines = include_str!("accuracy.tsv").lines();
+    let header = lines.next().unwrap().split('\t').collect::<Vec<_>>();
+    let rows = lines
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let families = &header[..header.len() - 1];
+    let o200k = Estimator::new("o200k").unwrap();
+    let mut err_u = 0u64;
+    let mut err_o = 0u64;
+    let mut err_c4 = 0u64;
+    for row in &rows {
+        let text = row[families.len()];
+        let pu = u.tokens(text);
+        let po = o200k.tokens(text);
+        let pc4 = text.chars().count().div_ceil(4) as u64;
+        for cell in row.iter().take(families.len()) {
+            let truth = cell.parse::<u64>().unwrap();
+            err_u += truth.abs_diff(pu);
+            err_o += truth.abs_diff(po);
+            err_c4 += truth.abs_diff(pc4);
+        }
+    }
+    assert!(
+        err_u < err_o && err_u * 2 < err_c4,
+        "universal ({err_u}) should beat o200k ({err_o}) and crush chars/4 ({err_c4})"
+    );
+
+    // 3. Clean provider/family shorthands work in both strict Family::resolve and v3::Estimator::new.
+    for (alias, expected) in [
+        ("gpt", "o200k"),
+        ("openai", "o200k"),
+        ("claude", "claude-modern"),
+        ("anthropic", "claude-modern"),
+        ("gemini", "gemini4"),
+        ("google", "gemini4"),
+        ("gemma", "gemma4"),
+        ("llama", "llama4"),
+        ("meta", "llama4"),
+        ("qwen", "qwen4"),
+        ("qwen-4", "qwen4"),
+        ("deepseek", "deepseek"),
+        ("mistral", "mistral"),
+        ("kimi", "kimi"),
+        ("moonshot", "kimi"),
+        ("glm", "glm5"),
+        ("glm-4", "glm4"),
+        ("grok", "grok"),
+        ("xai", "grok"),
+        ("minimax", "minimax"),
+        ("command", "command-a-plus"),
+        ("cohere", "command-a-plus"),
+    ] {
+        assert_eq!(Family::resolve(alias).unwrap().name(), expected, "{alias}");
+        assert_eq!(
+            Estimator::new(alias).unwrap().profile().name(),
+            expected,
+            "{alias}"
+        );
+    }
+
+    // 4. resolve_loose / Estimator::for_model handles future snapshots and falls back safely.
+    for (input, expected) in [
+        ("  GPT-4o  ", "o200k"),
+        ("gpt-4o-2999-01-01", "o200k"),
+        ("gpt-6-mini-2027", "o200k"),
+        ("gpt-4-turbo-2027", "cl100k"),
+        ("gpt-4.1-mini-2027", "o200k"),
+        ("o3-pro-2027", "o200k"),
+        ("openai/gpt-6-nano", "o200k"),
+        ("claude-sonnet-5-5-20270101", "claude-modern"),
+        ("claude-opus-4-7-2026", "claude-modern"),
+        ("claude-3-5-sonnet-20241022", "claude-legacy"),
+        ("claude-sonnet-4-6-2026", "claude-legacy"),
+        ("anthropic/claude-6-opus", "claude-modern"),
+        ("anthropic.claude-opus-5-v1:0", "claude-modern"),
+        ("gemini-5-pro", "gemini4"),
+        ("gemini-2.5-pro-2027", "gemma3"),
+        ("google/gemini-3.1-pro-preview", "gemma4"),
+        ("llama-5-70b", "llama4"),
+        ("meta-llama/Llama-3.3-8B-Custom", "llama3"),
+        ("my-org/llama-4-custom", "llama4"),
+        ("qwen-5-72b", "qwen4"),
+        ("qwen3-14b-custom", "qwen3"),
+        ("qwen3.5-custom", "qwen3.5"),
+        ("grok-5-fast", "grok"),
+        ("grok-4.2-mini", "grok-early"),
+        ("mistral-large-5", "mistral-large"),
+        ("codestral-2027", "mistral"),
+        ("glm-6-turbo", "glm5"),
+        ("glm-4.9", "glm4"),
+        ("command-a-plus-2027", "command-a-plus"),
+        // Unrecognized / contradictory / empty / auto / non-ASCII -> Universal fallback!
+        ("", "universal"),
+        ("   ", "universal"),
+        ("auto", "universal"),
+        ("universal", "universal"),
+        ("anthropic/gpt-4o", "universal"),
+        ("openai/claude-5", "universal"),
+        ("completely-unknown-llm-2028", "universal"),
+        ("gpt-4o\0", "universal"),
+        ("qwen🚲", "universal"),
+        ("orange-model", "universal"),
+    ] {
+        assert_eq!(
+            Estimator::for_model(input).profile().name(),
+            expected,
+            "for_model({input:?})"
+        );
+    }
+
+    // 5. Stream::from_raw and Fragment::from_raw reject non-zero padding and bad empty states.
+    let mut raw_st = u.stream().to_raw();
+    assert!(Stream::from_raw(raw_st).is_some());
+    raw_st[38] = 1;
+    assert!(Stream::from_raw(raw_st).is_none());
+    let mut raw_st2 = u.stream().to_raw();
+    raw_st2[30] = 3; // bytes == 0 with tail_len != 2
+    assert!(Stream::from_raw(raw_st2).is_none());
+
+    let mut raw_fr = u.prepare("").to_raw();
+    assert!(Fragment::from_raw(raw_fr).is_some());
+    raw_fr[63] = 1;
+    assert!(Fragment::from_raw(raw_fr).is_none());
+    let mut raw_fr2 = u.prepare("").to_raw();
+    raw_fr2[0] = 7; // bytes == 0 with non-zero interior sum
+    assert!(Fragment::from_raw(raw_fr2).is_none());
+    assert_eq!(
+        full_u,
+        Estimator::for_model("unknown-future-model")
+            .with_mode(Mode::Full)
+            .tokens(sample)
+    );
 }

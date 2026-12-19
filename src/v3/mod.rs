@@ -1,14 +1,20 @@
-//! Unified all-26 raw-text token estimator using shared-tag full-rank byte
-//! contexts (`Pair + Tri + Four`) and a single-load bit-packed Rank-5 shared 6-byte basis.
+//! Unified all-26 (+ model-agnostic [`Profile::Universal`]) raw-text token estimator
+//! using shared-tag full-rank byte contexts (`Pair + Tri + Four`) and a single-load
+//! bit-packed Rank-5 shared 6-byte basis.
 //!
 //! All five modes (`Tiny`, `Fast`, `Selective`, `Balanced`, `Full`), plus
 //! zero-allocation append-only [`Stream`] and O(1) associative [`Fragment`]
 //! composition, share one compact table set covering all 26 model families
-//! (including proxy families such as Claude, Gemini, and Grok).
+//! plus a zero-disk-cost model-agnostic [`Profile::Universal`] frontier median.
 //!
 //! ```
-//! use tocolo_light::v3::{Estimator, Mode};
+//! use tocolo_light::v3::{self, Estimator, Mode};
 //!
+//! // No-arg model-agnostic drop-in replacement for chars / 4:
+//! let quick = v3::tokens("hello world");
+//! assert!(quick >= 2);
+//!
+//! // Model-aware estimation (accepts full IDs or simple shorthands like "gpt", "claude", "gemini"):
 //! let counter = Estimator::new("gpt-4o")?;
 //! let result = counter.estimate("hello world");
 //! assert_eq!(result.quality, "estimate");
@@ -27,7 +33,10 @@ use core::fmt;
 /// Identifier for the third generation of unified raw-text scoring tables.
 pub const METHOD: &str = "tocolo-light-v3";
 
-const ROWS: usize = Family::NAMES.len();
+/// Stable profile index reserved for [`Profile::Universal`] in the v3 C ABI (`26`).
+pub const UNIVERSAL_INDEX: u8 = Family::NAMES.len() as u8;
+
+const ROWS: usize = Family::NAMES.len() + 1;
 const PAIRS: usize = 1 << 16;
 const S3: usize = 1 << 17;
 const S4: usize = 1 << 17;
@@ -36,11 +45,37 @@ const FAM_STRIDE: usize = PAIRS + S3 + S4;
 const MULT64: u64 = 0x9e37_79b9_7f4a_7c15;
 const MASK48: u64 = 0xffff_ffff_ffff;
 
-static TRI_TAGS: &[u8; S3] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_tri_tags.bin"));
-static FOUR_TAGS: &[u8; S4] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_four_tags.bin"));
-static SIX: &[u8; S6 * 4] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_six.bin"));
-static M6: &[u8; ROWS * 10] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_m6.bin"));
-static FAMS: &[u8; ROWS * FAM_STRIDE] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin"));
+#[repr(C, align(64))]
+struct Aligned<const N: usize>([u8; N]);
+
+static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/v3_tri_tags.bin"
+)));
+static FOUR_TAGS: Aligned<S4> = Aligned(*include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/v3_four_tags.bin"
+)));
+static SIX: Aligned<{ S6 * 4 }> = Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_six.bin")));
+static FAMS: Aligned<{ ROWS * FAM_STRIDE }> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin")));
+static UNIV_RUN: &[u8; 512] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_univ_run.bin"));
+
+const M6_I32: [[i32; 5]; ROWS] = {
+    let raw = *include_bytes!(concat!(env!("OUT_DIR"), "/v3_m6.bin"));
+    let mut out = [[0i32; 5]; ROWS];
+    let mut r = 0;
+    while r < ROWS {
+        let mut c = 0;
+        while c < 5 {
+            let o = r * 10 + c * 2;
+            out[r][c] = i16::from_le_bytes([raw[o], raw[o + 1]]) as i32;
+            c += 1;
+        }
+        r += 1;
+    }
+    out
+};
 
 /// Sampling and scoring policy for the unified v3 estimator.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -102,13 +137,88 @@ impl Mode {
     }
 }
 
-/// A count with its actual mode, family, and sampling metadata.
-pub type Estimate = crate::Estimate<Mode>;
+/// Target profile for v3 estimation: either the model-agnostic
+/// [`Profile::Universal`] frontier median or a specific calibrated [`Family`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Profile {
+    /// Model-agnostic frontier median derived across ten modern frontier
+    /// families. Optimal when the target model is unknown or varies.
+    #[default]
+    Universal,
+    /// A specific calibrated model family.
+    Family(Family),
+}
+
+impl Profile {
+    /// Canonical lowercase name (`"universal"` or the family name).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Universal => "universal",
+            Self::Family(family) => family.name(),
+        }
+    }
+
+    /// Underlying specific [`Family`], or `None` for [`Profile::Universal`].
+    pub const fn family(self) -> Option<Family> {
+        match self {
+            Self::Universal => None,
+            Self::Family(family) => Some(family),
+        }
+    }
+
+    /// Stable zero-based profile index (`0..26` for families, `26` for [`Profile::Universal`]).
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::Universal => UNIVERSAL_INDEX,
+            Self::Family(family) => family.index(),
+        }
+    }
+
+    /// Look up a profile index (`0..=26`), rejecting unknown values.
+    pub const fn from_index(index: u8) -> Option<Self> {
+        if index == UNIVERSAL_INDEX {
+            Some(Self::Universal)
+        } else if let Some(family) = Family::from_index(index) {
+            Some(Self::Family(family))
+        } else {
+            None
+        }
+    }
+
+    /// Strictly resolve a model ID, family shorthand, `"universal"`, or `"auto"`.
+    pub fn resolve(name: &str) -> Result<Self, UnknownModel> {
+        if name.eq_ignore_ascii_case("universal") || name.eq_ignore_ascii_case("auto") {
+            Ok(Self::Universal)
+        } else {
+            Family::resolve(name).map(Self::Family)
+        }
+    }
+
+    /// Flexibly resolve any model name without failing: trims whitespace, tries
+    /// exact lookup and provider/family prefix heuristics, and falls back to
+    /// [`Profile::Universal`] when unrecognized or empty.
+    pub fn resolve_loose(name: &str) -> Self {
+        let s = name.trim_ascii();
+        if s.is_empty() || s.eq_ignore_ascii_case("universal") || s.eq_ignore_ascii_case("auto") {
+            return Self::Universal;
+        }
+        Family::resolve_loose(s).map_or(Self::Universal, Self::Family)
+    }
+}
+
+impl From<Family> for Profile {
+    fn from(family: Family) -> Self {
+        Self::Family(family)
+    }
+}
+
+/// A count with its actual mode, profile, and sampling metadata.
+pub type Estimate = crate::Estimate<Mode, Profile>;
 
 /// Failure when combining two [`Fragment`] summaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JoinError {
-    /// Fragments were prepared for different model families.
+    /// Fragments were prepared for different model profiles.
     DifferentFamily,
     /// Combined byte length exceeded `usize::MAX`.
     LengthOverflow,
@@ -118,7 +228,7 @@ impl fmt::Display for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DifferentFamily => {
-                f.write_str("cannot join v3 fragments from different families")
+                f.write_str("cannot join v3 fragments from different profiles")
             }
             Self::LengthOverflow => f.write_str("combined v3 fragment length overflows usize"),
         }
@@ -127,23 +237,42 @@ impl fmt::Display for JoinError {
 
 impl core::error::Error for JoinError {}
 
-/// A reusable, thread-safe v3 counter. Defaults to `o200k` and [`Mode::Selective`].
+/// A reusable, thread-safe v3 counter. Defaults to [`Profile::Universal`] and [`Mode::Selective`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Estimator {
-    family: Family,
+    profile: Profile,
     mode: Mode,
 }
 
 impl Estimator {
-    /// Resolve a supported model ID or family.
+    /// Construct a model-agnostic estimator using [`Profile::Universal`] and [`Mode::Selective`].
+    pub const fn universal() -> Self {
+        Self {
+            profile: Profile::Universal,
+            mode: Mode::Selective,
+        }
+    }
+
+    /// Strictly resolve a supported model ID, family shorthand, `"universal"`, or `"auto"`.
     pub fn new(model: &str) -> Result<Self, UnknownModel> {
-        Family::resolve(model).map(Self::from_family)
+        Profile::resolve(model).map(Self::from_profile)
+    }
+
+    /// Flexibly resolve a model name using exact lookup, provider/family prefix
+    /// rules, and fallback to [`Profile::Universal`]. Never fails.
+    pub fn for_model(model: &str) -> Self {
+        Self::from_profile(Profile::resolve_loose(model))
     }
 
     /// Use an already resolved family with [`Mode::Selective`].
     pub const fn from_family(family: Family) -> Self {
+        Self::from_profile(Profile::Family(family))
+    }
+
+    /// Use an already resolved [`Profile`] with [`Mode::Selective`].
+    pub const fn from_profile(profile: Profile) -> Self {
         Self {
-            family,
+            profile,
             mode: Mode::Selective,
         }
     }
@@ -154,9 +283,14 @@ impl Estimator {
         Self { mode, ..self }
     }
 
-    /// Get the resolved model family.
-    pub const fn family(self) -> Family {
-        self.family
+    /// Get the resolved scoring [`Profile`].
+    pub const fn profile(self) -> Profile {
+        self.profile
+    }
+
+    /// Get the resolved specific [`Family`], or `None` when using [`Profile::Universal`].
+    pub const fn family(self) -> Option<Family> {
+        self.profile.family()
     }
 
     /// Get the scoring mode.
@@ -170,13 +304,13 @@ impl Estimator {
         if b.is_empty() {
             return 0;
         }
-        let f = FamTables::for_family(self.family);
+        let f = FamTables::for_profile(self.profile);
         match self.mode {
-            Mode::Tiny => score_pairs(text, self.family, 512, |x| f.ptf_raw_64(x)),
-            Mode::Fast => score_pairs(text, self.family, 2048, |x| f.ptf_raw_64(x)),
-            Mode::Selective => score_wide(text, self.family, &f, false, b.len() > 128),
-            Mode::Balanced => score_wide(text, self.family, &f, false, false),
-            Mode::Full => score_wide(text, self.family, &f, true, false),
+            Mode::Tiny => score_pairs(text, self.profile, 512, |x| f.ptf_raw_64(x)),
+            Mode::Fast => score_pairs(text, self.profile, 2048, |x| f.ptf_raw_64(x)),
+            Mode::Selective => score_wide(text, self.profile, &f, false, b.len() >= 136),
+            Mode::Balanced => score_wide(text, self.profile, &f, false, false),
+            Mode::Full => score_wide(text, self.profile, &f, true, false),
         }
     }
 
@@ -186,22 +320,22 @@ impl Estimator {
             tokens: self.tokens(text),
             quality: "estimate",
             method: METHOD,
-            family: self.family,
+            family: self.profile,
             mode: self.mode,
             sampled_bytes: self.mode.payload(text.len()),
             total_bytes: text.len(),
         }
     }
 
-    /// Start a zero-allocation append-only streaming estimator for this family.
+    /// Start a zero-allocation append-only streaming estimator for this profile.
     /// Its count matches [`Mode::Full`] bit-for-bit across arbitrary UTF-8 chunks.
     pub const fn stream(self) -> Stream {
-        Stream::from_family(self.family)
+        Stream::from_profile(self.profile)
     }
 
     /// Pre-score a static UTF-8 fragment once for O(1) reuse and splicing.
     pub fn prepare(self, text: &str) -> Fragment {
-        Fragment::from_family(self.family, text)
+        Fragment::from_profile(self.profile, text)
     }
 
     /// Return `true` when the estimated token count does not exceed `max_tokens`.
@@ -316,9 +450,14 @@ impl<'a> Iterator for Chunks<'a> {
 
 impl core::iter::FusedIterator for Chunks<'_> {}
 
-/// Convenience entry point using `o200k` and [`Mode::Selective`].
+/// Convenience no-arg token count using [`Profile::Universal`] and [`Mode::Selective`].
+pub fn tokens(text: &str) -> u64 {
+    Estimator::universal().tokens(text)
+}
+
+/// Convenience no-arg estimate using [`Profile::Universal`] and [`Mode::Selective`].
 pub fn estimate(text: &str) -> Estimate {
-    Estimator::default().estimate(text)
+    Estimator::universal().estimate(text)
 }
 
 // =========================================================================
@@ -329,29 +468,21 @@ struct FamTables<'a> {
     pair: &'a [u8; PAIRS],
     tri: &'a [u8; S3],
     four: &'a [u8; S4],
-    m6: [i32; 5],
+    m6: &'a [i32; 5],
 }
 
 impl<'a> FamTables<'a> {
     #[inline(always)]
-    fn for_family(family: Family) -> Self {
-        let idx = usize::from(family.index());
-        let row = &FAMS.as_chunks::<FAM_STRIDE>().0[idx];
+    fn for_profile(profile: Profile) -> Self {
+        let idx = usize::from(profile.index());
+        let row = &FAMS.0.as_chunks::<FAM_STRIDE>().0[idx];
         let (pair_s, rest) = row.split_at(PAIRS);
         let (tri_s, four_s) = rest.split_at(S3);
-        let m_raw = &M6.as_chunks::<10>().0[idx];
-        let m6 = [
-            i32::from(i16::from_le_bytes([m_raw[0], m_raw[1]])),
-            i32::from(i16::from_le_bytes([m_raw[2], m_raw[3]])),
-            i32::from(i16::from_le_bytes([m_raw[4], m_raw[5]])),
-            i32::from(i16::from_le_bytes([m_raw[6], m_raw[7]])),
-            i32::from(i16::from_le_bytes([m_raw[8], m_raw[9]])),
-        ];
         Self {
             pair: pair_s.try_into().unwrap(),
             tri: tri_s.try_into().unwrap(),
             four: four_s.try_into().unwrap(),
-            m6,
+            m6: &M6_I32[idx],
         }
     }
 
@@ -365,7 +496,7 @@ impl<'a> FamTables<'a> {
     fn tri_64(&self, x: u32) -> i64 {
         let h = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
         let slot = (h >> 47) as usize;
-        let mask = -i64::from(TRI_TAGS[slot] == (h >> 39) as u8);
+        let mask = -i64::from(TRI_TAGS.0[slot] == (h >> 39) as u8);
         mask & i64::from(self.tri[slot] as i8)
     }
 
@@ -373,24 +504,46 @@ impl<'a> FamTables<'a> {
     fn four_64(&self, x: u32) -> i64 {
         let h = u64::from(x).wrapping_mul(MULT64);
         let slot = (h >> 47) as usize;
-        let mask = -i64::from(FOUR_TAGS[slot] == (h >> 39) as u8);
+        let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 39) as u8);
         mask & i64::from(self.four[slot] as i8)
+    }
+
+    #[inline(always)]
+    fn six_acc(w: u64, acc: &mut [i32; 5]) {
+        let h = (w & MASK48).wrapping_mul(MULT64);
+        let word = u32::from_le_bytes(SIX.0.as_chunks::<4>().0[(h >> 44) as usize]);
+        let s = (word as i32) & -i32::from((word as u8) == (h >> 36) as u8);
+        acc[0] += (s << 18) >> 26;
+        acc[1] += (s << 13) >> 27;
+        acc[2] += (s << 8) >> 27;
+        acc[3] += (s << 4) >> 28;
+        acc[4] += s >> 28;
+    }
+
+    #[inline(always)]
+    fn dot_m6(&self, acc: [i32; 5]) -> i64 {
+        let m = self.m6;
+        i64::from(m[0]) * i64::from(acc[0])
+            + i64::from(m[1]) * i64::from(acc[1])
+            + i64::from(m[2]) * i64::from(acc[2])
+            + i64::from(m[3]) * i64::from(acc[3])
+            + i64::from(m[4]) * i64::from(acc[4])
     }
 
     #[inline(always)]
     fn six_4096(&self, w: u64) -> i64 {
         let h = (w & MASK48).wrapping_mul(MULT64);
-        let word = u32::from_le_bytes(SIX.as_chunks::<4>().0[(h >> 44) as usize]);
-        let mask = -i32::from((word as u8) == (h >> 36) as u8);
-        let s = word as i32;
+        let word = u32::from_le_bytes(SIX.0.as_chunks::<4>().0[(h >> 44) as usize]);
+        let s = (word as i32) & -i32::from((word as u8) == (h >> 36) as u8);
         let u1 = (s << 18) >> 26;
         let u2 = (s << 13) >> 27;
         let u3 = (s << 8) >> 27;
         let u4 = (s << 4) >> 28;
         let u5 = s >> 28;
-        let a = self.m6[0] * u1 + self.m6[1] * u2;
-        let b = self.m6[2] * u3 + self.m6[3] * u4;
-        i64::from(mask & ((a + b) + self.m6[4] * u5))
+        let m = self.m6;
+        let a = m[0] * u1 + m[1] * u2;
+        let b = m[2] * u3 + m[3] * u4;
+        i64::from((a + b) + m[4] * u5)
     }
 
     /// Pair + Tri + Four in 1/64 token units WITHOUT subtracting 128 (bias hoisted by caller).
@@ -445,14 +598,29 @@ const fn budget(n: usize) -> usize {
 }
 
 #[inline(always)]
-const fn variable_digits(family: Family) -> bool {
-    matches!(family.index(), 16 | 22)
+const fn variable_digits(profile: Profile) -> bool {
+    matches!(profile.index(), 16 | 22)
 }
 
 #[inline(always)]
-fn run_candidate(bytes: &[u8], family: Family) -> Option<Run> {
+fn run_for_profile(run: Run, profile: Profile, len: usize) -> u64 {
+    match profile {
+        Profile::Family(family) => run.for_family(family, len),
+        Profile::Universal => {
+            let b = match run {
+                Run::Digit => b'0',
+                Run::Byte(b) => b,
+            };
+            let rate = i16::from_le_bytes(UNIV_RUN.as_chunks::<2>().0[b as usize]);
+            Run::for_rate(rate, len)
+        }
+    }
+}
+
+#[inline(always)]
+fn run_candidate(bytes: &[u8], profile: Profile) -> Option<Run> {
     match Run::candidate(bytes) {
-        Some(Run::Digit) if variable_digits(family) => {
+        Some(Run::Digit) if variable_digits(profile) => {
             (bytes[0] == bytes[bytes.len() - 1]).then_some(Run::Byte(bytes[0]))
         }
         other => other,
@@ -460,7 +628,7 @@ fn run_candidate(bytes: &[u8], family: Family) -> Option<Run> {
 }
 
 #[inline]
-fn unicode_run(text: &str, family: Family, coverage: usize) -> Option<u64> {
+fn unicode_run(text: &str, profile: Profile, coverage: usize) -> Option<u64> {
     let first = text.chars().next()?;
     let w = first.len_utf8();
     let b = text.as_bytes();
@@ -487,7 +655,7 @@ fn unicode_run(text: &str, family: Family, coverage: usize) -> Option<u64> {
             }
         }
     }
-    let rate = runs::scalar_rate(usize::from(family.index()), first)?;
+    let rate = runs::scalar_rate(usize::from(profile.index()), first)?;
     Some(runs::scale_rate(rate, n, w))
 }
 
@@ -502,22 +670,22 @@ fn finish4096(total: i128, n: usize) -> u64 {
 }
 
 #[inline(always)]
-fn score_pairs(text: &str, family: Family, cap: usize, point_raw: impl Fn(u32) -> i64) -> u64 {
+fn score_pairs(text: &str, profile: Profile, cap: usize, point_raw: impl Fn(u32) -> i64) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(3) / 2;
     let take = cap / 2;
     let coverage = if body <= take { n } else { cap };
     if !b[0].is_ascii()
-        && let Some(v) = unicode_run(text, family, coverage)
+        && let Some(v) = unicode_run(text, profile, coverage)
     {
         return v;
     }
-    let mut run = run_candidate(b, family);
+    let mut run = run_candidate(b, profile);
     if body <= take
         && let Some(r) = run.filter(|r| r.matches(b))
     {
-        return r.for_family(family, n);
+        return run_for_profile(r, profile, n);
     }
 
     let at = |i: usize| b.get(i).copied().unwrap_or(255);
@@ -558,35 +726,66 @@ fn score_pairs(text: &str, family: Family, cap: usize, point_raw: impl Fn(u32) -
         run = run.filter(|r| r.matches(part));
     }
     if let Some(r) = run {
-        return r.for_family(family, n);
+        return run_for_profile(r, profile, n);
     }
     let total = i128::from(ends) * 64 + i128::from(sum) * 64 * body as i128 / take as i128;
     finish4096(total, n)
 }
 
 #[inline(always)]
-fn section_full_4096<const PAIRS: usize>(mut b: &[u8], f: &FamTables<'_>) -> i64 {
-    let mut bsum64 = 0i64;
-    let mut ssum4096 = 0i64;
+fn section_full_acc<const PAIRS: usize>(
+    mut b: &[u8],
+    f: &FamTables<'_>,
+    six: &mut [i32; 5],
+) -> i64 {
+    let mut bsum = 0i64;
     let mut n_pairs = 0i64;
     while b.len() >= 2 * PAIRS + 6 {
         for i in 0..PAIRS {
             let start = i * 2;
             let w = u64::from_le_bytes(b[start..start + 8].try_into().unwrap());
-            bsum64 += f.ptf_raw_64((w >> 8) as u32);
-            ssum4096 += f.six_4096(w);
+            bsum += f.ptf_raw_64((w >> 8) as u32);
+            FamTables::six_acc(w, six);
         }
         n_pairs += PAIRS as i64;
         b = &b[2 * PAIRS..];
     }
     while let Some(word) = b.first_chunk::<8>() {
         let w = u64::from_le_bytes(*word);
-        bsum64 += f.ptf_raw_64((w >> 8) as u32);
-        ssum4096 += f.six_4096(w);
+        bsum += f.ptf_raw_64((w >> 8) as u32);
+        FamTables::six_acc(w, six);
         n_pairs += 1;
         b = &b[2..];
     }
-    ((bsum64 - 128 * n_pairs) << 6) + ssum4096
+    bsum - 128 * n_pairs
+}
+
+#[inline(always)]
+fn section_full_4096<const PAIRS: usize>(b: &[u8], f: &FamTables<'_>) -> i64 {
+    let mut six = [0i32; 5];
+    let bsum = section_full_acc::<PAIRS>(b, f, &mut six);
+    (bsum << 6) + f.dot_m6(six)
+}
+
+/// Score `Pair + Tri + Four` only (no 6-byte lookups), hoisted bias.
+#[inline(always)]
+fn section_ptf_64(mut b: &[u8], f: &FamTables<'_>) -> i64 {
+    let mut bsum = 0i64;
+    let mut n_pairs = 0i64;
+    while b.len() >= 22 {
+        for i in 0..8 {
+            let s = i * 2 + 1;
+            bsum += f.ptf_raw_64(u32::from_le_bytes(b[s..s + 4].try_into().unwrap()));
+        }
+        n_pairs += 8;
+        b = &b[16..];
+    }
+    while let Some(word) = b.first_chunk::<8>() {
+        bsum += f.ptf_raw_64((u64::from_le_bytes(*word) >> 8) as u32);
+        n_pairs += 1;
+        b = &b[2..];
+    }
+    bsum - 128 * n_pairs
 }
 
 /// Score `Pair + Tri + Four` on every pair and phase-rotated 1-in-4 `Six` (`4×` weighted)
@@ -594,22 +793,24 @@ fn section_full_4096<const PAIRS: usize>(mut b: &[u8], f: &FamTables<'_>) -> i64
 /// consecutive blocks to break any 4/8/16-byte periodicity and overlap L3 latency with L1/L2.
 /// Any trailing `< 8` pairs receive exact `1×` `Six` so short remainders stay unbiased.
 #[inline(always)]
-fn section_selective_4096(mut b: &[u8], f: &FamTables<'_>, mut block: usize) -> i64 {
-    let mut bsum64 = 0i64;
-    let mut ssum4096_4x = 0i64;
-    let mut ssum4096_1x = 0i64;
+fn section_selective_acc(
+    mut b: &[u8],
+    f: &FamTables<'_>,
+    mut block: usize,
+    six4: &mut [i32; 5],
+) -> (i64, i64) {
+    let mut bsum = 0i64;
+    let mut tail_six = 0i64;
     let mut n_pairs = 0i64;
     while b.len() >= 22 {
         let p = block & 3;
         let o0 = p * 2;
         let o1 = (p + 4) * 2;
-        ssum4096_4x += f.six_4096(u64::from_le_bytes(b[o0..o0 + 8].try_into().unwrap()))
-            + f.six_4096(u64::from_le_bytes(b[o1..o1 + 8].try_into().unwrap()));
+        FamTables::six_acc(u64::from_le_bytes(b[o0..o0 + 8].try_into().unwrap()), six4);
+        FamTables::six_acc(u64::from_le_bytes(b[o1..o1 + 8].try_into().unwrap()), six4);
         for i in 0..8 {
-            let start = i * 2;
-            bsum64 += f.ptf_raw_64(u32::from_le_bytes(
-                b[start + 1..start + 5].try_into().unwrap(),
-            ));
+            let s = i * 2 + 1;
+            bsum += f.ptf_raw_64(u32::from_le_bytes(b[s..s + 4].try_into().unwrap()));
         }
         n_pairs += 8;
         block += 1;
@@ -617,12 +818,12 @@ fn section_selective_4096(mut b: &[u8], f: &FamTables<'_>, mut block: usize) -> 
     }
     while let Some(word) = b.first_chunk::<8>() {
         let w = u64::from_le_bytes(*word);
-        bsum64 += f.ptf_raw_64((w >> 8) as u32);
-        ssum4096_1x += f.six_4096(w);
+        bsum += f.ptf_raw_64((w >> 8) as u32);
+        tail_six += f.six_4096(w);
         n_pairs += 1;
         b = &b[2..];
     }
-    ((bsum64 - 128 * n_pairs) << 6) + 4 * ssum4096_4x + ssum4096_1x
+    (bsum - 128 * n_pairs, tail_six)
 }
 
 #[inline(always)]
@@ -637,18 +838,23 @@ fn endpoints_wide(b: &[u8], body: usize, f: &FamTables<'_>) -> i64 {
         let word = u64::from_le_bytes(pad);
         (word, word)
     };
-    let mut ends = f.full_4096((first << 16) | 65535);
+    let mut bsum = 0i64;
+    let mut six = [0i32; 5];
+    let w0 = (first << 16) | 65535;
+    bsum += f.ptf_64((w0 >> 8) as u32);
+    FamTables::six_acc(w0, &mut six);
     for _ in 1..n.div_ceil(2) {
-        ends += f.full_4096(last);
+        bsum += f.ptf_64((last >> 8) as u32);
+        FamTables::six_acc(last, &mut six);
         last = (last >> 16) | 0xffff_0000_0000_0000;
     }
-    ends
+    (bsum << 6) + f.dot_m6(six)
 }
 
 #[inline]
 fn score_wide(
     text: &str,
-    family: Family,
+    profile: Profile,
     f: &FamTables<'_>,
     force_full: bool,
     selective_six: bool,
@@ -662,28 +868,52 @@ fn score_wide(
     let unsampled = force_full || body <= take;
     let coverage = if unsampled { n } else { cap };
     if !b[0].is_ascii()
-        && let Some(v) = unicode_run(text, family, coverage)
+        && let Some(v) = unicode_run(text, profile, coverage)
     {
         return v;
     }
-    let run = run_candidate(b, family);
+    let run = run_candidate(b, profile);
     if unsampled {
         if let Some(r) = run.filter(|r| r.matches(b)) {
-            return r.for_family(family, n);
+            return run_for_profile(r, profile, n);
         }
         let mut total = i128::from(endpoints_wide(b, body, f));
-        // Chunk very large inputs to keep inner i64 accumulators overflow-free.
-        const BLOCK: usize = 1 << 24;
-        let mut pos = 0;
         let interior_end = 2 * body;
+        if selective_six {
+            // Piecewise-continuous Selective:
+            //   [0..128 B]    : full Pair + Tri + Four + Six (exact short-prompt precision)
+            //   [128..512 B]  : Pair + Tri + Four only (avoids 4x Six variance & L3 misses)
+            //   [512..4103 B] : Pair + Tri + Four + phase-rotated 1-in-4 Six
+            let p1 = 128usize.min(interior_end);
+            let p2 = 512usize.min(interior_end);
+            let mut bsum = 0i64;
+            let mut six1 = [0i32; 5];
+            if p1 > 0 {
+                bsum += section_full_acc::<8>(&b[..p1 + 6], f, &mut six1);
+            }
+            if p2 > p1 {
+                bsum += section_ptf_64(&b[p1..p2 + 6], f);
+            }
+            if interior_end > p2 {
+                let mut six4 = [0i32; 5];
+                let (bs, tail_six) =
+                    section_selective_acc(&b[p2..interior_end + 6], f, 0, &mut six4);
+                total +=
+                    i128::from(((bsum + bs) << 6) + f.dot_m6(six1) + 4 * f.dot_m6(six4) + tail_six);
+            } else {
+                total += i128::from((bsum << 6) + f.dot_m6(six1));
+            }
+            return finish4096(total, n);
+        }
+        // Chunk at 1 MiB (512K pairs) so inner i32 Six accumulators never overflow.
+        const BLOCK: usize = 1 << 20;
+        let mut pos = 0;
         while pos < interior_end {
             let stop = (pos + BLOCK).min(interior_end);
             let slice = &b[pos..stop + 6];
-            total += i128::from(if selective_six {
-                section_selective_4096(slice, f, 0)
-            } else {
-                section_full_4096::<8>(slice, f)
-            });
+            let mut six = [0i32; 5];
+            let bsum = section_full_acc::<8>(slice, f, &mut six);
+            total += i128::from((bsum << 6) + f.dot_m6(six));
             pos = stop;
         }
         return finish4096(total, n);
@@ -697,16 +927,25 @@ fn score_wide(
     if let Some(r) = run.filter(|r| {
         r.matches(&b[..6]) && r.matches(&b[n - 7..]) && (0..count).all(|i| r.matches(chunk(i)))
     }) {
-        return r.for_family(family, n);
+        return run_for_profile(r, profile, n);
     }
     let sum: i64 = if selective_six {
-        (0..count)
-            .map(|i| section_selective_4096(chunk(i), f, i * 2))
-            .sum()
+        let mut bsum = 0i64;
+        let mut tail_six = 0i64;
+        let mut six4 = [0i32; 5];
+        for i in 0..count {
+            let (bs, ts) = section_selective_acc(chunk(i), f, i * 2, &mut six4);
+            bsum += bs;
+            tail_six += ts;
+        }
+        (bsum << 6) + 4 * f.dot_m6(six4) + tail_six
     } else {
-        (0..count)
-            .map(|i| section_full_4096::<8>(chunk(i), f))
-            .sum()
+        let mut bsum = 0i64;
+        let mut six = [0i32; 5];
+        for i in 0..count {
+            bsum += section_full_acc::<8>(chunk(i), f, &mut six);
+        }
+        (bsum << 6) + f.dot_m6(six)
     };
     let total =
         i128::from(endpoints_wide(b, body, f)) + i128::from(sum) * body as i128 / take as i128;
@@ -726,10 +965,10 @@ enum Pattern {
 
 impl Pattern {
     #[inline]
-    fn initial(text: &str, family: Family) -> Option<Self> {
+    fn initial(text: &str, profile: Profile) -> Option<Self> {
         let first = text.chars().next()?;
         Some(if first.is_ascii_digit() {
-            if variable_digits(family) {
+            if variable_digits(profile) {
                 Self::Byte(first as u8)
             } else {
                 Self::Digit
@@ -761,18 +1000,18 @@ impl Pattern {
     }
 
     #[inline]
-    fn count(self, family: Family, len: usize) -> Option<u64> {
+    fn count(self, profile: Profile, len: usize) -> Option<u64> {
         match self {
-            Self::Digit => Some(Run::Digit.for_family(family, len)),
+            Self::Digit => Some(run_for_profile(Run::Digit, profile, len)),
             Self::Byte(b) => {
                 if len >= 2 || b.is_ascii_digit() {
-                    Some(Run::Byte(b).for_family(family, len))
+                    Some(run_for_profile(Run::Byte(b), profile, len))
                 } else {
                     None
                 }
             }
             Self::Scalar(ch) => {
-                let rate = runs::scalar_rate(usize::from(family.index()), ch)?;
+                let rate = runs::scalar_rate(usize::from(profile.index()), ch)?;
                 Some(runs::scale_rate(rate, len, ch.len_utf8()))
             }
         }
@@ -796,7 +1035,7 @@ fn read6(slice: &[u8]) -> u64 {
 /// [`Mode::Full`] bit-for-bit regardless of how the UTF-8 input is chunked.
 #[derive(Clone, Copy, Debug)]
 pub struct Stream {
-    family: Family,
+    profile: Profile,
     total: i128,
     bytes: usize,
     tail: [u8; 7],
@@ -806,20 +1045,35 @@ pub struct Stream {
 
 impl Default for Stream {
     fn default() -> Self {
-        Self::from_family(Family::default())
+        Self::universal()
     }
 }
 
 impl Stream {
-    /// Resolve a model or family and start an empty stream.
+    /// Start an empty model-agnostic stream using [`Profile::Universal`].
+    pub const fn universal() -> Self {
+        Self::from_profile(Profile::Universal)
+    }
+
+    /// Strictly resolve a model, shorthand, `"universal"`, or `"auto"` and start an empty stream.
     pub fn new(model: &str) -> Result<Self, UnknownModel> {
-        Family::resolve(model).map(Self::from_family)
+        Profile::resolve(model).map(Self::from_profile)
+    }
+
+    /// Flexibly resolve a model name (falling back to [`Profile::Universal`]) and start a stream.
+    pub fn for_model(model: &str) -> Self {
+        Self::from_profile(Profile::resolve_loose(model))
     }
 
     /// Start an empty stream for a resolved family.
     pub const fn from_family(family: Family) -> Self {
+        Self::from_profile(Profile::Family(family))
+    }
+
+    /// Start an empty stream for a resolved [`Profile`].
+    pub const fn from_profile(profile: Profile) -> Self {
         Self {
-            family,
+            profile,
             total: 0,
             bytes: 0,
             tail: [255, 255, 0, 0, 0, 0, 0],
@@ -828,9 +1082,14 @@ impl Stream {
         }
     }
 
-    /// Family associated with this stream.
-    pub const fn family(&self) -> Family {
-        self.family
+    /// Profile associated with this stream.
+    pub const fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Specific family associated with this stream, or `None` for [`Profile::Universal`].
+    pub const fn family(&self) -> Option<Family> {
+        self.profile.family()
     }
 
     /// Total UTF-8 bytes pushed so far.
@@ -847,12 +1106,12 @@ impl Stream {
         }
         let new_bytes = self.bytes.checked_add(chunk.len())?;
         if self.bytes == 0 {
-            self.pattern = Pattern::initial(chunk, self.family);
+            self.pattern = Pattern::initial(chunk, self.profile);
         }
         self.pattern = self.pattern.filter(|p| p.matches(chunk));
         self.bytes = new_bytes;
 
-        let f = FamTables::for_family(self.family);
+        let f = FamTables::for_profile(self.profile);
         let mut b = chunk.as_bytes();
         let mut tlen = usize::from(self.tail_len);
 
@@ -887,7 +1146,7 @@ impl Stream {
             self.total += i128::from(f.full_4096(bw >> 16));
 
             // Score all complete 6-byte windows starting on even offsets inside `b`.
-            const BLOCK: usize = 1 << 24;
+            const BLOCK: usize = 1 << 20;
             let complete = (b.len() - 4) / 2;
             let fast_pairs = b.len().saturating_sub(6) / 2;
             let mut pos = 0;
@@ -917,10 +1176,10 @@ impl Stream {
         if self.bytes == 0 {
             return 0;
         }
-        if let Some(v) = self.pattern.and_then(|p| p.count(self.family, self.bytes)) {
+        if let Some(v) = self.pattern.and_then(|p| p.count(self.profile, self.bytes)) {
             return v;
         }
-        let f = FamTables::for_family(self.family);
+        let f = FamTables::for_profile(self.profile);
         let tlen = usize::from(self.tail_len);
         let mut pad = [255u8; 10];
         pad[..tlen].copy_from_slice(&self.tail[..tlen]);
@@ -939,7 +1198,7 @@ impl Stream {
             tokens: self.tokens(),
             quality: "estimate",
             method: METHOD,
-            family: self.family,
+            family: self.profile,
             mode: Mode::Full,
             sampled_bytes: self.bytes,
             total_bytes: self.bytes,
@@ -955,7 +1214,7 @@ impl Stream {
         let (pk, pv) = encode_pattern(self.pattern);
         out[24..28].copy_from_slice(&pv.to_le_bytes());
         out[28] = pk;
-        out[29] = self.family.index();
+        out[29] = self.profile.index();
         out[30] = self.tail_len;
         out[31..38].copy_from_slice(&self.tail);
         out
@@ -964,19 +1223,25 @@ impl Stream {
     /// Restore a stream from its 40-byte layout, failing closed on any invalid field.
     #[inline]
     pub fn from_raw(raw: [u8; 40]) -> Option<Self> {
+        if raw[38..40] != [0, 0] {
+            return None;
+        }
         let total = i128::from_le_bytes(raw[0..16].try_into().ok()?);
         let bytes = usize::try_from(u64::from_le_bytes(raw[16..24].try_into().ok()?)).ok()?;
         let pv = u32::from_le_bytes(raw[24..28].try_into().ok()?);
         let pattern = decode_pattern(raw[28], pv)?;
-        let family = Family::from_index(raw[29])?;
+        let profile = Profile::from_index(raw[29])?;
         let tail_len = raw[30];
         if !(2..=5).contains(&tail_len) {
+            return None;
+        }
+        if bytes == 0 && (tail_len != 2 || total != 0 || pattern.is_some()) {
             return None;
         }
         let mut tail = [0u8; 7];
         tail.copy_from_slice(&raw[31..38]);
         Some(Self {
-            family,
+            profile,
             total,
             bytes,
             tail,
@@ -1018,7 +1283,7 @@ fn decode_pattern(kind: u8, val: u32) -> Option<Option<Pattern>> {
 /// bit-for-bit identical to [`Mode::Full`].
 #[derive(Clone, Copy, Debug)]
 pub struct Fragment {
-    family: Family,
+    profile: Profile,
     interior: [i128; 2],
     head: [u8; 5],
     tail: [u8; 5],
@@ -1027,13 +1292,28 @@ pub struct Fragment {
 }
 
 impl Fragment {
-    /// Resolve a model or family and prepare a reusable fragment summary.
+    /// Prepare a model-agnostic fragment summary using [`Profile::Universal`].
+    pub fn universal(text: &str) -> Self {
+        Self::from_profile(Profile::Universal, text)
+    }
+
+    /// Strictly resolve a model, shorthand, `"universal"`, or `"auto"` and prepare a fragment.
     pub fn new(model: &str, text: &str) -> Result<Self, UnknownModel> {
-        Family::resolve(model).map(|f| Self::from_family(f, text))
+        Profile::resolve(model).map(|p| Self::from_profile(p, text))
+    }
+
+    /// Flexibly resolve a model name (falling back to [`Profile::Universal`]) and prepare a fragment.
+    pub fn for_model(model: &str, text: &str) -> Self {
+        Self::from_profile(Profile::resolve_loose(model), text)
     }
 
     /// Prepare a reusable fragment summary for a resolved family.
     pub fn from_family(family: Family, text: &str) -> Self {
+        Self::from_profile(Profile::Family(family), text)
+    }
+
+    /// Prepare a reusable fragment summary for a resolved [`Profile`].
+    pub fn from_profile(profile: Profile, text: &str) -> Self {
         let b = text.as_bytes();
         let n = b.len();
         let mut head = [0u8; 5];
@@ -1045,12 +1325,12 @@ impl Fragment {
         let interior = if n < 6 {
             [0, 0]
         } else {
-            let f = FamTables::for_family(family);
+            let f = FamTables::for_profile(profile);
             score_both_parities(b, &f)
         };
-        let pattern = Pattern::initial(text, family).filter(|p| p.matches(text));
+        let pattern = Pattern::initial(text, profile).filter(|p| p.matches(text));
         Self {
-            family,
+            profile,
             interior,
             head,
             tail,
@@ -1059,9 +1339,14 @@ impl Fragment {
         }
     }
 
-    /// Family associated with this fragment.
-    pub const fn family(&self) -> Family {
-        self.family
+    /// Profile associated with this fragment.
+    pub const fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Specific family associated with this fragment, or `None` for [`Profile::Universal`].
+    pub const fn family(&self) -> Option<Family> {
+        self.profile.family()
     }
 
     /// UTF-8 byte length of the summarized text.
@@ -1072,7 +1357,7 @@ impl Fragment {
     /// Associatively concatenate two adjacent fragments in O(1) time.
     /// No separator is inserted.
     pub fn join(self, other: Self) -> Result<Self, JoinError> {
-        if self.family != other.family {
+        if self.profile != other.profile {
             return Err(JoinError::DifferentFamily);
         }
         let bytes = self
@@ -1116,7 +1401,7 @@ impl Fragment {
         ];
         let mid_len = la + lb;
         if mid_len >= 6 {
-            let f = FamTables::for_family(self.family);
+            let f = FamTables::for_profile(self.profile);
             let mut mid = [0u8; 10];
             mid[..la].copy_from_slice(&self.tail[..la]);
             mid[la..mid_len].copy_from_slice(&other.head[..lb]);
@@ -1127,7 +1412,7 @@ impl Fragment {
         }
 
         Ok(Self {
-            family: self.family,
+            profile: self.profile,
             interior,
             head,
             tail,
@@ -1138,7 +1423,7 @@ impl Fragment {
 
     /// Convenience helper: count `self + insert + suffix` in O(`insert.len()`) time.
     pub fn splice(self, insert: &str, suffix: Self) -> Result<u64, JoinError> {
-        let mid = Self::from_family(self.family, insert);
+        let mid = Self::from_profile(self.profile, insert);
         Ok(self.join(mid)?.join(suffix)?.tokens())
     }
 
@@ -1149,10 +1434,10 @@ impl Fragment {
         if n == 0 {
             return 0;
         }
-        if let Some(v) = self.pattern.and_then(|p| p.count(self.family, n)) {
+        if let Some(v) = self.pattern.and_then(|p| p.count(self.profile, n)) {
             return v;
         }
-        let f = FamTables::for_family(self.family);
+        let f = FamTables::for_profile(self.profile);
         if n < 6 {
             let mut pad = [255u8; 12];
             pad[2..2 + n].copy_from_slice(&self.head[..n]);
@@ -1207,7 +1492,7 @@ impl Fragment {
             tokens: self.tokens(),
             quality: "estimate",
             method: METHOD,
-            family: self.family,
+            family: self.profile,
             mode: Mode::Full,
             sampled_bytes: self.bytes,
             total_bytes: self.bytes,
@@ -1224,7 +1509,7 @@ impl Fragment {
         let (pk, pv) = encode_pattern(self.pattern);
         out[40..44].copy_from_slice(&pv.to_le_bytes());
         out[44] = pk;
-        out[45] = self.family.index();
+        out[45] = self.profile.index();
         out[46..51].copy_from_slice(&self.head);
         out[51..56].copy_from_slice(&self.tail);
         out
@@ -1233,18 +1518,26 @@ impl Fragment {
     /// Restore a fragment from its 64-byte layout, failing closed on any invalid field.
     #[inline]
     pub fn from_raw(raw: [u8; 64]) -> Option<Self> {
+        if raw[56..64] != [0; 8] {
+            return None;
+        }
         let i0 = i128::from_le_bytes(raw[0..16].try_into().ok()?);
         let i1 = i128::from_le_bytes(raw[16..32].try_into().ok()?);
         let bytes = usize::try_from(u64::from_le_bytes(raw[32..40].try_into().ok()?)).ok()?;
         let pv = u32::from_le_bytes(raw[40..44].try_into().ok()?);
         let pattern = decode_pattern(raw[44], pv)?;
-        let family = Family::from_index(raw[45])?;
+        let profile = Profile::from_index(raw[45])?;
         let mut head = [0u8; 5];
         let mut tail = [0u8; 5];
         head.copy_from_slice(&raw[46..51]);
         tail.copy_from_slice(&raw[51..56]);
+        if bytes == 0
+            && (i0 != 0 || i1 != 0 || head != [0; 5] || tail != [0; 5] || pattern.is_some())
+        {
+            return None;
+        }
         Some(Self {
-            family,
+            profile,
             interior: [i0, i1],
             head,
             tail,
@@ -1255,27 +1548,36 @@ impl Fragment {
 }
 
 fn score_both_parities(b: &[u8], f: &FamTables<'_>) -> [i128; 2] {
-    const BLOCK: usize = 1 << 24;
+    const BLOCK: usize = 1 << 20;
     let count = b.len() - 5;
     let mut acc = [0i128; 2];
     let mut start = 0;
     while start < count {
         let stop = (start + BLOCK).min(count);
-        let mut sum = [0i64; 2];
+        let mut bsum = [0i64; 2];
+        let mut n_p = [0i64; 2];
+        let mut six = [[0i32; 5]; 2];
         let mut p = start;
         while p + 8 <= stop && p + 15 <= b.len() {
             for j in 0..8 {
                 let k = p + j;
                 let w = u64::from_le_bytes(b[k..k + 8].try_into().unwrap());
-                sum[j & 1] += f.full_4096(w);
+                let par = k & 1;
+                bsum[par] += f.ptf_raw_64((w >> 8) as u32);
+                FamTables::six_acc(w, &mut six[par]);
+                n_p[par] += 1;
             }
             p += 8;
         }
         for j in p..stop {
-            sum[j & 1] += f.full_4096(read6(&b[j..j + 6]));
+            let w = read6(&b[j..j + 6]);
+            let par = j & 1;
+            bsum[par] += f.ptf_raw_64((w >> 8) as u32);
+            FamTables::six_acc(w, &mut six[par]);
+            n_p[par] += 1;
         }
-        acc[0] += i128::from(sum[0]);
-        acc[1] += i128::from(sum[1]);
+        acc[0] += i128::from(((bsum[0] - 128 * n_p[0]) << 6) + f.dot_m6(six[0]));
+        acc[1] += i128::from(((bsum[1] - 128 * n_p[1]) << 6) + f.dot_m6(six[1]));
         start = stop;
     }
     acc

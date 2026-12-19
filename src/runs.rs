@@ -5,9 +5,10 @@ use crate::Family;
 pub(crate) const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
 const PAGE: usize = 16;
 const PAGES_PER_FAMILY: usize = SCALARS / PAGE;
+const ROWS: usize = Family::NAMES.len() + if cfg!(feature = "v3") { 1 } else { 0 };
 
 static PAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runs_pages.bin"));
-static INDEX: &[u8; Family::NAMES.len() * PAGES_PER_FAMILY * 2] =
+static INDEX: &[u8; ROWS * PAGES_PER_FAMILY * 2] =
     include_bytes!(concat!(env!("OUT_DIR"), "/runs_index.bin"));
 
 /// Look up the 48-scalar probe rate for a single repeated non-ASCII scalar.
@@ -56,6 +57,32 @@ mod tests {
             assert_eq!(key, SCALARS);
             assert_eq!(scalar_rate(fam, 'a'), None);
             assert_eq!(scalar_rate(fam, '\u{1fc00}'), None);
+        }
+        #[cfg(feature = "v3")]
+        {
+            const FRONTIER: [usize; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
+            let univ = Family::NAMES.len();
+            let mut key = 0usize;
+            for range in [128..0xd800usize, 0xe000..0x10000, 0x1f000..0x1fc00] {
+                for cp in range {
+                    let ch = char::from_u32(cp as u32).unwrap();
+                    let mut vals = [0i32; 10];
+                    for (k, &fi) in FRONTIER.iter().enumerate() {
+                        vals[k] = i32::from(raw[fi * SCALARS + key]);
+                    }
+                    vals.sort_unstable();
+                    let sum = vals[4] + vals[5];
+                    let half = sum.div_euclid(2);
+                    let med = if (sum & 1) != 0 && (half & 1) != 0 {
+                        half + 1
+                    } else {
+                        half
+                    } as u8;
+                    assert_eq!(scalar_rate(univ, ch), Some(med), "universal U+{cp:04X}");
+                    key += 1;
+                }
+            }
+            assert_eq!(scalar_rate(univ, 'a'), None);
         }
     }
 }

@@ -71,6 +71,7 @@ fn rejects_ambiguous_inputs() {
     assert_eq!(run(&[], b"\xff").status.code(), Some(2));
 }
 
+#[cfg(feature = "v2")]
 #[test]
 fn experimental_mode_is_explicit_and_reports_its_budget() {
     let body = "δ€w".repeat(1000);
@@ -172,4 +173,55 @@ fn v3_cli_modes_and_metadata() {
             .code(),
         Some(2)
     );
+    // Default --v3 profile without -m is universal; shorthands and --loose work cleanly.
+    let univ_def = run(&["--json", "--v3", "hello world"], b"");
+    assert!(univ_def.status.success());
+    let us = String::from_utf8(univ_def.stdout).unwrap();
+    assert!(us.contains(r#""family":"universal""#));
+    assert!(us.contains(r#""mode":"selective""#));
+    let short_gpt = run(&["--json", "--v3", "-m", "gpt", "hello world"], b"");
+    assert!(
+        String::from_utf8(short_gpt.stdout)
+            .unwrap()
+            .contains(r#""family":"o200k""#)
+    );
+    let short_gem = run(&["--json", "--v3", "-m", "gemini", "hello world"], b"");
+    assert!(
+        String::from_utf8(short_gem.stdout)
+            .unwrap()
+            .contains(r#""family":"gemini4""#)
+    );
+    let loose_gpt = run(
+        &[
+            "--json",
+            "--v3",
+            "--loose",
+            "-m",
+            "gpt-6-2027",
+            "hello world",
+        ],
+        b"",
+    );
+    assert!(
+        String::from_utf8(loose_gpt.stdout)
+            .unwrap()
+            .contains(r#""family":"o200k""#)
+    );
+    let loose_unk = run(
+        &[
+            "--json",
+            "--v3",
+            "--loose",
+            "-m",
+            "unknown-2027",
+            "hello world",
+        ],
+        b"",
+    );
+    assert!(
+        String::from_utf8(loose_unk.stdout)
+            .unwrap()
+            .contains(r#""family":"universal""#)
+    );
+    assert_eq!(run(&["--loose", "hi"], b"").status.code(), Some(2));
 }

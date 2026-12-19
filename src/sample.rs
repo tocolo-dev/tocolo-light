@@ -86,6 +86,14 @@ impl Run {
         self.tokens(w, len)
     }
 
+    #[cfg(feature = "v3")]
+    pub(crate) fn for_rate(rate: i16, len: usize) -> u64 {
+        let numerator = (i64::from(rate) * 768 + SCALE / 2) / SCALE;
+        (numerator as u128 * len as u128)
+            .div_ceil(768)
+            .clamp(1, len as u128) as u64
+    }
+
     fn tokens(self, w: &Table, len: usize) -> u64 {
         let b = match self {
             Self::Digit => b'0',

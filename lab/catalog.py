@@ -48,7 +48,7 @@ NEIGHBOURS = {
     "command-a": ["command-r-08-2024", "command-r-plus-08-2024"],
 }
 SHORTCUTS = {
-    "o200k": ["o200k_base", "o200k_harmony"],
+    "o200k": ["o200k_base", "o200k_harmony", "gpt", "openai"],
     "cl100k": ["cl100k_base", "gpt-4-turbo", "openai/gpt-4-turbo"],
     "claude-legacy": [
         "claude-3-5-sonnet",
@@ -56,14 +56,15 @@ SHORTCUTS = {
         "claude-sonnet-4",
         "claude-opus-4",
     ],
-    "claude-modern": ["claude"],
+    "claude-modern": ["claude", "anthropic"],
     "llama3": ["llama-3", "llama-3.1", "llama-3.3"],
-    "llama4": ["llama-4"],
+    "llama4": ["llama-4", "llama", "meta"],
     "gemma3": ["gemma-3", "gemini-2.5", "gemini-3"],
-    "gemma4": ["gemma-4"],
-    "gemini4": ["gemini-4"],
+    "gemma4": ["gemma-4", "gemma"],
+    "gemini4": ["gemini-4", "gemini", "google"],
     "qwen3": ["qwen2.5", "qwen-3"],
     "qwen3.5": ["qwen3.8"],
+    "qwen4": ["qwen-4", "qwen"],
     "deepseek": [
         "deepseek-v3",
         "deepseek-v4",
@@ -71,7 +72,11 @@ SHORTCUTS = {
         "deepseek-chat",
         "deepseek-reasoner",
     ],
-    "glm5": ["glm-5"],
+    "kimi": ["moonshot"],
+    "glm4": ["glm-4"],
+    "glm5": ["glm-5", "glm"],
+    "grok": ["xai"],
+    "command-a-plus": ["command", "cohere"],
 }
 
 
