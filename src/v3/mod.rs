@@ -174,11 +174,9 @@ impl Estimator {
         match self.mode {
             Mode::Tiny => score_pairs(text, self.family, 512, |x| f.ptf_raw_64(x)),
             Mode::Fast => score_pairs(text, self.family, 2048, |x| f.ptf_raw_64(x)),
-            Mode::Selective => score_wide(text, self.family, 64, false, b.len() > 128, |w| {
-                f.full_4096(w)
-            }),
-            Mode::Balanced => score_wide(text, self.family, 64, false, false, |w| f.full_4096(w)),
-            Mode::Full => score_wide(text, self.family, 64, true, false, |w| f.full_4096(w)),
+            Mode::Selective => score_wide(text, self.family, &f, false, b.len() > 128),
+            Mode::Balanced => score_wide(text, self.family, &f, false, false),
+            Mode::Full => score_wide(text, self.family, &f, true, false),
         }
     }
 
@@ -596,12 +594,11 @@ fn section_full_4096<const PAIRS: usize>(mut b: &[u8], f: &FamTables<'_>) -> i64
 /// consecutive blocks to break any 4/8/16-byte periodicity and overlap L3 latency with L1/L2.
 /// Any trailing `< 8` pairs receive exact `1×` `Six` so short remainders stay unbiased.
 #[inline(always)]
-fn section_selective_4096(mut b: &[u8], f: &FamTables<'_>) -> i64 {
+fn section_selective_4096(mut b: &[u8], f: &FamTables<'_>, mut block: usize) -> i64 {
     let mut bsum64 = 0i64;
     let mut ssum4096_4x = 0i64;
     let mut ssum4096_1x = 0i64;
     let mut n_pairs = 0i64;
-    let mut block = 0usize;
     while b.len() >= 22 {
         let p = block & 3;
         let o0 = p * 2;
@@ -629,7 +626,7 @@ fn section_selective_4096(mut b: &[u8], f: &FamTables<'_>) -> i64 {
 }
 
 #[inline(always)]
-fn endpoints_wide(b: &[u8], body: usize, detail: impl Fn(u64) -> i64) -> i64 {
+fn endpoints_wide(b: &[u8], body: usize, f: &FamTables<'_>) -> i64 {
     let n = b.len() - 2 * body;
     let (first, mut last) = if let Some(start) = b.first_chunk::<8>() {
         let end = u64::from_le_bytes(*b.last_chunk::<8>().unwrap());
@@ -640,9 +637,9 @@ fn endpoints_wide(b: &[u8], body: usize, detail: impl Fn(u64) -> i64) -> i64 {
         let word = u64::from_le_bytes(pad);
         (word, word)
     };
-    let mut ends = detail((first << 16) | 65535);
+    let mut ends = f.full_4096((first << 16) | 65535);
     for _ in 1..n.div_ceil(2) {
-        ends += detail(last);
+        ends += f.full_4096(last);
         last = (last >> 16) | 0xffff_0000_0000_0000;
     }
     ends
@@ -652,11 +649,11 @@ fn endpoints_wide(b: &[u8], body: usize, detail: impl Fn(u64) -> i64) -> i64 {
 fn score_wide(
     text: &str,
     family: Family,
-    width: usize,
+    f: &FamTables<'_>,
     force_full: bool,
     selective_six: bool,
-    detail: impl Fn(u64) -> i64,
 ) -> u64 {
+    const WIDTH: usize = 32;
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(6) / 2;
@@ -670,12 +667,11 @@ fn score_wide(
         return v;
     }
     let run = run_candidate(b, family);
-    let f = FamTables::for_family(family);
     if unsampled {
         if let Some(r) = run.filter(|r| r.matches(b)) {
             return r.for_family(family, n);
         }
-        let mut total = i128::from(endpoints_wide(b, body, &detail));
+        let mut total = i128::from(endpoints_wide(b, body, f));
         // Chunk very large inputs to keep inner i64 accumulators overflow-free.
         const BLOCK: usize = 1 << 24;
         let mut pos = 0;
@@ -684,19 +680,19 @@ fn score_wide(
             let stop = (pos + BLOCK).min(interior_end);
             let slice = &b[pos..stop + 6];
             total += i128::from(if selective_six {
-                section_selective_4096(slice, &f)
+                section_selective_4096(slice, f, 0)
             } else {
-                section_full_4096::<8>(slice, &f)
+                section_full_4096::<8>(slice, f)
             });
             pos = stop;
         }
         return finish4096(total, n);
     }
 
-    let count = cap / width;
+    let count = cap / WIDTH;
     let chunk = |i| {
-        let pos = width * i + 2 * offset(body - take, i, count);
-        &b[pos..pos + width + 6]
+        let pos = WIDTH * i + 2 * offset(body - take, i, count);
+        &b[pos..pos + WIDTH + 6]
     };
     if let Some(r) = run.filter(|r| {
         r.matches(&b[..6]) && r.matches(&b[n - 7..]) && (0..count).all(|i| r.matches(chunk(i)))
@@ -705,15 +701,15 @@ fn score_wide(
     }
     let sum: i64 = if selective_six {
         (0..count)
-            .map(|i| section_selective_4096(chunk(i), &f))
+            .map(|i| section_selective_4096(chunk(i), f, i * 2))
             .sum()
     } else {
         (0..count)
-            .map(|i| section_full_4096::<16>(chunk(i), &f))
+            .map(|i| section_full_4096::<8>(chunk(i), f))
             .sum()
     };
-    let total = i128::from(endpoints_wide(b, body, &detail))
-        + i128::from(sum) * body as i128 / take as i128;
+    let total =
+        i128::from(endpoints_wide(b, body, f)) + i128::from(sum) * body as i128 / take as i128;
     finish4096(total, n)
 }
 
@@ -949,6 +945,66 @@ impl Stream {
             total_bytes: self.bytes,
         }
     }
+
+    /// Serialize this stream state into a portable 40-byte little-endian layout.
+    #[inline]
+    pub fn to_raw(&self) -> [u8; 40] {
+        let mut out = [0u8; 40];
+        out[0..16].copy_from_slice(&self.total.to_le_bytes());
+        out[16..24].copy_from_slice(&(self.bytes as u64).to_le_bytes());
+        let (pk, pv) = encode_pattern(self.pattern);
+        out[24..28].copy_from_slice(&pv.to_le_bytes());
+        out[28] = pk;
+        out[29] = self.family.index();
+        out[30] = self.tail_len;
+        out[31..38].copy_from_slice(&self.tail);
+        out
+    }
+
+    /// Restore a stream from its 40-byte layout, failing closed on any invalid field.
+    #[inline]
+    pub fn from_raw(raw: [u8; 40]) -> Option<Self> {
+        let total = i128::from_le_bytes(raw[0..16].try_into().ok()?);
+        let bytes = usize::try_from(u64::from_le_bytes(raw[16..24].try_into().ok()?)).ok()?;
+        let pv = u32::from_le_bytes(raw[24..28].try_into().ok()?);
+        let pattern = decode_pattern(raw[28], pv)?;
+        let family = Family::from_index(raw[29])?;
+        let tail_len = raw[30];
+        if !(2..=5).contains(&tail_len) {
+            return None;
+        }
+        let mut tail = [0u8; 7];
+        tail.copy_from_slice(&raw[31..38]);
+        Some(Self {
+            family,
+            total,
+            bytes,
+            tail,
+            tail_len,
+            pattern,
+        })
+    }
+}
+
+#[inline]
+const fn encode_pattern(pattern: Option<Pattern>) -> (u8, u32) {
+    match pattern {
+        None => (0, 0),
+        Some(Pattern::Digit) => (1, 0),
+        Some(Pattern::Byte(b)) => (2, b as u32),
+        Some(Pattern::Scalar(ch)) => (3, ch as u32),
+    }
+}
+
+#[inline]
+fn decode_pattern(kind: u8, val: u32) -> Option<Option<Pattern>> {
+    match kind {
+        0 => Some(None),
+        1 => Some(Some(Pattern::Digit)),
+        2 if val <= 127 => Some(Some(Pattern::Byte(val as u8))),
+        3 => char::from_u32(val).map(|ch| Some(Pattern::Scalar(ch))),
+        _ => None,
+    }
 }
 
 // =========================================================================
@@ -1156,6 +1212,45 @@ impl Fragment {
             sampled_bytes: self.bytes,
             total_bytes: self.bytes,
         }
+    }
+
+    /// Serialize this fragment into a portable 64-byte little-endian layout.
+    #[inline]
+    pub fn to_raw(&self) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        out[0..16].copy_from_slice(&self.interior[0].to_le_bytes());
+        out[16..32].copy_from_slice(&self.interior[1].to_le_bytes());
+        out[32..40].copy_from_slice(&(self.bytes as u64).to_le_bytes());
+        let (pk, pv) = encode_pattern(self.pattern);
+        out[40..44].copy_from_slice(&pv.to_le_bytes());
+        out[44] = pk;
+        out[45] = self.family.index();
+        out[46..51].copy_from_slice(&self.head);
+        out[51..56].copy_from_slice(&self.tail);
+        out
+    }
+
+    /// Restore a fragment from its 64-byte layout, failing closed on any invalid field.
+    #[inline]
+    pub fn from_raw(raw: [u8; 64]) -> Option<Self> {
+        let i0 = i128::from_le_bytes(raw[0..16].try_into().ok()?);
+        let i1 = i128::from_le_bytes(raw[16..32].try_into().ok()?);
+        let bytes = usize::try_from(u64::from_le_bytes(raw[32..40].try_into().ok()?)).ok()?;
+        let pv = u32::from_le_bytes(raw[40..44].try_into().ok()?);
+        let pattern = decode_pattern(raw[44], pv)?;
+        let family = Family::from_index(raw[45])?;
+        let mut head = [0u8; 5];
+        let mut tail = [0u8; 5];
+        head.copy_from_slice(&raw[46..51]);
+        tail.copy_from_slice(&raw[51..56]);
+        Some(Self {
+            family,
+            interior: [i0, i1],
+            head,
+            tail,
+            bytes,
+            pattern,
+        })
     }
 }
 

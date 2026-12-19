@@ -243,13 +243,14 @@ def sparse_from_ids(ids, ncols, ptr, active=None):
 
 def solve_cg(x, b, penalty, steps=56, tx=None, col_sq=None):
     """Jacobi-preconditioned multi-RHS damped conjugate gradients:
-    solves (X^T X + diag(penalty)) u = X^T b."""
+    solves (X^T X + diag(penalty)) u = X^T b.
+    Accepts 1D (n_cols,) or 2D (n_cols, n_rhs) penalty."""
     if tx is None:
         tx = x.T.tocsr()
     if col_sq is None:
         col_sq = np.asarray(tx.multiply(tx).sum(axis=1)).ravel()
-    inv = (1.0 / (col_sq.astype(np.float64) + penalty.astype(np.float64)))[:, None]
-    pen = penalty.astype(np.float64)[:, None]
+    pen = penalty.astype(np.float64)[:, None] if penalty.ndim == 1 else penalty.astype(np.float64)
+    inv = 1.0 / (col_sq.astype(np.float64)[:, None] + pen)
     rhs = (tx @ b).astype(np.float64)
     u = np.zeros_like(rhs)
     r = rhs.copy()
@@ -268,6 +269,15 @@ def solve_cg(x, b, penalty, steps=56, tx=None, col_sq=None):
         d = z + d * (new / np.maximum(norm, 1e-30))[None, :]
         norm = new
     return u.astype(np.float32)
+
+
+def rel_huber_weights(w_vec, abs_err, y_scale, delta_rel=0.03):
+    """Scale-invariant relative Huber weights preserving the mean weight scale."""
+    e_rel = abs_err / y_scale
+    mult = 1.0 / np.sqrt(np.maximum(e_rel / np.float32(delta_rel), np.float32(1.0)))
+    rw = (w_vec * mult).astype(np.float32)
+    rw *= np.float32(float(w_vec.mean()) / max(float(rw.mean()), 1e-6))
+    return rw
 
 
 class UniqueIndex64:
@@ -513,6 +523,10 @@ def main():
 
     # 2. Fit Stage-1 for ALL 18 exact-span families first (used both for exact orthonormal 5-RHS Six CG
     #    and for shrunk NNLS priors on the 8 total-only/proxy families!)
+    y19_mean = truth[:, list(EXACT)].mean(axis=1, keepdims=True).astype(np.float32)
+    y_univ_dual = np.vstack([y19_mean, y19_mean - 1.0])
+    y_scale_dual = np.maximum(np.abs(y_univ_dual[:, 0]), np.float32(10.0))
+
     span_cols = np.empty((n_cols_s1, len(span_fams)), dtype=np.float32)
     pen_span = np.repeat(np.array([0.3, 0.9, 1.2, 1.5], np.float32), [GROUPS, PAIR_COUNT, S3, S4])
 
@@ -532,6 +546,15 @@ def main():
             inits[:, ci] = np.concatenate([p_init, i3, i4])
         ry = (yb - x_raw @ inits) * w_vec[:, None]
         cols = inits + solve_cg(x_w, ry, pen_span, steps=56, tx=tx_w, col_sq=col_sq_w)
+        # 1 round of scale-invariant relative Huber-IRLS (delta_rel = 0.03) to curb calibration outliers.
+        pred = x_raw @ cols
+        rw = rel_huber_weights(w_vec, np.abs(yb - pred).mean(axis=1), y_scale_dual, delta_rel=0.03)
+        x_i = x_raw.copy()
+        x_i.data *= rw.repeat(np.diff(x_i.indptr))
+        tx_i = x_i.T.tocsr()
+        csq_i = np.asarray(tx_i.multiply(tx_i).sum(axis=1)).ravel()
+        cols = cols + solve_cg(x_i, (yb - pred) * rw[:, None], pen_span, steps=36, tx=tx_i, col_sq=csq_i)
+        del x_i, tx_i, csq_i, pred
         for ci, fi in enumerate(batch):
             si = start + ci
             col = cols[:, ci]
@@ -550,8 +573,6 @@ def main():
         print(f"  Fitted exact-span Stage-1 {[PROFILES[i][0] for i in batch]} in {time.monotonic()-tb:.1f}s")
 
     # 3. Fit universal Stage-1 prior + shrunk NNLS exact-span priors for the 8 total-only/proxy families!
-    y19_mean = truth[:, list(EXACT)].mean(axis=1, keepdims=True).astype(np.float32)
-    y_univ_dual = np.vstack([y19_mean, y19_mean - 1.0])
     iu = np.concatenate([pair_init_u, m3_u, m4_u]).astype(np.float32)
     cu = iu + solve_cg(x_w, (y_univ_dual - x_raw @ iu[:, None]) * w_vec[:, None], pen_span, steps=56, tx=tx_w, col_sq=col_sq_w).ravel()
     univ_prior = np.concatenate([pair_init_u, cu[off : off + S3], cu[off + S3 :]]).astype(np.float32)
@@ -573,6 +594,14 @@ def main():
         print(f"    Shrunk-NNLS {PROFILES[fi][0]:15s}: cal_wape={wape_nn*100:5.2f}%, alpha={alpha:.3f} | {top_s}")
     ry_p = (yb_p - x_raw @ inits_p) * w_vec[:, None]
     cols_p = inits_p + solve_cg(x_w, ry_p, pen_proxy, steps=56, tx=tx_w, col_sq=col_sq_w)
+    pred_p = x_raw @ cols_p
+    rw_p = rel_huber_weights(w_vec, np.abs(yb_p - pred_p).mean(axis=1), y_scale_dual, delta_rel=0.03)
+    x_ip = x_raw.copy()
+    x_ip.data *= rw_p.repeat(np.diff(x_ip.indptr))
+    tx_ip = x_ip.T.tocsr()
+    csq_ip = np.asarray(tx_ip.multiply(tx_ip).sum(axis=1)).ravel()
+    cols_p = cols_p + solve_cg(x_ip, (yb_p - pred_p) * rw_p[:, None], pen_proxy, steps=36, tx=tx_ip, col_sq=csq_ip)
+    del x_ip, tx_ip, csq_ip, pred_p
     for ci, fi in enumerate(total_only_fams):
         col = cols_p[:, ci]
         pf = col[COARSE] + col[GROUPS:off]
@@ -607,7 +636,9 @@ def main():
     r_tot_18 = r_tot_all[:, span_fams]
     r_proj5 = (r_tot_18 @ v_orth5).astype(np.float32)
     ry6 = (r_proj5 - x6 @ u_init5) * w_vec[:, None]
-    u_sol5 = u_init5 + solve_cg(x6_w, ry6, np.full(S6, 2.0, np.float32), steps=56)
+    # SNR-matched adaptive per-mode penalties across the 5 orthonormal Six modes.
+    pen_six = np.broadcast_to(np.array([1.2, 1.8, 2.5, 3.5, 4.5], np.float32)[None, :], (S6, RANK6)).copy()
+    u_sol5 = u_init5 + solve_cg(x6_w, ry6, pen_six, steps=56)
     del x6, x6_w, ry6, r_proj5
 
     u6_q, sc6 = quantize_bits(u_sol5, valid6, BITS6)
