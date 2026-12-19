@@ -4,13 +4,23 @@ A synchronous, offline WebAssembly estimator for browsers and Node 18+.
 The package includes WebAssembly and makes no network requests.
 
 ```js
-import { Estimator, estimate, families } from "tocolo-light";
+import { Estimator, V3Estimator, estimate, estimateV3, families } from "tocolo-light";
 
 const counter = new Estimator("gpt-4o", "balanced");
 console.log(counter.tokens("hello world"));
 console.log(counter.estimate("こんにちは"));
 console.log(estimate("123456", "qwen3"));
 console.log(families());
+
+// Unified all-26 v3 engine in Node (6-byte context, selective mode, streaming, O(1) splicing)
+const v3 = new V3Estimator("claude-modern", "selective");
+console.log(v3.tokensBatch(["hello world", "fn main() {}", "中文🚀"]));
+console.log(v3.fits("hello world", 10), v3.truncate("The quick brown fox...", 4));
+const stream = v3.stream();
+stream.push("hello ");
+stream.push("world");
+const frag = v3.prepare("system prompt\n").join(v3.prepare("user query"));
+console.log(stream.tokens(), frag.tokens());
 ```
 
 CommonJS can use `require("tocolo-light")`. For an unbundled browser app,

@@ -4,13 +4,23 @@ Estimate raw text tokens locally with an embedded native library. No tokenizers,
 API keys, downloads or third-party runtime dependencies. Python 3.10 or later.
 
 ```python
-from tocolo_light import Estimator, estimate, families
+from tocolo_light import Estimator, V3Estimator, estimate, estimate_v3, families
 
 print(estimate("hello world"))
 counter = Estimator("gpt-4o", mode="balanced")
 print(counter.tokens("hello world"))
 print(counter.estimate("こんにちは").sampled_bytes)
 print(families())
+
+# Unified all-26 v3 engine (6-byte context, selective mode, batch, truncate, stream, fragment)
+v3 = V3Estimator("claude-modern", mode="selective")
+print(v3.tokens_batch(["hello world", "fn main() {}", "中文🚀"]))
+print(v3.fits("hello world", 10), v3.truncate("The quick brown fox...", 4))
+stream = v3.stream()
+stream.push("hello ")
+stream.push("world")
+frag = v3.prepare("system prompt\n").join(v3.prepare("user query"))
+print(stream.tokens(), frag.tokens())
 ```
 
 Resolve the model once for repeated calls. Modes are `tiny` (32 bytes), `fast` (256 bytes),

@@ -10,16 +10,18 @@ tokenizer files, model weights, network access or credentials.
 **`tocolo_light::v3` is the new unified all-26 frontier engine** (default mode
 `Mode::Selective`, 12.77 MiB total embedded tables across all 26 model families
 including Claude, Gemini, and Grok — 2.6 MiB smaller than `v2`, powered by
-shared-tag full-rank `Pair + Tri + Four` and a single-load bit-packed Rank-5
-`Six` basis). On held-out `policy19`, `v3` achieves **19/19 exact families ≤ 5%
-WAPE** on both everyday (**2.30%** `Selective` / **2.01%** `Balanced` @ 612 ns)
-and longform (**1.87%** `Selective` / **1.83%** `Balanced`, max 4.07% on `kimi`,
-90.4% within-5%), **2.01% / 1.22%** on the 7 proxy families (99.4% within-5% on
-longform), and **3.11%** on `challenge10` (down from 14.14% in `v2` and 56.44%
-for `chars / 4`). It also adds zero-allocation `v3::Stream`, O(1) associative
-`v3::Fragment` (~41 ns join, ~125 ns 53 KB prompt splice), single-pass O(budget)
-`truncate` (~2.36 µs on 53 KB → 512 tokens) and `chunks`, plus additive `v3`
-support across CLI (`--v3`, `--truncate`) and all 9 language bindings.
+shared-tag full-rank `Pair + Tri + Four` with scale-invariant relative
+Huber-IRLS and a single-load bit-packed Rank-5 `Six` basis). On held-out
+`policy19`, `v3` achieves **19/19 exact families ≤ 5% WAPE** on both everyday
+(**2.30%** `Selective` / **1.99%** `Balanced` @ 623 ns) and longform (**1.96%**
+`Selective` / **1.93%** `Balanced`, **all 19/19 ≤ 3.97%**, `Full` **1.52%** /
+93.8% within-5%), **1.97% / 1.28%** on the 7 proxy families (98.8% within-5% on
+longform), **2.65%** on `read18`, and **3.11%** on `challenge10` (down from
+14.14% in `v2` and 56.44% for `chars / 4`). It also provides handle-free
+zero-allocation `v3::Stream` (40 B) and O(1) associative `v3::Fragment` (64 B,
+~43 ns join, ~127 ns 53 KB prompt splice), single-pass O(budget) `truncate`
+(~2.4 µs on 53 KB → 512 tokens) and `chunks`, plus full additive `v3` parity
+across CLI (`--v3`, `--fits`, `--truncate`) and all 9 language bindings.
 [See the v3 architecture, benchmarks, and Cargo features.](docs/v3.md)
 
 ```rust
