@@ -37,6 +37,9 @@ public final class Estimator {
         int tocolo_light_v1_resolve(byte[] name, SizeT length);
         Pointer tocolo_light_v1_family_name(int id);
         int tocolo_light_v1_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
+        int tocolo_light_v3_resolve(byte[] name, SizeT length);
+        int tocolo_light_v3_resolve_loose(byte[] name, SizeT length);
+        Pointer tocolo_light_v3_profile_name(int id);
         int tocolo_light_v3_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
         int tocolo_light_v3_stream_init(int id, byte[] state);
@@ -110,20 +113,35 @@ public final class Estimator {
         public String quality() { return "estimate"; }
     }
 
-    /** Unified all-26 v3 estimator (defaults to o200k and SELECTIVE). */
+    /** Unified all-26 (+ universal) v3 estimator (defaults to universal and SELECTIVE). */
     public static final class V3 {
         private final int id;
         private final String family;
         private final V3Mode mode;
 
-        public V3() { this("o200k", V3Mode.SELECTIVE); }
+        private V3(int id, V3Mode mode) {
+            this.id = id;
+            this.mode = mode;
+            this.family = LIBRARY.tocolo_light_v3_profile_name(id).getString(0, "US-ASCII");
+        }
+
+        public V3() { this("universal", V3Mode.SELECTIVE); }
         public V3(String model) { this(model, V3Mode.SELECTIVE); }
         public V3(String model, V3Mode mode) {
             this.mode = Objects.requireNonNull(mode);
             Utf8 input = encode(model);
-            id = LIBRARY.tocolo_light_v1_resolve(input.data(), new SizeT(input.length()));
+            id = LIBRARY.tocolo_light_v3_resolve(input.data(), new SizeT(input.length()));
             if (id < 0) throw new IllegalArgumentException("Unknown Tocolo Light model or family");
-            family = LIBRARY.tocolo_light_v1_family_name(id).getString(0, "US-ASCII");
+            family = LIBRARY.tocolo_light_v3_profile_name(id).getString(0, "US-ASCII");
+        }
+
+        public static V3 forModel(String model) { return forModel(model, V3Mode.SELECTIVE); }
+        public static V3 forModel(String model, V3Mode mode) {
+            Objects.requireNonNull(mode);
+            Utf8 input = encode(model);
+            int id = LIBRARY.tocolo_light_v3_resolve_loose(input.data(), new SizeT(input.length()));
+            if (id < 0) throw new IllegalArgumentException("Invalid UTF-8 model name");
+            return new V3(id, mode);
         }
 
         public String family() { return family; }
@@ -186,7 +204,7 @@ public final class Estimator {
             return new V3Stream(state, family);
         }
 
-        public V3Stream() { this("o200k"); }
+        public V3Stream() { this("universal"); }
         public V3Stream(String model) {
             V3 est = new V3(model, V3Mode.FULL);
             V3Stream s = est.stream();
@@ -235,7 +253,7 @@ public final class Estimator {
             return new V3Fragment(state, id, family);
         }
 
-        public V3Fragment(String text) { this(text, "o200k"); }
+        public V3Fragment(String text) { this(text, "universal"); }
         public V3Fragment(String text, String model) {
             V3 est = new V3(model, V3Mode.FULL);
             V3Fragment f = est.prepare(text);

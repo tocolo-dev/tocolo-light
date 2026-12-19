@@ -58,11 +58,14 @@ public sealed class Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
         public static extern uint Version();
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Resolve(byte[] name, nuint length);
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr FamilyName(int id);
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve_loose", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ResolveLoose(byte[] name, nuint length);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_profile_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr ProfileName(int id);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Count(int id, Mode mode, byte[] text, nuint length, out Result result);
@@ -79,7 +82,7 @@ public readonly record struct V3Estimate(
     public bool Sampled => SampledBytes < TotalBytes;
 }
 
-/// <summary>Unified all-26 v3 raw-text estimator (defaults to o200k and Selective).</summary>
+/// <summary>Unified all-26 (+ universal) v3 raw-text estimator (defaults to universal and Selective).</summary>
 public sealed class V3Estimator
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -87,16 +90,34 @@ public sealed class V3Estimator
     public string Family { get; }
     public V3Mode Mode { get; }
 
-    public V3Estimator(string model = "o200k", V3Mode mode = V3Mode.Selective)
+    private V3Estimator(int id, V3Mode mode)
+    {
+        _id = id;
+        Family = Marshal.PtrToStringUTF8(NativeV3.ProfileName(id))
+            ?? throw new InvalidOperationException("Missing Tocolo Light profile");
+        Mode = mode;
+    }
+
+    public V3Estimator(string model = "universal", V3Mode mode = V3Mode.Selective)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (NativeV3.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] name = Utf8.GetBytes(model);
         _id = NativeV3.Resolve(name, (nuint)name.Length);
         if (_id < 0) throw new ArgumentException("Unknown Tocolo Light model or family", nameof(model));
-        Family = Marshal.PtrToStringUTF8(NativeV3.FamilyName(_id))
-            ?? throw new InvalidOperationException("Missing Tocolo Light family");
+        Family = Marshal.PtrToStringUTF8(NativeV3.ProfileName(_id))
+            ?? throw new InvalidOperationException("Missing Tocolo Light profile");
         Mode = mode;
+    }
+
+    public static V3Estimator ForModel(string model, V3Mode mode = V3Mode.Selective)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (NativeV3.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
+        byte[] name = Utf8.GetBytes(model);
+        int id = NativeV3.ResolveLoose(name, (nuint)name.Length);
+        if (id < 0) throw new ArgumentException("Invalid UTF-8 model name", nameof(model));
+        return new V3Estimator(id, mode);
     }
 
     public V3Estimate Estimate(string text)
@@ -144,11 +165,14 @@ public sealed class V3Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
         public static extern uint Version();
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Resolve(byte[] name, nuint length);
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr FamilyName(int id);
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve_loose", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ResolveLoose(byte[] name, nuint length);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_profile_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr ProfileName(int id);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int CountV3(int id, V3Mode mode, byte[] text, nuint length, out Result result);
@@ -197,7 +221,7 @@ public sealed class V3Stream
         return new V3Stream(state, family);
     }
 
-    public V3Stream(string model = "o200k")
+    public V3Stream(string model = "universal")
     {
         var est = new V3Estimator(model, V3Mode.Full);
         var s = est.Stream();
@@ -247,7 +271,7 @@ public sealed class V3Fragment
         return new V3Fragment(state, id, family);
     }
 
-    public V3Fragment(string text, string model = "o200k")
+    public V3Fragment(string text, string model = "universal")
     {
         var est = new V3Estimator(model, V3Mode.Full);
         var f = est.Prepare(text);

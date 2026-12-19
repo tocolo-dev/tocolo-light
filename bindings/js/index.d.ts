@@ -17,8 +17,12 @@ export declare class Estimator {
   tokens(text: string | Uint8Array): number;
   estimate(text: string | Uint8Array): Estimate;
 }
+export interface V3Options {
+  readonly strict?: boolean;
+}
 export declare class V3Estimator {
-  constructor(model?: string, mode?: V3Mode);
+  constructor(model?: string, mode?: V3Mode, options?: V3Options);
+  static forModel(model: string, mode?: V3Mode): V3Estimator;
   readonly family: string;
   readonly mode: V3Mode;
   tokens(text: string | Uint8Array): number;
@@ -34,6 +38,7 @@ export declare class V3Estimator {
 }
 export declare class V3Stream {
   constructor(model?: string);
+  static forModel(model: string): V3Stream;
   readonly family: string;
   copy(): V3Stream;
   push(chunk: string | Uint8Array): number;
@@ -41,11 +46,13 @@ export declare class V3Stream {
 }
 export declare class V3Fragment {
   constructor(text: string | Uint8Array, model?: string);
+  static forModel(text: string | Uint8Array, model: string): V3Fragment;
   readonly family: string;
   join(other: V3Fragment): V3Fragment;
   splice(insert: string | Uint8Array, suffix: V3Fragment): number;
   tokens(): number;
 }
 export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode): Estimate;
-export declare function estimateV3(text: string | Uint8Array, model?: string, mode?: V3Mode): Estimate;
+export declare function estimateV3(text: string | Uint8Array, model?: string, mode?: V3Mode, options?: V3Options): Estimate;
+export declare function tokensV3(text: string | Uint8Array, model?: string, mode?: V3Mode, options?: V3Options): number;
 export declare function families(): string[];

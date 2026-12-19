@@ -80,22 +80,29 @@ public struct V3Estimate: Sendable {
     public var sampled: Bool { sampledBytes < totalBytes }
 }
 
-/// Unified all-26 v3 estimator (defaults to o200k and .selective).
+/// Unified all-26 (+ universal) v3 estimator (defaults to universal and .selective).
 public struct V3Estimator: Sendable {
     private let id: Int32
     public let family: String
     public let mode: V3Mode
 
-    public init(model: String = "o200k", mode: V3Mode = .selective) throws {
+    public init(model: String = "universal", mode: V3Mode = .selective, strict: Bool = true) throws {
         guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
         var model = model
-        let resolved = model.withUTF8 { tocolo_light_v1_resolve($0.baseAddress, $0.count) }
-        guard resolved >= 0, let name = tocolo_light_v1_family_name(resolved) else {
+        let resolved = model.withUTF8 { bytes in
+            strict ? tocolo_light_v3_resolve(bytes.baseAddress, bytes.count)
+                   : tocolo_light_v3_resolve_loose(bytes.baseAddress, bytes.count)
+        }
+        guard resolved >= 0, let name = tocolo_light_v3_profile_name(resolved) else {
             throw LightError.unknownModel
         }
         id = resolved
         self.mode = mode
         family = String(cString: name)
+    }
+
+    public static func forModel(_ model: String, mode: V3Mode = .selective) throws -> V3Estimator {
+        try V3Estimator(model: model, mode: mode, strict: false)
     }
 
     public func estimate(_ text: String) throws -> V3Estimate {
@@ -158,8 +165,8 @@ public struct V3Stream: Sendable {
         _ = tocolo_light_v3_stream_init(id, &state)
     }
 
-    public init(model: String = "o200k") throws {
-        let est = try V3Estimator(model: model, mode: .full)
+    public init(model: String = "universal", strict: Bool = true) throws {
+        let est = try V3Estimator(model: model, mode: .full, strict: strict)
         self = est.stream()
     }
 
@@ -208,8 +215,8 @@ public struct V3Fragment: Sendable {
         self.state = state
     }
 
-    public init(_ text: String, model: String = "o200k") throws {
-        let est = try V3Estimator(model: model, mode: .full)
+    public init(_ text: String, model: String = "universal", strict: Bool = true) throws {
+        let est = try V3Estimator(model: model, mode: .full, strict: strict)
         self = try est.prepare(text)
     }
 

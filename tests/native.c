@@ -67,4 +67,15 @@ int main(void) {
     assert(tocolo_light_v3_fragment_join(&f1, &f2, &fj) == 0);
     assert(tocolo_light_v3_fragment_tokens(&fj, &ftok) == 0);
     assert(ftok == v3.tokens);
+
+    /* Universal profile (26), shorthands, and loose resolution. */
+    assert(tocolo_light_v3_resolve((const uint8_t *)"universal", 9) == TOCOLO_LIGHT_UNIVERSAL);
+    assert(tocolo_light_v3_resolve((const uint8_t *)"auto", 4) == TOCOLO_LIGHT_UNIVERSAL);
+    assert(tocolo_light_v3_resolve((const uint8_t *)"gpt", 3) == id);
+    assert(strcmp(tocolo_light_v3_profile_name(TOCOLO_LIGHT_UNIVERSAL), "universal") == 0);
+    assert(tocolo_light_v3_resolve_loose((const uint8_t *)"gpt-6-mini", 10) == id);
+    assert(tocolo_light_v3_resolve_loose((const uint8_t *)"future-llm-2028", 15) == TOCOLO_LIGHT_UNIVERSAL);
+    assert(tocolo_light_v3_estimate(TOCOLO_LIGHT_UNIVERSAL, TOCOLO_LIGHT_SELECTIVE,
+                                    (const uint8_t *)"hello world", 11, &v3) == 0);
+    assert(v3.tokens >= 2 && v3.sampled_bytes == 11);
 }

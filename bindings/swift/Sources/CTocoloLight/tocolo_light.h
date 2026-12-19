@@ -12,6 +12,7 @@ extern "C" {
 #define TOCOLO_LIGHT_V3_METHOD "tocolo-light-v3"
 enum { TOCOLO_LIGHT_BALANCED = 0, TOCOLO_LIGHT_FAST = 1, TOCOLO_LIGHT_FULL = 2,
        TOCOLO_LIGHT_TINY = 3, TOCOLO_LIGHT_SELECTIVE = 4 };
+enum { TOCOLO_LIGHT_UNIVERSAL = 26 };
 enum { TOCOLO_LIGHT_OK = 0, TOCOLO_LIGHT_UNKNOWN_FAMILY = -1,
        TOCOLO_LIGHT_INVALID_UTF8 = -2, TOCOLO_LIGHT_INVALID_MODE = -3,
        TOCOLO_LIGHT_INVALID_BUFFER = -4 };
@@ -41,8 +42,15 @@ int32_t tocolo_light_v1_estimate_valid_utf8(int32_t id, int32_t mode,
                                             const uint8_t *data, size_t len,
                                             tocolo_light_result *out);
 
-/* Unified all-26 v3 estimator (modes 0..=4, including TOCOLO_LIGHT_SELECTIVE).
-   Resolves family IDs with tocolo_light_v1_resolve. Same memory contract as v1. */
+/* Unified all-26 (+ TOCOLO_LIGHT_UNIVERSAL = 26) v3 estimator.
+   tocolo_light_v3_resolve accepts all v1 names plus "universal"/"auto" (-> 26).
+   tocolo_light_v3_resolve_loose never returns UNKNOWN_FAMILY: it trims ASCII
+   whitespace, tries exact lookup and provider/family prefix heuristics, and
+   falls back to TOCOLO_LIGHT_UNIVERSAL. */
+int32_t tocolo_light_v3_resolve(const uint8_t *model, size_t len);
+int32_t tocolo_light_v3_resolve_loose(const uint8_t *model, size_t len);
+const char *tocolo_light_v3_profile_name(int32_t id);
+
 int32_t tocolo_light_v3_estimate(int32_t id, int32_t mode, const uint8_t *data,
                                  size_t len, tocolo_light_result *out);
 

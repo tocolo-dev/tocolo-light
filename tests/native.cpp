@@ -49,5 +49,17 @@ int main(int argc, char **argv) {
     invalid([] { Estimator("unknown"); });
     invalid([] { Estimator("o200k", static_cast<Mode>(4)); });
     invalid([] { Estimator().tokens("\xff"); });
+    // Exercise C++ V3Estimator universal default, shorthands, and loose for_model.
+    V3Estimator univ;
+    assert(univ.family() == "universal" && univ.tokens("hello world") >= 2);
+    assert(V3Estimator("gpt").family() == "o200k");
+    assert(V3Estimator("claude").family() == "claude-modern");
+    assert(V3Estimator::for_model("gpt-6-2027").family() == "o200k");
+    assert(V3Estimator::for_model("future-unknown").family() == "universal");
+    V3Stream ust;
+    assert(ust.push("hello world") >= 2);
+    V3Fragment ufa("universal", "hello ");
+    V3Fragment ufb("auto", "world");
+    assert(ufa.join(ufb).tokens() == ust.tokens());
     std::cout << "C and C++ OK · " << rows << " vectors\n";
 }

@@ -129,12 +129,12 @@ type V3Estimator struct {
 	mode V3Mode
 }
 
-// NewV3 resolves a model or canonical family once for the unified v3 engine.
+// NewV3 resolves a model, shorthand, "universal", or "auto" once for the unified v3 engine.
 func NewV3(model string, mode V3Mode) (V3Estimator, error) {
 	if mode < V3Balanced || mode > V3Selective {
 		return V3Estimator{}, errors.New("tocolo-light: invalid v3 mode")
 	}
-	id := C.tocolo_light_v1_resolve(pointer(model), C.size_t(len(model)))
+	id := C.tocolo_light_v3_resolve(pointer(model), C.size_t(len(model)))
 	runtime.KeepAlive(model)
 	if id < 0 {
 		return V3Estimator{}, errors.New("tocolo-light: invalid model or family")
@@ -142,9 +142,31 @@ func NewV3(model string, mode V3Mode) (V3Estimator, error) {
 	return V3Estimator{id, mode}, nil
 }
 
-// Family returns the resolved canonical family name.
+// NewV3Universal returns the model-agnostic Universal v3 estimator.
+func NewV3Universal(mode V3Mode) (V3Estimator, error) {
+	if mode < V3Balanced || mode > V3Selective {
+		return V3Estimator{}, errors.New("tocolo-light: invalid v3 mode")
+	}
+	return V3Estimator{C.TOCOLO_LIGHT_UNIVERSAL, mode}, nil
+}
+
+// NewV3Loose flexibly resolves any UTF-8 model string via exact match, prefix
+// heuristics, and fallback to the model-agnostic Universal profile.
+func NewV3Loose(model string, mode V3Mode) (V3Estimator, error) {
+	if mode < V3Balanced || mode > V3Selective {
+		return V3Estimator{}, errors.New("tocolo-light: invalid v3 mode")
+	}
+	id := C.tocolo_light_v3_resolve_loose(pointer(model), C.size_t(len(model)))
+	runtime.KeepAlive(model)
+	if id < 0 {
+		return V3Estimator{}, errors.New("tocolo-light: invalid UTF-8 model name")
+	}
+	return V3Estimator{id, mode}, nil
+}
+
+// Family returns the resolved canonical profile name ("universal" or family name).
 func (e V3Estimator) Family() string {
-	return C.GoString(C.tocolo_light_v1_family_name(e.id))
+	return C.GoString(C.tocolo_light_v3_profile_name(e.id))
 }
 
 func (e V3Estimator) count(text string) (C.tocolo_light_result, error) {

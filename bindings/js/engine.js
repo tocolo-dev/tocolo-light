@@ -39,6 +39,20 @@ function write(text) {
   return text.byteLength;
 }
 
+function profileName(id) {
+  const fn = typeof wasm.tocolo_light_v3_profile_name === "function"
+    ? wasm.tocolo_light_v3_profile_name : wasm.tocolo_light_v1_family_name;
+  const ptr = fn(id);
+  if (!ptr) return null;
+  const data = new Uint8Array(wasm.memory.buffer, ptr, 32);
+  return decoder.decode(data.subarray(0, data.indexOf(0)));
+}
+
+function isWellFormedString(text) {
+  return typeof text.isWellFormed === "function"
+    ? text.isWellFormed() : !/[\uD800-\uDFFF]/u.test(text);
+}
+
 function familyName(id) {
   const ptr = wasm.tocolo_light_v1_family_name(id);
   if (!ptr) return null;
@@ -104,19 +118,30 @@ class V3Estimator {
   #id;
   #mode;
   #family;
-  constructor(model = "o200k", mode = "selective") {
+  constructor(model = "universal", mode = "selective", options) {
     if (typeof model !== "string") throw new TypeError("Expected a model or family name");
     this.#mode = v3Modes.indexOf(mode);
     if (this.#mode < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
+    const strict = options === undefined ? true : options.strict !== false;
     init();
     if (typeof wasm.tocolo_light_v3_estimate !== "function") {
       throw new Error("WebAssembly module was built without v3 support");
     }
+    const resolver = strict
+      ? (typeof wasm.tocolo_light_v3_resolve === "function"
+        ? wasm.tocolo_light_v3_resolve : wasm.tocolo_light_v1_resolve)
+      : wasm.tocolo_light_v3_resolve_loose;
+    if (typeof resolver !== "function") {
+      throw new Error("WebAssembly module was built without loose v3 resolution");
+    }
     const length = write(model);
-    this.#id = wasm.tocolo_light_v1_resolve(scratch + 16, length);
+    this.#id = resolver(scratch + 16, length);
     bytes.fill(0, 0, length);
     if (this.#id < 0) throw new RangeError("Unknown Tocolo Light model or family");
-    this.#family = familyName(this.#id);
+    this.#family = profileName(this.#id);
+  }
+  static forModel(model, mode = "selective") {
+    return new V3Estimator(model, mode, { strict: false });
   }
   get family() { return this.#family; }
   get mode() { return v3Modes[this.#mode]; }
@@ -147,6 +172,10 @@ class V3Estimator {
   fits(text, maxTokens) {
     if (!Number.isInteger(maxTokens) || maxTokens < 0)
       throw new RangeError("Expected a non-negative integer maxTokens");
+    if (typeof text === "string") {
+      if (!isWellFormedString(text)) throw new TypeError("Unpaired UTF-16 surrogate");
+      if (text.length * 3 <= maxTokens) return true;
+    }
     return this.#count(text, false) <= maxTokens;
   }
   prefixWithinTokens(text, maxTokens) {
@@ -205,7 +234,7 @@ function readU64() {
 class V3Stream {
   #state;
   #family;
-  constructor(model = "o200k", internalState, internalFamily) {
+  constructor(model = "universal", internalState, internalFamily) {
     if (model === INTERNAL) {
       this.#state = internalState;
       this.#family = internalFamily;
@@ -215,6 +244,9 @@ class V3Stream {
     const s = est.stream();
     this.#state = s.#state;
     this.#family = s.#family;
+  }
+  static forModel(model) {
+    return V3Estimator.forModel(model, "full").stream();
   }
   static _fromId(id, family) {
     if (typeof wasm.tocolo_light_v3_stream_init !== "function") {
@@ -270,7 +302,7 @@ class V3Fragment {
   #state;
   #id;
   #family;
-  constructor(text, model = "o200k", internalId, internalFamily) {
+  constructor(text, model = "universal", internalId, internalFamily) {
     if (text === INTERNAL) {
       this.#state = model;
       this.#id = internalId;
@@ -282,6 +314,9 @@ class V3Fragment {
     this.#state = frag.#state;
     this.#id = frag.#id;
     this.#family = frag.#family;
+  }
+  static forModel(text, model) {
+    return V3Estimator.forModel(model, "full").prepare(text);
   }
   static _prepare(id, family, text) {
     if (typeof wasm.tocolo_light_v3_fragment_prepare !== "function") {
@@ -339,6 +374,22 @@ class V3Fragment {
   }
 }
 
-function estimateV3(text, model, mode) {
-  return new V3Estimator(model, mode).estimate(text);
+let defaultV3;
+function getDefaultV3() {
+  if (!defaultV3) defaultV3 = new V3Estimator("universal", "selective");
+  return defaultV3;
+}
+
+function estimateV3(text, model = "universal", mode = "selective", options) {
+  if (model === "universal" && mode === "selective" && options === undefined) {
+    return getDefaultV3().estimate(text);
+  }
+  return new V3Estimator(model, mode, options).estimate(text);
+}
+
+function tokensV3(text, model = "universal", mode = "selective", options) {
+  if (model === "universal" && mode === "selective" && options === undefined) {
+    return getDefaultV3().tokens(text);
+  }
+  return new V3Estimator(model, mode, options).tokens(text);
 }

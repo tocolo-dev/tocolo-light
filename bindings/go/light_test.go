@@ -137,4 +137,20 @@ func TestV3(t *testing.T) {
 	if _, err := fa.Join(otherFrag); err == nil {
 		t.Fatal("expected cross-family join error")
 	}
+	u, err := NewV3Universal(V3Selective)
+	if err != nil || u.Family() != "universal" {
+		t.Fatalf("unexpected universal: %v %v", u.Family(), err)
+	}
+	if n, err := u.Tokens("hello world"); err != nil || n < 2 {
+		t.Fatalf("universal tokens: %d %v", n, err)
+	}
+	if loose1, err := NewV3Loose("gpt-6-2027", V3Selective); err != nil || loose1.Family() != "o200k" {
+		t.Fatalf("loose gpt: %v %v", loose1.Family(), err)
+	}
+	if loose2, err := NewV3Loose("unknown-2028", V3Selective); err != nil || loose2.Family() != "universal" {
+		t.Fatalf("loose fallback: %v %v", loose2.Family(), err)
+	}
+	if sh, err := NewV3("gemini", V3Selective); err != nil || sh.Family() != "gemini4" {
+		t.Fatalf("shorthand gemini: %v %v", sh.Family(), err)
+	}
 }

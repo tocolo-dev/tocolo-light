@@ -163,6 +163,62 @@ pub unsafe extern "C" fn tocolo_light_v1_estimate_valid_utf8(
 }
 
 #[cfg(feature = "v3")]
+static UNIVERSAL_NAME: [u8; 10] = *b"universal\0";
+
+/// Return the canonical profile name for v3 (`0..26` family names, `26` = `"universal"`),
+/// or NULL if `id` is out of range.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub extern "C" fn tocolo_light_v3_profile_name(id: i32) -> *const c_char {
+    if id == i32::from(light::v3::UNIVERSAL_INDEX) {
+        UNIVERSAL_NAME.as_ptr().cast()
+    } else {
+        tocolo_light_v1_family_name(id)
+    }
+}
+
+/// Strictly resolve a v3 model ID, family shorthand, `"universal"`, or `"auto"`.
+/// Returns `0..25` for a specific family, `26` (`TOCOLO_LIGHT_UNIVERSAL`) for
+/// `"universal"`/`"auto"`, or a negative error code.
+///
+/// # Safety
+/// Pass the UTF-8 identifier in a readable buffer as specified in the C header.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_resolve(data: *const u8, len: usize) -> i32 {
+    // SAFETY: inherited from the caller.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let Ok(id) = str::from_utf8(raw) else {
+        return BAD_UTF8;
+    };
+    light::v3::Profile::resolve(id).map_or(BAD_FAMILY, |profile| i32::from(profile.index()))
+}
+
+/// Flexibly resolve any UTF-8 model string for v3 without failing on unknown names:
+/// trims ASCII whitespace, tries exact lookup and provider/family prefix heuristics,
+/// and falls back to `TOCOLO_LIGHT_UNIVERSAL` (`26`). Only fails on invalid buffers
+/// or invalid UTF-8.
+///
+/// # Safety
+/// Pass the UTF-8 identifier in a readable buffer as specified in the C header.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_resolve_loose(data: *const u8, len: usize) -> i32 {
+    // SAFETY: inherited from the caller.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let Ok(id) = str::from_utf8(raw) else {
+        return BAD_UTF8;
+    };
+    i32::from(light::v3::Profile::resolve_loose(id).index())
+}
+
+#[cfg(feature = "v3")]
 unsafe fn evaluate_v3(
     id: i32,
     mode: i32,
@@ -175,7 +231,7 @@ unsafe fn evaluate_v3(
     if out.is_null() {
         return BAD_BUFFER;
     }
-    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+    let Some(profile) = u8::try_from(id).ok().and_then(v3::Profile::from_index) else {
         return BAD_FAMILY;
     };
     let mode = match mode {
@@ -200,7 +256,7 @@ unsafe fn evaluate_v3(
         };
         text
     };
-    let result = v3::Estimator::from_family(family)
+    let result = v3::Estimator::from_profile(profile)
         .with_mode(mode)
         .estimate(text);
     // SAFETY: out points to caller-owned writable storage separate from data.
@@ -261,7 +317,7 @@ unsafe fn prefix_v3(
     if out_bytes.is_null() {
         return BAD_BUFFER;
     }
-    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+    let Some(profile) = u8::try_from(id).ok().and_then(v3::Profile::from_index) else {
         return BAD_FAMILY;
     };
     // SAFETY: caller guarantees a readable input buffer for the call.
@@ -278,7 +334,7 @@ unsafe fn prefix_v3(
         };
         text
     };
-    let cut = v3::Estimator::from_family(family).prefix_within_tokens(text, max_tokens);
+    let cut = v3::Estimator::from_profile(profile).prefix_within_tokens(text, max_tokens);
     // SAFETY: out_bytes points to caller-owned writable storage separate from data.
     unsafe { out_bytes.write_unaligned(cut as u64) };
     0
@@ -344,10 +400,13 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_init(id: i32, stream: *mut Strea
     if stream.is_null() {
         return BAD_BUFFER;
     }
-    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+    let Some(profile) = u8::try_from(id)
+        .ok()
+        .and_then(light::v3::Profile::from_index)
+    else {
         return BAD_FAMILY;
     };
-    let s = light::v3::Stream::from_family(family);
+    let s = light::v3::Stream::from_profile(profile);
     // SAFETY: stream is non-null and caller-owned.
     unsafe { stream.write_unaligned(StreamV3 { bytes: s.to_raw() }) };
     0
@@ -461,7 +520,10 @@ unsafe fn fragment_prepare_v3(
     if out.is_null() {
         return BAD_BUFFER;
     }
-    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+    let Some(profile) = u8::try_from(id)
+        .ok()
+        .and_then(light::v3::Profile::from_index)
+    else {
         return BAD_FAMILY;
     };
     // SAFETY: caller guarantees readable input bytes.
@@ -478,7 +540,7 @@ unsafe fn fragment_prepare_v3(
         };
         t
     };
-    let frag = light::v3::Fragment::from_family(family, text);
+    let frag = light::v3::Fragment::from_profile(profile, text);
     // SAFETY: out points to caller-owned writable 64-byte storage.
     unsafe {
         out.write_unaligned(FragmentV3 {
@@ -791,6 +853,59 @@ mod tests {
             assert_eq!(
                 tocolo_light_v3_fragment_tokens(&bad_frag, &mut out),
                 BAD_BUFFER
+            );
+
+            // Universal profile (26) + loose resolver + profile_name checks.
+            let univ = i32::from(light::v3::UNIVERSAL_INDEX);
+            assert!(tocolo_light_v1_family_name(univ).is_null());
+            assert_eq!(
+                tocolo_light_v1_estimate(univ, 0, ptr::null(), 0, &mut ResultV1::default()),
+                BAD_FAMILY
+            );
+            assert_eq!(
+                CStr::from_ptr(tocolo_light_v3_profile_name(univ)).to_bytes(),
+                b"universal"
+            );
+            assert!(tocolo_light_v3_profile_name(univ + 1).is_null());
+            assert_eq!(tocolo_light_v3_resolve(b"universal".as_ptr(), 9), univ);
+            assert_eq!(tocolo_light_v3_resolve(b"auto".as_ptr(), 4), univ);
+            assert_eq!(tocolo_light_v3_resolve(b"gpt".as_ptr(), 3), 0);
+            assert_eq!(tocolo_light_v3_resolve(b"nope".as_ptr(), 4), BAD_FAMILY);
+            assert_eq!(
+                tocolo_light_v3_resolve_loose(b"gpt-6-mini-2027".as_ptr(), 15),
+                0
+            );
+            assert_eq!(
+                tocolo_light_v3_resolve_loose(b"future-model-x".as_ptr(), 14),
+                univ
+            );
+            assert_eq!(tocolo_light_v3_resolve_loose(b"\xff".as_ptr(), 1), BAD_UTF8);
+            let mut ures = ResultV1::default();
+            assert_eq!(
+                tocolo_light_v3_estimate(univ, 4, full.as_ptr(), full.len(), &mut ures),
+                0
+            );
+            assert_eq!(ures.tokens, light::v3::tokens(full));
+            let mut ust = StreamV3 { bytes: [0; 40] };
+            assert_eq!(tocolo_light_v3_stream_init(univ, &mut ust), 0);
+            assert_eq!(
+                tocolo_light_v3_stream_push(&mut ust, full.as_ptr(), full.len(), &mut out),
+                0
+            );
+            assert_eq!(
+                out,
+                light::v3::Estimator::universal()
+                    .with_mode(light::v3::Mode::Full)
+                    .tokens(full)
+            );
+            let mut ufr = FragmentV3 { bytes: [0; 64] };
+            assert_eq!(
+                tocolo_light_v3_fragment_prepare(univ, full.as_ptr(), full.len(), &mut ufr),
+                0
+            );
+            assert_eq!(
+                tocolo_light_v3_fragment_join(&f1, &ufr, &mut f12),
+                BAD_FAMILY
             );
         }
     }

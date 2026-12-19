@@ -72,7 +72,19 @@ if light._accelerator is not None:
 assert len(light.families()) == 26
 assert light.estimate("hello world").tokens == 2
 
-# Exercise unified all-26 v3 estimator across all modes and proxy profiles.
+# Exercise unified all-26 (+ universal) v3 estimator, shorthands, and loose fallback.
+u_res = light.estimate_v3("hello world from universal!")
+assert u_res.family == "universal" and u_res.mode == "selective" and u_res.method == "tocolo-light-v3"
+assert u_res.tokens == light.tokens_v3("hello world from universal!") == light.V3Estimator().tokens("hello world from universal!")
+assert light.V3Estimator("auto").family == "universal"
+assert light.V3Estimator("gpt").family == "o200k"
+assert light.V3Estimator("gemini").family == "gemini4"
+assert light.V3Estimator.for_model("gpt-6-mini-2027").family == "o200k"
+assert light.V3Estimator.for_model("claude-6-opus").family == "claude-modern"
+assert light.V3Estimator.for_model("completely-unknown-2028").family == "universal"
+assert light.V3Estimator("future-model", strict=False).family == "universal"
+assert light.V3Stream().family == "universal"
+assert light.V3Fragment("hello").family == "universal"
 for mode in ("selective", "balanced", "fast", "full", "tiny"):
     v3 = light.V3Estimator("claude-modern", mode)
     r3 = v3.estimate("hello world from v3!")

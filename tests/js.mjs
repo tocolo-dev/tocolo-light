@@ -31,6 +31,20 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(lib.estimate("abc").totalBytes,3);
 }
 for (const lib of [cjs, esm]) {
+  const uRes = lib.estimateV3("hello world from universal!");
+  assert.equal(uRes.family, "universal");
+  assert.equal(uRes.mode, "selective");
+  assert.equal(uRes.method, "tocolo-light-v3");
+  assert.equal(uRes.tokens, lib.tokensV3("hello world from universal!"));
+  assert.equal(new lib.V3Estimator().family, "universal");
+  assert.equal(new lib.V3Estimator("auto").family, "universal");
+  assert.equal(new lib.V3Estimator("gpt").family, "o200k");
+  assert.equal(new lib.V3Estimator("gemini").family, "gemini4");
+  assert.equal(lib.V3Estimator.forModel("gpt-6-mini-2027").family, "o200k");
+  assert.equal(lib.V3Estimator.forModel("future-unknown-2028").family, "universal");
+  assert.equal(new lib.V3Estimator("future-model", "selective", { strict: false }).family, "universal");
+  assert.equal(new lib.V3Stream().family, "universal");
+  assert.equal(new lib.V3Fragment("hi").family, "universal");
   for (const mode of ["selective", "balanced", "fast", "full", "tiny"]) {
     const v3 = new lib.V3Estimator("claude-modern", mode);
     const res = v3.estimate("hello world");
@@ -49,6 +63,8 @@ for (const lib of [cjs, esm]) {
     [o.tokens("hello world"), o.tokens("fn main() {}"), o.tokens("中文🚀")]);
   assert.equal(o.fits("hello world", 2), true);
   assert.equal(o.fits("hello world", 1), false);
+  assert.equal(o.fits("hello", 100), true);
+  assert.throws(() => o.fits("\ud800", 100), TypeError);
   const doc = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n".repeat(30);
   const cut = o.prefixWithinTokens(doc, 32);
   assert.ok(cut > 0 && cut < Buffer.byteLength(doc));

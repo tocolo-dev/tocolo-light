@@ -211,7 +211,7 @@ def javascript():
         "/* __SAMPLES__ */ []", examples
     )
     (DIST / "tocolo-light.html").write_text(html)
-    names = "{ Estimator, V3Estimator, V3Stream, V3Fragment, estimate, estimateV3, families }"
+    names = "{ Estimator, V3Estimator, V3Stream, V3Fragment, estimate, estimateV3, tokensV3, families }"
     assert json.loads((src / "package.json").read_text())["version"] == VERSION
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         stage = Path(directory)

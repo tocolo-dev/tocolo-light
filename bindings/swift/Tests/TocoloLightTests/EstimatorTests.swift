@@ -64,5 +64,11 @@ final class EstimatorTests: XCTestCase {
         let other = try V3Fragment("hi", model: "claude-modern")
         XCTAssertThrowsError(try fa.join(other))
         XCTAssertThrowsError(try V3Estimator(model: "unknown"))
+        let u = try V3Estimator()
+        XCTAssertEqual(u.family, "universal")
+        XCTAssertGreaterThanOrEqual(try u.tokens("hello world"), 2)
+        XCTAssertEqual(try V3Estimator(model: "gpt").family, "o200k")
+        XCTAssertEqual(try V3Estimator.forModel("gpt-6-2027").family, "o200k")
+        XCTAssertEqual(try V3Estimator.forModel("future-unknown").family, "universal")
     }
 }

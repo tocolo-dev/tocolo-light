@@ -112,8 +112,15 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
             return PyErr_Format(PyExc_TypeError, "expected str or UTF-8 bytes");
         }
         tocolo_light_result res;
-        int status = (trusted ? tocolo_light_v3_estimate_valid_utf8 : tocolo_light_v3_estimate)(
-            (int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
+        estimate_fn fn = trusted ? tocolo_light_v3_estimate_valid_utf8 : tocolo_light_v3_estimate;
+        int status;
+        if (size > 16384 && (!trusted || mode == TOCOLO_LIGHT_FULL)) {
+            Py_BEGIN_ALLOW_THREADS
+            status = fn((int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
+            Py_END_ALLOW_THREADS
+        } else {
+            status = fn((int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
+        }
         Py_DECREF(item);
         if (status == TOCOLO_LIGHT_INVALID_UTF8) {
             Py_DECREF(out);

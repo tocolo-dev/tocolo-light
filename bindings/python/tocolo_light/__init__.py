@@ -22,6 +22,7 @@ __all__ = [
     "estimate",
     "estimate_v3",
     "families",
+    "tokens_v3",
 ]
 
 Mode = Literal["balanced", "fast", "full", "tiny"]
@@ -63,6 +64,15 @@ def _load():
     lib.tocolo_light_v1_resolve.restype = _c.c_int32
     for fn in (lib.tocolo_light_v1_estimate, lib.tocolo_light_v1_estimate_valid_utf8):
         _configure_estimate_fn(fn)
+    for name in ("tocolo_light_v3_resolve", "tocolo_light_v3_resolve_loose"):
+        fn = getattr(lib, name, None)
+        if fn is not None:
+            fn.argtypes = [_c.c_char_p, _c.c_size_t]
+            fn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_profile_name", None)
+    if fn is not None:
+        fn.argtypes = [_c.c_int32]
+        fn.restype = _c.c_char_p
     for name in ("tocolo_light_v3_estimate", "tocolo_light_v3_estimate_valid_utf8"):
         fn = getattr(lib, name, None)
         if fn is not None:
@@ -218,23 +228,43 @@ class Estimator:
 
 
 class V3Estimator:
-    """Unified all-26 v3 estimator (defaults to o200k and selective mode)."""
+    """Unified all-26 (+ universal) v3 estimator (defaults to universal and selective mode)."""
 
     __slots__ = ("_id", "_mode", "_family")
 
-    def __init__(self, model: str = "o200k", mode: V3Mode = "selective"):
+    def __init__(
+        self,
+        model: str = "universal",
+        mode: V3Mode = "selective",
+        *,
+        strict: bool = True,
+    ):
         if not isinstance(model, str):
             raise TypeError("model must be a string")
+        if not isinstance(strict, bool):
+            raise TypeError("strict must be a bool")
         if mode not in _V3_MODES:
             raise ValueError("mode must be selective, balanced, fast, full or tiny")
         if _accelerator is None and not hasattr(_lib, "tocolo_light_v3_estimate"):
             raise RuntimeError("Loaded native library was built without v3 support")
         name = str.encode(model)
-        self._id = _lib.tocolo_light_v1_resolve(name, len(name))
+        if strict:
+            resolver = getattr(_lib, "tocolo_light_v3_resolve", _lib.tocolo_light_v1_resolve)
+        else:
+            resolver = getattr(_lib, "tocolo_light_v3_resolve_loose", None)
+            if resolver is None:
+                raise RuntimeError("Loaded native library was built without loose v3 resolution")
+        self._id = resolver(name, len(name))
         if self._id < 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
         self._mode = _V3_MODES.index(mode)
-        self._family = _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
+        namer = getattr(_lib, "tocolo_light_v3_profile_name", _lib.tocolo_light_v1_family_name)
+        self._family = namer(self._id).decode("ascii")
+
+    @classmethod
+    def for_model(cls, model: str, mode: V3Mode = "selective") -> V3Estimator:
+        """Resolve any model name flexibly (prefix match + fallback to universal)."""
+        return cls(model, mode, strict=False)
 
     @property
     def family(self) -> str:
@@ -379,14 +409,19 @@ class V3Stream:
 
     __slots__ = ("_buf", "_family")
 
-    def __init__(self, model: str = "o200k"):
-        est = V3Estimator(model, "full")
+    def __init__(self, model: str = "universal", *, strict: bool = True):
+        est = V3Estimator(model, "full", strict=strict)
         if not hasattr(_lib, "tocolo_light_v3_stream_init"):
             raise RuntimeError("Loaded native library was built without v3 stream support")
         self._buf = (_c.c_uint8 * 40)()
         self._family = est._family
         if _lib.tocolo_light_v3_stream_init(est._id, self._buf) != 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
+
+    @classmethod
+    def for_model(cls, model: str) -> V3Stream:
+        """Start a stream by resolving any model name flexibly (fallback to universal)."""
+        return cls(model, strict=False)
 
     @classmethod
     def _from_id(cls, fam_id: int, family: str) -> V3Stream:
@@ -442,12 +477,17 @@ class V3Fragment:
 
     __slots__ = ("_buf", "_id", "_family")
 
-    def __init__(self, text: str | bytes, model: str = "o200k"):
-        est = V3Estimator(model, "full")
+    def __init__(self, text: str | bytes, model: str = "universal", *, strict: bool = True):
+        est = V3Estimator(model, "full", strict=strict)
         frag = V3Fragment._prepare(est._id, est._family, text)
         self._buf = frag._buf
         self._id = frag._id
         self._family = frag._family
+
+    @classmethod
+    def for_model(cls, text: str | bytes, model: str) -> V3Fragment:
+        """Prepare a fragment by resolving any model name flexibly (fallback to universal)."""
+        return cls(text, model, strict=False)
 
     @classmethod
     def _prepare(cls, fam_id: int, family: str, text: str | bytes) -> V3Fragment:
@@ -503,6 +543,16 @@ class V3Fragment:
         return out.value
 
 
+_UNIVERSAL_V3: V3Estimator | None = None
+
+
+def _default_v3() -> V3Estimator:
+    global _UNIVERSAL_V3
+    if _UNIVERSAL_V3 is None:
+        _UNIVERSAL_V3 = V3Estimator("universal", "selective")
+    return _UNIVERSAL_V3
+
+
 def estimate(
     text: str | bytes, model: str = "o200k", mode: Mode = "balanced"
 ) -> Estimate:
@@ -511,7 +561,26 @@ def estimate(
 
 
 def estimate_v3(
-    text: str | bytes, model: str = "o200k", mode: V3Mode = "selective"
+    text: str | bytes,
+    model: str = "universal",
+    mode: V3Mode = "selective",
+    *,
+    strict: bool = True,
 ) -> Estimate:
-    """Convenience entry point for a single unified all-26 v3 estimate."""
-    return V3Estimator(model, mode).estimate(text)
+    """Convenience entry point for a single unified v3 estimate (defaults to universal)."""
+    if model == "universal" and mode == "selective":
+        return _default_v3().estimate(text)
+    return V3Estimator(model, mode, strict=strict).estimate(text)
+
+
+def tokens_v3(
+    text: str | bytes,
+    model: str = "universal",
+    mode: V3Mode = "selective",
+    *,
+    strict: bool = True,
+) -> int:
+    """Drop-in token count using v3 (defaults to the model-agnostic universal profile)."""
+    if model == "universal" and mode == "selective":
+        return _default_v3().tokens(text)
+    return V3Estimator(model, mode, strict=strict).tokens(text)

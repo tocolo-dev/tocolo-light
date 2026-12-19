@@ -53,4 +53,9 @@ invalid { st.push("\xff") }
 invalid { TocoloLight::V3Estimator.new("unknown") }
 invalid { TocoloLight::V3Estimator.new("o200k", mode: :other) }
 invalid { o.truncate("\xff", 5) }
+u = TocoloLight::V3Estimator.new
+raise "universal default failed" unless u.family == "universal" && u.tokens("hello world") >= 2
+raise "shorthand failed" unless TocoloLight::V3Estimator.new("gpt").family == "o200k"
+raise "loose gpt failed" unless TocoloLight::V3Estimator.for_model("gpt-6-2027").family == "o200k"
+raise "loose fallback failed" unless TocoloLight::V3Estimator.for_model("future-unknown").family == "universal"
 puts "Ruby OK · #{rows} v1 vectors + v3 checks"

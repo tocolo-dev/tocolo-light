@@ -56,15 +56,24 @@ struct V3Estimate {
 class V3Estimator {
     int32_t id_;
     V3Mode mode_;
+    V3Estimator(int32_t id, V3Mode mode) : id_(id), mode_(mode) {}
 public:
-    explicit V3Estimator(std::string_view model = "o200k", V3Mode mode = V3Mode::selective)
-        : id_(tocolo_light_v1_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())),
+    explicit V3Estimator(std::string_view model = "universal", V3Mode mode = V3Mode::selective)
+        : id_(tocolo_light_v3_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())),
           mode_(mode) {
         if (id_ < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
         if (mode < V3Mode::balanced || mode > V3Mode::selective)
             throw std::invalid_argument("Invalid Tocolo Light v3 mode");
     }
-    std::string_view family() const noexcept { return tocolo_light_v1_family_name(id_); }
+    static V3Estimator for_model(std::string_view model, V3Mode mode = V3Mode::selective) {
+        if (mode < V3Mode::balanced || mode > V3Mode::selective)
+            throw std::invalid_argument("Invalid Tocolo Light v3 mode");
+        int32_t id = tocolo_light_v3_resolve_loose(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0) throw std::invalid_argument("Invalid UTF-8 model name");
+        return V3Estimator(id, mode);
+    }
+    std::string_view family() const noexcept { return tocolo_light_v3_profile_name(id_); }
     V3Mode mode() const noexcept { return mode_; }
     V3Estimate estimate(std::string_view text) const {
         tocolo_light_result result{};
@@ -91,12 +100,21 @@ public:
 
 class V3Stream {
     tocolo_light_v3_stream raw_{};
+    explicit V3Stream(tocolo_light_v3_stream raw) : raw_(raw) {}
 public:
-    explicit V3Stream(std::string_view model = "o200k") {
-        int32_t id = tocolo_light_v1_resolve(
+    explicit V3Stream(std::string_view model = "universal") {
+        int32_t id = tocolo_light_v3_resolve(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
         if (id < 0 || tocolo_light_v3_stream_init(id, &raw_) != 0)
             throw std::invalid_argument("Invalid Tocolo Light model or family");
+    }
+    static V3Stream for_model(std::string_view model) {
+        tocolo_light_v3_stream raw{};
+        int32_t id = tocolo_light_v3_resolve_loose(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0 || tocolo_light_v3_stream_init(id, &raw) != 0)
+            throw std::invalid_argument("Invalid UTF-8 model name");
+        return V3Stream(raw);
     }
     uint64_t push(std::string_view chunk) {
         uint64_t tok = 0;
@@ -118,12 +136,22 @@ class V3Fragment {
     explicit V3Fragment(tocolo_light_v3_fragment raw) : raw_(raw) {}
 public:
     V3Fragment(std::string_view model, std::string_view text) {
-        int32_t id = tocolo_light_v1_resolve(
+        int32_t id = tocolo_light_v3_resolve(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
         if (id < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
         if (tocolo_light_v3_fragment_prepare(id, reinterpret_cast<const uint8_t *>(text.data()),
                                              text.size(), &raw_) != 0)
             throw std::invalid_argument("Invalid UTF-8 text");
+    }
+    static V3Fragment for_model(std::string_view model, std::string_view text) {
+        tocolo_light_v3_fragment raw{};
+        int32_t id = tocolo_light_v3_resolve_loose(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0) throw std::invalid_argument("Invalid UTF-8 model name");
+        if (tocolo_light_v3_fragment_prepare(id, reinterpret_cast<const uint8_t *>(text.data()),
+                                             text.size(), &raw) != 0)
+            throw std::invalid_argument("Invalid UTF-8 text");
+        return V3Fragment(raw);
     }
     V3Fragment join(const V3Fragment &other) const {
         tocolo_light_v3_fragment out{};

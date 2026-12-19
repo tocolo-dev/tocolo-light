@@ -30,6 +30,21 @@ module TocoloLight
     RESOLVE = bind("resolve", [PTR, LEN], INT)
     FAMILY = bind("family_name", [INT], PTR)
     COUNT = bind("estimate", [INT, INT, PTR, LEN, PTR], INT)
+    RESOLVE_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_resolve"], [PTR, LEN], INT)
+    rescue Fiddle::DLError
+      RESOLVE
+    end
+    RESOLVE_LOOSE_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_resolve_loose"], [PTR, LEN], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    PROFILE_NAME_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_profile_name"], [INT], PTR)
+    rescue Fiddle::DLError
+      FAMILY
+    end
     COUNT_V3 = begin
       Fiddle::Function.new(LIB["tocolo_light_v3_estimate"], [INT, INT, PTR, LEN, PTR], INT)
     rescue Fiddle::DLError
@@ -143,16 +158,22 @@ module TocoloLight
   class V3Estimator
     attr_reader :family, :mode
 
-    def initialize(model = "o200k", mode: :selective)
+    def initialize(model = "universal", mode: :selective, strict: true)
       raise LoadError, "Loaded library was built without v3 support" unless Native::COUNT_V3
       @mode = mode
       @index = V3_MODES.index(mode)
       raise ArgumentError, "Invalid Tocolo Light v3 mode" unless @index
       bytes = Native.buffer(model)
-      @id = Native::RESOLVE.call(bytes, bytes.bytesize)
+      resolver = strict ? Native::RESOLVE_V3 : Native::RESOLVE_LOOSE_V3
+      raise LoadError, "Loaded library was built without loose v3 resolution" unless resolver
+      @id = resolver.call(bytes, bytes.bytesize)
       raise ArgumentError, "Unknown Tocolo Light model or family" if @id.negative?
-      @family = Native::FAMILY.call(@id).to_s.freeze
+      @family = Native::PROFILE_NAME_V3.call(@id).to_s.freeze
       freeze
+    end
+
+    def self.for_model(model, mode: :selective)
+      new(model, mode: mode, strict: false)
     end
 
     def estimate(text)
@@ -212,8 +233,8 @@ module TocoloLight
       obj
     end
 
-    def initialize(model = "o200k")
-      est = V3Estimator.new(model, mode: :full)
+    def initialize(model = "universal", strict: true)
+      est = V3Estimator.new(model, mode: :full, strict: strict)
       s = est.stream
       @buf = s.instance_variable_get(:@buf)
       @family = s.family
@@ -260,8 +281,8 @@ module TocoloLight
       obj.freeze
     end
 
-    def initialize(text, model = "o200k")
-      est = V3Estimator.new(model, mode: :full)
+    def initialize(text, model = "universal", strict: true)
+      est = V3Estimator.new(model, mode: :full, strict: strict)
       f = est.prepare(text)
       @buf = f.instance_variable_get(:@buf)
       @id = f.instance_variable_get(:@id)
