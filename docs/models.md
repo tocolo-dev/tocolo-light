@@ -1,7 +1,7 @@
 # Model routing
 
 These 26 profiles cover 415 IDs in Tocolo's pinned model catalog at
-`aeb5862095ad4af98f802563f786329bfdb76568`. The lookup table contains 577 spellings including family names,
+`aeb5862095ad4af98f802563f786329bfdb76568`. The lookup table contains 593 spellings including family names,
 shortcuts and selected provider prefixes. Matching ignores ASCII case. It requires
 the entire name. No network lookup, date guessing or prefix fallback occurs.
 
@@ -49,7 +49,7 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### o200k
 
-`gpt-4.1` · `gpt-4.1-mini` · `gpt-4o` · `gpt-4o-2024-08-06` · `gpt-4o-2024-11-20` · `gpt-4o-mini` · `gpt-4o-mini-tts` · `gpt-5` · `gpt-5-mini` · `gpt-5-nano` · `gpt-5-pro` · `gpt-5.1` · `gpt-5.1-codex` · `gpt-5.1-codex-max` · `gpt-5.2` · `gpt-5.2-codex` · `gpt-5.2-pro` · `gpt-5.3-codex` · `gpt-5.4` · `gpt-5.4-mini` · `gpt-5.4-nano` · `gpt-5.4-pro` · `gpt-5.5` · `gpt-5.5-pro` · `gpt-5.6` · `gpt-5.6-luna` · `gpt-5.6-sol` · `gpt-5.6-terra` · `gpt-6-astra` · `gpt-6-luna` · `gpt-6-sol` · `gpt-6.1-sol` · `gpt-6.1-terra` · `gpt-6.2-astra` · `gpt-6.2-sol` · `gpt-6.3-astra` · `mai-thinking-1` · `o1` · `o200k` · `o200k_base` · `o200k_harmony` · `o3` · `o3-pro` · `o4-mini` · `openai/gpt-4.1` · `openai/gpt-4.1-mini` · `openai/gpt-4o` · `openai/gpt-4o-2024-08-06` · `openai/gpt-4o-2024-11-20` · `openai/gpt-4o-mini` · `openai/gpt-4o-mini-tts` · `openai/gpt-5` · `openai/gpt-5-mini` · `openai/gpt-5-nano` · `openai/gpt-5-pro` · `openai/gpt-5.1` · `openai/gpt-5.1-codex` · `openai/gpt-5.1-codex-max` · `openai/gpt-5.2` · `openai/gpt-5.2-codex` · `openai/gpt-5.2-pro` · `openai/gpt-5.3-codex` · `openai/gpt-5.4` · `openai/gpt-5.4-mini` · `openai/gpt-5.4-nano` · `openai/gpt-5.4-pro` · `openai/gpt-5.5` · `openai/gpt-5.5-pro` · `openai/gpt-5.6` · `openai/gpt-5.6-luna` · `openai/gpt-5.6-sol` · `openai/gpt-5.6-terra` · `openai/gpt-6-astra` · `openai/gpt-6-luna` · `openai/gpt-6-sol` · `openai/gpt-6.1-sol` · `openai/gpt-6.1-terra` · `openai/gpt-6.2-astra` · `openai/gpt-6.2-sol` · `openai/gpt-6.3-astra` · `openai/gpt-oss-120b` · `openai/gpt-oss-20b` · `openai/o1` · `openai/o3` · `openai/o3-pro` · `openai/o4-mini` · `tinker/thinkingmachines/inkling` · `tinker/thinkingmachines/inkling-small`
+`gpt` · `gpt-4.1` · `gpt-4.1-mini` · `gpt-4o` · `gpt-4o-2024-08-06` · `gpt-4o-2024-11-20` · `gpt-4o-mini` · `gpt-4o-mini-tts` · `gpt-5` · `gpt-5-mini` · `gpt-5-nano` · `gpt-5-pro` · `gpt-5.1` · `gpt-5.1-codex` · `gpt-5.1-codex-max` · `gpt-5.2` · `gpt-5.2-codex` · `gpt-5.2-pro` · `gpt-5.3-codex` · `gpt-5.4` · `gpt-5.4-mini` · `gpt-5.4-nano` · `gpt-5.4-pro` · `gpt-5.5` · `gpt-5.5-pro` · `gpt-5.6` · `gpt-5.6-luna` · `gpt-5.6-sol` · `gpt-5.6-terra` · `gpt-6-astra` · `gpt-6-luna` · `gpt-6-sol` · `gpt-6.1-sol` · `gpt-6.1-terra` · `gpt-6.2-astra` · `gpt-6.2-sol` · `gpt-6.3-astra` · `mai-thinking-1` · `o1` · `o200k` · `o200k_base` · `o200k_harmony` · `o3` · `o3-pro` · `o4-mini` · `openai` · `openai/gpt-4.1` · `openai/gpt-4.1-mini` · `openai/gpt-4o` · `openai/gpt-4o-2024-08-06` · `openai/gpt-4o-2024-11-20` · `openai/gpt-4o-mini` · `openai/gpt-4o-mini-tts` · `openai/gpt-5` · `openai/gpt-5-mini` · `openai/gpt-5-nano` · `openai/gpt-5-pro` · `openai/gpt-5.1` · `openai/gpt-5.1-codex` · `openai/gpt-5.1-codex-max` · `openai/gpt-5.2` · `openai/gpt-5.2-codex` · `openai/gpt-5.2-pro` · `openai/gpt-5.3-codex` · `openai/gpt-5.4` · `openai/gpt-5.4-mini` · `openai/gpt-5.4-nano` · `openai/gpt-5.4-pro` · `openai/gpt-5.5` · `openai/gpt-5.5-pro` · `openai/gpt-5.6` · `openai/gpt-5.6-luna` · `openai/gpt-5.6-sol` · `openai/gpt-5.6-terra` · `openai/gpt-6-astra` · `openai/gpt-6-luna` · `openai/gpt-6-sol` · `openai/gpt-6.1-sol` · `openai/gpt-6.1-terra` · `openai/gpt-6.2-astra` · `openai/gpt-6.2-sol` · `openai/gpt-6.3-astra` · `openai/gpt-oss-120b` · `openai/gpt-oss-20b` · `openai/o1` · `openai/o3` · `openai/o3-pro` · `openai/o4-mini` · `tinker/thinkingmachines/inkling` · `tinker/thinkingmachines/inkling-small`
 
 ### cl100k
 
@@ -61,7 +61,7 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### claude-modern
 
-`anthropic/claude-fable-5` · `anthropic/claude-fable-5-1` · `anthropic/claude-fable-5-2` · `anthropic/claude-haiku-5-5` · `anthropic/claude-opus-4-7` · `anthropic/claude-opus-4-8` · `anthropic/claude-opus-5` · `anthropic/claude-opus-5-5` · `anthropic/claude-sonnet-5` · `anthropic/claude-sonnet-5-5` · `claude` · `claude-fable-5` · `claude-fable-5-1` · `claude-fable-5-2` · `claude-haiku-5-5` · `claude-modern` · `claude-opus-4-7` · `claude-opus-4-8` · `claude-opus-5` · `claude-opus-5-5` · `claude-sonnet-5` · `claude-sonnet-5-5`
+`anthropic` · `anthropic/claude-fable-5` · `anthropic/claude-fable-5-1` · `anthropic/claude-fable-5-2` · `anthropic/claude-haiku-5-5` · `anthropic/claude-opus-4-7` · `anthropic/claude-opus-4-8` · `anthropic/claude-opus-5` · `anthropic/claude-opus-5-5` · `anthropic/claude-sonnet-5` · `anthropic/claude-sonnet-5-5` · `claude` · `claude-fable-5` · `claude-fable-5-1` · `claude-fable-5-2` · `claude-haiku-5-5` · `claude-modern` · `claude-opus-4-7` · `claude-opus-4-8` · `claude-opus-5` · `claude-opus-5-5` · `claude-sonnet-5` · `claude-sonnet-5-5`
 
 ### gemma3
 
@@ -69,11 +69,11 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### gemma4
 
-`aisingapore/gemma-sea-lion-v5-e2b` · `aisingapore/nemotron-sea-lion-v5-e4b` · `gemini-3.1-flash-lite` · `gemini-3.1-pro-preview` · `gemini-3.1-pro-preview-customtools` · `gemini-3.5-flash` · `gemini-3.5-flash-lite` · `gemini-pro-latest` · `gemma-4` · `gemma-4-12b-it` · `gemma-4-26b-a4b-it` · `gemma-4-31b-it` · `gemma-4-e2b-it` · `gemma-4-e4b-it` · `gemma4` · `google/gemini-3.1-flash-lite` · `google/gemini-3.1-flash-lite-preview` · `google/gemini-3.1-pro-preview` · `google/gemini-3.1-pro-preview-customtools` · `google/gemini-3.5-flash` · `google/gemini-3.5-flash-lite` · `google/gemini-pro-latest` · `google/gemma-4-12b-it` · `google/gemma-4-26b-a4b-it` · `google/gemma-4-31b-it` · `google/gemma-4-e2b-it` · `google/gemma-4-e4b-it` · `nvidia/nemotron-3.5-bolt-e4b` · `nvidia/nvidia-nemotron-3.5-bolt-e2b-bf16` · `nvidia/nvidia-nemotron-3.5-bolt-e4b-4gb` · `nvidia/nvidia-nemotron-3.5-bolt-e4b-bf16` · `salesforce-sovereign-intelligence/sov-transcribe-1`
+`aisingapore/gemma-sea-lion-v5-e2b` · `aisingapore/nemotron-sea-lion-v5-e4b` · `gemini-3.1-flash-lite` · `gemini-3.1-pro-preview` · `gemini-3.1-pro-preview-customtools` · `gemini-3.5-flash` · `gemini-3.5-flash-lite` · `gemini-pro-latest` · `gemma` · `gemma-4` · `gemma-4-12b-it` · `gemma-4-26b-a4b-it` · `gemma-4-31b-it` · `gemma-4-e2b-it` · `gemma-4-e4b-it` · `gemma4` · `google/gemini-3.1-flash-lite` · `google/gemini-3.1-flash-lite-preview` · `google/gemini-3.1-pro-preview` · `google/gemini-3.1-pro-preview-customtools` · `google/gemini-3.5-flash` · `google/gemini-3.5-flash-lite` · `google/gemini-pro-latest` · `google/gemma-4-12b-it` · `google/gemma-4-26b-a4b-it` · `google/gemma-4-31b-it` · `google/gemma-4-e2b-it` · `google/gemma-4-e4b-it` · `nvidia/nemotron-3.5-bolt-e4b` · `nvidia/nvidia-nemotron-3.5-bolt-e2b-bf16` · `nvidia/nvidia-nemotron-3.5-bolt-e4b-4gb` · `nvidia/nvidia-nemotron-3.5-bolt-e4b-bf16` · `salesforce-sovereign-intelligence/sov-transcribe-1`
 
 ### gemini4
 
-`gemini-4` · `gemini-4-argon` · `gemini-4-carbon` · `gemini-4-hydrogen` · `gemini4` · `google/gemini-4-argon` · `google/gemini-4-carbon` · `google/gemini-4-hydrogen`
+`gemini` · `gemini-4` · `gemini-4-argon` · `gemini-4-carbon` · `gemini-4-hydrogen` · `gemini4` · `google` · `google/gemini-4-argon` · `google/gemini-4-carbon` · `google/gemini-4-hydrogen`
 
 ### llama3
 
@@ -81,7 +81,7 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### llama4
 
-`llama-4` · `llama4` · `meta-llama/llama-4-maverick-17b-128e-instruct` · `meta-llama/llama-4-scout-17b-16e-instruct` · `meta-models/muse-spark-open-816b-a42b` · `meta.llama4-maverick-17b-instruct-v1:0` · `meta.llama4-scout-17b-instruct-v1:0` · `meta/muse-ember` · `meta/muse-ember-1.1` · `meta/muse-spark-1.1` · `meta/muse-spark-1.2` · `meta/muse-spark-1.2-contributor` · `meta/muse-spark-1.3` · `meta/muse-spark-1.3-contributor` · `meta/muse-wonder` · `muse-ember-1.0` · `muse-ember-1.1` · `muse-spark-1.1` · `muse-spark-1.2` · `muse-spark-1.2-contributor` · `muse-spark-1.3` · `muse-spark-1.3-contributor` · `muse-wonder-1.0`
+`llama` · `llama-4` · `llama4` · `meta` · `meta-llama/llama-4-maverick-17b-128e-instruct` · `meta-llama/llama-4-scout-17b-16e-instruct` · `meta-models/muse-spark-open-816b-a42b` · `meta.llama4-maverick-17b-instruct-v1:0` · `meta.llama4-scout-17b-instruct-v1:0` · `meta/muse-ember` · `meta/muse-ember-1.1` · `meta/muse-spark-1.1` · `meta/muse-spark-1.2` · `meta/muse-spark-1.2-contributor` · `meta/muse-spark-1.3` · `meta/muse-spark-1.3-contributor` · `meta/muse-wonder` · `muse-ember-1.0` · `muse-ember-1.1` · `muse-spark-1.1` · `muse-spark-1.2` · `muse-spark-1.2-contributor` · `muse-spark-1.3` · `muse-spark-1.3-contributor` · `muse-wonder-1.0`
 
 ### qwen3
 
@@ -93,7 +93,7 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### qwen4
 
-`qwen/qwen4-35b-a3b` · `qwen4` · `qwen4-35b-a3b` · `qwen4-max`
+`qwen` · `qwen-4` · `qwen/qwen4-35b-a3b` · `qwen4` · `qwen4-35b-a3b` · `qwen4-max`
 
 ### deepseek
 
@@ -109,15 +109,15 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### kimi
 
-`kimi` · `kimi-k2.6` · `kimi-k2.7-code` · `kimi-k2.7-code-highspeed` · `kimi-k3` · `kimi-k3.1-pro` · `kimi-k3.1-pro-highspeed` · `moonshotai/kimi-k2.6` · `moonshotai/kimi-k2.7-code` · `moonshotai/kimi-k3` · `moonshotai/kimi-k3.1-pro`
+`kimi` · `kimi-k2.6` · `kimi-k2.7-code` · `kimi-k2.7-code-highspeed` · `kimi-k3` · `kimi-k3.1-pro` · `kimi-k3.1-pro-highspeed` · `moonshot` · `moonshotai/kimi-k2.6` · `moonshotai/kimi-k2.7-code` · `moonshotai/kimi-k3` · `moonshotai/kimi-k3.1-pro`
 
 ### glm5
 
-`glm-4.7-flash` · `glm-4.7-flashx` · `glm-5` · `glm-5-turbo` · `glm-5.1` · `glm-5.2` · `glm-5.3` · `glm-5.3-flash` · `glm-5.3-flashx` · `glm-5.3-flashx-legal` · `glm-5.4` · `glm5` · `zai-org/glm-5` · `zai-org/glm-5.1` · `zai-org/glm-5.2` · `zai-org/glm-5.3` · `zai-org/glm-5.3-flash`
+`glm` · `glm-4.7-flash` · `glm-4.7-flashx` · `glm-5` · `glm-5-turbo` · `glm-5.1` · `glm-5.2` · `glm-5.3` · `glm-5.3-flash` · `glm-5.3-flashx` · `glm-5.3-flashx-legal` · `glm-5.4` · `glm5` · `zai-org/glm-5` · `zai-org/glm-5.1` · `zai-org/glm-5.2` · `zai-org/glm-5.3` · `zai-org/glm-5.3-flash`
 
 ### grok
 
-`grok` · `grok-4.5` · `grok-4.6` · `grok-4.7` · `xai/grok-4.5` · `xai/grok-4.6` · `xai/grok-4.7`
+`grok` · `grok-4.5` · `grok-4.6` · `grok-4.7` · `xai` · `xai/grok-4.5` · `xai/grok-4.6` · `xai/grok-4.7`
 
 ### minimax
 
@@ -129,7 +129,7 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### command-a-plus
 
-`amazon.nova-2-lite-v1:0` · `command-a-plus` · `command-a-plus-05-2026` · `north-mini-code-1-0` · `north-mini-code-1.0` · `north-small-translate-09-2026` · `north-small-translate-1.0`
+`amazon.nova-2-lite-v1:0` · `cohere` · `command` · `command-a-plus` · `command-a-plus-05-2026` · `north-mini-code-1-0` · `north-mini-code-1.0` · `north-small-translate-09-2026` · `north-small-translate-1.0`
 
 ### mistral-large
 
@@ -137,7 +137,7 @@ texts. No assertion of equivalence is made for special tokens, framing or media.
 
 ### glm4
 
-`glm-4.5` · `glm-4.5-air` · `glm-4.5-flash` · `glm-4.5v` · `glm-4.6` · `glm-4.6v` · `glm-4.6v-flash` · `glm-4.7` · `glm-5v-turbo` · `glm4` · `zai-org/glm-4.5` · `zai-org/glm-4.5-air` · `zai-org/glm-4.6` · `zai-org/glm-4.7`
+`glm-4` · `glm-4.5` · `glm-4.5-air` · `glm-4.5-flash` · `glm-4.5v` · `glm-4.6` · `glm-4.6v` · `glm-4.6v-flash` · `glm-4.7` · `glm-5v-turbo` · `glm4` · `zai-org/glm-4.5` · `zai-org/glm-4.5-air` · `zai-org/glm-4.6` · `zai-org/glm-4.7`
 
 ### grok-early
 

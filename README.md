@@ -7,27 +7,46 @@ tokenizer files, model weights, network access or credentials.
 
 ## Unified v3 estimator
 
-**`tocolo_light::v3` is the new unified all-26 frontier engine** (default mode
-`Mode::Selective`, 12.77 MiB total embedded tables across all 26 model families
-including Claude, Gemini, and Grok — 2.6 MiB smaller than `v2`, powered by
-shared-tag full-rank `Pair + Tri + Four` with scale-invariant relative
-Huber-IRLS and a single-load bit-packed Rank-5 `Six` basis). On held-out
-`policy19`, `v3` achieves **19/19 exact families ≤ 5% WAPE** on both everyday
-(**2.30%** `Selective` / **1.99%** `Balanced` @ 623 ns) and longform (**1.96%**
-`Selective` / **1.93%** `Balanced`, **all 19/19 ≤ 3.97%**, `Full` **1.52%** /
-93.8% within-5%), **1.97% / 1.28%** on the 7 proxy families (98.8% within-5% on
-longform), **2.65%** on `read18`, and **3.11%** on `challenge10` (down from
-14.14% in `v2` and 56.44% for `chars / 4`). It also provides handle-free
-zero-allocation `v3::Stream` (40 B) and O(1) associative `v3::Fragment` (64 B,
-~43 ns join, ~127 ns 53 KB prompt splice), single-pass O(budget) `truncate`
-(~2.4 µs on 53 KB → 512 tokens) and `chunks`, plus full additive `v3` parity
-across CLI (`--v3`, `--fits`, `--truncate`) and all 9 language bindings.
-[See the v3 architecture, benchmarks, and Cargo features.](docs/v3.md)
+**`tocolo_light::v3` is the new unified all-26 (+ `Universal`) frontier engine**
+(default mode `Mode::Selective`, 13.09 MiB compiled RAM across all 26 model
+families plus a zero-disk-cost model-agnostic `Universal` frontier median —
+2.27 MiB smaller than `v2`, powered by shared-tag full-rank `Pair + Tri + Four`
+with scale-invariant relative Huber-IRLS and a hoisted-multiply single-load
+bit-packed Rank-5 `Six` basis).
+
+- **No-arg drop-in replacement for `chars / 4`**: `v3::tokens(text)` /
+  `tokens_v3(text)` / `tokensV3(text)` / `tocolo-light --v3` runs in **456 ns**
+  and achieves **8.03% / 8.25% WAPE** on held-out `policy19/everyday` (vs
+  **34.05% / 33.39%** for `chars / 4` — **4× more accurate**, within **0.7%** of
+  the theoretical cross-model Oracle floor) and **15.51% / 13.43%** on
+  `longform` (vs **62.10% / 60.86%** for `chars / 4`).
+- **Model-aware precision (~2% WAPE in < 450 ns)**: Pass any exact model ID or
+  1-word provider shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`,
+  `"qwen"`, `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`),
+  or use never-crash prefix resolution (`Estimator::for_model` / `strict=False`
+  / `--loose`) for future model snapshots. On held-out `policy19`, `v3` hits
+  **19/19 exact families ≤ 5% WAPE** on both everyday (**2.19%** `Selective` @
+  **446 ns** / **1.99%** `Balanced` @ **554 ns**) and longform (**1.96%**
+  `Selective` @ **5.35 µs** / **1.93%** `Balanced`, **all 19/19 ≤ 3.97%**,
+  `Full` **1.52%** / 93.8% within-5%), **2.09% / 1.30%** on the 7 proxy
+  families, **2.72%** on `read18`, and **3.10%** on `challenge10` (down from
+  14.14% in `v2` and 56.44% for `chars / 4`).
+- **Asymmetric developer APIs across all 10 languages**: handle-free
+  zero-allocation `v3::Stream` (40 B) and O(1) associative `v3::Fragment` (64 B,
+  **40.0 ns** join, **132 ns** 53 KB prompt splice), single-pass O(budget)
+  `truncate` (**2.25 µs** on 53 KB → 512 tokens) and `chunks`, plus full
+  additive `v3` parity across CLI (`--v3`, `--loose`, `--fits`, `--truncate`)
+  and all 9 language bindings.
+  [See the v3 architecture, benchmarks, and Cargo features.](docs/v3.md)
 
 ```rust
-use tocolo_light::v3::{Estimator, Mode};
+use tocolo_light::v3::{self, Estimator, Mode};
 
-let counter = Estimator::new("gpt-4o").unwrap();
+// Drop-in model-agnostic replacement for chars / 4:
+let quick = v3::tokens("hello world");
+
+// Simple provider shorthand or full model ID (or Estimator::for_model for dynamic names):
+let counter = Estimator::new("claude").unwrap();
 let result = counter.estimate("hello world");
 assert_eq!(result.method, "tocolo-light-v3");
 let prefix = counter.truncate("The quick brown fox jumps over the lazy dog.", 4);
@@ -38,8 +57,10 @@ assert_eq!(stream.tokens(), counter.with_mode(Mode::Full).tokens("hello world"))
 ```
 
 ```sh
-cargo run --release --locked --offline -- --v3 --model gpt-4o --json 'hello world'
-cargo run --release --locked --offline -- --v3 --model claude-modern --truncate 512 --file doc.txt
+cargo run --release --locked --offline -- --v3 'hello world'
+cargo run --release --locked --offline -- --v3 --model claude --json 'hello world'
+cargo run --release --locked --offline -- --v3 --loose --model gpt-6-mini-2027 'hello world'
+cargo run --release --locked --offline -- --v3 --model claude --truncate 512 --file doc.txt
 ```
 
 ## Rust v2 estimator
