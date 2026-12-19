@@ -15,7 +15,9 @@ __all__ = [
     "Estimator",
     "Mode",
     "V3Estimator",
+    "V3Fragment",
     "V3Mode",
+    "V3Stream",
     "__version__",
     "estimate",
     "estimate_v3",
@@ -79,6 +81,26 @@ def _load():
                 _c.POINTER(_c.c_uint64),
             ]
             fn.restype = _c.c_int32
+    if hasattr(lib, "tocolo_light_v3_stream_init"):
+        lib.tocolo_light_v3_stream_init.argtypes = [_c.c_int32, _c.c_void_p]
+        lib.tocolo_light_v3_stream_init.restype = _c.c_int32
+        for name in ("tocolo_light_v3_stream_push", "tocolo_light_v3_stream_push_valid_utf8"):
+            fn = getattr(lib, name)
+            fn.argtypes = [_c.c_void_p, _c.c_void_p, _c.c_size_t, _c.POINTER(_c.c_uint64)]
+            fn.restype = _c.c_int32
+        lib.tocolo_light_v3_stream_tokens.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
+        lib.tocolo_light_v3_stream_tokens.restype = _c.c_int32
+        for name in (
+            "tocolo_light_v3_fragment_prepare",
+            "tocolo_light_v3_fragment_prepare_valid_utf8",
+        ):
+            fn = getattr(lib, name)
+            fn.argtypes = [_c.c_int32, _c.c_void_p, _c.c_size_t, _c.c_void_p]
+            fn.restype = _c.c_int32
+        lib.tocolo_light_v3_fragment_join.argtypes = [_c.c_void_p, _c.c_void_p, _c.c_void_p]
+        lib.tocolo_light_v3_fragment_join.restype = _c.c_int32
+        lib.tocolo_light_v3_fragment_tokens.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
+        lib.tocolo_light_v3_fragment_tokens.restype = _c.c_int32
     return lib
 
 
@@ -237,6 +259,30 @@ class V3Estimator:
             return _accelerator.count_v3(self._id, self._mode, text, False)
         return self._count(text)[0].tokens
 
+    def estimate(self, text: str | bytes) -> Estimate:
+        """Estimate tokens with v3 and include sampling metadata."""
+        if _accelerator is not None:
+            tokens, scored, size = _accelerator.count_v3(
+                self._id, self._mode, text, True
+            )
+            return Estimate(
+                tokens,
+                self._family,
+                _V3_MODES[self._mode],
+                scored,
+                size,
+                method="tocolo-light-v3",
+            )
+        result, size = self._count(text)
+        return Estimate(
+            result.tokens,
+            self._family,
+            _V3_MODES[self._mode],
+            result.sampled_bytes,
+            size,
+            method="tocolo-light-v3",
+        )
+
     def tokens_batch(self, texts: Iterable[str | bytes]) -> list[int]:
         """Estimate tokens for an iterable of str or UTF-8 bytes in one native batch."""
         if _accelerator is not None:
@@ -319,29 +365,142 @@ class V3Estimator:
             yield raw[pos : pos + cut].decode("utf-8")
             pos += cut
 
-    def estimate(self, text: str | bytes) -> Estimate:
-        """Estimate tokens with v3 and include sampling metadata."""
-        if _accelerator is not None:
-            tokens, scored, size = _accelerator.count_v3(
-                self._id, self._mode, text, True
+    def stream(self) -> V3Stream:
+        """Start an append-only streaming counter matching v3 Full bit-for-bit."""
+        return V3Stream._from_id(self._id, self._family)
+
+    def prepare(self, text: str | bytes) -> V3Fragment:
+        """Pre-score a static fragment once for O(1) associative join and splicing."""
+        return V3Fragment._prepare(self._id, self._family, text)
+
+
+class V3Stream:
+    """Append-only streaming v3 counter (40-byte handle-free state, matches v3 Full)."""
+
+    __slots__ = ("_buf", "_family")
+
+    def __init__(self, model: str = "o200k"):
+        est = V3Estimator(model, "full")
+        if not hasattr(_lib, "tocolo_light_v3_stream_init"):
+            raise RuntimeError("Loaded native library was built without v3 stream support")
+        self._buf = (_c.c_uint8 * 40)()
+        self._family = est._family
+        if _lib.tocolo_light_v3_stream_init(est._id, self._buf) != 0:
+            raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
+
+    @classmethod
+    def _from_id(cls, fam_id: int, family: str) -> V3Stream:
+        if not hasattr(_lib, "tocolo_light_v3_stream_init"):
+            raise RuntimeError("Loaded native library was built without v3 stream support")
+        obj = cls.__new__(cls)
+        obj._buf = (_c.c_uint8 * 40)()
+        obj._family = family
+        _lib.tocolo_light_v3_stream_init(fam_id, obj._buf)
+        return obj
+
+    @property
+    def family(self) -> str:
+        return self._family
+
+    def copy(self) -> V3Stream:
+        """Return an instant 40-byte checkpoint copy of this stream."""
+        obj = V3Stream.__new__(V3Stream)
+        obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
+        obj._family = self._family
+        return obj
+
+    def push(self, chunk: str | bytes) -> int:
+        """Append a UTF-8 chunk and return the updated v3 Full token estimate."""
+        out = _c.c_uint64()
+        if isinstance(chunk, str) and _utf8 is not None:
+            length = _c.c_ssize_t()
+            pointer = _utf8(chunk, _c.byref(length))
+            status = _lib.tocolo_light_v3_stream_push_valid_utf8(
+                self._buf, pointer, length.value, _c.byref(out)
             )
-            return Estimate(
-                tokens,
-                self._family,
-                _V3_MODES[self._mode],
-                scored,
-                size,
-                method="tocolo-light-v3",
+        else:
+            raw = str.encode(chunk) if isinstance(chunk, str) else chunk
+            if not isinstance(raw, bytes):
+                raise TypeError("expected str or UTF-8 bytes")
+            status = _lib.tocolo_light_v3_stream_push(
+                self._buf, raw, len(raw), _c.byref(out)
             )
-        result, size = self._count(text)
-        return Estimate(
-            result.tokens,
-            self._family,
-            _V3_MODES[self._mode],
-            result.sampled_bytes,
-            size,
-            method="tocolo-light-v3",
-        )
+        if status:
+            raise ValueError("Expected valid UTF-8 bytes")
+        return out.value
+
+    def tokens(self) -> int:
+        """Return the current v3 Full token estimate in O(1) time."""
+        out = _c.c_uint64()
+        if _lib.tocolo_light_v3_stream_tokens(self._buf, _c.byref(out)) != 0:
+            raise RuntimeError("Corrupt v3 stream state")
+        return out.value
+
+
+class V3Fragment:
+    """Reusable O(1) associative v3 fragment monoid (64-byte handle-free state)."""
+
+    __slots__ = ("_buf", "_id", "_family")
+
+    def __init__(self, text: str | bytes, model: str = "o200k"):
+        est = V3Estimator(model, "full")
+        frag = V3Fragment._prepare(est._id, est._family, text)
+        self._buf = frag._buf
+        self._id = frag._id
+        self._family = frag._family
+
+    @classmethod
+    def _prepare(cls, fam_id: int, family: str, text: str | bytes) -> V3Fragment:
+        if not hasattr(_lib, "tocolo_light_v3_fragment_prepare"):
+            raise RuntimeError("Loaded native library was built without v3 fragment support")
+        obj = cls.__new__(cls)
+        obj._buf = (_c.c_uint8 * 64)()
+        obj._id = fam_id
+        obj._family = family
+        if isinstance(text, str) and _utf8 is not None:
+            length = _c.c_ssize_t()
+            pointer = _utf8(text, _c.byref(length))
+            status = _lib.tocolo_light_v3_fragment_prepare_valid_utf8(
+                fam_id, pointer, length.value, obj._buf
+            )
+        else:
+            raw = str.encode(text) if isinstance(text, str) else text
+            if not isinstance(raw, bytes):
+                raise TypeError("expected str or UTF-8 bytes")
+            status = _lib.tocolo_light_v3_fragment_prepare(
+                fam_id, raw, len(raw), obj._buf
+            )
+        if status:
+            raise ValueError("Expected valid UTF-8 bytes")
+        return obj
+
+    @property
+    def family(self) -> str:
+        return self._family
+
+    def join(self, other: V3Fragment) -> V3Fragment:
+        """Combine two fragments in O(1) time (must share the same family)."""
+        if not isinstance(other, V3Fragment):
+            raise TypeError("expected a V3Fragment")
+        out = V3Fragment.__new__(V3Fragment)
+        out._buf = (_c.c_uint8 * 64)()
+        out._id = self._id
+        out._family = self._family
+        if _lib.tocolo_light_v3_fragment_join(self._buf, other._buf, out._buf) != 0:
+            raise ValueError("cannot join V3Fragments from different families")
+        return out
+
+    def splice(self, insert: str | bytes, suffix: V3Fragment) -> int:
+        """Count self + insert + suffix in O(len(insert)) time."""
+        mid = V3Fragment._prepare(self._id, self._family, insert)
+        return self.join(mid).join(suffix).tokens()
+
+    def tokens(self) -> int:
+        """Return the exact v3 Full token count in O(1) time."""
+        out = _c.c_uint64()
+        if _lib.tocolo_light_v3_fragment_tokens(self._buf, _c.byref(out)) != 0:
+            raise RuntimeError("Corrupt v3 fragment state")
+        return out.value
 
 
 def estimate(

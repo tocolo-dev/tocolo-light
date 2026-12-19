@@ -127,7 +127,10 @@ public sealed class V3Estimator
         return (int)cut >= input.Length ? text : Utf8.GetString(input, 0, (int)cut);
     }
 
-    private static class NativeV3
+    public V3Stream Stream() => V3Stream.FromId(_id, Family);
+    public V3Fragment Prepare(string text) => V3Fragment.Prepare(_id, Family, text);
+
+    internal static class NativeV3
     {
         private const string Lib = "tocolo_light";
 
@@ -152,5 +155,124 @@ public sealed class V3Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int PrefixV3(int id, byte[] text, nuint length, ulong maxTokens, out ulong outBytes);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_init", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int StreamInit(int id, byte[] state);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_push_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int StreamPush(byte[] state, byte[] text, nuint length, out ulong outTokens);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_tokens", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int StreamTokens(byte[] state, out ulong outTokens);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_fragment_prepare_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int FragmentPrepare(int id, byte[] text, nuint length, byte[] outState);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_fragment_join", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int FragmentJoin(byte[] left, byte[] right, byte[] outState);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_fragment_tokens", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int FragmentTokens(byte[] state, out ulong outTokens);
+    }
+}
+
+/// <summary>Append-only streaming v3 counter (40-byte state, matches V3Mode.Full bit-for-bit).</summary>
+public sealed class V3Stream
+{
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private readonly byte[] _state;
+    public string Family { get; }
+
+    private V3Stream(byte[] state, string family)
+    {
+        _state = state;
+        Family = family;
+    }
+
+    internal static V3Stream FromId(int id, string family)
+    {
+        byte[] state = new byte[40];
+        int status = V3Estimator.NativeV3.StreamInit(id, state);
+        if (status != 0) throw new ArgumentException("Unknown Tocolo Light model or family");
+        return new V3Stream(state, family);
+    }
+
+    public V3Stream(string model = "o200k")
+    {
+        var est = new V3Estimator(model, V3Mode.Full);
+        var s = est.Stream();
+        _state = s._state;
+        Family = s.Family;
+    }
+
+    public V3Stream Copy() => new((byte[])_state.Clone(), Family);
+
+    public ulong Push(string chunk)
+    {
+        byte[] input = Utf8.GetBytes(chunk);
+        int status = V3Estimator.NativeV3.StreamPush(_state, input, (nuint)input.Length, out ulong tokens);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return tokens;
+    }
+
+    public ulong Tokens()
+    {
+        int status = V3Estimator.NativeV3.StreamTokens(_state, out ulong tokens);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return tokens;
+    }
+}
+
+/// <summary>Immutable O(1) associative v3 fragment monoid (64-byte state).</summary>
+public sealed class V3Fragment
+{
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private readonly byte[] _state;
+    private readonly int _id;
+    public string Family { get; }
+
+    private V3Fragment(byte[] state, int id, string family)
+    {
+        _state = state;
+        _id = id;
+        Family = family;
+    }
+
+    internal static V3Fragment Prepare(int id, string family, string text)
+    {
+        byte[] input = Utf8.GetBytes(text);
+        byte[] state = new byte[64];
+        int status = V3Estimator.NativeV3.FragmentPrepare(id, input, (nuint)input.Length, state);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return new V3Fragment(state, id, family);
+    }
+
+    public V3Fragment(string text, string model = "o200k")
+    {
+        var est = new V3Estimator(model, V3Mode.Full);
+        var f = est.Prepare(text);
+        _state = f._state;
+        _id = f._id;
+        Family = f.Family;
+    }
+
+    public V3Fragment Join(V3Fragment other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        byte[] outState = new byte[64];
+        int status = V3Estimator.NativeV3.FragmentJoin(_state, other._state, outState);
+        if (status == -1) throw new ArgumentException("Cannot join fragments from different families");
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return new V3Fragment(outState, _id, Family);
+    }
+
+    public ulong Splice(string insert, V3Fragment suffix) =>
+        Join(Prepare(_id, Family, insert)).Join(suffix).Tokens();
+
+    public ulong Tokens()
+    {
+        int status = V3Estimator.NativeV3.FragmentTokens(_state, out ulong tokens);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return tokens;
     }
 }

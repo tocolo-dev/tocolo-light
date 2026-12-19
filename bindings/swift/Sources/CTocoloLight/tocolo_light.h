@@ -66,6 +66,39 @@ int32_t tocolo_light_v3_prefix_within_tokens_valid_utf8(int32_t id,
                                                         size_t len,
                                                         uint64_t max_tokens,
                                                         uint64_t *out_bytes);
+
+/* Caller-owned, handle-free, zero-allocation v3 Stream (40 bytes) and
+   associative Fragment monoid (64 bytes). Copy by value to checkpoint. */
+typedef struct {
+    uint8_t bytes[40];
+} tocolo_light_v3_stream;
+
+typedef struct {
+    uint8_t bytes[64];
+} tocolo_light_v3_fragment;
+
+int32_t tocolo_light_v3_stream_init(int32_t id, tocolo_light_v3_stream *stream);
+int32_t tocolo_light_v3_stream_push(tocolo_light_v3_stream *stream,
+                                    const uint8_t *data, size_t len,
+                                    uint64_t *out_tokens);
+int32_t tocolo_light_v3_stream_push_valid_utf8(tocolo_light_v3_stream *stream,
+                                               const uint8_t *data, size_t len,
+                                               uint64_t *out_tokens);
+int32_t tocolo_light_v3_stream_tokens(const tocolo_light_v3_stream *stream,
+                                      uint64_t *out_tokens);
+
+int32_t tocolo_light_v3_fragment_prepare(int32_t id, const uint8_t *data,
+                                         size_t len,
+                                         tocolo_light_v3_fragment *out);
+int32_t tocolo_light_v3_fragment_prepare_valid_utf8(int32_t id,
+                                                    const uint8_t *data,
+                                                    size_t len,
+                                                    tocolo_light_v3_fragment *out);
+int32_t tocolo_light_v3_fragment_join(const tocolo_light_v3_fragment *left,
+                                      const tocolo_light_v3_fragment *right,
+                                      tocolo_light_v3_fragment *out);
+int32_t tocolo_light_v3_fragment_tokens(const tocolo_light_v3_fragment *fragment,
+                                        uint64_t *out_tokens);
 #ifdef __cplusplus
 }
 #endif

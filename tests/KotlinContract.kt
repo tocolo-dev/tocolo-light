@@ -20,5 +20,11 @@ fun main(args: Array<String>) {
     }
     check(runCatching { Estimator("unknown") }.exceptionOrNull() is IllegalArgumentException)
     check(runCatching { Estimator().tokens("\uD800") }.exceptionOrNull() is IllegalArgumentException)
-    println("Kotlin OK · " + rows.size + " vectors")
+    val v3 = Estimator.V3("gpt-4o", Estimator.V3Mode.SELECTIVE)
+    val full = Estimator.V3("gpt-4o", Estimator.V3Mode.FULL).tokens("hello world from Kotlin!")
+    val st = v3.stream()
+    st.push("hello ")
+    check(st.push("world from Kotlin!") == full)
+    check(v3.prepare("hello ").join(v3.prepare("world from Kotlin!")).tokens() == full)
+    println("Kotlin OK · " + rows.size + " v1 vectors + v3 checks")
 }

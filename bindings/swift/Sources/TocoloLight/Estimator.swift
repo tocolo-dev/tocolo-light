@@ -10,6 +10,7 @@ public enum Mode: Int32, Sendable {
 public enum LightError: Error {
     case unknownModel
     case incompatibleLibrary
+    case familyMismatch
 }
 
 public struct Estimate: Sendable {
@@ -135,5 +136,104 @@ public struct V3Estimator: Sendable {
         if cut >= text.utf8.count { return text }
         let idx = text.utf8.index(text.utf8.startIndex, offsetBy: cut)
         return String(text[..<idx])
+    }
+
+    public func stream() -> V3Stream {
+        V3Stream(id: id, family: family)
+    }
+
+    public func prepare(_ text: String) throws -> V3Fragment {
+        try V3Fragment(id: id, family: family, text: text)
+    }
+}
+
+/// 40-byte stack-allocated streaming v3 counter matching `.full` bit-for-bit.
+/// Value copy gives an instant checkpoint.
+public struct V3Stream: Sendable {
+    private var state = tocolo_light_v3_stream()
+    public let family: String
+
+    fileprivate init(id: Int32, family: String) {
+        self.family = family
+        _ = tocolo_light_v3_stream_init(id, &state)
+    }
+
+    public init(model: String = "o200k") throws {
+        let est = try V3Estimator(model: model, mode: .full)
+        self = est.stream()
+    }
+
+    @discardableResult
+    public mutating func push(_ chunk: String) throws -> UInt64 {
+        var chunk = chunk
+        return try chunk.withUTF8 { bytes in
+            var out: UInt64 = 0
+            let status = tocolo_light_v3_stream_push_valid_utf8(
+                &state, bytes.baseAddress, bytes.count, &out)
+            guard status == 0 else { throw LightError.incompatibleLibrary }
+            return out
+        }
+    }
+
+    public func tokens() throws -> UInt64 {
+        var copy = state
+        var out: UInt64 = 0
+        guard tocolo_light_v3_stream_tokens(&copy, &out) == 0 else {
+            throw LightError.incompatibleLibrary
+        }
+        return out
+    }
+}
+
+/// 64-byte stack-allocated associative v3 fragment monoid for O(1) prompt splicing.
+public struct V3Fragment: Sendable {
+    private var state = tocolo_light_v3_fragment()
+    private let id: Int32
+    public let family: String
+
+    fileprivate init(id: Int32, family: String, text: String) throws {
+        self.id = id
+        self.family = family
+        var text = text
+        try text.withUTF8 { bytes in
+            let status = tocolo_light_v3_fragment_prepare_valid_utf8(
+                id, bytes.baseAddress, bytes.count, &state)
+            guard status == 0 else { throw LightError.incompatibleLibrary }
+        }
+    }
+
+    private init(id: Int32, family: String, state: tocolo_light_v3_fragment) {
+        self.id = id
+        self.family = family
+        self.state = state
+    }
+
+    public init(_ text: String, model: String = "o200k") throws {
+        let est = try V3Estimator(model: model, mode: .full)
+        self = try est.prepare(text)
+    }
+
+    public func join(_ other: V3Fragment) throws -> V3Fragment {
+        var left = state
+        var right = other.state
+        var out = tocolo_light_v3_fragment()
+        let status = tocolo_light_v3_fragment_join(&left, &right, &out)
+        if status == -1 { throw LightError.familyMismatch }
+        guard status == 0 else { throw LightError.incompatibleLibrary }
+        return V3Fragment(id: id, family: family, state: out)
+    }
+
+    public func splice(_ insert: String, suffix: V3Fragment) throws -> UInt64 {
+        let mid = try V3Fragment(id: id, family: family, text: insert)
+        return try join(mid).join(suffix).tokens()
+    }
+
+    public func tokens() throws -> UInt64 {
+        var copy = state
+        var out: UInt64 = 0
+        guard tocolo_light_v3_fragment_tokens(&copy, &out) == 0 else {
+            throw LightError.incompatibleLibrary
+        }
+        return out
     }
 }

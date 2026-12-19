@@ -39,6 +39,21 @@ public final class JavaContract {
         invalid(() -> new Estimator("unknown"));
         invalid(() -> new Estimator().tokens("\ud800"));
         check(new Estimator().tokens("hello world") == 2);
-        System.out.println("Java OK · " + rows.size() + " vectors");
+        var v3 = new Estimator.V3("gpt-4o", Estimator.V3Mode.SELECTIVE);
+        var v3Full = new Estimator.V3("gpt-4o", Estimator.V3Mode.FULL);
+        String doc = "The quick brown fox jumps over 123 lazy dogs! 中文\n".repeat(12);
+        long fullTokens = v3Full.tokens(doc);
+        var st = v3.stream();
+        st.push(doc.substring(0, 80));
+        var cp = st.copy();
+        check(st.push(doc.substring(80)) == fullTokens && cp.push(doc.substring(80)) == fullTokens);
+        var fa = v3.prepare(doc.substring(0, 80));
+        var fb = v3.prepare(doc.substring(80, 160));
+        var fc = v3.prepare(doc.substring(160));
+        check(fa.join(fb).join(fc).tokens() == fullTokens && fa.splice(doc.substring(80, 160), fc) == fullTokens);
+        check(v3.fits("hello world", 2) && !v3.fits("hello world", 1));
+        check(v3.truncate(doc, 24).length() < doc.length());
+        invalid(() -> fa.join(new Estimator.V3Fragment("hi", "claude-modern")));
+        System.out.println("Java OK · " + rows.size() + " v1 vectors + v3 checks");
     }
 }

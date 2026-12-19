@@ -204,3 +204,74 @@ func (e V3Estimator) Truncate(text string, maxTokens uint64) (string, error) {
 	}
 	return text[:cut], nil
 }
+
+// V3Stream is a 40-byte stack-allocated append-only streaming counter matching
+// V3Full bit-for-bit. Copying a V3Stream value creates an instant checkpoint.
+type V3Stream struct {
+	state C.tocolo_light_v3_stream
+}
+
+// Stream starts an append-only streaming counter for this estimator's family.
+func (e V3Estimator) Stream() V3Stream {
+	var s V3Stream
+	C.tocolo_light_v3_stream_init(e.id, &s.state)
+	return s
+}
+
+// Push appends a UTF-8 chunk to the stream and returns the updated token count.
+func (s *V3Stream) Push(chunk string) (uint64, error) {
+	var out C.uint64_t
+	status := C.tocolo_light_v3_stream_push(&s.state, pointer(chunk), C.size_t(len(chunk)), &out)
+	runtime.KeepAlive(chunk)
+	if status < 0 {
+		return 0, errors.New("tocolo-light: invalid UTF-8 chunk or stream state")
+	}
+	return uint64(out), nil
+}
+
+// Tokens returns the current V3Full token estimate in O(1) time.
+func (s *V3Stream) Tokens() (uint64, error) {
+	var out C.uint64_t
+	if C.tocolo_light_v3_stream_tokens(&s.state, &out) < 0 {
+		return 0, errors.New("tocolo-light: uninitialized or corrupt stream state")
+	}
+	return uint64(out), nil
+}
+
+// V3Fragment is a 64-byte stack-allocated O(1) associative fragment monoid.
+type V3Fragment struct {
+	state C.tocolo_light_v3_fragment
+}
+
+// Prepare pre-scores a static text fragment once for O(1) associative Join.
+func (e V3Estimator) Prepare(text string) (V3Fragment, error) {
+	var f V3Fragment
+	status := C.tocolo_light_v3_fragment_prepare(e.id, pointer(text), C.size_t(len(text)), &f.state)
+	runtime.KeepAlive(text)
+	if status < 0 {
+		return V3Fragment{}, errors.New("tocolo-light: invalid UTF-8 text")
+	}
+	return f, nil
+}
+
+// Join combines two fragments from the same family in O(1) time.
+func (f V3Fragment) Join(other V3Fragment) (V3Fragment, error) {
+	var out V3Fragment
+	status := C.tocolo_light_v3_fragment_join(&f.state, &other.state, &out.state)
+	if status == -1 {
+		return V3Fragment{}, errors.New("tocolo-light: cannot join fragments from different families")
+	}
+	if status < 0 {
+		return V3Fragment{}, errors.New("tocolo-light: uninitialized or corrupt fragment state")
+	}
+	return out, nil
+}
+
+// Tokens returns the exact V3Full token count for this fragment in O(1) time.
+func (f V3Fragment) Tokens() (uint64, error) {
+	var out C.uint64_t
+	if C.tocolo_light_v3_fragment_tokens(&f.state, &out) < 0 {
+		return 0, errors.New("tocolo-light: uninitialized or corrupt fragment state")
+	}
+	return uint64(out), nil
+}

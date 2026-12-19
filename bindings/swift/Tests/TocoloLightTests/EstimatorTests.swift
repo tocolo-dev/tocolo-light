@@ -51,6 +51,18 @@ final class EstimatorTests: XCTestCase {
         XCTAssertLessThan(trunc.utf8.count, doc.utf8.count)
         XCTAssertTrue(try o.fits("hello world", maxTokens: 2))
         XCTAssertFalse(try o.fits("hello world", maxTokens: 1))
+        let fullCount = try V3Estimator(model: "gpt-4o", mode: .full).tokens(doc)
+        let splitIdx = doc.index(doc.startIndex, offsetBy: 80)
+        var st = o.stream()
+        try st.push(String(doc[..<splitIdx]))
+        var cp = st
+        XCTAssertEqual(try st.push(String(doc[splitIdx...])), fullCount)
+        XCTAssertEqual(try cp.push(String(doc[splitIdx...])), fullCount)
+        let fa = try o.prepare(String(doc[..<splitIdx]))
+        let fb = try o.prepare(String(doc[splitIdx...]))
+        XCTAssertEqual(try fa.join(fb).tokens(), fullCount)
+        let other = try V3Fragment("hi", model: "claude-modern")
+        XCTAssertThrowsError(try fa.join(other))
         XCTAssertThrowsError(try V3Estimator(model: "unknown"))
     }
 }

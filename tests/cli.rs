@@ -155,6 +155,17 @@ fn v3_cli_modes_and_metadata() {
             <= 4
     );
     assert_eq!(run(&["--truncate", "4", "hi"], b"").status.code(), Some(2));
+    assert_eq!(run(&["--fits", "4", "hi"], b"").status.code(), Some(2));
+    assert_eq!(
+        run(&["--v3", "--fits", "4", "--truncate", "4", "hi"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
+    let ok_fits = run(&["--v3", "-m", "gpt-4o", "--fits", "2", "hello world"], b"");
+    assert_eq!(ok_fits.status.code(), Some(0));
+    let over_fits = run(&["--v3", "-m", "gpt-4o", "--fits", "1", "hello world"], b"");
+    assert_eq!(over_fits.status.code(), Some(1));
     assert_eq!(
         run(&["--v3", "--json", "--truncate", "4", "hi"], b"")
             .status

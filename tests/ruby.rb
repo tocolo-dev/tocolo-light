@@ -39,6 +39,17 @@ doc = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n" * 20
 trunc = o.truncate(doc, 32)
 raise "truncate failed" unless trunc.bytesize > 0 && trunc.bytesize < doc.bytesize && trunc.valid_encoding?
 raise "fits failed" unless o.fits?("hello world", 2) && !o.fits?("hello world", 1)
+full_tokens = TocoloLight::V3Estimator.new("gpt-4o", mode: :full).tokens(doc)
+st = o.stream
+st.push(doc[0, 100])
+cp = st.copy
+raise "stream failed" unless st.push(doc[100..]) == full_tokens && cp.push(doc[100..]) == full_tokens
+fa = o.prepare(doc[0, 100])
+fb = o.prepare(doc[100, 200])
+fc = TocoloLight::V3Fragment.new(doc[300..], "gpt-4o")
+raise "fragment failed" unless fa.join(fb).join(fc).tokens == full_tokens && fa.splice(doc[100, 200], fc) == full_tokens
+invalid { fa.join(TocoloLight::V3Fragment.new("hi", "claude-modern")) }
+invalid { st.push("\xff") }
 invalid { TocoloLight::V3Estimator.new("unknown") }
 invalid { TocoloLight::V3Estimator.new("o200k", mode: :other) }
 invalid { o.truncate("\xff", 5) }

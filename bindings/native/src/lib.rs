@@ -320,6 +320,262 @@ pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_valid_utf8(
     unsafe { prefix_v3(id, data, len, max_tokens, out_bytes, true) }
 }
 
+/// Caller-owned 40-byte handle-free `v3::Stream` buffer.
+#[cfg(feature = "v3")]
+#[repr(C)]
+pub struct StreamV3 {
+    pub bytes: [u8; 40],
+}
+
+/// Caller-owned 64-byte handle-free `v3::Fragment` buffer.
+#[cfg(feature = "v3")]
+#[repr(C)]
+pub struct FragmentV3 {
+    pub bytes: [u8; 64],
+}
+
+/// Initialize a caller-owned `StreamV3` for family `id`.
+///
+/// # Safety
+/// `stream` must point to writable storage for 40 bytes.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_stream_init(id: i32, stream: *mut StreamV3) -> i32 {
+    if stream.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+        return BAD_FAMILY;
+    };
+    let s = light::v3::Stream::from_family(family);
+    // SAFETY: stream is non-null and caller-owned.
+    unsafe { stream.write_unaligned(StreamV3 { bytes: s.to_raw() }) };
+    0
+}
+
+#[cfg(feature = "v3")]
+unsafe fn stream_push_v3(
+    stream: *mut StreamV3,
+    data: *const u8,
+    len: usize,
+    out_tokens: *mut u64,
+    trusted: bool,
+) -> i32 {
+    if stream.is_null() {
+        return BAD_BUFFER;
+    }
+    // SAFETY: stream points to a readable/writable 40-byte StreamV3.
+    let raw_state = unsafe { stream.read_unaligned() }.bytes;
+    let Some(mut st) = light::v3::Stream::from_raw(raw_state) else {
+        return BAD_BUFFER;
+    };
+    // SAFETY: caller guarantees readable buffer of `len` bytes.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: trusted entry point guarantees valid UTF-8.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(t) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        t
+    };
+    let Some(tokens) = st.push(text) else {
+        return BAD_BUFFER;
+    };
+    // SAFETY: stream is writable and out_tokens is optional writable storage.
+    unsafe {
+        stream.write_unaligned(StreamV3 { bytes: st.to_raw() });
+        if !out_tokens.is_null() {
+            out_tokens.write_unaligned(tokens);
+        }
+    }
+    0
+}
+
+/// Append a validated UTF-8 chunk to a caller-owned `StreamV3`.
+///
+/// # Safety
+/// `stream` must point to an initialized `StreamV3`; `data..data+len` must be readable.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_stream_push(
+    stream: *mut StreamV3,
+    data: *const u8,
+    len: usize,
+    out_tokens: *mut u64,
+) -> i32 {
+    // SAFETY: inherited from caller; UTF-8 validated inside.
+    unsafe { stream_push_v3(stream, data, len, out_tokens, false) }
+}
+
+/// Append a pre-validated UTF-8 chunk to a caller-owned `StreamV3`.
+///
+/// # Safety
+/// Same as `tocolo_light_v3_stream_push`, plus `data..data+len` must be valid UTF-8.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_stream_push_valid_utf8(
+    stream: *mut StreamV3,
+    data: *const u8,
+    len: usize,
+    out_tokens: *mut u64,
+) -> i32 {
+    // SAFETY: inherited from caller.
+    unsafe { stream_push_v3(stream, data, len, out_tokens, true) }
+}
+
+/// Read the current `Mode::Full`-exact token count from a `StreamV3` in O(1) time.
+///
+/// # Safety
+/// `stream` must point to an initialized `StreamV3` and `out_tokens` to writable `u64` storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_stream_tokens(
+    stream: *const StreamV3,
+    out_tokens: *mut u64,
+) -> i32 {
+    if stream.is_null() || out_tokens.is_null() {
+        return BAD_BUFFER;
+    }
+    // SAFETY: caller provides valid readable StreamV3 and writable out_tokens.
+    let raw_state = unsafe { stream.read_unaligned() }.bytes;
+    let Some(st) = light::v3::Stream::from_raw(raw_state) else {
+        return BAD_BUFFER;
+    };
+    unsafe { out_tokens.write_unaligned(st.tokens()) };
+    0
+}
+
+#[cfg(feature = "v3")]
+unsafe fn fragment_prepare_v3(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut FragmentV3,
+    trusted: bool,
+) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(family) = u8::try_from(id).ok().and_then(Family::from_index) else {
+        return BAD_FAMILY;
+    };
+    // SAFETY: caller guarantees readable input bytes.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: trusted entry point guarantees valid UTF-8.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(t) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        t
+    };
+    let frag = light::v3::Fragment::from_family(family, text);
+    // SAFETY: out points to caller-owned writable 64-byte storage.
+    unsafe {
+        out.write_unaligned(FragmentV3 {
+            bytes: frag.to_raw(),
+        })
+    };
+    0
+}
+
+/// Prepare a reusable O(1) associative `FragmentV3` from validated UTF-8 bytes.
+///
+/// # Safety
+/// `data..data+len` must be readable and `out` must point to writable 64-byte storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_fragment_prepare(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut FragmentV3,
+) -> i32 {
+    // SAFETY: inherited from caller; UTF-8 validated inside.
+    unsafe { fragment_prepare_v3(id, data, len, out, false) }
+}
+
+/// Trusted-UTF-8 variant of `tocolo_light_v3_fragment_prepare`.
+///
+/// # Safety
+/// Same as `tocolo_light_v3_fragment_prepare`, plus input must be valid UTF-8.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_fragment_prepare_valid_utf8(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut FragmentV3,
+) -> i32 {
+    // SAFETY: inherited from caller.
+    unsafe { fragment_prepare_v3(id, data, len, out, true) }
+}
+
+/// Combine two `FragmentV3` summaries in O(1) time (may alias `out` with `left` or `right`).
+///
+/// # Safety
+/// `left` and `right` must be initialized `FragmentV3`; `out` must be writable 64-byte storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_fragment_join(
+    left: *const FragmentV3,
+    right: *const FragmentV3,
+    out: *mut FragmentV3,
+) -> i32 {
+    if left.is_null() || right.is_null() || out.is_null() {
+        return BAD_BUFFER;
+    }
+    // SAFETY: caller provides valid readable FragmentV3 inputs and writable out.
+    let l_raw = unsafe { left.read_unaligned() }.bytes;
+    let r_raw = unsafe { right.read_unaligned() }.bytes;
+    let (Some(lf), Some(rf)) = (
+        light::v3::Fragment::from_raw(l_raw),
+        light::v3::Fragment::from_raw(r_raw),
+    ) else {
+        return BAD_BUFFER;
+    };
+    let Ok(joined) = lf.join(rf) else {
+        return BAD_FAMILY;
+    };
+    unsafe {
+        out.write_unaligned(FragmentV3 {
+            bytes: joined.to_raw(),
+        })
+    };
+    0
+}
+
+/// Read the `Mode::Full`-exact token count from a `FragmentV3` in O(1) time.
+///
+/// # Safety
+/// `fragment` must be initialized and `out_tokens` must be writable `u64` storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_fragment_tokens(
+    fragment: *const FragmentV3,
+    out_tokens: *mut u64,
+) -> i32 {
+    if fragment.is_null() || out_tokens.is_null() {
+        return BAD_BUFFER;
+    }
+    // SAFETY: caller provides valid readable FragmentV3 and writable out_tokens.
+    let raw = unsafe { fragment.read_unaligned() }.bytes;
+    let Some(frag) = light::v3::Fragment::from_raw(raw) else {
+        return BAD_BUFFER;
+    };
+    unsafe { out_tokens.write_unaligned(frag.tokens()) };
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,6 +709,89 @@ mod tests {
             );
             assert_eq!(cut, cut_trusted);
             assert!(cut > 0 && (cut as usize) < sample.len());
+        }
+    }
+
+    #[cfg(feature = "v3")]
+    #[test]
+    fn v3_stream_and_fragment_c_abi() {
+        let full =
+            "The quick brown fox jumps over 123 lazy dogs! 中文🚀\nfn main() { println!(\"ok\"); }";
+        let expected = light::v3::Estimator::from_family(Family::from_index(0).unwrap())
+            .with_mode(light::v3::Mode::Full)
+            .tokens(full);
+        // SAFETY: caller-owned buffers and explicit error checks.
+        unsafe {
+            assert_eq!(tocolo_light_v3_stream_init(0, ptr::null_mut()), BAD_BUFFER);
+            assert_eq!(
+                tocolo_light_v3_stream_init(99, &mut StreamV3 { bytes: [0; 40] }),
+                BAD_FAMILY
+            );
+            let mut st = StreamV3 { bytes: [0; 40] };
+            assert_eq!(tocolo_light_v3_stream_init(0, &mut st), 0);
+            let mut out = 999u64;
+            assert_eq!(tocolo_light_v3_stream_tokens(&st, &mut out), 0);
+            assert_eq!(out, 0);
+            let (a, b) = full.split_at(33);
+            assert_eq!(
+                tocolo_light_v3_stream_push(&mut st, a.as_ptr(), a.len(), &mut out),
+                0
+            );
+            let copy = StreamV3 { bytes: st.bytes };
+            assert_eq!(
+                tocolo_light_v3_stream_push_valid_utf8(&mut st, b.as_ptr(), b.len(), &mut out),
+                0
+            );
+            assert_eq!(out, expected);
+            assert_eq!(tocolo_light_v3_stream_tokens(&st, &mut out), 0);
+            assert_eq!(out, expected);
+            let mut st2 = copy;
+            assert_eq!(
+                tocolo_light_v3_stream_push(&mut st2, b"\xff".as_ptr(), 1, &mut out),
+                BAD_UTF8
+            );
+            // Invalid magic/corrupt state fails closed.
+            let bad_st = StreamV3 { bytes: [0x55; 40] };
+            assert_eq!(tocolo_light_v3_stream_tokens(&bad_st, &mut out), BAD_BUFFER);
+
+            let (p1, rest) = full.split_at(21);
+            let (p2, p3) = rest.split_at(28);
+            let mut f1 = FragmentV3 { bytes: [0; 64] };
+            let mut f2 = FragmentV3 { bytes: [0; 64] };
+            let mut f3 = FragmentV3 { bytes: [0; 64] };
+            assert_eq!(
+                tocolo_light_v3_fragment_prepare(0, p1.as_ptr(), p1.len(), &mut f1),
+                0
+            );
+            assert_eq!(
+                tocolo_light_v3_fragment_prepare_valid_utf8(0, p2.as_ptr(), p2.len(), &mut f2),
+                0
+            );
+            assert_eq!(
+                tocolo_light_v3_fragment_prepare(0, p3.as_ptr(), p3.len(), &mut f3),
+                0
+            );
+            let mut f12 = FragmentV3 { bytes: [0; 64] };
+            assert_eq!(tocolo_light_v3_fragment_join(&f1, &f2, &mut f12), 0);
+            // Aliasing out with left must work cleanly.
+            assert_eq!(tocolo_light_v3_fragment_join(&f12, &f3, &mut f12), 0);
+            assert_eq!(tocolo_light_v3_fragment_tokens(&f12, &mut out), 0);
+            assert_eq!(out, expected);
+            // Cross-family join fails closed with BAD_FAMILY.
+            let mut other = FragmentV3 { bytes: [0; 64] };
+            assert_eq!(
+                tocolo_light_v3_fragment_prepare(3, b"hi".as_ptr(), 2, &mut other),
+                0
+            );
+            assert_eq!(
+                tocolo_light_v3_fragment_join(&f1, &other, &mut f12),
+                BAD_FAMILY
+            );
+            let bad_frag = FragmentV3 { bytes: [0xAA; 64] };
+            assert_eq!(
+                tocolo_light_v3_fragment_tokens(&bad_frag, &mut out),
+                BAD_BUFFER
+            );
         }
     }
 }

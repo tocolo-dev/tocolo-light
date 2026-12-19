@@ -43,4 +43,28 @@ int main(void) {
     assert(tocolo_light_v3_prefix_within_tokens_valid_utf8(
                id, (const uint8_t *)"hello world from C", 18, 2, &cut_trusted) == 0);
     assert(cut == cut_trusted);
+
+    /* Handle-free v3 Stream (40B) and Fragment monoid (64B) C ABI checks. */
+    _Static_assert(sizeof(tocolo_light_v3_stream) == 40, "Unexpected stream ABI");
+    _Static_assert(sizeof(tocolo_light_v3_fragment) == 64, "Unexpected fragment ABI");
+    tocolo_light_v3_stream st = {{0}};
+    uint64_t stok = 0;
+    assert(tocolo_light_v3_stream_init(id, &st) == 0);
+    assert(tocolo_light_v3_stream_push(&st, (const uint8_t *)"hello ", 6, &stok) == 0);
+    tocolo_light_v3_stream snap = st;
+    assert(tocolo_light_v3_stream_push_valid_utf8(&st, (const uint8_t *)"world", 5, &stok) == 0);
+    assert(tocolo_light_v3_estimate(id, TOCOLO_LIGHT_FULL,
+                                    (const uint8_t *)"hello world", 11, &v3) == 0);
+    assert(stok == v3.tokens);
+    uint64_t snap_tok = 0;
+    assert(tocolo_light_v3_stream_tokens(&snap, &snap_tok) == 0);
+    assert(snap_tok >= 1 && snap_tok <= stok);
+
+    tocolo_light_v3_fragment f1 = {{0}}, f2 = {{0}}, fj = {{0}};
+    uint64_t ftok = 0;
+    assert(tocolo_light_v3_fragment_prepare(id, (const uint8_t *)"hello ", 6, &f1) == 0);
+    assert(tocolo_light_v3_fragment_prepare_valid_utf8(id, (const uint8_t *)"world", 5, &f2) == 0);
+    assert(tocolo_light_v3_fragment_join(&f1, &f2, &fj) == 0);
+    assert(tocolo_light_v3_fragment_tokens(&fj, &ftok) == 0);
+    assert(ftok == v3.tokens);
 }

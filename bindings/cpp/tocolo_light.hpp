@@ -88,4 +88,54 @@ public:
         return text.substr(0, prefix_within_tokens(text, max_tokens));
     }
 };
+
+class V3Stream {
+    tocolo_light_v3_stream raw_{};
+public:
+    explicit V3Stream(std::string_view model = "o200k") {
+        int32_t id = tocolo_light_v1_resolve(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0 || tocolo_light_v3_stream_init(id, &raw_) != 0)
+            throw std::invalid_argument("Invalid Tocolo Light model or family");
+    }
+    uint64_t push(std::string_view chunk) {
+        uint64_t tok = 0;
+        if (tocolo_light_v3_stream_push(&raw_, reinterpret_cast<const uint8_t *>(chunk.data()),
+                                        chunk.size(), &tok) != 0)
+            throw std::invalid_argument("Invalid UTF-8 chunk");
+        return tok;
+    }
+    uint64_t tokens() const {
+        uint64_t tok = 0;
+        if (tocolo_light_v3_stream_tokens(&raw_, &tok) != 0)
+            throw std::invalid_argument("Invalid stream state");
+        return tok;
+    }
+};
+
+class V3Fragment {
+    tocolo_light_v3_fragment raw_{};
+    explicit V3Fragment(tocolo_light_v3_fragment raw) : raw_(raw) {}
+public:
+    V3Fragment(std::string_view model, std::string_view text) {
+        int32_t id = tocolo_light_v1_resolve(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
+        if (tocolo_light_v3_fragment_prepare(id, reinterpret_cast<const uint8_t *>(text.data()),
+                                             text.size(), &raw_) != 0)
+            throw std::invalid_argument("Invalid UTF-8 text");
+    }
+    V3Fragment join(const V3Fragment &other) const {
+        tocolo_light_v3_fragment out{};
+        if (tocolo_light_v3_fragment_join(&raw_, &other.raw_, &out) != 0)
+            throw std::invalid_argument("Cannot join fragments from different families");
+        return V3Fragment(out);
+    }
+    uint64_t tokens() const {
+        uint64_t tok = 0;
+        if (tocolo_light_v3_fragment_tokens(&raw_, &tok) != 0)
+            throw std::invalid_argument("Invalid fragment state");
+        return tok;
+    }
+};
 } // namespace tocolo_light

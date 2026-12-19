@@ -44,6 +44,36 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    STREAM_INIT_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_stream_init"], [INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    STREAM_PUSH_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_stream_push"], [PTR, PTR, LEN, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    STREAM_TOKENS_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_stream_tokens"], [PTR, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    FRAG_PREPARE_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_fragment_prepare"], [INT, PTR, LEN, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    FRAG_JOIN_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_fragment_join"], [PTR, PTR, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    FRAG_TOKENS_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_fragment_tokens"], [PTR, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
 
     def self.buffer(text)
       raise TypeError, "Expected String" unless text.is_a?(String)
@@ -157,6 +187,111 @@ module TocoloLight
       cut = prefix_within_tokens(text, max_tokens)
       bytes = Native.buffer(text)
       bytes.byteslice(0, cut).force_encoding(Encoding::UTF_8)
+    end
+
+    def stream
+      V3Stream.from_id(@id, @family)
+    end
+
+    def prepare(text)
+      V3Fragment.prepare_id(@id, @family, text)
+    end
+  end
+
+  class V3Stream
+    attr_reader :family
+
+    def self.from_id(id, family)
+      raise LoadError, "Loaded library was built without v3 stream support" unless Native::STREAM_INIT_V3
+      buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
+      status = Native::STREAM_INIT_V3.call(id, buf)
+      raise ArgumentError, "Unknown Tocolo Light model or family" unless status.zero?
+      obj = allocate
+      obj.instance_variable_set(:@buf, buf)
+      obj.instance_variable_set(:@family, family)
+      obj
+    end
+
+    def initialize(model = "o200k")
+      est = V3Estimator.new(model, mode: :full)
+      s = est.stream
+      @buf = s.instance_variable_get(:@buf)
+      @family = s.family
+    end
+
+    def copy
+      buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
+      buf[0, 40] = @buf[0, 40]
+      obj = self.class.allocate
+      obj.instance_variable_set(:@buf, buf)
+      obj.instance_variable_set(:@family, @family)
+      obj
+    end
+
+    def push(chunk)
+      bytes = Native.buffer(chunk)
+      out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+      status = Native::STREAM_PUSH_V3.call(@buf, bytes, bytes.bytesize, out)
+      raise ArgumentError, "Invalid UTF-8 chunk" unless status.zero?
+      out[0, 8].unpack1("Q")
+    end
+
+    def tokens
+      out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+      status = Native::STREAM_TOKENS_V3.call(@buf, out)
+      raise RuntimeError, "Corrupt v3 stream state" unless status.zero?
+      out[0, 8].unpack1("Q")
+    end
+  end
+
+  class V3Fragment
+    attr_reader :family
+
+    def self.prepare_id(id, family, text)
+      raise LoadError, "Loaded library was built without v3 fragment support" unless Native::FRAG_PREPARE_V3
+      bytes = Native.buffer(text)
+      buf = Fiddle::Pointer.malloc(64, Fiddle::RUBY_FREE)
+      status = Native::FRAG_PREPARE_V3.call(id, bytes, bytes.bytesize, buf)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      obj = allocate
+      obj.instance_variable_set(:@buf, buf)
+      obj.instance_variable_set(:@id, id)
+      obj.instance_variable_set(:@family, family)
+      obj.freeze
+    end
+
+    def initialize(text, model = "o200k")
+      est = V3Estimator.new(model, mode: :full)
+      f = est.prepare(text)
+      @buf = f.instance_variable_get(:@buf)
+      @id = f.instance_variable_get(:@id)
+      @family = f.family
+      freeze
+    end
+
+    def join(other)
+      raise TypeError, "Expected V3Fragment" unless other.is_a?(V3Fragment)
+      buf = Fiddle::Pointer.malloc(64, Fiddle::RUBY_FREE)
+      status = Native::FRAG_JOIN_V3.call(@buf, other.instance_variable_get(:@buf), buf)
+      raise ArgumentError, "Cannot join V3Fragments from different families" if status == -1
+      raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
+      obj = self.class.allocate
+      obj.instance_variable_set(:@buf, buf)
+      obj.instance_variable_set(:@id, @id)
+      obj.instance_variable_set(:@family, @family)
+      obj.freeze
+    end
+
+    def splice(insert, suffix)
+      mid = self.class.prepare_id(@id, @family, insert)
+      join(mid).join(suffix).tokens
+    end
+
+    def tokens
+      out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+      status = Native::FRAG_TOKENS_V3.call(@buf, out)
+      raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
+      out[0, 8].unpack1("Q")
     end
   end
 end

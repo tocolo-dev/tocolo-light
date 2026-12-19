@@ -39,6 +39,12 @@ public final class Estimator {
         int tocolo_light_v1_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
         int tocolo_light_v3_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
+        int tocolo_light_v3_stream_init(int id, byte[] state);
+        int tocolo_light_v3_stream_push_valid_utf8(byte[] state, byte[] text, SizeT length, long[] outTokens);
+        int tocolo_light_v3_stream_tokens(byte[] state, long[] outTokens);
+        int tocolo_light_v3_fragment_prepare_valid_utf8(int id, byte[] text, SizeT length, byte[] outState);
+        int tocolo_light_v3_fragment_join(byte[] left, byte[] right, byte[] outState);
+        int tocolo_light_v3_fragment_tokens(byte[] state, long[] outTokens);
     }
 
     private static final Abi LIBRARY = Native.load("tocolo_light", Abi.class);
@@ -157,6 +163,107 @@ public final class Estimator {
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
             int n = Math.toIntExact(cut[0]);
             return n >= input.length() ? text : new String(input.data(), 0, n, StandardCharsets.UTF_8);
+        }
+
+        public V3Stream stream() { return V3Stream.fromId(id, family); }
+        public V3Fragment prepare(String text) { return V3Fragment.prepare(id, family, text); }
+    }
+
+    /** Append-only streaming v3 counter (40-byte state, matches V3Mode.FULL bit-for-bit). */
+    public static final class V3Stream {
+        private final byte[] state;
+        private final String family;
+
+        private V3Stream(byte[] state, String family) {
+            this.state = state;
+            this.family = family;
+        }
+
+        static V3Stream fromId(int id, String family) {
+            byte[] state = new byte[40];
+            int status = LIBRARY.tocolo_light_v3_stream_init(id, state);
+            if (status != 0) throw new IllegalArgumentException("Unknown Tocolo Light model or family");
+            return new V3Stream(state, family);
+        }
+
+        public V3Stream() { this("o200k"); }
+        public V3Stream(String model) {
+            V3 est = new V3(model, V3Mode.FULL);
+            V3Stream s = est.stream();
+            this.state = s.state;
+            this.family = s.family;
+        }
+
+        public String family() { return family; }
+        public V3Stream copy() { return new V3Stream(state.clone(), family); }
+
+        public long push(String chunk) {
+            Utf8 input = encode(chunk);
+            long[] out = new long[1];
+            int status = LIBRARY.tocolo_light_v3_stream_push_valid_utf8(
+                state, input.data(), new SizeT(input.length()), out);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return out[0];
+        }
+
+        public long tokens() {
+            long[] out = new long[1];
+            int status = LIBRARY.tocolo_light_v3_stream_tokens(state, out);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return out[0];
+        }
+    }
+
+    /** Immutable O(1) associative v3 fragment monoid (64-byte state). */
+    public static final class V3Fragment {
+        private final byte[] state;
+        private final int id;
+        private final String family;
+
+        private V3Fragment(byte[] state, int id, String family) {
+            this.state = state;
+            this.id = id;
+            this.family = family;
+        }
+
+        static V3Fragment prepare(int id, String family, String text) {
+            Utf8 input = encode(text);
+            byte[] state = new byte[64];
+            int status = LIBRARY.tocolo_light_v3_fragment_prepare_valid_utf8(
+                id, input.data(), new SizeT(input.length()), state);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return new V3Fragment(state, id, family);
+        }
+
+        public V3Fragment(String text) { this(text, "o200k"); }
+        public V3Fragment(String text, String model) {
+            V3 est = new V3(model, V3Mode.FULL);
+            V3Fragment f = est.prepare(text);
+            this.state = f.state;
+            this.id = f.id;
+            this.family = f.family;
+        }
+
+        public String family() { return family; }
+
+        public V3Fragment join(V3Fragment other) {
+            Objects.requireNonNull(other);
+            byte[] out = new byte[64];
+            int status = LIBRARY.tocolo_light_v3_fragment_join(state, other.state, out);
+            if (status == -1) throw new IllegalArgumentException("Cannot join fragments from different families");
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return new V3Fragment(out, id, family);
+        }
+
+        public long splice(String insert, V3Fragment suffix) {
+            return join(prepare(id, family, insert)).join(suffix).tokens();
+        }
+
+        public long tokens() {
+            long[] out = new long[1];
+            int status = LIBRARY.tocolo_light_v3_fragment_tokens(state, out);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return out[0];
         }
     }
 }

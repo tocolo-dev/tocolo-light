@@ -97,4 +97,44 @@ func TestV3(t *testing.T) {
 	if _, err := e.Truncate("\xff", 5); err == nil {
 		t.Fatal("expected invalid UTF-8 error")
 	}
+	fullEst, err := NewV3("gpt-4o", V3Full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := fullEst.Tokens(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := e.Stream()
+	if _, err := st.Push(doc[:100]); err != nil {
+		t.Fatal(err)
+	}
+	cp := st
+	got, err := st.Push(doc[100:])
+	if err != nil || got != want {
+		t.Fatalf("stream mismatch: got=%d want=%d err=%v", got, want, err)
+	}
+	if got2, err := cp.Push(doc[100:]); err != nil || got2 != want {
+		t.Fatalf("checkpoint mismatch: got=%d want=%d err=%v", got2, want, err)
+	}
+	fa, err := e.Prepare(doc[:120])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, err := e.Prepare(doc[120:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := fa.Join(fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jt, err := joined.Tokens(); err != nil || jt != want {
+		t.Fatalf("fragment mismatch: got=%d want=%d err=%v", jt, want, err)
+	}
+	otherEst, _ := NewV3("claude-modern", V3Full)
+	otherFrag, _ := otherEst.Prepare("hi")
+	if _, err := fa.Join(otherFrag); err == nil {
+		t.Fatal("expected cross-family join error")
+	}
 }

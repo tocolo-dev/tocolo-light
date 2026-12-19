@@ -95,6 +95,22 @@ assert light.V3Estimator("gpt-4o", "full").tokens(trunc_py) <= 32
 assert v3_o.truncate(doc_py.encode(), 32) == trunc_py.encode()
 pieces_py = list(v3_o.chunks(doc_py, 32))
 assert "".join(pieces_py) == doc_py and len(pieces_py) >= 4
+# Exercise handle-free V3Stream and associative V3Fragment monoid!
+v3_full = light.V3Estimator("claude-modern", "full")
+st = v3_full.stream()
+st.push("You are a helpful ")
+snap = st.copy()
+st.push("assistant! 中文🚀")
+assert st.tokens() == v3_full.tokens("You are a helpful assistant! 中文🚀")
+assert snap.tokens() == v3_full.tokens("You are a helpful ")
+f_sys = v3_full.prepare("You are a helpful assistant.\n")
+f_suf = v3_full.prepare("\nBe concise.")
+assert f_sys.splice("Explain Rust.", f_suf) == v3_full.tokens(
+    "You are a helpful assistant.\nExplain Rust.\nBe concise."
+)
+assert f_sys.join(v3_full.prepare("Explain Rust.")).tokens() == v3_full.tokens(
+    "You are a helpful assistant.\nExplain Rust."
+)
 for bad in [
     lambda: light.V3Estimator("unknown"),
     lambda: light.V3Estimator("o200k", "turbo"),
@@ -102,6 +118,7 @@ for bad in [
     lambda: v3_o.tokens_batch(["ok", b"\xff"]),
     lambda: v3_o.prefix_within_tokens(b"\xff", 5),
     lambda: v3_o.fits("hello", -1),
+    lambda: f_sys.join(v3_o.prepare("wrong family")),
 ]:
     try:
         bad()

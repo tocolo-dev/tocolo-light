@@ -29,6 +29,22 @@ export declare class V3Estimator {
   truncate(text: string, maxTokens: number): string;
   truncate(text: Uint8Array, maxTokens: number): Uint8Array;
   chunks(text: string, maxTokens: number): IterableIterator<string>;
+  stream(): V3Stream;
+  prepare(text: string | Uint8Array): V3Fragment;
+}
+export declare class V3Stream {
+  constructor(model?: string);
+  readonly family: string;
+  copy(): V3Stream;
+  push(chunk: string | Uint8Array): number;
+  tokens(): number;
+}
+export declare class V3Fragment {
+  constructor(text: string | Uint8Array, model?: string);
+  readonly family: string;
+  join(other: V3Fragment): V3Fragment;
+  splice(insert: string | Uint8Array, suffix: V3Fragment): number;
+  tokens(): number;
 }
 export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode): Estimate;
 export declare function estimateV3(text: string | Uint8Array, model?: string, mode?: V3Mode): Estimate;

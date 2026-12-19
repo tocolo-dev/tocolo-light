@@ -188,6 +188,155 @@ class V3Estimator {
       pos += cut;
     }
   }
+  stream() {
+    return V3Stream._fromId(this.#id, this.#family);
+  }
+  prepare(text) {
+    return V3Fragment._prepare(this.#id, this.#family, text);
+  }
+}
+
+const INTERNAL = Symbol();
+
+function readU64() {
+  return view.getUint32(0, true) + view.getUint32(4, true) * 4294967296;
+}
+
+class V3Stream {
+  #state;
+  #family;
+  constructor(model = "o200k", internalState, internalFamily) {
+    if (model === INTERNAL) {
+      this.#state = internalState;
+      this.#family = internalFamily;
+      return;
+    }
+    const est = new V3Estimator(model, "full");
+    const s = est.stream();
+    this.#state = s.#state;
+    this.#family = s.#family;
+  }
+  static _fromId(id, family) {
+    if (typeof wasm.tocolo_light_v3_stream_init !== "function") {
+      throw new Error("WebAssembly module was built without v3 stream support");
+    }
+    reserve(64);
+    let state;
+    try {
+      const code = wasm.tocolo_light_v3_stream_init(id, scratch + 16);
+      if (code) throw new RangeError("Unknown Tocolo Light model or family");
+      state = new Uint8Array(bytes.subarray(0, 40));
+    } finally {
+      bytes.fill(0, 0, 40);
+    }
+    return new V3Stream(INTERNAL, state, family);
+  }
+  get family() { return this.#family; }
+  copy() {
+    return new V3Stream(INTERNAL, new Uint8Array(this.#state), this.#family);
+  }
+  push(chunk) {
+    const totalBytes = write(chunk);
+    const stateOff = (totalBytes + 7) & ~7;
+    reserve(stateOff + 48);
+    bytes.set(this.#state, stateOff);
+    const fn = typeof chunk === "string"
+      ? wasm.tocolo_light_v3_stream_push_valid_utf8
+      : wasm.tocolo_light_v3_stream_push;
+    try {
+      const code = fn(scratch + 16 + stateOff, scratch + 16, totalBytes, scratch);
+      if (code === -2) throw new TypeError("Expected valid UTF-8");
+      if (code) throw new RangeError("Stream overflow or invalid state");
+      this.#state.set(bytes.subarray(stateOff, stateOff + 40));
+      return readU64();
+    } finally {
+      bytes.fill(0, 0, stateOff + 40);
+    }
+  }
+  tokens() {
+    reserve(64);
+    bytes.set(this.#state, 0);
+    try {
+      const code = wasm.tocolo_light_v3_stream_tokens(scratch + 16, scratch);
+      if (code) throw new Error("Invalid v3 stream state");
+      return readU64();
+    } finally {
+      bytes.fill(0, 0, 40);
+    }
+  }
+}
+
+class V3Fragment {
+  #state;
+  #id;
+  #family;
+  constructor(text, model = "o200k", internalId, internalFamily) {
+    if (text === INTERNAL) {
+      this.#state = model;
+      this.#id = internalId;
+      this.#family = internalFamily;
+      return;
+    }
+    const est = new V3Estimator(model, "full");
+    const frag = est.prepare(text);
+    this.#state = frag.#state;
+    this.#id = frag.#id;
+    this.#family = frag.#family;
+  }
+  static _prepare(id, family, text) {
+    if (typeof wasm.tocolo_light_v3_fragment_prepare !== "function") {
+      throw new Error("WebAssembly module was built without v3 fragment support");
+    }
+    const totalBytes = write(text);
+    const stateOff = (totalBytes + 7) & ~7;
+    reserve(stateOff + 64);
+    const fn = typeof text === "string"
+      ? wasm.tocolo_light_v3_fragment_prepare_valid_utf8
+      : wasm.tocolo_light_v3_fragment_prepare;
+    let state;
+    try {
+      const code = fn(id, scratch + 16, totalBytes, scratch + 16 + stateOff);
+      if (code === -2) throw new TypeError("Expected valid UTF-8");
+      if (code) throw new RangeError("Failed to prepare v3 fragment");
+      state = new Uint8Array(bytes.subarray(stateOff, stateOff + 64));
+    } finally {
+      bytes.fill(0, 0, stateOff + 64);
+    }
+    return new V3Fragment(INTERNAL, state, id, family);
+  }
+  get family() { return this.#family; }
+  join(other) {
+    if (!(other instanceof V3Fragment)) throw new TypeError("Expected a V3Fragment");
+    reserve(128);
+    bytes.set(this.#state, 0);
+    bytes.set(other.#state, 64);
+    let state;
+    try {
+      const code = wasm.tocolo_light_v3_fragment_join(scratch + 16, scratch + 16 + 64, scratch + 16);
+      if (code === -1) throw new RangeError("Cannot join V3Fragments from different families");
+      if (code) throw new Error("Invalid v3 fragment state");
+      state = new Uint8Array(bytes.subarray(0, 64));
+    } finally {
+      bytes.fill(0, 0, 128);
+    }
+    return new V3Fragment(INTERNAL, state, this.#id, this.#family);
+  }
+  splice(insert, suffix) {
+    if (!(suffix instanceof V3Fragment)) throw new TypeError("Expected a V3Fragment");
+    const mid = V3Fragment._prepare(this.#id, this.#family, insert);
+    return this.join(mid).join(suffix).tokens();
+  }
+  tokens() {
+    reserve(64);
+    bytes.set(this.#state, 0);
+    try {
+      const code = wasm.tocolo_light_v3_fragment_tokens(scratch + 16, scratch);
+      if (code) throw new Error("Invalid v3 fragment state");
+      return readU64();
+    } finally {
+      bytes.fill(0, 0, 64);
+    }
+  }
 }
 
 function estimateV3(text, model, mode) {
