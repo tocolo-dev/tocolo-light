@@ -5,10 +5,10 @@
 #[allow(dead_code)]
 #[path = "../metered.rs"]
 mod metered;
-use light::v3::{Estimator, experimental::Specialized, indexed::Indexed};
+use light::v3::{Estimator, Mode, indexed::Indexed};
 use rayon::prelude::*;
 use std::{env, fs, path::PathBuf};
-use tocolo::{Counter, Options};
+use tocolo::{Counter, Options, SampleOptions};
 
 // Deterministic draws let the Python implementation check the Rust results.
 fn draw(seed: &mut u64, n: usize) -> usize {
@@ -22,10 +22,8 @@ fn draw(seed: &mut u64, n: usize) -> usize {
 fn estimate(
     texts: &[String],
     counter: &Counter,
-    proxy: impl Fn(&String) -> u64 + Sync,
+    proxy: impl Fn(&String) -> u64 + Send + Sync,
     mut seed: u64,
-    stride: usize,
-    parallel: bool,
 ) -> u64 {
     let mut bins: [Vec<usize>; usize::BITS as usize + 1] = std::array::from_fn(|_| Vec::new());
     for (i, text) in texts.iter().enumerate() {
@@ -34,14 +32,10 @@ fn estimate(
     }
     let mut sample = Vec::new();
     let mut sums = Vec::new();
-    let weights: Vec<u64> = if parallel {
-        texts.par_iter().with_min_len(16).map(&proxy).collect()
-    } else {
-        texts.iter().map(&proxy).collect()
-    };
+    let weights: Vec<_> = texts.par_iter().with_min_len(16).map(proxy).collect();
     for bin in bins.iter_mut().filter(|b| !b.is_empty()) {
         let n = bin.len();
-        let k = n.div_ceil(stride).max(2).min(n);
+        let k = n.div_ceil(32).max(2).min(n);
         let total: u64 = bin.iter().map(|&i| weights[i]).sum();
         let mut observed = 0;
         for j in 0..k {
@@ -58,14 +52,7 @@ fn estimate(
         };
         sums.push((k, a, b));
     }
-    let exact: Vec<u64> = if parallel {
-        counter.text_batch(&sample).unwrap()
-    } else {
-        sample
-            .iter()
-            .map(|s| counter.text_tokens(s).unwrap())
-            .collect()
-    };
+    let exact = counter.text_batch(&sample).unwrap();
     let mut start = 0;
     let mut total = 0u128;
     for (k, a, b) in sums {
@@ -96,8 +83,6 @@ fn main() {
         .join("distilled");
     let table = fs::read(dir.join(format!("front-4-{family}.bin"))).unwrap();
     let indexed = Indexed::new(v3.profile(), &base, None, &table);
-    let mut storage = vec![0; Specialized::STORAGE_BYTES];
-    let hot = Specialized::new(v3.profile(), &mut storage).unwrap();
     let full = Counter::new(
         model,
         Options {
@@ -109,30 +94,51 @@ fn main() {
     assert_eq!(full.text_quality().to_string(), "exact");
     let five = |s: &String| indexed.count::<128, false, false, 32>(s);
     let sel = |s: &String| v3.tokens(s);
-    let specialized = |s: &String| hot.tokens(s);
+    let generic = Estimator::universal();
+    let quick = v3.with_mode(Mode::Tiny);
+    let universal = |s: &String| generic.tokens(s);
+    let tiny = |s: &String| quick.tokens(s);
     let bytes = |s: &String| s.len() as u64;
+    let chars = |s: &String| s.chars().count() as u64;
+    let sample = |t: &[String], window_bytes, min_strata, max_strata| {
+        let mut options = SampleOptions {
+            window_bytes,
+            min_strata,
+            max_strata,
+            ..SampleOptions::default()
+        };
+        if min_strata != max_strata {
+            options.max_relative_error = 0.05;
+        }
+        t.par_iter()
+            .map(|s| full.estimate_sampled(s, options).unwrap().tokens)
+            .sum()
+    };
+    // No per-row output is needed for a total. Sum within each parallel block.
     let ops: &[metered::Method<[String]>] = &[
-        ("regular", &|t| {
-            t.iter().map(|s| full.text_tokens(s).unwrap()).sum()
-        }),
         ("batch", &|t| full.text_batch(t).unwrap().into_iter().sum()),
-        ("sel", &|t| t.iter().map(sel).sum()),
-        ("five", &|t| t.iter().map(five).sum()),
-        ("specialized", &|t| t.iter().map(specialized).sum()),
-        ("rate32", &|t| estimate(t, &full, bytes, seed, 32, false)),
-        ("rate12", &|t| estimate(t, &full, bytes, seed, 12, false)),
-        ("sel32", &|t| estimate(t, &full, sel, seed, 32, false)),
-        ("five32", &|t| estimate(t, &full, five, seed, 32, false)),
-        ("specialized32", &|t| {
-            estimate(t, &full, specialized, seed, 32, false)
+        ("regular_par", &|t| {
+            t.par_iter().map(|s| full.text_tokens(s).unwrap()).sum()
         }),
-        ("rate32_par", &|t| estimate(t, &full, bytes, seed, 32, true)),
-        ("rate12_par", &|t| estimate(t, &full, bytes, seed, 12, true)),
-        ("sel32_par", &|t| estimate(t, &full, sel, seed, 32, true)),
-        ("five32_par", &|t| estimate(t, &full, five, seed, 32, true)),
-        ("specialized32_par", &|t| {
-            estimate(t, &full, specialized, seed, 32, true)
+        ("sample256_par", &|t| sample(t, 64, 4, 4)),
+        ("sample1024_par", &|t| sample(t, 128, 8, 8)),
+        ("adaptive_par", &|t| sample(t, 128, 4, 32)),
+        ("sel_par", &|t| t.par_iter().with_min_len(16).map(sel).sum()),
+        ("tiny_par", &|t| {
+            t.par_iter().with_min_len(16).map(tiny).sum()
         }),
+        ("universal_par", &|t| {
+            t.par_iter().with_min_len(16).map(universal).sum()
+        }),
+        ("five_par", &|t| {
+            t.par_iter().with_min_len(16).map(five).sum()
+        }),
+        ("rate32_par", &|t| estimate(t, &full, bytes, seed)),
+        ("char32_par", &|t| estimate(t, &full, chars, seed)),
+        ("sel32_par", &|t| estimate(t, &full, sel, seed)),
+        ("tiny32_par", &|t| estimate(t, &full, tiny, seed)),
+        ("universal32_par", &|t| estimate(t, &full, universal, seed)),
+        ("five32_par", &|t| estimate(t, &full, five, seed)),
     ];
     metered::serve_inputs(&[rows], Vec::as_slice, ops, |_| {});
 }

@@ -1,5 +1,12 @@
 # Tocolo Light
 
+**Research branch.** For one prompt or a hard context limit, use full Tocolo
+with a supported exact tokenizer. Light is most useful for repeated previews
+and bulk estimates. See [the release assessment](docs/release-assessment.md)
+for paired speed, CPU energy and error measurements. The
+[Rust experiments](lab/climb/README.md) are opt-in. Existing binding modes
+keep their previous behavior.
+
 Estimate raw-text tokens locally with a reusable, model-aware counter. A
 small Rust core scores patterns in the input. It has zero third-party
 dependencies, runs without `std`, allocates nothing per count and needs no

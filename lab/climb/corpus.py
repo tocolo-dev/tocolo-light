@@ -8,19 +8,21 @@ of a fresh sample from the evaluation of pre-existing counts on the sample.
 import argparse
 import json
 import os
+import shutil
 import subprocess
+from dataclasses import dataclass
 
 import energy
 import energy_report
 import numpy as np
 from accuracy import write_csv
+from alternatives import SAMPLES, references
 from batch import CRATE
-from build import FIELD, HERE, OUT, PIN, digest, put, verify_export
+from build import FIELD, HERE, OUT, PIN, control, digest, put, verify_export
 from labels import EXACT, PROFILES, group_counts, inputs, model
 from measure import PROCESSES, ROUNDS, observe_idle
 from quiet import Gate
 
-EXE = FIELD / "target/release/replay"
 WARM = ("everyday", "test_mixed", "longform")
 GROUPS = (*WARM, "test_rust", "test_commands", "test_documents")
 PROXIES = ("sel", "five", "specialized")
@@ -28,11 +30,39 @@ STRATEGIES = {"rate32": "bytes", "rate12": "bytes", **{k + "32": k for k in PROX
 METHODS = ["regular", "batch", *PROXIES, *STRATEGIES, *(k + "_par" for k in STRATEGIES)]
 SEED = 853821
 DRAWS = 1024
+SIMPLE = ("sel", "tiny", "universal", "five")
+RATIOS = {"rate32": "bytes", "char32": "chars", **{k + "32": k for k in SIMPLE}}
 
 
-def build():
+@dataclass(frozen=True)
+class Suite:
+    stage: str
+    raw: tuple[str, ...]
+    ratios: dict[str, str]
+    methods: list[str]
+
+    @property
+    def exe(self):
+        return OUT / self.stage / "replay"
+
+
+ORIGINAL = Suite("corpus", PROXIES, STRATEGIES, METHODS)
+CONTROL = Suite(
+    "controls",
+    (*SIMPLE, *SAMPLES),
+    RATIOS,
+    ["batch", "regular_par", *(k + "_par" for k in (*SAMPLES, *SIMPLE, *RATIOS))],
+)
+
+
+def build(suite):
     verify_export()
-    put(CRATE / "src/bin/replay.rs", (HERE / "corpus.rs").read_bytes())
+    src = (
+        (HERE / "corpus.rs").read_bytes()
+        if suite is CONTROL
+        else control("lab/climb/corpus.rs", "b505521f0ebdf005bea3532e434b4dd7637bce89")
+    )
+    put(CRATE / "src/bin/replay.rs", src)
     subprocess.run(
         [
             "cargo",
@@ -49,15 +79,21 @@ def build():
         cwd=CRATE,
         check=True,
     )
+    suite.exe.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(FIELD / "target/release/replay", suite.exe)
 
 
-def data(g, ids):
+def data(g, ids, suite):
     tag = "heldout" if g.startswith("test_") else "validation"
-    a = [group_counts(tag, i, g) for i in ids]
-    counts = {k: np.stack([d[k] for d in a]) for k in ("y", *PROXIES)}
-    sizes = [len(s.encode()) for p in inputs(g) for s in json.loads(p.read_bytes())]
+    a = [references(g, i) if suite is CONTROL else group_counts(tag, i, g) for i in ids]
+    counts = {k: np.stack([d[k] for d in a]) for k in ("y", *suite.raw)}
+    texts = [s for p in inputs(g) for s in json.loads(p.read_bytes())]
+    sizes = [len(s.encode()) for s in texts]
     assert len(sizes) == counts["y"].shape[1]
     counts["bytes"] = np.array([sizes], dtype=np.int64)
+    if suite is CONTROL:
+        counts["chars"] = np.array([[len(t) for t in texts]], dtype=np.int64)
+        assert np.all(counts["universal"] == counts["universal"][0])
     return counts
 
 
@@ -70,7 +106,7 @@ def draw(seed, n):
     return seed, ((z ^ (z >> 31)) * n) >> 64
 
 
-def simulate(values, seeds):
+def simulate(values, seeds, suite):
     sizes = values["bytes"][0]
     powers = np.array([int(x).bit_length() for x in sizes])
     bins = [np.flatnonzero(powers == bit).tolist() for bit in np.unique(powers)]
@@ -80,11 +116,13 @@ def simulate(values, seeds):
     exact = values["y"]
     result = {"regular": exact.sum(axis=1, keepdims=True)}
     sampled = {}
-    for k in PROXIES:
+    for k in suite.raw:
         result[k] = values[k].sum(axis=1, keepdims=True)
         sampled[k] = 0
     for stride in (12, 32):
-        proxies = {k: v for k, v in STRATEGIES.items() if k.endswith(str(stride))}
+        proxies = {k: v for k, v in suite.ratios.items() if k.endswith(str(stride))}
+        if not proxies:
+            continue
         for name in proxies:
             result[name] = np.zeros((len(exact), len(seeds)), np.int64)
             sampled[name] = 0
@@ -112,12 +150,12 @@ def simulate(values, seeds):
     return result, sampled
 
 
-def analyze():
+def analyze(suite):
     records = []
     for g in GROUPS:
         print(g, flush=True)
-        counts = data(g, EXACT)
-        pred, sampled = simulate(counts, range(SEED, SEED + DRAWS))
+        counts = data(g, EXACT, suite)
+        pred, sampled = simulate(counts, range(SEED, SEED + DRAWS), suite)
         for name, values in pred.items():
             if name == "regular":
                 continue
@@ -140,22 +178,22 @@ def analyze():
                         "within_1pct": round(float(100 * np.mean(a <= 1)), 4),
                     }
                 )
-    write_csv("corpus.csv", records)
+    write_csv(suite.stage + ".csv", records)
 
 
-def timed():
+def timed(suite):
     energy_report.ROUNDS = ROUNDS
     energy.OUT = OUT / "task"
-    folder = OUT / "trials/corpus"
+    folder = OUT / "trials" / suite.stage
     folder.mkdir(parents=True, exist_ok=True)
     gate = Gate(OUT / (os.environ.get("MONITOR", "load") + ".jsonl"))
     read = energy.meter()
-    binary = digest(EXE)
+    binary = digest(suite.exe)
     assert "RAYON_NUM_THREADS" not in os.environ
     jobs = []
     for g in WARM:
-        counts = data(g, (0,))
-        pred, _ = simulate(counts, range(SEED, SEED + PROCESSES))
+        counts = data(g, (0,), suite)
+        pred, _ = simulate(counts, range(SEED, SEED + PROCESSES), suite)
         jobs.append((g, counts["y"].size, pred))
     for index in range(PROCESSES):
         for g, n, pred in jobs[index:] + jobs[:index]:
@@ -163,20 +201,20 @@ def timed():
             file = folder / f"{g}-0-{index}.json"
             if file.exists():
                 row = json.loads(file.read_bytes())
-                assert row["binary"] == binary and row["methods"] == METHODS
+                assert row["binary"] == binary and row["methods"] == suite.methods
                 assert row["files"] == {p.name: digest(p) for p in paths}
                 continue
 
             def run(g=g, paths=paths, index=index):
                 return energy.observe(
                     g,
-                    str(EXE),
+                    str(suite.exe),
                     index,
                     read,
                     ROUNDS,
                     50,
                     paths,
-                    METHODS,
+                    suite.methods,
                     model=f"{SEED + index}:{model(0)}",
                 )
 
@@ -184,7 +222,7 @@ def timed():
                 r = gate.run(run)
             for k, z in r.pop("counts").items():
                 name = k.removesuffix("_par") if k != "batch" else "regular"
-                expected = pred[name][0, index if name in STRATEGIES else 0]
+                expected = pred[name][0, index if name in suite.ratios else 0]
                 assert z == [int(expected)], (g, k, z, expected)
             r.update(
                 binary=binary,
@@ -193,7 +231,7 @@ def timed():
                 seed=SEED + index,
                 n=n,
                 total=int(pred["regular"][0, 0]),
-                methods=METHODS,
+                methods=suite.methods,
             )
             file.write_text(json.dumps(r))
             print(
@@ -201,7 +239,7 @@ def timed():
                 index,
                 " ".join(
                     f"{k}={energy_report.timing([r], k, n, r['total'])['ns']:.1f}"
-                    for k in METHODS
+                    for k in suite.methods
                 ),
                 flush=True,
             )
@@ -210,6 +248,10 @@ def timed():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("build", "analyze", "time"))
+    parser.add_argument("--controls", action="store_true")
     if not __debug__:
         raise RuntimeError("Use checks")
-    {"build": build, "analyze": analyze, "time": timed}[parser.parse_args().mode]()
+    args = parser.parse_args()
+    {"build": build, "analyze": analyze, "time": timed}[args.mode](
+        CONTROL if args.controls else ORIGINAL
+    )

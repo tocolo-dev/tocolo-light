@@ -1,12 +1,12 @@
 {
-  "pre_peak": 0.1499,
+  "pre_peak": 0.15,
   "background_peak": 0.1795,
-  "host_peak": 0.6719,
+  "host_peak": 0.7935,
   "max_gap_s": 0.32558,
   "builders_peak": 0,
   "other_tests_peak": 0,
-  "median_trial_pre_peak": 0.1098,
-  "median_trial_background_mean": 0.0406,
-  "accepted": 199,
-  "discarded": 52
+  "median_trial_pre_peak": 0.10925,
+  "median_trial_background_mean": 0.04167,
+  "accepted": 256,
+  "discarded": 66
 }

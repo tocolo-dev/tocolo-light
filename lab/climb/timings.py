@@ -25,6 +25,7 @@ STAGES = (
     "alternatives",
     "corpus",
     "replication",
+    "controls",
 )
 EXPECTED = {
     "profiles": 12,
@@ -40,6 +41,7 @@ EXPECTED = {
     "alternatives": 7,
     "corpus": 3,
     "replication": 16,
+    "controls": 3,
 }
 
 
@@ -148,6 +150,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--partial", action="store_true", help="Display progress only")
     parser.add_argument(
+        "--controls", action="store_true", help="Include aggregate controls"
+    )
+    parser.add_argument(
         "--replication",
         action="store_true",
         help="Include the sealed independent repeat",
@@ -166,6 +171,8 @@ def main():
     records = []
     logs = []
     for stage in EXPECTED:
+        if stage == "controls" and not args.controls:
+            continue
         if stage == "replication" and not args.replication:
             continue
         if stage in ("alternatives", "corpus") and not args.followups:
