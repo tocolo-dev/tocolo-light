@@ -53,3 +53,7 @@ required-features = ["experimental"]
 [[example]]
 name = "pair128"
 required-features = ["experimental"]
+
+[[example]]
+name = "append"
+required-features = ["experimental"]
