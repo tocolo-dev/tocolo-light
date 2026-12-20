@@ -1,0 +1,77 @@
+{
+  "seed": 8158093,
+  "inputs": {
+    "questions": {
+      "n": 564,
+      "sources": {
+        "en": 96,
+        "es": 96,
+        "ar": 79,
+        "vi": 79,
+        "zh": 96,
+        "de": 95,
+        "hi": 23
+      },
+      "bytes": 30984,
+      "text_sha256": "21cf544552234372b4d77157b3a238e2d56b67866a118b99a98adcd407e64ca3",
+      "ids_sha256": "c41d57390c553c604997427e725ba314fb4d430a080af7808e09928a11551832"
+    },
+    "requests": {
+      "n": 507,
+      "sources": {
+        "user": 507
+      },
+      "bytes": 191122,
+      "text_sha256": "153ce9ce98a913e558989aa0fe5cadd04aef40ba672dcd5a673bdd5ea2a481d1",
+      "ids_sha256": "2614b3d485fb57c0c57568ceb445948121b946ad65a9ff2e7d8da315fe9dee0e"
+    },
+    "chunks": {
+      "n": 768,
+      "sources": {
+        "reply": 384,
+        "forum": 384
+      },
+      "bytes": 1119665,
+      "text_sha256": "1e02d66638f440858a5a5b98d2bdb5a03cee83713df876f69687ccb39c376e91",
+      "ids_sha256": "c65d27c0105634414b6a815284666a044ed565c97e1e6d501da3f304f1b10d8e"
+    },
+    "passages": {
+      "n": 887,
+      "sources": {
+        "zh": 128,
+        "de": 119,
+        "ar": 128,
+        "vi": 128,
+        "es": 128,
+        "hi": 128,
+        "en": 128
+      },
+      "bytes": 1052474,
+      "text_sha256": "934bfa415ec4e20067e45a5072fd3d61b52cd6831b4930491f89154c663020f8",
+      "ids_sha256": "5d41f9eb056355ee01b64b664691e63097219cd000c3ed878f9413c819296a37"
+    },
+    "code": {
+      "n": 108,
+      "sources": {
+        "brotli-decompressor-5.0.3": 13,
+        "nom-8.0.0": 11,
+        "reqwest-0.13.5": 22,
+        "bitvec-1.1.1": 41,
+        "aho-corasick-1.1.5": 13,
+        "indexmap-2.15.0": 8
+      },
+      "bytes": 1182179,
+      "text_sha256": "d6750402ac351dd6f2c5e99f67a6ed6252abd2a1bc1371d77c3ca7e3805fcc5b",
+      "ids_sha256": "c89230938dfb3e438387361aac5f95d729c0368b616dfc3a2ea7e8546f56ce47"
+    },
+    "dialogues": {
+      "n": 192,
+      "sources": {
+        "dialogue": 192
+      },
+      "bytes": 1397111,
+      "text_sha256": "cfaf6b493f09c520196d2473901cc6ca0975658dc70c588513262d96b873de50",
+      "ids_sha256": "27f27534f9ae167bc582f2f136d71ff46dc31762a5b544930d2248b7724a305e"
+    }
+  }
+}
