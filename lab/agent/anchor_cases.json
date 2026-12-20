@@ -1,0 +1,66 @@
+{
+  "selection": "ca40bc4bf98a7e6a8e8a653329dbb37d6154e6c050f20e3e6e8f8d7039337add",
+  "profiles": "95cec46861cc6191d34f81781b91dc825370ac0b319902a771a1eb1ddc49b4bd",
+  "shared": "b17b4632346b1a66e32d70d3a455451c394e903dd7c6b45c26d9360e3ca64bf0",
+  "steps": 4,
+  "min_prefix": 16384,
+  "excluded": 2190,
+  "source": "829827c383003f7c76dfd25e60841fd124a0f0d9c7ab04063c87ccb1e173308d",
+  "projects": {
+    "dask": 26,
+    "pandas-dev": 52,
+    "pydantic": 15
+  },
+  "records": {
+    "hash": "9eae638f1dab3886eb767d68934ea57b6dc7cf89b64b9afda2c7826eb179f049",
+    "issues": 93,
+    "prefix_bytes": {
+      "min": 16560,
+      "median": 41413,
+      "p95": 84282,
+      "max": 98798,
+      "total": 4275128
+    },
+    "added_bytes": {
+      "min": 456,
+      "median": 1306.0,
+      "p95": 4034,
+      "max": 31772,
+      "total": 700940
+    },
+    "end_bytes": {
+      "min": 21917,
+      "median": 50688,
+      "p95": 93703,
+      "max": 120902,
+      "total": 4976068
+    },
+    "over_128k": 0
+  },
+  "plain": {
+    "hash": "faa553a77a58a9893745bdac696938af459596dc5f395c10919caea2d4f6256e",
+    "issues": 93,
+    "prefix_bytes": {
+      "min": 15948,
+      "median": 39704,
+      "p95": 81146,
+      "max": 93790,
+      "total": 4112579
+    },
+    "added_bytes": {
+      "min": 430,
+      "median": 1266.5,
+      "p95": 3871,
+      "max": 30405,
+      "total": 677371
+    },
+    "end_bytes": {
+      "min": 20962,
+      "median": 48578,
+      "p95": 89937,
+      "max": 116236,
+      "total": 4789950
+    },
+    "over_128k": 0
+  }
+}
