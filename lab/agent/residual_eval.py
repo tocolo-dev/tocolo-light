@@ -8,7 +8,6 @@ from functools import partial
 import agent_counts as ac
 import energy
 import numpy as np
-import residual_cases as cases
 import residual_check
 import residual_worker as rust
 import residuals
@@ -17,6 +16,7 @@ from build import PIN, digest, verify_export
 from cache_lab import csv_out, json_out
 from fragments import split
 from labels import model
+from residual_cases import THIRD as cases
 from traces import HERE, ISSUES, REPORT, STEPS
 from truth import MODELS, table
 
@@ -50,7 +50,7 @@ def definition(i):
 
 
 PANEL = ac.Panel(
-    cases.ROOT,
+    cases.root,
     REPORT / "residual",
     rust.EXE,
     paths,
@@ -70,7 +70,7 @@ def check(i, data, geometry, score):
     assert values["hf_id_match"].all()
     y = values["truth"]
     n = 64
-    file = cases.ROOT / f"fragmented-{i}.json"
+    file = cases.root / f"fragmented-{i}.json"
     replays = [[x[0], *[p for s in x[1:] for p in split(s, n)]] for x in data]
     json_out(file, [[x, int(v)] for x, v in zip(replays, y[:, 0], strict=True)])
     rows = []
