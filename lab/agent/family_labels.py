@@ -15,7 +15,7 @@ from cache_lab import csv_out
 from labels import EXACT, model, oracle
 from residual_cases import pin
 from traces import HERE, REPORT, ROOT
-from truth import MODELS, ROUTES
+from truth import MODELS, ROUTES, route
 
 PLAN = HERE / "FAMILIES.md"
 DESIGN = natural_fit.ROOT / "design.bin"
@@ -55,6 +55,7 @@ def meta():
         "data": digest(DESIGN),
         "encoders": digest(ROUTES),
         "profiles": {str(i): digest(target(i)) for i in EXACT},
+        "qwen35_control": digest(BASE / "qwen35-control.bin"),
         "reference": PIN,
         "rows": SIZE,
     }
@@ -100,10 +101,39 @@ def stage():
             a = []
 
 
+def qwen35_control():
+    """Independently apply the pinned counter's extra tokenizer_config markers."""
+    from tokenizers import Tokenizer
+
+    kind, path = route(10)
+    assert kind == "tokenizer.json"
+    enc = Tokenizer.from_file(str(path))
+    enc.no_truncation()
+    enc.no_padding()
+    markers = [
+        "<|audio_start|>",
+        "<|audio_end|>",
+        "<tts_pad>",
+        "<tts_text_bos>",
+        "<tts_text_eod>",
+        "<tts_text_bos_single>",
+        "<|audio_pad|>",
+    ]
+    assert enc.add_special_tokens(markers) == len(markers)
+    y = counts(10)
+    for j, (text, _) in enumerate(rows()):
+        if any(marker in text for marker in markers):
+            y[j] = len(enc.encode(text, add_special_tokens=False))
+    put(BASE / "qwen35-control.bin", y.tobytes())
+    return y
+
+
 def control(i):
     y = counts(i)
+    comparison = qwen35_control() if i == 10 else y
+    print("raw configuration differences", i, int((y != comparison).sum()), flush=True)
     for j, l in enumerate(range(0, SIZE, BATCH)):
-        actual = y[l : l + BATCH]
+        actual = comparison[l : l + BATCH]
         with adapt_worker.worker(i, "regular", batch_file(j)) as (_, n, cmd):
             assert n == len(actual) and cmd("whole", 1) > 0
             np.testing.assert_array_equal(
@@ -123,13 +153,18 @@ def check():
     assert digest(DESIGN) == read(natural_fit.PINS)["data"]
     assert meta() == read(PINS)
     verify_prior()
+    delta = np.fromfile(BASE / "qwen35-control.bin", dtype="<u4").astype("i8") - counts(
+        10
+    )
     info = [
         {
             "profile": i,
             "model": model(i),
             "examples": SIZE,
             "tokens": int(counts(i).sum()),
-            "differences": 0,
+            "configuration_differences": int((delta != 0).sum()) if i == 10 else 0,
+            "max_difference": int(abs(delta).max()) if i == 10 else 0,
+            "matched_config_differences": 0,
             "previous": int(i in MODELS),
             "counts": digest(target(i)),
         }
