@@ -120,13 +120,13 @@ def bootstrap(name, all_y, counts, ids, comparisons):
 
 def assignment(tag, *, shortlist=None):
     folder = OUT / tag
-    repeat = tag in ("repeat", "short")
+    repeat = tag in ("repeat", "short", "contexts")
     comparisons = (
         ("tier", "five", "six", "sel", "specialized", "bytes4")
         if repeat
         else COMPARISONS
     )
-    if tag == "short":
+    if tag in ("short", "contexts"):
         assert shortlist
         comparisons = shortlist
     prefix = tag + "_" if repeat else ""
@@ -176,7 +176,10 @@ def assignment(tag, *, shortlist=None):
         known = {}
         for k in manifest["methods"]:
             z = load(k)
-            if k == "fallback":
+            if k in ("fallback", "fallback1024"):
+                assert totals[-1]["method"] == (
+                    "sampled" if k == "fallback" else "sample1024"
+                )
                 totals[-1]["fallbacks"] = int(z.sum())
                 continue
             if (tag == "heldout" or repeat) and k in comparisons:
@@ -246,6 +249,7 @@ def assignment(tag, *, shortlist=None):
                 "heldout": "reserve",
                 "repeat": "replication",
                 "short": "short_inputs",
+                "contexts": "context_inputs",
             }[tag]
             sources = json.loads((OUT / source_dir / f"{name}-ids.json").read_bytes())
             intervals[name] = bootstrap(name, y, known, sources, comparisons)

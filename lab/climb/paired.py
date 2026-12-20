@@ -15,7 +15,7 @@ def read(file):
         return list(csv.DictReader(f))
 
 
-def screen():
+def screen(include_short):
     """Check the same threshold rule on all profiles, also for the new candidates."""
     groups = {
         "everyday": (32, 128),
@@ -25,15 +25,26 @@ def screen():
         "test_rust": (1024,),
         "test_documents": (8192,),
     }
+    if include_short:
+        groups.update(
+            short_commands=(16,),
+            short_clinc=(16,),
+            short_prompts=(16, 32),
+            short_mixed=(32, 128, 1024),
+        )
     rows = []
     for group, caps in groups.items():
         tag = "heldout" if group.startswith("test_") else "validation"
+        methods = ("sel", "five", "specialized", "hybrid", "bytes4")
+        if group.startswith("short_"):
+            tag = "short"
+            methods = ("sel", "five", "segmented", "long4096", "bytes4")
         a = [group_counts(tag, i, group) for i in EXACT]
         for scope, count in (("o200k", 1), ("all", len(a))):
             assert EXACT[0] == 0
             y = np.stack([r["y"] for r in a[:count]])
             for cap in caps:
-                for name in ("sel", "five", "specialized", "hybrid", "bytes4"):
+                for name in methods:
                     z = np.stack([r[name] for r in a[:count]])
                     verify = (10 * z > 9 * cap) & (10 * z <= 11 * cap)
                     rows.append(
@@ -62,8 +73,11 @@ def main():
     if not __debug__:
         raise RuntimeError("Use checks")
     errors = {}
-    for tag in ("validation", "heldout", "repeat", "short"):
-        if tag in ("repeat", "short") and not (REPORT / f"{tag}_families.csv").exists():
+    for tag in ("validation", "heldout", "repeat", "short", "contexts"):
+        if (
+            tag in ("repeat", "short", "contexts")
+            and not (REPORT / f"{tag}_families.csv").exists()
+        ):
             continue
         for row in read(f"{tag}_families.csv"):
             errors[tag, row["group"], row["profile"], row["method"]] = (
@@ -93,6 +107,7 @@ def main():
             "alternatives",
             "replication",
             "short",
+            "contexts",
         ):
             job = row["stage"], row["group"], row["model"]
             assert row["method"] not in by_job[job]
@@ -106,7 +121,7 @@ def main():
         )
         profile = PROFILE[name]
         corpus = group.removeprefix("test_")
-        if stage == "alternatives":
+        if stage in ("alternatives", "contexts"):
             dataset, corpus = stage, group
         elif stage == "replication":
             dataset, corpus = "repeat", group.removeprefix("repeat_")
@@ -144,7 +159,7 @@ def main():
                 }
             )
     write_csv("paired.csv", records)
-    screen()
+    screen(any(r["stage"] == "short" for r in records))
 
 
 if __name__ == "__main__":

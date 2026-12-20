@@ -1,0 +1,19 @@
+{
+  "seed": 701547,
+  "inputs": {
+    "contexts": {
+      "n": 90,
+      "sources": {
+        "repobench-p": 16,
+        "multifieldqa_en": 10,
+        "qasper": 16,
+        "lcc": 16,
+        "gov_report": 16,
+        "multi_news": 16
+      },
+      "bytes": 2300739,
+      "text_sha256": "3287965ee959245d20b3d37cfa29d92a757004a45c17f688513d44f2de46ccd5",
+      "ids_sha256": "307d0e8cb012f8dc63f387643274df55bacc967bd087444dde6815ac9b68e450"
+    }
+  }
+}

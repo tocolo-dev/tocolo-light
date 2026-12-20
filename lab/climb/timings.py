@@ -27,6 +27,7 @@ STAGES = (
     "replication",
     "controls",
     "short",
+    "contexts",
 )
 EXPECTED = {
     "profiles": 12,
@@ -44,6 +45,7 @@ EXPECTED = {
     "replication": 16,
     "controls": 3,
     "short": 16,
+    "contexts": 4,
 }
 
 
@@ -151,6 +153,7 @@ def table(folder, stage, history, times, strict=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--short", action="store_true", help="Include the third sample")
+    parser.add_argument("--contexts", action="store_true", help="Include long contexts")
     parser.add_argument("--partial", action="store_true", help="Display progress only")
     parser.add_argument(
         "--controls", action="store_true", help="Include aggregate controls"
@@ -174,6 +177,8 @@ def main():
     records = []
     logs = []
     for stage in EXPECTED:
+        if stage == "contexts" and not args.contexts:
+            continue
         if stage == "short" and not args.short:
             continue
         if stage == "controls" and not args.controls:
