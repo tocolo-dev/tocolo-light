@@ -1,6 +1,7 @@
 """Split the same tool outputs into smaller valid UTF-8 writes and compare joins."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import agent_counts as ac
 import energy
@@ -8,13 +9,21 @@ import numpy as np
 from build import put
 from cache_lab import csv_out
 from labels import model
-from native import EXE
-from traces import ISSUES, REPORT, ROOT, STEPS, episodes
-from truth import MODELS
+from traces import ISSUES, STEPS
+from truth import MODELS, table
 
 SPLITS = (1, 8, 64)
-STABLE = ("rolling", "both", "both_scan", "auto", "scan", "legacy")
-METHODS = (*STABLE, "pair_add", "bytes_add")
+STABLE = ("rolling", "both", "both_scan", "auto", "scan", "legacy", "correct", "stream")
+METHODS = (
+    *STABLE,
+    "pair_add",
+    "bytes_add",
+    "exact_add",
+    "hf_add",
+    "quick1",
+    "quick2",
+    "quick4",
+)
 
 
 def split(text, n):
@@ -25,25 +34,29 @@ def split(text, n):
     return pieces
 
 
-def predict(i, k, file, n):
-    with energy.worker(str(EXE), [file], k + ":" + model(i)) as (_, size, cmd):
+def predict(exe, i, k, file, n):
+    paths = [file, table(i)] if k == "hf_add" else [file]
+    with energy.worker(str(exe), paths, k + ":" + model(i)) as (_, size, cmd):
         assert size == ISSUES
         assert cmd("seed", 1) > 0 and cmd("advance", 1) > 0
         raw = np.array(cmd("values", 0), dtype=np.int64).reshape(1 + STEPS * n, size)
     return raw[::n].T
 
 
-def report():
-    data = episodes()
+def report(source=ac.FIRST):
+    data = source.episodes()
     rows = []
-    f = ROOT / "fragmented.json"
-    for n in SPLITS:
+
+    def part(n):
         replays = [[x[0], *[p for s in x[1:] for p in split(s, n)]] for x in data]
         typical = round(
             float(np.median([len(s.encode()) for x in replays for s in x[1:]])), 1
         )
-        for i in MODELS:
-            values = ac.read(i)
+
+        def collect(i):
+            f = source.root / f"fragmented-{i}.json"
+            local = []
+            values = ac.read(i, source)
             y = values["truth"]
             put(
                 f,
@@ -54,10 +67,12 @@ def report():
                 ).encode(),
             )
             for k in METHODS:
-                p = values[k] if n == 1 else predict(i, k, f, n)
+                if k not in values:
+                    continue
+                p = values[k] if n == 1 else predict(source.exe, i, k, f, n)
                 if k in STABLE:
                     np.testing.assert_array_equal(p, values[k], err_msg=k)
-                rows.append(
+                local.append(
                     {
                         "profile": i,
                         "method": k,
@@ -69,7 +84,15 @@ def report():
                     }
                 )
             print("checked fragmented input", n, model(i), flush=True)
-    csv_out("fragments.csv", rows, REPORT)
+            return local
+
+        with ThreadPoolExecutor(max_workers=len(MODELS)) as pool:
+            for row in pool.map(collect, MODELS):
+                rows.extend(row)
+
+    for n in SPLITS:
+        part(n)
+    csv_out("fragments.csv", rows, source.output)
 
 
 if __name__ == "__main__":

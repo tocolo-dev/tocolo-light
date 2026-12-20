@@ -6,7 +6,9 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "climb"))
@@ -52,7 +54,18 @@ APPEND = (
     "bytes_add",
     "chars4",
 )
-SEEDED = ("rolling", "both", "pair_add", "exact_add", "hf_add", "bytes_add")
+SEEDED = (
+    "rolling",
+    "both",
+    "pair_add",
+    "exact_add",
+    "hf_add",
+    "bytes_add",
+    "correct",
+    "quick1",
+    "quick2",
+    "quick4",
+)
 
 
 def pack(i):
@@ -86,27 +99,46 @@ def worker(i, k, timed=False, exe=EXE):
     return energy.worker(str(exe), paths(i, k, timed), k + ":" + model(i))
 
 
-def predictions(i, k):
-    with worker(i, k) as (_, n, cmd):
+@dataclass(frozen=True)
+class Panel:
+    root: Path = ROOT
+    output: Path = REPORT
+    exe: Path = EXE
+    paths: Callable = paths
+    worker: Callable = worker
+    definition: Callable = definition
+    verify: Callable = truth.verify
+    episodes: Callable = episodes
+    methods: tuple = APPEND
+    whole: tuple = WHOLE
+
+
+FIRST = Panel()
+
+
+def predictions(i, k, panel=FIRST):
+    with panel.worker(i, k) as (_, n, cmd):
         assert n == ISSUES
         assert cmd("seed", 1) > 0 and cmd("advance", 1) > 0
         values = cmd("values", 0)
         seq = np.asarray(values, dtype=np.int64).reshape(STEPS + 1, n).T
         assert np.all(seq > 0)
-        if k in WHOLE:
+        if k in panel.whole:
             assert cmd("whole", 1) > 0
             answers = np.asarray(cmd("values", 0)[:n])
             np.testing.assert_array_equal(answers, seq[:, -1], err_msg=k)
     return seq
 
 
-def label(i):
-    meta = definition(i)
-    labels = truth.verify(i)
+def label(i, panel=FIRST):
+    meta = panel.definition(i)
+    labels = panel.verify(i)
     y = np.array([[entry[0] for entry in row] for row in labels], dtype=np.int64)
     assert y.shape == (ISSUES, STEPS + 1) and (np.diff(y) > 0).all()
     observed = json.loads(
-        subprocess.check_output([EXE, "hf_ids:" + model(i), *paths(i, "hf")])
+        subprocess.check_output(
+            [panel.exe, "hf_ids:" + model(i), *panel.paths(i, "hf")]
+        )
     )
     assert len(observed) == ISSUES and all(len(row) == STEPS + 1 for row in observed)
     hf_ids = np.asarray(
@@ -125,8 +157,8 @@ def label(i):
         flush=True,
     )
     values = {"truth": y, "hf_id_match": hf_ids}
-    for k in APPEND:
-        v = predictions(i, k)
+    for k in panel.methods:
+        v = predictions(i, k, panel)
         if k in ("stream", "regular"):
             np.testing.assert_array_equal(v, y, err_msg=k)
         if k == "hf":
@@ -135,20 +167,20 @@ def label(i):
             np.testing.assert_array_equal(v[:, 0], y[:, 0], err_msg=k)
         values[k] = v
         print("checked", model(i), k, flush=True)
-    assert definition(i) == meta
+    assert panel.definition(i) == meta
     # A seed is held fixed. Both modes see exactly the same changes.
     np.testing.assert_array_equal(np.diff(values["auto"]), np.diff(values["rolling"]))
     json_out(
-        ROOT / f"predictions-{i}.json",
+        panel.root / f"predictions-{i}.json",
         {"meta": meta, "counts": {k: v.tolist() for k, v in values.items()}},
     )
 
 
-def read(i):
-    data = json.loads((ROOT / f"predictions-{i}.json").read_bytes())
-    assert data["meta"] == definition(i)
+def read(i, panel=FIRST):
+    data = json.loads((panel.root / f"predictions-{i}.json").read_bytes())
+    assert data["meta"] == panel.definition(i)
     values = {k: np.array(v) for k, v in data["counts"].items()}
-    assert set(values) == {"truth", "hf_id_match", *APPEND}
+    assert set(values) == {"truth", "hf_id_match", *panel.methods}
     assert {v.shape for v in values.values()} == {(ISSUES, STEPS + 1)}
     y = values["truth"]
     assert np.array_equal(y, values["regular"]) and np.array_equal(y, values["stream"])
@@ -187,14 +219,14 @@ def comparison(y, v):
     return {"delta": change, "total": total, "end": end, "net": net}
 
 
-def report():
+def report(source=FIRST):
     rows, control, grouped = [], [], []
-    data = episodes()
+    data = source.episodes()
     lengths = np.array([[len(t.encode()) for t in row[1:]] for row in data])
     finals = np.array([sum(len(t.encode()) for t in row) for row in data])
     for i in MODELS:
-        counts = read(i)
-        truth.verify(i)
+        counts = read(i, source)
+        source.verify(i)
         y = counts["truth"]
         control.append(
             {
@@ -205,11 +237,11 @@ def report():
                 "hf_counts_differ": int((y != counts["hf"]).sum()),
                 "tocolo_differ": int((y != counts["regular"]).sum()),
                 "tocolo_stream_differ": int((y != counts["stream"]).sum()),
-                "truth_hash": digest(ROOT / f"reference-{i}.json"),
-                "output_hash": digest(ROOT / f"predictions-{i}.json"),
+                "truth_hash": digest(source.root / f"reference-{i}.json"),
+                "output_hash": digest(source.root / f"predictions-{i}.json"),
             }
         )
-        for k in APPEND:
+        for k in source.methods:
             comparisons = comparison(y, counts[k])
             for panel, (a, b) in comparisons.items():
                 rows.append({"profile": i, "method": k, "metric": panel, **stats(a, b)})
@@ -231,9 +263,9 @@ def report():
                                 **stats(a[mask], b[mask]),
                             )
                         )
-    csv_out("accuracy.csv", rows, REPORT)
-    csv_out("controls.csv", control, REPORT)
-    csv_out("sizes.csv", grouped, REPORT)
+    csv_out("accuracy.csv", rows, source.output)
+    csv_out("controls.csv", control, source.output)
+    csv_out("sizes.csv", grouped, source.output)
 
 
 if __name__ == "__main__":

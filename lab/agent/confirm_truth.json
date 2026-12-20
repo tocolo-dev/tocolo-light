@@ -1,0 +1,42 @@
+{
+  "0": {
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "model": "gpt-5.5",
+    "corpus": "b116af4f501707389f451f92e1433bb0d0e1efc9d04007a2478ae6e00d9966be",
+    "reference": "586861236a6f959e303460041aa3d4b9f8c230d78fce86a14d7d67accdc4a14e",
+    "all": "7f3696a55c62041dba544295191f202dbf322e702c101fa9f281e4e88b1d6c54",
+    "timed": "90c8c9d47f969b61c84fd9d624b1d7b5bea2b9c2864a31fe34936e69917954df"
+  },
+  "5": {
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "model": "google/gemma-4-31B-it",
+    "corpus": "b116af4f501707389f451f92e1433bb0d0e1efc9d04007a2478ae6e00d9966be",
+    "reference": "99ac2cdf7a056c6dd1523902c518041bbf8d9aff5b3470f37b482f38f5236569",
+    "all": "950e277f7cc8faab403297b9c8cc65c4719f0f54df45156b7f55e4389446f582",
+    "timed": "9e66540e3bbaf43efdd1f774b14ddc6a670c4dc569d8a9b1c6b693fe1a75a596"
+  },
+  "8": {
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "model": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "corpus": "b116af4f501707389f451f92e1433bb0d0e1efc9d04007a2478ae6e00d9966be",
+    "reference": "8b5125bd891011b3c03dbfd2eaa7f2dd8708c0cc3bcad84cdd28cc723a9f4148",
+    "all": "0212bd8eab724783aebb0ae654b1d5295d639d37d0df2fd9c458944b59f112bb",
+    "timed": "974441a36f6e23dd7c832545e9670b8379ddf5fbd1e81a2177f748301ddde7a9"
+  },
+  "10": {
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "model": "Qwen/Qwen3.5-9B",
+    "corpus": "b116af4f501707389f451f92e1433bb0d0e1efc9d04007a2478ae6e00d9966be",
+    "reference": "ca43adf9be9fe7821e215adef8ae52db1862fec79ddb0fb99057fe4ab639a0dc",
+    "all": "e86070a42cdad99c49d6f4cb941303b4626c03bb1cc646c28cb97d83661db5f5",
+    "timed": "63bc20ce011fe8d60d9abae0af4c70c91af539b5fb39e652353c3c2b67667974"
+  },
+  "11": {
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "model": "Qwen/Qwen4-35B-A3B",
+    "corpus": "b116af4f501707389f451f92e1433bb0d0e1efc9d04007a2478ae6e00d9966be",
+    "reference": "ca43adf9be9fe7821e215adef8ae52db1862fec79ddb0fb99057fe4ab639a0dc",
+    "all": "e86070a42cdad99c49d6f4cb941303b4626c03bb1cc646c28cb97d83661db5f5",
+    "timed": "63bc20ce011fe8d60d9abae0af4c70c91af539b5fb39e652353c3c2b67667974"
+  }
+}

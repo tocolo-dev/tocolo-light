@@ -1,0 +1,223 @@
+# Counting a growing agent request
+
+**Keep a running count when the history is unchanged.** Subtracting
+two independently sampled totals is unreliable. On the first set of
+128 coding issues, Pair128 measured each complete request with 2.69%
+weighted error. Subtracting successive estimates gave **65.16% error
+on the tokens added at each turn**. A rolling version of the same
+scorer reduced update error to **2.89%**. The distinction matters when
+deciding how much of a tool response to keep.
+
+## What stayed the same?
+
+The [raw input](../lab/agent/README.md#frozen-input) came from
+[SWE-Gym OpenHands trajectories](https://huggingface.co/datasets/SWE-Gym/OpenHands-Sampled-Trajectories).
+We serialized tools and messages into compact JSON lines and stopped
+immediately before each new assistant turn. The first request in each
+episode had at least 64 KiB of history. We then replayed eight additions,
+usually the assistant's action followed by a tool result.
+
+These are counts of exactly that UTF-8 serialization. Provider chat
+templates, omitted system instructions, multimodal charges and hidden
+reasoning can change the count a service reports. A bill or a cache hit
+is insufficient to reconstruct the raw prefix count. Use the same bytes,
+tokenizer and raw counting rules when starting a checkpoint. Start
+over after editing the history, changing models or compacting messages.
+
+The [first panel](../lab/agent/issues.json) contained **1,024 additions**.
+The median starting history was 94,937 bytes, the median addition
+2,003 bytes and the largest addition 31,992 bytes. The 3.43 MB of
+new text produced 137.62 MB of requests if presented in full each time.
+This 40× difference measures input volume. A bounded sampler can touch
+less data, and full Tocolo can maintain its own exact stream.
+
+For GPT-5.5 the median initial request held 28,069 tokens and the
+median addition was 554 tokens. The largest final request had
+140,432 tokens. We kept the same requests across all comparisons.
+
+## What does error mean here?
+
+Each full request is labeled independently, including the initial one.
+For each update, subtract successive reference counts to find the actual
+change. Do the same for the estimator. Sum absolute errors and divide by
+the total number of true new tokens. This is weighted absolute percentage
+error (WAPE). For total error use the entire resulting requests in both
+the numerator and denominator. A large known prefix can dilute total error.
+
+The [control checks](../lab/agent/results/controls.csv) cover 5,760
+request boundaries, including the initial requests. Full Tocolo and its
+stream matched every independent count. Hugging Face Tokenizers 1.0.0
+matched every independent sequence of token IDs by digest. The references
+were tiktoken 0.14.0 or Python tokenizers 0.22.2, with padding, special
+wrappers and truncation disabled. We used the original tokenizer JSON
+where available and [converted ordinary merge ranks](../lab/agent/truth.py)
+for GPT-5.5 and Qwen 4.
+
+We tested five profiles. Qwen 3.5 and Qwen 4 had identical reference ID
+sequences throughout this panel. To give each distinct reference equal
+representation, the pooled numbers combine the GPT-5.5, Gemma 4, Llama
+4 and Qwen 4 rows and omit Qwen 3.5. We sum token errors before dividing.
+The [individual rows](../lab/agent/results/accuracy.csv) retain both Qwen
+estimates. Their Light weights and their implementations can differ.
+
+| Counting method | Starting count | Error on new tokens | Error on running total |
+|---|---|---:|---:|
+| Full Tocolo stream | Exact | 0% | 0% |
+| Tokenizers 1.0, encode each entire request | Recount | 0% | 0% |
+| Default sampled Tocolo, subtract totals | Recount | 41.13% | 0.73% |
+| Pair128, subtract totals | Recount | 65.16% | 2.69% |
+| Bytes ÷ 4 | Recount | 19.85% | 20.12% |
+| Unicode scalars ÷ 4 | Recount | 19.92% | 20.14% |
+| Light v3 stream | Full estimated scan | 3.18% | 2.49% |
+| Pair128 stream | Full estimated scan | 2.89% | 2.31% |
+| Pair128 stream | Sampled estimate | 2.89% | 2.72% |
+| Add bytes ÷ 4 per message | Known once | 19.82% | 2.18% |
+| Add standalone Pair128 per message | Known once | 3.43% | 0.32% |
+| **Rolling Pair128** | **Known once** | **2.89%** | **0.26%** |
+| Average both alignments | Known once | 2.77% | 0.26% |
+
+Each new full-text sample depends on the length. Appending a short log
+entry can move the sample from prose to identifiers in the same old
+history. An estimate may even decrease while the request grows. In
+contrast, the rolling update keeps the previous contributions fixed,
+apart from the few that can see the new bytes.
+
+## Why three bytes are enough
+
+[Pair128](first-pass.md) predicts the number of token starts at a pair
+of adjacent bytes. Its two lookups use four bytes in all, from one byte
+before the pair through one byte after it. In the single-alignment loop,
+at most the last pair can cross the former end. Keeping the last three
+bytes and the parity of the length lets the [Rust prototype](../lab/agent/state.rs)
+subtract that pair's previous score, replace the missing context and
+add the new pairs. Store fractional contributions and round only the
+reported total. A copy of the state can start another branch.
+
+This is an identity for the estimator's unthinned pair score. Exact BPE
+boundaries can move much further. The rolling experiment does not use
+the one-shot estimator's short-string policy or uniform-run overrides.
+It reads every appended byte. For a known initial count, constructing
+the plain state reads only the prefix length and up to three final bytes.
+An exact count of that prefix has its own cost if it is unavailable.
+
+[Splitting each update](../lab/agent/results/fragments.csv) into eight
+or 64 smaller writes changed **zero** rolling end-of-turn counts.
+For 64 pieces the median write was 31 bytes. Independently estimating
+each piece and adding the rounded answers changed all 4,096 resulting
+totals across the four pooled profiles and raised update error from
+3.43% to 5.40%. Both exact standalone tokenizers happened to add up on
+the original whole JSON messages. Do not rely on this for arbitrary cuts.
+
+## Would it catch an overflow?
+
+For each hypothetical budget, evaluate only steps whose previous
+request still fit. Count a crossing once. The test asks whether an
+application can accept an estimate far below the limit and recount
+the rest exactly. The same issue can contribute to several budgets
+and models. These decisions are correlated.
+
+| Raw token budget | Decisions | True crossings | Missed by rolling alone | Exact rechecks with 1% held back | Still missed |
+|---|---:|---:|---:|---:|---:|
+| 32,768 | 1,899 | 105 | 3 | 147 | 0 |
+| 65,536 | 3,577 | 22 | 1 | 34 | 0 |
+| 131,072 | 4,082 | 5 | 1 | 6 | 0 |
+
+All initial prefixes had already passed 16,384 tokens. With a 1% reserve
+and a known seed, 187 of 9,558 decisions would have needed an exact check.
+The absence of misses in this test provides no guarantee. Using an
+estimated seed with the same reserve missed 40 crossings. Even with
+5% held back, 15 remained. For a hard limit use the exact tokenizer and
+the correct input format. See [all budgets](../lab/agent/results/budgets.csv).
+
+## Would the result repeat on other issues?
+
+We [fixed the methods and decision rules](../lab/agent/CONFIRM.md) before
+scoring [128 different issues](../lab/agent/confirm.json) from the next
+shard. The median starting history grew to 109,998 bytes. The median
+addition was 1,818 bytes. The largest was 33,242 bytes. Final requests
+ranged from 77,678 to 388,218 bytes. These cases test fresh issues from
+the same coding workload. Other types of agents may behave differently.
+
+[Full Tocolo, its stream and Tokenizers 1.0](../lab/agent/results/confirmation/controls.csv)
+again agreed with the independent labels at all 5,760 boundaries. Both
+Qwen profiles again had the same ID sequences. The tables below use
+the same four distinct references as before.
+
+### Estimating a large request in one pass
+
+| Method | Final request WAPE | Worst profile WAPE | Under by more than 10% out of 512 |
+|---|---:|---:|---:|
+| Full Tocolo or Tokenizers 1.0 | 0% | 0% | 0 |
+| Sampled Tocolo | 0.90% | 1.03% | 0 |
+| Pair128, all pairs | 1.95% | 3.11% | 0 |
+| Pair128, existing sample | 2.09% | 3.21% | 0 |
+| Pair128, half sample | 2.69% | 3.54% | 2 |
+| Fixed 8 KiB sample | 2.56% | 3.32% | 1 |
+| Fixed 4 KiB sample | 2.87% | 3.32% | 1 |
+| Fixed 2 KiB sample | 3.92% | 4.63% | 6 |
+| Bytes ÷ 4 | 19.12% | 28.48% | 453 |
+
+For the [fixed samples](../lab/agent/bounded.rs), take one window per
+interval and stagger its position using successive multiples of the
+inverse golden ratio. This helps keep the windows from repeatedly
+landing at the same position in a periodic record. The [development
+stress test](../lab/agent/results/patterns.csv) compares the samples
+with the unthinned estimator, while the table uses actual token counts.
+The size describes scored interior bytes. Window context and edges
+require extra reads. These requests all begin with a JSON object.
+
+Even the best sampled counts can be off by thousands of tokens. On the
+second panel the default Pair128 sampler underestimated one final request
+by 5,494 tokens. The 4 KiB variant missed one actual overflow even
+with 5% of the budget reserved. Neither accuracy here nor a margin is
+a safe substitute for exact counting.
+
+### Estimating what changed
+
+| Update method | New token WAPE | Total WAPE | Updates under by more than 10% out of 4,096 |
+|---|---:|---:|---:|
+| Subtract Pair128 estimates | 83.46% | 2.33% | 1,856 |
+| Subtract bytes ÷ 4 | 19.59% | 19.35% | 2,510 |
+| Light v3 stream, from empty | 3.07% | 2.55% | 13 |
+| Rolling, estimated seed | 3.02% | 2.32% | 8 |
+| Rolling, known seed | 3.02% | 0.225% | 8 |
+| Both alignments, known seed | 2.82% | 0.218% | 3 |
+| Corrected, known seed | 2.77% | 0.185% | 3 |
+| Corrected, 4 KiB per addition | 3.03% | 0.200% | 4 |
+| Corrected, 2 KiB per addition | 3.48% | 0.230% | 12 |
+| Corrected, 1 KiB per addition | 4.38% | 0.273% | 57 |
+
+[Full results](../lab/agent/results/confirmation/accuracy.csv) include
+each profile, maximum errors, net growth and final totals. The unadjusted
+stream's worst profile was Gemma 4 at 3.78% WAPE on additions. Even
+so, the largest single shortfall reached 1,234 tokens. The 1 KiB
+variant exceeded the 1% limit on large undercounts.
+
+**Correction** uses one comparison between a known prefix count A and
+a sampled estimate E of the same prefix. Multiply the cumulative change
+by `(1 + min(A / E, 2)) / 2`, round and add A. This carries forward
+half the observed relative error, capped to limit the influence of a bad
+estimate. The adjustment costs an extra estimate at initialization.
+No new exact count is used during the eight updates. This helped on
+coding agents, with net-growth error of 1.98% versus 2.40% for the
+plain state. It assumes that the new material resembles the prefix.
+A tool may return a very different mixture of data.
+
+**Splitting matters.** On both panels full Tocolo's stream returned
+the correct end-of-turn count at one, eight and 64 writes per turn.
+Adding standalone exact counts for 64 writes produced 5.05% update
+error on the first panel and 6.79% on the second, for both full Tocolo
+and Tokenizers 1.0. Each of the 4,096 pooled second-panel totals changed.
+The [second fragmentation test](../lab/agent/results/confirmation/fragments.csv)
+found no changes for plain or corrected rolling. The fixed 2 KiB
+update policy changed 2,900 totals. Use fixed sampling only on complete
+messages with consistent boundaries.
+
+**The earlier 1% reserve failed to transfer.** In [9,506 more decisions](../lab/agent/results/confirmation/budgets.csv)
+there were 100 true crossings. Plain rolling with a known seed missed
+six with no reserve and two with 1% reserved, performing 157 exact checks
+in the latter case. With a 2% reserve it missed zero and needed 208 checks.
+Corrected rolling missed eight with no reserve and zero with 1%, with
+159 checks. An estimated seed still missed 28 with a 1% reserve and two
+with 5%. The errors of a whole request and the errors on new tokens
+answer different questions.

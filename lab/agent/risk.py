@@ -2,7 +2,6 @@
 
 import agent_counts as ac
 from cache_lab import csv_out
-from traces import REPORT
 
 LIMITS = (16384, 32768, 65536, 131072)
 RESERVES = (0, 1, 2, 5, 10)
@@ -24,12 +23,12 @@ def decisions(y, p, budget, reserve):
     }
 
 
-def report():
+def report(source=ac.FIRST):
     rows = []
     for i in ac.MODELS:
-        data = ac.read(i)
+        data = ac.read(i, source)
         y = data["truth"]
-        for which, methods in (("whole", ac.WHOLE), ("append", ac.APPEND)):
+        for which, methods in (("whole", source.whole), ("append", source.methods)):
             for limit in LIMITS:
                 # Count a crossing once. Do not simulate continuing past a
                 # known overflow or pretend that an episode was compacted.
@@ -54,7 +53,7 @@ def report():
                                 **result,
                             }
                         )
-    csv_out("budgets.csv", rows, REPORT)
+    csv_out("budgets.csv", rows, source.output)
 
 
 if __name__ == "__main__":
