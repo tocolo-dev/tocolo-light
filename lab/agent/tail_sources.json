@@ -1,0 +1,32 @@
+[
+  {
+    "name": "cs-train",
+    "url": "https://huggingface.co/datasets/allenai/csabstruct/resolve/28a642ef5d64426faf75f3b7504eb652a4850fec/CSAbstruct/train/0000.parquet",
+    "hash": "6db95b13e8ce274c9f4ddcd190507ac8bd94b4c02651182c828c57dab5faef4c",
+    "size": 1032075
+  },
+  {
+    "name": "cmrc-test",
+    "url": "https://huggingface.co/datasets/hfl/cmrc2018/resolve/137f2c45a24275fb68f6961c4d357f46288886aa/data/test-00000-of-00001.parquet",
+    "hash": "7cb3f679e735abdeeb37bba176042f5f0b0a62e4c4cf69884cfacf78c855ae16",
+    "size": 394683
+  },
+  {
+    "name": "cmrc-train",
+    "url": "https://huggingface.co/datasets/hfl/cmrc2018/resolve/137f2c45a24275fb68f6961c4d357f46288886aa/data/train-00000-of-00001.parquet",
+    "hash": "2b5ee0ce1caf754c8d164eeba467039d17a8e8b41ad7a791262869d7470826fb",
+    "size": 3365898
+  },
+  {
+    "name": "cmrc-validation",
+    "url": "https://huggingface.co/datasets/hfl/cmrc2018/resolve/137f2c45a24275fb68f6961c4d357f46288886aa/data/validation-00000-of-00001.parquet",
+    "hash": "c3d3116e5845b8d3c44a863c1e2f973817c9f10a52e503b079ac49d4366f78b2",
+    "size": 1136115
+  },
+  {
+    "name": "acl-train",
+    "url": "https://huggingface.co/datasets/ymoslem/acl-abstracts/resolve/8d727bc4f4be44c921c49cfbf6f951f9a033aadc/data/train-00000-of-00001.parquet",
+    "hash": "4cc8f5b3c4c4cdca5c451be74183f3c2d187aef263648ad689d57bb83eaf8759",
+    "size": 36246412
+  }
+]
