@@ -1,0 +1,42 @@
+{
+  "packs": "11778bc895169863a7e5fc7962f73661e69bf835bdbe4553f7f762aedc146861",
+  "suites": {
+    "flores6": {
+      "original": {
+        "texts.jsonl": "f25e74024f423ae7d2efbca60b6f10d119e0df446967eb35120708be737d59c7",
+        "groups.json": "fa82254b079a834e2a5327149005ae97765c57a77e83285d6ead2c270582bbef",
+        "labels.tsv": "200364bb0128ac83f2866a9015013cd635beda5002c3cb6208b60ecf3b5e3d12",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2"
+      },
+      "kept": 5352,
+      "bytes": 8472647,
+      "groups": 203,
+      "text": "b09d70f1b96a9b7a016c1cf8a8d3a6ce28ec08690b8ac7c6cda2d5e485a770f6"
+    },
+    "paragraphs7": {
+      "original": {
+        "texts.jsonl": "526883a178f4b0b4aec43ad54d1eca5e0ce50e7e6769803b6e108022c88d07b8",
+        "groups.json": "c2fef7fddbe76c76fa985b93c9a635fa19c63815c94b393640a19fe8c35b8bcf",
+        "labels.tsv": "aed75440b9d319b2449fc374e1d9d20abd3f89f72b89e4fd7c3bee17e31af730",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2"
+      },
+      "kept": 36925,
+      "bytes": 39881579,
+      "groups": 233,
+      "text": "e179004b3e6d9b671357401b42aca3cab0c51e01a10861c3a6089ea4fc133ca7"
+    },
+    "documents17": {
+      "original": {
+        "texts.jsonl": "5050c3525d1bf8a13e501fd5612b359eda32aea0676b3f4b5820c976f58866bf",
+        "groups.json": "799c41ceab77229c8eddf388c941086145bab6a6e549ed4de68db73258e34479",
+        "labels.tsv": "02c9d9e2b2895da2055fab8f004915944852714012630938bdf0b2eec33d303d",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "excluded.json": "b18dff3059814541e6fd7cf9d5c0aaee5c203da58ce5e083975d251e21fc1b45"
+      },
+      "kept": 832,
+      "bytes": 26560173,
+      "groups": 11,
+      "text": "bd8149f7598020fa8fe765bf481438bfa31ca8d566d7f5b09e718a6da38a5687"
+    }
+  }
+}
