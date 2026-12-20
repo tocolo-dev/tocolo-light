@@ -51,20 +51,68 @@ def pooled(data):
     return sum(float(r["wape_pct"]) * int(r["tokens"]) for r in keep) / total
 
 
+def warnings(root, source, data):
+    idx = index(rows(root, "warnings"), "rule", "profile")
+    rules = ("never", "spread16384_170", "bytes_16384")
+    assert len(idx) == len(rules) * (len(PROFILES) + 1)
+    assert source["timed"] == source["all"]
+    for rule in rules:
+        pooled_row = idx[rule, "pooled"]
+        for i in (*map(str, PROFILES), "pooled"):
+            r = idx[rule, i]
+            assert int(r["scenarios"]) == 1024 * (4 if i == "pooled" else 1)
+            assert int(r["turns"]) == 1024
+            assert int(r["bytes"]) == source["all"]["added_bytes"]["total"]
+            assert 0 <= int(r["issues_flagged"]) <= int(r["flagged"]) <= 1024
+            assert (
+                16384 * int(r["flagged"]) <= int(r["flagged_bytes"]) <= int(r["bytes"])
+            )
+            assert int(r["request_bytes_flagged"]) >= int(r["flagged_bytes"])
+            assert 0 <= int(r["severe_issues"]) <= min(128, int(r["severe"]))
+            assert int(r["severe"]) <= int(r["large"]) <= int(r["scenarios"])
+            for field in ("large", "severe"):
+                assert int(r[field + "_caught"]) <= int(r[field])
+                assert r[field] == idx["never", i][field]
+            assert int(r["severe_caught"]) <= int(r["large_caught"])
+            for field in (
+                "flagged",
+                "issues_flagged",
+                "flagged_bytes",
+                "request_bytes_flagged",
+            ):
+                assert r[field] == pooled_row[field]
+            if rule == "never":
+                assert int(r["flagged"]) == int(r["large_caught"]) == 0
+                if i != "pooled":
+                    assert int(r["max_overlooked"]) == int(
+                        data[i, "rolling", "delta"]["largest_under"]
+                    )
+            for field in ("flagged", "flagged_bytes", "large_caught", "severe_caught"):
+                assert int(r[field]) <= int(idx["bytes_16384", i][field])
+        for field in ("scenarios", "large", "large_caught", "severe", "severe_caught"):
+            assert int(pooled_row[field]) == sum(
+                int(idx[rule, str(i)][field]) for i in PROFILES if i != 10
+            )
+
+
 def checks(root):
     panel = root.name
     manifest, file, count, whole = {
         "results": ("issues.json", "truth.json", 18, 9),
         "confirmation": ("confirm.json", "confirm_truth.json", 24, 9),
         "residual": ("reserve.json", "reserve_truth.json", 17, 4),
+        "repetition": ("warning.json", "warning_truth.json", 17, 4),
     }[panel]
     source = metadata(manifest)
     pins = metadata(file)
     assert source["steps"] == 8 and source["minimum_seed_bytes"] == 65536
-    assert source["all"]["issues"] == 128 and source["timed"]["issues"] == 32
+    assert source["all"]["issues"] == 128
+    assert source["timed"]["issues"] == (128 if panel == "repetition" else 32)
     assert source["all"]["prefix_bytes"]["min"] >= 65536
     if panel == "confirmation":
         assert source["exclude"] == sha("issues.json")
+    if panel == "repetition":
+        assert source["prior"] == sha("reserve.json") and source["skip"] == 256
     if panel == "residual":
         assert source["prior"] == sha("confirm.json")
         packs = metadata("residual_packs.json")
@@ -104,6 +152,8 @@ def checks(root):
         assert abs(float(r["bias_pct"])) <= float(r["wape_pct"]) + 1e-5
         if k == "auto" and op in ("delta", "net"):
             assert r["wape_pct"] == data[i, "rolling", op]["wape_pct"]
+        if k == "warn":
+            assert r == dict(data[i, "rolling", op], method="warn")
 
     groups = {}
     for r in rows(root, "sizes"):
@@ -119,7 +169,9 @@ def checks(root):
         )
         assert abs(val - float(ref["wape_pct"])) < 1.1e-6
 
-    small = rows(root, "fragments")
+    if panel == "repetition":
+        warnings(root, source, data)
+    small = rows(root, "fragments") if panel != "repetition" else []
     idx = index(small, "profile", "method", "writes_per_turn")
     keys = {r["method"] for r in small}
     writes = ("64",) if panel == "residual" else ("1", "8", "64")
@@ -194,7 +246,7 @@ def parity():
 
 def timing(root):
     loads = rows(root, "guard")
-    sparse = root.name == "residual"
+    sparse = root.name in ("residual", "repetition")
     assert len(loads) == (1 if sparse else 2)
     for r in loads:
         assert int(r["accepted"]) == 55 and int(r["discarded"]) >= 0
@@ -210,9 +262,13 @@ def timing(root):
     idx = index(data, "profile", "method", op)
     assert (
         len(data)
-        == {"results": 225, "confirmation": 165, "integrated": 90, "residual": 55}[
-            root.name
-        ]
+        == {
+            "results": 225,
+            "confirmation": 165,
+            "integrated": 90,
+            "residual": 55,
+            "repetition": 55,
+        }[root.name]
     )
     for r in data:
         i, k, mode = r["profile"], r["method"], r[op]
@@ -256,7 +312,12 @@ if __name__ == "__main__":
     args = p.parse_args()
     if not __debug__:
         raise RuntimeError("Enable checks")
-    panels = (RESULTS, RESULTS / "confirmation", RESULTS / "residual")
+    panels = (
+        RESULTS,
+        RESULTS / "confirmation",
+        RESULTS / "residual",
+        RESULTS / "repetition",
+    )
     for folder in panels:
         checks(folder)
     parity()

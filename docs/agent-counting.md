@@ -319,3 +319,46 @@ over 2,000 escaped cursor control sequences and over 2,000 escaped line
 breaks. It was also a difficult case for Qwen. In this panel, a 1% reserve
 with a known seed caught all 112 [budget crossings](../lab/agent/results/residual/budgets.csv).
 That says little about risk at other limits, especially one near such a log.
+
+## Can we recognize a bad tool log before trusting the estimate?
+
+Repetition was an obvious suspect after the 5,731-token miss. On the
+first three panels a [small detector](../lab/agent/WARNING.md) flagged
+10 of 3,072 complete messages. It caught 29 of the 49 undercounts of
+at least 512 tokens, including all nine that also exceeded 10% of
+the true addition. The nine cases include several tokenizers on the
+same input. The detector samples 512 four-byte windows in a message
+of at least 16 KiB and estimates diversity with a 256-bit set.
+
+**The detector failed on fresh issues.** The [fourth panel](../lab/agent/warning.json)
+had 1,024 turns with 128 different issues. All [exact controls](../lab/agent/results/repetition/controls.csv)
+again matched. The detector flagged zero turns and caught none of
+the 12 large undercounts. All 12 occurred on Gemma 4. None exceeded
+both thresholds, so recall for that more severe category is unknown.
+We also cannot infer the cost of triggering a fallback from a run
+where the trigger never fired.
+
+Counting every addition of at least 16 KiB exactly caught all 12.
+That required a full counter for 36 messages on 18 issues. Those
+messages accounted for 3.52% of turns and **27.79% of added bytes**.
+The simple length rule exceeded the 1% target for how often to fall back.
+It added separately counted pieces, which can miss merges at the join.
+
+| Fourth panel, four distinct references | WAPE on additions | WAPE on resulting requests | Largest undercount on an addition |
+|---|---:|---:|---:|
+| Rolling, known prefix | 2.83% | 0.211% | 642 |
+| Rolling with the repetition check | 2.83% | 0.211% | 642 |
+| Exact addition at 16 KiB or more | 2.07% | 0.149% | 389 |
+| Rolling, sampled prefix | 2.83% | 2.47% | 642 |
+| Earlier Light v3 stream | 3.47% | 2.56% | 422 |
+| Subtract Pair128 totals | 81.62% | 2.38% | 4,862 |
+| Subtract bytes ÷ 4 totals | 19.04% | 18.77% | 6,963 |
+
+[Rare errors](../lab/agent/results/repetition/warnings.csv) ·
+[Full comparison](../lab/agent/results/repetition/accuracy.csv) ·
+[Overflow decisions](../lab/agent/results/repetition/budgets.csv)
+
+Even the length rule missed the same eight of 124 budget crossings
+as plain rolling with a known prefix and no reserve. In this replay
+a 1% reserve caught all of them. Starting from a sampled prefix missed
+30 with that reserve. These decisions depend on the chosen budgets.

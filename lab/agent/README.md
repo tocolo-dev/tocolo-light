@@ -229,3 +229,50 @@ final requests and on each added message. A sampled update can depend on
 how a message is split. Check the independent calculations against the
 full scan, both integrated sampling budgets and the rolling predictions
 before comparing [grid results](results/grid.csv).
+
+## Reproduce the third and fourth panels
+
+Use the [sparse study](RESIDUAL.md) for the third set, then the
+[warning study](WARNING.md) for the fourth. The sparse study uses
+the existing calibration windows and the long panels from the seventh
+and eighth draws. The fourth set uses the original scores. The inputs
+come from the same second shard as the confirmation set. Every selection
+checks earlier issue IDs and full text before writing a manifest.
+Keep the calibration, labeling and worker builds separate from timing.
+
+```sh
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=18
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 lab/agent/residuals.py --jobs 18
+python3 lab/agent/residual_fit.py --jobs 18
+python3 lab/agent/residual_screen.py --jobs 18
+python3 lab/agent/residual_worker.py
+python3 lab/agent/residual_check.py --jobs 18
+python3 lab/agent/residual_cases.py select
+TOKENIZERS_PARALLELISM=false python3 lab/agent/residual_cases.py label --jobs 18
+python3 lab/agent/residual_eval.py score --jobs 5
+python3 lab/agent/repetition.py
+python3 lab/agent/residual_cases.py select --fourth
+TOKENIZERS_PARALLELISM=false python3 lab/agent/residual_cases.py label --fourth --jobs 18
+python3 lab/agent/warning_build.py
+python3 lab/agent/warning_eval.py score --jobs 5
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+The [development screen](results/repetition.csv) combines the first
+three sets. The [fourth set](results/repetition/warnings.csv) counts
+each flagged message only once in `flagged`. The `pooled` rows count
+an underprediction separately per distinct reference and message.
+A large miss is a shortfall of at least 512 tokens on an addition. A
+severe miss also exceeds 10% of that addition. The missed-token columns
+use true minus predicted. A negative minimum indicates an overestimate.
+
+After development, use the live observer as above. These runs cover
+256 and 1,024 updates respectively per method and rotation. The latter
+covers the entire fourth set so every trigger contributes to timing.
+
+```sh
+python3 lab/agent/residual_times.py measure
+python3 lab/agent/residual_times.py measure --warnings
+python3 -I lab/agent/audit.py
+```

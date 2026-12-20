@@ -1,4 +1,4 @@
-"""Time the frozen full-coverage sparse Rust update comparison."""
+"""Time frozen sparse and flag-triggered Rust update comparisons."""
 
 import argparse
 import json
@@ -14,48 +14,47 @@ from first_pass import meter, observation
 from guard_report import guard
 from isolated import SingleGate
 from quiet import trace
-from residual_eval import PANEL, UPDATES
-from traces import HERE, STEPS, TIMED
+from traces import HERE, STEPS
 from truth import MODELS
 
-ROOT = PANEL.root / "times"
 MED = first.MED
 
 
-def data():
+def data(study):
+    panel = study.PANEL
     verify_export()
     labels, info = {}, {}
     for i in MODELS:
-        PANEL.verify(i)
-        labels[i] = ac.read(i, PANEL)
+        panel.verify(i)
+        labels[i] = ac.read(i, panel)
         assert labels[i]["hf_id_match"].all()
         info[i] = dict(
-            **PANEL.definition(i),
-            predictions=digest(PANEL.root / f"predictions-{i}.json"),
+            **panel.definition(i),
+            predictions=digest(panel.root / f"predictions-{i}.json"),
         )
     return info, labels
 
 
-def spec(meta, i, r):
+def spec(study, meta, i, r):
     return {
         "fingerprint": meta[i],
         "index": r,
-        "order": first.order(i, "advance", r, UPDATES),
+        "order": first.order(i, "advance", r, study.UPDATES),
         "threads": 4,
         "gap_ms": first.GAP_MS,
-        "timed": TIMED,
+        "timed": study.cases.timed,
         "driver": digest(HERE / "residual_times.py"),
         "protocol": digest(HERE / "agent_times.py"),
     }
 
 
-def once(job, answers, read):
+def once(study, job, answers, read):
     results = {}
     i = job["fingerprint"]["profile"]
     for k in job["order"]:
         time.sleep(job["gap_ms"] / 1000)
-        with PANEL.worker(i, k, timed=True) as (pid, n, cmd):
-            assert n == TIMED
+        with study.PANEL.worker(i, k, timed=True) as (pid, n, cmd):
+            assert n == job["timed"]
             count = n * STEPS
             seed = observation(read, pid, cmd, "seed", 1, n)
             advance = observation(read, pid, cmd, "advance", 1, count)
@@ -70,30 +69,30 @@ def once(job, answers, read):
     return {"results": results}
 
 
-def path(i, r):
-    return ROOT / f"{i}-{r}.json"
+def path(study, i, r):
+    return study.PANEL.root / "times" / f"{i}-{r}.json"
 
 
-def measure():
-    meta, expected = data()
+def measure(study):
+    meta, expected = data(study)
     read = meter()
     gate = SingleGate(OUT / (os.environ["MONITOR"] + ".jsonl"))
     for i, op, r in first.jobs():
         if op != "advance":
             continue
-        job = spec(meta, i, r)
-        f = path(i, r)
+        job = spec(study, meta, i, r)
+        f = path(study, i, r)
         if f.exists():
             assert json.loads(f.read_bytes())["job"] == job
             continue
-        trial = gate.run(lambda job=job, i=i: once(job, expected[i], read))
+        trial = gate.run(lambda job=job, i=i: once(study, job, expected[i], read))
         json_out(f, {"job": job, **trial})
         print("accepted", i, r, flush=True)
 
 
-def summary(i, trials):
+def summary(study, i, trials):
     quiet = [t for t in trials if t["load"]["during"]["background_peak"] <= 0.10]
-    for k in UPDATES:
+    for k in study.UPDATES:
         values = [t["results"][k] for t in trials]
         yield {
             "profile": i,
@@ -112,34 +111,43 @@ def summary(i, trials):
         }
 
 
-def report():
-    meta, _ = data()
+def report(study):
+    root = study.PANEL.root / "times"
+    meta, _ = data(study)
     history = trace(OUT / (os.environ["MONITOR"] + ".jsonl"))
     times = [r[0] for r in history]
-    load = guard(history, times, str(ROOT.relative_to(LAB)), len(MODELS) * first.TRIALS)
+    load = guard(history, times, str(root.relative_to(LAB)), len(MODELS) * first.TRIALS)
     rows = []
     for i in MODELS:
         trials = []
         for r in range(first.TRIALS):
-            t = json.loads(path(i, r).read_bytes())
-            assert t["job"] == spec(meta, i, r)
+            t = json.loads(path(study, i, r).read_bytes())
+            assert t["job"] == spec(study, meta, i, r)
             assert list(t["results"]) == t["job"]["order"]
             for costs in t["results"].values():
                 for op in ("seed", "advance"):
                     assert costs[op]["ns"] > 0 and costs[op]["reps"] == 1
                     assert all(costs[op][f] >= 0 for f in first.FIELDS)
             trials.append(t)
-        rows.extend(summary(i, trials))
-    csv_out("times.csv", rows, PANEL.output)
-    csv_out("guard.csv", [load], PANEL.output)
+        rows.extend(summary(study, i, trials))
+    csv_out("times.csv", rows, study.PANEL.output)
+    csv_out("guard.csv", [load], study.PANEL.output)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("op", choices=("measure", "report"))
+    p.add_argument(
+        "--warnings", action="store_true", help="Replay all 128 fourth-panel issues"
+    )
     if not __debug__:
         raise RuntimeError("Enable checks")
     os.environ.pop("TOKENIZERS_PARALLELISM", None)
-    if p.parse_args().op == "measure":
-        measure()
-    report()
+    args = p.parse_args()
+    if args.warnings:
+        import warning_eval as study
+    else:
+        import residual_eval as study
+    if args.op == "measure":
+        measure(study)
+    report(study)
