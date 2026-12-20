@@ -4,12 +4,12 @@ import argparse
 import itertools
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import agent_counts as ac
 import language_cases as cases
 import language_eval as experiment
-import language_screen as screen
 from cache_lab import PROJECT
 from truth import MODELS
 
@@ -29,18 +29,20 @@ def reject(args, data=b""):
     )
 
 
-def check(form, tmp, issues):
-    source = experiment.panel(form)
+def check(study, form, tmp, issues, jobs):
+    source = study.panel(form)
     episodes = source.episodes()
-    modes = ("mixed_scan", "mixed_auto", "mixed_roll")
-    successes = 0
-    for i in MODELS:
+    tag = "dual" if study.ref.timed else "mixed"
+    modes = tuple(tag + "_" + kind for kind in ("scan", "auto", "roll"))
+
+    def profile(i):
+        successes = 0
         expected = ac.read(i, source)
-        pack = screen.table(cases.CHOICE, i)
+        pack = study.table(study.ref.cases.CHOICE, i)
         for j, episode in enumerate(episodes[:issues]):
             seed, *additions = [s.encode() for s in episode]
             assert all(b.endswith(b"\n") for b in (seed, *additions))
-            prefix = tmp / "prefix"
+            prefix = tmp / f"prefix-{i}"
             prefix.write_bytes(seed)
             known = str(expected["truth"][j, 0])
             for k, args in zip(modes, ([], [prefix], [prefix, known]), strict=True):
@@ -61,19 +63,27 @@ def check(form, tmp, issues):
                     size += len(part)
                     assert rows[n][:2] == [size, expected[k][j, t]]
                     successes += 1
-    return successes
+        return successes
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return sum(pool.map(profile, MODELS))
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--issues", type=int, default=4)
+    ap.add_argument("--prospect", action="store_true")
+    ap.add_argument("--jobs", type=int, default=1)
     args = ap.parse_args()
     if not __debug__ or not 1 <= args.issues <= 128:
         raise ValueError("Enable checks and select 1 through 128 issues")
-    with tempfile.TemporaryDirectory(dir=cases.ROOT) as name:
+    study = experiment.prospect() if args.prospect else experiment.INITIAL
+    with tempfile.TemporaryDirectory(dir=study.ref.cases.ROOT) as name:
         path = Path(name)
-        count = sum(check(f, path, args.issues) for f in cases.FORMATS)
-        pack = screen.table(cases.CHOICE, MODELS[0])
+        count = sum(
+            check(study, f, path, args.issues, args.jobs) for f in cases.FORMATS
+        )
+        pack = study.table(study.ref.cases.CHOICE, MODELS[0])
         seed = path / "prefix"
         seed.write_bytes(b"x")
         for a in (

@@ -1,0 +1,259 @@
+{
+  "fit": "e44ceb45c55899e9b5d223ba5a2e2f4daefc655e7e9a65e0f7d59b3068aa2c82",
+  "background": "c8f07a6d558f9e1ea019aac4fe5202253f71606eebc0e7e638eaa4adbf01d1e0",
+  "choice": "all4-1",
+  "packs": {
+    "standard": {
+      "0": "39e313e81b2d931b407615179dfa59cb8728b7cb788749b3fc5bb0075edd6bca",
+      "5": "0a47fdd61a1dde1330299a6e7d28b456c0021a78fc9a8a9ca1d24e4310d4a410",
+      "8": "4521f751d41c2ea324cc9f4d506d843355bd67386f9a1badd2dd622e008663ea",
+      "10": "0da747e19a8ee010ea1a6c2bee89444f690c509556688526778985482b985de4",
+      "11": "6912dd0df48023e35f6f0911e5f157f8f99dc80f7f846d4ffd55c9f22f2a3bf8"
+    },
+    "balanced": {
+      "0": "94941c770b63f184d5e0933b2b7a197997c9cf6e7c1d7dbfb01d079bf9ac53c2",
+      "5": "cb31db0f99df41e8ef1c8f4b589df052befa1b8a022138e0746443d6f50cf2b6",
+      "8": "6f6c3376b2909fbb0dce4c8e5430517b2b097921fa4bad63e78dd5fc5146ab2a",
+      "10": "967817938a0d315de49d30884b4a7631d9d8694ac808c44a70565bcd082a0d0e",
+      "11": "8d2623ca501f7b321a4f8acbda7ad02c0fb1f66e5b05d9fec59189152e4e8045"
+    },
+    "exact-all-4": {
+      "0": "894849efece5de3dd69363305440b8fb883229953c3f0465fa812dcebeda4314",
+      "5": "b707eb8a1241940379e8fc264c9d83acd2177f0d28a5412cf09c60b7eaaf27cb",
+      "8": "9ffd622ea718797f7efd6a42e455e9f01569b0b62f679610cdef2124013ee2cb",
+      "10": "7d529b2a91128e9f00b9db1b0c551421467b71d114215b37a8f39d3eed795593",
+      "11": "c1b995f5d2d7d569e472e1b0851677b0393affd7ba4a87ac3c7712ec596072a1"
+    },
+    "all4-1": {
+      "0": "163c1ef333dc803dae4d88e1a540e7fa7a86a7c7fc0fa9f1d74a31cb6e93363a",
+      "5": "5b35ff182b3139891c8dfb39131b77da1c99d6a87dd982a3c72857d074d82dd4",
+      "8": "d0e3e3c472ffeda58d24a32738798c5d291fd9b4301d0f42682a01cdd560d404",
+      "10": "b2510ddeac86fc8d3409a1b71f9a59baced3a1a9cda12eb026d6e68b59e05f99",
+      "11": "a6979b0ddd1474e978a8a29cf8e937adfd456fd35ceb005199ab590fdd907394"
+    }
+  },
+  "agents": {
+    "excluded_ids": 2062,
+    "skipped_overlap": 0,
+    "eligible": 165,
+    "steps": 8,
+    "min_original_seed": 32768,
+    "long_seeds": 59,
+    "projects": {
+      "pandas-dev": 97,
+      "dask": 18,
+      "pydantic": 13
+    },
+    "sources": "2936f3ec71f9623331325c906672f6ddfd36057cbee759795740e848d9ad09f3",
+    "records": {
+      "hash": "e757b07fc04ceec4e17c944b7f894b3a072479119a5828455ae87580264e50c2",
+      "all": {
+        "issues": 128,
+        "prefix_bytes": {
+          "min": 32854,
+          "median": 62525.0,
+          "p95": 118965,
+          "max": 134172,
+          "total": 8517333
+        },
+        "added_bytes": {
+          "min": 450,
+          "median": 1395.0,
+          "p95": 6727,
+          "max": 32342,
+          "total": 2550293
+        },
+        "end_bytes": {
+          "min": 44454,
+          "median": 79253.5,
+          "p95": 138100,
+          "max": 208101,
+          "total": 11067626
+        },
+        "over_128k": 10
+      },
+      "timed": {
+        "issues": 32,
+        "prefix_bytes": {
+          "min": 65626,
+          "median": 83849.5,
+          "p95": 126453,
+          "max": 134172,
+          "total": 2850391
+        },
+        "added_bytes": {
+          "min": 462,
+          "median": 1360.0,
+          "p95": 5812,
+          "max": 22639,
+          "total": 578649
+        },
+        "end_bytes": {
+          "min": 73372,
+          "median": 104406.0,
+          "p95": 149208,
+          "max": 152121,
+          "total": 3429040
+        },
+        "over_128k": 4
+      }
+    },
+    "plain": {
+      "hash": "bc3cc3bdb35591f2cf4c2823e3fbddd40b01c70eea8c1ee4e9e92f8932e4c7d8",
+      "all": {
+        "issues": 128,
+        "prefix_bytes": {
+          "min": 31038,
+          "median": 59695.0,
+          "p95": 112537,
+          "max": 129487,
+          "total": 8178416
+        },
+        "added_bytes": {
+          "min": 424,
+          "median": 1349.5,
+          "p95": 6402,
+          "max": 31681,
+          "total": 2450647
+        },
+        "end_bytes": {
+          "min": 43258,
+          "median": 75965.5,
+          "p95": 132217,
+          "max": 201379,
+          "total": 10629063
+        },
+        "over_128k": 7
+      },
+      "timed": {
+        "issues": 32,
+        "prefix_bytes": {
+          "min": 62783,
+          "median": 80306.5,
+          "p95": 122385,
+          "max": 129487,
+          "total": 2734102
+        },
+        "added_bytes": {
+          "min": 433,
+          "median": 1317.5,
+          "p95": 5554,
+          "max": 21264,
+          "total": 554919
+        },
+        "end_bytes": {
+          "min": 70258,
+          "median": 99847.5,
+          "p95": 144454,
+          "max": 146890,
+          "total": 3289021
+        },
+        "over_128k": 3
+      }
+    }
+  },
+  "suites": {
+    "mlqa": {
+      "source": {
+        "texts.jsonl": "0f5855b36a682bc1a695f73ee3f238e9786c62c2300b62fcc4cf1336e42f08f9",
+        "groups.json": "9462105a5bf624531b857231449392e0779f946445a0e891c9a65b96fe3c1cf7",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "e0a0f5dfebd6c5da51ea3ee4402d57a82cc129ed778ea6c73241688dd1378991"
+      },
+      "hashes": {
+        "cases.json": "d54cede72ae01800368867d17bed96e846e7bb896ab23aaf9a9ba9914f7d5fe6",
+        "groups.json": "c02ee7b8c1b8e98f4fccd0c6889010c9afb99813c8347545392019c22095e721",
+        "kept.json": "d6362b285b168e1f7408413a5c20020cb527983095a9230dcc5b1dafdcd68bed"
+      },
+      "duplicates": 0,
+      "cases": 2972,
+      "groups": 7,
+      "bytes": 4140353
+    },
+    "multilingual3": {
+      "source": {
+        "texts.jsonl": "bf21e40f1e19f6895ee2a440d7029fc30200526a2a022bd4ff2137c54a87c28c",
+        "groups.json": "91df2392be8f4de10338a36df345642c14feeed8e60825ef513f99906cd4e04c",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "8c9eedb6c7d9343547b7f34d86520434f8bdaf2fb02358ff024d48450d7f6eca"
+      },
+      "hashes": {
+        "cases.json": "690ff1df1f26d259d08c15b574368ad82a0c50fede86ce7b410631e9e68f6488",
+        "groups.json": "3c4eefe5f14a4c3fa2df9ec500d1dea8f47dbbd238388d179a68723b138fbeee",
+        "kept.json": "c56a2a58fe5f3b61cbf5580b780cfa6e8734b0ee712347f5da7ffa383d90c35b"
+      },
+      "duplicates": 0,
+      "cases": 2586,
+      "groups": 7,
+      "bytes": 3607724
+    },
+    "reading4": {
+      "source": {
+        "texts.jsonl": "c4e2a8ac629ebf09674712f0b35b5e690841ca4ee7cf01753baeb155969afb1e",
+        "groups.json": "a4741e77e315d730f15fd4611be3d91114d4036a1e132cba3febd8d36861c4bc",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "37110aa4bac6a95d343013e2c229c70c993cff297d65537de0e4dbc21cf002de"
+      },
+      "hashes": {
+        "cases.json": "1566ae9398740d572514879a6c39afdf2b14434b69514fdd8e58b0955736c0b2",
+        "groups.json": "719baaac5121372bc9c93df9193b37be22946ad795d337d35879fb79e9e672fe",
+        "kept.json": "f6f47be346c2989dfa3f70baa5a133eeffda9e788dfdb4fd416e0e59800301d6"
+      },
+      "duplicates": 1,
+      "cases": 3003,
+      "groups": 7,
+      "bytes": 4386600
+    },
+    "source4": {
+      "source": {
+        "texts.jsonl": "0d93c12ad1039ba5983e0f6b76e05548b9ba8f31366483337a5432b345ca35eb",
+        "groups.json": "b7e145f29c7f73b13bc752f7dec432678ee4914401950c073ec5da8330ac1ab6",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "2b0f28a3a6731f21b9907d58509da8623fc4b6c17760de2718d1e2064eb9b923"
+      },
+      "hashes": {
+        "cases.json": "ed7ba9e0db0c783e78f454098febbbd2137cd8e395de1f833a7cfbd93f292a97",
+        "groups.json": "38108d0716832c4366b56233080a0f445398f66dcd22ede77009d5a8633b260f",
+        "kept.json": "13213728eaa8b6e7a4cdb8c332840690ffb4da75d27d58d6fc47d8b48313071d"
+      },
+      "duplicates": 0,
+      "cases": 399,
+      "groups": 2,
+      "bytes": 1595371
+    },
+    "practical12": {
+      "source": {
+        "texts.jsonl": "5e6442e299fb997a8aed1d1ecc29f748ed68414f370f915020ea56e014b842e3",
+        "groups.json": "d029ddce17c6f6e30c5cee72a2e657db279a18996d2e2e553189db632f6d27a4",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "d8ffc49fd9000f8600cef455e1c9579e2c3e62d1dbba69030eb04d923526a513"
+      },
+      "hashes": {
+        "cases.json": "954766e43317db057387d24400dae39263e5af8db6c71e767e3dd0529a0bf2dc",
+        "groups.json": "6d7471c5dd6a697ce1c994605c70a1f50bb24622350ecc87d1a358e6652f21e9",
+        "kept.json": "0f5ff13a71fada2496bab1ecf53c796f47cadab0ab0a12667dab6cfcd3886f1c"
+      },
+      "duplicates": 0,
+      "cases": 6520,
+      "groups": 4,
+      "bytes": 8834170
+    },
+    "transfer11": {
+      "source": {
+        "texts.jsonl": "c11eb4f19652adf743bebebc296520aa3115b199af383dc42b08bcb089c10c1f",
+        "groups.json": "3246a3d5fd8c47e7c5353993635c552fe9cf04912dbb77ea1d2472a706de69ab",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "a8096ddca192aea124a3f8c8ff03a03eed512a078ac87dfc38d366e1eeb7b6f3"
+      },
+      "hashes": {
+        "cases.json": "bb59c71f9583aaf722a838a06b460b84481e11dc0c546ec356bd473526706fbc",
+        "groups.json": "8a3cbc3aa849935387a61811ccf1c520fee2991a2793a8f0b5bb65af60b0fe22",
+        "kept.json": "a3691f34870e1d9f7ebfe36ed45e95fec63f0b8c0b2631cea667be7f9b4476b1"
+      },
+      "duplicates": 0,
+      "cases": 4923,
+      "groups": 8,
+      "bytes": 10787053
+    }
+  }
+}

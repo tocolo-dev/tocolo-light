@@ -45,11 +45,11 @@ def previous(k):
     }
 
 
-def summary():
+def summary(folder=ROOT, suites=(*domains.SUITES, *cases.SUITES)):
     assert digest(language_fit.FROZEN) == cases.meta()["fit"]
     screen = rows(REPORT, "language_screen")
     references, out = [], []
-    for k in (*domains.SUITES, *cases.SUITES):
+    for k in suites:
         if k in domains.SUITES:
             ref = previous(k)
             observations = [
@@ -58,8 +58,8 @@ def summary():
                 if r["panel"] == k and r["method"] in METHODS
             ]
         else:
-            ref = rows(ROOT, k + "_references")[0]
-            observations = [r for r in rows(ROOT, k) if r["group"] == "all"]
+            ref = rows(folder, k + "_references")[0]
+            observations = [r for r in rows(folder, k) if r["group"] == "all"]
         references.append({"suite": k, **ref})
         assert ref["group"] == "all"
         for method in dict.fromkeys(r["method"] for r in observations):
@@ -90,8 +90,8 @@ def summary():
                         "largest_under": max(int(r["largest_under"]) for r in part),
                     }
                 )
-    csv_out("reference_differences.csv", references, ROOT)
-    csv_out("transfer.csv", out, ROOT)
+    csv_out("reference_differences.csv", references, folder)
+    csv_out("transfer.csv", out, folder)
 
 
 def check_labels(jobs):
@@ -133,8 +133,15 @@ def check_labels(jobs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--prospect", action="store_true")
     args = p.parse_args()
     if not __debug__:
         raise RuntimeError("Enable checks")
-    check_labels(args.jobs)
-    summary()
+    if args.prospect:
+        import prospect_cases
+
+        prospect_cases.meta()
+        summary(REPORT / "prospect", prospect_cases.SUITES)
+    else:
+        check_labels(args.jobs)
+        summary()

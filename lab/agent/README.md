@@ -395,3 +395,52 @@ These include time waiting for memory and other activity. Neither
 group alone has 14 cores. Library calls still have no thread pool.
 The separate measurement harness admits only quiet, build-free
 rotations under the rules above.
+
+## Literal messages and complete training paragraphs
+
+The [final comparison plan](PROSPECT.md) follows up on the earlier
+language regressions. The first two stages use the same 14,173
+calibration messages from the same 1,166 issues. The last one restores
+complete records only from the training partition of the pinned WiLI
+archive. It requires `target/experiments/panels/universal/wili-2018.zip`
+under the Light data root. No remote data is read by the Rust counter.
+
+```sh
+python3 lab/agent/literal_fit.py build
+python3 lab/agent/literal_fit.py label --jobs 18
+python3 lab/agent/literal_fit.py fit --jobs 18
+python3 lab/agent/literal_screen.py --jobs 18
+python3 lab/agent/density.py fit --jobs 18
+python3 lab/agent/density.py screen --jobs 18
+python3 lab/agent/natural_fit.py build
+python3 lab/agent/natural_fit.py label --jobs 18
+python3 lab/agent/natural_fit.py fit --jobs 18
+python3 lab/agent/natural_fit.py screen --jobs 18
+```
+
+The [54 training comparisons](PROSPECT.md#what-changed-offline)
+select one table per profile. The fitted files are under
+`target/climb/cache/agentlab/adapt/literal/natural/tables/` in this
+worktree. The five `all4-1-*.tlp` files correspond to profiles 0, 5,
+8, 10 and 11 respectively. Check each digest in
+[natural_fits.json](natural_fits.json) before local use.
+
+The evaluation requires previous stages, the same third shard, and
+the older evaluation corpora under `target/lab/v2`. Use `--key` to run
+the label and score steps on one group at a time. For example,
+`--key records` selects compact JSON. Frozen manifests are checked
+on a second run. Each `report` pass checks and summarizes stored outputs.
+
+```sh
+python3 lab/agent/prospect_cases.py
+python3 lab/agent/language_truth.py --prospect --jobs 18
+python3 lab/agent/language_eval.py score --prospect --jobs 5
+python3 lab/agent/language_summary.py --prospect
+python3 lab/agent/check_append.py --prospect --issues 128 --jobs 5
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+Use the live monitor for `python3 lab/agent/adapt_times.py measure --prospect`.
+As with the previous measurement, count each rotation only after checking
+the full host trace. Each rotation includes 11 methods. Each method visits
+each position in the order once within a profile and operation.

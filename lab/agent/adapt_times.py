@@ -1,4 +1,4 @@
-"""First traversal of 32 histories and 1,024 updates. Validate every native count."""
+"""First traversal of 32 histories with 32 or eight updates. Validate each result."""
 
 import argparse
 import json
@@ -21,6 +21,34 @@ from truth import MODELS
 
 SOURCE = adapt_eval.panel(32)
 OPS = {"whole": rust.WHOLE, "advance": rust.UPDATE}
+FINAL_OPS = {
+    "whole": (
+        "regular",
+        "sampled",
+        "hf",
+        "legacy",
+        "bytes4",
+        "chars4",
+        "pair",
+        "dual_pair",
+        "dual_scan",
+        "fixed2",
+        "fixed4",
+    ),
+    "advance": (
+        "regular",
+        "stream",
+        "hf_add",
+        "legacy",
+        "rolling",
+        "dual_roll",
+        "dual_auto",
+        "dual_scan",
+        "bytes_add",
+        "cap2",
+        "cap4",
+    ),
+}
 ROOT = SOURCE.root / "times"
 MED = first.MED
 
@@ -104,6 +132,8 @@ def summary(i, op, trials):
         if op == "whole"
         else ("stream", "rolling", "fit_roll")
     )
+    if "dual_pair" in SOURCE.methods:
+        calibrated = "dual_pair" if op == "whole" else "dual_roll"
 
     def episode(t, k, f):
         run = t["results"]
@@ -193,9 +223,19 @@ def report():
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("op", choices=("measure", "report"))
+    p.add_argument("--prospect", action="store_true")
     if not __debug__:
         raise RuntimeError("Enable checks")
     os.environ.pop("TOKENIZERS_PARALLELISM", None)
-    if p.parse_args().op == "measure":
+    args = p.parse_args()
+    if args.prospect:
+        from language_eval import prospect
+
+        SOURCE = prospect().panel("records")
+        OPS = FINAL_OPS
+        ROOT = SOURCE.root / "times"
+        assert all(len(order) == first.TRIALS for order in OPS.values())
+        assert all(k in SOURCE.methods for order in OPS.values() for k in order)
+    if args.op == "measure":
         measure()
     report()
