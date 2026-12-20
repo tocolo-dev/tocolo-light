@@ -1,11 +1,12 @@
 # Counting a growing agent request
 
-**Keep a running count when the history is unchanged.** On 128 fresh
-coding issues, the [latest Pair128 tables](#one-table-for-both-formats)
-estimated newly added tokens with **1.26% weighted error for JSON and
-1.34% for literal messages**. Subtracting two independently sampled
-totals gave 62.78% and 61.22% error. The distinction matters when
-deciding how much of a tool response to keep.
+**Keep a running count when the history is unchanged.** On 128 held-out
+coding issues, [Pair128 across 19 profiles](#does-one-training-recipe-work-for-19-profiles)
+estimated newly added tokens with **1.28% weighted error for JSON and
+1.40% for literal messages**. In [the initial four-reference comparison](#one-table-for-both-formats)
+on these issues, subtracting two independently sampled totals gave
+62.78% and 61.22% error. A running count is useful when deciding how
+much of a tool response to keep.
 
 For a hard limit, check the exact serialized request with the right
 tokenizer and include any provider-specific overhead. Use the
@@ -281,14 +282,14 @@ experiments.
 
 ### Try a growing request locally
 
-After [generating the packs](../lab/agent/README.md#literal-messages-and-complete-training-paragraphs),
+After [generating the packs](../lab/agent/README.md#expanding-the-fixed-recipe-to-all-19-reference-profiles),
 compare the SHA-256 of the file with the corresponding
-[profile entry](../lab/agent/prospect_cases.json) for `all4-1`. Profile 0 here
+[tables entry](../lab/agent/family_fit.json) for `all4-1`. Profile 0 here
 means GPT-5.5. Run the [append example](../examples/append.rs)
 from the root of the worktree.
 
 ```sh
-pack=target/climb/cache/agentlab/adapt/literal/natural/tables/all4-1-0.tlp
+pack=target/climb/cache/agentlab/families/all4-1-0.tlp
 shasum -a 256 "$pack"
 cargo build --release --locked --offline --features experimental --example append
 printf '%s\n' '{"role":"user","content":"Show the diff."}' '{"role":"tool","content":"No changes."}' | target/release/examples/append "$pack"
@@ -796,3 +797,72 @@ messages. For final requests the respective bounds were 16.44% and
 [Profile results](../lab/agent/results/anchor/accuracy.csv) ·
 [Summary](../lab/agent/results/anchor/summary.csv) ·
 [Table choices](../lab/agent/results/anchor/choices.csv)
+
+## Does one training recipe work for 19 profiles?
+
+**Yes for the agent workloads we tested.** Keep one pair of 64 KiB
+tables for the selected tokenizer and use it for both formats. The
+[training recipe](../lab/agent/FAMILIES.md) reproduced the five earlier
+tables byte for byte. We then applied it to 14 more tokenizers without
+changing weights, examples or code in the estimator. Each new profile
+reduced error on growth and final samples in both formats. For the
+14 together, JSON growth error fell from 2.72% to 1.30% and literal
+growth error from 3.64% to 1.42%.
+
+This is a test of other tokenizer profiles on the **same** held-out
+inputs. We sum errors across all 19 profiles, including ones that share
+some reference counts. They are not 19 independent sets of issues.
+The [profile map](../lab/agent/results/families/training.csv) includes
+Llama 3.1, DeepSeek V3, Mistral, Kimi, GLM, MiniMax and Command among
+others. The figures below cover 128 issues and 1,024 additions per
+profile in each format.
+
+| Metric across 19 profiles | JSON | Literal |
+|---|---:|---:|
+| Growth from adding bytes ÷ 4 | 19.90% | 17.72% |
+| Growth with the original rolling table | 2.73% | 3.53% |
+| **Growth with the new rolling table** | **1.28%** | **1.40%** |
+| Worst profile on growth | 1.49% | 1.59% |
+| Final total after starting from the correct count | 0.17% | 0.19% |
+| Final total sampled once with the original table | 2.52% | 3.23% |
+| **Final total sampled once with the new table** | **1.39%** | **1.43%** |
+| Worst profile on the new sample | 1.49% | 1.58% |
+
+Across the 19,456 growth estimates per format, shortfalls over 10%
+fell from eight to three for JSON and rose from three to seven for
+literal messages. The largest shortfalls on one addition were 439
+and 480 tokens. The largest shortfalls on a one-shot sample reached
+3,132 and 2,278 tokens despite no shortfalls over 10%. On the shorter
+93-issue set above the new table also reduced growth WAPE from 3.05%
+to 1.52% for JSON and from 3.46% to 1.61% for literal text.
+
+Full Tocolo and its stream agreed with the references at all 43,776
+primary and 17,670 shorter-history boundaries. Full Tocolo also
+matched on all 387,657 comparisons in the six text collections. Of
+2,483,414 separate *training* counts, three differed by at most eleven
+tokens for Qwen 3.5. Registering the seven extra audio markers used by
+full Tocolo resolved those discrepancies in an independent recount.
+The original training labels were retained. The Rust examples matched
+1,900 checks across the 19 profiles.
+
+### Which non-agent inputs still need work?
+
+The updated fit reduced WAPE for each of the 114 profile and collection
+pairs. **112 of 114** came in below 5%. In the scientific and tool
+collection, Mistral Small 4 improved from 6.02% to 5.39% and Mistral
+Small 3.1 from 6.21% to 5.43%. Most of this collection consists of
+scientific abstracts. The two profiles overcounted by 5.68% and 5.77%
+in aggregate on those 5,082 texts. Both stayed under 3.6% WAPE on each
+of the three tool subgroups.
+
+Across all six collections WAPE went from 3.30% to 2.97%. Bytes ÷ 4
+gave 22.95%. **Undercounts over 10% increased** from 1,138 to 1,511
+out of 387,657 estimates. The corresponding count for bytes ÷ 4 was
+52,057. Chinese passages accounted for 163 of the net increase of
+373 and scientific abstracts another 81. The largest single shortfall
+for the new table was 308 tokens. This is a reason to test estimates
+on the actual language and content mix before using them for pruning.
+
+[Summary and worst profiles](../lab/agent/results/families/summary.csv) ·
+[Individual profiles](../lab/agent/results/families/accuracy.csv) ·
+[Language and content breakdown](../lab/agent/results/families/groups.csv)

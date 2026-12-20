@@ -946,6 +946,164 @@ def anchor():
     print("checked anchor", len(a), "rows")
 
 
+def matched():
+    panels = {
+        "first": RESULTS,
+        "confirmation": RESULTS / "confirmation",
+        "integrated": RESULTS / "integrated",
+        "residual": RESULTS / "residual",
+        "repetition": RESULTS / "repetition",
+        "adapt32": RESULTS / "adapt32",
+        "prospect": RESULTS / "prospect" / "records",
+    }
+    all_rows = index(
+        rows(RESULTS, "matched"), "panel", "profile", "operation", "writes", "method"
+    )
+    assert len(all_rows) == 660
+    seen = set()
+    for panel, folder in panels.items():
+        for raw in rows(folder, "times"):
+            op = raw.get("operation", "advance")
+            if op == "seed":
+                continue
+            w = raw.get("writes", "1")
+            key = panel, raw["profile"], op, w, raw["method"]
+            r = all_rows[key]
+            seen.add(key)
+            expected = "regular" if op == "whole" else "stream"
+            assert r["compared_with"] == expected
+            assert r["metric"] == ("end" if op == "whole" else "delta")
+            base = all_rows[key[:-1] + (expected,)]
+            for k in ("ns", "cpu_ns", "energy_nj", "noop_nj", "cycles", "instructions"):
+                assert abs(float(raw[k]) * int(w) - float(r[k])) < 0.0001
+            assert r["speed"] == raw["speed"] and r["quiet_speed"] == raw["quiet_speed"]
+            if float(r["energy_nj"]):
+                assert (
+                    abs(
+                        float(base["energy_nj"]) / float(r["energy_nj"])
+                        - float(r["energy_ratio"])
+                    )
+                    <= 0.000006
+                )
+            assert int(r["items"]) == int(r["histories"]) * (
+                1 if op == "whole" else 32 if panel == "adapt32" else 8
+            )
+            assert r["tokens"] == base["tokens"] and float(base["wape_pct"]) == 0
+            assert int(r["passes"]) == int(
+                float(r["speed"]) >= 10 and float(r["wape_pct"]) <= 5
+            )
+    assert seen == all_rows.keys()
+    print("checked", len(seen), "matched costs and errors")
+
+
+def families():
+    p = metadata("family_labels.json")
+    fit = metadata("family_fit.json")
+    y = metadata("family_references.json")
+    profiles = list(p["profiles"])
+    assert p["plan"] == y["selection"] == sha("FAMILIES.md") and len(profiles) == 19
+    assert fit["five"] == p["five"] == sha("natural_fits.json")
+    assert fit["name"] == "all4-1" and fit["labels"] == sha("family_labels.json")
+    assert y["earlier"] == sha("prospect_cases.json") and y["shorter"] == sha(
+        "anchor_truth.json"
+    )
+    assert p["rows"] == 130706 and p["data"] == metadata("natural_fits.json")["data"]
+    root = RESULTS / "families"
+    training = index(rows(root, "training"), "profile")
+    assert len(training) == 19 and len(fit["tables"]) == len(fit["original"]) == 19
+    groups = metadata("prospect_cases.json")["suites"]
+    extra = [i for i in profiles if int(i) not in PROFILES]
+    assert len(extra) == 14 and len(y["labels"]) == 10
+    for i in profiles:
+        assert i in fit["tables"] and i in fit["original"]
+        tr = training[i,]
+        assert int(tr["examples"]) == p["rows"] and tr["counts"] == p["profiles"][i]
+        assert int(tr["matched_config_differences"]) == 0
+        assert (int(tr["configuration_differences"]) > 0) == (i == "10")
+        assert int(tr["previous"]) == int(i not in extra)
+        if int(i) in PROFILES:
+            assert (
+                fit["tables"][i]
+                == metadata("prospect_cases.json")["packs"]["all4-1"][i]
+            )
+    a = index(rows(root, "accuracy"), "collection", "profile", "method", "metric")
+    parts = {}
+    for r in rows(root, "groups"):
+        key = (r["collection"], r["profile"], r["method"], r["metric"])
+        assert key in a and key[0] in groups
+        assert r["group"] not in parts.setdefault(key, {})
+        parts[key][r["group"]] = r
+        for field, target in (("wape_pct", "abs_error"), ("bias_pct", "signed_error")):
+            assert abs(100 * int(r[target]) / int(r["tokens"]) - float(r[field])) < 1e-6
+    summaries = index(
+        rows(root, "summary"), "collection", "profiles", "method", "metric"
+    )
+    assert len(a) == 19 * (4 * 8 * 4 + 6 * 4) and len(summaries) == 3 * (3 * 4 + 6)
+    for (k, i, m, metric), r in a.items():
+        assert i in y["labels"][k] and metric in ("delta", "net", "total", "end")
+        assert int(r["severe"]) <= min(int(r["miss512"]), int(r["under10"]))
+        assert (
+            abs(100 * int(r["abs_error"]) / int(r["tokens"]) - float(r["wape_pct"]))
+            < 1e-6
+        )
+        if k in groups:
+            assert metric == "end" and int(r["observations"]) == groups[k]["cases"]
+            detail = parts[k, i, m, metric]
+            assert len(detail) == groups[k]["groups"]
+            for name in (
+                "abs_error",
+                "signed_error",
+                "tokens",
+                "observations",
+                "different",
+                "under5",
+                "under10",
+                "miss512",
+                "severe",
+            ):
+                assert int(r[name]) == sum(int(x[name]) for x in detail.values())
+            for tag, item in detail.items():
+                regular = parts[k, i, "regular", metric][tag]
+                for name in ("tokens", "observations"):
+                    assert item[name] == regular[name]
+        else:
+            n, t = (93, 4) if k.startswith("short_") else (128, 8)
+            assert int(r["observations"]) == n * (
+                t if metric in ("delta", "total") else 1
+            )
+        if m in ("regular", "stream"):
+            assert int(r["different"]) == 0
+        assert r["tokens"] == a[k, i, "regular", metric]["tokens"]
+    for (k, n, m, metric), r in summaries.items():
+        selected = {"5": list(map(str, PROFILES)), "14": extra, "19": profiles}[n]
+        prior = {"dual_pair": "pair", "dual_roll": "rolling"}[m]
+        old = [a[k, i, prior, metric] for i in selected]
+        new = [a[k, i, m, metric] for i in selected]
+        for label, data in (("before", old), ("after", new)):
+            for col in ("under10", "miss512", "severe"):
+                assert int(r[label + "_" + col]) == sum(int(x[col]) for x in data)
+            assert int(r[label + "_largest"]) == max(
+                int(x["largest_under"]) for x in data
+            )
+            w = (
+                100
+                * sum(int(x["abs_error"]) for x in data)
+                / sum(int(x["tokens"]) for x in data)
+            )
+            assert abs(float(r[label + "_wape"]) - w) < 1e-6
+        assert int(r["passed"]) == sum(float(x["wape_pct"]) <= 5 for x in new)
+        assert int(r["improved"]) == sum(
+            int(b["abs_error"]) < int(b0["abs_error"]) for b0, b in zip(old, new)
+        )
+        assert int(r["up025"]) == sum(
+            float(b["wape_pct"]) - float(b0["wape_pct"]) > 0.25
+            for b0, b in zip(old, new)
+        )
+        assert r["worst_wape"] == a[k, r["worst_profile"], m, metric]["wape_pct"]
+        assert float(r["worst_wape"]) == max(float(x["wape_pct"]) for x in new)
+    print("checked families", len(a), "rows")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -970,6 +1128,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    families()
     anchor()
     if not args.accuracy_only:
         for folder in (
@@ -979,4 +1138,5 @@ if __name__ == "__main__":
             RESULTS / "prospect" / "records",
         ):
             timing(folder)
+        matched()
     print("portable checks passed")

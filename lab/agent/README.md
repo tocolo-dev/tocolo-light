@@ -471,3 +471,49 @@ so the final errors reflect only the resulting changes in predictions.
 The [summary](results/anchor/summary.csv) groups the five previous
 profiles, the 14 additional profiles and all 19. Medians are over
 profile WAPEs. Larger groups can contain equivalent tokenizers.
+
+## Expanding the fixed recipe to all 19 reference profiles
+
+Use [the same loss and texts](FAMILIES.md). The packed training
+examples, the pinned full counter, the prior five packs and the
+two earlier evaluations must be available. The development worker
+shares the sparse columns across threads and solves the 19 outputs
+separately. The [training program](family_fit.py) combines the
+original Rust input and optimization code with [a new entry point](family_fit.rs).
+It verifies the bytes of the five earlier packs.
+
+```sh
+python3 lab/agent/family_labels.py label --jobs 18
+python3 lab/agent/family_labels.py controls --jobs 12
+python3 lab/agent/family_fit.py fit --jobs 18
+python3 lab/agent/family_truth.py label --jobs 18
+python3 lab/agent/family_eval.py score --jobs 6
+cargo build --release --locked --offline --features experimental --example pair128 --example append
+python3 lab/agent/family_eval.py examples --jobs 18
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+For developer CPU diagnostics on macOS, add `--observe` to the fit
+command. It reads the process CPU meter used above. Run the reference
+label phase on `--part long` and `--part other` separately if
+necessary. For a partial evaluation supply `--key` plus a collection
+name to `family_eval.py score`. Regenerate aggregates by running
+`family_eval.py report` with all the outputs present. The profile summaries keep repeated
+encodings. The [subgroup report](results/families/groups.csv) uses the
+frozen group names and row order. The final portable check verifies
+the sums and the profile, collection and group sizes.
+
+Three training rows under bare Qwen 3.5 differ from the full counter
+because the reference JSON lacks added audio markers. The controls
+step separately registers the seven strings used by the pinned full
+counter and checks that those differences disappear. Leave the original
+training labels unchanged to reproduce the previous five packs.
+
+The 19 local tables are
+`target/climb/cache/agentlab/families/all4-1-<profile>.tlp`.
+Each has an entry in [the digest manifest](family_fit.json).
+The [training check](results/families/training.csv) identifies
+profile numbers and tokenizer names. Verify the digest of the file
+used in your experiment. Pass the path directly to the same
+[append example](../../examples/append.rs). There is no runtime
+training dependency or need for the other 18 packs.

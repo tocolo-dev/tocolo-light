@@ -8,11 +8,11 @@ for one tokenizer family. Packs stay local. Existing defaults and bindings
 are unchanged.
 
 For [growing agent requests](docs/agent-counting.md), keep a checkpoint
-and count just the new text. On 128 held-out coding issues the latest
-five-profile experiment had 1.26% weighted error on new tokens in compact
-JSON and 1.34% on the same updates as literal text, pooling four distinct
-references. Subtracting independently sampled totals gave 62.78% and
-61.22% error. Use the full exact stream to enforce a hard limit.
+and count just the new text. Across [19 tokenizer profiles](docs/agent-counting.md#does-one-training-recipe-work-for-19-profiles)
+on 128 held-out coding issues, weighted error on new tokens was 1.28%
+in compact JSON and 1.40% on the same updates as literal text. Adding
+bytes divided by four gave 19.90% and 17.72% error. These are averages.
+Use the full exact stream to enforce a hard limit.
 
 On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
 averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.
