@@ -155,3 +155,37 @@ each independent worker a 70 ms gap before launch. The wait is outside
 CPU, energy and latency measurements. No worker count, counter call or
 load threshold changes. Primary passes and per-call pressure tests keep
 their original schedule.
+
+### Do we still need wide loads?
+
+This later experiment uses the seventh draw as development data. Compare
+the integrated Pair128 at `78d31b7` to five [equivalent loops](reads.rs)
+in the [same benchmark binary](reads.py). Test the work needed to get
+four consecutive bytes into the two table lookups. Keep table contents,
+addresses, sampled positions and arithmetic fixed. Match every count on
+the seventh and eighth draws for all 19 profiles plus the synthetic
+boundary and repeated-text suite before timing.
+
+* `windows` uses the standard four-byte window iterator.
+* `direct` requests each key as an independent 32-bit word.
+* `shifted` moves the start of the eight-byte read one byte forward.
+  This puts the first key in the low 32 bits.
+* `three` takes three overlapping keys per eight-byte load, then a final
+  four-byte key to complete each block of 16 scores.
+* `joined` reads four eight-byte words without overlap, joins the keys
+  that span words with shifts and uses a final four-byte read.
+
+The unrolled variants share a direct four-byte loop for short strings
+and tails. The compiler can combine or split loads. The method names
+refer to the source. Use the same first-pass protocol, including setup
+and pressure measurements, seven order rotations, the four timed
+profiles and six panels. Include regular full Tocolo as a reference.
+Use the 70 ms launch spacing outside timers. This adds 168 rotations.
+
+For a change worth testing in the core, require exact parity, at least
+**5% median first-pass time saved** across the 16 longer comparisons
+versus integrated Pair128, wins in at least 12 of 16, and no increase
+in median process energy across the same comparisons. Check instructions,
+performance on both shorter workloads and stability after 64 MiB of
+pressure. A passing result justifies replication in a separate build
+before changing the shared scorer. No new weights or accuracy fitting.
