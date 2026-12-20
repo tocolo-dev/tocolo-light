@@ -222,27 +222,50 @@ pub const ANCHOR_METHOD: &str = "tocolo-light-v3-anchored";
 pub struct Anchor {
     offset: i128,
     profile: Profile,
+    observed_zero: bool,
 }
 
 impl Editable {
     /// Associate a raw-token count with this revision. Supply a count for
     /// this exact UTF-8 text without chat, tool or other request overhead.
-    /// Returns None if the count is outside Light's raw byte bounds.
+    /// Returns None on a nonzero count for empty text. The caller is
+    /// responsible for other inputs. Some tokenizers normalize nonempty
+    /// inputs to empty text or add a prefix that exceeds the byte length.
     ///
     /// Each later estimate uses this same reference. No rounded deltas are
     /// fed back into the anchor.
     pub fn anchor(&self, raw_tokens: u64) -> Option<Anchor> {
-        if (raw_tokens == 0) != (self.bytes == 0) || raw_tokens > self.bytes as u64 {
-            return None;
-        }
-        Some(Anchor {
-            offset: (i128::from(raw_tokens) << 13) - self.as_fragment().averaged_raw(),
-            profile: self.profile(),
-        })
+        Anchor::new(
+            self.profile(),
+            self.bytes,
+            raw_tokens,
+            self.as_fragment().averaged_raw(),
+        )
     }
 }
 
 impl Anchor {
+    fn new(profile: Profile, n: usize, raw_tokens: u64, original: i128) -> Option<Self> {
+        if n == 0 && raw_tokens != 0 {
+            return None;
+        }
+        Some(Self {
+            offset: (i128::from(raw_tokens) << 13) - original,
+            profile,
+            observed_zero: n != 0 && raw_tokens == 0,
+        })
+    }
+
+    fn adjust(&self, score: i128, bytes: usize) -> u64 {
+        if bytes == 0 {
+            return 0;
+        }
+        // Keep the usual minimum of one for nonempty text unless the
+        // supplied observation demonstrates a normalization to zero.
+        let min = i128::from(!self.observed_zero);
+        ((score + self.offset + 4096) >> 13).clamp(min, i128::from(u64::MAX)) as u64
+    }
+
     /// Estimate this revision from the observed count and the difference
     /// between the two unrounded summary scores. Refuse mismatched profiles.
     pub fn estimate(&self, revision: &Editable) -> Result<Estimate, JoinError> {
@@ -250,12 +273,7 @@ impl Anchor {
             return Err(JoinError::DifferentFamily);
         }
         let n = revision.bytes;
-        let tokens = if n == 0 {
-            0
-        } else {
-            let score = revision.as_fragment().averaged_raw() + self.offset;
-            ((score + 4096) >> 13).clamp(1, n as i128) as u64
-        };
+        let tokens = self.adjust(revision.as_fragment().averaged_raw(), n);
         Ok(Estimate {
             tokens,
             quality: "estimate",
@@ -263,6 +281,99 @@ impl Anchor {
             family: self.profile,
             mode: Mode::Full,
             sampled_bytes: n,
+            total_bytes: n,
+        })
+    }
+}
+
+/// Method identifier for a change at a single position in pre-counted text.
+pub const SITE_METHOD: &str = "tocolo-light-v3-local-edit";
+
+/// A gap in a document with a known original token count.
+///
+/// Creating a site reads the removed text and at most 67 UTF-8 bytes on
+/// either side. Replacements only read the inserted text. Use one site to
+/// compare many alternatives. Every replacement refers to the *same*
+/// original document. For an exact final answer, tokenize the chosen text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditSite {
+    left: Editable,
+    right: Editable,
+    outside: usize,
+    anchor: Anchor,
+}
+
+impl Estimator {
+    /// Prepare a site for replacements of `removed` in
+    /// `left + removed + right`. Supply the raw count of that entire text.
+    /// Returns None on length overflow or a nonzero count for empty text.
+    /// A tokenizer may insert a prefix or normalize nonempty text away,
+    /// so no byte bound is imposed on the supplied count.
+    /// This uses the local editing policy regardless of the sampling mode.
+    ///
+    /// The unchanged portion cancels out of the difference of the two
+    /// summary scores. Keep 64 bytes of context per side, rounded outwards
+    /// to scalar boundaries, to cover both local windows and the transition
+    /// to the constant marginal cost of a long repeated scalar.
+    pub fn edit_site(
+        self,
+        left: &str,
+        removed: &str,
+        right: &str,
+        raw_tokens: u64,
+    ) -> Option<EditSite> {
+        let n = left
+            .len()
+            .checked_add(removed.len())?
+            .checked_add(right.len())?;
+        let a = left.floor_char_boundary(left.len().saturating_sub(END));
+        let z = right.ceil_char_boundary(right.len().min(END));
+        let left = self.editable(&left[a..]);
+        let right = self.editable(&right[..z]);
+        let old = left.splice(removed, right).ok()?;
+        let outside = n - old.bytes;
+        Some(EditSite {
+            left,
+            right,
+            outside,
+            anchor: Anchor::new(self.profile, n, raw_tokens, local_score(&old, outside))?,
+        })
+    }
+}
+
+// A clipped region consisting only of digits or a repeated scalar does
+// not imply that the entire document is a run. Keep its local corrections
+// and disable only the whole-document override.
+fn local_score(summary: &Editable, outside: usize) -> i128 {
+    let mut fragment = summary.as_fragment();
+    if outside != 0 {
+        fragment.pattern = None;
+    }
+    fragment.averaged_raw()
+}
+
+impl EditSite {
+    /// Estimate the whole document after replacing the original gap with
+    /// `insert`. The reported coverage is the local context plus `insert`.
+    /// UTF-8 text beyond that context is represented by the baseline count.
+    /// Changes to long digit sequences or distant token boundaries may
+    /// still be mispriced. No document text is rescanned.
+    pub fn replace(
+        &self,
+        insert: &str,
+    ) -> Result<crate::Estimate<&'static str, Profile>, JoinError> {
+        let next = self.left.splice(insert, self.right)?;
+        let n = self
+            .outside
+            .checked_add(next.bytes)
+            .ok_or(JoinError::LengthOverflow)?;
+        Ok(crate::Estimate {
+            tokens: self.anchor.adjust(local_score(&next, self.outside), n),
+            quality: "estimate",
+            method: SITE_METHOD,
+            family: self.left.profile(),
+            mode: "local",
+            sampled_bytes: next.bytes,
             total_bytes: n,
         })
     }
@@ -412,8 +523,16 @@ mod tests {
             );
             assert_eq!(anchor.estimate(&empty).unwrap().tokens, 0);
             assert!(empty.anchor(1).is_none());
-            assert!(base.anchor(0).is_none());
-            assert!(base.anchor(1000).is_none());
+            for observed in [0, 1000, u64::MAX] {
+                assert_eq!(
+                    base.anchor(observed)
+                        .unwrap()
+                        .estimate(&base)
+                        .unwrap()
+                        .tokens,
+                    observed
+                );
+            }
             let a = e.editable("four city ");
             let b = e.editable(" and a number");
             let rev = a.splice("names", b).unwrap();
@@ -437,6 +556,69 @@ mod tests {
                 Err(JoinError::DifferentFamily)
             );
         }
+    }
+
+    #[test]
+    fn local_edit_cancels_distant_scores_and_handles_utf8_edges() {
+        for i in 0..=UNIVERSAL_INDEX {
+            let e = Estimator::from_profile(Profile::from_index(i).unwrap());
+            let left = format!("{} more text {} ", "🫐æøå".repeat(96), "Ü".repeat(78));
+            let right = format!("{}{}.", "🥐".repeat(22), "n".repeat(1000));
+            let old = "梨 with \n words";
+            let initial = e.editable(&format!("{left}{old}{right}"));
+            let anchor = initial.anchor(301).unwrap();
+            let site = e.edit_site(&left, old, &right, 301).unwrap();
+            assert_eq!(site.replace(old).unwrap().tokens, 301);
+            for change in ["", "m", "日本 new", "44.01", "🫐👨‍👧", &"a".repeat(79)] {
+                let count = site.replace(change).unwrap();
+                let doc = format!("{left}{change}{right}");
+                assert_eq!(count.total_bytes, doc.len());
+                assert!((128..=134).contains(&(count.sampled_bytes - change.len())));
+                assert_eq!(
+                    count.tokens,
+                    anchor.estimate(&e.editable(&doc)).unwrap().tokens
+                );
+                assert_eq!(count.method, SITE_METHOD);
+                assert_eq!(count.family, e.profile());
+                assert!(count.sampled());
+                assert_eq!(count.quality, "estimate");
+            }
+            let site = e.edit_site("", "x", "", 1).unwrap();
+            assert_eq!(site.replace("").unwrap().tokens, 0);
+            assert_eq!(site.replace("x").unwrap().tokens, 1);
+            assert!(!site.replace("abc").unwrap().sampled());
+            // A normalizer or a virtual prefix can take us outside 1..=len.
+            for observed in [0, 4, u64::MAX] {
+                assert_eq!(
+                    e.edit_site("a", "b", "c", observed)
+                        .unwrap()
+                        .replace("b")
+                        .unwrap()
+                        .tokens,
+                    observed
+                );
+            }
+            assert!(e.edit_site("", "", "", 1).is_none());
+            for s in [" ", "0", "7", "💭", "ま"] {
+                let run = s.repeat(200);
+                let site = e.edit_site(&run, "Q", &run, 100).unwrap();
+                assert_eq!(site.replace("Q").unwrap().tokens, 100);
+                let merged = site.replace(s).unwrap();
+                assert!(merged.tokens >= 1 && merged.tokens <= merged.total_bytes as u64);
+                assert!(merged.sampled());
+            }
+        }
+    }
+
+    #[test]
+    fn preserve_virtual_prefix_even_for_an_all_digit_run() {
+        let e = Estimator::new("mistral-legacy").unwrap();
+        let digit = "3".repeat(223);
+        let original = e.editable(&digit);
+        let count = original.anchor(224).unwrap();
+        assert_eq!(count.estimate(&original).unwrap().tokens, 224);
+        let site = e.edit_site(&digit[..129], "3", &digit[130..], 224).unwrap();
+        assert_eq!(site.replace("3").unwrap().tokens, 224);
     }
 
     #[test]
