@@ -1,0 +1,119 @@
+{
+  "seed": 18891447,
+  "inputs": {
+    "commands": {
+      "n": 4608,
+      "sources": {
+        "it-IT": 192,
+        "el-GR": 192,
+        "hi-IN": 192,
+        "ta-IN": 192,
+        "ar-SA": 192,
+        "ja-JP": 192,
+        "es-ES": 192,
+        "th-TH": 192,
+        "zh-CN": 192,
+        "vi-VN": 192,
+        "de-DE": 192,
+        "bn-BD": 192,
+        "pt-PT": 192,
+        "nl-NL": 192,
+        "en-US": 192,
+        "fr-FR": 192,
+        "sw-KE": 192,
+        "tr-TR": 192,
+        "ru-RU": 192,
+        "fi-FI": 192,
+        "ko-KR": 192,
+        "id-ID": 192,
+        "pl-PL": 192,
+        "he-IL": 192
+      },
+      "bytes": 267173,
+      "text_sha256": "9d4e80b6eee010005fbdaa52cdb88094f1aaade65be62371218273b891f77b44",
+      "ids_sha256": "4efb891d042c5391bb2fc2bdf86ea265adc2c970485c663baf5f2e15a0899761"
+    },
+    "clinc": {
+      "n": 928,
+      "sources": {
+        "val": 928
+      },
+      "bytes": 37022,
+      "text_sha256": "29c691fdd3619655dd500c6110177b522cb8b629b4388871e2a0548f9e3d0ee3",
+      "ids_sha256": "fd5bf5a48a8ed6fff277e10ad41437ff8fec80bde24068d2e9746f180670ddd7"
+    },
+    "prompts": {
+      "n": 738,
+      "sources": {
+        "es": 512,
+        "en": 226
+      },
+      "bytes": 49189,
+      "text_sha256": "a248d255b4ba324cd014551b63d4df6f0ea6cd093e26f9ec4753fca7eb3668c4",
+      "ids_sha256": "072d406f673557040d07a06f34a9328acf48b1d9195297a23bd148eea5b790d4"
+    },
+    "mixed": {
+      "n": 1139,
+      "sources": {
+        "forum_text": 160,
+        "sql_question": 160,
+        "forum_title": 160,
+        "sql_answer": 160,
+        "dialogue": 98,
+        "reply": 140,
+        "user": 101,
+        "sql_context": 160
+      },
+      "bytes": 1089112,
+      "text_sha256": "67eb6d062e80538dd82c075c1eee07299980fbe1e78f55e0922fad70e269e784",
+      "ids_sha256": "0baa0df6ced260b4d9be65d2a84adcc9f9298fe78440a93e1c51085302348a04"
+    },
+    "medium": {
+      "n": 576,
+      "sources": {
+        "es": 342,
+        "en": 93,
+        "pt-BR": 19,
+        "uk-UA": 2,
+        "fr": 13,
+        "it": 14,
+        "ca": 14,
+        "de": 25,
+        "ru": 41,
+        "vi": 3,
+        "eu": 1,
+        "pl": 6,
+        "hu": 1,
+        "th": 1,
+        "tr": 1
+      },
+      "bytes": 138615,
+      "text_sha256": "998514000d45fa858af8b631408a89ce4cfc236d02e2f58d458a5c2ceb87c180",
+      "ids_sha256": "527382117dec31af236a3b8e9940bec37870e9f3403bb4f19adc0d1365eea10a"
+    },
+    "rust": {
+      "n": 61,
+      "sources": {
+        "h2-0.4.19": 32,
+        "icu_normalizer-2.4.0": 1,
+        "tokio-util-0.7.19": 28
+      },
+      "bytes": 475864,
+      "text_sha256": "ae54398e906af80b804f297121ed084ac191b6e2a9a945b0707d5bb7461dda86",
+      "ids_sha256": "63f9cd26b8e59c53a06a92f33e62cc8b1c9a85e6ea952c0ab8b8b76bbb72613a"
+    },
+    "long": {
+      "n": 60,
+      "sources": {
+        "lcc": 12,
+        "multi_news": 12,
+        "gov_report": 12,
+        "repobench-p": 12,
+        "qasper": 12
+      },
+      "bytes": 1627824,
+      "text_sha256": "4b00f3c01715840414203404a06e4cc6ce9e6714fe4d81e46aec2e594e3ca360",
+      "ids_sha256": "e7f02506f65cb848f4455ee13746684593a04940c00149d95499478be94ce48c"
+    }
+  }
+}
