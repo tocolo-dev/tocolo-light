@@ -1,0 +1,17 @@
+{
+  "reference": "727ecc034567bf57aceb989735b300f9329d9856",
+  "binary": "5305ce75c8717b532814798d0fa5dbf861926c720ea0f8592a47e558dbbec47c",
+  "step_s": 0.25,
+  "max_allowed_gap_s": 0.6,
+  "preceding_s": 30,
+  "pre_s": 3.0,
+  "pre_limit": 0.15,
+  "background_limit": 0.18,
+  "logical_cpus": 18,
+  "accepted": 667,
+  "discarded": 16,
+  "within15": 176,
+  "background_peak": 0.1769,
+  "max_gap_s": 0.32506,
+  "pre_peak": 0.1491
+}

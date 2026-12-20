@@ -15,6 +15,12 @@ TRAIN = LAB / "train"
 PILOT = (0, 5, 8, 11)
 GROUPS = ("short_commands", "short_clinc", "short_prompts", "short_mixed")
 REPORT = HERE / "results"
+CONTROL = "28e6a8fc77f57f3a58e81572d363436b1557eebd"
+
+
+def original(path):
+    """Reproduce the unmodified Segmented benchmark before the new shared core."""
+    return subprocess.check_output(["git", "show", f"{CONTROL}:{path}"], cwd=PROJECT)
 
 
 def csv_out(name, rows, folder=REPORT):
@@ -29,17 +35,26 @@ def json_out(path, obj):
     put(path, (json.dumps(obj, allow_nan=False, indent=2) + "\n").encode())
 
 
-def worker(name, main, transform):
-    folder = LAB / name
+def export_core(folder, transform):
     manifest = (PROJECT / "Cargo.toml").read_text().split("[workspace]")[0]
     put(folder / "core/Cargo.toml", manifest.encode())
     for p in (PROJECT / "build.rs", *(PROJECT / "src").rglob("*")):
         if p.is_file():
             path = p.relative_to(PROJECT)
-            raw = p.read_bytes()
+            raw = (
+                original(path)
+                if str(path)
+                in {"src/v3/segmented.rs", "src/v3/mod.rs", "src/v3/experimental.rs"}
+                else p.read_bytes()
+            )
             if p.suffix == ".rs":
                 raw = transform(str(path), raw.decode()).encode()
             put(folder / "core" / path, raw)
+
+
+def worker(name, main, transform):
+    folder = LAB / name
+    export_core(folder, transform)
     cargo = """[workspace]
 [package]
 name="climb"

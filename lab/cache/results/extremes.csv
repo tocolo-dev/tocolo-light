@@ -1,0 +1,15 @@
+group,direction,source,family,total_bytes,payload,truth,compact,segmented,full_compact,full_segmented
+commands,under,ar-SA,o200k,143,143,28,20,21,20,21
+commands,over,th-TH,o200k,182,182,21,28,27,28,27
+clinc,under,val,o200k,71,71,20,18,17,18,17
+clinc,over,val,cl100k,42,42,9,13,10,13,10
+prompts,under,es,mistral-legacy,103,103,60,54,53,54,53
+prompts,over,es,llama3,98,98,22,26,23,26,23
+mixed,under,dialogue,mistral-legacy,14622,4096,3711,3627,3660,3647,3703
+mixed,over,dialogue,o200k,10333,4096,2260,2441,2422,2365,2334
+medium,under,en,gemma4,362,362,150,122,142,122,142
+medium,over,es,deepseek,773,773,184,202,197,202,197
+rust,under,h2-0.4.19,cl100k,37185,8192,27461,24161,27687,24105,27595
+rust,over,h2-0.4.19,o200k,27505,4096,8020,8825,8520,8729,8350
+long,under,gov_report,mistral-legacy,31154,4096,7084,6595,6658,7054,7064
+long,over,qasper,mistral-legacy,101223,8192,24120,25489,25421,24504,24462

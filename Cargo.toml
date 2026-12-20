@@ -45,3 +45,7 @@ required-features = ["v3"]
 [[example]]
 name = "segmented"
 required-features = ["experimental"]
+
+[[example]]
+name = "compact"
+required-features = ["experimental"]
