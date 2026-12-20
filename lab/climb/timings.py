@@ -24,6 +24,7 @@ STAGES = (
     "sites",
     "alternatives",
     "corpus",
+    "replication",
 )
 EXPECTED = {
     "profiles": 12,
@@ -38,6 +39,7 @@ EXPECTED = {
     "four": 1,
     "alternatives": 7,
     "corpus": 3,
+    "replication": 16,
 }
 
 
@@ -146,6 +148,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--partial", action="store_true", help="Display progress only")
     parser.add_argument(
+        "--replication",
+        action="store_true",
+        help="Include the sealed independent repeat",
+    )
+    parser.add_argument(
         "--followups", action="store_true", help="Require both post-hoc comparisons"
     )
     args = parser.parse_args()
@@ -159,6 +166,8 @@ def main():
     records = []
     logs = []
     for stage in EXPECTED:
+        if stage == "replication" and not args.replication:
+            continue
         if stage in ("alternatives", "corpus") and not args.followups:
             continue
         folder = OUT / ("trials" if stage in STAGES else "batch") / stage

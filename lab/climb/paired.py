@@ -62,7 +62,9 @@ def main():
     if not __debug__:
         raise RuntimeError("Use checks")
     errors = {}
-    for tag in ("validation", "heldout"):
+    for tag in ("validation", "heldout", "repeat"):
+        if tag == "repeat" and not (REPORT / "repeat_families.csv").exists():
+            continue
         for row in read(f"{tag}_families.csv"):
             errors[tag, row["group"], row["profile"], row["method"]] = (
                 float(row["wape"]),
@@ -89,6 +91,7 @@ def main():
             "compare",
             "serial",
             "alternatives",
+            "replication",
         ):
             job = row["stage"], row["group"], row["model"]
             assert row["method"] not in by_job[job]
@@ -104,6 +107,8 @@ def main():
         corpus = group.removeprefix("test_")
         if stage == "alternatives":
             dataset, corpus = stage, group
+        elif stage == "replication":
+            dataset, corpus = "repeat", group.removeprefix("repeat_")
         baseline = methods["regular"]
         for method, row in methods.items():
             assert row["n"] == baseline["n"]

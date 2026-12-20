@@ -109,20 +109,20 @@ def mixed():
         yield "forum_" + k, i, forum[i][k]
 
 
-def commands():
+def commands(locales=LOCALES):
     path = checked(DATA / "amazon-massive-dataset-1.0.tar.gz", MASSIVE)
     byloc = {}
     with tarfile.open(path, mode="r|gz") as tar:
         for item in tar:
             locale = item.name.removesuffix(".jsonl").split("/")[-1]
-            if item.isfile() and locale in LOCALES:
+            if item.isfile() and locale in locales:
                 byloc[locale] = {
                     r["id"]: r["utt"]
                     for r in map(json.loads, tar.extractfile(item))
                     if r["partition"] == "train"
                 }
     keys = sorted(byloc["en-US"])
-    assert all(sorted(byloc[lang]) == keys for lang in LOCALES)
+    assert all(sorted(byloc[lang]) == keys for lang in locales)
     used = set(random.Random("command-source-train").sample(keys, 1536)) | set(
         lexicon_inputs.chosen(keys)
     )
@@ -132,7 +132,7 @@ def commands():
     left = sorted(set(keys) - used)
     random.Random(SEED + 510).shuffle(left)
     for i in left:
-        yield [(lang, i, byloc[lang][i]) for lang in LOCALES]
+        yield [(lang, i, byloc[lang][i]) for lang in locales]
 
 
 def long_texts():
@@ -151,12 +151,12 @@ def long_texts():
             yield k, i, rows[i]["context"]
 
 
-def code():
+def code(crates=CRATES):
     # Independent Rust packages from the local Cargo cache. One file per ID.
     cache = (
         Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/cache"
     )
-    for name, sha in CRATES.items():
+    for name, sha in crates.items():
         path = checked(next(cache.glob(f"*/{name}.crate")), sha)
         with tarfile.open(path, mode="r|gz") as tar:
             for item in tar:
@@ -168,7 +168,7 @@ def code():
                     yield name, item.name, tar.extractfile(item).read().decode()
 
 
-def generate():
+def selection(exclusions, commands_with_ids, count, groups):
     # Exclude previous pieces using a 96-character
     # contiguous overlap, with aligned 24-character probes on the older side.
     def block(s):
@@ -188,24 +188,20 @@ def generate():
 
     seen = set()
     fragments = set()
-    for s in old_texts():
+    for s in exclusions:
         block(s)
     print("Exclusions ready", len(seen), len(fragments), flush=True)
     output = defaultdict(list)
-    for rows in commands():
+    for rows in commands_with_ids:
         if len({canonical(s) for _, _, s in rows}) == len(rows) and all(
             clean(s) for _, _, s in rows
         ):
             output["commands"].extend(rows)
             for _, _, s in rows:
                 block(s)
-            if len(output["commands"]) >= 256 * len(LOCALES):
+            if len(output["commands"]) >= count * len(rows):
                 break
-    for name, source, cap in (
-        ("mixed", mixed, 320),
-        ("documents", long_texts, 48),
-        ("rust", code, 96),
-    ):
+    for name, source, cap in groups:
         n = Counter()
         for k, i, s in source():
             if n[k] < cap and clean(s):
@@ -215,17 +211,17 @@ def generate():
     return output
 
 
-def main():
+def save(folder, seed, groups):
     if not __debug__:
         raise RuntimeError("Enable integrity checks")
-    HOLDOUT.mkdir(exist_ok=True, parents=True)
-    manifest = {"seed": SEED, "inputs": {}}
-    for k, rows in generate().items():
-        random.Random(SEED + len(k)).shuffle(rows)
+    folder.mkdir(exist_ok=True, parents=True)
+    manifest = {"seed": seed, "inputs": {}}
+    for k, rows in groups.items():
+        random.Random(seed + len(k)).shuffle(rows)
         texts = [s for _, _, s in rows]
         meta = [(a, b) for a, b, _ in rows]
-        path = HOLDOUT / (k + ".json")
-        ids = HOLDOUT / (k + "-ids.json")
+        path = folder / (k + ".json")
+        ids = folder / (k + "-ids.json")
         path.write_bytes(json.dumps(texts, ensure_ascii=False).encode())
         ids.write_bytes(json.dumps(meta, ensure_ascii=False).encode())
         manifest["inputs"][k] = {
@@ -237,7 +233,21 @@ def main():
         }
         print(k, manifest["inputs"][k], flush=True)
     assert set(manifest["inputs"]) == {"commands", "mixed", "documents", "rust"}
-    (HOLDOUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def main():
+    groups = selection(
+        old_texts(),
+        commands(),
+        256,
+        (
+            ("mixed", mixed, 320),
+            ("documents", long_texts, 48),
+            ("rust", code, 96),
+        ),
+    )
+    save(HOLDOUT, SEED, groups)
 
 
 if __name__ == "__main__":

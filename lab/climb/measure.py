@@ -71,6 +71,8 @@ def observe_idle():
 
 
 def references(g, i):
+    if g.startswith("repeat_"):
+        return group_counts("repeat", i, g)
     if g.startswith("size"):
         return group_counts("by_size", i, g)
     if g.startswith("test_"):

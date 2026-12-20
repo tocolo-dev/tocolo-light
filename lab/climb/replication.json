@@ -1,0 +1,77 @@
+{
+  "seed": 9835671,
+  "inputs": {
+    "commands": {
+      "n": 3456,
+      "sources": {
+        "it-IT": 144,
+        "ja-JP": 144,
+        "th-TH": 144,
+        "sw-KE": 144,
+        "he-IL": 144,
+        "fi-FI": 144,
+        "id-ID": 144,
+        "en-US": 144,
+        "bn-BD": 144,
+        "el-GR": 144,
+        "pl-PL": 144,
+        "zh-CN": 144,
+        "vi-VN": 144,
+        "ta-IN": 144,
+        "fr-FR": 144,
+        "ko-KR": 144,
+        "de-DE": 144,
+        "pt-PT": 144,
+        "tr-TR": 144,
+        "es-ES": 144,
+        "ru-RU": 144,
+        "nl-NL": 144,
+        "ar-SA": 144,
+        "hi-IN": 144
+      },
+      "bytes": 193155,
+      "text_sha256": "2e3169b1ab80be324215cff56f8f4c4264147c6a9437d96abda4ad2b83db9f9b",
+      "ids_sha256": "ec3c72d51d98c2c1bc22d7cd408cba50774f1c4509b672b45a10e2262d8f4319"
+    },
+    "mixed": {
+      "n": 1536,
+      "sources": {
+        "sql_context": 192,
+        "sql_answer": 192,
+        "dialogue": 192,
+        "user": 192,
+        "sql_question": 192,
+        "forum_title": 192,
+        "reply": 192,
+        "forum_text": 192
+      },
+      "bytes": 1843970,
+      "text_sha256": "14f667ad9505ce3d9cabfe621178f72ede4f34a15b1e09384e0a18696cf6e570",
+      "ids_sha256": "e000874965ae5e63dfbb613c18a26a182173b608e1cd0977d8b033f1c88c289d"
+    },
+    "documents": {
+      "n": 76,
+      "sources": {
+        "hotpotqa": 16,
+        "triviaqa": 16,
+        "musique": 12,
+        "passage_retrieval_en": 16,
+        "2wikimqa": 16
+      },
+      "bytes": 3185000,
+      "text_sha256": "1114c72e07e896a813179807301d8675b9889bdd162a660450cb30c7d0f4c24d",
+      "ids_sha256": "1045d69fa74e3f184b757078af46001cee4f1704665c502fa72fc68e09be9e1a"
+    },
+    "rust": {
+      "n": 71,
+      "sources": {
+        "regex-automata-0.4.19": 35,
+        "http-1.5.0": 12,
+        "tracing-subscriber-0.3.23": 24
+      },
+      "bytes": 1267874,
+      "text_sha256": "da92e49c8ffca4083c0e0cd54be61561042201e40211e4647a94b72192b0ba53",
+      "ids_sha256": "d3051809eba1772d9e83ee64b9e84a914c06d0aa0e507d8ea95c8810f4498861"
+    }
+  }
+}

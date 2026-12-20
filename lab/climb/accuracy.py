@@ -76,9 +76,8 @@ def metrics(y, z):
     }
 
 
-def bootstrap(name, all_y, counts):
+def bootstrap(name, all_y, counts, ids, comparisons):
     # Draw source IDs, preserving paired outputs and the entire model panel.
-    ids = json.loads((OUT / "reserve" / f"{name}-ids.json").read_bytes())
 
     def key(row):
         group, number = row
@@ -95,7 +94,7 @@ def bootstrap(name, all_y, counts):
     def pool(a):
         return np.bincount(inverse, weights=a.sum(axis=0))
 
-    num = np.stack([pool(abs(counts[k] - all_y)) for k in COMPARISONS])
+    num = np.stack([pool(abs(counts[k] - all_y)) for k in comparisons])
     den = pool(all_y)
     rng = np.random.default_rng(793541 + len(ids))
     estimates = []
@@ -110,17 +109,24 @@ def bootstrap(name, all_y, counts):
     return {
         "clusters": len(clusters),
         "draws": DRAWS,
-        "wape_ci95": {k: ci(row) for k, row in zip(COMPARISONS, rows, strict=True)},
-        "five_minus_baseline_pp_ci95": {
+        "wape_ci95": {k: ci(row) for k, row in zip(comparisons, rows, strict=True)},
+        comparisons[0] + "_minus_baseline_pp_ci95": {
             k: ci(rows[0] - row)
-            for k, row in zip(COMPARISONS, rows, strict=True)
-            if k != "five"
+            for k, row in zip(comparisons, rows, strict=True)
+            if k != comparisons[0]
         },
     }
 
 
 def assignment(tag):
     folder = OUT / tag
+    repeat = tag == "repeat"
+    comparisons = (
+        ("tier", "five", "six", "sel", "specialized", "bytes4")
+        if repeat
+        else COMPARISONS
+    )
+    prefix = "repeat_" if repeat else ""
     manifest = json.loads((folder / "manifest.json").read_bytes())
     ids = (0,) if tag == "by_size" else EXACT
     archives = [np.load(folder / f"{i}.npz") for i in ids]
@@ -138,14 +144,14 @@ def assignment(tag):
     # for large validation runs. Every row retains its individual denominator.
     for j, g in enumerate(manifest["groups"]):
         span = slice(edges[j], edges[j + 1])
-        name = g.removeprefix("test_")
+        name = g.removeprefix("test_").removeprefix("repeat_")
 
         def load(k, span=span):
             return np.stack([a[k][span] for a in archives])
 
         y = load("y")
         print(tag, name, y.shape, flush=True)
-        if len(ids) > 1:
+        if "universal" in manifest["methods"] and len(ids) > 1:
             # Allow a hypothetical model-blind estimator to see all labels
             # for the current input. The median minimizes total absolute
             # deviations when each profile is tested once on this input.
@@ -170,7 +176,7 @@ def assignment(tag):
             if k == "fallback":
                 totals[-1]["fallbacks"] = int(z.sum())
                 continue
-            if tag == "heldout" and k in COMPARISONS:
+            if (tag == "heldout" or repeat) and k in comparisons:
                 known[k] = z
             details = metrics(y, z)
             if g == "edits":
@@ -232,11 +238,16 @@ def assignment(tag):
                             "at_most5": int(ok[ix]),
                         }
                     )
-        if tag == "heldout":
-            intervals[name] = bootstrap(name, y, known)
-            sources = json.loads((OUT / "reserve" / f"{name}-ids.json").read_bytes())
+        if tag == "heldout" or repeat:
+            source_dir = "replication" if repeat else "reserve"
+            sources = json.loads((OUT / source_dir / f"{name}-ids.json").read_bytes())
+            intervals[name] = bootstrap(name, y, known, sources, comparisons)
             category = np.array([row[0] for row in sources])
-            for k in ("five", "sel", "specialized", "hybrid", "selective", "bytes4"):
+            for k in (
+                comparisons
+                if repeat
+                else ("five", "sel", "specialized", "hybrid", "selective", "bytes4")
+            ):
                 diff = known[k] - y
                 worst = np.unravel_index(abs(diff).argmax(), y.shape)
                 risks.append(
@@ -263,9 +274,9 @@ def assignment(tag):
     if model_blind:
         write_csv(tag + "_blind.csv", model_blind)
     if risks:
-        write_csv("tails.csv", risks)
+        write_csv(prefix + "tails.csv", risks)
     if intervals:
-        write_json("uncertainty.json", intervals)
+        write_json(prefix + "uncertainty.json", intervals)
     if hazards:
         write_csv("limits.csv", hazards)
     if stress:

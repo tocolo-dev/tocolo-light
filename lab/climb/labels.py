@@ -68,14 +68,15 @@ def inputs(group):
         return [REVIEW / "fresh" / f"{group}.json"]
     if group == "edits":
         return [REVIEW / "edit_holdout/texts.json"]
-    if group.startswith("test_"):
-        name = group.removeprefix("test_")
-        manifest = json.loads((Path(__file__).with_name("reserve.json")).read_bytes())[
-            "inputs"
-        ][name]
-        file = OUT / "reserve" / f"{name}.json"
+    if group.startswith(("test_", "repeat_")):
+        name = group.split("_", 1)[1]
+        folder = "replication" if group.startswith("repeat_") else "reserve"
+        manifest = json.loads(
+            (Path(__file__).with_name(folder + ".json")).read_bytes()
+        )["inputs"][name]
+        file = OUT / folder / f"{name}.json"
         assert manifest["text_sha256"] == digest(file)
-        assert manifest["ids_sha256"] == digest(OUT / "reserve" / f"{name}-ids.json")
+        assert manifest["ids_sha256"] == digest(OUT / folder / f"{name}-ids.json")
         return [file]
     if group.startswith("size"):
         return [OUT / "sizes" / f"{group}.json"]
@@ -131,17 +132,30 @@ def validation(i, g):
     return dict(np.load(REVIEW / f"results/{g}-{i}.npz"))
 
 
-def run(groups, ids, tag, *, independent=False):
+def run(
+    groups,
+    ids,
+    tag,
+    *,
+    independent=False,
+    executable=EXE,
+    policies=POLICIES,
+    check_sample=True,
+):
     dest = OUT / tag
     dest.mkdir(exist_ok=True)
     groups = tuple(groups)
     paths = [p for g in groups for p in inputs(g)]
     signature = {
-        "executable": digest(EXE),
+        "executable": digest(executable),
         "groups": groups,
         "data": [digest(p) for p in paths],
     }
-    methods = POLICIES + (["regular", "sampled", "fallback"] if independent else [])
+    methods = list(policies)
+    if independent:
+        methods.append("regular")
+        if check_sample:
+            methods.extend(["sampled", "fallback"])
     signature["methods"] = methods
     manifest = json.dumps(signature, sort_keys=True, indent=2) + "\n"
     seal = dest / "manifest.json"
@@ -165,7 +179,7 @@ def run(groups, ids, tag, *, independent=False):
             labels = [validation(i, g) for g in groups]
         offsets = np.cumsum([0, *[len(d["y"]) for d in labels]])
         out = {"slices": offsets, "y": np.concatenate([d["y"] for d in labels])}
-        with energy.worker(str(EXE), paths, model(i)) as (_, n, call):
+        with energy.worker(str(executable), paths, model(i)) as (_, n, call):
             assert n == offsets[-1]
             for k in methods:
                 z = np.asarray(call(k, 0), np.int64)
@@ -179,7 +193,7 @@ def run(groups, ids, tag, *, independent=False):
                             err_msg=f"{i} {g} {k}",
                         )
                 out[k] = z
-        if independent:
+        if independent and check_sample:
             fallback = out["fallback"].astype(bool)
             np.testing.assert_array_equal(out["sampled"][fallback], out["y"][fallback])
         np.savez(archive, **out)
