@@ -10,6 +10,10 @@ from isolated import SingleGate
 from report import time_summary
 from stand_run import ROOT, STUDY, signature
 
+# Give the host a break between independent processes, outside every
+# measurement. Keep the worker pools and the measurements inside intact.
+GAP_MS = 70
+
 
 def sweeps(name, exe, methods, cases, prepare, measure):
     assert signature() == json.loads((ROOT / "manifest.json").read_bytes())
@@ -27,12 +31,19 @@ def sweeps(name, exe, methods, cases, prepare, measure):
             pos = (t + PILOT.index(i)) % len(methods)
             order = list(methods[pos:] + methods[:pos])
             path = folder / f"{idx}-{t}.json"
-            job = dict(**case, order=order, index=t, binary=binary, manifest=manifest)
+            job = dict(
+                **case,
+                order=order,
+                index=t,
+                binary=binary,
+                manifest=manifest,
+                gap_ms=GAP_MS,
+            )
             if not path.exists():
                 assert measure
                 expected = prepare(**case)
                 task = ([STUDY.path(g)], i, order, expected, read, exe)
-                result = gate.run(lambda task=task: once(*task))
+                result = gate.run(lambda task=task: once(*task, gap_ms=GAP_MS))
                 json_out(path, dict(job=job, **result))
                 print("accepted", name, *case.values(), t, flush=True)
             row = json.loads(path.read_bytes())

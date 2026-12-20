@@ -146,5 +146,12 @@ schedule from the comparison. Rerun all 24 blocks with **6 ms between
 worker launches**. This wait happens before process creation and outside
 every measurement. Keep the inputs, order rotations, binary, timer
 boundaries and load thresholds unchanged. This applies only to
-`standlaunch`. Single passes, memory pressure runs, filters and ordered
-batches retain their original schedule.
+`standlaunch`.
+
+The filter diagnostic separately encountered 34 load rejections and two
+automatic stops. Exclude its incomplete 85 of 432 rotations. Rerun all
+432 and use the same schedule on all 480 ordered-batch rotations, giving
+each independent worker a 70 ms gap before launch. The wait is outside
+CPU, energy and latency measurements. No worker count, counter call or
+load threshold changes. Primary passes and per-call pressure tests keep
+their original schedule.

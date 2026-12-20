@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import time
 from statistics import median
 
 import energy
@@ -42,9 +43,11 @@ def observation(read, pid, cmd, op, reps, n):
     return dict(ns=elapsed / total, **result, reps=reps)
 
 
-def once(paths, i, order, answers, read, exe=EXE):
+def once(paths, i, order, answers, read, exe=EXE, *, gap_ms=0):
     results = {}
     for k in order:
+        if gap_ms:
+            time.sleep(gap_ms / 1000)
         with energy.worker(str(exe), paths, k + ":" + model(i)) as (pid, n, cmd):
             assert n == len(answers["y"])
             # Setup already finished. Do not touch either the scorer or
