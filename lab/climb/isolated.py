@@ -44,7 +44,7 @@ class SingleGate(Gate):
     def ready(self):
         while True:
             pre = super().ready()
-            rows = trace(self.path)
+            rows = trace(self.path, live_only=True)
             times = [r[0] for r in rows]
             start = bisect_right(times, pre["end"] - SECONDS) - 1
             if start >= 0 and all(not (r[3] or r[4]) for r in rows[start:]):
@@ -128,8 +128,12 @@ def report():
         assert j["reference"] == PIN and j["binary"] == binary
         assert j["input"] == digest(path) and mib in SIZES
         assert j["pack"] == digest(OUT / "packs" / (PROFILES[i][0] + ".tlw"))
-        assert preceding(history, times, row["load"]["during"]["start"])["build_free"]
+        pre = preceding(history, times, row["load"]["during"]["start"])
+        assert pre["build_free"]
         audit = check(row, times, history)
+        audit.update(
+            clear_30s=pre["build_free"], pre_30s_peak_background=pre["max_background"]
+        )
         guards.append(
             dict(model=name, index=j["index"], mib=mib, **audit, binary=binary)
         )

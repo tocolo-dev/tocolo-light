@@ -12,7 +12,7 @@ import energy_report
 from accuracy import write_csv, write_json
 from build import OUT, PIN, verify_export
 from measure import PROCESSES, ROUNDS
-from quiet import GAP, LEAD, LIMIT, PRE
+from quiet import GAP, LEAD, LIMIT, PRE, trace
 
 STAGES = (
     "profiles",
@@ -47,14 +47,6 @@ EXPECTED = {
     "short": 16,
     "contexts": 4,
 }
-
-
-def trace(path):
-    return [
-        json.loads(line)
-        for line in path.read_bytes().splitlines(keepends=True)
-        if line.endswith(b"\n")
-    ]
 
 
 def check(row, times, history):

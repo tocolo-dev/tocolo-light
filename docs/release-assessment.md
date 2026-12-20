@@ -1,10 +1,116 @@
 # When is Tocolo Light worth using?
 
-**Keep full Tocolo as the default. Hold a separate general-purpose Light release.** A developer who already has the right counter can get an exact answer for a few extra microseconds on average in the mixed prompt test. The case for Light improves when the same process makes many independent estimates, especially on large inputs, and the caller can tolerate occasional large misses.
+**Use full Tocolo by default. Hold off on publishing separate Light packages across languages.** A developer who already has the right tokenizer can get an exact count for a few extra microseconds on average in the mixed prompt test. For a limit, use `fits`. For a large collection, benchmark full Tocolo's batch and sampling APIs first. Keep [Segmented](../src/v3/segmented.rs) in the Rust experiment for processes that can skip most exact counts. The [long-context test](#long-contexts-where-the-time-savings-matter-most) gives the strongest reason to keep the work.
+
+**Reuse changes the decision.** Segmented met the combined 10× speed and 5% weighted error goals in **2 of 16 cases on a first pass**, **9 of 16 on a third pass** and **11 of 16 in a sustained loop**. For the mixed GPT-5.5 workload, timing each request separately gave a median saving of **0.58 µs**. The [single-call and reuse checks](#what-if-the-application-calls-once-per-request) explain why publishing one headline ratio would mislead callers.
 
 This report covers raw UTF-8 text on one Apple M5 Max. Use full Tocolo with a supported exact tokenizer for a final prompt or hard context limit. Account for the request template, media, tools and provider-specific charges separately. This experiment does not establish accuracy for those items.
 
-## What changed
+Across the four evaluation draws, full Tocolo's raw counts agreed with independent reference counts in **384,313 comparisons** of 20,227 texts under 19 tokenizer profiles. Earlier draws became development data for later candidates. The scores below identify which results were fresh for each claim.
+
+## Short commands and mixed prompts
+
+**The heuristic improved.** Short commands were the weak point in both earlier tests. With a small addition to the scoring algorithm, all **76 of 76** tokenizer and workload combinations in a new short-text study met the 5% weighted error target. The predecessor, Five, passed 64 and v3 Selective passed 52. For an individual prompt there is still a real risk of a bad count.
+
+The [third draw](../lab/climb/short_inputs.json) was fixed in `19212ee` and the [implementation and protocol](../lab/climb/short_protocol.md) in `a4b73c7`, before scoring. It contains 9,151 new inputs. Each was counted under 19 independent tokenizer profiles. Full Tocolo agreed with the independent references on all 173,869 comparisons. Across the three successive draws this came to 382,603 comparisons. Only the third draw was unseen when selecting Segmented.
+
+Weighted absolute percentage error (WAPE) sums absolute misses and divides by the total number of correct tokens. The table pools the 19 profiles. Intervals use 4,000 resamples of underlying source IDs, keeping translations and profiles together.
+
+| New inputs | Texts | Segmented WAPE (95% interval) | Five | v3 Selective | Bytes ÷ 4 | Characters ÷ 4 | Segmented within one token |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Commands, 24 languages | 4,608 | **2.21%** (2.10–2.32) | 3.49% | 4.42% | 30.25% | 40.37% | 95.91% |
+| English intent queries | 2,048 | **1.11%** (1.01–1.22) | 2.87% | 3.46% | 17.87% | 17.87% | 99.62% |
+| Short OpenAssistant prompts | 1,343 | **3.39%** (3.22–3.56) | 4.69% | 5.20% | 19.81% | 19.45% | 91.06% |
+| Chat, forum and SQL | 1,152 | **1.99%** (1.83–2.16) | 2.02% | 2.13% | 20.94% | 20.83% | 63.64% |
+
+**Why it worked.** On inputs up to 128 bytes, the Rust code finds spaces eight bytes at a time. It looks up segments up to 16 bytes long, keeping a leading space with the text that follows. [Calibration](../lab/climb/segment_fit.py) considered 12,456,179 segments from 894,014 training strings. A count had to agree with at least 90% of the aligned observations. Each slot retains the most frequent candidate. A missing entry falls back to Five's local byte scores, reading context on both sides and keeping fractions until the end. The counter has no tokenizer vocabulary or token IDs. Above 128 bytes its results are identical to Five, including bounded sampling. The lab checked the actual Rust API against two separately implemented scanner variants on 3,916,077 development comparisons, then again on the fresh cases.
+
+**Where it helps.** On the 3,980 short commands with an internal ASCII space, error fell from 3.70% to 2.09%. It tied Five at 4.25% on 385 without one. The remaining 243 commands were over 128 bytes. English command error fell from 2.84% to 1.20%, Chinese stayed near 4.70% and Russian still reached 5.51%. A better overall result can hide a weaker language. Mistral Legacy always uses the fallback because its calibration data lack reliable byte alignment. Hash tag collisions can also give wrong counts.
+
+**What the target leaves out.** On short OpenAssistant prompts 8,048 of 25,517 predictions (31.5%) missed by more than 5%. One token can put a small prompt over that threshold. For mixed text the 95th percentile absolute error was 26 tokens, with misses as large as 95 under and 267 over. Earlier [long documents](../lab/climb/results/short_development.csv) passed for only 16 of 19 profiles in the first draw. The new study deliberately concentrates on short text.
+
+[Third test errors](../lab/climb/results/short.csv) · [Profile results](../lab/climb/results/short_families.csv) · [Language breakdown](../lab/climb/results/short_sources.csv) · [Large misses](../lab/climb/results/short_tails.csv) · [Intervals](../lab/climb/results/short_uncertainty.json) · [Local Rust demo](../lab/climb/README.md#running-segmented-locally)
+
+### How much time does an estimate buy?
+
+These are matched GPT-5.5 measurements on the new inputs. Each number is for one raw string in a warm Rust loop. The accuracy column uses the same tokenizer as the timing columns. The energy columns are macOS estimates for the process, including worker threads.
+
+| Workload | Full exact | Segmented | Time ratio | Full / Light energy | Light WAPE | Time saved per million serial calls |
+|---|---:|---:|---:|---:|---:|---:|
+| Commands | 1,086 ns | 42.8 ns | 25.4× | 5.80 / 0.30 µJ | 3.54% | 1.043 s |
+| English intent | 103 ns | 27.5 ns | 3.76× | 0.56 / 0.18 µJ | 1.07% | 0.076 s |
+| Short prompts | 588 ns | 50.6 ns | 11.6× | 3.35 / 0.35 µJ | 3.61% | 0.537 s |
+| Mixed | 3,729 ns | 323 ns | 11.5× | 22.01 / 2.42 µJ | 2.07% | 3.406 s |
+
+**11 of 16** matched comparisons met both goals, up from 5 for Five. All four timed profiles met both on commands and mixed text. Three did on short prompts, where Gemma 4 was 9.58×. None did on English intent queries. Full Tocolo already took just 73–128 ns per query there. Mixed speedups ranged from 10.68× to 12.63×. On GPT-5.5 mixed text, Segmented consumed about 11% of full Tocolo's estimated CPU energy, saving 19.59 joules per million counts. Byte length divided by four took just 0.67 ns, close to loop overhead, at 22.96% error. Counting Unicode scalars and dividing by four took 35.6 ns at 22.85% error.
+
+**If full Tocolo is already loaded**, Segmented's additional 5.78 ms first count for GPT-5.5 takes about 1,700 avoided mixed counts, 5,500 commands, 10,800 short prompts or 76,000 English queries to recover. Across the four timed profiles the mixed crossover was roughly 1,240–2,470 calls. These estimates divide the startup time by the warm difference. They assume sequential work with the benchmark's input distribution, no additional exact checks and reuse of one counter. If both counters start cold, full GPT-5.5 took 12.57 ms versus 5.78 ms for Segmented and 0.086 ms for v3 Selective. The 36 MiB file may already have been in the operating system's file cache.
+
+The distinction between estimating **instead of** an exact count and adding an estimate **before** one matters more than the ratio. At 1,000 mixed GPT-5.5 inputs per second the projected saving is 3.41 ms each second before rechecks. If all 1,000 still need exact counts, keeping both counters adds about 0.32 ms of work per second. A caller screening a large number of alternatives can benefit by discarding most before exact verification.
+
+**Can callers skip the model?** Requiring one answer for all 19 tokenizers places a mathematical floor of 22.82% on weighted error for this command set, even with access to the correct answers. There was no common integer within 5% on 4,496 of 4,608 commands. Even the four timed profiles alone had an 8.57% floor. For mixed text the 19-profile floor was 2.09% and the existing v3 Universal method reached 3.22%. The [model-free comparison](../lab/climb/results/short_agnostic.csv) includes English queries and short prompts.
+
+**What if we recheck near a limit?** At a 16-token command budget, Segmented admitted 656 oversized cases and rejected 420 valid ones in 87,552 comparisons. Rechecking the 8,844 estimates in the same 10% band as the earlier screening experiment still let 22 through and lost 80 valid cases. A [128-token mixed-text check](../lab/climb/results/screen.csv) happened to have zero remaining errors after rechecking 868 of 21,888 cases. Use an exact check for enforcement.
+
+[Timing and accuracy on identical inputs](../lab/climb/results/paired.csv) · [Time to first count](../lab/climb/results/first_count.csv) · [Measurement audit](#measurement-audit)
+
+### What if the application calls once per request?
+
+The 11.5× mixed-text result measures sustained throughput. A [separate diagnostic](../lab/climb/isolated.rs) timed every input individually in one shuffled pass, with a resident counter. It rotated which of full Tocolo, Segmented and a byte-length baseline went first on each input across three fresh processes. The second condition reads one integer every 64 bytes in an unrelated 8 MiB buffer before each call, outside the timer. This is a stress test for intervening memory activity. It does not guarantee a particular cache state.
+
+| Mixed GPT-5.5 inputs | Full mean | Segmented mean | Ratio of means | Median of paired time saved | Full / Light p95 |
+|---|---:|---:|---:|---:|---:|
+| One pass, alternating counters | 4.67 µs | 1.00 µs | 4.68× | 0.583 µs | 24.13 / 4.21 µs |
+| One pass, 8 MiB between calls | 5.81 µs | 1.41 µs | 4.11× | 0.875 µs | 28.50 / 5.67 µs |
+
+For the 610 strings up to 128 bytes the median paired saving was only **83 ns** in the first condition. This is close to the resolution of the measurement. The timer and byte-length baseline alone had a p95 of 42 ns. On the 288 strings over 1,024 bytes the median saving was **11.17 µs**. Longer inputs explain much of the mean gain. Across the four profiles, mean speed ratios fell to 3.98–5.12× without the intervening reads and 3.77–4.90× with them. These timings include the clock overhead. Use the [raw summaries by input size](../lab/climb/results/isolated.csv) for this question. The energy estimate comes from the sustained-throughput test.
+
+**Does timing every call explain the difference?** A [follow-up](../lab/climb/passes.py) put one timer around each complete serial pass. For each method it counted the same 1,152 mixed texts three times in a row. Construction and input loading finished first. The leading method rotated over three processes. The last column is the earlier sustained loop, measured separately. All entries are time per text on GPT-5.5.
+
+| Method | First pass | Second pass | Third pass | Sustained |
+|---|---:|---:|---:|---:|
+| Full exact | 4.790 µs | 3.772 µs | 3.826 µs | 3.729 µs |
+| v3 Selective | 1.584 µs | 0.662 µs | 0.614 µs | 0.609 µs |
+| Segmented | 0.927 µs | 0.400 µs | 0.376 µs | 0.323 µs |
+| Full time divided by Segmented time | 5.17× | 9.44× | 10.16× | 11.54× |
+
+The first-pass gap persisted with no per-input clock and no alternating calls. Repeating the same data helped both Light implementations substantially. On the four mixed-text profiles, first-pass speedups for Segmented were 4.60–5.95×. Across all 16 workload and profile combinations the counts reaching 10× were 2, 3 and 9 on the three successive passes. These results do not isolate cache effects, first-touch page costs, CPU frequency or branch prediction. A continuous stream of different inputs can behave differently from repeated sweeps.
+
+[Per-pass results](../lab/climb/results/passes.csv) · [First-pass CPU audit](../lab/climb/results/passes_monitor.csv)
+
+### What to keep
+
+The [Rust implementation](../src/v3/segmented.rs) is a single policy behind the `experimental` feature. It borrows a 36 MiB coefficient pack per family, including 4 MiB for the new lookup. The rest of the cost is the two score tables. Counting stays deterministic, safe, offline, single-threaded and allocation-free. The caller owns the coefficients and can share the same immutable pack between threads. The [loader](../examples/segmented.rs) illustrates use. Before loading, verify its [digest](../lab/climb/segment_packs.json). The checkout contains hashes and generation code. The local packs and calibration texts are excluded from Git.
+
+The new lookup is worthwhile on the short panels. I would keep one fixed policy for evaluation. Taking every other fallback position (`stride`) passed both goals in 12 timed cases yet pushed Mistral Legacy to 32.14% error on English queries. Applying segment lookups through 512 bytes instead of 128 bought only 0.035 percentage points on pooled mixed text. Extending to 4 KiB lowered pooled error further to 1.74%, but GPT-5.5 mixed time rose from 323 to 502 ns and its speed ratio dropped to 7.43×. All of these settings use the same training data.
+
+The biggest product constraint is the need to select a tokenizer family and keep it calibrated. If this proves useful in a high-volume deployment, I would expose it as an optional estimate on the same model-aware counter interface, keeping the exact count and limit check available. Keep the experiment separate for now. No public mode, C ABI, binding or full Tocolo source has changed.
+
+## Long contexts where the time savings matter most
+
+The [fourth draw and protocol](../lab/climb/contexts.md) were fixed at `20ca1be` before scoring. After excluding earlier documents and text overlaps, six of the eleven LongBench collections still had eligible examples. These 90 intact inputs span 2.30 MB of mostly English documents and code, each over 4 KiB and at most 128 KiB. This comparison does not cover every writing system.
+
+The first three numeric columns use the **GPT-5.5** tokenizer on the same 90 inputs. The final column pools all 19 profiles.
+
+| Method | Time per document | Estimated energy | GPT-5.5 WAPE | All-profile WAPE |
+|---|---:|---:|---:|---:|
+| Full exact | 87.59 µs | 671.4 µJ | 0% | 0% |
+| Full default sample | 88.41 µs | 672.5 µJ | 0% | 0% |
+| Full sample, eight 128-byte windows | 6.77 µs | 42.8 µJ | 4.32% | 4.41% |
+| Light Segmented | 2.06 µs | 15.8 µJ | 1.95% | 2.39% |
+| Light v3 Selective | 3.79 µs | 31.1 µJ | 1.89% | 2.21% |
+| Light v3 Balanced | 4.81 µs | 38.7 µJ | 1.81% | 2.10% |
+| Light v3 full scan | 20.57 µs | 170.1 µJ | 1.34% | 1.51% |
+
+**The existing Light code has a credible role.** Selective reduced pooled error by 0.177 percentage points versus Segmented (paired 95% interval 0.002–0.367). It was 23–27× faster than exact counting across the four timed profiles. Balanced improved error slightly more and still ran 18–21× faster. Both use the existing built-in Light tables. Segmented was fastest among the methods meeting the accuracy target on every profile, at 42.5–48.8×. Its long-input path is unchanged from Five. The extra segment table has no role at these lengths.
+
+**The full sampler is an important alternative.** The default settings fell back to exact counting on all 1,710 comparisons. Eight smaller windows used no exact fallbacks and met the two targets on all four timed profiles. Its overall error hid several weaknesses. On 620 of 1,710 cases the error exceeded 5%, versus 185 with Segmented and 171 with Selective. On each of the LCC, Qasper and English MultiFieldQA subsets, the smaller full sample missed the weighted target for every profile. These subsets contain only 10–16 documents each. On this mix Segmented saved about 85.5 seconds per million serial GPT-5.5 calls versus exact counting, but only 4.7 seconds versus the smaller full sample. Consider the higher error of that sample when deciding whether to add another library.
+
+**A new window correction helped its own baseline.** Estimating short windows independently yielded 4.28% pooled error, biased high by 3.93%. We estimated the effect of cutting text by comparing each window with its two halves and subtracted the extra count. Pooled error fell to 2.39% with +0.93% bias. This cost 12.36 µs on GPT-5.5, versus 5.90 µs uncorrected and 2.06 µs for Segmented. I would leave this variant in the lab.
+
+[All results](../lab/climb/results/contexts.csv) · [Profiles](../lab/climb/results/contexts_families.csv) · [Sources](../lab/climb/results/contexts_sources.csv) · [Intervals](../lab/climb/results/contexts_uncertainty.json) · [Largest errors](../lab/climb/results/contexts_tails.csv)
+
+## The first design, Five
 
 [The primary candidate](../lab/climb/indexed.rs), called `five` in the data, learns how much each pair of input bytes contributes to the count. It reads a score for three neighboring bytes and adds one signed correction. The second lookup combines a four-byte hash with four bits of the byte on its left. Both addresses are available at once, so the CPU can fetch the scores independently. There is no vocabulary search or token sequence.
 
@@ -13,13 +119,13 @@ This report covers raw UTF-8 text on one Apple M5 Max. Use full Tocolo with a su
 - The [fit](../lab/climb/neighborhood.py) used 894,014 permitted calibration texts and 95,138,739 overlapping windows. Rare combinations inherit the older four-byte estimate. The library does not train or download anything at runtime.
 - This version is a lab worker with two 16 MiB tables per active profile. The experimental loader also reads a 1 MiB prior. A product would need a distribution plan for the weights. Size matters here mainly because of startup, memory locality and supporting many profiles.
 
-**The Rust alternative that can be used today** on this branch is [Specialized](../src/v3/specialized.rs), behind the `experimental` feature. It derives tables from existing v3 data once using 18.25 MiB of caller-owned storage. On long inputs it scores the base on both blocks of each pair and doubles the extra corrections on one deterministically chosen block. The [editing API](../src/v3/editable.rs) is also opt-in. All existing modes and binding outputs are preserved. See the [lab guide](../lab/climb/README.md) for API examples and local replay requirements.
+**An alternative without external packs** on this branch is [Specialized](../src/v3/specialized.rs), behind the `experimental` feature. It derives tables from existing v3 data once using 18.25 MiB of caller-owned storage. On long inputs it scores the base on both blocks of each pair and doubles the extra corrections on one deterministically chosen block. The [editing API](../src/v3/editable.rs) is also opt-in. All existing modes and binding outputs are preserved. See the [lab guide](../lab/climb/README.md) for API examples and local replay requirements.
 
-## Fresh test
+## First test
 
 The [choice and data hashes](../lab/climb/PROTOCOL.md) were recorded in `6ebf108` before scoring. There are 5,847 new texts, each counted with 19 tokenizer profiles, giving 111,093 comparisons. Regular Tocolo agreed with independent local references on every one. The default sampled API reported an exact fallback in every case. The profiles include o200k, cl100k, Gemma 4, Llama, Qwen, Kimi, Mistral, GLM and others. Seven families represented by proxy labels in earlier research are excluded.
 
-**Weighted absolute percentage error (WAPE)** is the sum of the absolute token misses divided by the sum of the correct counts. Large texts contribute more. The last two columns answer different questions. The first counts profiles whose WAPE was at most 5% on that workload. The second counts individual estimates within 5%, including only texts with at least 20 reference tokens. On very short commands, being one token off often exceeds 5%.
+The last two columns answer different questions. The first counts profiles whose WAPE was at most 5% on that workload. The second counts individual estimates within 5%, including only texts with at least 20 reference tokens. On very short commands, being one token off often exceeds 5%.
 
 | Fresh panel | Texts | Light five WAPE, 95% interval | Bytes ÷ 4 | Characters ÷ 4 | Profiles ≤ 5% | Individual counts within 5%, 20+ tokens |
 |---|---:|---:|---:|---:|---:|---:|
@@ -90,7 +196,7 @@ Default full Tocolo sampling used the exact fallback on every test through 128 K
 
 ### Startup and batching
 
-[Startup](../lab/climb/results/activation.csv) measures construction through the first count inside a fresh process. Medians are over nine launches per method per profile with short pauses between processes. Operating system file caches may be warm. These are cold library instances, excluding operating system process launch.
+The [original startup experiment](../lab/climb/results/activation.csv) measures construction, first count and disposal of temporary resources inside a fresh process. Medians are over nine launches per method per profile with short pauses between processes. Operating system file caches may be warm. The [newer first-count test](../lab/climb/results/first_count.csv) stops the clock before cleanup and is preferable for a process keeping the counter alive. Both exclude process launch.
 
 | Method | GPT-5.5 | Range of medians across four models |
 |---|---:|---:|
@@ -208,11 +314,11 @@ The first four numbers in each row pool the 19 profiles by reference tokens. The
 
 Tier reduced command error versus Five by 0.15 percentage points (95% paired interval for the reduction, 0.09–0.22 points). For mixed inputs the change was +0.003 points, with an interval from −0.002 to +0.007. On documents and Rust the outputs were identical to Five by design. Among all command estimates with Tier, 93.6% were within one token yet 36.3% missed by more than 5%. The biggest underestimate on the mixed panel was 205 tokens.
 
-For a repeat mixed GPT-5.5 prompt, full Tocolo took 4.006 µs, Five 0.321 µs, Tier 0.379 µs and Six 0.552 µs. Estimated CPU energy was 23.58, 2.54, 2.76 and 4.13 µJ respectively. All three approximations had 1.97–1.98% WAPE. On commands Five took 45 ns and Tier 71 ns. **Keep Five as the speed candidate.** Six has a stronger case for accuracy, especially on the new Rust files. The small improvement from adding a separate Tier policy would not justify one more user-facing option.
+For a repeat mixed GPT-5.5 prompt, full Tocolo took 4.006 µs, Five 0.321 µs, Tier 0.379 µs and Six 0.552 µs. Estimated CPU energy was 23.58, 2.54, 2.76 and 4.13 µJ respectively. All three approximations had 1.97–1.98% WAPE. On commands Five took 45 ns and Tier 71 ns. Five was the fastest of these three, so it became the basis of Segmented. Six has a stronger case for accuracy, especially on the new Rust files. The small improvement from adding a separate Tier policy would not justify one more user-facing option.
 
 [Second test errors](../lab/climb/results/repeat.csv) · [Profile detail](../lab/climb/results/repeat_families.csv) · [Large misses](../lab/climb/results/repeat_tails.csv) · [Uncertainty](../lab/climb/results/repeat_uncertainty.json) · [Matched measurements](../lab/climb/results/paired.csv)
 
-### The strongest full-only alternative for collection totals
+## The strongest full-only alternative for collection totals
 
 The [parallel follow-up](../lab/climb/corpus.rs) changed the decision on bulk estimation. It gives each method the whole collection and asks for just the sum. The exact column uses Tocolo's batch API. The next two sum independent sampled Tocolo counts using the existing Rayon pool, including all exact fallbacks. The last three sum Light estimates directly with no calibration. These are separate measurements on the same data, in milliseconds for GPT-5.5.
 
@@ -241,12 +347,16 @@ Grouping by source exposes a failure hidden by random draws. On just 13 files fr
 
 ## Measurement audit
 
-The first two tests and application checks used **256 accepted trial groups**. There were 252 warm worker runs and four startup groups with nine launches for each of four methods. Warm results use three fresh processes, five shuffled rounds per method per process, then the median of process medians. The [timing file](../lab/climb/results/timings.csv) includes the fastest and slowest process medians. A small difference on one CPU may reverse on another.
+**408 trial groups passed the CPU checks.** The four tests and application comparisons used 320 groups, consisting of 312 warm worker runs and eight startup groups with nine launches for each of four methods. The other 88 groups included a longer build-free requirement. Warm results use three fresh processes, five shuffled rounds per method per process, then the median of process medians. The [timing file](../lab/climb/results/timings.csv) includes the fastest and slowest process medians. A small difference on one CPU may reverse on another.
 
 - The [monitor](../lab/climb/quiet.py) sampled all 18 logical CPUs and checked for compilers, build tools and other Tocolo or Lexcount workers. It required at least three seconds at or below 15% total utilization before starting. During a trial it subtracted only observed CPU time of the local benchmark process across successive samples, allowing up to 18% background utilization. An overlap, missing coverage or a gap above 0.6 s invalidated the whole trial. The observer did not change any other job.
-- [Rechecking the trace](../lab/climb/timings.py) found **zero observed overlapping compilers or other Tocolo tests** in accepted groups. Median background load across trials was 4.17%, peak estimated background 17.95%, maximum observation gap 0.326 s. Total machine load including the benchmark's own parallel work reached 79.35%. Activity shorter than the sampling interval can be missed.
-- The 256 groups followed 66 discarded attempts, plus seven discards in an abandoned startup pilot. We restarted the startup comparison with short pauses outside the timed region. No discarded timing entered a median.
+- [Rechecking the trace](../lab/climb/timings.py) found **zero observed overlapping compilers or other Tocolo tests** in accepted groups. Median trial-average background load was 4.22%, peak estimated background 17.95%, maximum observation gap 0.326 s. Total machine load including the benchmark's own parallel work reached 79.35%. Activity shorter than the sampling interval can be missed.
+- The 320 groups followed 86 discarded attempts, plus seven discards in an abandoned startup pilot. We restarted the startup comparison with short pauses outside the timed region. No discarded timing entered a median.
+- During the [third test campaign](../lab/climb/results/short_campaign.json) the observer saw builds or tests at 7,060 of 10,008 observations. On 2,812 of those observations CPU use was at least 90%. It reached 100% at times. The guard waited through the busy intervals. No external job was paused, stopped, or reprioritized.
+- A [post-hoc check](../lab/climb/results/short_sensitivity.csv) retained 27 of 48 short-study processes after requiring 30 preceding seconds without compilers or tests. All 13 combinations with data stayed on the same side of the 10× threshold. Imposing a 15% peak background limit across that entire 30-second period and the run left just one process, too few to draw conclusions.
+- To cover all 16 cases, a [separate two-method repeat](../lab/climb/results/clear.csv) required 30 preceding seconds with no observed compilers or other Tocolo tests, in addition to the original load limits. Every case stayed on the same side of 10×, including the near miss on Gemma 4 short prompts. Mixed GPT-5.5 went from 11.54× to 11.99×. One fresh process per combination and five rounds make this a check on the conclusion. It does not replace the original three-process measurements. The [24 individual-call runs](../lab/climb/results/isolated_monitor.csv) also passed this longer build-free check.
+- Another [48 processes](../lab/climb/results/passes_monitor.csv) measured first and subsequent passes with the same 30-second rule. These 88 additional groups had two discarded attempts. None of the 408 accepted groups included an observed compiler or other Tocolo test.
 - The host was an Apple M5 Max running macOS 27.2.1, with Rust 1.100.1 for `aarch64-apple-darwin`. [The build script](../lab/climb/build.py) verifies a separate export of Tocolo 2.1.0 at `727ecc034567bf57aceb989735b300f9329d9856`. These comparisons use the parallel and SIMD features, local exact tokenizer data, and `exact_text: true`. Results apply to this snapshot.
 - [The energy reader](../lab/energy_meter.c) obtains the macOS process energy estimate (`ri_energy_nj`) across worker threads. One µJ per call is one joule per million calls. This is an operating system estimate of task energy. It excludes other devices, idle attribution, remote inference and whole-system power. Values near loop overhead are especially uncertain.
 
-[Trial-level load and binary hashes](../lab/climb/results/monitor.csv) · [Load summary](../lab/climb/results/load.json) · [Local replay instructions](../lab/climb/README.md)
+[Trial-level load and binary hashes](../lab/climb/results/monitor.csv) · [Load summary](../lab/climb/results/load.json) · [Aggregate verification](../lab/climb/audit.py) · [Local replay instructions](../lab/climb/README.md)

@@ -8,6 +8,7 @@ The consumer rejects overlapping samples, missing coverage and stale data.
 
 import itertools
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -104,6 +105,27 @@ def watch(path, seconds=3600):
                 ),
                 file=dest,
             )
+
+
+def trace(path, *, live_only=False):
+    """Join consecutive observer sessions on one boot without filling gaps."""
+    files = [path]
+    if not live_only:
+        previous = os.environ.get("MONITOR_HISTORY", "").split(",")
+        files[:0] = [path.with_name(name + ".jsonl") for name in previous if name]
+    rows = []
+    for source in files:
+        start = len(rows)
+        rows.extend(
+            json.loads(line)
+            for line in source.read_bytes().splitlines(keepends=True)
+            if line.endswith(b"\n")
+        )
+        if len(rows) == start or (start and rows[start - 1][0] >= rows[start][0]):
+            raise ValueError(f"Missing or overlapping CPU trace in {source.name}")
+    if not all(a[0] < b[0] for a, b in itertools.pairwise(rows)):
+        raise ValueError("Non-monotonic CPU trace")
+    return rows
 
 
 class Gate:

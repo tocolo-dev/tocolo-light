@@ -1,0 +1,12 @@
+group,method,evaluations,more_than_5pct,more_than_10pct,under_by_more_than_10pct,worst_abs_source,worst_abs_profile,worst_abs_reference,worst_abs_estimate,max_under,max_over
+contexts,sel,1710,171,25,0,gov_report,mistral-legacy,30421,31902,1029,1481
+contexts,segmented,1710,185,26,0,gov_report,mistral-legacy,30421,31946,1014,1525
+contexts,windows,1710,658,58,0,repobench-p,qwen3.5,16200,18266,739,2066
+contexts,corrected,1710,239,25,0,repobench-p,qwen3.5,16200,17843,1078,1643
+contexts,balanced,1710,160,24,0,gov_report,mistral-legacy,30421,31923,1080,1502
+contexts,v3_scan,1710,111,31,0,repobench-p,mistral-large,17855,16726,1129,945
+contexts,universal,1710,534,172,129,repobench-p,mistral-legacy,18392,13423,4969,1843
+contexts,bytes4,1710,1498,1222,174,repobench-p,mistral-legacy,18392,12354,6038,5926
+contexts,chars4,1710,1489,1209,195,repobench-p,mistral-legacy,18392,12354,6038,5886
+contexts,sample1024,1710,620,217,51,multifieldqa_en,mistral-legacy,17655,14899,2756,1973
+contexts,sampled,1710,0,0,0,repobench-p,o200k,6834,6834,0,0

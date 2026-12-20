@@ -4,11 +4,19 @@
 with a supported exact tokenizer. Light is most useful for repeated previews
 and bulk estimates. See [the release assessment](docs/release-assessment.md)
 for paired speed, CPU energy and error measurements. The
-[Rust experiments](lab/climb/README.md) are opt-in. Existing binding modes
-keep their previous behavior.
+[Rust experiments](lab/climb/README.md) are opt-in. The newest one,
+[Segmented](examples/segmented.rs), uses a separate 36 MiB Light coefficient
+pack per active tokenizer family. These research packs stay local.
+Existing binding modes keep their previous behavior.
 
-Estimate raw-text tokens locally with a reusable, model-aware counter. A
-small Rust core scores patterns in the input. It has zero third-party
+The combined target was at least 10× faster than full counting and at most
+5% weighted absolute error. On four short and mixed workloads across four
+tokenizers, Segmented met both targets in 2 of 16 comparisons on a first
+pass and 11 of 16 in repeated loops. See the [first-pass results](lab/climb/results/passes.csv)
+and [CPU audit](docs/release-assessment.md#measurement-audit) before choosing a method.
+
+Estimate raw-text tokens locally with a reusable, model-aware counter. The
+default Rust core scores patterns in the input. It has zero third-party
 dependencies, runs without `std`, allocates nothing per count and needs no
 tokenizer files, model weights, network access or credentials.
 

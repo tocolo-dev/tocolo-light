@@ -68,6 +68,21 @@ class LoadGuardTests(unittest.TestCase):
         self.assertEqual(result["value"], 33)
         self.assertEqual(result["load"]["discarded"], 1)
 
+    def test_replay_distinguishes_history_from_live_and_keeps_gaps(self):
+        rows = self.gate.rows
+        older = self.path.with_name("older.jsonl")
+        older.write_text("".join(json.dumps(r) + "\n" for r in rows[:5]))
+        self.path.write_text("".join(json.dumps(r) + "\n" for r in rows[8:]) + "[")
+        with patch.dict("os.environ", MONITOR_HISTORY="older"):
+            self.assertEqual(quiet.trace(self.path, live_only=True), rows[8:])
+            self.gate.rows = quiet.trace(self.path)
+            self.assertEqual(self.gate.rows, rows[:5] + rows[8:])
+            self.assertIsNone(self.check())
+            for bad in ([], rows[6:9], [rows[3], rows[2]]):
+                older.write_text("".join(json.dumps(r) + "\n" for r in bad))
+                with self.assertRaises(ValueError):
+                    quiet.trace(self.path)
+
 
 if __name__ == "__main__":
     unittest.main()

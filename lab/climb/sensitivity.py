@@ -39,6 +39,7 @@ def preceding(history, times, start):
 
 
 def process(path, history, times):
+    energy_report.ROUNDS = ROUNDS
     row = json.loads(path.read_bytes())
     audit = check(row, times, history)
     start = row["load"]["during"]["start"]
@@ -73,7 +74,6 @@ def main():
     history = trace(OUT / (os.environ["MONITOR"] + ".jsonl"))
     times = [r[0] for r in history]
     assert all(b > a for a, b in itertools.pairwise(times))
-    energy_report.ROUNDS = ROUNDS
     with (REPORT / "paired.csv").open() as f:
         measured = {
             (r["group"], r["model"]): r
