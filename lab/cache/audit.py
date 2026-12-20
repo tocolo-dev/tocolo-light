@@ -17,6 +17,17 @@ METHODS = ("regular", "sampled", "compact", "segmented", "sel", "bytes4", "chars
 FOLLOWUP = ("regular", "compact", "shared", "pair", "quartet")
 PLAIN = ("plain32", "plain48", "plain80", "plain96", "plain128")
 STANDALONE = ("regular", "compact", "segmented", *PLAIN, "bytes4")
+BALANCE = (
+    "regular",
+    "compact",
+    "sampled",
+    "pair128",
+    "segmented",
+    "recentered",
+    "bytes4",
+    "half",
+    "chars4",
+)
 LARGE = ("chunks", "passages", "code", "dialogues")
 FILTERS = ("regular", "bytes4", "segmented", "compact", "plain48", "plain128")
 CAPS = {
@@ -71,6 +82,7 @@ def errors(groups, prefix="", methods=METHODS):
         "": ("compact", "segmented", "sel"),
         "followup_": (),
         "standalone_": STANDALONE[1:],
+        "balance_": BALANCE[1:],
     }[prefix]
     sources = (
         indexed(prefix + "sources", "group", "method", "source")
@@ -107,6 +119,12 @@ def errors(groups, prefix="", methods=METHODS):
     ]
     if not prefix:
         assert intervals["commands"]["clusters"] == 192
+    elif prefix == "balance_":
+        packs = json.loads((HERE / "center_packs.json").read_bytes())
+        assert set(packs) == {family + ".tlp" for family in hashes}
+        assert len(set(packs.values())) == 19
+        assert all(len(bytes.fromhex(h)) == 32 for h in packs.values())
+        assert intervals["commands"]["clusters"] == 64
     else:
         if prefix == "followup_":
             file, keys, ext = "long_packs.json", ("pair", "quartet"), "bin"
@@ -120,7 +138,7 @@ def errors(groups, prefix="", methods=METHODS):
         n = panel["n"]
         assert sum(panel["sources"].values()) == n
         assert intervals[g]["draws"] == 4000
-        if prefix:
+        if prefix and g != "commands":
             assert intervals[g]["clusters"] == n
         for k in methods:
             row = totals[g, k]
@@ -459,12 +477,226 @@ def standalone():
     return len(profiles)
 
 
+def balance():
+    panels = json.loads((HERE / "balance_inputs.json").read_bytes())["inputs"]
+    assert sum(x["n"] for x in panels.values()) == 3681
+    profiles = errors(panels, "balance_", BALANCE)
+    timings = matched(panels, profiles, "balance_first", BALANCE, 9)
+    primary = ("forum", "articles", "rust", "dialogues")
+    total = indexed("balance_accuracy", "group", "method")
+    tails = indexed("balance_extremes", "group", "method", "direction")
+    assert len(tails) == 2 * len(panels) * (len(BALANCE) - 1)
+    for (g, k, d), r in tails.items():
+        assert r["source"] in panels[g]["sources"]
+        assert (g in primary) == (int(r["size"]) > 512)
+        delta = int(r["estimate"]) - int(r["truth"])
+        assert max(0, delta if d == "over" else -delta) == int(total[g, k][d])
+        assert profiles[g, k, r["profile"]][d] == total[g, k][d]
+    summaries = indexed("balance_summary", "method")
+    assert len(summaries) == len(BALANCE)
+    for k in BALANCE:
+        rows = [
+            r for r in profiles.values() if r["method"] == k and r["group"] in primary
+        ]
+        s = summaries[k,]
+        assert len(rows) == int(s["cells"]) == 76
+        assert int(s["passed"]) == sum(
+            20 * int(r["absolute"]) <= int(r["tokens"]) for r in rows
+        )
+        wape = [100 * int(r["absolute"]) / int(r["tokens"]) for r in rows]
+        bias = [100 * abs(int(r["signed"])) / int(r["tokens"]) for r in rows]
+        assert abs(float(s["mean_wape"]) - sum(wape) / len(wape)) <= 0.00000051
+        assert abs(float(s["worst_wape"]) - max(wape)) <= 0.00000051
+        assert abs(float(s["median_abs_bias"]) - median(bias)) <= 0.00000051
+        n = sum(int(r["n20"]) for r in rows)
+        under = sum(
+            round(float(r["under10_pct_20plus"]) * int(r["n20"]) / 100) for r in rows
+        )
+        assert int(s["n20"]) == n and int(s["under10"]) == under
+        assert abs(float(s["under10_pct"]) - 100 * under / n) <= 0.00000051
+        if k in ("half", "pair128", "recentered"):
+            speed = [
+                float(timings[g, k, str(i)]["first_ns_ratio"])
+                for i in TIMED
+                for g in primary
+            ]
+            assert len(speed) == 16
+            print(
+                f"{k} passes accuracy on {s['passed']}/76, 10x speed on {sum(v >= 10 for v in speed)}/16. Mean WAPE {s['mean_wape']}%, median absolute bias {s['median_abs_bias']}%."
+            )
+    for g in set(panels) - set(primary):
+        for k in ("tokens", "absolute", "signed", "outside5", "outside10"):
+            assert total[g, "pair128"][k] == total[g, "half"][k]
+    return len(profiles)
+
+
+def interaction():
+    cross = indexed("cross", "draw", "group", "method")
+    assert len(cross) == 32
+    for draw, groups, prefix in (
+        ("7", LARGE, "standalone_"),
+        ("8", ("forum", "articles", "rust", "dialogues"), "balance_"),
+    ):
+        totals = indexed(prefix + "accuracy", "group", "method")
+        for g in groups:
+            base = totals[g, "plain128" if draw == "7" else "pair128"]
+            for k in ("pair128", "recentered", "half", "both"):
+                r = cross[draw, g, k]
+                assert r["texts"] == base["n"] and r["tokens"] == base["tokens"]
+                assert 0 <= int(r["over2055"]) <= int(r["texts"])
+                assert (
+                    0 <= int(r["under10"]) <= int(r["outside5"]) <= 19 * int(r["texts"])
+                )
+                assert 0 <= int(r["passed"]) <= 19
+                assert (
+                    abs(100 * int(r["absolute"]) / int(r["tokens"]) - float(r["wape"]))
+                    <= 0.00000051
+                )
+                assert abs(int(r["signed"])) <= int(r["absolute"])
+                assert 0 <= float(r["mean_wape"]) <= float(r["worst_wape"])
+                assert (int(r["passed"]) == 19) == (float(r["worst_wape"]) <= 5)
+                if k == "pair128" or (draw == "8" and k != "both"):
+                    ref = base if k == "pair128" else totals[g, k]
+                    assert all(
+                        r[t] == ref[t] for t in ("absolute", "signed", "outside5")
+                    )
+                    assert r["passed"] == ref["under5_cells"]
+                    assert int(r["under10"]) == round(
+                        float(ref["under10_pct_20plus"]) * int(ref["n20"]) / 100
+                    )
+    boot = json.loads((RESULTS / "balance_uncertainty.json").read_bytes())
+    assert boot["draws"] == 4000 and boot["texts"] == 1399
+    summaries = indexed("balance_summary", "method")
+    assert set(boot["methods"]) == {"pair128", "half", "recentered"}
+    for k, stats in boot["methods"].items():
+        ref = summaries[k,]
+        orig = boot["methods"]["pair128"]["texts_with_large_undercount"]
+        count = stats["texts_with_large_undercount"]
+        assert count == orig + stats["new_vs_pair128"] - stats["avoided_vs_pair128"]
+        assert count <= int(ref["under10"]) <= 19 * count
+        for key in ("median_abs_bias", "mean_wape", "under10_pct"):
+            m = stats[key]
+            assert math.isclose(m["observed"], float(ref[key]), abs_tol=1.1e-6)
+            a, b = m["ci95"]
+            assert 0 <= a <= b <= 100
+            a, b = m["minus_pair128_pp_ci95"]
+            assert -100 <= a <= b <= 100
+            if k == "pair128":
+                assert a == b == 0
+
+
+def input_loads():
+    timing = indexed("reads_timing", "group", "profile", "method")
+    methods = ("regular", "pair128", "windows", "direct", "shifted", "three", "joined")
+    assert len(timing) == len(CAPS) * len(TIMED) * len(methods)
+    for g in CAPS:
+        for i in map(str, TIMED):
+            ref = timing[g, i, "regular"]
+            for k in methods:
+                r = timing[g, i, k]
+                check_time(r, ref, len(methods))
+                for phase in ("first", "pressure", "reuse"):
+                    for f in ("instructions", "cycles", "cpu_ns"):
+                        assert float(r[phase + "_" + f]) > 0
+    for k in methods[2:]:
+
+        def ratios(field, method=k):
+            return [
+                float(timing[g, str(i), method][field])
+                / float(timing[g, str(i), "pair128"][field])
+                for g in LARGE
+                for i in TIMED
+            ]
+
+        relative = ratios("first_ns")
+        saved = 1 - median(relative)
+        wins = sum(x < 1 for x in relative)
+        energy = 1 - median(ratios("first_energy_nj"))
+        keep = saved >= 0.05 and wins >= 12 and energy >= 0
+        print(
+            f"{k} long text time saved {saved:.2%}, {wins}/16 wins, energy saved {energy:.2%}. Replicate = {keep}."
+        )
+
+
+def by_size():
+    sizes = json.loads((HERE / "scale_inputs.json").read_bytes())
+    assert [int(k[4:]) for k in sizes] == [
+        64,
+        256,
+        1024,
+        4096,
+        16384,
+        65536,
+        131072,
+        262144,
+        524288,
+    ]
+    assert len(set(sizes.values())) == 9
+    assert all(len(bytes.fromhex(h)) == 32 for h in sizes.values())
+    panels = {g: {"n": 4 * max(3, min(128, (1 << 19) // int(g[4:])))} for g in sizes}
+    natural = json.loads((HERE / "balance_inputs.json").read_bytes())["inputs"]
+    panels.update({g: natural[g] for g in ("forum", "articles", "rust", "dialogues")})
+    profiles = indexed("scale_profiles", "group", "method", "profile")
+    existing = indexed("balance_profiles", "group", "method", "profile")
+    methods = (
+        "regular",
+        "pair128",
+        "segmented",
+        "sample1024",
+        "half",
+        "compact",
+        "sampled",
+    )
+    assert len(profiles) == len(TIMED) * len(panels) * (len(methods) + 2)
+    for g, panel in panels.items():
+        n = panel["n"]
+        for i in map(str, TIMED):
+            ref = profiles[g, "regular", i]
+            for k in (*methods, "bytes4", "chars4"):
+                r = profiles[g, k, i]
+                assert int(r["n"]) == n
+                assert r["tokens"] == ref["tokens"] and r["bytes"] == ref["bytes"]
+                verify_error(r, n)
+                if g in sizes:
+                    target = int(g[4:])
+                    assert (target - 6) * n <= int(r["bytes"]) <= target * n
+                else:
+                    assert int(r["bytes"]) == panel["bytes"]
+                    if k != "sample1024":
+                        old = existing[g, k, i]
+                        assert all(
+                            r[f] == old[f]
+                            for f in (
+                                "tokens",
+                                "absolute",
+                                "signed",
+                                "outside5",
+                                "outside10",
+                                "exact_fallback",
+                            )
+                        )
+                if k in ("sampled", "sample1024"):
+                    f = int(r["exact_fallback"])
+                    assert 0 <= f <= n
+                    limit = 131076 if k == "sampled" else 4100
+                    if g in sizes and int(g[4:]) < limit:
+                        assert f == n
+                    if f == n:
+                        assert int(r["absolute"]) == 0
+                else:
+                    assert r["exact_fallback"] == ""
+    matched(panels, profiles, "scale_first", methods, len(methods))
+
+
 def sensitivity():
     rows = indexed("sensitivity", "stage", "group", "method", "profile")
     for stage, file in (
         ("measured/fresh", "timings"),
         ("followup/first", "followup_first"),
         ("standalone/first", "standalone_first"),
+        ("balance/first", "balance_first"),
+        ("reads", "reads_timing"),
+        ("scale/first", "scale_first"),
     ):
         comparisons = indexed(file, "group", "method", "profile")
         for (g, k, i), ref in comparisons.items():
@@ -486,7 +718,7 @@ def sensitivity():
                 )
             else:
                 assert r["quiet_ns"] == r["quiet_ratio"] == ""
-    assert len(rows) == 196 + 80 + 216
+    assert len(rows) == 196 + 80 + 216 + 252 + 168 + 364
 
 
 def controls():
@@ -525,12 +757,15 @@ def controls():
         ("standlaunch", 24),
         ("filter", 432),
         ("ordered", 480),
+        ("balance/first", 252),
+        ("reads", 168),
+        ("scale/first", 364),
     ):
         assert next(r for r in runs if r["stage"] == stage)["accepted"] == str(n)
     binaries = [v for k, v in guard.items() if k.endswith("binary")]
-    assert len(set(binaries)) == len(binaries) == 6
+    assert len(set(binaries)) == len(binaries) == 9
     assert all(len(bytes.fromhex(v)) == 32 for v in binaries)
-    assert guard["accepted"] == 2275
+    assert guard["accepted"] == 3059
     return guard
 
 
@@ -543,12 +778,16 @@ if __name__ == "__main__":
     pairs = latency(groups, profiles)
     extra = followup()
     small = standalone()
+    adjusted = balance()
+    interaction()
+    input_loads()
+    by_size()
     sensitivity()
     guard = controls()
     n = sum(int(v["both"]) for v in pairs.values())
     print(
         f"Checked {len(profiles)} primary profile results, {len(pairs)} matched "
         f"comparisons ({n} pass both), {extra} follow-up profile results, "
-        f"{small} stand-alone profile results and "
+        f"{small} stand-alone and {adjusted} calibration profile results and "
         f"{guard['accepted']} quiet trials."
     )

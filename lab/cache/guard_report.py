@@ -11,7 +11,10 @@ from cache_lab import LAB, OUT, REPORT, csv_out, json_out
 from compare import EXE
 from followup import EXE as FOLLOWUP
 from ordered import EXE as ORDERED
+from pair_check import EXE as BALANCE
 from quiet import GAP, LEAD, LIMIT, PRE, STEP, trace
+from reads import EXE as READS
+from scale import EXE as SCALE
 from screening import EXE as FILTER
 from sensitivity import SECONDS, preceding
 from stand import EXE as STANDALONE
@@ -38,6 +41,9 @@ STAGES = {
     "standlaunch": 24,
     "filter": 432,
     "ordered": 480,
+    "balance/first": 252,
+    "reads": 168,
+    "scale/first": 364,
 }
 
 
@@ -139,7 +145,14 @@ def report(partial):
         "sensitivity.csv",
         [
             row
-            for stage in ("measured/fresh", "followup/first", "standalone/first")
+            for stage in (
+                "measured/fresh",
+                "followup/first",
+                "standalone/first",
+                "balance/first",
+                "reads",
+                "scale/first",
+            )
             for row in sensitivity(stage)
         ],
     )
@@ -153,6 +166,9 @@ def report(partial):
             startup_binary=digest(STARTUP.exe),
             filter_binary=digest(FILTER),
             batch_binary=digest(ORDERED),
+            balance_binary=digest(BALANCE),
+            reads_binary=digest(READS),
+            scale_binary=digest(SCALE),
             step_s=STEP,
             max_allowed_gap_s=GAP,
             preceding_s=SECONDS,

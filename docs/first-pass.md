@@ -827,3 +827,99 @@ The within-run speedups were 24.9× and 26.6× respectively. Use the
 [paired results](../lab/cache/results/reads_timing.csv) to evaluate a
 change. The difference between the two worker runs cannot establish
 a regression or an energy improvement.
+
+## What happens once full Tocolo starts sampling?
+
+We put two built-in full Tocolo sampling policies in the same worker
+as Light. Both use the pinned `estimate_sampled` API. The defaults
+start with 32 windows of 1,024 bytes, which must fit inside a quarter
+of the effective input with room to spare. That makes **131,076 bytes**
+the earliest possible switch. With eight 128-byte windows the first
+eligible size is 4,100 bytes. These thresholds explain why the normal
+and sampled APIs took similar time in the earlier tests.
+
+The [size diagnostic](../lab/cache/SCALE.md) reuses prefixes of streams
+of dialogue, code, prose and everyday text. Some slices overlap and
+some cut sentences. We checked 2,248 of these slices and the four
+primary panels of the eighth draw across all four timed profiles.
+Full Tocolo matched the independent references in 14,588 comparisons,
+including 5,596 repeated checks on the eighth draw.
+
+Here the percentages are WAPE pooled over the four profiles. The
+normal full counter has 0% error. Each **exact** entry means the
+sampler took its exact fallback for every string. At the other
+requested sizes it sampled every string.
+
+| Requested size | Texts | Default sampler | Eight smaller windows | Segmented | Pair128 | Half budget | Bytes ÷ 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 64 B | 512 | Exact | Exact | 3.88% | 7.15% | 7.15% | 20.94% |
+| 256 B | 512 | Exact | Exact | 2.88% | 5.50% | 5.50% | 20.28% |
+| 1 KiB | 512 | Exact | Exact | 1.99% | 3.72% | 3.72% | 19.24% |
+| 4 KiB | 512 | Exact | Exact | 1.40% | 2.84% | 3.43% | 17.43% |
+| 16 KiB | 128 | Exact | 4.69% | 1.88% | 3.25% | 3.60% | 15.90% |
+| 64 KiB | 32 | Exact | 5.33% | 1.46% | 2.31% | 2.90% | 15.47% |
+| 128 KiB | 16 | Exact | 6.26% | 1.04% | 1.89% | 2.55% | 15.95% |
+| 256 KiB | 12 | 1.81% | 8.14% | 1.49% | 2.93% | 2.81% | 12.87% |
+| 512 KiB | 12 | 0.75% | 6.64% | 1.78% | 2.80% | 3.10% | 12.83% |
+
+The **default full sampler was more accurate than Pair128** when
+it actually sampled. The smaller sampler was less accurate on all
+five size panels where it sampled. Only twelve slices support each of
+the two biggest comparisons. Treat these as examples of the tradeoff,
+with no expectation of that exact gap on a new document.
+
+On the eighth-draw forum posts and multilingual articles, both
+full options still used the exact fallback throughout. On Rust files
+the smaller sampler counted 120 of 312 cases exactly, with 3.51%
+WAPE overall versus 2.51% for Pair128. On dialogues it counted 4 of
+768 exactly, with 3.26% WAPE versus 2.84% for Pair128.
+See [the per-profile errors](../lab/cache/results/scale_profiles.csv).
+
+### First-pass time by size
+
+All times here are **microseconds per text** for GPT-5.5. An initialized
+pool of four workers was available to full Tocolo. It can parallelize
+some operations internally. Light used one thread per text. These numbers
+are from the same build and order rotations, with setup and input parsing
+excluded. A time of 0.194 µs means 194 ns.
+
+| Size | Exact | Default sampler | Eight small windows | Segmented | Pair128 | Half budget |
+|---|---:|---:|---:|---:|---:|---:|
+| 64 B | 1.08 | 1.11 | 1.17 | 0.244 | 0.045 | 0.048 |
+| 256 B | 3.71 | 3.86 | 3.85 | 0.385 | 0.064 | 0.072 |
+| 1 KiB | 13.5 | 14.4 | 13.4 | 1.38 | 0.194 | 0.196 |
+| 4 KiB | 47.2 | 47.2 | 50.2 | 3.28 | 0.718 | 0.609 |
+| 16 KiB | 188.6 | 199.8 | 25.3 | 5.39 | 1.08 | 0.633 |
+| 64 KiB | 580.2 | 615.9 | 28.0 | 14.76 | 2.37 | 4.20 |
+| 128 KiB | 647.7 | 674.5 | 29.2 | 21.07 | 3.93 | 7.26 |
+| 256 KiB | 1,026 | 241 | 32.4 | 31.59 | 15.65 | 9.33 |
+| 512 KiB | 1,647 | 557 | 33.6 | 34.06 | 17.30 | 9.21 |
+
+Against the **default full sampler** the 128 KiB scorer achieved
+10.7–17.4× at 256 KiB and 19.6–38.2× at 512 KiB across the four
+profiles. Against the **smaller sample** the ranges narrowed to 1.5–2.5×
+and 1.4–2.1×. At 512 KiB for GPT-5.5 estimated process energy was
+24,865 µJ for full counting, 5,754 µJ for default sampling, 84 µJ
+for the smaller sample, and 25 µJ for Pair128. This test includes any
+worker threads in those estimates.
+
+On the eighth-draw Rust panel Pair128 was 13.1–15.7× faster than full
+Tocolo with eight small windows. On dialogues it was 7.9–9.0× faster.
+The smaller full sample does give applications that already ship Tocolo
+a way to reduce costs without adding another dependency. Its accuracy
+depends on how representative those eight windows are.
+
+### Why did reading less take longer?
+
+At 64 KiB the half-budget version used about 22,200 instructions versus
+43,000 for the original. Yet it took **4.19 µs versus 2.38 µs** on a
+first pass, taking the median of the four profiles. On a second pass
+it took 1.82 µs versus 2.16 µs, turning the result around. After a
+64 MiB read it was slower again, at 5.43 µs versus 2.21 µs.
+
+Both use identical scoring tables. Their sampled blocks on ordinary
+64 KiB inputs are spaced about 512 and 256 bytes apart respectively.
+A larger spacing can make it harder to fetch input in time. The
+[measurement](../lab/cache/results/scale_first.csv) motivates testing
+the order of those reads. It does not identify a particular hardware
+mechanism.

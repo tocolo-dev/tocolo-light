@@ -14,8 +14,9 @@ on earlier material. No coefficient or decision rule is being fitted.
   slices from four streams of assistant replies, Rust code, prose and
   mixed everyday text. Slices can overlap and can truncate a sentence.
   Trimming partial UTF-8 may shorten a slice by up to six bytes. The
-  requested sizes range from 64 bytes to 512 KiB. The top three sizes
-  have just twelve texts each. Use these panels to identify transitions
+  requested sizes range from 64 bytes to 512 KiB. There are sixteen
+  texts at 128 KiB and twelve each at 256 and 512 KiB.
+  Use these panels to identify transitions
   and compare costs, with no inference about unseen inputs.
 * Cross-check on all four longer [eighth-draw panels](BALANCE.md) to
   see how the smaller sample fares on more realistic text. Verify
