@@ -1,0 +1,65 @@
+{
+  "seed": 7600193,
+  "inputs": {
+    "commands": {
+      "n": 3072,
+      "sources": {
+        "ar-SA": 256,
+        "ru-RU": 256,
+        "es-ES": 256,
+        "sw-KE": 256,
+        "en-US": 256,
+        "ja-JP": 256,
+        "fr-FR": 256,
+        "tr-TR": 256,
+        "hi-IN": 256,
+        "zh-CN": 256,
+        "de-DE": 256,
+        "ko-KR": 256
+      },
+      "bytes": 157489,
+      "text_sha256": "186f8400a19e8113e7147fcb1a2fe79f29c7fe288f58d9c2236e370918d72c3b",
+      "ids_sha256": "6e50d71b9da5329b90de2b2658f834769bc5669fc3970ba1e1293a1434e8a749"
+    },
+    "mixed": {
+      "n": 2560,
+      "sources": {
+        "sql_context": 320,
+        "dialogue": 320,
+        "forum_title": 320,
+        "sql_question": 320,
+        "reply": 320,
+        "sql_answer": 320,
+        "user": 320,
+        "forum_text": 320
+      },
+      "bytes": 3076591,
+      "text_sha256": "03fdfce38db97713917837841bd93b0f070594f5ec32a508793198241fa21755",
+      "ids_sha256": "b1eab97d5ef331e98e06de51fa7380d26a2ca45c4209f40576646ba0959122b5"
+    },
+    "documents": {
+      "n": 55,
+      "sources": {
+        "news": 23,
+        "story": 29,
+        "conversation": 1,
+        "tables": 2
+      },
+      "bytes": 1601282,
+      "text_sha256": "aa45bed17da5196e87f74851249d8345414fd795c76910a13b11cade8fc0e467",
+      "ids_sha256": "90bb8555e945721861aedd9f1a9c7a82178282a20e825f3df4b24fa1ef1e68e5"
+    },
+    "rust": {
+      "n": 160,
+      "sources": {
+        "rustix-1.1.6": 96,
+        "futures-util-0.3.34": 45,
+        "bytes-1.12.2": 13,
+        "flate2-1.1.11": 6
+      },
+      "bytes": 1015208,
+      "text_sha256": "9ba17c9ee1eebd078b9ff1dc97081a24a750642e3ad1fefdddc4a6cc71b5c3b7",
+      "ids_sha256": "b58343767e64cc2d09d8f70120e74cf5695072d328f57811100dd4112ef3341b"
+    }
+  }
+}
