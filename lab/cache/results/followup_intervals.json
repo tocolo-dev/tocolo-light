@@ -1,0 +1,114 @@
+{
+  "chat": {
+    "clusters": 1536,
+    "draws": 4000,
+    "wape_ci95": {
+      "compact": [
+        2.98513,
+        3.26743
+      ],
+      "pair": [
+        3.53256,
+        3.85793
+      ],
+      "quartet": [
+        3.95644,
+        4.3561
+      ]
+    },
+    "compact_minus_baseline_pp_ci95": {
+      "pair": [
+        -0.69029,
+        -0.4488
+      ],
+      "quartet": [
+        -1.2039,
+        -0.86131
+      ]
+    }
+  },
+  "mixed": {
+    "clusters": 1280,
+    "draws": 4000,
+    "wape_ci95": {
+      "compact": [
+        2.53305,
+        2.90474
+      ],
+      "pair": [
+        3.06336,
+        3.499
+      ],
+      "quartet": [
+        4.04192,
+        4.65686
+      ]
+    },
+    "compact_minus_baseline_pp_ci95": {
+      "pair": [
+        -0.72419,
+        -0.40386
+      ],
+      "quartet": [
+        -1.87753,
+        -1.39507
+      ]
+    }
+  },
+  "code": {
+    "clusters": 171,
+    "draws": 4000,
+    "wape_ci95": {
+      "compact": [
+        1.8973,
+        2.58846
+      ],
+      "pair": [
+        1.71449,
+        2.32625
+      ],
+      "quartet": [
+        1.80258,
+        2.46468
+      ]
+    },
+    "compact_minus_baseline_pp_ci95": {
+      "pair": [
+        -0.03292,
+        0.48924
+      ],
+      "quartet": [
+        -0.21028,
+        0.41619
+      ]
+    }
+  },
+  "dialogues": {
+    "clusters": 144,
+    "draws": 4000,
+    "wape_ci95": {
+      "compact": [
+        2.49198,
+        3.23637
+      ],
+      "pair": [
+        2.86918,
+        3.61525
+      ],
+      "quartet": [
+        3.93094,
+        4.80604
+      ]
+    },
+    "compact_minus_baseline_pp_ci95": {
+      "pair": [
+        -0.7285,
+        -0.06135
+      ],
+      "quartet": [
+        -1.92953,
+        -1.08586
+      ]
+    }
+  }
+}
