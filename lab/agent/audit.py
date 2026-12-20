@@ -1350,6 +1350,85 @@ def tail():
     print("checked", len(dev), "development and", len(data), "new tail results")
 
 
+def feedback():
+    meta = metadata("feedback.json")
+    for key, f in (
+        ("protocol", "FEEDBACK.md"),
+        ("source", "feedback.rs"),
+        ("family", "family_references.json"),
+        ("web", "search_truth.json"),
+        ("web2", "tail_predictions.json"),
+        ("choice", "tail_choice.json"),
+    ):
+        assert meta[key] == sha(f)
+    root = RESULTS / "feedback"
+    data = index(rows(root, "errors"), "panel", "format", "model", "metric", "rule")
+    budgets = index(
+        rows(root, "budgets"), "panel", "format", "model", "reports", "rule", "reserve"
+    )
+    assert len(data) == 20 * 3 * 6 and len(budgets) == 20 * 4 * 4
+    count = 0
+    allchecks = []
+    for (p, k, m, g, r), row in data.items():
+        assert p in ("coding", "short", "web", "web2") and k in ("plain", "records")
+        assert m in (
+            ("extra", "rolling", "bytes")
+            if p in ("coding", "web2")
+            else ("rolling", "bytes")
+        )
+        assert r in ("none", "updates", "freeze2", "no_prior", "extra32", "jump500")
+        n, t = (93, 4) if p == "short" else (128, 8)
+        assert (
+            int(row["observations"])
+            == n * 19 * {"delta": t, "later": t - 2, "net": 1}[g]
+        )
+        if g == "delta":
+            count += int(row["observations"])
+            if m == "rolling" and r == "updates":
+                baseline = float(data[p, k, m, g, "none"]["wape"])
+                allchecks.append(
+                    float(row["wape"])
+                    <= (baseline * 0.90 if p.startswith("web") else baseline + 0.1)
+                )
+        base = data[p, k, m, g, "none"]
+        assert row["tokens"] == base["tokens"]
+        assert (
+            abs(100 * int(row["abs_error"]) / int(row["tokens"]) - float(row["wape"]))
+            < 1e-6
+        )
+        assert (
+            abs(float(row["wape"]) - float(base["wape"]) - float(row["change_pp"]))
+            < 1.1e-6
+        )
+        assert float(row["low"]) <= float(row["high"])
+        if r == "none":
+            assert float(row["low"]) == float(row["high"]) == 0
+        assert float(row["wape"]) <= float(row["worst_wape"])
+        if g == "net":
+            assert row["tokens"] == data[p, k, m, "delta", r]["tokens"]
+    assert meta["forecasts"] == count == 2037408 and len(allchecks) == 8
+    for (p, k, m, kind, rule, reserve), r in budgets.items():
+        assert rule in ("none", "updates" if kind == "every" else "freeze2")
+        assert (p, k, m, "delta", rule) in data and int(reserve) in (0, 1, 2, 5)
+        exact = budgets[p, k, m, kind, "none", "0"]
+        assert (
+            r["decisions"] == exact["decisions"]
+            and r["overflows"] == exact["overflows"]
+        )
+        n, c, v, miss = [
+            int(r[f]) for f in ("decisions", "overflows", "verified", "missed")
+        ]
+        assert 0 <= miss <= c <= n and c - miss <= v <= n - miss
+    print(
+        "feedback checks",
+        count,
+        "average-error targets",
+        sum(allchecks),
+        "/",
+        len(allchecks),
+    )
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -1374,6 +1453,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    feedback()
     tail()
     search()
     families()

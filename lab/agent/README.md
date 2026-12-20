@@ -589,3 +589,17 @@ search runs assigns small batches of questions to workers so the
 slower tokenizers can use multiple cores without splitting a request.
 Reproduce the reports with `tail_screen.py report` and
 `tail_eval.py report`. Raw text and research tables stay local.
+
+## Replay past prompt counts
+
+With both search studies and the earlier agent outputs available,
+run `python3 lab/agent/feedback.py check`. This builds the
+[standalone Rust arithmetic](feedback.rs) and its unit tests. It
+passes estimated and reported counts in time order and checks each
+prediction against the [vectorized calculation](feedback.py). Run
+`python3 lab/agent/feedback.py report` to repeat the calculation using
+the existing binary. The [protocol](FEEDBACK.md) uses only earlier
+counts to adjust a turn. The budget replay assumes the prior total
+is known exactly with every report, or after the first two turns
+for `freeze2`. Only the diagnostic stress tests alter the reported
+growth used for correction. They have no budget claims.

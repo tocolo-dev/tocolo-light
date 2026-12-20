@@ -1011,3 +1011,55 @@ coefficients on these inputs.
 [Held-out summary](../lab/agent/results/tail/summary.csv) ·
 [By tokenizer](../lab/agent/results/tail/test.csv) ·
 [Paired differences](../lab/agent/results/tail/intervals.csv)
+
+## Can previous counts correct a later estimate?
+
+**On search traffic, yes.** If an application already receives a
+trustworthy prompt count after each turn, the difference between two
+reports can calibrate later updates. The [small Rust experiment](../lab/agent/feedback.rs)
+stores two original counts and a multiplier. It does not read any
+additional input text. This is an optional experiment outside the
+library. It needs more information than an ordinary Light call.
+
+Start with a multiplier of one. After a turn completes, compute growth
+since the first request using both the rolling estimator and the reported
+counts. Scale the next estimated change by
+`(reported growth + 1024) / (estimated growth + 1024)`.
+Keep the multiplier between 0.875 and 1.125. The 1,024-token allowance
+limits how much a small first tool result can influence later ones.
+It does not count towards the returned estimate. Preview as many
+candidates as needed and update only from the committed branch. Reset
+both the stream and correction when the prefix or model changes.
+
+| New token WAPE across 19 profiles | Original JSON | With reports | Original literal | With reports |
+|---|---:|---:|---:|---:|
+| Coding, 128 issues | 1.28% | 1.28% | 1.40% | 1.34% |
+| Coding, 93 shorter histories | 1.52% | 1.51% | 1.61% | 1.62% |
+| Search, first 128 questions | 2.79% | 2.05% | 3.28% | 2.22% |
+| Search, next 128 questions | 3.00% | 2.19% | 3.47% | 2.32% |
+
+Here all columns use the dual-format table. Each prediction precedes
+the report for that turn. The [replay](../lab/agent/FEEDBACK.md)
+is exploratory, using earlier panels. All four search improvements
+had paired 95% intervals excluding zero. All four coding intervals
+included zero. On the second search set, the extra-text fit with
+feedback reached 1.98% and 2.11%. Applying the same idea with wider
+limits to bytes ÷ 4 still left 10.49–11.06% error on search growth.
+A separate integer implementation reproduced 2,037,408 forecasts.
+
+Two limitations matter.
+
+* A constant offset of 500 tokens in **every** report cancels exactly.
+  Adding 500 partway through, as might happen when introducing extra
+  context, produced 5.49–5.92% search error and 7.03–7.21% on the
+  longer coding set. The intended prediction target was raw text.
+  Changing overhead can corrupt the correction.
+* On the search panels, with a fresh correct previous count and zero
+  reserve, the corrected estimator missed **24 of 3,093** crossings
+  versus eight without correction. It triggered 3,116 exact checks
+  versus 3,171 in 106,244 decisions. Reducing the earlier positive
+  bias improved WAPE while making some overflows harder to detect.
+  Use the exact counter for admission to a strict budget.
+
+[Growth, later turns and net changes](../lab/agent/results/feedback/errors.csv) ·
+[Budget replays](../lab/agent/results/feedback/budgets.csv)
