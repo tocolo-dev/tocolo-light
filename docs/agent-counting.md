@@ -931,3 +931,83 @@ of missed crossings even with an exact starting count.
 [Errors by profile](../lab/agent/results/search/accuracy.csv) ·
 [Paired intervals](../lab/agent/results/search/intervals.csv) ·
 [Budget decisions](../lab/agent/results/search/budgets.csv)
+
+## Can different training reduce the worst misses?
+
+We tried to fix the undercounts without adding any per-call work.
+[The plan](../lab/agent/TAIL.md) used two independent changes. One
+added 1,581 computer science abstracts and 2,401 Chinese passages.
+The other increased the weight of training examples underestimated
+by more than 5% and more than four tokens. Each fit still used the
+original 128 KiB layout and one table pair per profile.
+
+**None of the eight alternatives passed the development test.**
+We had required at least 20% fewer large shortfalls on six earlier
+text collections while keeping average errors low, and no more than
+10% growth in large overestimates. Both directions matter. A generous
+estimate can make an agent discard useful text.
+
+| Fit on the earlier six collections | WAPE | Worst profile and collection | Pairs ≤5% | Under by >10% | Over by >10% |
+|---|---:|---:|---:|---:|---:|
+| Original | 3.30% | 6.21% | 109/114 | 1,138 | 22,461 |
+| Dual-format fit | 2.97% | 5.43% | 112/114 | 1,511 | 15,385 |
+| Extra texts at unit weight | 2.87% | 4.96% | 114/114 | 1,604 | 13,202 |
+| Extra texts at 4× weight | 2.85% | 4.87% | 114/114 | 1,729 | 12,939 |
+| Extra texts, 16× on shortfalls | 3.38% | 6.06% | 109/114 | 1,060 | 25,046 |
+
+Each row has 387,657 estimates. Under [the stated fallback rule](../lab/agent/TAIL.md#development-screen)
+the unit-weight fit (`w1-b1`) qualified for a further diagnostic.
+We [recorded that choice](../lab/agent/tail_choice.json) before
+counting any of the new test requests. The previous dual-format fit
+is `w0-b1` here. All 19 control files reproduced exactly.
+
+### Independent results
+
+The new calibration met the **independent** average-error targets,
+including for Kimi. Across 1,103 Chinese passages and 2,048 recent
+ACL abstracts, all 38 profile and collection pairs stayed below 5%,
+up from 32 with the dual-format fit. The extra-text fit reduced
+total WAPE on those inputs from 3.86% to 3.12%. Its largest individual
+profile and collection result was 4.45%. On the 128 other search
+questions, all 19 profiles passed for each format and both metrics.
+These are from the same shard as the first search check.
+
+| Test, 19 profiles together | Dual-format | Extra texts | Reduction in points, 95% interval |
+|---|---:|---:|---:|
+| Chinese reading passages | 4.16% | 3.19% | 0.88–1.07 |
+| Academic abstracts | 3.53% | 3.04% | 0.45–0.52 |
+| JSON search growth | 3.00% | 2.55% | 0.32–0.57 |
+| Literal search growth | 3.47% | 3.00% | 0.34–0.60 |
+| Final JSON request sampled once | 2.65% | 2.17% | 0.37–0.59 |
+| Final literal request sampled once | 3.27% | 2.80% | 0.35–0.59 |
+
+Each interval uses 10,000 paired resamples by text or question.
+We checked 59,869 document counts against full Tocolo. Full and
+streamed counts also matched the new search references at 43,776
+request boundaries. The article splits come from
+[CMRC 2018](https://huggingface.co/datasets/hfl/cmrc2018) and
+[the ACL abstracts collection](https://huggingface.co/datasets/ymoslem/acl-abstracts).
+The calibration included CMRC training passages and abstracts from
+[CSAbstruct](https://huggingface.co/datasets/allenai/csabstruct).
+We excluded exact repeats. Related passages or abstracts can still
+share vocabulary and subject matter.
+
+Large undercounts on the two document sets fell from 604 to 484.
+By source the story differs. There were 148 fewer among Chinese
+passages and 28 more among the abstracts. Large overcounts fell from
+2,336 to 904. On the search updates, the count of shortfalls over
+10% stayed at nine for JSON and six for literal. For sampled final
+JSON requests there were **288 undercounts of at least 512 tokens**,
+up from 241. The largest went from 7,093 tokens to 9,128.
+
+**Keep the two fits in the lab.** For search previews the extra
+training data look promising. Extra weight on the hardest training
+examples led to more large overcounts. Neither change solves the
+problem of protecting a hard limit. There is no additional computation
+per estimate for these weight changes. We have not timed the new
+coefficients on these inputs.
+
+[Development screen](../lab/agent/results/tail/screen.csv) ·
+[Held-out summary](../lab/agent/results/tail/summary.csv) ·
+[By tokenizer](../lab/agent/results/tail/test.csv) ·
+[Paired differences](../lab/agent/results/tail/intervals.csv)

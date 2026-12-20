@@ -86,7 +86,8 @@ def label(name, jobs):
             v = family_eval.call(i, "regular", inputs(name), False)
             np.testing.assert_array_equal(v, y, err_msg=f"{name}/{i}")
         put(path(name, i), y.tobytes())
-    print("labeled", name, n * len(EXACT), flush=True)
+    boundaries = STEPS + 1 if name in src.FORMATS else 1
+    print("labeled", name, n * len(EXACT) * boundaries, "counts", flush=True)
 
 
 def meta(train):

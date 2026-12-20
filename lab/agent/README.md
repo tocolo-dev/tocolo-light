@@ -547,3 +547,45 @@ commands for separate phases. Each step checks previous hashes.
 Regenerate the reports with `search_truth.py check` and
 `search_eval.py report`. The [target counts](search_truth.json) are
 frozen separately from [the estimates](search_predictions.json).
+
+## Check whether calibration can reduce large undercounts
+
+The [plan](TAIL.md) separates counts for training, earlier development
+results and the new evaluation. Download the five
+[versioned input files](tail_sources.json) to
+`target/climb/cache/agentlab/risk/<name>.parquet`, matching each name
+field exactly. The reader verifies the byte length and checksum.
+Keep the [earlier search shard](search_cases.json) in place.
+The new training examples come only from
+[CSAbstruct](https://huggingface.co/datasets/allenai/csabstruct) and
+[CMRC 2018](https://huggingface.co/datasets/hfl/cmrc2018) training
+splits. The latter's validation and test inputs and the
+[ACL abstracts](https://huggingface.co/datasets/ymoslem/acl-abstracts)
+are used for evaluation only.
+
+```sh
+python3 lab/agent/tail_inputs.py stage
+python3 lab/agent/tail_inputs.py reserve
+python3 lab/agent/tail_labels.py label --jobs 18
+python3 lab/agent/tail_fit.py fit --jobs 18
+python3 lab/agent/tail_screen.py score --jobs 18
+python3 lab/agent/tail_labels.py label --test --jobs 18
+python3 lab/agent/tail_eval.py score --jobs 6
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+Add `--observe` to the fit for the macOS CPU diagnostic. The fit
+reuses the 19-profile design and performs 171 optimizations. The
+`w` number is the weight on added texts and `b` is the multiplier
+on underestimates identified by the earlier fit on training rows.
+`w0-b1` reproduces `all4-1`. The [selection file](tail_choice.json)
+records whether any candidate met the development criteria. The
+[final test](results/tail/summary.csv) includes the choice even
+when it failed those criteria.
+
+Use `--key cmrc`, `--key acl`, `--key records` and `--key plain` with
+`tail_labels.py label --test` for separate phases. Each of the two
+search runs assigns small batches of questions to workers so the
+slower tokenizers can use multiple cores without splitting a request.
+Reproduce the reports with `tail_screen.py report` and
+`tail_eval.py report`. Raw text and research tables stay local.

@@ -11,8 +11,10 @@ For [growing agent requests](docs/agent-counting.md), keep a checkpoint
 and count just the new text. Across [19 tokenizer profiles](docs/agent-counting.md#does-one-training-recipe-work-for-19-profiles)
 on 128 held-out coding issues, weighted error on new tokens was 1.28%
 in compact JSON and 1.40% on the same updates as literal text. Adding
-bytes divided by four gave 19.90% and 17.72% error. These are averages.
-Use the full exact stream to enforce a hard limit.
+bytes divided by four gave 19.90% and 17.72% error. For [128 search
+histories](docs/agent-counting.md#would-this-work-for-a-search-agent)
+the same rolling estimator had 2.79% and 3.28% error. These are
+averages. Use the full exact stream to enforce a hard limit.
 
 On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
 averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.

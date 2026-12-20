@@ -1204,6 +1204,152 @@ def search():
     print("checked search", len(ctl), "controls", len(err), "accuracy rows")
 
 
+def tail():
+    train = metadata("tail_training.json")
+    held = metadata("tail_cases.json")
+    extra = metadata("tail_labels.json")
+    fit = metadata("tail_fits.json")
+    choice = metadata("tail_choice.json")
+    test = metadata("tail_references.json")
+    final = metadata("tail_predictions.json")
+    root = RESULTS / "tail"
+    assert train["plan"] == sha("TAIL.md") and train["sources"] == sha(
+        "tail_sources.json"
+    )
+    assert train["family"] == fit["control"] == sha("family_fit.json")
+    assert train["coding"] == sha("prospect_cases.json") and train["search"] == sha(
+        "search_cases.json"
+    )
+    assert sum(train["counts"].values()) == 3982 and held["heldout"]["eligible"] == 141
+    assert held["training"] == extra["sources"] == sha("tail_training.json")
+    assert choice["reservation"] == test["sources"] == sha("tail_cases.json")
+    assert choice["fit"] == sha("tail_fits.json") and fit["calibration"] == sha(
+        "tail_labels.json"
+    )
+    assert final["reference"] == sha("tail_references.json")
+    assert final["selection"] == test["choice"] == sha("tail_choice.json")
+    assert final["worker"] == test["worker"] == extra["worker"]
+    assert choice["screen"] == sha("results/tail/screen.csv") and choice["all"] == sha(
+        "results/tail/development.csv"
+    )
+    profiles = set(metadata("family_labels.json")["profiles"])
+    assert profiles == set(extra["counts"]["train"])
+    assert len(fit["tables"]) == 9
+    for p in fit["tables"].values():
+        assert set(p) == profiles
+    control = "w0-b1"
+    chosen = choice["choice"]
+    assert fit["tables"][control] == metadata("family_fit.json")["tables"]
+    dev = rows(root, "development")
+    screen = index(rows(root, "screen"), "variant")
+    assert len(dev) == len(index(dev, "group", "profile", "variant", "metric")) == 1900
+    base = screen[control,]
+    valid = []
+    for (k,), r in screen.items():
+        other = [
+            v
+            for v in dev
+            if v["variant"] == k and v["group"] not in ("records", "plain")
+        ]
+        assert (
+            len(other) == 114 and sum(int(v["observations"]) for v in other) == 387657
+        )
+        assert int(r["passed"]) == sum(float(v["wape"]) <= 5 for v in other)
+        assert int(r["under"]) == sum(int(v["under10"]) for v in other)
+        assert int(r["over"]) == sum(int(v["over10"]) for v in other)
+        assert float(r["worst"]) == max(float(v["wape"]) for v in other)
+        stable = float(r["text_wape"]) <= float(base["text_wape"]) + 0.1
+        for g, m in product(["records", "plain"], ["delta", "end"]):
+            a = [
+                v
+                for v in dev
+                if v["variant"] == k and v["group"] == g and v["metric"] == m
+            ]
+            assert len(a) == 19
+            col = g + "_" + m
+            w = 100 * sum(int(v["error"]) for v in a) / sum(int(v["tokens"]) for v in a)
+            assert abs(w - float(r[col])) < 1e-6
+            assert float(r[col + "_max"]) == max(float(v["wape"]) for v in a)
+            stable = (
+                stable
+                and float(r[col]) <= float(base[col]) + 0.1
+                and float(r[col + "_max"]) < 2
+            )
+        good = (
+            stable
+            and int(r["passed"]) == 114
+            and 5 * int(r["under"]) <= 4 * int(base["under"])
+            and 10 * int(r["over"]) <= 11 * int(base["over"])
+        )
+        assert int(r["stable"]) == stable and int(r["pass"]) == good
+        if k in fit["tables"] and k != control and stable:
+            valid.append(r)
+    winners = [r for r in valid if int(r["pass"])]
+    assert choice["passed"] == bool(winners)
+    if winners:
+        best = min(winners, key=lambda r: (int(r["under"]), float(r["text_wape"])))
+    else:
+        best = min(valid, key=lambda r: (-int(r["passed"]), int(r["under"])))
+    assert chosen == best["variant"]
+    data = rows(root, "test")
+    assert (
+        len(data)
+        == len(index(data, "group", "profile", "variant", "metric"))
+        == 19 * 6 * 4
+    )
+    for r in data:
+        g, i = r["group"], r["profile"]
+        assert i in test["counts"][g] and i in final["output"][g]
+        assert r["variant"] in ("original", "bytes4", control, chosen)
+        n = (
+            held[g]["n"]
+            if g in ("acl", "cmrc")
+            else 128 * (8 if r["metric"] == "delta" else 1)
+        )
+        assert n == int(r["observations"])
+    summaries = index(rows(root, "summary"), "group", "variant", "metric")
+    assert len(summaries) == 28
+    for (g, k, m), r in summaries.items():
+        names = ("cmrc", "acl") if g == "combined" else (g,)
+        a = [
+            v
+            for v in data
+            if v["group"] in names and v["variant"] == k and v["metric"] == m
+        ]
+        assert len(a) == int(r["pairs"]) == 19 * len(names)
+        assert int(r["passed"]) == sum(float(v["wape"]) <= 5 for v in a)
+        for f in (
+            "observations",
+            "tokens",
+            "error",
+            "bias",
+            "under10",
+            "over10",
+            "under512",
+        ):
+            assert int(r[f]) == sum(int(v[f]) for v in a)
+        assert float(r["worst_wape"]) == max(float(v["wape"]) for v in a)
+        assert int(r["worst"]) == max(int(v["worst"]) for v in a)
+        assert abs(float(r["wape"]) - 100 * int(r["error"]) / int(r["tokens"])) < 1e-6
+    ci = index(rows(root, "intervals"), "group", "metric", "effect")
+    assert len(ci) == 18
+    for (g, m, key), r in ci.items():
+        a = summaries[g, control, m]
+        b = summaries[g, chosen, m]
+        assert int(r["resamples"]) == 10000 and float(r["low"]) <= float(r["high"])
+        v, d = ("error", "tokens") if key == "wape" else (key, "observations")
+        assert int(r["denominator"]) == int(a[d]) == int(b[d])
+        assert int(r["difference"]) == int(b[v]) - int(a[v])
+        assert (
+            abs(
+                float(r["change_pp"])
+                - 100 * int(r["difference"]) / int(r["denominator"])
+            )
+            < 1e-6
+        )
+    print("checked", len(dev), "development and", len(data), "new tail results")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -1228,6 +1374,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    tail()
     search()
     families()
     anchor()
