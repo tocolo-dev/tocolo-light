@@ -43,13 +43,13 @@ def measured(row, k, truth, pred):
     )
 
 
-def summary():
+def summary(choices, prefix):
     import csv
     import statistics
 
     report = []
-    all_rows = list(csv.DictReader((REPORT / "adapt_screen.csv").open()))
-    for k in CHOICES:
+    all_rows = list(csv.DictReader((REPORT / (prefix + "_screen.csv")).open()))
+    for k in choices:
         for i in (*map(str, MODELS), "pooled"):
             rows = [
                 r
@@ -86,10 +86,10 @@ def summary():
                         "worst_under": max(int(r["largest_under"]) for r in sub),
                     }
                 )
-    csv_out("adapt_summary.csv", report, REPORT)
+    csv_out(prefix + "_summary.csv", report, REPORT)
 
 
-def screen(jobs):
+def screen(jobs, choices=CHOICES, prefix="adapt"):
     fit.verify()
     rows = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -119,7 +119,7 @@ def screen(jobs):
 
             import itertools
 
-            for result in pool.map(part, itertools.product(MODELS, CHOICES)):
+            for result in pool.map(part, itertools.product(MODELS, choices)):
                 rows.extend(result)
 
         for tag, panel in DEV.items():
@@ -129,8 +129,8 @@ def screen(jobs):
                 texts = json.loads(source.STUDY.path(g).read_bytes())
                 truth = {i: {"truth": source.STUDY.answers(i, g)["y"]} for i in MODELS}
                 run(tag + "_" + g, None, truth, text=texts)
-    csv_out("adapt_screen.csv", rows, REPORT)
-    summary()
+    csv_out(prefix + "_screen.csv", rows, REPORT)
+    summary(choices, prefix)
 
 
 if __name__ == "__main__":

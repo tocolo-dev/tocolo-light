@@ -111,6 +111,8 @@ class Panel:
     episodes: Callable = episodes
     methods: tuple = APPEND
     whole: tuple = WHOLE
+    steps: int = STEPS
+    seeded: tuple = SEEDED
 
 
 FIRST = Panel()
@@ -121,7 +123,7 @@ def predictions(i, k, panel=FIRST):
         assert n == ISSUES
         assert cmd("seed", 1) > 0 and cmd("advance", 1) > 0
         values = cmd("values", 0)
-        seq = np.asarray(values, dtype=np.int64).reshape(STEPS + 1, n).T
+        seq = np.asarray(values, dtype=np.int64).reshape(panel.steps + 1, n).T
         assert np.all(seq > 0)
         if k in panel.whole:
             assert cmd("whole", 1) > 0
@@ -134,13 +136,15 @@ def label(i, panel=FIRST):
     meta = panel.definition(i)
     labels = panel.verify(i)
     y = np.array([[entry[0] for entry in row] for row in labels], dtype=np.int64)
-    assert y.shape == (ISSUES, STEPS + 1) and (np.diff(y) > 0).all()
+    assert y.shape == (ISSUES, panel.steps + 1) and (np.diff(y) > 0).all()
     observed = json.loads(
         subprocess.check_output(
             [panel.exe, "hf_ids:" + model(i), *panel.paths(i, "hf")]
         )
     )
-    assert len(observed) == ISSUES and all(len(row) == STEPS + 1 for row in observed)
+    assert len(observed) == ISSUES and all(
+        len(row) == panel.steps + 1 for row in observed
+    )
     hf_ids = np.asarray(
         [
             [a[1] == b[1] for a, b in zip(row, other, strict=True)]
@@ -163,7 +167,7 @@ def label(i, panel=FIRST):
             np.testing.assert_array_equal(v, y, err_msg=k)
         if k == "hf":
             np.testing.assert_array_equal(v, hf_counts)
-        if k in SEEDED:
+        if k in panel.seeded:
             np.testing.assert_array_equal(v[:, 0], y[:, 0], err_msg=k)
         values[k] = v
         print("checked", model(i), k, flush=True)
@@ -181,7 +185,7 @@ def read(i, panel=FIRST):
     assert data["meta"] == panel.definition(i)
     values = {k: np.array(v) for k, v in data["counts"].items()}
     assert set(values) == {"truth", "hf_id_match", *panel.methods}
-    assert {v.shape for v in values.values()} == {(ISSUES, STEPS + 1)}
+    assert {v.shape for v in values.values()} == {(ISSUES, panel.steps + 1)}
     y = values["truth"]
     assert np.array_equal(y, values["regular"]) and np.array_equal(y, values["stream"])
     return values

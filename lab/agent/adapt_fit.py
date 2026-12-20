@@ -32,6 +32,13 @@ def original(i):
 
 
 def path(k):
+    if k.startswith("mix-"):
+        assert k[4:] in VARIANTS
+        return ROOT / "mixed" / (k[4:] + ".bin")
+    tag, _, variant = k.partition("-")
+    if tag in {"teacher", "blend", "floor", "band"}:
+        assert variant in VARIANTS
+        return ROOT / tag / (variant + ".bin")
     assert k in VARIANTS or k in ("original", "errors")
     return ROOT / (k + ".bin")
 

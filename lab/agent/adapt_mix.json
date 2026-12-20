@@ -1,0 +1,28 @@
+{
+  "additional_examples": 59373,
+  "additional_bytes": 30089939,
+  "hashes": {
+    "agent": "290fa354b2879946e66b1ee71f55ffa8609db56f5a8903ac2381951ccfbe1118",
+    "training": "abb8c9ae65a1020489c128ef10e2b3e2b6a4008ed068c935209c856ad0e2d004",
+    "tables": {
+      "mix-pair-0.25": "62d94c40d5c7317a826825886f8ed79e683eda5bb248c23f92f1760ddd599223",
+      "mix-pair-1": "bd3a8db761e5438283b3edd124234c83f667b5d595a155414cbb4c1b03f0f993",
+      "mix-pair-4": "1f10d34295b2867fd4f127d882d517d158a8d1cb7f0cb4b0c0aa1fa2457a50da",
+      "mix-pair-16": "e5c16ef55e3d1bdc16dc651dd41fd4f393f6e37675ae5e6cf56f950eb1cf6b28",
+      "mix-pair-64": "963b8d0988eb334f243b298d52fcb6159f08c5971ca6a69caf5af7df0cfdfa57",
+      "mix-pair-256": "239009aae05536c8df5717b8dc5bbc230ce833c6801fb524d07064774d325fa2",
+      "mix-hash-0.25": "f9c98a0306df4c429cb35aa01322711f9c8fbe6641566d109e71936ef2bee047",
+      "mix-hash-1": "d9d406c4e6aca12f5a96c1f6d413a1a83339b5b86adb79c09daadb4724404bbf",
+      "mix-hash-4": "3c763254b4fb963ebd9e8f3ce05b76ee4def4fa27a38dd2bd282733daa73a5ae",
+      "mix-hash-16": "76b48ad42f8b9a7e143112cca838e77e81e68aa6ef7e980159801a7dfeb9a020",
+      "mix-hash-64": "edca41e448b56d2b389a631a24187fd0534f954c03ef903e4c1f6f9ba973e348",
+      "mix-hash-256": "fcb9d214bf2f6217d48634a498686b604e6404190a64cf2d79034d97bd31fc7b",
+      "mix-all-0.25": "074edbf1e6e6cfb739e295bd6ddafa54452e85bcc965cbbfc1723f138e5a0940",
+      "mix-all-1": "27db653dea552dadb796172191a6e89143b33e90a78d11854d983c7262912ec9",
+      "mix-all-4": "a03c3b3bc455abe5ba522c42c016e34a893a0cf0de3372f454d41716b8d7f68c",
+      "mix-all-16": "b9e4100b949fce7146de530fa19ae862db4a5c5cb8d1997f4f21c81d5d02645a",
+      "mix-all-64": "e105f11356e3eca4f1fdd1c7abd4749198185040ffa7db89834ef5147da0db15",
+      "mix-all-256": "a117891637d2290c3b305a845bd90ac1cf9cc7a9523539ccf238bda29771363d"
+    }
+  }
+}
