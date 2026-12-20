@@ -171,10 +171,16 @@ def timed(
             )
 
 
-def startup(gate):
-    directory = OUT / "activation"
+def startup(
+    gate,
+    *,
+    executable=EXE,
+    stage="activation",
+    policies=("regular", "sel", "specialized", "five"),
+):
+    directory = OUT / stage
     directory.mkdir(exist_ok=True)
-    binary = digest(EXE)
+    binary = digest(executable)
     for i in PILOT:
         path = directory / f"{i}.json"
         if path.exists():
@@ -183,7 +189,7 @@ def startup(gate):
 
         def run(i=i):
             rng = random.Random(39262 + i)
-            samples = {k: [] for k in ("regular", "sel", "specialized", "five")}
+            samples = {k: [] for k in policies}
             for _ in range(9):
                 methods = list(samples)
                 rng.shuffle(methods)
@@ -192,7 +198,7 @@ def startup(gate):
                     # otherwise spend a large fraction of a CPU sample on
                     # overlapping teardown, loading and parallel initialization.
                     time.sleep(0.12)
-                    command = [EXE, k + ":" + model(i)]
+                    command = [executable, k + ":" + model(i)]
                     ns, value = json.loads(subprocess.check_output(command))
                     assert value and ns > 0
                     samples[k].append(ns)

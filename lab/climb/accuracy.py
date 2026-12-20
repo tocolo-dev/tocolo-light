@@ -118,15 +118,18 @@ def bootstrap(name, all_y, counts, ids, comparisons):
     }
 
 
-def assignment(tag):
+def assignment(tag, *, shortlist=None):
     folder = OUT / tag
-    repeat = tag == "repeat"
+    repeat = tag in ("repeat", "short")
     comparisons = (
         ("tier", "five", "six", "sel", "specialized", "bytes4")
         if repeat
         else COMPARISONS
     )
-    prefix = "repeat_" if repeat else ""
+    if tag == "short":
+        assert shortlist
+        comparisons = shortlist
+    prefix = tag + "_" if repeat else ""
     manifest = json.loads((folder / "manifest.json").read_bytes())
     ids = (0,) if tag == "by_size" else EXACT
     archives = [np.load(folder / f"{i}.npz") for i in ids]
@@ -144,7 +147,7 @@ def assignment(tag):
     # for large validation runs. Every row retains its individual denominator.
     for j, g in enumerate(manifest["groups"]):
         span = slice(edges[j], edges[j + 1])
-        name = g.removeprefix("test_").removeprefix("repeat_")
+        name = g.removeprefix("test_").removeprefix("repeat_").removeprefix("short_")
 
         def load(k, span=span):
             return np.stack([a[k][span] for a in archives])
@@ -239,7 +242,11 @@ def assignment(tag):
                         }
                     )
         if tag == "heldout" or repeat:
-            source_dir = "replication" if repeat else "reserve"
+            source_dir = {
+                "heldout": "reserve",
+                "repeat": "replication",
+                "short": "short_inputs",
+            }[tag]
             sources = json.loads((OUT / source_dir / f"{name}-ids.json").read_bytes())
             intervals[name] = bootstrap(name, y, known, sources, comparisons)
             category = np.array([row[0] for row in sources])

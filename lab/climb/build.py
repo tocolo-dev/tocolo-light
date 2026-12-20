@@ -60,8 +60,14 @@ def build():
     for p in (PROJECT / "build.rs", *(PROJECT / "src").rglob("*")):
         if p.is_file():
             raw = p.read_bytes()
-            if p == PROJECT / "src/v3/specialized.rs":
-                raw = control("src/v3/specialized.rs")
+            if p.name == "segmented.rs":
+                continue
+            if p.relative_to(PROJECT).as_posix() in {
+                "src/v3/mod.rs",
+                "src/v3/experimental.rs",
+                "src/v3/specialized.rs",
+            }:
+                raw = control(p.relative_to(PROJECT).as_posix())
             if p == PROJECT / "src/v3/mod.rs":
                 raw += b"\n#[allow(missing_docs)]\npub mod indexed;\n"
             put(core / p.relative_to(PROJECT), raw)

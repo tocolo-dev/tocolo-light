@@ -41,3 +41,7 @@ lto = true
 [[example]]
 name = "corpus_total"
 required-features = ["v3"]
+
+[[example]]
+name = "segmented"
+required-features = ["experimental"]

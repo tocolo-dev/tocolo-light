@@ -13,12 +13,13 @@ def build():
     verify_export()
     source = OUT / "bench-core"
     core = OUT / "short-core"
-    for p in source.rglob("*"):
+    put(core / "Cargo.toml", (source / "Cargo.toml").read_bytes())
+    for p in (PROJECT / "build.rs", *(PROJECT / "src").rglob("*")):
         if p.is_file():
             raw = p.read_bytes()
-            if p == source / "src/v3/mod.rs":
+            if p == PROJECT / "src/v3/mod.rs":
                 raw += b"\n#[allow(missing_docs)] pub mod packed;\n"
-            put(core / p.relative_to(source), raw)
+            put(core / p.relative_to(PROJECT), raw)
     put(
         core / "src/v3/packed.rs",
         (HERE / "indexed.rs").read_bytes() + b"\npub mod segments;\n",

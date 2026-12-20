@@ -35,6 +35,8 @@ mod editable;
 #[cfg(feature = "experimental")]
 pub mod experimental;
 #[cfg(feature = "experimental")]
+mod segmented;
+#[cfg(feature = "experimental")]
 mod specialized;
 
 /// Identifier for the third generation of unified raw-text scoring tables.

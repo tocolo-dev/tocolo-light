@@ -26,6 +26,7 @@ STAGES = (
     "corpus",
     "replication",
     "controls",
+    "short",
 )
 EXPECTED = {
     "profiles": 12,
@@ -42,6 +43,7 @@ EXPECTED = {
     "corpus": 3,
     "replication": 16,
     "controls": 3,
+    "short": 16,
 }
 
 
@@ -148,6 +150,7 @@ def table(folder, stage, history, times, strict=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--short", action="store_true", help="Include the third sample")
     parser.add_argument("--partial", action="store_true", help="Display progress only")
     parser.add_argument(
         "--controls", action="store_true", help="Include aggregate controls"
@@ -171,6 +174,8 @@ def main():
     records = []
     logs = []
     for stage in EXPECTED:
+        if stage == "short" and not args.short:
+            continue
         if stage == "controls" and not args.controls:
             continue
         if stage == "replication" and not args.replication:
@@ -183,12 +188,16 @@ def main():
         logs.extend(gs)
         print(stage, len(gs), len(rs))
     cold = []
-    for p in sorted((OUT / "activation").glob("*.json")):
+    launches = sorted((OUT / "activation").glob("*.json"))
+    if args.short:
+        launches.extend(sorted((OUT / "first_count").glob("*.json")))
+    for p in launches:
         d = json.loads(p.read_bytes())
+        stage = "startup" if p.parent.name == "activation" else "first_count"
         logs.append(
             {
-                "stage": "startup",
-                "group": "startup",
+                "stage": stage,
+                "group": stage,
                 "model": d["model"],
                 "index": 0,
                 **check(d, times, history),
@@ -225,10 +234,12 @@ def main():
     info.update(accepted=len(logs), discarded=sum(v["discarded"] for v in logs))
     print(info)
     if not args.partial:
-        assert len(cold) == 16
+        assert len(cold) == (32 if args.short else 16)
         write_csv("timings.csv", records)
         write_csv("monitor.csv", logs)
-        write_csv("activation.csv", cold)
+        write_csv("activation.csv", cold[:16])
+        if args.short:
+            write_csv("first_count.csv", cold[16:])
         write_json("load.json", info)
 
 

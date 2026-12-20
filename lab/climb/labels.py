@@ -68,9 +68,11 @@ def inputs(group):
         return [REVIEW / "fresh" / f"{group}.json"]
     if group == "edits":
         return [REVIEW / "edit_holdout/texts.json"]
-    if group.startswith(("test_", "repeat_")):
-        name = group.split("_", 1)[1]
-        folder = "replication" if group.startswith("repeat_") else "reserve"
+    if group.startswith(("test_", "repeat_", "short_")):
+        kind, name = group.split("_", 1)
+        folder = {"test": "reserve", "repeat": "replication", "short": "short_inputs"}[
+            kind
+        ]
         manifest = json.loads(
             (Path(__file__).with_name(folder + ".json")).read_bytes()
         )["inputs"][name]
