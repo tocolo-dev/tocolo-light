@@ -9,6 +9,9 @@ estimator. Only one family needs to be resident at a time.
 
 ## Try the Rust counter
 
+For 128 KiB per family, see the [Pair128 example](#a-single-small-scorer-per-profile).
+The instructions below cover Compact, the larger counter.
+
 Use a locally generated pack from a trusted source. The file name alone
 does not identify the family. The loader validates the header and size
 but does not authenticate scores. Check the digest against
@@ -258,9 +261,13 @@ python3 "$c/screening.py" build
 python3 "$c/ordered.py" build
 python3 "$c/link.py"
 python3 "$c/stand_run.py" score
+python3 "$c/lines.py"
+python3 "$c/profile_bound.py"
+python3 "$c/pair_check.py" build
+python3 "$c/pair_check.py" check
 ```
 
-The [Rust kernel](plain.rs) lives only in the lab. Each pack has an
+The [prototype](plain.rs) supports all five layouts. Each pack has an
 eight-byte header, with the letter P, three bit widths (zero means absent),
 the family ID and three zeros. The base bytes are unsigned with a bias of 64.
 Adjustments are signed bytes. See [pack hashes](plain_packs.json).
@@ -274,6 +281,19 @@ cd target/climb/cache
 shasum -a 256 plain/o200k-plain48.tlp
 printf '%s' 'Count these words once.' | plain-cli/target/release/plain plain/o200k-plain48.tlp
 cd ../../..
+```
+
+The 128 KiB layout also works with the Rust core's optional
+[`Pair128`](../../src/v3/pair128.rs) estimator. The parity check runs
+the current source in a separate Rust worker, checks the metadata, and
+compares counts with the prototype. The [example](../../examples/pair128.rs)
+reads the pack once and accepts any number of UTF-8 files. Omit the files
+to read stdin as one string. Check the digest before using any pack.
+
+```sh
+pack=target/climb/cache/plain/o200k-plain128.tlp
+shasum -a 256 "$pack"
+cargo run --offline --locked --release --features experimental --example pair128 -- "$pack" README.md docs/first-pass.md
 ```
 
 ### Timing with a quiet host

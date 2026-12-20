@@ -3,15 +3,17 @@
 **Research branch.** Use full Tocolo with a supported exact tokenizer for
 one final prompt or a hard context limit. Light can save work when screening
 many candidates or previewing long contexts. The Rust-only
-[Compact experiment](examples/compact.rs) uses 2.06 MiB of coefficients
-per active tokenizer family. Packs stay local. Existing defaults and
-bindings are unchanged.
+[Pair128 experiment](examples/pair128.rs) borrows 128 KiB of coefficients
+for one tokenizer family. Packs stay local. Existing defaults and bindings
+are unchanged.
 
-In the [first-pass comparison](docs/first-pass.md), Compact met both goals
-(10× faster than exact counting and at most 5% weighted absolute error)
-on multilingual commands and mixed text across all four timed profiles.
-It fell short on short prompts and English intent queries. The older
-36 MiB Segmented estimator was more accurate overall. See the
+On the [seventh draw](docs/first-pass.md#first-pass-on-the-seventh-draw),
+its prototype averaged 213 ns per string on a first pass over 768
+forum posts and replies averaging 1,458 bytes for GPT-5.5. Exact counting
+took 5,659 ns. Weighted absolute error was 3.35%. Short questions are a
+weak spot. The [Compact experiment](examples/compact.rs) uses 2.06 MiB
+per active family and did better on short requests. The older 36 MiB
+Segmented estimator was more accurate overall. See the
 [lab instructions](lab/cache/README.md) and the
 [earlier release assessment](docs/release-assessment.md).
 

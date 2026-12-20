@@ -1,10 +1,11 @@
 # What does a first count cost?
 
-**Compact makes a much stronger case for bulk estimates.** On a first pass over
-mixed chat, forum and SQL inputs, it took **232 ns per string** for GPT-5.5.
-The previous Segmented estimator took 715 ns and exact Tocolo took 3,659 ns.
-Compact's weighted error rose from Segmented's 1.78% to 2.64%. For a single
-short prompt with a loaded tokenizer, exact counting remains my choice.
+**Use Pair128 to preview many longer texts. Keep full Tocolo for the
+final count.** On 768 replies and forum posts for GPT-5.5 the 128 KiB
+prototype took **213 ns per string** with 3.35% weighted absolute error.
+The older 36 MiB estimator took 962 ns with 1.63% error. Exact counting
+took 5,659 ns. The [same comparison on short questions](#where-the-small-scorer-makes-mistakes)
+shows why a single fast heuristic is hard to recommend for every input.
 
 These are local Rust measurements on an Apple M5 Max. A first pass means
 the first trip through a set of previously uncounted strings with a newly
@@ -410,3 +411,80 @@ The paired interval for Compact minus 128 KiB on the Rust panel spans
 [Intervals](../lab/cache/results/standalone_intervals.json) ·
 [Languages and projects](../lab/cache/results/standalone_sources.csv) ·
 [Worst misses](../lab/cache/results/standalone_extremes.csv)
+
+### A single call after unrelated work
+
+Here the caller already has a counter. Read 32 MiB of unrelated data
+before **every** timed count. For each of the first 96 shuffled inputs
+take the median duration over nine rotations, then average those medians.
+The last column gives the range of speedups across the four profiles.
+The timings in the other columns are for GPT-5.5.
+
+| Text | Exact | Segmented | Compact | Plain 128 KiB | 128 KiB vs exact |
+|---|---:|---:|---:|---:|---:|
+| Replies and forum posts | 10.73 µs | 2.34 µs | 1.73 µs | **0.67 µs** | 16.0–21.4× |
+| Passages | 35.79 µs | 2.01 µs | 1.39 µs | **0.57 µs** | 49.6–67.1× |
+| Rust files | 50.76 µs | 5.62 µs | 3.84 µs | **1.12 µs** | 45.4–56.3× |
+| Dialogues | 38.94 µs | 6.30 µs | 4.18 µs | **1.17 µs** | 32.7–40.3× |
+| Requests | 3.08 µs | 0.76 µs | 0.65 µs | **0.36 µs** | 8.6–12.1× |
+| Questions | 2.40 µs | 0.34 µs | 0.28 µs | **0.20 µs** | 11.9–14.4× |
+
+The 128 KiB scorer reached 10× in 16 of 16 longer-text comparisons,
+Compact in 10, and Segmented in 6. Median time saved versus Compact
+was 67%, up from 30% on a first traversal. The 80 KiB version was
+faster still on these GPT-5.5 rows but missed three accuracy targets.
+For replies and posts, 128 KiB took 260 ns without a deliberate read,
+318 ns after 8 MiB and 669 ns after 32 MiB. [All three settings](../lab/cache/results/standalone_isolated.csv)
+include clock overhead. The bytes ÷ 4 control measured about 15 ns after
+32 MiB on this panel. None of the figures include the unrelated read.
+
+### How much of the table is active?
+
+All four estimators below used **1,120,046 score lookups** to process
+the same 768 replies and forum posts. Their addresses differed sharply.
+The [address replay](../lab/cache/lines.py) also recomputed every estimate
+for GPT-5.5 and checked it against the Rust results.
+
+| Scorer | Median lines for one text | Distinct lines in first 16 texts | Distinct lines in all 768 | Active data | Pages |
+|---|---:|---:|---:|---:|---:|
+| Segmented | 691.5 | 6,279 | 47,020 | 5.74 MiB | 1,327 |
+| Compact | 547.5 | 5,113 | 8,410 | 1.03 MiB | 68 |
+| Plain 128 KiB | 354 | 612 | 730 | 91.25 KiB | 8 |
+| Plain 80 KiB | 163 | 228 | 346 | 43.25 KiB | 5 |
+
+A line is 128 bytes here. Pages are 16 KiB. These [modeled addresses](../lab/cache/results/lines.csv)
+assume a page-aligned start for the scores, excluding the header. They
+count a line once even if it gets evicted and reloaded. On all four
+longer panels the 128 KiB version touched between 655 and 795 lines,
+about 82–99 KiB. That makes a better fit in the 128 KiB L1 data cache
+on this CPU plausible. Text, stack and other activity still share it.
+
+### Can one answer serve every tokenizer?
+
+Even an ideal model-independent estimate would fail the 5% goal on
+each of these six workloads for at least one of the 19 profiles.
+For a pair of tokenizers, add up the absolute difference between their
+counts for each text. Divide by the sum of the two token totals.
+By the triangle inequality, at least one tokenizer must see WAPE that
+high if both get the same estimate. The [strongest pairwise lower bound](../lab/cache/results/profile_bound.csv)
+ranges from 6.82% on requests to 32.58% on passages.
+
+Even among just the four timed profiles, GPT-5.5 and Gemma 4 counted
+333,417 and 399,240 tokens respectively on the Rust files. This gives
+a floor of 8.98% on the worse of those two errors. Callers can select
+the family once when constructing a counter and pass plain strings
+after that. All families use the same code.
+
+### Trying the scorer in Rust
+
+[Pair128](../src/v3/pair128.rs) is the Rust version of the 128 KiB
+prototype under the opt-in `experimental` feature. It borrows the
+128 KiB plus an eight-byte header without copying, uses safe Rust and
+allocates nothing per count. The [parity check](../lab/cache/pair_check.py)
+matched **123,405 estimates** across the sixth and seventh draws,
+synthetic runs and boundary cases. It checked the family, method, mode
+and byte metadata as well. The earlier Compact and Segmented results on
+the seventh draw stayed identical. The numbers above were measured on
+the frozen prototype. To try the integrated version locally, see
+[the example](../lab/cache/README.md#a-single-small-scorer-per-profile).
+The coefficient files are development artifacts and stay outside Git.

@@ -1,0 +1,13 @@
+group,profiles,left,right,left_tokens,right_tokens,absolute,min_worst_wape
+questions,4,llama4,qwen4,6673,6588,675,5.090114
+questions,19,mistral-legacy,command-a-plus,11799,6425,5374,29.488586
+requests,4,o200k,gemma4,35285,36010,989,1.387194
+requests,19,mistral-legacy,command-a-plus,39904,34810,5094,6.817999
+chunks,4,o200k,gemma4,231712,240119,8917,1.889872
+chunks,19,mistral-legacy,command-a-plus,262566,228250,34316,6.991622
+passages,4,o200k,qwen4,216030,218567,24077,5.540075
+passages,19,mistral-legacy,command-a-plus,403094,204964,198130,32.584063
+code,4,o200k,gemma4,333417,399240,65823,8.984149
+code,19,mistral-legacy,command-a-plus,430105,327543,102562,13.536893
+dialogues,4,o200k,gemma4,281123,289042,8397,1.472732
+dialogues,19,mistral-legacy,command-a-plus,318666,276275,42391,7.125244
