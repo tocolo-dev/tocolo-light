@@ -31,6 +31,8 @@ use crate::{Family, UnknownModel, runs, sample::Run};
 use core::fmt;
 
 #[cfg(feature = "experimental")]
+mod editable;
+#[cfg(feature = "experimental")]
 pub mod experimental;
 
 /// Identifier for the third generation of unified raw-text scoring tables.
