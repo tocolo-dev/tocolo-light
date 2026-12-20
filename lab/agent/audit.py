@@ -51,23 +51,38 @@ def pooled(data):
     return sum(float(r["wape_pct"]) * int(r["tokens"]) for r in keep) / total
 
 
-def checks(root, second):
-    manifest = "confirm.json" if second else "issues.json"
+def checks(root):
+    panel = root.name
+    manifest, file, count, whole = {
+        "results": ("issues.json", "truth.json", 18, 9),
+        "confirmation": ("confirm.json", "confirm_truth.json", 24, 9),
+        "residual": ("reserve.json", "reserve_truth.json", 17, 4),
+    }[panel]
     source = metadata(manifest)
-    pins = metadata("confirm_truth.json" if second else "truth.json")
+    pins = metadata(file)
     assert source["steps"] == 8 and source["minimum_seed_bytes"] == 65536
     assert source["all"]["issues"] == 128 and source["timed"]["issues"] == 32
     assert source["all"]["prefix_bytes"]["min"] >= 65536
-    if second:
+    if panel == "confirmation":
         assert source["exclude"] == sha("issues.json")
+    if panel == "residual":
+        assert source["prior"] == sha("confirm.json")
+        packs = metadata("residual_packs.json")
+        assert packs["selection"] == sha("RESIDUAL.md")
+        assert packs["source"] == sha("sparse.rs")
+        assert len(packs["packs"]) == 19
+        assert all(len(v) == 6 for v in packs["packs"].values())
     control = index(rows(root, "controls"), "profile")
     assert len(control) == 5
     for i in PROFILES:
         r, pin = control[str(i),], pins[str(i)]
-        assert r["model"] == pin["model"] and int(r["requests"]) == 1152
+        assert (
+            r["model"] == metadata("truth.json")[str(i)]["model"]
+            and int(r["requests"]) == 1152
+        )
         assert r["truth_hash"] == pin["reference"] and pin["corpus"] == sha(manifest)
         assert all(int(v) == 0 for k, v in r.items() if k.endswith("_differ"))
-        if second:
+        if panel != "results":
             assert pin["encoders"] == sha("truth.json")
     assert pins["10"]["reference"] == pins["11"]["reference"]
     assert len({p["reference"] for p in pins.values()}) == 4
@@ -75,7 +90,7 @@ def checks(root, second):
     raw = rows(root, "accuracy")
     metrics = ("delta", "total", "end", "net")
     methods = {r["method"] for r in raw}
-    assert len(methods) == (24 if second else 18)
+    assert len(methods) == count
     data = index(raw, "profile", "method", "metric")
     assert len(raw) == len(metrics) * len(PROFILES) * len(methods)
     for i, k, op in product(map(str, PROFILES), methods, metrics):
@@ -107,9 +122,13 @@ def checks(root, second):
     small = rows(root, "fragments")
     idx = index(small, "profile", "method", "writes_per_turn")
     keys = {r["method"] for r in small}
-    assert len(idx) == 3 * 5 * len(keys)
-    for i, k, w in product(map(str, PROFILES), keys, ("1", "8", "64")):
+    writes = ("64",) if panel == "residual" else ("1", "8", "64")
+    assert len(idx) == len(writes) * 5 * len(keys)
+    for i, k, w in product(map(str, PROFILES), keys, writes):
         r = idx[i, k, w]
+        if panel == "residual":
+            assert int(r["boundaries"]) == 1152 and int(r["different"]) == 0
+            continue
         ref = data[i, k, "delta"]
         if k in ROLLING or w == "1":
             assert int(r["changed_totals"]) == int(r["max_change"]) == 0
@@ -121,7 +140,7 @@ def checks(root, second):
     budget = index(limits, "operation", "profile", "method", "budget", "reserve_pct")
     for op in ("whole", "append"):
         keys = {r["method"] for r in limits if r["operation"] == op}
-        assert len(keys) == (9 if op == "whole" else len(methods))
+        assert len(keys) == (whole if op == "whole" else len(methods))
         for i, k, b in product(map(str, PROFILES), keys, map(str, CAPS)):
             prev = None
             for p in map(str, RESERVES):
@@ -147,11 +166,9 @@ def checks(root, second):
                 if prev:
                     assert checked >= prev[0] and miss <= prev[1]
                 prev = checked, miss
-    for k in (
-        ["rolling", "correct", "quick2", "pair", "bytes4"]
-        if second
-        else ["rolling", "pair", "bytes4"]
-    ):
+    for k in ["rolling", "correct", "quick2", "three", "pair", "bytes4"]:
+        if k not in methods:
+            continue
         delta = pooled([r for r in raw if r["method"] == k and r["metric"] == "delta"])
         print(root.name, k, "growth WAPE", round(delta, 3))
     return methods
@@ -177,18 +194,25 @@ def parity():
 
 def timing(root):
     loads = rows(root, "guard")
-    assert len(loads) == 2
+    sparse = root.name == "residual"
+    assert len(loads) == (1 if sparse else 2)
     for r in loads:
         assert int(r["accepted"]) == 55 and int(r["discarded"]) >= 0
         assert int(r["builders_peak"]) == int(r["other_tests_peak"]) == 0
         assert float(r["pre_peak"]) <= 0.15 and float(r["background_peak"]) <= 0.18
         assert float(r["max_gap_s"]) <= 0.60
     data = rows(root, "times")
+    if sparse:
+        for r in data:
+            r["operation"] = "update"
     linked = root.name == "integrated"
     op = "writes" if linked else "operation"
     idx = index(data, "profile", "method", op)
     assert (
-        len(data) == {"results": 225, "confirmation": 165, "integrated": 90}[root.name]
+        len(data)
+        == {"results": 225, "confirmation": 165, "integrated": 90, "residual": 55}[
+            root.name
+        ]
     )
     for r in data:
         i, k, mode = r["profile"], r["method"], r[op]
@@ -214,7 +238,10 @@ def timing(root):
                 )
                 < 0.0002
             )
-        if linked:
+        if sparse:
+            rel = float(idx[i, "rolling", mode]["ns"]) / float(r["ns"])
+            assert math.isclose(rel, float(r["vs_rolling"]), rel_tol=2e-4, abs_tol=1e-4)
+        elif linked:
             assert int(r["pushes"]) == int(mode) * 256
         else:
             assert float(r["min_ns"]) <= float(r["ns"]) <= float(r["max_ns"])
@@ -229,10 +256,11 @@ if __name__ == "__main__":
     args = p.parse_args()
     if not __debug__:
         raise RuntimeError("Enable checks")
-    checks(RESULTS, False)
-    checks(RESULTS / "confirmation", True)
+    panels = (RESULTS, RESULTS / "confirmation", RESULTS / "residual")
+    for folder in panels:
+        checks(folder)
     parity()
     if not args.accuracy_only:
-        for folder in (RESULTS, RESULTS / "confirmation", RESULTS / "integrated"):
+        for folder in (*panels, RESULTS / "integrated"):
             timing(folder)
     print("portable checks passed")

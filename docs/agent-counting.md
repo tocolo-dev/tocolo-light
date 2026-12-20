@@ -273,3 +273,49 @@ The 34,560 additional control comparisons for the prior one-shot counter,
 v3 stream and full Tocolo stream also matched. No wrapper or network
 request is needed. The correction and fixed sample caps remain lab
 experiments.
+
+## Can a stream do fewer lookups?
+
+The [sparse experiment](../lab/agent/RESIDUAL.md) keeps the two-byte
+base score for every pair. The primary candidate reads one 64-bit word
+for four base scores. The word contains enough context for three of the
+four signed adjustments. Skip the fourth and increase the other adjustment
+weights by one third when preparing the table. The period is tied to the
+absolute pair position so splitting a turn cannot change the result.
+
+This was the only simple reduction tested that kept WAPE under 5% in
+all 152 profile and workload comparisons on **previously seen** long
+inputs. The 152 comparisons combine eight groups of texts with 19
+profiles. These full scans do not sample. Their mean WAPE rose from
+2.73% to 2.86%. Underestimates by more than 10% rose from 188 to 292
+out of 63,726. Some cheaper alternatives looked attractive on coding
+agents but failed on ordinary text.
+
+We [froze these alternatives](../lab/agent/residual_packs.json) and
+then scored [128 different issues](../lab/agent/reserve.json) with the
+same rules. The median added message was 1,688 bytes. All [exact controls](../lab/agent/results/residual/controls.csv)
+again matched. The [fragment test](../lab/agent/results/residual/fragments.csv)
+verified every turn boundary across the seven rolling scorers and all
+profiles after splitting each addition into 64 pieces.
+
+| Third set of issues | New token WAPE | Worst profile WAPE | Under by more than 10% out of 4,096 |
+|---|---:|---:|---:|
+| Original rolling | 3.12% | 4.85% | 3 |
+| Three of four adjustments | 3.19% | 4.90% | 4 |
+| Double every other adjustment | 3.29% | 4.95% | 5 |
+| Double every other with conditional means | 3.28% | 4.94% | 3 |
+| Triple one in four | 3.66% | 4.74% | 5 |
+| Quadruple one in four | 3.64% | 5.18% | 21 |
+| Triple one in four with a fitted base | 3.67% | 5.31% | 16 |
+| Light v3 stream | 3.69% | 5.91% | 3 |
+| Subtract sampled Pair128 totals | 82.38% | 90.38% | 1,904 |
+| Subtract bytes ÷ 4 | 21.50% | 29.98% | 2,489 |
+
+The [full table](../lab/agent/results/residual/accuracy.csv) shows why
+aggregate error alone is insufficient. A single 45,773-byte terminal
+log added **32,709 Gemma 4 tokens**. Plain rolling reported **26,978**,
+a shortfall of **5,731**. Three of four missed by 5,669. The log contained
+over 2,000 escaped cursor control sequences and over 2,000 escaped line
+breaks. It was also a difficult case for Qwen. In this panel, a 1% reserve
+with a known seed caught all 112 [budget crossings](../lab/agent/results/residual/budgets.csv).
+That says little about risk at other limits, especially one near such a log.
