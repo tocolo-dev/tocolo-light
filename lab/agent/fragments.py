@@ -13,7 +13,7 @@ from traces import ISSUES, REPORT, ROOT, STEPS, episodes
 from truth import MODELS
 
 SPLITS = (1, 8, 64)
-STABLE = ("rolling", "both", "auto", "scan", "legacy")
+STABLE = ("rolling", "both", "both_scan", "auto", "scan", "legacy")
 METHODS = (*STABLE, "pair_add", "bytes_add")
 
 

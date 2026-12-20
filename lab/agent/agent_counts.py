@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "climb"))
@@ -20,7 +21,17 @@ from native import EXE
 from traces import HERE, ISSUES, LAB, MANIFEST, REPORT, ROOT, STEPS, episodes
 from truth import MODELS, root_file, table
 
-WHOLE = ("regular", "sampled", "hf", "pair", "half", "scan", "both", "bytes4", "chars4")
+WHOLE = (
+    "regular",
+    "sampled",
+    "hf",
+    "pair",
+    "half",
+    "scan",
+    "both_scan",
+    "bytes4",
+    "chars4",
+)
 APPEND = (
     "regular",
     "hf",
@@ -32,6 +43,7 @@ APPEND = (
     "auto",
     "rolling",
     "both",
+    "both_scan",
     "legacy",
     "pair_add",
     "exact_add",
@@ -228,13 +240,16 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("op", choices=("score", "report"))
     ap.add_argument("--index", type=int, choices=MODELS)
+    ap.add_argument(
+        "--jobs", type=int, default=1, help="Number of profiles to check concurrently"
+    )
     args = ap.parse_args()
     if not __debug__:
         raise RuntimeError("Enable checks")
     os.environ.pop("TOKENIZERS_PARALLELISM", None)
     verify_export()
     if args.op == "score":
-        for profile in MODELS if args.index is None else (args.index,):
-            label(profile)
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            list(pool.map(label, MODELS if args.index is None else (args.index,)))
     if args.index is None:
         report()

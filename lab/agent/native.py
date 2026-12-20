@@ -59,7 +59,7 @@ def cargo(*args):
 def build():
     stage()
     put(CRATE / "Cargo.lock", (HERE / "Cargo.lock").read_bytes())
-    flags = ["--release", "--locked", "--offline", "-j1"]
+    flags = ["--release", "--locked", "--offline"]
     cargo("clippy", *flags, "--all-targets", "--", "-D", "warnings")
     cargo("test", *flags, "--bin", "cascade")
     cargo("build", *flags, "--bin", "cascade")

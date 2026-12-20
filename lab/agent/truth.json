@@ -1,0 +1,67 @@
+{
+  "0": {
+    "model": "gpt-5.5",
+    "family": "o200k",
+    "encoding": "o200k_base",
+    "source_sha256": "o200k_base",
+    "tokenizers": "0.22.2",
+    "tiktoken": "0.14.0",
+    "config_sha256": "2246c67011479605d0ebef4a2fe06a1f5a2f3a1730d413ff5fc96445770fec2e",
+    "corpus": "a37fbb46b74f0bdd7f4e750a681c275e199815f5ca47ddbff51422453bf2c2df",
+    "all": "f2613a4978477f061eae145f872ee1677d385e9afa5363fb8fdd61d59eabf6ad",
+    "timed": "a4d42c596ebabcae509ba6fcb910bd81efcfdfb16ad3ad9665e70ed4ca860dea",
+    "reference": "cc68062e9d0fecee991ac17b74f2512d44f7227b76b9133288f89abdf3fe6ecd"
+  },
+  "5": {
+    "model": "google/gemma-4-31B-it",
+    "family": "gemma4",
+    "encoding": "tokenizer.json",
+    "source_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "tokenizers": "0.22.2",
+    "tiktoken": "0.14.0",
+    "config_sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "corpus": "a37fbb46b74f0bdd7f4e750a681c275e199815f5ca47ddbff51422453bf2c2df",
+    "all": "09bd27b787b21a5c1e1f00bef44a195343e1d4ab5a418cb2f70c4b655bdfa1f5",
+    "timed": "fbec27aa9de3f86ec413f7d71112228988f92389a6da0db17866431330183ebc",
+    "reference": "6d4fef4a965907717d6dd93f92fd3059fe17e1e68283906786fc77e824b58899"
+  },
+  "8": {
+    "model": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "family": "llama4",
+    "encoding": "tokenizer.json",
+    "source_sha256": "172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4",
+    "tokenizers": "0.22.2",
+    "tiktoken": "0.14.0",
+    "config_sha256": "172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4",
+    "corpus": "a37fbb46b74f0bdd7f4e750a681c275e199815f5ca47ddbff51422453bf2c2df",
+    "all": "85fb4dddb98305308db1d3386699aba5015edc164cebdc136dc9d7ebac6b9ede",
+    "timed": "7b19edd80e662d347393e5b6ea442d0819869e9c02fbbf1e842b6c4d9129c4c8",
+    "reference": "16388dfac99680534500725b90a282fdf62560c084bcf1b9ec7924d9c3ce75bd"
+  },
+  "10": {
+    "model": "Qwen/Qwen3.5-9B",
+    "family": "qwen3.5",
+    "encoding": "tokenizer.json",
+    "source_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "tokenizers": "0.22.2",
+    "tiktoken": "0.14.0",
+    "config_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "corpus": "a37fbb46b74f0bdd7f4e750a681c275e199815f5ca47ddbff51422453bf2c2df",
+    "all": "be5c304dc5888f0217e1d64a01a46cc8fb2b3b150bced300cbe161895d663604",
+    "timed": "f343155185117df01b502fb02269b0feeb7badf04eef888f0c6fddc97ef1a3a7",
+    "reference": "4e8c2b7d014418f6931228b938482860b2ae46640e110801f1a3b67ff56bb502"
+  },
+  "11": {
+    "model": "Qwen/Qwen4-35B-A3B",
+    "family": "qwen4",
+    "encoding": "tiktoken",
+    "source_sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
+    "tokenizers": "0.22.2",
+    "tiktoken": "0.14.0",
+    "config_sha256": "7326e5d54375820e5b322e4cbac31ba9f0f4bf5e6ed275f0b5cdeaa484fc0449",
+    "corpus": "a37fbb46b74f0bdd7f4e750a681c275e199815f5ca47ddbff51422453bf2c2df",
+    "all": "be5c304dc5888f0217e1d64a01a46cc8fb2b3b150bced300cbe161895d663604",
+    "timed": "f343155185117df01b502fb02269b0feeb7badf04eef888f0c6fddc97ef1a3a7",
+    "reference": "4e8c2b7d014418f6931228b938482860b2ae46640e110801f1a3b67ff56bb502"
+  }
+}

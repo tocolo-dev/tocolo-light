@@ -5,6 +5,8 @@ import hashlib
 import json
 import sys
 from array import array
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache, partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "climb"))
@@ -140,13 +142,27 @@ def verify(i):
     return json.loads((ROOT / f"reference-{i}.json").read_bytes())
 
 
-def label(i, data):
-    encode = encoder(i, convert=True)
-    labels = []
-    for j, parts in enumerate(data, 1):
-        labels.append([ids(s, encode) for s in requests(parts)])
-        if j % 16 == 0:
-            print("labelled", model(i), j, flush=True)
+@lru_cache(maxsize=1)
+def reader(i):
+    return encoder(i)
+
+
+def sequence(i, parts):
+    encode = reader(i)
+    return [ids(s, encode) for s in requests(parts)]
+
+
+def sequences(i, data, jobs):
+    if jobs == 1:
+        return [sequence(i, parts) for parts in data]
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        return list(pool.map(partial(sequence, i), data))
+
+
+def label(i, data, jobs=1):
+    if route(i)[0] != "tokenizer.json":
+        encoder(i, convert=True)
+    labels = sequences(i, data, jobs)
     json_out(ROOT / f"reference-{i}.json", labels)
     records = [[x, y[0][0]] for x, y in zip(data, labels, strict=True)]
     for timer in (True, False):
@@ -171,6 +187,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("op", choices=("label", "freeze", "configs"))
     ap.add_argument("--index", type=int, choices=MODELS)
+    ap.add_argument(
+        "--jobs", type=int, default=1, help="Concurrent independent reference episodes"
+    )
     args = ap.parse_args()
     if not __debug__:
         raise RuntimeError("Enable checks")
@@ -183,6 +202,6 @@ if __name__ == "__main__":
     else:
         data = episodes()
         for i in MODELS if args.index is None else (args.index,):
-            label(i, data)
+            label(i, data, args.jobs)
         if args.index is None:
             freeze()

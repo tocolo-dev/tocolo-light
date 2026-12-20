@@ -107,3 +107,90 @@ with the same size and turn thresholds. Exclude every issue in the first
 panel and verify that no final text is duplicated. Do not inspect its
 counts or use its timings to choose parameters. The original panel can
 then be used to screen more frugal sampling methods.
+
+## Reproduce the first panel
+
+Use the environment from the [cache experiments](../cache/README.md).
+The Python labelers use the separately pinned encoding assets, tiktoken
+0.14.0 and Python tokenizers 0.22.2. They never use the Rust worker as
+truth. `pyarrow` reads the raw input. Set `TOCOLO_LIGHT_DATA`, `REVIEW_CACHE`,
+`PYTHONPATH`, and the local tiktoken cache as described there. Disable
+network access during labeling and builds. Verify the [corpus digest](issues.json)
+after downloading to `target/climb/cache/agentlab/openhands-0.parquet`.
+Stage the [second shard](confirm.json) alongside it as `openhands-1.parquet`.
+
+From the project root on the development Mac, independent episodes
+and compiles can use all 18 logical CPUs. The labels and the release
+workers are identical in serial mode. Keep development and timed work
+in separate phases.
+
+```sh
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=18
+python3 lab/agent/traces.py build
+python3 lab/agent/confirm_inputs.py
+TOKENIZERS_PARALLELISM=false python3 lab/agent/truth.py label --jobs 18
+python3 lab/agent/native.py build
+python3 lab/agent/agent_counts.py score --jobs 5
+python3 lab/agent/risk.py
+python3 lab/agent/fragments.py
+python3 lab/agent/grid.py
+```
+
+Use the live observer and `MONITOR` variables in the cache guide for
+the final command. It requires Apple silicon macOS. Do not run this at
+the same time as development work. Rerun the report without timing by
+replacing `measure` with `report`. Do not mix binaries, data, host
+observer sessions with overlapping timestamps, or harness versions.
+
+```sh
+python3 lab/agent/agent_times.py measure
+```
+
+The separate [worker](native.py) links [Tokenizers 1.0.0](Cargo.lock).
+Its [encode_into path](https://github.com/huggingface/tokenizers/blob/v1.0.0/tokenizers/tk-encode/src/tokenizer/pipeline/mod.rs)
+is for single requests with reusable output. Measure the counts
+produced by the Rust implementations, without Python binding costs.
+The per-message JSON is held locally, independently of the worker.
+The [reference hashes](truth.json) record both converted encodings and
+original model files. For tiktoken the ordinary merge ranks and regex
+are translated to the ByteLevel serialization in [truth.py](truth.py).
+This is a local conversion, with no claim of provider support.
+
+## Reading the reports
+
+Use [accuracy.csv](results/accuracy.csv) for each profile. Each error
+rate divides the sum of absolute token differences by the sum of the
+corresponding true counts. Rows called `delta` compare the changes in
+successive counts over 1,024 additions. `total` compares all 1,024
+resulting requests. `net` compares the net growth from start to finish
+over 128 sessions. `end` compares the final 128 requests. A sampled
+counter can estimate a total accurately while its sample locations move
+enough to make differences unreliable. Keep negative changes in the data.
+
+`pair` and `half` recount the entire request with two sampling budgets.
+`scan` and `both_scan` process every byte from an empty initial state.
+The former predicts adjacent pairs, the latter averages both alignments.
+`legacy` uses the existing Light v3 stream. `auto` estimates the first
+prefix once with Pair128 and rolls forward without an exact count.
+`rolling` starts at the known raw count, then uses single-alignment
+unrounded changes. `both` uses the known count with both alignments.
+`pair_add`, `bytes_add`, `exact_add` and `hf_add` add independently
+counted chunks after the same known count. Even if correct on these
+newlines, adding standalone token counts is unsafe in general. For
+example, a chunk could split a word in the middle.
+
+In [controls.csv](results/controls.csv), compare the full ID-sequence
+digests as well as counts. The Qwen 3.5 and Qwen 4 sequences in this
+first panel have identical digests for all 1,152 requests. Preserve both
+profiles and both timing rows. When pooling the first panel, include
+GPT-5.5, Gemma 4, Llama 4 and Qwen 4, counting the common Qwen sequences
+once. The two Light packs can still make different predictions.
+
+See [input sizes](results/sizes.csv), [per-budget results](results/budgets.csv)
+and [the fragmentation check](results/fragments.csv) for diagnostics.
+After opening these results, use this panel for development only.
+The [sampling grid](grid.py) explores shorter **fixed** sample limits on
+final requests and on each added message. A sampled update can depend on
+how a message is split. Check the independent calculations against the
+full scan, both integrated sampling budgets and the rolling predictions
+before comparing [grid results](results/grid.csv).

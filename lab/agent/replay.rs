@@ -209,7 +209,12 @@ fn main() {
                         ids.clear();
                         tok.encode_into(&request, &options, &mut ids).unwrap();
                         let bytes: Vec<_> = ids.iter().flat_map(|x| x.id().to_le_bytes()).collect();
-                        row.push((ids.len(), format!("{:x}", Sha256::digest(&bytes))));
+                        use std::fmt::Write as _;
+                        let mut hash = String::with_capacity(64);
+                        for b in Sha256::digest(&bytes) {
+                            write!(&mut hash, "{b:02x}").unwrap();
+                        }
+                        row.push((ids.len(), hash));
                     }
                     rows.push(row);
                 }
@@ -246,6 +251,7 @@ fn main() {
                 "pair_add" => run.additive(|s| c.tokens(s)),
                 "rolling" | "auto" | "scan" => run.rolling::<2>(c, name),
                 "both" => run.rolling::<1>(c, name),
+                "both_scan" => run.rolling::<1>(c, "scan"),
                 _ => panic!("unknown method"),
             }
         }
