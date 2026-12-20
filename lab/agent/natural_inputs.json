@@ -1,0 +1,19 @@
+{
+  "archive": "727e52ca4e13400e6def1b1b594ca12c8b7fd49ad9d45fd5c9e57a1f6d3b7a3f",
+  "parent": "42b7f82eb76d5685e4d610f1fd22ece077b5404789798f86e1efccf482295494",
+  "fit": {
+    "texts.jsonl": "a696e745731fe3e55c715e457bf7b817b3f247e11d0df1bcfbf28b4c16b99f53",
+    "groups.json": "547c208fe7b9aa1dcf1ebe4c1cb31173a1103d543bfe511db2c53839e85cefc5"
+  },
+  "groups": {
+    "wiki": 19001,
+    "dialogue": 1866,
+    "language": 70,
+    "sentence": 3468,
+    "translated": 768
+  },
+  "languages": 233,
+  "examples": 25173,
+  "bytes": 27792257,
+  "texts": "28f638a718ebe4eba70f0652094925a6af869657d4025f0fb01d22730f32b272"
+}
