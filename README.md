@@ -7,15 +7,21 @@ many candidates or previewing long contexts. The Rust-only
 for one tokenizer family. Packs stay local. Existing defaults and bindings
 are unchanged.
 
-On the [seventh draw](docs/first-pass.md#first-pass-on-the-seventh-draw),
-its prototype averaged 213 ns per string on a first pass over 768
-forum posts and replies averaging 1,458 bytes for GPT-5.5. Exact counting
-took 5,659 ns. Weighted absolute error was 3.35%. Short questions are a
-weak spot. The [Compact experiment](examples/compact.rs) uses 2.06 MiB
-per active family and did better on short requests. The older 36 MiB
-Segmented estimator was more accurate overall. See the
-[lab instructions](lab/cache/README.md) and the
-[earlier release assessment](docs/release-assessment.md).
+For [growing agent requests](docs/agent-counting.md), keep a checkpoint
+and count just the new text. Across 128 held-out coding issues the
+rolling estimate had 3.02% weighted error on new tokens. Subtracting
+two sampled Pair128 totals had 83.46% error on those same additions.
+Use the full exact stream to enforce a hard limit.
+
+On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
+averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.
+The older 36 MiB estimator took 828 ns and exact counting took 4,389 ns.
+Their respective weighted absolute errors were 2.23%, 1.27% and 0%.
+These times exclude construction. Across four longer workloads and 19
+tokenizer profiles the new counter averaged 2.62% weighted error. A
+single request can miss by much more. [Short questions](docs/first-pass.md#where-the-small-scorer-makes-mistakes)
+are a weak spot. See the [cache, energy and sampling results](docs/first-pass.md),
+[lab instructions](lab/cache/README.md) and [earlier release assessment](docs/release-assessment.md).
 
 Estimate raw-text tokens locally with a reusable, model-aware counter. The
 default Rust core scores patterns in the input. It has zero third-party

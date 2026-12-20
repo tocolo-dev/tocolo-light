@@ -1,5 +1,8 @@
 # Counting a growing request
 
+Read the [results and guidance](../../docs/agent-counting.md) alongside
+the [confirmation plan](CONFIRM.md).
+
 An agent choosing which tool output fits in a long request has two distinct
 jobs. An unchanged prefix can be reused after an append. A large new request
 or an edit near the beginning needs its own count. Inspect both. Treat a
@@ -134,16 +137,43 @@ python3 lab/agent/agent_counts.py score --jobs 5
 python3 lab/agent/risk.py
 python3 lab/agent/fragments.py
 python3 lab/agent/grid.py
+python3 lab/agent/prefix.py
+python3 lab/agent/patterns.py
 ```
 
+## Reproduce the second panel
+
+Retain the original labels, assets and both shards. Reconstruct both
+workers with the pinned [pre-stream library sources](../cache/pair_check.py).
+The confirmation build extends only its own private worker. The
+[linked worker](linked.py) uses the current local Rust library directly.
+
+```sh
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=18
+python3 lab/agent/confirm_build.py
+TOKENIZERS_PARALLELISM=false python3 lab/agent/confirm_truth.py label --jobs 18
+python3 lab/agent/confirm.py score --jobs 5
+python3 lab/agent/linked.py build
+python3 lab/agent/linked.py check --jobs 5
+```
+
+The second-panel command also tests the alternate kernels on the first
+panel. The [linked comparison](results/integrated/parity.csv) covers a
+known prefix, estimated prefix and full scan from zero. It requires
+each result at the original turn boundaries to match the corresponding
+prototype, even when each new message is split into 8 or 64 writes.
+
+## Measure after all development work finishes
+
 Use the live observer and `MONITOR` variables in the cache guide for
-the final command. It requires Apple silicon macOS. Do not run this at
+each command. This requires Apple silicon macOS. Do not run this at
 the same time as development work. Rerun the report without timing by
 replacing `measure` with `report`. Do not mix binaries, data, host
 observer sessions with overlapping timestamps, or harness versions.
 
 ```sh
 python3 lab/agent/agent_times.py measure
+python3 lab/agent/confirm_times.py measure
 ```
 
 The separate [worker](native.py) links [Tokenizers 1.0.0](Cargo.lock).

@@ -19,6 +19,7 @@ tools, media and any cross-language conversion.
 |---|---|
 | One final prompt, a hard budget or short questions | Full Tocolo with a supported exact tokenizer. See [errors on short text](#where-the-small-scorer-makes-mistakes). |
 | A quick estimate of many strings over 512 bytes | [Pair128](#first-pass-on-the-seventh-draw), with one pack per active family. |
+| New tool output after an unchanged history | [Resume a checkpoint](agent-counting.md) and count the additional text. |
 | Just one call after doing other work | Check the [cost after memory traffic](#a-single-call-after-unrelated-work) with the counter already loaded. |
 | One count in a new process | Compare [setup plus the count](#loading-the-table-for-just-one-request). |
 | Exact results for a subset of a large collection | [Filter and verify](#what-if-the-application-still-needs-exact-answers) only when some valid items can be discarded. |

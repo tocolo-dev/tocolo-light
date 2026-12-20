@@ -208,10 +208,17 @@ pub(super) trait SegmentScores {
     // remain after the paired body, with 0xff standing in for missing bytes.
     #[inline(always)]
     fn ends(&self, b: &[u8], body: usize) -> i64 {
+        self.ends_after(b, body, 255)
+    }
+
+    // Pair128 can continue an existing prefix. The byte just before
+    // this section supplies the left context of its first pair.
+    #[inline(always)]
+    fn ends_after(&self, b: &[u8], body: usize, left: u8) -> i64 {
         let rest = b.len() - body * 2;
         let first = load(b, 0);
         let mut last = !(!load(b, b.len() - 8) >> (8 * (8 - rest)));
-        let mut sum = self.point((first << 16) | 0xffff) - 64;
+        let mut sum = self.point((first << 16) | (u64::from(left) << 8) | 255) - 64;
         for _ in 1..rest.div_ceil(2) {
             sum += self.point(last) - 64;
             last = (last >> 16) | 0xffff_0000_0000_0000;

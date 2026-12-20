@@ -221,3 +221,55 @@ Corrected rolling missed eight with no reserve and zero with 1%, with
 159 checks. An estimated seed still missed 28 with a 1% reserve and two
 with 5%. The errors of a whole request and the errors on new tokens
 answer different questions.
+
+## Trying it in Rust
+
+Use the opt-in `experimental` feature and one checked [Pair128
+pack](../lab/cache/README.md#a-single-small-scorer-per-profile).
+A [checkpoint](../src/v3/pair128_stream.rs) was 64 bytes on the test Mac,
+including the borrowed table reference. It allocates nothing and starts
+no threads. Its size is an implementation detail. It holds the running
+score, lengths, profile and last three bytes. The history can be discarded.
+
+```rust
+use tocolo_light::v3::experimental::Pair128;
+
+fn compare_tools(
+    counter: Pair128<'_>,
+    history: &str,
+    known_count: Option<u64>,
+    first_result: &str,
+    second_result: &str,
+) -> Option<(u64, u64)> {
+    let initial = known_count.unwrap_or_else(|| counter.tokens(history));
+    let checkpoint = counter.resume(history, initial)?;
+    let mut first = checkpoint;
+    let mut second = checkpoint;
+    Some((first.push(first_result)?, second.push(second_result)?))
+}
+```
+
+Both values are **estimated totals** for alternate continuations of the
+same history. To consume sequential writes, keep pushing onto the same
+state. Without a prior request, start with `counter.stream()`. To seed
+from an estimate quickly, call `counter.tokens(history)` once, then
+`resume` as shown. An inconsistent empty input or count greater than
+the byte length is rejected. The library cannot check that the count
+actually belongs to these bytes. A push that would overflow the length
+returns `None` and leaves the state unchanged.
+
+For a resumed estimate, `total_bytes` includes the supplied history.
+`sampled_bytes` counts the new bytes processed by this state. The
+`Full` mode describes coverage of those new bytes. The supplied count
+itself may have been sampled. The score does not guarantee monotonic
+growth at every write. Only use matching UTF-8 text and this pack's
+tokenizer, with every separator included.
+
+The [linked Rust check](../lab/agent/results/integrated/parity.csv)
+replayed 256 sessions across five profiles. The current Rust crate matched
+the private prototype at all 103,680 comparisons for three initializations
+and three write sizes, including the initial state and every end of turn.
+The 34,560 additional control comparisons for the prior one-shot counter,
+v3 stream and full Tocolo stream also matched. No wrapper or network
+request is needed. The correction and fixed sample caps remain lab
+experiments.

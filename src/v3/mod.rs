@@ -39,6 +39,8 @@ pub mod experimental;
 #[cfg(feature = "experimental")]
 mod pair128;
 #[cfg(feature = "experimental")]
+mod pair128_stream;
+#[cfg(feature = "experimental")]
 mod segmented;
 #[cfg(feature = "experimental")]
 mod specialized;

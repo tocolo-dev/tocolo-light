@@ -9,6 +9,7 @@ import numpy as np
 import stand
 import stand_inputs as seventh
 import stand_run
+from build import control
 from cache_lab import HERE, LAB, PROJECT, export_core
 from evaluate import verify
 from labels import EXACT, model
@@ -52,9 +53,15 @@ BRANCH = r"""
 
 
 def source(path, _src):
+    # Rebuild the recorded worker from before the public stream landed.
+    # Release binaries fingerprint the code, including source locations.
+    revision = "ba7da99c0017babc392d6c7cd809973b18776ecb"
     # Leave the public counting path intact. The lab-only copy of the
     # traversal changes just the payload cap for the sampling ablation.
-    text = (PROJECT / path).read_text()
+    if path in {"src/v3/mod.rs", "src/v3/experimental.rs", "src/v3/segmented.rs"}:
+        text = control(path, revision=revision).decode()
+    else:
+        text = (PROJECT / path).read_text()
     if path == "src/v3/segmented.rs":
         start = text.index("    fn count(&self, text:")
         end = text.index("    fn report(&self", start)
