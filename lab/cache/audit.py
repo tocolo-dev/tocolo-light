@@ -15,6 +15,18 @@ RESULTS = HERE / "results"
 TIMED = (0, 5, 8, 11)
 METHODS = ("regular", "sampled", "compact", "segmented", "sel", "bytes4", "chars4")
 FOLLOWUP = ("regular", "compact", "shared", "pair", "quartet")
+PLAIN = ("plain32", "plain48", "plain80", "plain96", "plain128")
+STANDALONE = ("regular", "compact", "segmented", *PLAIN, "bytes4")
+LARGE = ("chunks", "passages", "code", "dialogues")
+FILTERS = ("regular", "bytes4", "segmented", "compact", "plain48", "plain128")
+CAPS = {
+    "questions": (32,),
+    "requests": (128,),
+    "chunks": (256, 512),
+    "passages": (256, 512),
+    "code": (2048, 4096),
+    "dialogues": (2048,),
+}
 
 
 def read(name):
@@ -55,7 +67,19 @@ def errors(groups, prefix="", methods=METHODS):
     intervals = json.loads((RESULTS / (prefix + "intervals.json")).read_bytes())
     totals = indexed(prefix + "accuracy", "group", "method")
     profiles = indexed(prefix + "profiles", "group", "method", "profile")
-    sources = {} if prefix else indexed("sources", "group", "method", "source")
+    split_methods = {
+        "": ("compact", "segmented", "sel"),
+        "followup_": (),
+        "standalone_": STANDALONE[1:],
+    }[prefix]
+    sources = (
+        indexed(prefix + "sources", "group", "method", "source")
+        if split_methods
+        else {}
+    )
+    assert len(sources) == sum(len(x["sources"]) for x in groups.values()) * len(
+        split_methods
+    )
     assert len(profiles) == len(totals) * len(hashes)
     assert len(totals) == len(groups) * len(methods)
     ids = {r["profile"]: r["family"] for r in profiles.values()}
@@ -84,10 +108,12 @@ def errors(groups, prefix="", methods=METHODS):
     if not prefix:
         assert intervals["commands"]["clusters"] == 192
     else:
-        packs = json.loads((HERE / "long_packs.json").read_bytes())
-        assert set(packs) == {
-            f"{family}-{k}.bin" for family in hashes for k in ("pair", "quartet")
-        }
+        if prefix == "followup_":
+            file, keys, ext = "long_packs.json", ("pair", "quartet"), "bin"
+        else:
+            file, keys, ext = "plain_packs.json", PLAIN, "tlp"
+        packs = json.loads((HERE / file).read_bytes())
+        assert set(packs) == {f"{family}-{k}.{ext}" for family in hashes for k in keys}
         assert len(set(packs.values())) == len(packs)
         assert all(len(bytes.fromhex(h)) == 32 for h in packs.values())
     for g, panel in groups.items():
@@ -116,7 +142,7 @@ def errors(groups, prefix="", methods=METHODS):
                 if k == "shared":
                     for r in family:
                         assert r == dict(profiles[g, "compact", r["profile"]], method=k)
-            split = bool(sources) and k in ("compact", "segmented", "sel")
+            split = k in split_methods
             if split:
                 parts = [sources[g, k, label] for label in panel["sources"]]
                 for part in parts:
@@ -153,6 +179,23 @@ def errors(groups, prefix="", methods=METHODS):
     return profiles
 
 
+def check_time(m, full, rotations):
+    assert int(m["rotations"]) == rotations
+    assert 0 <= int(m["paired_wins"]) <= rotations
+    assert float(m["paired_min"]) <= float(m["paired_median"]) <= float(m["paired_max"])
+    assert (
+        0 < float(m["first_min_ns"]) <= float(m["first_ns"]) <= float(m["first_max_ns"])
+    )
+    for phase in ("first", "pressure", "reuse"):
+        for field in ("ns", "energy_nj"):
+            key = phase + "_" + field
+            if float(m[key]) > 0:
+                ratio = float(full[key]) / float(m[key])
+                assert math.isclose(
+                    ratio, float(m[key + "_ratio"]), rel_tol=0.000002, abs_tol=0.000002
+                )
+
+
 def matched(groups, profiles, filename, methods, rotations):
     data = indexed(filename, "group", "method", "profile")
     assert len(data) == len(groups) * len(TIMED) * len(methods)
@@ -162,36 +205,14 @@ def matched(groups, profiles, filename, methods, rotations):
             for k in methods:
                 m = data[g, k, i]
                 a = profiles[g, k, i]
-                assert int(m["rotations"]) == rotations and int(m["n"]) == panel["n"]
+                assert int(m["n"]) == panel["n"]
                 assert a["wape"] == m["wape"]
                 passed = int(a["tokens"]) >= 20 * int(a["absolute"])
                 if "both" in m:
                     assert int(m["both"]) == int(
                         passed and float(m["first_ns_ratio"]) >= 10
                     )
-                assert 0 <= int(m["paired_wins"]) <= rotations
-                assert (
-                    float(m["paired_min"])
-                    <= float(m["paired_median"])
-                    <= float(m["paired_max"])
-                )
-                assert (
-                    0
-                    < float(m["first_min_ns"])
-                    <= float(m["first_ns"])
-                    <= float(m["first_max_ns"])
-                )
-                for phase in ("first", "pressure", "reuse"):
-                    for field in ("ns", "energy_nj"):
-                        key = phase + "_" + field
-                        if float(m[key]) > 0:
-                            ratio = float(full[key]) / float(m[key])
-                            assert math.isclose(
-                                ratio,
-                                float(m[key + "_ratio"]),
-                                rel_tol=0.000002,
-                                abs_tol=0.000002,
-                            )
+                check_time(m, full, rotations)
     return data
 
 
@@ -231,19 +252,24 @@ def latency(groups, profiles):
     return pairs
 
 
+def isolated_calls(file, data, n, rotations):
+    isolated = indexed(file, "group", "method", "profile", "mib")
+    assert len(isolated) == len(data) * 3
+    for key in data:
+        for size in ("0", "8", "32"):
+            r = isolated[(*key, size)]
+            assert int(r["n"]) == n and int(r["rotations"]) == rotations
+            assert float(r["mean_ns"]) > 0
+            assert 0 <= float(r["median_ns"]) <= float(r["p95_ns"])
+    return isolated
+
+
 def followup():
     panels = json.loads((HERE / "transfer.json").read_bytes())["inputs"]
     assert sum(x["n"] for x in panels.values()) == 3131
     profiles = errors(panels, "followup_", FOLLOWUP)
     data = matched(panels, profiles, "followup_first", FOLLOWUP, 10)
-    isolated = indexed("followup_isolated", "group", "method", "profile", "mib")
-    assert len(isolated) == len(data) * 3
-    for key in data:
-        for size in ("0", "8", "32"):
-            r = isolated[(*key, size)]
-            assert int(r["n"]) == 128 and int(r["rotations"]) == 5
-            assert float(r["mean_ns"]) > 0
-            assert 0 <= float(r["median_ns"]) <= float(r["p95_ns"])
+    isolated_calls("followup_isolated", data, 128, 5)
     for method in FOLLOWUP[2:]:
         tests = [r for r in profiles.values() if r["method"] == method]
         passed = sum(int(r["tokens"]) >= 20 * int(r["absolute"]) for r in tests)
@@ -270,6 +296,197 @@ def followup():
             f"reuse {ratios('reuse_ns'):.4f}. Meets numeric criteria = {meets}."
         )
     return len(profiles)
+
+
+def screening(panels, profiles):
+    cases = indexed("filter", "group", "cap", "profile", "method")
+    times = indexed("filter_timing", "check", "group", "cap", "profile", "method")
+    ids = {x["profile"]: x["family"] for x in profiles.values()}
+    assert len(cases) == 9 * len(ids) * len(FILTERS)
+    assert len(times) == 2 * 9 * len(TIMED) * len(FILTERS)
+    for g, caps in CAPS.items():
+        n = panels[g]["n"]
+        for i, family in ids.items():
+            for k in FILTERS:
+                last_fit, last_skip = 0, n
+                for cap in caps:
+                    b = str(cap)
+                    row = cases[g, b, i, k]
+                    assert int(row["n"]) == n and row["family"] == family
+                    assert row["fits"] == cases[g, b, i, "regular"]["fits"]
+                    fits, skip, lost = (
+                        int(row[x]) for x in ("fits", "skipped", "lost_fits")
+                    )
+                    assert last_fit <= fits <= n and 0 <= skip <= last_skip
+                    last_fit, last_skip = fits, skip
+                    assert 0 <= lost <= min(fits, skip) and skip - lost <= n - fits
+                    assert row["wrongly_admitted"] == "0"
+                    assert 0 <= int(row["max_spare_lost"]) < cap
+                    if k == "regular":
+                        assert skip == lost == 0
+                    if int(i) in TIMED:
+                        for task in ("count", "fits"):
+                            full = times[task, g, b, i, "regular"]
+                            check_time(times[task, g, b, i, k], full, len(FILTERS))
+
+
+def ordered(panels):
+    timings = indexed("ordered_timing", "group", "profile", "width", "method")
+    paths = ("segmented", "compact", "plain48", "plain128")
+    methods = ("regular", "loop", *paths, *(k + "_par" for k in paths))
+    assert len(timings) == len(panels) * len(TIMED) * 2 * len(methods)
+    for g in panels:
+        for i in map(str, TIMED):
+            for width in ("0", "16"):
+                full = timings[g, i, width, "regular"]
+                for k in methods:
+                    check_time(timings[g, i, width, k], full, len(methods))
+
+
+def addresses(panels, profiles):
+    lines = indexed("lines", "group", "method")
+    sizes = {"segmented": 32768, "compact": 1088, **{k: int(k[5:]) for k in PLAIN}}
+    assert len(lines) == len(LARGE) * len(sizes)
+    for g in LARGE:
+        for method, kib in sizes.items():
+            row = lines[g, method]
+            assert int(row["texts"]) == panels[g]["n"]
+            assert (
+                0
+                < float(row["median_lines"])
+                <= int(row["p95_lines"])
+                <= int(row["all_lines"])
+            )
+            assert int(row["all_lines"]) <= int(row["loads"])
+            for unit, capacity in (("lines", kib * 8), ("pages", kib // 16)):
+                assert (
+                    0
+                    < int(row["first16_" + unit])
+                    <= int(row["all_" + unit])
+                    <= capacity
+                )
+
+    lower = indexed("profile_bound", "group", "profiles")
+    assert len(lower) == 2 * len(panels)
+    for g in panels:
+        by_family = {
+            r["family"]: (int(r["profile"]), int(r["tokens"]))
+            for r in profiles.values()
+            if r["method"] == "regular" and r["group"] == g
+        }
+        for size in ("4", "19"):
+            row = lower[g, size]
+            (a, x), (b, y) = (by_family[row[k]] for k in ("left", "right"))
+            assert a != b and (size != "4" or {a, b} <= set(TIMED))
+            assert x == int(row["left_tokens"]) and y == int(row["right_tokens"])
+            diff = int(row["absolute"])
+            assert abs(x - y) <= diff <= x + y and (diff + x - y) % 2 == 0
+            assert (
+                abs(100 * diff / (x + y) - float(row["min_worst_wape"])) <= 0.00000051
+            )
+        assert float(lower[g, "4"]["min_worst_wape"]) <= float(
+            lower[g, "19"]["min_worst_wape"]
+        )
+
+
+def standalone():
+    panels = json.loads((HERE / "stand_inputs.json").read_bytes())["inputs"]
+    assert set(panels) == set(CAPS)
+    assert sum(x["n"] for x in panels.values()) == 3026
+    profiles = errors(panels, "standalone_", STANDALONE)
+    addresses(panels, profiles)
+    totals = indexed("standalone_accuracy", "group", "method")
+    tails = indexed("standalone_extremes", "group", "method", "direction")
+    assert len(tails) == len(panels) * (len(STANDALONE) - 1) * 2
+    for (g, k, side), r in tails.items():
+        assert r["source"] in panels[g]["sources"]
+        assert (int(r["size"]) > 512) == (g in LARGE)
+        delta = int(r["estimate"]) - int(r["truth"])
+        assert (delta if side == "over" else -delta) == int(totals[g, k][side])
+        assert profiles[g, k, r["profile"]][side] == totals[g, k][side]
+    data = matched(panels, profiles, "standalone_first", STANDALONE, 9)
+    isolated = isolated_calls("standalone_isolated", data, 96, 9)
+    starts = indexed("standlaunch", "group", "profile", "method")
+    packs = ("compact", *PLAIN)
+    methods = ("regular", "bytes4", *packs, *("embedded_" + k for k in packs))
+    assert len(starts) == 3 * len(TIMED) * len(methods)
+    for g in ("questions", "passages", "dialogues"):
+        for i in map(str, TIMED):
+            for k in methods:
+                r = starts[g, i, k]
+                assert int(r["starts"]) == 28
+                assert (
+                    0
+                    <= float(r["setup_ns"])
+                    <= float(r["total_ns"])
+                    <= float(r["p90_total_ns"])
+                )
+    linked = indexed("linked", "variant")
+    before = linked["plain-demo",]
+    after = linked["plain-cli",]
+    assert int(before["rates"]) == 26 * 29072 * 2
+    assert int(after["stand_rates"]) == 26 * 256 * 2
+    assert before["stand_rates"] == after["rates"] == "0"
+    assert int(after["executable"]) < int(before["executable"])
+    for k in PLAIN:
+        accuracy = [
+            r for r in profiles.values() if r["group"] in LARGE and r["method"] == k
+        ]
+        speed = [(g, str(i)) for g in LARGE for i in TIMED]
+        passed = sum(int(r["tokens"]) >= 20 * int(r["absolute"]) for r in accuracy)
+        wins = sum(float(data[g, k, i]["first_ns_ratio"]) >= 10 for g, i in speed)
+        cold = sum(
+            float(isolated[g, "regular", i, "32"]["mean_ns"])
+            >= 10 * float(isolated[g, k, i, "32"]["mean_ns"])
+            for g, i in speed
+        )
+        print(
+            f"{k} over 512 bytes meets the error target on {passed}/{len(accuracy)}, "
+            f"10x first-pass speed on {wins}/{len(speed)} and 10x after 32 MiB per "
+            f"call on {cold}/{len(speed)}. Meets primary criteria = {passed == 76 and wins == 16}."
+        )
+    screening(panels, profiles)
+    ordered(panels)
+    development = indexed("plain_development", "stage", "method")
+    assert len(development) == 23 + len(PLAIN)
+    for (stage, key), row in development.items():
+        count = 4 if stage in ("plain", "smaller") else 19
+        assert int(row["profiles"]) == count and int(row["cells"]) == 13 * count
+        assert sum(1 << int(part[1:]) for part in key.split("+")) == 1024 * int(
+            row["kib"]
+        )
+        assert (int(row["within5"]) == 13 * count) == (float(row["worst_wape"]) <= 5)
+    return len(profiles)
+
+
+def sensitivity():
+    rows = indexed("sensitivity", "stage", "group", "method", "profile")
+    for stage, file in (
+        ("measured/fresh", "timings"),
+        ("followup/first", "followup_first"),
+        ("standalone/first", "standalone_first"),
+    ):
+        comparisons = indexed(file, "group", "method", "profile")
+        for (g, k, i), ref in comparisons.items():
+            r = rows[stage, g, k, i]
+            full = rows[stage, g, "regular", i]
+            assert r["trials"] == ref["rotations"]
+            assert (
+                r["all_ns"] == ref["first_ns"]
+                and r["all_ratio"] == ref["first_ns_ratio"]
+            )
+            assert r["quiet"] == full["quiet"]
+            assert 0 <= int(r["quiet"]) <= int(r["trials"])
+            if int(r["quiet"]) >= 3:
+                assert math.isclose(
+                    float(full["quiet_ns"]) / float(r["quiet_ns"]),
+                    float(r["quiet_ratio"]),
+                    rel_tol=2e-6,
+                    abs_tol=2e-6,
+                )
+            else:
+                assert r["quiet_ns"] == r["quiet_ratio"] == ""
+    assert len(rows) == 196 + 80 + 216
 
 
 def controls():
@@ -300,9 +517,20 @@ def controls():
         assert max(float(r[key]) for r in runs) == guard[key] <= limit
     assert all(r["builders_peak"] == r["other_tests_peak"] == "0" for r in runs)
     assert next(r for r in runs if r["stage"] == "measured/fresh")["accepted"] == "196"
-    for stage, n in (("followup/first", 160), ("followup/isolated", 80)):
+    for stage, n in (
+        ("followup/first", 160),
+        ("followup/isolated", 80),
+        ("standalone/first", 216),
+        ("standalone/isolated", 216),
+        ("standlaunch", 24),
+        ("filter", 432),
+        ("ordered", 480),
+    ):
         assert next(r for r in runs if r["stage"] == stage)["accepted"] == str(n)
-    assert guard["binary"] != guard["followup_binary"]
+    binaries = [v for k, v in guard.items() if k.endswith("binary")]
+    assert len(set(binaries)) == len(binaries) == 6
+    assert all(len(bytes.fromhex(v)) == 32 for v in binaries)
+    assert guard["accepted"] == 2275
     return guard
 
 
@@ -314,10 +542,13 @@ if __name__ == "__main__":
     profiles = errors(groups)
     pairs = latency(groups, profiles)
     extra = followup()
+    small = standalone()
+    sensitivity()
     guard = controls()
     n = sum(int(v["both"]) for v in pairs.values())
     print(
         f"Checked {len(profiles)} primary profile results, {len(pairs)} matched "
-        f"comparisons ({n} pass both), {extra} follow-up profile results and "
+        f"comparisons ({n} pass both), {extra} follow-up profile results, "
+        f"{small} stand-alone profile results and "
         f"{guard['accepted']} quiet trials."
     )

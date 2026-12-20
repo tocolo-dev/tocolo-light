@@ -588,6 +588,51 @@ or if the rejected candidates would be expensive to replace.
 [Timings including fallback](../lab/cache/results/filter_timing.csv) ·
 [Workloads and protocol](../lab/cache/STANDALONE.md#application-check)
 
+### When do more threads help?
+
+**Keep one count serial. Use an existing pool for large batches when
+elapsed time matters.** The 128 KiB loop finishes most small batches
+before the scheduling cost pays off. A full tokenizer does more work
+per item, so it benefits from batching sooner.
+
+The [Rust batch comparison](../lab/cache/batch.rs) returns an ordered
+vector of all counts, including the cost of allocating and releasing
+the vector. All processes already have a four-worker pool. Each entry
+below is the median of 16 ratios on longer workloads and timed profiles.
+For full Tocolo, compare `text_batch` with a loop over `text_tokens`.
+For the Light prototype, compare Rayon with a serial loop. The baseline
+is each implementation's **own serial loop**.
+
+| Counter and batch size | Faster with the pool | Elapsed time with pool | Process CPU time with pool | Estimated energy with pool |
+|---|---:|---:|---:|---:|
+| Full, 16 | 16/16 | 39% of serial | 135% | 115% |
+| Light 128 KiB, 16 | 5/16 | **168% of serial** | 665% | 400% |
+| Full, whole collection | 16/16 | 28% of serial | 111% | 94% |
+| Light 128 KiB, whole collection | 16/16 | **36% of serial** | 159% | 132% |
+
+Whole collections contain 108–887 texts each. At that size the median
+speedup for Light from using the pool was 2.76×. Compared with full
+Tocolo's **batch** API, parallel Light was 15.2–70.6× faster, with a
+median of 23.1×. In batches of 16, even serial Light reached 10× the
+speed of the full batch API in only 8 of 16 comparisons.
+
+For example, here are the same 768 GPT-5.5 replies and posts in two
+arrangements. Each cell gives the wall time **per text** and estimated
+process energy per text. All methods materialize a vector.
+
+| First pass | Full serial | Full batch | Light serial | Light parallel |
+|---|---:|---:|---:|---:|
+| 48 batches of 16 | 6,536 ns, 17.54 µJ | 2,894 ns, 26.80 µJ | **311 ns, 0.82 µJ** | 682 ns, 4.06 µJ |
+| One batch of 768 | 6,514 ns, 17.68 µJ | 1,956 ns, 16.37 µJ | 327 ns, 0.79 µJ | **113 ns, 1.03 µJ** |
+
+A shorter wall time can involve more CPU work. Process counters include
+the pool threads, including any spinning, and harness communication.
+The elapsed timer covers the Rust vector operations. Compare numbers
+within this [batch experiment](../lab/cache/results/ordered_timing.csv).
+A different worker process or power state can also change the absolute
+energy and elapsed times. The data do not establish a universal batch
+size at which to switch.
+
 ## Can we spend less work per input or correct the bias?
 
 The [eighth draw](../lab/cache/BALANCE.md) tested two independent

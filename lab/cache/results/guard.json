@@ -2,6 +2,10 @@
   "reference": "727ecc034567bf57aceb989735b300f9329d9856",
   "binary": "5305ce75c8717b532814798d0fa5dbf861926c720ea0f8592a47e558dbbec47c",
   "followup_binary": "d77d8c1a6e0778f3a125549b6fb28d6442dbd7d419936d0bc46bbeb38338a057",
+  "standalone_binary": "35a807dfc0aba0ad41f5a2f1117d99bb0f3bea27e30c39c326cc22cfeb1b278b",
+  "startup_binary": "56ac999101b10448c9cd79137c344b6c93122ef181b291d1a5d2848ea0881d83",
+  "filter_binary": "03515bbe75f67ced2fc1b33f530ec2a6017587e2e633b1ea76858d959c679b48",
+  "batch_binary": "3fffa3185dd04af34b27ebb0605014742ccd44ea99341b3481292dd784c544e0",
   "step_s": 0.25,
   "max_allowed_gap_s": 0.6,
   "preceding_s": 30,
@@ -9,10 +13,10 @@
   "pre_limit": 0.15,
   "background_limit": 0.18,
   "logical_cpus": 18,
-  "accepted": 907,
-  "discarded": 21,
-  "within15": 176,
+  "accepted": 2275,
+  "discarded": 89,
+  "within15": 753,
   "background_peak": 0.1789,
-  "max_gap_s": 0.32506,
-  "pre_peak": 0.1491
+  "max_gap_s": 0.32984,
+  "pre_peak": 0.1499
 }
