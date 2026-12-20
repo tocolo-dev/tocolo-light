@@ -41,6 +41,10 @@ def export_core(folder, transform):
     for p in (PROJECT / "build.rs", *(PROJECT / "src").rglob("*")):
         if p.is_file():
             path = p.relative_to(PROJECT)
+            # These historical workers predate the streaming API. Some
+            # transforms read every module from a pinned git revision.
+            if path.as_posix() == "src/v3/pair128_stream.rs":
+                continue
             raw = (
                 original(path)
                 if str(path)

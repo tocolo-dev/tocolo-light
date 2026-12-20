@@ -155,6 +155,7 @@ TOKENIZERS_PARALLELISM=false python3 lab/agent/confirm_truth.py label --jobs 18
 python3 lab/agent/confirm.py score --jobs 5
 python3 lab/agent/linked.py build
 python3 lab/agent/linked.py check --jobs 5
+python3 lab/agent/linked_time.py check --jobs 5
 ```
 
 The second-panel command also tests the alternate kernels on the first
@@ -162,6 +163,9 @@ panel. The [linked comparison](results/integrated/parity.csv) covers a
 known prefix, estimated prefix and full scan from zero. It requires
 each result at the original turn boundaries to match the corresponding
 prototype, even when each new message is split into 8 or 64 writes.
+The [linked timing study](LINKED.md) also captures every intermediate
+count in the smaller timed set for verification. The independent
+tokenizers check each standalone piece.
 
 ## Measure after all development work finishes
 
@@ -174,6 +178,7 @@ observer sessions with overlapping timestamps, or harness versions.
 ```sh
 python3 lab/agent/agent_times.py measure
 python3 lab/agent/confirm_times.py measure
+python3 lab/agent/linked_time.py measure
 ```
 
 The separate [worker](native.py) links [Tokenizers 1.0.0](Cargo.lock).
