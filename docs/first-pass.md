@@ -15,6 +15,23 @@ across that set. [Starting a counter](#starting-a-counter) and
 costs. All figures concern raw UTF-8 text. They exclude message framing,
 tools, media and any cross-language conversion.
 
+| What the application needs | Where to start |
+|---|---|
+| One final prompt, a hard budget or short questions | Full Tocolo with a supported exact tokenizer. See [errors on short text](#where-the-small-scorer-makes-mistakes). |
+| A quick estimate of many strings over 512 bytes | [Pair128](#first-pass-on-the-seventh-draw), with one pack per active family. |
+| Just one call after doing other work | Check the [cost after memory traffic](#a-single-call-after-unrelated-work) with the counter already loaded. |
+| One count in a new process | Compare [setup plus the count](#loading-the-table-for-just-one-request). |
+| Exact results for a subset of a large collection | [Filter and verify](#what-if-the-application-still-needs-exact-answers) only when some valid items can be discarded. |
+
+The size of the pack refers to **one active tokenizer family**.
+Pair128 uses two 64 KiB tables and no word dictionary. A four-byte
+context supplies both addresses. Look up a base score for the first
+two bytes and a signed correction for all four. Sum the scores for
+overlapping contexts two bytes apart and round once. On long inputs,
+sample blocks spread through the text. The [Rust example](#trying-the-scorer-in-rust)
+uses a local pack. The [size comparison](#how-much-of-the-table-is-active)
+shows how much of the data the loop actually touched.
+
 ## Was 36 MiB hurting us?
 
 Yes. The experiment points to **where the code reads** as the important part.
@@ -518,6 +535,58 @@ initializing Light. Embed a fixed family or keep the table alive across
 many calls if startup matters. The [scheduling note](../lab/cache/STANDALONE.md#startup-scheduling-note)
 explains why we restarted all 4,704 launches with a 6 ms gap outside
 the timers. The partial schedule is excluded.
+
+### What if the application still needs exact answers?
+
+Try a collection of candidate texts. If an estimate exceeds **110%
+of the raw token cap**, skip that candidate. Check every survivor
+exactly before accepting it. This protects against accepting an
+oversized text and can reject useful inputs. Don't use this shortcut
+when every valid item matters.
+
+[The timing loop](../lab/cache/filter.rs) includes both the 128 KiB
+estimate and any exact check. The counter for full Tocolo is already
+loaded. In the **count** task the caller needs the exact count of
+every accepted text. The baseline calls `text_tokens` for each item.
+In the **fits** task only the decision matters. The baseline calls
+`Counter::fits`, which can stop early.
+
+These are median first-pass speedups over the appropriate baseline
+across four timed profiles. A number below 1× means checking everything
+exactly was faster. Skips and lost fits use all 19 profiles. An input
+can count once per profile. Energy savings are median reductions in
+estimated process energy for the count task.
+
+| Input | Cap | Skipped | Valid fits lost | Count speed | Fits speed | Count energy saved |
+|---|---:|---:|---:|---:|---:|---:|
+| Questions | 32 | 1.5% | 0 / 10,472 | 0.97× | 0.95× | −7% |
+| Requests | 128 | 0.2% | 0 / 9,606 | 0.96× | 0.96× | −7% |
+| Replies and forum posts | 256 | 47.4% | 7 / 6,891 | **2.56×** | **1.96×** | 61% |
+| Replies and forum posts | 512 | 10.3% | 4 / 12,744 | 1.25× | 1.16× | 13% |
+| Passages | 256 | 36.1% | 13 / 9,991 | 1.73× | 1.51× | 48% |
+| Passages | 512 | 8.7% | 1 / 15,031 | 1.08× | 1.07× | 9% |
+| Rust files | 2,048 | 49.6% | 0 / 995 | **4.25×** | **2.83×** | 82% |
+| Rust files | 4,096 | 23.2% | 0 / 1,523 | 1.81× | 1.69× | 61% |
+| Dialogues | 2,048 | 9.6% | 0 / 3,224 | 1.14× | 1.09× | 12% |
+
+On GPT-5.5 replies and posts at 256 tokens, exact counting averaged
+7.31 µs per candidate. With the filter it took 2.86 µs, including
+survivors. Process energy fell from 18.09 to 7.39 µJ per candidate.
+At this cap the count speedup across the four profiles ranged from
+2.52× to 2.69×. The bytes ÷ 4 filter was faster still at 3.88× median
+speed, but discarded **815** valid cases versus seven with 128 KiB.
+Compact gave 2.42× and lost none on this panel. On passages at the
+same cap Compact lost six, so that zero is no guarantee.
+
+Skipping an expensive file can save disproportionately more work than
+skipping a short text. On the other hand, with almost all candidates
+under budget, the estimator is an extra pass. Several smaller gains
+reversed in individual rotations. Use the exact API when enforcing limits
+or if the rejected candidates would be expensive to replace.
+
+[All decision counts](../lab/cache/results/filter.csv) ·
+[Timings including fallback](../lab/cache/results/filter_timing.csv) ·
+[Workloads and protocol](../lab/cache/STANDALONE.md#application-check)
 
 ## Can we spend less work per input or correct the bias?
 

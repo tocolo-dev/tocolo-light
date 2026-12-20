@@ -5,6 +5,8 @@ tests Compact. The [sixth draw](FOLLOWUP.md) evaluates a faster long path.
 The [seventh draw](STANDALONE.md) tests five stand-alone scorers and
 an exact fallback with real token caps. The [eighth draw](BALANCE.md)
 tests recalibration and smaller samples in the integrated Pair128 scorer.
+Two further diagnostics compare [equivalent Rust loads](STANDALONE.md#do-we-still-need-wide-loads)
+and [sampling across input sizes](SCALE.md) with full Tocolo.
 All local counters are for raw UTF-8 text. None is a billing or request-format
 estimator. Only one family needs to be resident at a time.
 
@@ -78,7 +80,7 @@ including the separate data checkout, review cache, pinned full Tocolo export,
 earlier input manifests, Segmented packs, verified labels and offline Python
 and Rust dependencies. Keep the working checkout of full Tocolo untouched.
 All commands below run from this Light worktree. They require Git history
-through fd0f221. The separate data and full tokenizer assets are needed only
+through 78d31b7. The separate data and full tokenizer assets are needed only
 for the lab. Never run scripts on received text or source archives as code.
 
 ```sh
@@ -337,6 +339,23 @@ pack digests before use. The alternative pack for o200k is
 same Rust Pair128 example. The 2 KiB sampling change lives in the private
 worker only.
 
+### Equivalent loads and sampler comparisons
+
+First build the [load experiment](reads.py) and check against the
+integrated scorer on the seventh and eighth draws and synthetic cases.
+For the [size comparison](scale.py), retain the earlier lab's
+`target/climb/sizes` and `target/climb/by_size` directories produced
+with `python3 lab/climb/labels.py sizes`. The [digests](scale_inputs.json)
+pin the actual UTF-8 inputs. The full samplers get access to an
+initialized pool of four threads in this diagnostic.
+
+```sh
+python3 "$c/reads.py" build
+python3 "$c/reads.py" check
+python3 "$c/scale.py" build
+python3 "$c/scale.py" score
+```
+
 ### Timing with a quiet host
 
 Use a new log name for each campaign. In a second terminal at this worktree,
@@ -395,6 +414,8 @@ python3 "$c/stand_start.py" measure
 python3 "$c/screening.py" measure
 python3 "$c/ordered.py" measure
 python3 "$c/balance.py" first
+python3 "$c/reads.py" measure
+python3 "$c/scale.py" first
 ```
 
 To recreate the summaries on the development machine, keep the binary
@@ -415,6 +436,8 @@ python3 "$c/stand_start.py" report
 python3 "$c/screening.py" report
 python3 "$c/ordered.py" report
 python3 "$c/balance.py" report
+python3 "$c/reads.py" report
+python3 "$c/scale.py" report
 python3 "$c/guard_report.py"
 python3 -I "$c/audit.py"
 touch "target/climb/$MONITOR.stop"
