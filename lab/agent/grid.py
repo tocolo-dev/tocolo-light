@@ -58,10 +58,11 @@ def points(data, which):
     )
 
 
-def prepare(i, geometry):
+def prepare(i, geometry, pack=None):
     n, first, old, mids, tails = geometry
     ac.pack(i)
-    raw = (LAB / "plain" / (PROFILES[i][0] + "-plain128.tlp")).read_bytes()[8:]
+    path = pack or LAB / "plain" / (PROFILES[i][0] + "-plain128.tlp")
+    raw = path.read_bytes()[8:]
     a = np.frombuffer(raw, "u1", 65536)
     b = np.frombuffer(raw, "i1", 65536, offset=65536)
 
@@ -95,11 +96,20 @@ def units(plan, limit=None, width=32, placement="strata"):
         assert 1 <= bins <= 512 and width * bins == count * 2
         stride = width // 2
         k = np.arange(bins, dtype=np.int64)[None, :]
-        phases = (
-            np.array([phase(j + 1) for j in range(bins)])
-            if placement == "strata"
-            else 32768
-        )
+        if placement == "strata":
+            phases = np.array([phase(j + 1) for j in range(bins)])
+        elif placement == "middle":
+            phases = 32768
+        elif placement == "reverse":
+            # Midpoint of each sub-interval, assigned in bit-reversed order.
+            assert bins & (bins - 1) == 0
+            phases = np.array(
+                [int(f"{j:016b}"[::-1], 2) + 32768 // bins for j in range(bins)]
+            )
+        elif placement == "golden":
+            phases = ((k + 1) * 0x9E3779B9 & 0xFFFFFFFF) >> 16
+        else:
+            raise ValueError(placement)
         position = 65536 * k + phases
         start = (size[mask, None] - count) * position // (65536 * bins)
         ptr = base[mask, None] + stride * k + start
