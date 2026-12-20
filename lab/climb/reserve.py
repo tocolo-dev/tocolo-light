@@ -211,7 +211,7 @@ def selection(exclusions, commands_with_ids, count, groups):
     return output
 
 
-def save(folder, seed, groups):
+def save(folder, seed, groups, expected=("commands", "mixed", "documents", "rust")):
     if not __debug__:
         raise RuntimeError("Enable integrity checks")
     folder.mkdir(exist_ok=True, parents=True)
@@ -232,7 +232,7 @@ def save(folder, seed, groups):
             "ids_sha256": digest(ids),
         }
         print(k, manifest["inputs"][k], flush=True)
-    assert set(manifest["inputs"]) == {"commands", "mixed", "documents", "rust"}
+    assert set(manifest["inputs"]) == set(expected)
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

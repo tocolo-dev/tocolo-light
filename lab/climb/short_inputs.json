@@ -1,0 +1,89 @@
+{
+  "seed": 372312,
+  "inputs": {
+    "commands": {
+      "n": 4608,
+      "sources": {
+        "th-TH": 192,
+        "ja-JP": 192,
+        "nl-NL": 192,
+        "it-IT": 192,
+        "fi-FI": 192,
+        "pl-PL": 192,
+        "he-IL": 192,
+        "zh-CN": 192,
+        "vi-VN": 192,
+        "tr-TR": 192,
+        "de-DE": 192,
+        "id-ID": 192,
+        "hi-IN": 192,
+        "es-ES": 192,
+        "sw-KE": 192,
+        "fr-FR": 192,
+        "ko-KR": 192,
+        "en-US": 192,
+        "ru-RU": 192,
+        "ar-SA": 192,
+        "el-GR": 192,
+        "ta-IN": 192,
+        "pt-PT": 192,
+        "bn-BD": 192
+      },
+      "bytes": 264507,
+      "text_sha256": "c5c90f2d934610b21ac5067566e7cf30bf2b06eb99c53985f4c4d5983197eff0",
+      "ids_sha256": "96d8d8e3bab8589ed84c0bbfc90fbe45edcf6bd8847184fb267b1cb5f5218f99"
+    },
+    "clinc": {
+      "n": 2048,
+      "sources": {
+        "val": 2048
+      },
+      "bytes": 82205,
+      "text_sha256": "4d45af3a918aede2ca695fdac4039441ef05eb2cdeb0761c0b7d22868fd765a5",
+      "ids_sha256": "3a3dab56670dd16fccd9001effe71f3966be7c1436e7fae42620d28e53714987"
+    },
+    "prompts": {
+      "n": 1343,
+      "sources": {
+        "es": 384,
+        "fr": 52,
+        "ru": 130,
+        "ca": 98,
+        "th": 39,
+        "en": 384,
+        "pt-BR": 36,
+        "eu": 27,
+        "it": 50,
+        "tr": 6,
+        "vi": 10,
+        "de": 69,
+        "pl": 17,
+        "uk-UA": 18,
+        "ar": 6,
+        "ko": 4,
+        "da": 5,
+        "hu": 6,
+        "id": 2
+      },
+      "bytes": 87810,
+      "text_sha256": "b1017dfa269e5e724b77141c95c09ba6ab212fc24459dc1fc1885a7d20fe6b90",
+      "ids_sha256": "11e8616141f37b7879b724902f049a680315625c0a9b5fe49f0c6402af9adcb9"
+    },
+    "mixed": {
+      "n": 1152,
+      "sources": {
+        "sql_question": 144,
+        "sql_context": 144,
+        "dialogue": 144,
+        "sql_answer": 144,
+        "forum_text": 144,
+        "reply": 144,
+        "user": 144,
+        "forum_title": 144
+      },
+      "bytes": 1323813,
+      "text_sha256": "4973e82c8090d763ea21d76fcbe3975c1a89785cfa8dce1617f35998d371bb88",
+      "ids_sha256": "146ca169854b5ea7345a6af84e55acfbb460c9a0991c05aa6623f18ae9f3e0af"
+    }
+  }
+}
