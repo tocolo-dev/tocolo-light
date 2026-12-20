@@ -866,3 +866,68 @@ on the actual language and content mix before using them for pruning.
 [Summary and worst profiles](../lab/agent/results/families/summary.csv) ·
 [Individual profiles](../lab/agent/results/families/accuracy.csv) ·
 [Language and content breakdown](../lab/agent/results/families/groups.csv)
+
+## Would this work for a search agent?
+
+**The results transfer, with less room to spare.** On
+[OpenSeeker search histories](https://huggingface.co/datasets/PolarSeeker/OpenSeeker-v1-Data)
+the worst individual profile reached **4.98% WAPE** on final literal
+requests. Each of the 19 profiles stayed within 5% on the two primary
+tasks in both formats. The error on new text roughly doubled compared
+with coding agents.
+
+We [froze the test](../lab/agent/SEARCH.md) for a different agent and
+source. None of the search examples were used for calibration. One
+converted shard had 345 distinct questions, with 269 long enough.
+We picked 128 by hash and replayed eight additions each. Median JSON
+history was 214,856 bytes, the median addition 4,924 bytes and the
+largest resulting request 1,181,712 bytes. These inputs include all
+explicit message content. The two formats represent the same questions.
+
+| What the caller wants to know | JSON WAPE | Literal WAPE |
+|---|---:|---:|
+| Growth from bytes ÷ 4 per addition | 23.64% | 22.28% |
+| Growth by subtracting successive full Tocolo samples | 87.69% | 87.45% |
+| Growth by subtracting successive new Pair128 samples | 99.56% | 94.86% |
+| Growth with original rolling Pair128 | 3.02% | 3.62% |
+| **Growth with updated rolling Pair128** | **2.79%** | **3.28%** |
+| Growth with Light v3 stream | 1.80% | 1.67% |
+| Final total, known start then updated Pair128 | 0.34% | 0.42% |
+| Final total, sampled start then updated Pair128 | 2.82% | 3.20% |
+| Final total sampled once with original Pair128 | 2.81% | 3.38% |
+| **Final total sampled once with updated Pair128** | **2.61%** | **3.07%** |
+| Final total sampled once with full Tocolo | 1.25% | 1.29% |
+| Final total from bytes ÷ 4 | 23.48% | 21.93% |
+
+The updated scores improved on the originals by 0.23 percentage points
+for JSON growth (paired 95% interval 0.18–0.28) and 0.34 points for
+literal growth (0.28–0.39). This resamples questions, keeping all
+turns and profiles together. Kimi K2.6 was the most difficult profile
+for both primary tasks and both formats. The reference uses
+[the same piece boundaries as earlier Kimi tests](first-pass.md#accuracy-across-families).
+At a **sampled start** its final totals reached 5.05% and 5.24%.
+A start supplied exactly once had a large advantage here. Full Tocolo
+and its stream matched independent counts at all 43,776 boundaries.
+For the five earlier profiles, Tokenizers 1.0.0 also matched the
+independent ID hashes at all 11,520 boundaries.
+
+There were 12 shortfalls over 10% for JSON additions and two for
+literal additions among 19,456 estimates per format. The original
+scores had six and zero. No growth shortfall with the updated scores
+reached 512 tokens. The one-shot estimator underestimated final totals
+by as many as **11,026** and **8,712** tokens, even though those
+shortfalls were under 10%.
+
+In 26,342 JSON decisions and 27,448 literal decisions there were 753
+and 764 actual budget crossings. Given an exact starting count, a 1%
+reserve triggered 1,078 and 1,104 exact rechecks and missed none in
+this sample. With an estimated starting count the same policy missed
+18 and 10. This diagnostic counts each profile and budget separately.
+The [earlier replay](#estimating-what-changed) already gives examples
+of missed crossings even with an exact starting count.
+
+[Request lengths](../lab/agent/search_cases.json) ·
+[Control checks](../lab/agent/results/search/controls.csv) ·
+[Errors by profile](../lab/agent/results/search/accuracy.csv) ·
+[Paired intervals](../lab/agent/results/search/intervals.csv) ·
+[Budget decisions](../lab/agent/results/search/budgets.csv)

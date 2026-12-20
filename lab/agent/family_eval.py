@@ -37,11 +37,13 @@ TEXT = {
 }
 
 
-def call(i, method, path, agents):
-    mode = AGENTS[method]
+def call(i, method, path, agents, *, modes=AGENTS, pack=None):
+    mode = modes[method]
     files = [path]
-    if mode in ("pair", "rolling"):
-        files.append(fit.pack(i) if method.startswith("dual_") else fit.original(i))
+    if mode in ("pair", "rolling", "auto", "scan"):
+        if pack is None:
+            pack = fit.pack(i) if method.startswith("dual_") else fit.original(i)
+        files.append(pack)
     with energy.worker(str(adapt_worker.EXE), files, mode + ":" + model(i)) as (
         _,
         n,
@@ -50,7 +52,7 @@ def call(i, method, path, agents):
         if agents:
             assert cmd("seed", 1) > 0 and cmd("advance", 1) > 0
             x = np.array(cmd("values", 0)).reshape(-1, n).T
-            if mode in ("regular", "pair", "bytes4"):
+            if mode in ("regular", "pair", "bytes4", "sampled", "scan", "legacy"):
                 assert cmd("whole", 1) > 0
                 np.testing.assert_array_equal(x[:, -1], cmd("values", 0)[:n])
             return x

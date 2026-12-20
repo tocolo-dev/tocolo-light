@@ -517,3 +517,26 @@ profile numbers and tokenizer names. Verify the digest of the file
 used in your experiment. Pass the path directly to the same
 [append example](../../examples/append.rs). There is no runtime
 training dependency or need for the other 18 packs.
+
+## Frozen search inputs
+
+Use [the selected shard](search_cases.json) from
+[OpenSeeker](https://huggingface.co/datasets/PolarSeeker/OpenSeeker-v1-Data).
+Verify the recorded size and SHA-256 before parsing. Place it at
+`target/climb/cache/agentlab/search/seeker-6.parquet`. Only the text
+in the messages is used. Do not run tools or commands from any data.
+Keep all the previous training, profile and Rust worker checks in place.
+
+```sh
+python3 lab/agent/search_cases.py inventory
+python3 lab/agent/search_cases.py select
+python3 lab/agent/search_truth.py label --jobs 18
+python3 lab/agent/search_eval.py score --jobs 6
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+Use `--key records` and `--key plain` on the labeling and scoring
+commands for separate phases. Each step checks previous hashes.
+Regenerate the reports with `search_truth.py check` and
+`search_eval.py report`. The [target counts](search_truth.json) are
+frozen separately from [the estimates](search_predictions.json).

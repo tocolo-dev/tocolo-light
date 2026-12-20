@@ -1104,6 +1104,106 @@ def families():
     print("checked families", len(a), "rows")
 
 
+def search():
+    cases = metadata("search_cases.json")
+    y = metadata("search_truth.json")
+    pred = metadata("search_predictions.json")
+    assert cases["protocol"] == sha("SEARCH.md")
+    assert cases["training"] == metadata("family_labels.json")["data"]
+    assert cases["packs"] == pred["pack"] == sha("family_fit.json")
+    assert (
+        cases["steps"] == 8
+        and cases["eligible"] == 269
+        and cases["excluded_training"] == 0
+    )
+    assert y["selection"] == sha("search_cases.json") and pred["reference"] == sha(
+        "search_truth.json"
+    )
+    assert y["hf_controls"] == sha("truth.json")
+    profiles = list(metadata("family_labels.json")["profiles"])
+    assert len(profiles) == 19 and len(pred["modes"]) == 12
+    root = RESULTS / "search"
+    ctl = index(rows(root, "controls"), "collection", "profile")
+    err = index(rows(root, "accuracy"), "collection", "profile", "method", "metric")
+    intervals = index(rows(root, "intervals"), "collection", "new", "metric", "summary")
+    limits = index(
+        rows(root, "budgets"),
+        "collection",
+        "profile",
+        "operation",
+        "method",
+        "budget",
+        "reserve_pct",
+    )
+    assert len(ctl) == 38 and len(err) == 38 * 12 * 4 and len(intervals) == 24
+    assert len(limits) == 38 * len(CAPS) * len(RESERVES) * 11
+    for k in ("plain", "records"):
+        assert cases[k]["sizes"]["issues"] == 128
+        assert set(y["counts"][k]) == set(pred["output"][k]) == set(profiles)
+        assert set(y["ids"][k]) == set(map(str, PROFILES))
+        for i in profiles:
+            control = ctl[k, i]
+            assert int(control["boundaries"]) == 1152
+            assert (
+                int(control["full_differences"])
+                == int(control["stream_differences"])
+                == 0
+            )
+            assert int(control["tokenizers_id_checks"]) == 1152 * int(
+                int(i) in PROFILES
+            )
+            assert control["reference"] == y["counts"][k][i]
+            for method in pred["modes"]:
+                for m in ("delta", "net", "end", "total"):
+                    r = err[k, i, method, m]
+                    assert int(r["observations"]) == (
+                        1024 if m in ("delta", "total") else 128
+                    )
+                    assert int(r["severe"]) <= min(int(r["miss512"]), int(r["under10"]))
+                    assert r["tokens"] == err[k, i, "regular", m]["tokens"]
+                    if method in ("stream", "regular"):
+                        assert int(r["different"]) == 0
+                    if method == "dual_auto" and m in ("delta", "net"):
+                        assert r["abs_error"] == err[k, i, "dual_roll", m]["abs_error"]
+                    for field, total in (
+                        ("wape_pct", "abs_error"),
+                        ("bias_pct", "signed_error"),
+                    ):
+                        assert (
+                            abs(
+                                float(r[field]) - 100 * int(r[total]) / int(r["tokens"])
+                            )
+                            < 1e-6
+                        )
+    for (k, method, m, title), r in intervals.items():
+        assert int(r["questions"]) == 128 and int(r["resamples"]) == 10000
+        old = sum(int(err[k, i, r["old"], m]["abs_error"]) for i in profiles)
+        new = sum(int(err[k, i, method, m]["abs_error"]) for i in profiles)
+        d = {"old": old, "new": new, "change": new - old}[title]
+        t = sum(int(err[k, i, method, m]["tokens"]) for i in profiles)
+        assert d == int(r["difference"]) and t == int(r["tokens"])
+        assert abs(100 * d / t - float(r["pct"])) < 1e-6
+        assert float(r["lower"]) <= float(r["upper"])
+    for (k, i, op, method, budget, reserve), r in limits.items():
+        assert int(budget) in CAPS and int(reserve) in RESERVES
+        ref = "regular" if op == "whole" else "stream"
+        true = limits[k, i, op, ref, budget, reserve]
+        n, c, v, miss = [
+            int(r[f]) for f in ("decisions", "overflows", "verified", "missed")
+        ]
+        assert 0 <= miss <= c <= n and c - miss <= v <= n - miss
+        assert n == int(true["decisions"]) and c == int(true["overflows"])
+        if op == "whole":
+            assert n == 128
+        if method == ref:
+            assert miss == 0
+        if int(reserve):
+            prev = str(RESERVES[RESERVES.index(int(reserve)) - 1])
+            before = limits[k, i, op, method, budget, prev]
+            assert int(before["missed"]) >= miss and int(before["verified"]) <= v
+    print("checked search", len(ctl), "controls", len(err), "accuracy rows")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -1128,6 +1228,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    search()
     families()
     anchor()
     if not args.accuracy_only:
