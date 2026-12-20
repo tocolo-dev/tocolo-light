@@ -399,3 +399,103 @@ On the second panel, the prefix adjustment reduced update WAPE by
 dropping one in four corrections increased error by 0.075 points
 with an interval of 0.041 to 0.113. See the [complete results](../lab/agent/results/intervals.csv)
 for per-profile results, total counts, net changes and error tails.
+
+## Can one set of scores handle coding agents better?
+
+The [optimizer](../lab/agent/adapt_fit.rs) changes the values in the
+two tables. There are still 128 KiB of scores per profile. The Rust
+loop still reads the same bytes, makes the same two lookups and adds
+their signed contributions for each pair. All learning happens during
+development. The counter has no new model to run or decision to make.
+
+We used 14,173 unique tool additions from 1,166 separate issues. We
+tested changes to the pair scores alone, to the corrections alone and
+to both together, then added a mixture of older training data. The
+[plan](../lab/agent/ADAPT.md) explains why we selected a fit with
+fewer large undercounts on other text. Here `fit` means that set
+of scores. The public Light settings are unchanged.
+
+Two more tests held out 128 issues each from the last shard, after
+excluding all earlier issues and training examples. Each history
+already had at least 64 KiB. Median updates were 1,870 and 1,675
+bytes respectively. The first test reached a median **184 kB**
+per request. All 26,880 additional profile and request boundaries
+matched the independent count, regular and streaming Tocolo and
+the Tokenizers ID digest. Both tests reuse the same kind of agent
+and JSON representation as training. Code or log format can matter.
+
+### How many tokens did each addition consume?
+
+| Method | 32 updates, 16,384 comparisons | 8 updates, 4,096 comparisons | Under by >10% across both | Largest shortfall |
+|---|---:|---:|---:|---:|
+| Full Tocolo stream | 0% | 0% | 0 | 0 |
+| **Fitted rolling Pair128** | **1.23%** | **1.39%** | **3** | **1,190** |
+| Fitted with 2 KiB cap per update | 2.48% | 2.33% | 23 | 2,115 |
+| Original rolling Pair128 | 2.81% | 3.27% | 24 | 3,731 |
+| Earlier Light v3 stream | 4.12% | 3.92% | 21 | 564 |
+| Bytes ÷ 4 per update | 20.05% | 22.32% | 11,727 | 22,918 |
+
+The fitted stream reduced growth WAPE by 56% and 58%. Paired 95%
+intervals for the reduction were 1.50–1.67 and 1.57–2.27 percentage
+points. It passed both prospective accuracy checks. Its signed biases
+were +0.20% and +0.12%. Growth WAPE for the worst profile was 1.39%
+and 1.52% respectively. Across both tests the 95th percentile of
+individual errors was about 4.5% in each set. Splitting each update
+into 64 writes preserved every measured boundary for all three
+initializations of the fitted stream. The cap assumes a complete
+message. It cannot promise the same result after arbitrary splitting.
+
+The second test includes **two undercounts of at least 512 tokens**
+with the fitted stream. Both were within 10% of the actual changes.
+The earlier Light v3 stream had a smaller worst miss. A second fit
+using midpoint targets reduced WAPE further to 1.13% and 1.25% but
+had more large percentage shortfalls on the other development tasks.
+These results do not justify treating an estimate as an upper bound.
+
+### How accurate was the final total?
+
+| Information available | Method | 32 updates | 8 updates |
+|---|---|---:|---:|
+| Just the final string | Full Tocolo sampled | 1.47% | 0.87% |
+| Just the final string | Original Pair128 | 2.14% | 2.20% |
+| Just the final string | Fitted Pair128 | 1.25% | 1.30% |
+| Just the final string | Fitted with 2 KiB cap | 3.00% | 3.06% |
+| All pieces from the start | Fitted scan | 0.42% | 0.46% |
+| Sampled the starting history once | Fitted rolling | 0.80% | 1.28% |
+| Already knew the starting count | Fitted rolling | 0.29% | 0.13% |
+
+With a known count the error on the first set grew from 0.19% after
+eight updates to 0.24%, 0.27% and 0.29% after 16, 24 and 32. This
+small total error includes an initially exact history. Subtracting
+the fitted sample totals of successive requests gave **75.6% and
+82.7%** growth error. Keep a state for additions.
+
+In the 32-update [budget replay](../lab/agent/results/adapt32/budgets.csv),
+a fitted stream with known seed missed 15 of 533 actual crossings.
+Reserving 1% for error caught all 533 with 774 exact checks in 35,417
+decisions. Starting with a sampled prefix still missed 36 crossings
+at that margin. On the [replication](../lab/agent/results/adapt8/budgets.csv)
+the respective figures were zero and 13 of 127. A margin can reduce
+risk. Only an exact check of the final payload can enforce a hard limit
+for these tokenizers.
+
+[32-update results](../lab/agent/results/adapt32/intervals.csv) ·
+[8-update results](../lab/agent/results/adapt8/intervals.csv) ·
+[Error by turn](../lab/agent/results/adapt32/drift.csv)
+
+### Does tool calibration carry over?
+
+No across-the-board improvement. On [43,109 older evaluation texts](../lab/agent/results/domains/summary.csv)
+longer than 512 bytes, the fitted one-shot sampler increased error on
+all three collections. Full Tocolo agreed with the archived counts on
+all 215,545 profile and text pairs.
+
+| Collection | Original | Fitted | Earlier Light v3 | Bytes ÷ 4 |
+|---|---:|---:|---:|---:|
+| FLORES, 5,352 joined passages | 4.02% | 4.53% | 2.62% | 31.45% |
+| WiLI, 36,925 paragraphs | 3.03% | 3.56% | 1.87% | 29.22% |
+| LongBench, 832 contexts | 3.84% | 4.15% | 1.99% | 15.20% |
+
+Gemma 4 reached 5.19% on FLORES. On WiLI the number of undercounts
+above 10% went from 3,778 to 6,508 over four distinct references.
+This rules out the tool fit as a general replacement.

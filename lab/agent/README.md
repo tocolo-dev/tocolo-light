@@ -276,3 +276,45 @@ python3 lab/agent/residual_times.py measure
 python3 lab/agent/residual_times.py measure --warnings
 python3 -I lab/agent/audit.py
 ```
+
+## Calibration on separate coding issues
+
+See [ADAPT.md](ADAPT.md) for selection and tests. Stage the two
+remaining raw parquet shards from the same pinned revision as
+`target/climb/cache/agentlab/openhands-1.parquet` and
+`openhands-2.parquet`. The [input script](adapt_inputs.py) checks
+file digests and lengths. The earlier calibration windows, estimates,
+independent encoders, corpus files and compiled workers are prerequisites.
+Reuse the shell environment above. For offline training, select the
+number of workers for the host. On this 18-core Mac, separate workers
+can use both kinds of cores. The scripts use normal scheduling. The
+library starts no pool for an estimate.
+
+```sh
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=18 TOKENIZERS_PARALLELISM=false
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 lab/agent/intervals.py
+python3 lab/agent/adapt_inputs.py --jobs 2
+python3 lab/agent/adapt_labels.py --jobs 18
+python3 lab/agent/adapt_fit.py fit --jobs 18
+python3 lab/agent/adapt_screen.py --jobs 18
+python3 lab/agent/adapt_mix.py fit --jobs 18
+python3 lab/agent/adapt_mix.py screen --jobs 18
+python3 lab/agent/adapt_prior.py fit --jobs 18
+python3 lab/agent/adapt_prior.py screen --jobs 18
+python3 lab/agent/adapt_budget.py screen --jobs 18
+python3 lab/agent/adapt_worker.py build
+python3 lab/agent/adapt_truth.py --jobs 18
+python3 lab/agent/adapt_eval.py score --jobs 5
+python3 lab/agent/adapt_domains.py prepare
+python3 lab/agent/adapt_domains.py score --jobs 5
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+The exported packs stay under `target/climb/cache/agentlab/adapt/fit/packs`.
+The first number in `balanced-0.tlp` refers to the GPT-5.5 profile.
+Run `python3 lab/agent/adapt_times.py measure` with a live observer
+after all development jobs have finished. A `report` pass regenerates
+summaries from the saved results. Preserve the original trace files
+to check the timings. `audit.py` without `--accuracy-only` includes
+those checks on the published aggregates.
