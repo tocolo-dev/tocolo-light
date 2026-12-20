@@ -1,0 +1,18 @@
+{
+  "inputs": {
+    "sentences6": {
+      "texts.jsonl": "f18c1141648818b04e650760cdea2676772a7bcf720fa2c720a6805cd95d54ef",
+      "groups.json": "34d5e3e0ebaffbd0200356e04147dbe344f780075d940e25145d7671c5844ef3"
+    },
+    "wiki7": {
+      "texts.jsonl": "ed1041576b361ae2809025eaf5a5a2465df08df38dbf2eeef80c9fdf2ccb255a",
+      "groups.json": "ca83741e4932168f5407b1cb757a788f7868a069e9076863f321e3ff6f490870"
+    }
+  },
+  "rows": 183222,
+  "groups": 249,
+  "documents": 17814,
+  "bytes": 29188935,
+  "text": "b634c5ba8971a3cf517ba9383b731e0b4d3e2fe9ebacd41f332439f9f44f7e78",
+  "keys": "26a4cb59a226141da1c54294e1dd3c167b49c4aa1bba1b7af9790d39f362c0aa"
+}
