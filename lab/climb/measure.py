@@ -177,6 +177,10 @@ def startup(gate):
                 methods = list(samples)
                 rng.shuffle(methods)
                 for k in methods:
+                    # Pause outside the child timer. Short-lived processes can
+                    # otherwise spend a large fraction of a CPU sample on
+                    # overlapping teardown, loading and parallel initialization.
+                    time.sleep(0.12)
                     command = [EXE, k + ":" + model(i)]
                     ns, value = json.loads(subprocess.check_output(command))
                     assert value and ns > 0

@@ -1,0 +1,64 @@
+{
+  "characters": {
+    "sha256": "25050ace593464ee170787cee825e0234d398b432507989272471f994d7117e7",
+    "groups": 5916,
+    "revisions": 5916,
+    "inserted_bytes": 10341,
+    "base_bytes": 8500629
+  },
+  "blocks": {
+    "sha256": "7eaecc1e35bbbdd9ea422215cd29e64a0baa1116235d64374cb61a1c6b86b382",
+    "groups": 3944,
+    "revisions": 5916,
+    "inserted_bytes": 211558,
+    "base_bytes": 5667086
+  },
+  "template512": {
+    "sha256": "d2eb111e16226fc901a64efc26d17a6eb83c3eb9c801ff28fa5f56e63e9fd99f",
+    "groups": 6,
+    "revisions": 96,
+    "inserted_bytes": 4084,
+    "base_bytes": 3072
+  },
+  "template4096": {
+    "sha256": "2ec0b3edd5eae1ddbe7d844ff776b50f16383524494cb97a90d12c61cf82a758",
+    "groups": 6,
+    "revisions": 96,
+    "inserted_bytes": 4084,
+    "base_bytes": 24576
+  },
+  "template32768": {
+    "sha256": "814d27bc1d0e9331490e61d0df8c265727c42871b299fe6f24ea533c00269adb",
+    "groups": 6,
+    "revisions": 96,
+    "inserted_bytes": 4084,
+    "base_bytes": 196608
+  },
+  "template131072": {
+    "sha256": "e1c83d83be26543c0a99e4abfc8c7d1a4c356fd19e91b4b9bd88b2000af8fc26",
+    "groups": 6,
+    "revisions": 96,
+    "inserted_bytes": 4084,
+    "base_bytes": 786432
+  },
+  "continuous": {
+    "sha256": "c6c09ed5a35749052c4720ffeacbbc9ebf40a964b17607ec59d9764972cda11a",
+    "groups": 6,
+    "revisions": 96,
+    "inserted_bytes": 4084,
+    "base_bytes": 196608
+  },
+  "deltas": {
+    "sha256": "4bfdc83e52282d4c9c94a3f892e58ec04006927ef872fb3edaa6ff67f4b74694",
+    "documents": 96,
+    "chunks": 11654,
+    "bytes": 139344
+  },
+  "stress": {
+    "sha256": "a6bf2b7d7c66c5a2e10e50addf69e1e693bab6aa0180c5276fa9441fc5403252",
+    "groups": 322,
+    "revisions": 1932,
+    "inserted_bytes": 101080,
+    "base_bytes": 378137
+  }
+}

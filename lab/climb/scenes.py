@@ -86,10 +86,45 @@ def documents():
     yield "deltas", streams
 
 
+def adversarial():
+    templates = []
+    for i in [0, 1, 2, 3, 7, 13, 31]:
+        for u in [
+            "3",
+            "1234567890",
+            "0.2",
+            " ",
+            "\n",
+            "a",
+            "abc",
+            "token",
+            "firstName",
+            "こんにちは",
+            "한국어",
+            "👨‍👩‍👧‍👦",
+            "⏩",
+            "ß",
+            "Á",
+            "\\n",
+            "->",
+            "_",
+            "{}",
+            "==",
+            '","',
+            "://",
+            "A\u0301",
+        ]:
+            for a, b in [("", ""), ("Left end:", "\nPlease continue")]:
+                left = a + (u * (129 + i))
+                right = (u * (93 + 2 * i)) + b
+                templates.append((left, u, right, ["", "!", "42", "A", u * 2, u * 64]))
+    yield "stress", templates
+
+
 def main():
     WORK.mkdir(exist_ok=True, parents=True)
     manifest = {}
-    for k, v in [*revisions(), *documents()]:
+    for k, v in [*revisions(), *documents(), *adversarial()]:
         data = json.dumps(v, ensure_ascii=False).encode()
         if k == "deltas":
             stats = {

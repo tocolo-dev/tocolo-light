@@ -10,6 +10,21 @@ PROJECT = HERE.parents[1]
 OUT = PROJECT / "target/climb"
 FIELD = OUT / "field"
 PIN = "727ecc034567bf57aceb989735b300f9329d9856"
+EXPORT = "2bc4d04b4ebb2ad5756df3a6382cca757a8744a4abcb1e01042d2d21a5582770"
+
+
+def verify_export():
+    """Check every file of the isolated git archive, including its file name."""
+    root = PROJECT / "target/reference"
+    h = hashlib.sha256()
+    for name in sorted(
+        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+    ):
+        h.update(
+            name.encode() + b"\0" + hashlib.sha256((root / name).read_bytes()).digest()
+        )
+    if h.hexdigest() != EXPORT:
+        raise ValueError(f"Expected a clean git archive of {PIN} under {root}")
 
 
 def digest(p):
@@ -23,6 +38,7 @@ def put(p, content):
 
 
 def build():
+    verify_export()
     # The v2 pre-release policies are replayed in a separate crate. Do
     # not change the package or features in either original worktree.
     legacy = Path(os.environ["REVIEW_CACHE"]).resolve() / "policies"

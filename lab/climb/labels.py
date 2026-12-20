@@ -70,9 +70,9 @@ def inputs(group):
         return [REVIEW / "edit_holdout/texts.json"]
     if group.startswith("test_"):
         name = group.removeprefix("test_")
-        manifest = json.loads((OUT / "reserve/manifest.json").read_bytes())["inputs"][
-            name
-        ]
+        manifest = json.loads((Path(__file__).with_name("reserve.json")).read_bytes())[
+            "inputs"
+        ][name]
         file = OUT / "reserve" / f"{name}.json"
         assert manifest["text_sha256"] == digest(file)
         assert manifest["ids_sha256"] == digest(OUT / "reserve" / f"{name}-ids.json")
@@ -205,4 +205,6 @@ if __name__ == "__main__":
         make_sizes()
         run([f"size{n}" for n in SIZES], (0,), "by_size", independent=True)
     else:
+        pinned = Path(__file__).with_name("reserve.json").read_bytes()
+        assert (OUT / "reserve/manifest.json").read_bytes() == pinned
         run(["test_" + k for k in FINAL], EXACT, "heldout", independent=True)

@@ -1,0 +1,16 @@
+stage,group,profiles,min_possible_wape,universal_wape,profiles_agree_pct
+validation,everyday,19,6.47561,7.39781,3.8272
+validation,longform,19,15.99696,16.76278,0.0
+validation,field,19,4.4692,5.75797,5.4011
+validation,confirm,19,6.51337,7.73124,0.5383
+validation,syntax,19,4.48677,6.26433,4.0174
+validation,practical,19,4.28191,5.27798,3.3446
+validation,transfer,19,7.53008,9.21266,1.8262
+validation,challenge,19,25.15166,30.17983,1.8661
+validation,documents,19,8.47764,9.27999,0.0
+validation,reading,19,17.44588,18.03602,0.0
+validation,reserve_cmd,19,14.63574,16.41875,7.9799
+validation,reserve_long,19,14.99941,15.7476,0.0
+validation,reserve_mix,19,2.09801,3.0525,5.3711
+validation,reserve_code,19,4.32669,4.97538,0.0
+validation,edits,19,11.60524,12.41507,4.64

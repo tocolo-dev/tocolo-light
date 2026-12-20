@@ -1,0 +1,21 @@
+{
+  "front-4-cl100k.bin": "8cc0929b73688fa425c4941fc53336538d1e046e55cfbdc80e1febaade60b594",
+  "front-4-command-a-plus.bin": "275e1777dc086cc294d529b1b54f4af63c03b61c91f6897d72bb09a61968b225",
+  "front-4-command-a.bin": "4f63c8d254794954196dfc15166ca3880f4689e21894ba942b09563e67420d71",
+  "front-4-deepseek.bin": "bcac8df2cf731703863809035cab2d18fc72ae5f9a44b2a1b5c54468e89d8514",
+  "front-4-gemma4.bin": "57e60e9ba0e904b367f4781bc3013fe155298a878d1b946929d63c08e4df2b6e",
+  "front-4-glm4.bin": "8682302c16c3e00d5533c0efe8dc7af3b74af96197e83a13a5c2f6b08e7dc49d",
+  "front-4-glm5.bin": "bb4cac6f0f13d6e1c82906e074a636028255a22765f7ad56ce1adcef58908fca",
+  "front-4-kimi.bin": "688946c61efcf5bab226610e278c0f1aa4be017167123dd43829925617c3a9c8",
+  "front-4-llama3.bin": "c08187ba900f91924d9b02d1234f0b2e41e3e88a16a099bd4e2b2a11eb3fa803",
+  "front-4-llama4.bin": "5c278e5903dbbaa41753f075ac6aec46cb7fcd97bb5884889e804d6d5333adda",
+  "front-4-minimax.bin": "5d10eca758aea95e4c3b4ded1a125735ee10713732b933daf0f3d1490d6ce56d",
+  "front-4-mistral-large.bin": "fd15b4e224d3d2d12874e055f213c6cb77aba78c07ff9398246fb194676ce462",
+  "front-4-mistral-legacy.bin": "8cfc5c60b3b6fd717738a21e3768fefdf8dae82a22e49411c5d33cbf2ba203a1",
+  "front-4-mistral-small-3.1.bin": "fa0c0fb8a8940cb03f6fa1d9deed693e34542dffce6620c37f2508024b5d72e0",
+  "front-4-mistral.bin": "5276bf4032871db36932baa2c82753ab3715b364427917d35b96fe7998e68df8",
+  "front-4-o200k.bin": "9b78871fb8b8406a94b52993bc6624f8b00e2311ab7811f9a0b0d0185e3955db",
+  "front-4-qwen3.5.bin": "8a87a6c1d2adc960fd8c5a0d3cb152c8556a3977b4a0d46482433c4c0d4b01b8",
+  "front-4-qwen3.bin": "facc6b5bb0e39122ce2f7daeb3ba99cc11bec2a25f1188db514e6e5bd116ccce",
+  "front-4-qwen4.bin": "fb9807627bfa3638dcb450348170b2a1338eae011b09ad61744a78c6daf0de07"
+}
