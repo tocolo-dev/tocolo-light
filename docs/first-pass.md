@@ -743,3 +743,87 @@ Each row contains 63,726 estimates. The adjusted scores trade the same
 kind of error at either budget. Combining them with the smaller sample
 does little for the risk of undercounting. The combined row has no
 independent speed measurement.
+
+### How fast is the integrated Rust counter?
+
+On the [eighth draw](../lab/cache/results/balance_first.csv),
+**Pair128 was 23.1–87.8× faster than full Tocolo** on all 16 longer
+comparisons. The slowest individual rotation was still 22.2× faster.
+Median first-pass time fell by 78.4% versus Segmented and by 30.9%
+versus Compact. Estimated process energy fell by 63.2% and 32.4%
+respectively. Relative to full Tocolo the median energy saving was
+96.9%. As before, these are medians over matched comparisons, with
+each profile and workload getting equal weight.
+
+Here is one tokenizer, GPT-5.5. The entries are first-pass **nanoseconds
+per text**, after loading the counter. For example, 4,389 ns means
+about 4.4 µs. Each method ran on the same inputs in a fresh process.
+The table gives the median over nine order rotations.
+
+| Counter | Forum posts | Articles | Rust files | Dialogues |
+|---|---:|---:|---:|---:|
+| Full Tocolo | 4,389 | 16,461 | 44,302 | 24,115 |
+| Full Tocolo sampled, defaults | 4,594 | 17,244 | 43,810 | 25,558 |
+| Segmented, 36 MiB | 828 | 1,007 | 3,722 | 3,041 |
+| Compact, 2.06 MiB | 274 | 325 | 1,074 | 1,007 |
+| **Pair128** | **181** | **214** | **765** | **803** |
+| Pair128, adjusted scores | 182 | 212 | 771 | 801 |
+| Pair128, half the budget | 186 | 220 | **580** | **446** |
+| Unicode scalar values ÷ 4 | 49 | 60 | 379 | 237 |
+| UTF-8 bytes ÷ 4 | 1.0 | 1.2 | 2.1 | 1.5 |
+
+Halving the payload budget **passed the speed test**. It saved a
+median 36.2% of the time, 45.8% of the instructions and 40.5% of the
+energy on the eight code and dialogue comparisons. It saved time on
+all eight. On GPT-5.5 dialogues the energy estimate fell from 5.92 to
+3.22 µJ per text. The time saving persisted after 64 MiB of intervening
+reads (33.1%) and in sustained repetition (43.0%) across those same
+eight comparisons.
+
+The smaller budget took 3.1% more time on the eight forum and article
+comparisons. Most of those texts were short enough to read in full, and
+the shorter sample can introduce block selection and scaling where a
+linear pass used to suffice. Its overall mean WAPE rose from 2.62% to
+2.93%. Keep this as a bulk option in the lab. The adjusted weights
+changed median time by only 0.13%, consistent with using identical code.
+All three versions cleared 10× in all 16 longer comparisons.
+
+## Is there a simpler, faster inner loop?
+
+**Keep the current loop.** The working set mattered much more on this
+machine than saving a few instructions once the working set was small.
+This [input load experiment](../lab/cache/STANDALONE.md#do-we-still-need-wide-loads)
+uses the seventh draw as development data. All five [variants](../lab/cache/reads.rs)
+returned the same counts as integrated Pair128 in 133,855 checks each
+across 19 profiles. This includes both draws and the boundary and run
+tests. All versions access the same scores and sample the same positions.
+
+Here each comparison is against **integrated Pair128 in the same binary**.
+The percentages express the amount of work saved. Negative savings mean
+a variant cost more. Use the median of 16 paired comparisons on longer
+texts. To warrant testing again we required a 5% time saving, wins in
+12 of 16, and no increase in median estimated energy.
+
+| How Rust reads the input | First-pass wins | Time saved | Instructions saved | Energy saved | Time saved after 64 MiB |
+|---|---:|---:|---:|---:|---:|
+| Four-byte window iterator | 0/16 | −77.9% | −93.7% | −103.1% | −74.2% |
+| Independent four-byte reads | 7/16 | −3.4% | 5.3% | −0.5% | −0.8% |
+| Start the eight-byte read one byte later | 7/16 | −5.2% | 5.3% | 6.8% | −2.9% |
+| Three keys per eight-byte read | 8/16 | 0.1% | 5.5% | 3.5% | −2.0% |
+| Join keys across neighboring words | 6/16 | −1.1% | 5.5% | 4.0% | −2.1% |
+
+For instance, on the GPT-5.5 posts and replies, the unrolled variants
+each used about 6,276 instructions per text versus 6,643 in the original.
+The standard iterator took about 12,539. Instruction counts alone do
+not tell us how many cycles the processor needs. Even the best time
+saving on short questions was about 4%. All five versions were slower
+on the 129–512 byte requests.
+
+Power state and scheduling can change between experiments. Even on the
+same posts and replies, this worker measured 283 ns and 0.98 µJ for
+Pair128 and 7,043 ns and 17.98 µJ for full Tocolo. The earlier prototype
+comparison measured 213 ns and 1.75 µJ versus 5,659 ns and 31.63 µJ.
+The within-run speedups were 24.9× and 26.6× respectively. Use the
+[paired results](../lab/cache/results/reads_timing.csv) to evaluate a
+change. The difference between the two worker runs cannot establish
+a regression or an energy improvement.
