@@ -1,0 +1,121 @@
+{
+  "draws": 4000,
+  "seed": 672021,
+  "texts": 1399,
+  "methods": {
+    "pair128": {
+      "texts_with_large_undercount": 23,
+      "new_vs_pair128": 0,
+      "avoided_vs_pair128": 0,
+      "mean_wape": {
+        "observed": 2.624323,
+        "ci95": [
+          2.472993,
+          2.778928
+        ],
+        "minus_pair128_pp_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "median_abs_bias": {
+        "observed": 0.896891,
+        "ci95": [
+          0.704779,
+          1.44317
+        ],
+        "minus_pair128_pp_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "under10_pct": {
+        "observed": 0.364922,
+        "ci95": [
+          0.165532,
+          0.61322
+        ],
+        "minus_pair128_pp_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "recentered": {
+      "texts_with_large_undercount": 30,
+      "new_vs_pair128": 8,
+      "avoided_vs_pair128": 1,
+      "mean_wape": {
+        "observed": 2.516583,
+        "ci95": [
+          2.374364,
+          2.665668
+        ],
+        "minus_pair128_pp_ci95": [
+          -0.158178,
+          -0.0549
+        ]
+      },
+      "median_abs_bias": {
+        "observed": 0.625475,
+        "ci95": [
+          0.414049,
+          1.022943
+        ],
+        "minus_pair128_pp_ci95": [
+          -0.578457,
+          -0.093976
+        ]
+      },
+      "under10_pct": {
+        "observed": 0.568075,
+        "ci95": [
+          0.319777,
+          0.857756
+        ],
+        "minus_pair128_pp_ci95": [
+          0.097814,
+          0.323539
+        ]
+      }
+    },
+    "half": {
+      "texts_with_large_undercount": 22,
+      "new_vs_pair128": 0,
+      "avoided_vs_pair128": 1,
+      "mean_wape": {
+        "observed": 2.92699,
+        "ci95": [
+          2.742338,
+          3.115885
+        ],
+        "minus_pair128_pp_ci95": [
+          0.149517,
+          0.471924
+        ]
+      },
+      "median_abs_bias": {
+        "observed": 0.780708,
+        "ci95": [
+          0.638105,
+          1.292332
+        ],
+        "minus_pair128_pp_ci95": [
+          -0.51083,
+          0.259096
+        ]
+      },
+      "under10_pct": {
+        "observed": 0.346112,
+        "ci95": [
+          0.154246,
+          0.586979
+        ],
+        "minus_pair128_pp_ci95": [
+          -0.048907,
+          0.0
+        ]
+      }
+    }
+  }
+}

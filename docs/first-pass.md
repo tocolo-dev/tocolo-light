@@ -488,3 +488,144 @@ the seventh draw stayed identical. The numbers above were measured on
 the frozen prototype. To try the integrated version locally, see
 [the example](../lab/cache/README.md#a-single-small-scorer-per-profile).
 The coefficient files are development artifacts and stay outside Git.
+
+### Loading the table for just one request
+
+Compare construction plus one count. Start a clean process for each
+input and method. Each cell is the median of 28 starts. The figures
+for GPT-5.5 include reading the pack or touching the embedded weights,
+but exclude launching the executable and reading and parsing the input.
+
+| First request | Question | Passage | Dialogue |
+|---|---:|---:|---:|
+| Full Tocolo | 10.60 ms | 10.55 ms | 8.73 ms |
+| Compact from file | 235 µs | 242 µs | 237 µs |
+| Compact embedded | 35 µs | 72 µs | 69 µs |
+| Plain 128 KiB from file | 41 µs | 42 µs | 42 µs |
+| **Plain 128 KiB embedded** | **14 µs** | **16 µs** | **17 µs** |
+
+Across the four timed profiles, the [startup results](../lab/cache/results/standlaunch.csv)
+range from 13.7 to 18.5 µs with the 128 KiB pack embedded, versus 38.4
+to 42.4 µs reading the file and 6.7 to 38.5 ms initializing full Tocolo.
+Embedding defers some memory work until the first lookup. For example,
+on GPT-5.5 passages median setup fell from 39.3 to 3.8 µs, while the
+first count rose from 2.3 to 11.8 µs. The combined time is the right
+comparison for a new process. Filesystem pages could already be resident.
+
+If a service already has a loaded exact counter, that millisecond cost
+is gone. Counting one short question exactly can take less time than
+initializing Light. Embed a fixed family or keep the table alive across
+many calls if startup matters. The [scheduling note](../lab/cache/STANDALONE.md#startup-scheduling-note)
+explains why we restarted all 4,704 launches with a 6 ms gap outside
+the timers. The partial schedule is excluded.
+
+## Can we spend less work per input or correct the bias?
+
+The [eighth draw](../lab/cache/BALANCE.md) tested two independent
+changes. Each uses the integrated Rust Pair128 scorer. One replaces its
+base scores with scores trained to reduce systematic errors. The other
+retains the original weights and halves the payload limit from 4/8/16 KiB
+to 2/4/8 KiB for progressively larger inputs. Neither adds a new public
+mode. The smaller budget changes only counts above 2,055 bytes.
+
+We [reserved](../lab/cache/balance_inputs.json) 3,681 texts and fixed
+the scoring variants in `ace91b2` before labeling. Every one of the
+69,939 independent counts matched pinned Tocolo. The default sampled API
+used its exact fallback on all of them. Independent integer arithmetic
+matched each Pair128 variant on all 3,638 ordinary texts per profile,
+including every longer text. The other 43 short commands are included
+in the results. The quicker budget sampled 396 inputs instead of 238.
+
+### Accuracy on 1,399 longer inputs
+
+The first three error columns give **equal weight to each of 76
+workload and tokenizer pairs**. For WAPE, divide total absolute error by
+total reference tokens per pair, then average those percentages.
+For the bias column, find the error in each pair's predicted total as a
+percentage of its true total. Take its magnitude, then report the median.
+The final column counts individual inputs underestimated by more than
+10% across all 26,581 estimates. Every longer input had at least 20
+reference tokens.
+
+| Method | Mean WAPE | Worst WAPE | Median absolute bias | Large undercounts |
+|---|---:|---:|---:|---:|
+| Full Tocolo, regular or default sampled | 0% | 0% | 0% | 0 |
+| Segmented | 1.75% | 2.64% | 0.71% | 14 |
+| Compact | 2.32% | 4.00% | 1.03% | 6 |
+| Pair128 | 2.62% | 3.80% | 0.90% | 97 |
+| Pair128 with adjusted scores | 2.52% | 3.76% | 0.63% | 151 |
+| Pair128 with half the budget | 2.93% | 4.05% | 0.78% | 92 |
+| UTF-8 bytes ÷ 4 | 19.04% | 35.83% | 16.84% | 1,757 |
+| Unicode scalar values ÷ 4 | 20.40% | 53.84% | 16.81% | 4,189 |
+
+All three Pair128 versions met the 5% workload target in 76/76 cases.
+**Recalibration helped some kinds of text more than others.** On
+dialogues it reduced pooled WAPE by 0.46 percentage points (paired 95%
+interval 0.36–0.57). On multilingual articles it cut overall bias from
++1.11% to +0.36%, yet the change in absolute error was inconclusive.
+On forum posts it made absolute error slightly worse. The overall rate
+of large undercounts rose from 0.365% to 0.568%. The increase of 0.203
+points passed the preset 0.25-point tolerance, but the article rate
+more than doubled from 0.50% to 1.12%.
+
+With half the budget, WAPE on dialogues increased by 0.79 points (95%
+interval 0.43–1.15). For Rust the interval includes zero. The number
+of individual misses over 5% in either direction rose from 3,785 to
+4,332. One Rust file had 20,996 reference tokens. Pair128 estimated
+18,735, the adjusted scores gave 18,934 and the smaller budget 18,705.
+
+### Shorter diagnostics
+
+The table pools tokens over 19 profiles within each workload. Here
+the half-budget variant always matches the original.
+
+| Raw input | Original Pair128 | Adjusted Pair128 | Compact | Segmented | Bytes ÷ 4 |
+|---|---:|---:|---:|---:|---:|
+| 106 requests | 5.07% | 4.65% | 3.24% | 2.69% | 35.05% |
+| 640 SQL records as JSON | 3.93% | 3.97% | 5.78% | 2.71% | 10.99% |
+| 64 commands in 24 languages | 6.27% | 6.39% | 3.06% | 2.40% | 29.42% |
+
+The adjusted version passed 5% on 16 profiles for requests versus 10
+for the original. Both passed on all 19 profiles for SQL and only
+three for commands. That variation matters when choosing a counter
+for a new source of text. The article panel covers six languages and
+has no German examples left after excluding the earlier draws.
+
+[Long-text comparison](../lab/cache/results/balance_summary.csv) ·
+[All panels](../lab/cache/results/balance_accuracy.csv) ·
+[Profiles](../lab/cache/results/balance_profiles.csv) ·
+[Paired intervals](../lab/cache/results/balance_intervals.json) ·
+[Languages and projects](../lab/cache/results/balance_sources.csv) ·
+[Extremes](../lab/cache/results/balance_extremes.csv)
+
+### Would I change the coefficients?
+
+**Keep the original scores for now.** The new scores reduced average
+absolute error and produced more serious underestimates. In a [follow-up
+bootstrap](../lab/cache/results/balance_uncertainty.json), resampling
+strings within each primary panel and keeping their profiles together,
+the 95% interval for the reduction in mean WAPE was 0.055–0.158 percentage
+points. For the increase in large undercounts the interval was 0.098–0.324
+points. That spans the 0.25-point tolerance. The original caused a large
+undercount on at least one profile for 23 distinct texts. The adjustment
+fixed one of those and introduced eight new ones. These 4,000 resamples
+describe variation within the measured sources.
+
+I also checked whether the two changes worked well together. This
+[exploratory replay](../lab/cache/results/cross.csv) uses the seventh and
+eighth draws after seeing their results. It tests accuracy only. A Rust
+worker and an independent calculation agreed on all four combinations
+for 3,354 longer strings and 19 profiles. The four versions all cleared
+5% WAPE on all 152 profile and workload pairs.
+
+| Change from Pair128 | Mean WAPE | Worst WAPE | Individual misses over 5% | Underestimates over 10% |
+|---|---:|---:|---:|---:|
+| None | 2.89% | 4.62% | 13,130 | 191 |
+| Adjusted scores | 2.75% | 4.43% | 12,012 | 338 |
+| Half the budget | 3.11% | 4.62% | 13,988 | 190 |
+| Both | 3.02% | 4.45% | 12,929 | 337 |
+
+Each row contains 63,726 estimates. The adjusted scores trade the same
+kind of error at either budget. Combining them with the smaller sample
+does little for the risk of undercounting. The combined row has no
+independent speed measurement.

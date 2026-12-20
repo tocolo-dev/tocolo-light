@@ -3,7 +3,8 @@
 Read [the findings](../../docs/first-pass.md) first. The [fifth draw](PROTOCOL.md)
 tests Compact. The [sixth draw](FOLLOWUP.md) evaluates a faster long path.
 The [seventh draw](STANDALONE.md) tests five stand-alone scorers and
-an exact fallback with real token caps.
+an exact fallback with real token caps. The [eighth draw](BALANCE.md)
+tests recalibration and smaller samples in the integrated Pair128 scorer.
 All local counters are for raw UTF-8 text. None is a billing or request-format
 estimator. Only one family needs to be resident at a time.
 
@@ -90,6 +91,7 @@ c=lab/cache
 python3 "$c/fresh.py"
 python3 "$c/transfer.py"
 python3 "$c/stand_inputs.py"
+python3 "$c/balance_inputs.py"
 ```
 
 ### Fit only the calibration data
@@ -296,6 +298,45 @@ shasum -a 256 "$pack"
 cargo run --offline --locked --release --features experimental --example pair128 -- "$pack" README.md docs/first-pass.md
 ```
 
+### Calibrating the small table and varying the sampling budget
+
+The [eighth draw](BALANCE.md) varies two things separately. The
+[calibration fit](center_fit.py) uses the original training data and
+changes only the adjacent-byte coefficients. The smaller sampling
+experiment uses the original table and halves the cap in a private
+copy of the Rust traversal. Neither changes the Rust example's behavior.
+
+Run these after fitting, building and scoring through draw seven. The
+development screens use earlier data through draw six. Only the eight
+calibration splits supply target values to the fitting procedure.
+The external comparison texts and weights remain local.
+
+```sh
+python3 "$c/center.py" aggregate
+python3 "$c/center.py" pilot
+python3 "$c/center_screen.py"
+python3 "$c/budgets.py"
+python3 "$c/center.py" assemble
+python3 "$c/center.py" check
+python3 "$c/balance.py" score
+python3 "$c/uncertainty.py"
+python3 "$c/cross.py" build
+python3 "$c/cross.py" report
+```
+
+The last three commands are post-run diagnostics. The bootstrap keeps
+the profiles of one text together when reconstructing the aggregate
+criteria. The [interaction replay](cross.py) checks all four combinations
+against independent arithmetic and the existing results on draws seven
+and eight. It involves no fitting, new timing or changes to the decisions
+on the individual variants.
+
+Verify the [original](plain_packs.json) and [adjusted](center_packs.json)
+pack digests before use. The alternative pack for o200k is
+`target/climb/cache/center/packs/o200k.tlp`. Both layouts work with the
+same Rust Pair128 example. The 2 KiB sampling change lives in the private
+worker only.
+
 ### Timing with a quiet host
 
 Use a new log name for each campaign. In a second terminal at this worktree,
@@ -353,6 +394,7 @@ python3 "$c/stand_run.py" isolated
 python3 "$c/stand_start.py" measure
 python3 "$c/screening.py" measure
 python3 "$c/ordered.py" measure
+python3 "$c/balance.py" first
 ```
 
 To recreate the summaries on the development machine, keep the binary
@@ -372,6 +414,7 @@ python3 "$c/stand_run.py" report
 python3 "$c/stand_start.py" report
 python3 "$c/screening.py" report
 python3 "$c/ordered.py" report
+python3 "$c/balance.py" report
 python3 "$c/guard_report.py"
 python3 -I "$c/audit.py"
 touch "target/climb/$MONITOR.stop"
