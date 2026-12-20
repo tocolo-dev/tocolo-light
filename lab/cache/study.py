@@ -28,6 +28,7 @@ class Study:
     isolated: int = 128
     repeat: int = 2
     pressure: tuple[int, ...] = (0, 8, 32)
+    gap_ms: int = 0
 
     def predict(self, files, i):
         result = {}
@@ -205,7 +206,13 @@ class Study:
                     else:
                         result = gate.run(
                             lambda file=file, i=i, order=order, truth=truth: once(
-                                [file], i, order, truth, read, self.exe
+                                [file],
+                                i,
+                                order,
+                                truth,
+                                read,
+                                self.exe,
+                                gap_ms=self.gap_ms,
                             )
                         )
                     json_out(dest, dict(job=job, **result))

@@ -11,7 +11,7 @@ EXE = CRATE / "target/release/cascade"
 METHODS = ("regular", "compact", "segmented", "sel", "sampled", "bytes4", "chars4")
 
 
-def build(folder=CRATE, main=None):
+def build(folder=CRATE, main=None, *, rayon=False):
     verify_export()
     manifest = """[workspace]
 [package]
@@ -32,8 +32,14 @@ strip="symbols"
 """
     if main is not None:
         manifest = manifest.replace('path="../../../.."', 'path="core"')
+    lock = (HERE / "Cargo.lock").read_text()
+    if rayon:
+        manifest = manifest.replace("[dependencies]", '[dependencies]\nrayon="1"')
+        marker = 'name = "climb"\nversion = "0.0.0"\ndependencies = [\n'
+        assert lock.count(marker) == 1
+        lock = lock.replace(marker, marker + ' "rayon",\n')
     put(folder / "Cargo.toml", manifest.encode())
-    put(folder / "Cargo.lock", (HERE / "Cargo.lock").read_bytes())
+    put(folder / "Cargo.lock", lock.encode())
     put(
         folder / "src/main.rs",
         (HERE / "compare.rs").read_bytes() if main is None else main.encode(),
