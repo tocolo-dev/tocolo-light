@@ -56,18 +56,18 @@ def ordinary(name):
     return file, labels
 
 
-def compare(jobs):
+def compare(jobs, rules=KEYS, weights=pack, output="literal"):
     verify_export()
     rust.check()
     fit.check()
-    keys = list(itertools.product(MODELS, KEYS))
+    keys = list(itertools.product(MODELS, rules))
     rows = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         for name, panel in PANELS.items():
             labels = {i: ac.read(i, panel) for i in MODELS}
 
             def replay(key, name=name, panel=panel, labels=labels):
-                return screen.coding(name, *key, panel, labels, pack)
+                return screen.coding(name, *key, panel, labels, weights)
 
             for part in pool.map(replay, keys):
                 rows.extend(part)
@@ -76,18 +76,18 @@ def compare(jobs):
             path, labels = ordinary(name)
 
             def whole(key, name=name, path=path, labels=labels):
-                return screen.ordinary(name, *key, path, labels, pack)
+                return screen.ordinary(name, *key, path, labels, weights)
 
             rows.extend(pool.map(whole, keys))
             print("checked", name, flush=True)
-    csv_out("literal_screen.csv", rows, REPORT)
+    csv_out(output + "_screen.csv", rows, REPORT)
 
 
-def summary():
-    with (REPORT / "literal_screen.csv").open() as f:
+def summary(rules=KEYS, output="literal"):
+    with (REPORT / (output + "_screen.csv")).open() as f:
         raw = list(csv.DictReader(f))
     rows = []
-    for k in KEYS:
+    for k in rules:
         group = [r for r in raw if r["method"] == k]
         row = {"method": k}
         for tag, metric, panels in [
@@ -118,7 +118,7 @@ def summary():
                 }
             )
         rows.append(row)
-    csv_out("literal_summary.csv", rows, REPORT)
+    csv_out(output + "_summary.csv", rows, REPORT)
 
 
 if __name__ == "__main__":

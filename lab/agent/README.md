@@ -365,3 +365,33 @@ initializations and all five packs.
 cargo build --example append --release --features experimental --locked --offline
 python3 lab/agent/check_append.py --issues 4
 ```
+
+### How much CPU does development use?
+
+Set the job count to match the host in the development commands above.
+A reproducibility check on macOS uses the Rust calibration solver on
+the original 18 variants with temporary outputs, then compares each
+output and the starting residuals with the frozen files.
+
+```sh
+python3 lab/agent/cpu_use.py --jobs 18
+```
+
+[The check](cpu_use.py) divides child CPU time, summed over its threads,
+by elapsed time. It also samples the process CPU clock at approximately
+25 ms intervals and reports the busiest interval of ten consecutive
+sample differences spanning at least 240 ms. It uses the outer time
+bounds of those reads. This measures concurrency on a development job.
+It does not benchmark an estimator, classify an individual thread or
+change macOS scheduling.
+
+On this M5 Max with six Super and twelve Performance cores, that replay
+used 9.76 CPU-seconds in 1.17 seconds of wall time. It averaged 8.3
+cores including the serial input stage and reached about 14.7 over a
+short interval. All 19 outputs were identical. The larger
+[training sweep](density.py) with `--jobs 18 --observe` used 240.7
+CPU-seconds over 20.82 seconds, averaging 11.6 and reaching about 14.
+These include time waiting for memory and other activity. Neither
+group alone has 14 cores. Library calls still have no thread pool.
+The separate measurement harness admits only quiet, build-free
+rotations under the rules above.
