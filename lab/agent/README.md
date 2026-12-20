@@ -603,3 +603,17 @@ counts to adjust a turn. The budget replay assumes the prior total
 is known exactly with every report, or after the first two turns
 for `freeze2`. Only the diagnostic stress tests alter the reported
 growth used for correction. They have no budget claims.
+
+## Screen by remaining space
+
+After the [feedback replay](FEEDBACK.md) and all 19 packs are present,
+run `python3 lab/agent/headroom.py check --jobs 18`. This builds a
+separate executable against the experimental library, checks integer
+boundaries and replays every candidate with a fresh previous count.
+Use `report` to repeat the checks with the existing executable.
+[The decision rules](HEADROOM.md) use the reported prior count directly.
+The same histories across formats, budgets and profiles contribute
+separate correlated decisions. The [window counts](results/headroom/windows.csv)
+are widths of intervals of remaining tokens. In particular, `danger`
+counts additions with a nonempty unsafe interval, and `unsafe_slots`
+sums the widths of those intervals.

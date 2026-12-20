@@ -14,6 +14,9 @@ tokenizer and include any provider-specific overhead. Use the
 estimates. The studies below follow the development of the tables.
 The first study uses the original coefficients.
 
+If only a budget warning is needed, a [preliminary length check](#when-would-an-agent-skip-light-altogether)
+skipped both counters on 94% of decisions with a known prior count.
+
 ## What stayed the same?
 
 The [raw input](../lab/agent/README.md#frozen-input) came from
@@ -1063,3 +1066,65 @@ Two limitations matter.
 
 [Growth, later turns and net changes](../lab/agent/results/feedback/errors.csv) ·
 [Budget replays](../lab/agent/results/feedback/budgets.csv)
+
+## When would an agent skip Light altogether?
+
+**A length check can answer most preliminary budget questions.**
+Suppose the previous request's exact raw count is available, the
+history is unchanged and the caller only wants to know whether the new
+text is getting close to the limit. In [this replay](../lab/agent/HEADROOM.md)
+the number of new UTF-8 bytes was at most the remaining token budget
+in **94.1%** of decisions. Checking a stored length takes no scan.
+This shortcut is a heuristic. Tokenization, normalization, changes at
+a join and provider-specific charges can all affect whether text fits.
+
+We tried calling Light only for the other 5.9%. Start with the previous
+count, use `resume` to read up to three bytes of the old history and
+estimate the new addition. Ask full Tocolo to check the request when
+that estimate exceeds 90% of the remaining space. This 10% allowance
+scales with available space, so near a limit it can be much smaller
+than 1% of the whole context.
+
+| Decision rule | Light calls | Exact rechecks | Missed crossings |
+|---|---:|---:|---:|
+| Check every request | 0 | 278,019 | 0 |
+| Check when new bytes exceed space | 0 | 16,389 | 0 |
+| Compare half the bytes with space | 0 | 8,564 | 2 |
+| Compare a quarter of the bytes with space | 0 | 4,419 | 912 |
+| Light alone, no allowance | 278,019 | 5,359 | 19 |
+| Light with 1% of the whole budget reserved | 278,019 | 7,161 | 0 |
+| Light with 10% of remaining space reserved | 278,019 | 5,912 | 0 |
+| **New bytes first, then Light with 10% reserved** | **16,389** | **5,912** | **0** |
+
+The replay used 477 histories in two formats across 19 profiles,
+with 5,280 true crossings at the four selected limits. Each decision
+starts with the correct previous count. An application would have
+to get that information somewhere, for example from a completed
+request. We measured neither its cost nor how accurately an API
+reports it. The alternatives apply to decisions on candidate text
+that might never be sent.
+
+* On coding updates the combined rule cut rechecks from 7,036 to
+  2,425. On search it cut them from 9,353 to 3,487. Both met our
+  goal of halving rechecks in this replay.
+* With a stateless exact fallback, the input to full recounts fell
+  from 2.35 GB to 858 MB. Light saw 113 MB of new text. Maintaining
+  the exact stream through every turn is a different option, which
+  needs to process only the additions after initialization. These
+  byte volumes alone cannot establish a speedup.
+* On **130,872** profile and addition pairs, [starting fresh](../lab/agent/headroom.rs)
+  changed 28,177 growth estimates by one token compared with the
+  continuing state. The others were identical. The continuing stream
+  retains fractional scores which the rounded seed drops.
+
+**The four limits hide failures.** For each candidate, try every
+integer amount of remaining space. Count how often some value would
+cause an overflow to pass. With the combined rule this was possible
+on **52 additions**, by up to 798 tokens. With a 5% allowance in
+place of 10% on every Light call, it was possible on 1,331. The
+byte-length check alone had no such cases in these data. This is an
+exploratory test on earlier panels. Zero misses offers no guarantee.
+Use exact counting when a missed overflow matters.
+
+[Calls and payloads by limit](../lab/agent/results/headroom/budgets.csv) ·
+[All possible remaining budgets](../lab/agent/results/headroom/windows.csv)

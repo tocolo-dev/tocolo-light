@@ -1429,6 +1429,93 @@ def feedback():
     )
 
 
+def headroom():
+    pins = metadata("headroom.json")
+    for key, filename in [
+        ("rust", "headroom.rs"),
+        ("protocol", "HEADROOM.md"),
+        ("inputs", "feedback.json"),
+        ("tables", "family_fit.json"),
+    ]:
+        assert pins[key] == sha(filename)
+    root = RESULTS / "headroom"
+    labels = ("panel", "format", "rule")
+    w = index(rows(root, "windows"), *labels)
+    b = index(rows(root, "budgets"), *labels, "budget")
+    names = (
+        "bytes",
+        "half",
+        "quarter",
+        "fresh",
+        "reserve5",
+        "reserve10",
+        "whole1",
+        "bytes_then_light",
+        "half_then_light",
+    )
+    cases = tests = 0
+    for g, k in product(("coding", "short", "web", "web2"), ("records", "plain")):
+        n = 19 * (93 * 4 if g == "short" else 128 * 8)
+        cases += n
+        for name in names:
+            a = w[g, k, name]
+            assert int(a["updates"]) == n and a["growth"] == w[g, k, "fresh"]["growth"]
+            count, s, top = [
+                int(a[j]) for j in ("danger", "unsafe_slots", "max_shortfall")
+            ]
+            assert 0 <= count <= n and max(count, top) <= s <= count * top
+            assert bool(count) == bool(top)
+            assert int(a["excess_slots"]) >= 0
+            for budget in map(str, CAPS):
+                r = b[g, k, name, budget]
+                base = b[g, k, "bytes", budget]
+                for j in ("decisions", "crossings", "new_bytes", "request_bytes"):
+                    assert r[j] == base[j]
+                calls, crossings, light, full, miss, largest = [
+                    int(r[j])
+                    for j in (
+                        "decisions",
+                        "crossings",
+                        "light",
+                        "exact",
+                        "missed",
+                        "largest_miss",
+                    )
+                ]
+                if name == "bytes":
+                    tests += calls
+                assert (
+                    0 <= miss <= crossings <= calls <= n
+                    and crossings - miss <= full <= calls - miss
+                )
+                assert (
+                    miss <= count
+                    and bool(miss) == bool(largest)
+                    and 0 <= largest <= top
+                )
+                assert 0 <= int(r["exact_bytes"]) <= int(r["request_bytes"])
+                assert 0 <= int(r["light_bytes"]) <= int(r["new_bytes"])
+                assert bool(light) == bool(int(r["light_bytes"]))
+                assert bool(full) == bool(int(r["exact_bytes"]))
+                if name.endswith("_then_light"):
+                    gate = b[g, k, name.split("_")[0], budget]
+                    simple = b[g, k, "reserve10", budget]
+                    assert light == int(gate["exact"]) and full <= min(
+                        light, int(simple["exact"])
+                    )
+                    assert max(int(gate["missed"]), int(simple["missed"])) <= miss
+                    assert miss <= int(gate["missed"]) + int(simple["missed"])
+                elif name in ("bytes", "half", "quarter"):
+                    assert light == 0
+                else:
+                    assert light == calls and r["light_bytes"] == r["new_bytes"]
+    assert len(w) == 8 * len(names) and len(b) == len(CAPS) * len(w)
+    assert cases == pins["cases"] == 130872
+    print(
+        "headroom", cases, "fresh predictions and", tests, "budget decisions per rule"
+    )
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -1453,6 +1540,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    headroom()
     feedback()
     tail()
     search()
