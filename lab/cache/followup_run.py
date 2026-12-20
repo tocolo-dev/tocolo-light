@@ -2,27 +2,22 @@
 
 import argparse
 import json
-import os
 
 import energy
 import numpy as np
 import recount
-from accuracy import bootstrap
 from build import PIN, digest
-from cache_lab import HERE, LAB, OUT, PILOT, REPORT, csv_out, json_out
+from cache_lab import HERE, LAB, json_out
 from evaluate import verify
-from first_pass import meter, once
 from followup import DEST as EXTRA
 from followup import EXE, METHODS, assemble
-from isolated import SingleGate
 from labels import EXACT, PROFILES, model, oracle
-from report import stats, time_summary
+from study import Study
 from thermal import DEV
 from transfer import GROUPS, path
 
 ROOT = LAB / "followup"
-ISOLATED = 128
-PRESSURE = (0, 8, 32)
+STUDY = Study(ROOT, EXE, GROUPS, METHODS, path, ("compact", "pair", "quartet"))
 
 
 def signature():
@@ -48,16 +43,6 @@ def check(data, lengths):
         assert np.all((data[k] >= 0) & (data[k] <= lengths))
 
 
-def predict(files, i):
-    result = {}
-    for k in METHODS:
-        with energy.worker(str(EXE), files, k + ":" + model(i)) as (_, n, cmd):
-            values = np.asarray(cmd(k, 0), dtype=np.int64)
-        assert values.shape == (n,)
-        result[k] = values
-    return result
-
-
 def inspect():
     verify()
     assemble(True)
@@ -81,14 +66,14 @@ def inspect():
             teacher = oracle(i)
             y = np.asarray([teacher(s) for texts in groups for s in texts], np.int64)
             del teacher
-            data = dict(y=y, edges=edges, **predict(files, i))
+            data = dict(y=y, edges=edges, **STUDY.predict(files, i))
         check(data, sizes)
         blocks[i] = data
         if not dest.exists():
             np.savez(dest, **data)
         print("verified", i, len(sizes), flush=True)
     recount.verify([s for strings in groups for s in strings], blocks, tables)
-    errors()
+    STUDY.errors()
 
 
 def tables(i):
@@ -126,163 +111,10 @@ def verify_original():
         print("earlier parity", i, len(expected), flush=True)
 
 
-def answers(i, g):
-    with np.load(ROOT / f"{i}.npz") as data:
-        j = GROUPS.index(g)
-        a, b = data["edges"][j : j + 2]
-        return {k: data[k][a:b] for k in ("y", *METHODS)}
-
-
-def errors():
-    summary, profiles = [], []
-    intervals = {}
-    for g in GROUPS:
-        blocks = [answers(i, g) for i in EXACT]
-        truth = np.stack([b["y"] for b in blocks])
-        estimates = {k: np.stack([b[k] for b in blocks]) for k in METHODS}
-        n = truth.shape[1]
-        ids = json.loads(path(g).with_name(g + "-ids.json").read_bytes())
-        assert len(ids) == n
-        intervals[g] = bootstrap(
-            g, truth, estimates, ids, ("compact", "pair", "quartet")
-        )
-        for k, z in estimates.items():
-            rows = []
-            for j, i in enumerate(EXACT):
-                rows.append(
-                    dict(
-                        group=g,
-                        method=k,
-                        n=n,
-                        profile=i,
-                        family=PROFILES[i][0],
-                        **stats(truth[j], z[j]),
-                    )
-                )
-            profiles.extend(rows)
-            passed = sum(20 * r["absolute"] <= r["tokens"] for r in rows)
-            summary.append(
-                dict(
-                    group=g,
-                    method=k,
-                    n=n,
-                    profiles=len(EXACT),
-                    under5_cells=passed,
-                    worst=max(r["wape"] for r in rows),
-                    **stats(truth, z),
-                )
-            )
-    csv_out("followup_profiles.csv", profiles)
-    csv_out("followup_accuracy.csv", summary)
-    json_out(REPORT / "followup_intervals.json", intervals)
-
-
-def individual(files, i, order, truth, sequence):
-    times = {}
-    for k in order:
-        with energy.worker(str(EXE), files, k + ":" + model(i)) as (_, n, cmd):
-            assert n == ISOLATED
-            result = {str(mib): cmd("burst", 256 + mib) for mib in sequence}
-            assert all(len(v) == n and min(v) >= 0 for v in result.values())
-            np.testing.assert_array_equal(cmd(k, 0), truth[k][:n])
-            times[k] = result
-    return {"times": times}
-
-
 def run(single, report):
     verify()
     assemble(True)
-    spec = signature()
-    assert spec == json.loads((ROOT / "manifest.json").read_bytes())
-    gate = read = None
-    if not report:
-        if not single:
-            read = meter()
-        gate = SingleGate(OUT / (os.environ["MONITOR"] + ".jsonl"))
-    kind = "isolated" if single else "first"
-    pairs = [(g, i) for g in GROUPS for i in PILOT]
-    trials = {(g, i): [] for g, i in pairs}
-    repeats = len(METHODS) * (1 if single else 2)
-    for index in range(repeats):
-        at = (3 * index) % len(pairs)
-        for g, i in pairs[at:] + pairs[:at]:
-            shift = (index + PILOT.index(i)) % len(METHODS)
-            order = list(METHODS[shift:] + METHODS[:shift])
-            position = (index + PILOT.index(i)) % len(PRESSURE)
-            sequence = list(PRESSURE[position:] + PRESSURE[:position])
-            file = path(g)
-            if single:
-                texts = json.loads(file.read_bytes())[:ISOLATED]
-                file = ROOT / f"inputs/{g}.json"
-                if not report:
-                    json_out(file, texts)
-                assert json.loads(file.read_bytes()) == texts
-            dest = ROOT / kind / f"{g}-{i}-{index}.json"
-            job = {
-                "group": g,
-                "profile": i,
-                "index": index,
-                "order": order,
-                "sequence": sequence if single else [64],
-                "binary": spec["binary"],
-                "input": digest(file),
-                "manifest": digest(ROOT / "manifest.json"),
-            }
-            if not dest.exists():
-                assert not report
-                truth = answers(i, g)
-                if single:
-                    result = gate.run(
-                        lambda file=file, i=i, order=order, truth=truth, sequence=sequence: (
-                            individual([file], i, order, truth, sequence)
-                        )
-                    )
-                else:
-                    result = gate.run(
-                        lambda file=file, i=i, order=order, truth=truth: once(
-                            [file], i, order, truth, read, EXE
-                        )
-                    )
-                json_out(dest, dict(job=job, **result))
-                print("accepted", kind, g, i, index, flush=True)
-            row = json.loads(dest.read_bytes())
-            assert row["job"] == job
-            trials[g, i].append(row["times" if single else "results"])
-    rows = []
-    for (g, i), data in trials.items():
-        t = answers(i, g)
-        for k in METHODS:
-            identity = {
-                "group": g,
-                "profile": i,
-                "model": model(i),
-                "method": k,
-                "rotations": len(data),
-            }
-            if single:
-                for mib in PRESSURE:
-                    values = np.median([r[k][str(mib)] for r in data], axis=0)
-                    rows.append(
-                        dict(
-                            **identity,
-                            mib=mib,
-                            n=ISOLATED,
-                            mean_ns=round(float(values.mean()), 4),
-                            median_ns=np.median(values),
-                            p95_ns=np.quantile(values, 0.95, method="higher"),
-                        )
-                    )
-            else:
-                acc = stats(t["y"], t[k])
-                rows.append(
-                    dict(
-                        **identity,
-                        wape=acc["wape"],
-                        n=len(t["y"]),
-                        **time_summary(data, k),
-                    )
-                )
-    csv_out("followup_" + kind + ".csv", rows)
+    STUDY.run(single, report, signature())
 
 
 if __name__ == "__main__":
@@ -296,7 +128,7 @@ if __name__ == "__main__":
     elif op == "score":
         inspect()
     elif op == "report":
-        errors()
+        STUDY.errors()
         run(False, True)
         run(True, True)
     else:
