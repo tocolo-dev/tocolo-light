@@ -362,3 +362,40 @@ Even the length rule missed the same eight of 124 budget crossings
 as plain rolling with a known prefix and no reserve. In this replay
 a 1% reserve caught all of them. Starting from a sampled prefix missed
 30 with that reserve. These decisions depend on the chosen budgets.
+
+## How much evidence do the first four panels give us?
+
+Taken together, these panels contain 512 different coding issues,
+4,096 additions and 23,040 profile and request boundaries including
+initial histories. Every independent label matched full Tocolo, its
+exact stream and the Tokenizers 1.0 sequence digest. The four distinct
+references give 16,384 measurements of growth. They share the same
+4,096 messages.
+
+| Method | WAPE on additions | 95% interval | Additions under by more than 10% | Largest shortfall |
+|---|---:|---:|---:|---:|
+| Full Tocolo stream | 0% | 0–0% | 0 | 0 |
+| Original rolling Pair128 | 2.96% | 2.79–3.16% | 30 | 5,731 |
+| Earlier Light v3 stream | 3.34% | 3.14–3.57% | 28 | 616 |
+| Bytes ÷ 4 per new message | 19.98% | 18.89–21.23% | 10,365 | 21,265 |
+| Subtract Pair128 samples | 77.43% | 72.44–82.68% | 7,496 | 5,939 |
+
+Across 10,000 [paired bootstrap draws](../lab/agent/intervals.py),
+resample issues within each panel. Keep all turns, tokenizers and
+methods for an issue together. The 2.5th and 97.5th percentiles give
+the interval. This measures variability across these issues. It cannot
+capture the difference between coding agents and other applications
+or between machines. These are descriptive intervals. They do not
+adjust for selection of methods or multiple comparisons.
+
+On the same issues, rolling improved on the earlier stream by 0.38
+percentage points with a paired interval of 0.13 to 0.63 points.
+It also had larger rare misses. The nine severe shortfalls came from
+just four issues. Of the 16,384 updates, the estimate from moving the
+one-shot sample stayed flat or fell 3,812 times. All actual counts grew.
+
+On the second panel, the prefix adjustment reduced update WAPE by
+0.25 points with an interval of 0.10 to 0.41. On the third panel,
+dropping one in four corrections increased error by 0.075 points
+with an interval of 0.041 to 0.113. See the [complete results](../lab/agent/results/intervals.csv)
+for per-profile results, total counts, net changes and error tails.

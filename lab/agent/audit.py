@@ -244,6 +244,44 @@ def parity():
     print("linked comparisons", sum(int(r["boundaries"]) for r in values))
 
 
+def intervals(panels):
+    table = rows(RESULTS, "intervals")
+    idx = index(table, "panel", "profile", "method", "metric")
+    assert len(idx) == 6 * 8 * 4 + (6 + 3 + 4) * 3
+    all_data = {
+        p.name: index(rows(p, "accuracy"), "profile", "method", "metric")
+        for p in panels
+    }
+    for (name, profile, method, metric), r in idx.items():
+        groups = list(all_data) if name == "four_sets" else [name]
+        profiles = ["0", "5", "8", "11"] if profile == "pooled" else [profile]
+        sub = [all_data[g][i, method, metric] for g in groups for i in profiles]
+        assert int(r["issues"]) == len(groups) * 128 and int(r["draws"]) == 10000
+        for f in ("observations", "tokens", "under10"):
+            assert int(r[f]) == sum(int(row[f]) for row in sub)
+        for f in ("largest_under", "largest_over"):
+            assert int(r[f]) == max(int(row[f]) for row in sub)
+        pct = 100 * int(r["abs_error"]) / int(r["tokens"])
+        assert abs(float(r["wape_pct"]) - pct) < 1e-6
+        assert (
+            abs(
+                pct
+                - sum(float(x["wape_pct"]) * int(x["tokens"]) for x in sub)
+                / int(r["tokens"])
+            )
+            < 1e-6
+        )
+        assert int(r["issues_severe"]) <= min(int(r["issues"]), int(r["severe"]))
+        assert 0 <= int(r["severe"]) <= int(r["miss512"]) <= int(r["observations"])
+        ref = idx[name, profile, r["reference"], metric]
+        assert abs(float(r["change_pp"]) - (pct - float(ref["wape_pct"]))) < 1.1e-6
+        for key in ("wape", "change"):
+            assert float(r[key + "_lo"]) <= float(r[key + "_hi"])
+        if r["reference"] == method:
+            assert float(r["change_lo"]) == float(r["change_hi"]) == 0
+    print("clustered estimates", len(idx))
+
+
 def timing(root):
     loads = rows(root, "guard")
     sparse = root.name in ("residual", "repetition")
@@ -321,6 +359,7 @@ if __name__ == "__main__":
     for folder in panels:
         checks(folder)
     parity()
+    intervals(panels)
     if not args.accuracy_only:
         for folder in (*panels, RESULTS / "integrated"):
             timing(folder)
