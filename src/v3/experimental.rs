@@ -1,5 +1,6 @@
 //! Rust-only research counters. The opt-in feature leaves the existing
 //! modes, serialized summaries and language bindings unchanged.
+pub use super::compact::{COMPACT_METHOD, Compact};
 pub use super::editable::{ANCHOR_METHOD, Anchor, EDIT_METHOD, EditSite, Editable, SITE_METHOD};
 pub use super::segmented::{SEGMENTED_METHOD, Segmented};
 pub use super::specialized::{SPECIALIZED_METHOD, Specialized};

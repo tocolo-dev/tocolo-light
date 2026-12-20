@@ -9,7 +9,18 @@ const TABLE: usize = 1 << 24;
 const WORDS: usize = 1 << 20;
 const SHORT: usize = 128;
 const BLOCK: usize = 32;
-const HEADER: usize = 8;
+pub(super) const HEADER: usize = 8;
+
+pub(super) fn pack_profile(bytes: &[u8], size: usize, version: &[u8; 4]) -> Option<Profile> {
+    if bytes.len() != size || bytes.get(..4)? != version || bytes.get(5..8)? != [0; 3] {
+        return None;
+    }
+    // Only profiles with independent counts were calibrated.
+    if !matches!(bytes[4], 0 | 1 | 5 | 7..=16 | 18..=22 | 25) {
+        return None;
+    }
+    Profile::from_index(bytes[4])
+}
 
 /// Identifier for the experimental estimator with short segment lookups.
 pub const SEGMENTED_METHOD: &str = "tocolo-light-segmented";
@@ -51,14 +62,7 @@ impl<'a> Segmented<'a> {
     /// its profile. This checks the version, profile ID, reserved bytes and
     /// length. Verify the contents against the lab digest before loading.
     pub fn from_weights(bytes: &'a [u8]) -> Option<Self> {
-        if bytes.len() != Self::WEIGHT_BYTES || &bytes[..4] != b"TLW1" || bytes[5..8] != [0; 3] {
-            return None;
-        }
-        // Only profiles with independent counts were calibrated.
-        if !matches!(bytes[4], 0 | 1 | 5 | 7..=16 | 18..=22 | 25) {
-            return None;
-        }
-        let profile = Profile::from_index(bytes[4])?;
+        let profile = pack_profile(bytes, Self::WEIGHT_BYTES, b"TLW1")?;
         let (base, rest) = bytes[HEADER..].split_first_chunk::<TABLE>()?;
         let (corrections, rest) = rest.split_first_chunk::<TABLE>()?;
         let words = rest.as_chunks::<4>().0.try_into().ok()?;
@@ -75,7 +79,23 @@ impl<'a> Segmented<'a> {
         self.profile
     }
 
-    // A signed score in 1/64 token units for two neighboring byte positions.
+    /// Estimate the raw UTF-8 count. Short text uses a table of known
+    /// segments. Large inputs use at most 16 KiB of sampled payload.
+    pub fn tokens(&self, text: &str) -> u64 {
+        self.count(text)
+    }
+
+    /// Estimate a count with raw-text quality and sample coverage metadata.
+    pub fn estimate(&self, text: &str) -> Estimate {
+        self.report(text, SEGMENTED_METHOD)
+    }
+}
+
+impl SegmentScores for Segmented<'_> {
+    fn family(&self) -> Profile {
+        self.profile
+    }
+
     #[inline(always)]
     fn point(&self, w: u64) -> i64 {
         let x = (w >> 8) as u32;
@@ -83,6 +103,25 @@ impl<'a> Segmented<'a> {
         let index = (slot << 4) | (w as usize & 15);
         i64::from(self.base[x as usize & 0xff_ffff]) + i64::from(self.corrections[index] as i8)
     }
+
+    #[inline(always)]
+    fn known(&self, h: u64) -> Option<u8> {
+        let entry = u32::from_le_bytes(self.words[(h >> 44) as usize]);
+        if entry != 0 && (entry ^ (h >> 20) as u32) & 0xff_ffff == 0 {
+            Some((entry >> 24) as u8)
+        } else {
+            None
+        }
+    }
+}
+
+// Share the exact same padding, segmentation, run detection, integer
+// arithmetic and coverage rules. The two lookups are statically dispatched.
+pub(super) trait SegmentScores {
+    fn family(&self) -> Profile;
+    // Score two adjacent byte positions in 1/64 token units, biased by +64.
+    fn point(&self, w: u64) -> i64;
+    fn known(&self, h: u64) -> Option<u8>;
 
     #[inline(always)]
     fn section<const STEP: usize>(&self, mut b: &[u8]) -> i64 {
@@ -115,9 +154,8 @@ impl<'a> Segmented<'a> {
             let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
             let h = x.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             let h = h ^ (h >> 31);
-            let entry = u32::from_le_bytes(self.words[(h >> 44) as usize]);
-            if entry != 0 && (entry ^ (h >> 20) as u32) & 0xff_ffff == 0 {
-                return i64::from(entry >> 24) * 128;
+            if let Some(known) = self.known(h) {
+                return i64::from(known) * 128;
             }
         }
         // Average both alignments. The start at the next space replaces
@@ -165,9 +203,7 @@ impl<'a> Segmented<'a> {
         sum
     }
 
-    /// Estimate the raw UTF-8 count. Short text uses a table of known
-    /// segments. Large inputs use at most 16 KiB of sampled payload.
-    pub fn tokens(&self, text: &str) -> u64 {
+    fn count(&self, text: &str) -> u64 {
         let n = text.len();
         if n == 0 {
             return 0;
@@ -177,14 +213,14 @@ impl<'a> Segmented<'a> {
         let cap = budget(n);
         let take = cap / 2;
         if !b[0].is_ascii()
-            && let Some(v) = unicode_run(text, self.profile, if body <= take { n } else { cap })
+            && let Some(v) = unicode_run(text, self.family(), if body <= take { n } else { cap })
         {
             return v;
         }
-        let run = run_candidate(b, self.profile);
+        let run = run_candidate(b, self.family());
         if body <= take {
             if let Some(r) = run.filter(|r| r.matches(b)) {
-                return run_for_profile(r, self.profile, n);
+                return run_for_profile(r, self.family(), n);
             }
             if n <= SHORT {
                 return self.short(b);
@@ -199,7 +235,7 @@ impl<'a> Segmented<'a> {
         if let Some(r) = run.filter(|r| {
             r.matches(&b[..6]) && r.matches(&b[n - 7..]) && (0..count).all(|i| r.matches(chunk(i)))
         }) {
-            return run_for_profile(r, self.profile, n);
+            return run_for_profile(r, self.family(), n);
         }
         let sample: i64 = (0..count).map(|i| self.section::<2>(chunk(i))).sum();
         let total =
@@ -207,13 +243,12 @@ impl<'a> Segmented<'a> {
         ((total + 32) >> 6).clamp(1, n as i128) as u64
     }
 
-    /// Estimate a count with raw-text quality and sample coverage metadata.
-    pub fn estimate(&self, text: &str) -> Estimate {
+    fn report(&self, text: &str, method: &'static str) -> Estimate {
         Estimate {
-            tokens: self.tokens(text),
+            tokens: self.count(text),
             quality: "estimate",
-            family: self.profile,
-            method: SEGMENTED_METHOD,
+            family: self.family(),
+            method,
             mode: Mode::Selective,
             sampled_bytes: Mode::Selective.payload(text.len()),
             total_bytes: text.len(),
