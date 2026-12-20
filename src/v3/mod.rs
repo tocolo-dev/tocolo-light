@@ -34,6 +34,8 @@ use core::fmt;
 mod editable;
 #[cfg(feature = "experimental")]
 pub mod experimental;
+#[cfg(feature = "experimental")]
+mod specialized;
 
 /// Identifier for the third generation of unified raw-text scoring tables.
 pub const METHOD: &str = "tocolo-light-v3";

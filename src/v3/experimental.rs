@@ -1,6 +1,7 @@
 //! Rust-only research counters. The opt-in feature leaves the existing
 //! modes, serialized summaries and language bindings unchanged.
 pub use super::editable::{ANCHOR_METHOD, Anchor, EDIT_METHOD, EditSite, Editable, SITE_METHOD};
+pub use super::specialized::{SPECIALIZED_METHOD, Specialized};
 use super::{Estimate, FamTables, Fragment, Mode, read6};
 
 /// Scoring method for a fragment averaged across both byte alignments.
