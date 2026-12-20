@@ -1,19 +1,19 @@
 # Tocolo Light
 
-**Research branch.** For one prompt or a hard context limit, use full Tocolo
-with a supported exact tokenizer. Light is most useful for repeated previews
-and bulk estimates. See [the release assessment](docs/release-assessment.md)
-for paired speed, CPU energy and error measurements. The
-[Rust experiments](lab/climb/README.md) are opt-in. The newest one,
-[Segmented](examples/segmented.rs), uses a separate 36 MiB Light coefficient
-pack per active tokenizer family. These research packs stay local.
-Existing binding modes keep their previous behavior.
+**Research branch.** Use full Tocolo with a supported exact tokenizer for
+one final prompt or a hard context limit. Light can save work when screening
+many candidates or previewing long contexts. The Rust-only
+[Compact experiment](examples/compact.rs) uses 2.06 MiB of coefficients
+per active tokenizer family. Packs stay local. Existing defaults and
+bindings are unchanged.
 
-The combined target was at least 10× faster than full counting and at most
-5% weighted absolute error. On four short and mixed workloads across four
-tokenizers, Segmented met both targets in 2 of 16 comparisons on a first
-pass and 11 of 16 in repeated loops. See the [first-pass results](lab/climb/results/passes.csv)
-and [CPU audit](docs/release-assessment.md#measurement-audit) before choosing a method.
+In the [first-pass comparison](docs/first-pass.md), Compact met both goals
+(10× faster than exact counting and at most 5% weighted absolute error)
+on multilingual commands and mixed text across all four timed profiles.
+It fell short on short prompts and English intent queries. The older
+36 MiB Segmented estimator was more accurate overall. See the
+[lab instructions](lab/cache/README.md) and the
+[earlier release assessment](docs/release-assessment.md).
 
 Estimate raw-text tokens locally with a reusable, model-aware counter. The
 default Rust core scores patterns in the input. It has zero third-party

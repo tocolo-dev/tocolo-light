@@ -1,0 +1,412 @@
+# What does a first count cost?
+
+**Compact makes a much stronger case for bulk estimates.** On a first pass over
+mixed chat, forum and SQL inputs, it took **232 ns per string** for GPT-5.5.
+The previous Segmented estimator took 715 ns and exact Tocolo took 3,659 ns.
+Compact's weighted error rose from Segmented's 1.78% to 2.64%. For a single
+short prompt with a loaded tokenizer, exact counting remains my choice.
+
+These are local Rust measurements on an Apple M5 Max. A first pass means
+the first trip through a set of previously uncounted strings with a newly
+constructed counter. It includes the cost of warming the lookup tables
+across that set. [Starting a counter](#starting-a-counter) and
+[coming back to a single call](#one-call-between-other-jobs) have different
+costs. All figures concern raw UTF-8 text. They exclude message framing,
+tools, media and any cross-language conversion.
+
+## Was 36 MiB hurting us?
+
+Yes. The experiment points to **where the code reads** as the important part.
+A trace of the old estimator on 1,152 mixed development inputs found
+46,675 distinct 128-byte lines, about 5.7 MiB. The correction table alone
+accounted for 41,018 lines scattered across all 1,024 of its 16 KiB pages.
+English intent queries touched just 658 KiB of lines across all three tables.
+The [trace](../lab/cache/results/footprint.csv) measures distinct addresses.
+We did not observe hardware misses directly.
+
+To separate the cost of memory access from changes in the learned scores,
+I replicated each correction across adjacent slots and used extra hash bits
+to select a copy. The [same compiled loop](../lab/cache/spread.rs) returned
+the **same count for every input**. Each run read an unrelated 64 MiB first.
+Here are the medians of four tokenizer medians for the mixed development
+set, in ns per string.
+
+| Correction table span | 1 MiB | 2 MiB | 4 MiB | 8 MiB | 16 MiB | 32 MiB | 32 MiB allocated, 1 MiB addressed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| First pass | 302 | 366 | 489 | 701 | 888 | 971 | 302 |
+
+Spreading identical scores across 32 MiB cost **3.2×**. Allocating and
+initializing the same space while reading only the first MiB during scoring
+cost almost nothing extra during the pass. On the English intent queries,
+the corresponding change was only about 54 to 57 ns. The test used an
+earlier version of the short-word table. Use it for [layout comparisons](../lab/cache/results/spread.csv)
+within that test, separately from the production-shaped measurements below.
+
+The machine reports a 128 KiB L1 data cache on its performance cores and
+16 MiB L2 per six such cores. Compact's **2.0625 MiB plus eight bytes**
+is small enough for that shared L2 under favorable conditions. Only
+1.0625 MiB is used for ordinary inputs over 128 bytes. Other threads, inputs
+and simultaneous profiles compete for space. We did not pin cores or read
+hardware cache or translation counters, so we cannot attribute the change
+to a particular cache level or separate cache misses from address translation.
+
+## What changed in Rust?
+
+[Compact](../src/v3/compact.rs) predicts the number of token starts at two
+adjacent byte positions. It reads a 64 KiB table keyed by two neighboring
+bytes, then adds a signed correction from a 1 MiB table keyed by five bytes
+of context. The two indices are independent. Both scores are integers.
+The original [Segmented](../src/v3/segmented.rs) used two 16 MiB tables.
+
+Short strings are harder because one token can dominate the error. Through
+128 bytes, both estimators look up space-delimited segments first. Compact
+packs three fingerprints and counts in a single eight-byte bucket and uses
+1 MiB total for this step. For an unknown segment it averages the two
+possible alignments of the byte scorer. Longer texts use one alignment
+with a bounded sample of up to 4, 8 or 16 KiB depending on length. Both
+counters keep the existing run checks, sampling locations and rounding.
+
+This is an offline fit to the eight training splits. No tokenizer vocabulary,
+allocation, locks or model calls are required during counting. Each family
+needs its own borrowed coefficient pack. The [Rust example](../examples/compact.rs)
+and [replay guide](../lab/cache/README.md) explain how to use a local pack.
+The experiment ships no weights and changes no default or binding.
+
+## First pass on new text
+
+The [selection](../lab/cache/fresh.json) and [test plan](../lab/cache/PROTOCOL.md)
+preceded scoring. All 154,090 full Tocolo counts agreed with the reference
+pipelines on 8,110 texts across 19 profiles. We timed four of those profiles
+on each workload, with seven rotations of method order. Each method ran
+in a fresh process, with input parsing and construction timed separately
+from counting. The ratios compare median sweep times within each matched
+pair. Every timed worker's counts were checked.
+
+**How to read the table.** A speed of 15× means exact counting took 15 times
+as long. A pass requires at least 10× and at most 5% weighted absolute error
+on the same workload and tokenizer. The two final columns count how many of
+the four timed profiles passed both tests.
+
+| Workload | Texts | Mean bytes | Compact speed vs exact | Segmented passed | Compact passed |
+|---|---:|---:|---:|---:|---:|
+| Commands in 24 languages | 4,608 | 58 | 14.44–21.71× | 4/4 | **4/4** |
+| English intent queries | 928 | 40 | 3.86–5.54× | 0/4 | **0/4** |
+| Short prompts | 738 | 67 | 7.20–9.49× | 0/4 | **0/4** |
+| Chat, forum and SQL | 1,139 | 956 | 14.70–18.49× | 0/4 | **4/4** |
+| Medium prompts | 576 | 241 | 29.01–35.62× | 3/4 | **4/4** |
+| Rust files | 61 | 7,801 | 30.28–35.01× | 1/4 | **4/4** |
+| Long contexts | 60 | 27,130 | 54.10–69.50× | 4/4 | **4/4** |
+
+The first four workloads were primary. Compact passed **8 of 16** versus
+Segmented's **4 of 16** on this same draw. The [earlier 2 of 16](release-assessment.md)
+came from different texts. With the three diagnostic workloads included,
+the scores are 20 of 28 and 12 of 28. Every passing Compact comparison
+cleared the speed threshold in all seven rotations. The four profiles
+were o200k (GPT-5.5), Gemma 4, Llama 4 Scout and Qwen 4.
+
+[Matched comparisons](../lab/cache/results/paired.csv) ·
+[All methods, rotations and CPU costs](../lab/cache/results/timings.csv)
+
+### What does a nanosecond buy?
+
+All rows use **the same GPT-5.5 mixed inputs**. The first pass excludes setup.
+A repeated pass reuses the strings and the same counter. Both divisions
+round up. Byte length is already stored in a Rust `&str`. Counting Unicode
+scalar values requires reading the input.
+
+| Method | First pass | Repeated | First-pass process energy | Error |
+|---|---:|---:|---:|---:|
+| Full Tocolo | 3,659 ns | 3,030 ns | 20.22 µJ | 0% |
+| Full Tocolo sampled, defaults | 3,871 ns | 3,042 ns | 20.44 µJ | 0% |
+| Light v3 Selective | 1,365 ns | 528 ns | 6.49 µJ | 2.06% |
+| Segmented | 715 ns | 263 ns | 3.01 µJ | 1.78% |
+| **Compact** | **232 ns** | **177 ns** | **1.82 µJ** | **2.64%** |
+| Scalars ÷ 4 | 44 ns | 29 ns | 0.34 µJ | 23.43% |
+| Bytes ÷ 4 | 0.99 ns | 0.65 ns | near measurement floor | 23.53% |
+
+Default sampled counting fell back to exact counting on all 154,090
+comparisons in this draw. The small differences in its time and energy
+include that decision and run-to-run variability. These results say little
+about larger inputs on which it actually samples.
+
+If a million such first-pass exact counts can be replaced, the difference
+amounts to **3.43 seconds of serial work and about 18.4 joules**. The
+time and energy measurements cover the counter process including all
+its threads. The energy figure uses the macOS process estimate. It includes
+the request and reply to the timing harness, roughly 0.007–0.010 µJ per
+string in the empty control here. The elapsed timer runs inside Rust around
+the counting loop. Neither measure includes reading the pack. Hardware,
+power state, layout and surrounding work can all change the result.
+
+### One call between other jobs
+
+A worker that serves one message at a time may lose most table locality
+between requests. For a fixed subset of 192 mixed inputs, we read an
+unrelated buffer before **each** timed call or batch. We used the median of
+four rotations per batch and averaged per-string costs. The buffer read
+itself is outside the timer. The following times use GPT-5.5, while the last
+column spans all four timed profiles.
+
+| Calls together | Intervening read | Exact | Segmented | Compact | Compact speed vs exact |
+|---|---:|---:|---:|---:|---:|
+| 1 | None | 3,695 ns | 665 ns | 269 ns | 12.44–15.62× |
+| 1 | 8 MiB | 3,930 ns | 780 ns | 381 ns | 8.54–10.70× |
+| 1 | 32 MiB | 7,176 ns | 1,471 ns | 1,069 ns | 6.71–9.09× |
+| 8 | 32 MiB | 5,793 ns | 1,009 ns | 663 ns | 8.69–10.29× |
+| 64 | 32 MiB | 4,152 ns | 794 ns | 382 ns | 10.59–12.92× |
+
+This [stress test](../lab/cache/results/bursts.csv) includes clock overhead,
+about 14–18 ns for one bytes ÷ 4 call on mixed text. Very short calls are
+noisy. Even without added pressure a single GPT-5.5 intent saved only
+about 77 ns. The pressure test also affects the input and the full counter.
+The comparison leaves the actual state of each cache level unknown.
+
+### Starting a counter
+
+The first count in a process can be dominated by **loading the counter**.
+In [20 fresh processes per combination](../lab/cache/results/launch.csv),
+median setup plus one GPT-5.5 mixed count took 7,962 µs for full Tocolo,
+2,963 µs for Segmented and 184 µs for Compact reading its file.
+Embedding Compact with `include_bytes!` took 47 µs in total. That shifts
+some cost into the first access, which alone took 45 µs for the embedded
+version and 1.9 µs with the file already read. Launch and input parsing
+are excluded, and the OS may already have cached file pages.
+
+When full Tocolo **is already loaded**, paying only Compact's additional
+file setup cost takes roughly 68 mixed estimates, 3,687 English intent
+estimates or three long estimates to recover at the observed sustained
+rates. This divides setup by the per-call savings and assumes those
+estimates actually replace exact work. Checking every estimate exactly
+afterward adds work.
+
+### Accuracy across families
+
+Weighted absolute percentage error (WAPE) is the sum of absolute count
+errors divided by all true tokens. It gives more influence to longer
+texts. These figures pool the 19 tokenizer profiles. Intervals come from
+4,000 draws of source records, keeping profiles and translations together.
+
+| Workload | Compact WAPE (95% interval) | Segmented | Bytes ÷ 4 | Scalars ÷ 4 | Compact 95th percentile miss |
+|---|---:|---:|---:|---:|---:|
+| Commands | 2.76% (2.65–2.88) | 2.17% | 29.95% | 40.45% | 2 tokens |
+| English intents | 1.35% (1.14–1.56) | 1.16% | 18.50% | 18.50% | 1 |
+| Short prompts | 3.52% (3.31–3.74) | 2.73% | 15.65% | 15.48% | 2 |
+| Mixed | 2.56% (2.33–2.79) | 1.80% | 21.53% | 21.43% | 27 |
+| Medium prompts | 4.21% (3.99–4.45) | 3.35% | 16.61% | 15.21% | 7 |
+| Rust | 3.68% (2.11–5.31) | 1.51% | 22.06% | 22.06% | 220 |
+| Long contexts | 3.08% (2.32–3.97) | 2.33% | 20.39% | 20.28% | 630 |
+
+Compact cleared 5% in **133 of 133** workload and profile combinations.
+The worst was 4.79% on medium prompts for Command A+. That is a useful
+screening result. It does **not** make a ±5% margin safe for a prompt.
+
+* On medium prompts, 4,033 of 10,944 estimates (37%) missed by over 5%.
+  On short prompts, about 91% fell within one token.
+* Pooling languages can hide real losses. Compact's command error reached
+  8.63% in Chinese, 5.88% in Japanese and 5.70% in Russian. Segmented
+  scored 4.52%, 4.15% and 5.80% respectively.
+* The Rust interval crosses 5%. The largest underestimate was 24,161
+  against 27,461 exact for a single cl100k source file. Reading **all**
+  its bytes with the same scorer gave 24,105. Segmented gave 27,687.
+  Across that Rust workload, disabling sampling moved WAPE from 3.68%
+  to 3.67%. A larger sample alone will not solve that error. On long
+  contexts, full coverage helped more, reducing WAPE from 3.08% to 2.72%.
+
+The intervals describe the selected workloads. They do not account for
+unseen languages or domains, or for similarities between files from the
+same project. Kimi uses the earlier lab's piece boundary adapter, so
+agreement with its reference does not validate that convention independently.
+
+[All profiles](../lab/cache/results/profiles.csv) ·
+[Aggregate accuracy](../lab/cache/results/accuracy.csv) ·
+[Sources and languages](../lab/cache/results/sources.csv) ·
+[Intervals](../lab/cache/results/intervals.json) ·
+[Worst misses](../lab/cache/results/extremes.csv) ·
+[Full coverage](../lab/cache/results/coverage.csv)
+
+## Can we do better with fewer reads?
+
+Three ideas survived development screening. The first reused one
+eight-byte load for two overlapping contexts. The other two switched to
+a **128 KiB scorer above 512 bytes**, preserving Compact on smaller inputs.
+One used two lookups per pair. The other combined two adjacent pair scores
+and a single correction per quartet. The smaller tables performed poorly
+on 129–512 byte development strings, which set the threshold.
+See the [fit sizes](../lab/cache/results/size.csv),
+[loop study](../lab/cache/results/engine.csv) and
+[errors by length](../lab/cache/results/lengths.csv).
+
+We froze the [sixth draw](../lab/cache/transfer.json) and
+[criteria](../lab/cache/FOLLOWUP.md) before scoring. All 59,489 exact
+counts agreed with the reference pipelines. Shared loads preserved all
+486,799 counts across development and both draws. A separate implementation
+also reproduced integer scoring at the individual sampling positions for
+1,688 ordinary inputs over 128 bytes in the sixth draw, including 374
+sampled inputs.
+
+Here a saving of 20% means an estimator used 80% of Compact's time.
+For each measure, take the median of 12 within-profile ratios across
+mixed, code and dialogue workloads. The pressure column measures a
+complete pass after reading an unrelated 64 MiB. All accuracy tests
+include the shorter chat workload as well.
+
+| Change versus Compact | First-pass time saved | Pressure time saved | Repeated time saved | First-pass energy saved | Error ≤5% | Decision |
+|---|---:|---:|---:|---:|---:|---|
+| Shared loads | 2.6% | 3.3% | 3.7% | 5.7% | 76/76 | Below the 5% speed threshold |
+| **Two-byte scorer** | **22.8%** | **34.9%** | **19.5%** | **27.9%** | **76/76** | **Meets both criteria** |
+| Four-byte scorer | 37.3% | 43.9% | 35.3% | 41.1% | 75/76 | Kimi mixed reached 5.07% |
+
+The **two-byte variant** is the most promising way to save additional
+time. A 64 KiB pair table and a 64 KiB correction indexed by four bytes
+handle ordinary long inputs. It won on first pass in all 12 larger
+comparisons. The full pack actually grows from 2.0625 to 2.1875 MiB
+because the original short path is still present. The accuracy cost
+depends on the text.
+
+| New inputs | Texts | Compact error | Two-byte error | Four-byte error | Two-byte first-pass speed vs exact |
+|---|---:|---:|---:|---:|---:|
+| Chat, half through 128 bytes | 1,536 | 3.13% | 3.70% | 4.16% | 9.97–13.51× |
+| Mixed | 1,280 | 2.72% | 3.28% | 4.35% | 18.57–25.65× |
+| Rust code | 171 | 2.23% | 1.99% | 2.12% | 58.42–73.69× |
+| Serialized dialogues | 144 | 2.85% | 3.23% | 4.36% | 28.91–38.15× |
+
+The 95% paired interval for the Rust improvement spans −0.03 to +0.49
+percentage points. The small apparent improvement could be a tie. The
+loss on mixed text is clearer, at 0.40 to 0.72 points. For dialogues,
+the 95th percentile miss increases from 124 to 135 tokens.
+
+On **isolated mixed calls** after 32 MiB of intervening reads, the two-byte
+variant averaged 11.22–14.83× the speed of full Tocolo across the four
+profiles. For GPT-5.5 the mean fell from 1,204 ns with Compact to 652 ns.
+The median stayed at 417 ns and the 95th percentile fell from 5,042 ns
+to 2,000 ns. Much of the value comes from speeding up the expensive tail.
+The smaller chat panel reached only 4.44–6.11× in this test.
+
+[Accuracy](../lab/cache/results/followup_accuracy.csv) ·
+[Profiles](../lab/cache/results/followup_profiles.csv) ·
+[Intervals](../lab/cache/results/followup_intervals.json) ·
+[Timing and energy](../lab/cache/results/followup_first.csv) ·
+[Single calls](../lab/cache/results/followup_isolated.csv)
+
+## How small can the scorer get?
+
+The [next experiment](../lab/cache/STANDALONE.md) removes the entire
+short-word lookup and the larger fallback. [Plain](../lab/cache/plain.rs)
+uses one or two signed corrections, plus a base score, for every two
+adjacent positions. Only the inputs up to 128 bytes average both possible
+alignments. The method still handles special runs and samples large
+inputs. It shares those operations with Compact. No new language binding
+or stable API is involved.
+
+The [development screen](../lab/cache/results/plain_development.csv)
+tested 23 layouts on four profiles before fitting the five finalists
+on all 19 profiles. The middle column counts earlier profile and workload
+combinations meeting 5% WAPE for ordinary texts over 512 bytes. The last
+two columns give the worst WAPE across the 19 profiles after pooling texts
+in each size band.
+
+| Scoring tables per profile | Development passes | 513–4,096 bytes | Over 4,096 bytes |
+|---|---:|---:|---:|
+| 32 KiB | 217/247 | 4.75% | 3.40% |
+| 48 KiB | 237/247 | 4.10% | 3.05% |
+| 80 KiB | 221/247 | 4.61% | 3.52% |
+| 96 KiB | 239/247 | 3.98% | 2.96% |
+| 128 KiB | 246/247 | 3.94% | 2.90% |
+
+The 32 and 48 KiB layouts drop the high bit of each base byte. Their
+80 and 96 KiB counterparts keep it. All four use a 16 KiB correction
+indexed by three bytes. The 48 and 96 KiB versions also use a 16 KiB
+correction indexed by four bytes. In this screen an extra lookup
+helped more than restoring those high bits. The 128 KiB version uses
+two full bytes and a single, larger four-byte correction. It reproduces
+the sixth draw's paired method over 512 bytes.
+
+### What else is in the executable?
+
+Each pack has eight bytes of overhead. There are additional shared costs
+for code, input data and special cases. For instance, an independent
+[Light-only command](../lab/cache/plain_cli.rs) linked 1,511,744 bytes of
+older rates because it still uses some of them for runs. Extracting the
+needed 13,312 bytes at compile time reduced the [stripped macOS executable](../lab/cache/results/linked.csv)
+from 2,355,296 to 836,208 bytes, before any scoring pack. It retains
+427,936 bytes of shared Unicode run tables. The equivalence test covers
+every byte and all 26 registered families. The timing tests keep the
+original run path. The file-size experiment establishes no speedup by
+itself. Even the 128 KiB table alone would fill the nominal L1 data
+capacity of a performance core here.
+
+### First pass on the seventh draw
+
+**Of the designs that passed, 128 KiB is the one to keep testing.**
+We [froze the candidates](../lab/cache/plain_packs.json) before scoring
+3,026 more strings. All 57,494 exact counts matched. Independent Python
+arithmetic also reproduced all 287,470 estimates from the five small
+scorers, including 259 sampled inputs per profile and scorer. The four
+primary workloads contain 1,955 texts over 512 bytes. WAPE had to be at
+most 5% in all 76 primary comparisons. Speed had to reach 10× against
+exact counting on all 16 timed comparisons. The two shorter workloads
+help find the limits of the method.
+
+| Tables | WAPE passes | Worst WAPE | First pass vs exact | Time vs Compact | Energy vs Compact |
+|---|---:|---:|---:|---:|---:|
+| Segmented, 36 MiB | 76/76 | 2.81% | 5.3–22.3× | 217% more | 85% more |
+| Compact, 2.06 MiB | 76/76 | 3.41% | 16.5–70.6× | Reference | Reference |
+| 32 KiB | 73/76 | 5.32% | 20.1–90.9× | 15% less | 20% less |
+| 48 KiB | 75/76 | 5.06% | 15.6–69.1× | 12% more | 10% more |
+| 80 KiB | 73/76 | 5.36% | 25.0–110.0× | 31% less | 34% less |
+| 96 KiB | 76/76 | 4.93% | 17.8–79.7× | 4% less | 6% less |
+| **128 KiB** | **76/76** | **4.62%** | **24.7–106.9×** | **30% less** | **33% less** |
+
+The last two columns are medians of 16 paired ratios. Each comparison
+uses the median of nine order rotations per method. The 128 KiB design
+beat Compact in 16 of 16 first-pass comparisons. Its worst single rotation
+still reached 19.8× exact speed. Relative to Segmented, the median time
+saving was 79%. After a 64 MiB read the 128 KiB design used 41% less time
+than Compact. Even in repeated loops it saved 26%.
+
+The smallest tables need more instructions. On 768 GPT-5.5 assistant
+replies and forum posts, the 48 KiB design executed about 12,470
+instructions per text versus 6,636 for 128 KiB, according to the
+process counters. The 48 KiB loop folds the pair key and computes two
+hashes. The 128 KiB version indexes the pair directly and computes one
+hash. The time savings from shrinking the active tables have a limit.
+
+| GPT-5.5 on those same 768 texts | First pass | Process energy | WAPE |
+|---|---:|---:|---:|
+| Full Tocolo | 5,659 ns | 31.63 µJ | 0% |
+| Segmented | 962 ns | 4.76 µJ | 1.63% |
+| Compact | 317 ns | 2.80 µJ | 2.60% |
+| Plain 48 KiB | 337 ns | 2.89 µJ | 3.38% |
+| **Plain 128 KiB** | **213 ns** | **1.75 µJ** | **3.35%** |
+| Bytes ÷ 4 | 0.92 ns | Near the noise floor | 21.29% |
+
+### Where the small scorer makes mistakes
+
+| Workload | 128 KiB WAPE (95% interval) | Compact | Segmented | Bytes ÷ 4 | Profiles passing at 128 KiB |
+|---|---:|---:|---:|---:|---:|
+| Replies and forum posts | 3.21% (3.02–3.40) | 2.51% | 1.62% | 19.26% | 19/19 |
+| Passages in seven languages | 3.27% (3.12–3.43) | 2.48% | 1.87% | 22.69% | 19/19 |
+| Rust files from six crates | 2.67% (2.27–3.12) | 2.83% | 1.87% | 21.51% | 19/19 |
+| Serialized dialogues | 3.31% (3.00–3.64) | 2.99% | 2.12% | 22.74% | 19/19 |
+| Requests, 129–512 bytes | 4.52% (4.23–4.81) | 3.51% | 2.67% | 34.10% | 16/19 |
+| Questions through 128 bytes | 7.83% (7.43–8.26) | 4.72% | 3.36% | 22.95% | 1/19 |
+
+WAPE pools all 19 profiles. Short questions are a poor use case. Chinese
+questions reached 10.35% at 128 KiB. Only 9 of 19 profiles passed the
+question test even with Compact. On the longer passages the 128 KiB
+scorer overestimated totals for all profiles. German and Spanish reached
+4.56% and 4.74% pooled error. The 48 KiB version's single profile failure
+was Command A+ on passages at 5.06%.
+
+For **individual** passages, 5,098 of 16,853 estimates at 128 KiB
+missed by over 5%. On one Rust file the estimate was 7,208 tokens for
+8,064 actual. The largest overestimate was 32,314 against 30,810.
+The paired interval for Compact minus 128 KiB on the Rust panel spans
+−0.15 to +0.49 percentage points. Treat that difference as inconclusive.
+
+[First passes](../lab/cache/results/standalone_first.csv) ·
+[Errors](../lab/cache/results/standalone_accuracy.csv) ·
+[Per profile](../lab/cache/results/standalone_profiles.csv) ·
+[Intervals](../lab/cache/results/standalone_intervals.json) ·
+[Languages and projects](../lab/cache/results/standalone_sources.csv) ·
+[Worst misses](../lab/cache/results/standalone_extremes.csv)
