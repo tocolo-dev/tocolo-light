@@ -14,7 +14,17 @@ from build import OUT, PIN, verify_export
 from measure import PROCESSES, ROUNDS
 from quiet import GAP, LEAD, LIMIT, PRE
 
-STAGES = ("profiles", "curve", "compare", "serial", "sealed", "applications", "sites")
+STAGES = (
+    "profiles",
+    "curve",
+    "compare",
+    "serial",
+    "sealed",
+    "applications",
+    "sites",
+    "alternatives",
+    "corpus",
+)
 EXPECTED = {
     "profiles": 12,
     "curve": 9,
@@ -26,6 +36,8 @@ EXPECTED = {
     "default": 4,
     "one": 1,
     "four": 1,
+    "alternatives": 7,
+    "corpus": 3,
 }
 
 
@@ -61,6 +73,13 @@ def check(row, times, history):
         "pre_peak": row["load"]["pre"]["peak"],
         "background_peak": row["load"]["during"]["background_peak"],
         "host_peak": row["load"]["during"]["peak"],
+        "background_mean": round(statistics.mean(limits), 5),
+        "host_mean": round(row["load"]["during"]["mean"], 5),
+        "logical_cpus": row["load"]["during"]["logical"],
+        "samples": len(samples),
+        "max_gap_s": round(max(b[0] - a[0] for a, b in itertools.pairwise(samples)), 5),
+        "builders_peak": max(t[3] for t in samples),
+        "other_tests_peak": max(t[4] for t in samples),
         "discarded": row["load"]["discarded"],
         "monitored_s": round(
             row["load"]["during"]["end"] - row["load"]["during"]["start"], 4
@@ -126,6 +145,9 @@ def table(folder, stage, history, times, strict=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--partial", action="store_true", help="Display progress only")
+    parser.add_argument(
+        "--followups", action="store_true", help="Require both post-hoc comparisons"
+    )
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Use checks")
@@ -137,6 +159,8 @@ def main():
     records = []
     logs = []
     for stage in EXPECTED:
+        if stage in ("alternatives", "corpus") and not args.followups:
+            continue
         folder = OUT / ("trials" if stage in STAGES else "batch") / stage
         rs, gs = table(folder, stage, history, times, not args.partial)
         records.extend(rs)
@@ -168,8 +192,20 @@ def main():
                 }
             )
     info = {
-        k: max(v[k] for v in logs) for k in ("pre_peak", "background_peak", "host_peak")
+        k: max(v[k] for v in logs)
+        for k in (
+            "pre_peak",
+            "background_peak",
+            "host_peak",
+            "max_gap_s",
+            "builders_peak",
+            "other_tests_peak",
+        )
     }
+    info["median_trial_pre_peak"] = statistics.median(t["pre_peak"] for t in logs)
+    info["median_trial_background_mean"] = statistics.median(
+        t["background_mean"] for t in logs
+    )
     info.update(accepted=len(logs), discarded=sum(v["discarded"] for v in logs))
     print(info)
     if not args.partial:

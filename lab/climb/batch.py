@@ -52,6 +52,8 @@ def build():
             "--locked",
             "--offline",
             "-j1",
+            "--bin",
+            "cascade",
             "--target-dir",
             FIELD / "target",
         ],

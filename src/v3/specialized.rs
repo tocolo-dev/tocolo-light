@@ -93,18 +93,12 @@ impl<'a> Specialized<'a> {
         }
         let a = u64::from(x).wrapping_mul(MULT64);
         let b = (w & MASK48).wrapping_mul(MULT64);
-        let [tag4, q4] = self.four[(a >> 47) as usize];
-        let [tag6, q6] = self.six[(b >> 44) as usize];
-        let four = if tag4 == (a >> 39) as u8 {
-            i64::from(q4 as i8)
-        } else {
-            0
-        };
-        let six = if tag6 == (b >> 36) as u8 {
-            i64::from(q6 as i8)
-        } else {
-            0
-        };
+        // Read the tag and signed correction together. An arithmetic
+        // shift sign-extends the upper byte. Mismatched tags contribute zero.
+        let u = i16::from_le_bytes(self.four[(a >> 47) as usize]);
+        let v = i16::from_le_bytes(self.six[(b >> 44) as usize]);
+        let four = i64::from((u >> 8) & -i16::from(u as u8 == (a >> 39) as u8));
+        let six = i64::from((v >> 8) & -i16::from(v as u8 == (b >> 36) as u8));
         base + SCALE * (four + six)
     }
 

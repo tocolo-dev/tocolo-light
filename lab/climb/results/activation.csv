@@ -1,0 +1,17 @@
+model,method,trials,median_ns,min_ns,max_ns
+gpt-5.5,regular,9,14785583,10021875,17970541
+gpt-5.5,sel,9,102208,70459,763708
+gpt-5.5,specialized,9,25074750,22516958,31252584
+gpt-5.5,five,9,5128625,3312167,9657333
+Qwen/Qwen4-35B-A3B,regular,9,8239083,6049000,11016250
+Qwen/Qwen4-35B-A3B,sel,9,93666,72334,157541
+Qwen/Qwen4-35B-A3B,specialized,9,28410709,20434125,31072250
+Qwen/Qwen4-35B-A3B,five,9,5880125,3099084,6151750
+google/gemma-4-31B-it,regular,9,44316250,37097625,51299292
+google/gemma-4-31B-it,sel,9,109708,65417,142292
+google/gemma-4-31B-it,specialized,9,26334750,19725250,31071042
+google/gemma-4-31B-it,five,9,3510583,3386375,7382125
+meta-llama/Llama-4-Scout-17B-16E-Instruct,regular,9,30297167,27445042,45419584
+meta-llama/Llama-4-Scout-17B-16E-Instruct,sel,9,112125,96458,124083
+meta-llama/Llama-4-Scout-17B-16E-Instruct,specialized,9,23676875,17799583,30599875
+meta-llama/Llama-4-Scout-17B-16E-Instruct,five,9,3595791,3056833,7670292

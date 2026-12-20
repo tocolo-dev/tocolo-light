@@ -46,14 +46,8 @@ impl<'a> Indexed<'a> {
         if DETAIL {
             let a = i64::from(self.four[bucket] as i8) * 2;
             let h = (word & MASK48).wrapping_mul(MULT64);
-            let [tag, score] = self.six.unwrap()[(h >> 43) as usize];
-            return base
-                + a
-                + if tag == (h >> 35) as u8 {
-                    i64::from(score as i8)
-                } else {
-                    0
-                };
+            let v = i16::from_le_bytes(self.six.unwrap()[(h >> 43) as usize]);
+            return base + a + i64::from((v >> 8) & -i16::from(v as u8 == (h >> 35) as u8));
         }
         // The low nibble of the preceding byte chooses a sub-bucket.
         // No second hash, tag test or dependent load on this path.

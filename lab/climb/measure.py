@@ -78,7 +78,16 @@ def references(g, i):
     return group_counts("validation", i, g)
 
 
-def timed(gate, folder, jobs, serial=False, processes=PROCESSES):
+def timed(
+    gate,
+    folder,
+    jobs,
+    serial=False,
+    processes=PROCESSES,
+    *,
+    executable=EXE,
+    lookup=references,
+):
     folder.mkdir(exist_ok=True, parents=True)
     energy.OUT = OUT / "task"
     read = energy.meter()
@@ -86,7 +95,7 @@ def timed(gate, folder, jobs, serial=False, processes=PROCESSES):
         os.environ["RAYON_NUM_THREADS"] = "1"
     elif "RAYON_NUM_THREADS" in os.environ:
         raise RuntimeError("Remove RAYON_NUM_THREADS for default parallelism")
-    binary = digest(EXE)
+    binary = digest(executable)
     energy_report.ROUNDS = ROUNDS
     for index in range(processes):
         shift = (3 * index) % len(jobs)
@@ -98,14 +107,14 @@ def timed(gate, folder, jobs, serial=False, processes=PROCESSES):
                 assert row["binary"] == binary and row["methods"] == methods
                 assert row["files"] == {p.name: digest(p) for p in paths}
                 continue
-            truth = references(g, i)
+            truth = lookup(g, i)
             if "regular" not in truth:
                 truth["regular"] = truth["y"]
 
             def run(g=g, index=index, paths=paths, methods=methods, i=i):
                 return energy.observe(
                     g,
-                    str(EXE),
+                    str(executable),
                     index,
                     read,
                     ROUNDS,

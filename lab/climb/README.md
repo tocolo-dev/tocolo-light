@@ -1,6 +1,8 @@
 # Rust token estimation experiments
 
-This directory contains research on top of the v3 work at `c63ca0c`. The shipped modes, model IDs and bindings are unchanged. [PROTOCOL.md](PROTOCOL.md) specifies the primary comparison. The data and tokenizers live under ignored target directories.
+This directory contains research on top of the v3 work at `c63ca0c`. Existing default modes, model IDs and bindings are unchanged. [PROTOCOL.md](PROTOCOL.md) specifies the primary comparison. [The decision report](../../docs/release-assessment.md) interprets the findings. The data and tokenizers live under ignored target directories.
+
+For a small, offline demo that only needs this checkout, run `cargo run --release --locked --offline --example corpus_total`. This [example](../../examples/corpus_total.rs) uses existing v3 estimates and looks up the exact counts of a sample from a fixture. Its two-pass sampler keeps a fixed number of counters and performs no heap allocation inside the estimation routine. It targets the same sampling distribution as the [bulk experiment](aggregate.md), with a different selection algorithm and random sequence. The example itself is outside the timing results.
 
 ## What is runnable in the library
 
@@ -38,6 +40,8 @@ The primary `five` policy uses both alignments through 128 bytes and one thereaf
 
 The benchmark needs two separate checkouts. The Light data checkout contains the original calibration, source archives, tokenizer caches and v2 policy lab. The experimental worktree contains this directory and a read-only export of full Tocolo under `target/reference`. The review cache is the previous review replay with its `policies`, `fresh`, `edit_holdout`, `block_edits` and `results` directories. The replay source and instructions are also in the prior local review bundle. Never build, test, or change the full project in place for these comparisons.
 
+Use a clean archive of full Tocolo at `727ecc034567bf57aceb989735b300f9329d9856`. The builder checks a digest over the names and contents of all 675 files. Replaying the primary worker also requires the Light Git history through `5c4fcc5`. That revision supplies the two original tagged lookups. The supplementary worker runs them alongside the packed implementations from the current source and verifies matching integer outputs before timing.
+
 Use an environment with the same Python packages as the v3 lab, plus tiktoken, tokenizers, pyarrow and psutil. Keep the data checkout's lab on PYTHONPATH for the cached input modules. The learner explicitly imports this branch's v3 fitting code. The experiment is offline. Requirements for the task energy measurements are macOS, Apple silicon, local command-line tools and permission to read the child process counters.
 
 ```sh
@@ -57,6 +61,10 @@ python3 lab/climb/labels.py sizes
 python3 lab/climb/labels.py sealed
 python3 lab/climb/applications.py validate
 python3 lab/climb/accuracy.py
+python3 lab/climb/alternatives.py build
+python3 lab/climb/corpus.py build
+python3 lab/climb/alternatives.py verify
+python3 lab/climb/corpus.py analyze
 ```
 
 The sealed sets now belong to this comparison. Future model selection using these results makes them validation data. Use new source IDs for any subsequent final evaluation. Input hashes and policy names are checked before resuming a run. Use a fresh experiment directory when changing code or data.
@@ -85,8 +93,20 @@ for workers in default one four
 do
     python3 lab/climb/batch.py "$workers" || break
 done
-python3 lab/climb/timings.py
+python3 lab/climb/corpus.py time
+python3 lab/climb/alternatives.py time
+python3 lab/climb/timings.py --followups
+python3 lab/climb/paired.py
 touch "target/climb/$MONITOR.stop"
 ```
+
+The primary results can be rebuilt with `timings.py` alone before running the two follow-ups. The final `--followups` run includes all stages. Each accepted trial is checked again against the local trace. Only aggregates and hashes go into Git. The reported discard count sums retries that led to accepted groups. Abandoned attempts, such as an interrupted timing session, are separate.
+
+### Reading the files
+
+- [Paired comparisons](results/paired.csv) match workload, profile and timed method. A ratio above 1 means the method used less time or energy than full Tocolo. `profiles` and `sealed` use the original worker. `alternatives` uses the second worker. Compare methods within a stage. `sel` means v3 Selective, `selective` means the earlier lab implementation and `full` means Light's full-scan estimate. Only `regular` denotes full Tocolo.
+- [Workload timings](results/timings.csv) include batch throughput per input, edit timings per revision, and stream timings per complete message. The `one`, `four` and `default` stages specify Rayon pools. A suffix on a batch group is its batch size. On a screening group it is the token limit.
+- [Sampling and routing](results/alternatives.csv) report both the error on the entire workload and the error on the subset actually estimated. `short_*` sends up to 128 bytes to full Tocolo, and `first_kib` sends up to 1,024. `sample256` uses four 64-byte windows and `sample1024` uses eight 128-byte windows. `adaptive` starts with four 128-byte windows and allows 32, targeting 5% nominal half-width. All three retain Tocolo's 25% maximum sample fraction and fallback rules.
+- [Aggregate estimates](results/corpus.csv) compare predicted **totals**, with signed errors and percentiles of the absolute errors. Accuracy on totals does not imply accuracy on any particular document.
 
 The process-level medians include every worker thread. The macOS task energy counter is an operating system estimate, in nanojoules. The lab converts it to microjoules per operation. It does not measure whole-device power or subtract a guessed wattage. One microjoule per call corresponds to one joule per million calls. Binding overhead, string conversion, inference and network traffic are outside these Rust measurements.

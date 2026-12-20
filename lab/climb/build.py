@@ -10,6 +10,7 @@ PROJECT = HERE.parents[1]
 OUT = PROJECT / "target/climb"
 FIELD = OUT / "field"
 PIN = "727ecc034567bf57aceb989735b300f9329d9856"
+CONTROL = "5c4fcc53372a5581528a3b022edf5e8b21aef47b"
 EXPORT = "2bc4d04b4ebb2ad5756df3a6382cca757a8744a4abcb1e01042d2d21a5582770"
 
 
@@ -29,6 +30,13 @@ def verify_export():
 
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def control(relative):
+    """Use the original worker sources when reproducing primary timings."""
+    return subprocess.check_output(
+        ["git", "show", f"{CONTROL}:{relative}"], cwd=PROJECT
+    )
 
 
 def put(p, content):
@@ -52,10 +60,12 @@ def build():
     for p in (PROJECT / "build.rs", *(PROJECT / "src").rglob("*")):
         if p.is_file():
             raw = p.read_bytes()
+            if p == PROJECT / "src/v3/specialized.rs":
+                raw = control("src/v3/specialized.rs")
             if p == PROJECT / "src/v3/mod.rs":
                 raw += b"\n#[allow(missing_docs)]\npub mod indexed;\n"
             put(core / p.relative_to(PROJECT), raw)
-    put(core / "src/v3/indexed.rs", (HERE / "indexed.rs").read_bytes())
+    put(core / "src/v3/indexed.rs", control("lab/climb/indexed.rs"))
     manifest = f"""[workspace]
 [package]
 name="shootout"
