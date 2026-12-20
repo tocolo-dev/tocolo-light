@@ -37,6 +37,8 @@ mod editable;
 #[cfg(feature = "experimental")]
 pub mod experimental;
 #[cfg(feature = "experimental")]
+mod pair128;
+#[cfg(feature = "experimental")]
 mod segmented;
 #[cfg(feature = "experimental")]
 mod specialized;

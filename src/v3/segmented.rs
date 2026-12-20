@@ -7,7 +7,7 @@ use super::{
 
 const TABLE: usize = 1 << 24;
 const WORDS: usize = 1 << 20;
-const SHORT: usize = 128;
+pub(super) const SHORT: usize = 128;
 const BLOCK: usize = 32;
 pub(super) const HEADER: usize = 8;
 
@@ -118,15 +118,31 @@ impl SegmentScores for Segmented<'_> {
 // Share the exact same padding, segmentation, run detection, integer
 // arithmetic and coverage rules. The two lookups are statically dispatched.
 pub(super) trait SegmentScores {
+    const SHARE_PAIR_LOAD: bool = false;
+
     fn family(&self) -> Profile;
     // Score two adjacent byte positions in 1/64 token units, biased by +64.
     fn point(&self, w: u64) -> i64;
-    fn known(&self, h: u64) -> Option<u8>;
+    fn known(&self, _h: u64) -> Option<u8> {
+        None
+    }
 
     #[inline(always)]
     fn section<const STEP: usize>(&self, mut b: &[u8]) -> i64 {
         let mut sum = 0;
         let mut points = 0;
+        // A pair of overlapping four-byte contexts fits in one load.
+        // Only scorers that need at most the low six bytes can opt in.
+        if Self::SHARE_PAIR_LOAD && STEP == 2 {
+            while b.len() >= 38 {
+                for i in 0..8 {
+                    let w = load(b, i * 4);
+                    sum += self.point(w) + self.point(w >> 16);
+                }
+                b = &b[32..];
+                points += 16;
+            }
+        }
         while b.len() >= 7 * STEP + 8 {
             for i in 0..8 {
                 sum += self.point(load(b, i * STEP));
