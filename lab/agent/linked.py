@@ -47,22 +47,22 @@ def source():
     )
 
 
-def build():
+def build(crate=CRATE, main=source):
     verify_export()
-    assert (CRATE / "../../../..").resolve() == PROJECT
+    assert (crate / "../../../..").resolve() == PROJECT
     manifest = confirm_build.change(
         native.MANIFEST, 'path="core"', 'path="../../../.."'
     )
-    put(CRATE / "Cargo.toml", manifest.encode())
-    put(CRATE / "Cargo.lock", (HERE / "Cargo.lock").read_bytes())
-    put(CRATE / "src/main.rs", source().encode())
+    put(crate / "Cargo.toml", manifest.encode())
+    put(crate / "Cargo.lock", (HERE / "Cargo.lock").read_bytes())
+    put(crate / "src/main.rs", main().encode())
     flags = ["--release", "--locked", "--offline"]
     for cmd in [
         ["clippy", *flags, "--all-targets", "--", "-D", "warnings"],
         ["test", *flags, "--bin", "cascade", "--", "--nocapture"],
         ["build", *flags, "--bin", "cascade"],
     ]:
-        subprocess.run(["cargo", *cmd], cwd=CRATE, check=True)
+        subprocess.run(["cargo", *cmd], cwd=crate, check=True)
 
 
 def worker(i, k, timed=False, *, panel):

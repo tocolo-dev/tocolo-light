@@ -1,0 +1,238 @@
+"""Audit the portable agent summaries with standard-library Python only."""
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+from itertools import product
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RESULTS = HERE / "results"
+PROFILES = (0, 5, 8, 10, 11)
+CAPS = (16384, 32768, 65536, 131072)
+RESERVES = (0, 1, 2, 5, 10)
+ROLLING = {
+    "rolling",
+    "auto",
+    "scan",
+    "both",
+    "both_scan",
+    "correct",
+    "legacy",
+    "stream",
+}
+
+
+def sha(name):
+    return hashlib.sha256((HERE / name).read_bytes()).hexdigest()
+
+
+def metadata(name):
+    return json.loads((HERE / name).read_bytes())
+
+
+def rows(root, name):
+    with (root / (name + ".csv")).open() as f:
+        return list(csv.DictReader(f))
+
+
+def index(data, *keys):
+    result = {tuple(r[k] for k in keys): r for r in data}
+    assert len(result) == len(data)
+    return result
+
+
+def pooled(data):
+    keep = [r for r in data if int(r["profile"]) != 10]
+    assert {int(r["profile"]) for r in keep} == {0, 5, 8, 11}
+    total = sum(int(r["tokens"]) for r in keep)
+    return sum(float(r["wape_pct"]) * int(r["tokens"]) for r in keep) / total
+
+
+def checks(root, second):
+    manifest = "confirm.json" if second else "issues.json"
+    source = metadata(manifest)
+    pins = metadata("confirm_truth.json" if second else "truth.json")
+    assert source["steps"] == 8 and source["minimum_seed_bytes"] == 65536
+    assert source["all"]["issues"] == 128 and source["timed"]["issues"] == 32
+    assert source["all"]["prefix_bytes"]["min"] >= 65536
+    if second:
+        assert source["exclude"] == sha("issues.json")
+    control = index(rows(root, "controls"), "profile")
+    assert len(control) == 5
+    for i in PROFILES:
+        r, pin = control[str(i),], pins[str(i)]
+        assert r["model"] == pin["model"] and int(r["requests"]) == 1152
+        assert r["truth_hash"] == pin["reference"] and pin["corpus"] == sha(manifest)
+        assert all(int(v) == 0 for k, v in r.items() if k.endswith("_differ"))
+        if second:
+            assert pin["encoders"] == sha("truth.json")
+    assert pins["10"]["reference"] == pins["11"]["reference"]
+    assert len({p["reference"] for p in pins.values()}) == 4
+
+    raw = rows(root, "accuracy")
+    metrics = ("delta", "total", "end", "net")
+    methods = {r["method"] for r in raw}
+    assert len(methods) == (24 if second else 18)
+    data = index(raw, "profile", "method", "metric")
+    assert len(raw) == len(metrics) * len(PROFILES) * len(methods)
+    for i, k, op in product(map(str, PROFILES), methods, metrics):
+        r = data[i, k, op]
+        n = int(r["observations"])
+        assert n == (1024 if op in ("delta", "total") else 128)
+        assert int(r["tokens"]) == int(data[i, "regular", op]["tokens"]) > 0
+        assert 0 <= int(r["under10"]) <= int(r["under5"]) <= int(r["different"]) <= n
+        if k in {"regular", "stream", "hf", "exact_add", "hf_add"}:
+            assert float(r["wape_pct"]) == int(r["different"]) == 0
+        assert abs(float(r["bias_pct"])) <= float(r["wape_pct"]) + 1e-5
+        if k == "auto" and op in ("delta", "net"):
+            assert r["wape_pct"] == data[i, "rolling", op]["wape_pct"]
+
+    groups = {}
+    for r in rows(root, "sizes"):
+        groups.setdefault((r["profile"], r["method"], r["metric"]), []).append(r)
+    for i, k, op in product(map(str, PROFILES), methods, ("delta", "end")):
+        bins = groups[i, k, op]
+        assert len(bins) == (4 if op == "delta" else 3)
+        ref = data[i, k, op]
+        for f in ("observations", "tokens", "under10", "under5", "different"):
+            assert sum(int(r[f]) for r in bins) == int(ref[f])
+        val = sum(int(r["tokens"]) * float(r["wape_pct"]) for r in bins) / int(
+            ref["tokens"]
+        )
+        assert abs(val - float(ref["wape_pct"])) < 1.1e-6
+
+    small = rows(root, "fragments")
+    idx = index(small, "profile", "method", "writes_per_turn")
+    keys = {r["method"] for r in small}
+    assert len(idx) == 3 * 5 * len(keys)
+    for i, k, w in product(map(str, PROFILES), keys, ("1", "8", "64")):
+        r = idx[i, k, w]
+        ref = data[i, k, "delta"]
+        if k in ROLLING or w == "1":
+            assert int(r["changed_totals"]) == int(r["max_change"]) == 0
+            assert r["wape_pct"] == ref["wape_pct"]
+        if k == "exact_add":
+            assert r["wape_pct"] == idx[i, "hf_add", w]["wape_pct"]
+
+    limits = rows(root, "budgets")
+    budget = index(limits, "operation", "profile", "method", "budget", "reserve_pct")
+    for op in ("whole", "append"):
+        keys = {r["method"] for r in limits if r["operation"] == op}
+        assert len(keys) == (9 if op == "whole" else len(methods))
+        for i, k, b in product(map(str, PROFILES), keys, map(str, CAPS)):
+            prev = None
+            for p in map(str, RESERVES):
+                r = budget[op, i, k, b, p]
+                full = budget[op, i, "regular", b, "0"]
+                for f in ("decisions", "overflows"):
+                    assert r[f] == full[f]
+                n, over, checked, fit, miss = (
+                    int(r[f])
+                    for f in (
+                        "decisions",
+                        "overflows",
+                        "verified",
+                        "verified_fits",
+                        "missed",
+                    )
+                )
+                assert 0 <= checked <= n and 0 <= miss <= over <= n
+                assert checked == fit + over - miss
+                assert (int(r["largest_missed_tokens"]) > 0) == (miss > 0)
+                if k in {"regular", "stream", "hf"}:
+                    assert miss == 0
+                if prev:
+                    assert checked >= prev[0] and miss <= prev[1]
+                prev = checked, miss
+    for k in (
+        ["rolling", "correct", "quick2", "pair", "bytes4"]
+        if second
+        else ["rolling", "pair", "bytes4"]
+    ):
+        delta = pooled([r for r in raw if r["method"] == k and r["metric"] == "delta"])
+        print(root.name, k, "growth WAPE", round(delta, 3))
+    return methods
+
+
+def parity():
+    info = metadata("confirm.json")["timed"]
+    root = RESULTS / "integrated"
+    inputs = index(rows(root, "inputs"), "profile", "writes")
+    assert len(inputs) == 10
+    for i, w in product(map(str, PROFILES), ("1", "64")):
+        r = inputs[i, w]
+        assert int(r["pushes"]) == int(w) * 256
+        assert int(r["bytes"]) == info["added_bytes"]["total"]
+    values = rows(root, "parity")
+    assert len(index(values, "panel", "profile", "method", "writes")) == 120
+    assert len({r["binary"] for r in values}) == 1
+    assert all(
+        int(r["different"]) == 0 and int(r["boundaries"]) == 1152 for r in values
+    )
+    print("linked comparisons", sum(int(r["boundaries"]) for r in values))
+
+
+def timing(root):
+    loads = rows(root, "guard")
+    assert len(loads) == 2
+    for r in loads:
+        assert int(r["accepted"]) == 55 and int(r["discarded"]) >= 0
+        assert int(r["builders_peak"]) == int(r["other_tests_peak"]) == 0
+        assert float(r["pre_peak"]) <= 0.15 and float(r["background_peak"]) <= 0.18
+        assert float(r["max_gap_s"]) <= 0.60
+    data = rows(root, "times")
+    linked = root.name == "integrated"
+    op = "writes" if linked else "operation"
+    idx = index(data, "profile", "method", op)
+    assert (
+        len(data) == {"results": 225, "confirmation": 165, "integrated": 90}[root.name]
+    )
+    for r in data:
+        i, k, mode = r["profile"], r["method"], r[op]
+        assert int(i) in PROFILES and int(r["rotations"]) == 11
+        assert all(
+            math.isfinite(float(r[f])) and float(r[f]) >= 0
+            for f in ("ns", "cpu_ns", "energy_nj", "instructions", "cycles", "setup_ns")
+        )
+        target = "regular" if mode == "whole" else "stream"
+        base = idx[i, target, mode]
+        ratio = float(base["ns"]) / float(r["ns"])
+        assert math.isclose(ratio, float(r["speed"]), rel_tol=2e-4, abs_tol=1e-4)
+        assert (
+            float(r["min_speed"]) <= float(r["paired_speed"]) <= float(r["max_speed"])
+        )
+        if linked or mode == "advance":
+            total = float(r["from_scratch_episode_ns"])
+            assert total > 0
+            assert (
+                abs(
+                    float(base["from_scratch_episode_ns"]) / total
+                    - float(r["from_scratch_speed"])
+                )
+                < 0.0002
+            )
+        if linked:
+            assert int(r["pushes"]) == int(mode) * 256
+        else:
+            assert float(r["min_ns"]) <= float(r["ns"]) <= float(r["max_ns"])
+            if mode == "seed":
+                assert (i, k, "advance") in idx
+    print(root.name, "guarded rotations", sum(int(r["accepted"]) for r in loads))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--accuracy-only", action="store_true")
+    args = p.parse_args()
+    if not __debug__:
+        raise RuntimeError("Enable checks")
+    checks(RESULTS, False)
+    checks(RESULTS / "confirmation", True)
+    parity()
+    if not args.accuracy_only:
+        for folder in (RESULTS, RESULTS / "confirmation", RESULTS / "integrated"):
+            timing(folder)
+    print("portable checks passed")

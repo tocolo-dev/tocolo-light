@@ -1,0 +1,60 @@
+{
+  "source": "https://huggingface.co/datasets/SWE-Gym/OpenHands-Sampled-Trajectories/resolve/baf3a4e4bff514d48ddc08a93a2ade5c126212c7/data/train.raw-00001-of-00003.parquet",
+  "sha256": "64a5d435b777a47e2544de1cc3bf61e5452bab1237fc43e70220e13f2f901516",
+  "prior": "b116af4f501707389f451f92e1433bb0d0e1efc9d04007a2478ae6e00d9966be",
+  "skip": 128,
+  "steps": 8,
+  "minimum_seed_bytes": 65536,
+  "source_ids_sha256": "90f0d0f3566592bd75991be987ce542efb495131ad2f3ca63177c15e925e3b2f",
+  "text_sha256": "0930190bcdd384d84716c52391f272a9f2f3c648b3fca38fcd3d8a61aacbb4f5",
+  "all": {
+    "issues": 128,
+    "prefix_bytes": {
+      "min": 65731,
+      "median": 107601.5,
+      "p95": 211787,
+      "max": 308840,
+      "total": 15297526
+    },
+    "added_bytes": {
+      "min": 482,
+      "median": 1687.5,
+      "p95": 7454,
+      "max": 45773,
+      "total": 2888691
+    },
+    "end_bytes": {
+      "min": 74510,
+      "median": 128888.0,
+      "p95": 253943,
+      "max": 387529,
+      "total": 18186217
+    },
+    "over_128k": 62
+  },
+  "timed": {
+    "issues": 32,
+    "prefix_bytes": {
+      "min": 69371,
+      "median": 115606.5,
+      "p95": 211787,
+      "max": 236814,
+      "total": 4012253
+    },
+    "added_bytes": {
+      "min": 511,
+      "median": 1621.5,
+      "p95": 7292,
+      "max": 45773,
+      "total": 696765
+    },
+    "end_bytes": {
+      "min": 84775,
+      "median": 139184.0,
+      "p95": 253943,
+      "max": 298955,
+      "total": 4709018
+    },
+    "over_128k": 19
+  }
+}
