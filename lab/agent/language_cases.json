@@ -1,0 +1,166 @@
+{
+  "fit": "ab9b6e9f7ad31e88dcad268378d87e947333f077ae66f5c3b9a3fb4bac71fe46",
+  "background": "8aa2084439fe3cf636bf51a2400d05fd316e7b2aeccfa0551e6b9140d1ca9ae6",
+  "choice": "exact-all-4",
+  "packs": {
+    "standard": {
+      "0": "39e313e81b2d931b407615179dfa59cb8728b7cb788749b3fc5bb0075edd6bca",
+      "5": "0a47fdd61a1dde1330299a6e7d28b456c0021a78fc9a8a9ca1d24e4310d4a410",
+      "8": "4521f751d41c2ea324cc9f4d506d843355bd67386f9a1badd2dd622e008663ea",
+      "10": "0da747e19a8ee010ea1a6c2bee89444f690c509556688526778985482b985de4",
+      "11": "6912dd0df48023e35f6f0911e5f157f8f99dc80f7f846d4ffd55c9f22f2a3bf8"
+    },
+    "balanced": {
+      "0": "94941c770b63f184d5e0933b2b7a197997c9cf6e7c1d7dbfb01d079bf9ac53c2",
+      "5": "cb31db0f99df41e8ef1c8f4b589df052befa1b8a022138e0746443d6f50cf2b6",
+      "8": "6f6c3376b2909fbb0dce4c8e5430517b2b097921fa4bad63e78dd5fc5146ab2a",
+      "10": "967817938a0d315de49d30884b4a7631d9d8694ac808c44a70565bcd082a0d0e",
+      "11": "8d2623ca501f7b321a4f8acbda7ad02c0fb1f66e5b05d9fec59189152e4e8045"
+    },
+    "exact-all-4": {
+      "0": "894849efece5de3dd69363305440b8fb883229953c3f0465fa812dcebeda4314",
+      "5": "b707eb8a1241940379e8fc264c9d83acd2177f0d28a5412cf09c60b7eaaf27cb",
+      "8": "9ffd622ea718797f7efd6a42e455e9f01569b0b62f679610cdef2124013ee2cb",
+      "10": "7d529b2a91128e9f00b9db1b0c551421467b71d114215b37a8f39d3eed795593",
+      "11": "c1b995f5d2d7d569e472e1b0851677b0393affd7ba4a87ac3c7712ec596072a1"
+    }
+  },
+  "agents": {
+    "eligible": 134,
+    "sources": "6adb12f3b766b75b928f765654aaaf0e1e992d53403262c126f64a05dc084097",
+    "projects": {
+      "dask": 17,
+      "pandas-dev": 98,
+      "pydantic": 13
+    },
+    "steps": 16,
+    "min_original_seed": 65536,
+    "records": {
+      "hash": "b33db7f12e174754eb818c6e9eb31c944adecba49e4b7196d4ab5413e08b393a",
+      "overlap": "216b4b36b45d760ec68d7395a14ab5bfc760f74e7480b27a4af03badfc3d0629",
+      "shared_additions": 0,
+      "all": {
+        "issues": 128,
+        "prefix_bytes": {
+          "min": 65571,
+          "median": 94421.5,
+          "p95": 184796,
+          "max": 227819,
+          "total": 13427766
+        },
+        "added_bytes": {
+          "min": 456,
+          "median": 1801.0,
+          "p95": 6171,
+          "max": 43830,
+          "total": 5780647
+        },
+        "end_bytes": {
+          "min": 87606,
+          "median": 136350.0,
+          "p95": 239112,
+          "max": 290880,
+          "total": 19208413
+        },
+        "over_128k": 68
+      }
+    },
+    "plain": {
+      "hash": "f812fe8235ba6c62c540c13147a86e6011a2b89c03b3d10edf68673237d9096f",
+      "overlap": "216b4b36b45d760ec68d7395a14ab5bfc760f74e7480b27a4af03badfc3d0629",
+      "shared_additions": 0,
+      "all": {
+        "issues": 128,
+        "prefix_bytes": {
+          "min": 62669,
+          "median": 90750.5,
+          "p95": 176499,
+          "max": 217541,
+          "total": 12873069
+        },
+        "added_bytes": {
+          "min": 430,
+          "median": 1741.0,
+          "p95": 5911,
+          "max": 41487,
+          "total": 5548146
+        },
+        "end_bytes": {
+          "min": 83789,
+          "median": 130105.5,
+          "p95": 227378,
+          "max": 278531,
+          "total": 18421215
+        },
+        "over_128k": 63
+      }
+    }
+  },
+  "suites": {
+    "tydi5": {
+      "source": {
+        "texts.jsonl": "9d75e179b2ff61aea0fee862d3c91b260a81eeafdeae9a5a19ac5f95644981d6",
+        "groups.json": "a9e06877182438a7578bc458ed68d2f26aab73c1a711d3886defdf86ac2e88b9",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "e1f0cdaa6a6ec89b1fcfc7b36c80813678d4bbec1b4b932a8df4aa7d9fc549c0"
+      },
+      "cases": 2594,
+      "bytes": 2835435,
+      "duplicates": 0,
+      "groups": 9,
+      "hashes": {
+        "kept.json": "b59b57386bc396d7a1a7064a248ca039336a7d36dd31153960f872eefe728818",
+        "groups.json": "9887e18156c9d9e6740d4b1891f43d4dcf821b9ab1d4b58b3a871dbb0041edb8",
+        "cases.json": "3069ce76e1130b98bdeb625994830f8010e708c48cfc9ceeb238b8b7c012bc66"
+      }
+    },
+    "dialogue5": {
+      "source": {
+        "texts.jsonl": "d2cbe67d4fac2579ecafaa1b9bea7df201720227c08be98299b3fa72f328f318",
+        "groups.json": "093b773d3d96fbb7da29ea31ba9e628b13fd212efb9042751a5cd742f818cebe",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "5a9d54817d86ed6c5ab1e615d6e5f71c96512da7128418ca684d45f8fe3c373b"
+      },
+      "cases": 340,
+      "bytes": 315916,
+      "duplicates": 0,
+      "groups": 1,
+      "hashes": {
+        "kept.json": "55ad237e2c456b8c625a549b1c842abcca6e25ecafbb37e38c1ebdafc9010ef5",
+        "groups.json": "ca774f2bddd35112b633c828842e0467222a6c471ae36ed9b7a957312f75833f",
+        "cases.json": "72cb086a4adfe4cc797dbe3449485399ac77511857fbd73d7d0a56d36d64f90a"
+      }
+    },
+    "rust5": {
+      "source": {
+        "texts.jsonl": "8384fa20e1f58dced6be283eec4e07159dec027a9baf003049949bd7ae389124",
+        "groups.json": "31290fdb2b0892ee3dc6e60087f8f4df5eb787f4c92af341e07f2d7cc132402e",
+        "methods.tsv": "928eeb26c1c729574e38ed5dece5950cba72f539d61a71a2300dff138b0579d2",
+        "labels.tsv": "4072ecd074740c4fb15cf4aa6823c9cbeae5d17d967952da39f2276d674e5381"
+      },
+      "cases": 376,
+      "bytes": 1311522,
+      "duplicates": 0,
+      "groups": 4,
+      "hashes": {
+        "kept.json": "b7985c1d2da9c9a0b53ebff171c146650a89a0e24a8f124a5aef53f049abfb26",
+        "groups.json": "3023113d1dcf4478f1d4b4d8a1135bd1e7c9888e2f190d243d3df49a6d1c2a48",
+        "cases.json": "c07840ef9dde6d449a53ddc0e23a9c47bc1938ee88e154d401211d3d41367bbd"
+      }
+    },
+    "xquad": {
+      "source": {
+        "xquad.tar.gz": "c10cc12b21c523457273e52f5f7e6736aaf9fb758e484289ca2a5428a77561a8"
+      },
+      "cases": 2700,
+      "bytes": 3419138,
+      "duplicates": 0,
+      "groups": 12,
+      "hashes": {
+        "kept.json": "faa559df1d55400ce39bebbb1912f25f962d7511270abe002ef9630b6c311d42",
+        "groups.json": "83d320b352a06a98e4c1a668e8bcd0a5193ea7d94f13cda76b5d9bb44c3953a1",
+        "cases.json": "739b6a6c660d49026b711bbdef57435df39d69873ecc6a8c1487dd77a20410f6"
+      }
+    }
+  }
+}
