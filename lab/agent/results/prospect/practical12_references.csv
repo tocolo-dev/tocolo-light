@@ -1,0 +1,6 @@
+group,cases,qwen35,qwen4,different,absolute,worst
+all,6520,1950717,1950718,1,1,1
+hermes_output,226,59465,59465,0,0,0
+hermes_prompt,818,227942,227942,0,0,0
+hermes_schema,394,89822,89822,0,0,0
+science_text,5082,1573488,1573489,1,1,1

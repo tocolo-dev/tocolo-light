@@ -210,11 +210,7 @@ class Study:
             if score:
                 values = {}
                 for k in self.other:
-                    with self.worker(i, k, folder / "self.ref.cases.json") as (
-                        _,
-                        n,
-                        cmd,
-                    ):
+                    with self.worker(i, k, folder / "cases.json") as (_, n, cmd):
                         assert n == len(actual) and cmd("whole", 1) > 0
                         values[k] = cmd("values", 0)[:n]
                     if k == "regular":

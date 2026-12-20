@@ -1,12 +1,17 @@
 # Counting a growing agent request
 
-**Keep a running count when the history is unchanged.** Subtracting
-two independently sampled totals is unreliable. On the first set of
-128 coding issues, Pair128 measured each complete request with 2.69%
-weighted error. Subtracting successive estimates gave **65.16% error
-on the tokens added at each turn**. A rolling version of the same
-scorer reduced update error to **2.89%**. The distinction matters when
+**Keep a running count when the history is unchanged.** On 128 fresh
+coding issues, the [latest Pair128 tables](#one-table-for-both-formats)
+estimated newly added tokens with **1.26% weighted error for JSON and
+1.34% for literal messages**. Subtracting two independently sampled
+totals gave 62.78% and 61.22% error. The distinction matters when
 deciding how much of a tool response to keep.
+
+For a hard limit, check the exact serialized request with the right
+tokenizer and include any provider-specific overhead. Use the
+[Rust example](#try-a-growing-request-locally) to experiment with
+estimates. The studies below follow the development of the tables.
+The first study uses the original coefficients.
 
 ## What stayed the same?
 
@@ -276,14 +281,14 @@ experiments.
 
 ### Try a growing request locally
 
-After [generating the packs](../lab/agent/README.md#training-with-longer-multilingual-paragraphs),
+After [generating the packs](../lab/agent/README.md#literal-messages-and-complete-training-paragraphs),
 compare the SHA-256 of the file with the corresponding
-[profile entry](../lab/agent/language_cases.json). Profile 0 here
+[profile entry](../lab/agent/prospect_cases.json) for `all4-1`. Profile 0 here
 means GPT-5.5. Run the [append example](../examples/append.rs)
 from the root of the worktree.
 
 ```sh
-pack=target/climb/cache/agentlab/adapt/languages/tables/exact-all-4-0.tlp
+pack=target/climb/cache/agentlab/adapt/literal/natural/tables/all4-1-0.tlp
 shasum -a 256 "$pack"
 cargo build --release --locked --offline --features experimental --example append
 printf '%s\n' '{"role":"user","content":"Show the diff."}' '{"role":"tool","content":"No changes."}' | target/release/examples/append "$pack"
@@ -616,3 +621,122 @@ planned GPT, Gemma, Llama and Qwen 4 pool for comparisons and show a
 Including Qwen 3.5 changes the mixed estimate on each of these four
 collections by at most 0.13 percentage points. It leaves the conclusion
 unchanged. All five profiles use their own labels and fitted tables.
+
+## One table for both formats
+
+The important change was in the examples used for training. We
+rendered the same 14,173 training additions as both JSON and literal
+text and added 25,173 longer documents. Most were full paragraphs
+from the same WiLI training split. Using whole paragraphs let the
+fit see what a heading or a list looks like in context. We also
+tested several ways to weight a token of error across different
+lengths and languages. [The selection log](../lab/agent/PROSPECT.md)
+compares 54 fits. The selected `all4-1` coefficients replace the old
+values in the same two tables. The Rust loop and memory cost are
+unchanged. The `dual_*` name in these reports means training in both
+formats. Each call still uses **one 128 KiB table pair per profile**.
+
+We froze the choice before labeling the [eighth set of 128 issues](../lab/agent/prospect_cases.json).
+After excluding 896 earlier test and 1,166 training issues, only 59
+eligible issues still had at least 64 KiB of history before the eight
+additions. We kept all 59 and selected 69 of the remaining 106 with
+32 to 64 KiB by hash. This decision preceded the counts. The timed
+32 all come from the longer group. There were 97 pandas issues,
+18 Dask and 13 Pydantic. The same issues occur in both formats.
+Shared tools and code across different issues limit generalization.
+
+| What we estimated | JSON WAPE | Literal WAPE |
+|---|---:|---:|
+| Growth, add bytes ÷ 4 | 20.48% | 18.58% |
+| Growth, subtract successive latest one-shot estimates | 62.78% | 61.22% |
+| Growth, original rolling | 2.86% | 3.33% |
+| Growth, tool rolling | 1.32% | 2.50% |
+| Growth, mixed rolling | 1.36% | 2.44% |
+| **Growth, latest rolling** | **1.26%** | **1.34%** |
+| Final request, sample once with mixed scores | 1.35% | 1.79% |
+| **Final request, sample once with latest scores** | **1.38%** | **1.45%** |
+| Final request, estimate prefix once then roll | 1.16% | 1.33% |
+| Final request, roll from empty | 0.51% | 0.51% |
+| Final request, roll from an exact prefix | 0.17% | 0.17% |
+| Final request, sampled Tocolo | 0.15% | 0.13% |
+| Final request, bytes ÷ 4 | 19.67% | 16.75% |
+
+The growth improvement over original rolling was 56% for JSON and
+60% for literal messages. In 10,000 paired resamples of issues the
+95% intervals for the error reduction were 1.40–1.79 and 1.76–2.22
+percentage points. The prior mixed fit still beat the new fit by
+0.03 points for a final JSON sample. The gain on literal messages
+was larger. Their growth bias dropped from +1.77% to +0.05%.
+
+| Original JSON history | Issues | JSON growth | Literal growth | JSON final sample | Literal final sample |
+|---|---:|---:|---:|---:|---:|
+| 32 to under 64 KiB | 69 | 1.30% | 1.35% | 1.46% | 1.46% |
+| At least 64 KiB | 59 | 1.23% | 1.34% | 1.33% | 1.45% |
+
+These results meet the [agent accuracy criteria](../lab/agent/PROSPECT.md#prospective-checks).
+Each of the five profiles stayed below 1.6% WAPE in both formats
+for both rolling growth and the final one-shot sample. All controls
+agreed at 11,520 more request boundaries. Both Qwen references again
+gave identical IDs. Splitting each update into 64 pieces left all
+end-of-turn counts unchanged with every initialization. The
+[standalone example check](../lab/agent/check_append.py) matched the
+library at all 99,840 tested boundaries across the seventh and eighth
+sets, both formats, five profiles and three starting modes.
+
+**Where it fails.** With an exact starting count, one of 4,096
+updates per format was underestimated by more than 10%. The largest
+update shortfall was 376 tokens. The worst one-shot shortfalls were
+3,002 tokens for JSON and 1,646 for literal text. An estimate can
+look close on average and still send an oversized request.
+
+| Recheck policy over the budget replay | JSON | Literal |
+|---|---:|---:|
+| Decisions | 12,407 | 12,830 |
+| True crossings | 184 | 187 |
+| Missed with exact seed, no reserve | 2 | 1 |
+| Exact rechecks with exact seed and 1% reserve | 236 | 242 |
+| Missed with exact seed and 1% reserve | 0 | 0 |
+| Missed with sampled seed and 1% reserve | 8 | 11 |
+
+The 1% margin has already failed on an earlier panel. Recheck the
+actual payload whenever exceeding the limit is unacceptable.
+
+[JSON intervals](../lab/agent/results/prospect/records/intervals.csv) ·
+[Literal intervals](../lab/agent/results/prospect/plain/intervals.csv) ·
+[JSON by length](../lab/agent/results/prospect/records/strata.csv) ·
+[Literal by length](../lab/agent/results/prospect/plain/strata.csv) ·
+[JSON decisions](../lab/agent/results/prospect/records/budgets.csv) ·
+[Literal decisions](../lab/agent/results/prospect/plain/budgets.csv)
+
+### Does the new table travel well?
+
+We also evaluated 20,403 texts longer than 512 bytes from six older
+collections. We removed exact duplicates with calibration and the
+earlier domain comparisons. Related passages can occur across sets.
+All 102,015 independently recomputed counts agreed with both the
+archived labels and full Tocolo. Sampled Tocolo matched the counts
+on these texts too. These are additional checks on the frozen tables.
+Some of the source collections have informed previous Light research.
+
+| Collection | Texts | Original | Latest | Latest, all five | Worst latest profile | Light v3 | Bytes ÷ 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| MLQA | 2,972 | 3.80% | 3.44% | 3.40% | 3.57% | 2.32% | 30.20% |
+| Multilingual 3 | 2,586 | 3.91% | 3.54% | 3.51% | 3.65% | 2.35% | 30.33% |
+| Reading 4 | 3,003 | 3.91% | 3.48% | 3.44% | 3.59% | 2.30% | 30.95% |
+| Python and Rust | 399 | 2.19% | 2.08% | 2.05% | 2.24% | 1.23% | 12.23% |
+| Scientific text and tools | 6,520 | 3.73% | 3.42% | 3.33% | 3.87% | 2.35% | 20.54% |
+| Mixed text and dialogue | 4,923 | 3.51% | 3.13% | 3.14% | 3.47% | 1.63% | 23.73% |
+
+The [summary](../lab/agent/results/prospect/transfer.csv) meets the
+broader test on all 30 profile and collection pairs. Across the
+four-profile pool the new fit improved WAPE from 3.61% to 3.27%.
+Light v3 was still better at 2.04%. Bytes ÷ 4 gave 24.48%. The
+[Qwen counts differed](../lab/agent/results/prospect/reference_differences.csv)
+on 657 inputs, including one difference of 269 tokens.
+
+There is a real regression in the tail. Underestimates above 10%
+rose from 357 to **439 of 81,612** comparisons. Light v3 had 140.
+Even with good overall results the [mixed set](../lab/agent/results/prospect/transfer11.csv)
+had 7.12% WAPE on 52 premise texts and 5.48% on 217 schemas. The
+5% target applies to the tested workload averages. It says little
+about one particular schema or language.

@@ -8,10 +8,11 @@ for one tokenizer family. Packs stay local. Existing defaults and bindings
 are unchanged.
 
 For [growing agent requests](docs/agent-counting.md), keep a checkpoint
-and count just the new text. Across 128 held-out coding issues the
-rolling estimate had 3.02% weighted error on new tokens. Subtracting
-two sampled Pair128 totals had 83.46% error on those same additions.
-Use the full exact stream to enforce a hard limit.
+and count just the new text. On 128 held-out coding issues the latest
+five-profile experiment had 1.26% weighted error on new tokens in compact
+JSON and 1.34% on the same updates as literal text, pooling four distinct
+references. Subtracting independently sampled totals gave 62.78% and
+61.22% error. Use the full exact stream to enforce a hard limit.
 
 On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
 averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.

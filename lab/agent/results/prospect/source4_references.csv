@@ -1,0 +1,4 @@
+group,cases,qwen35,qwen4,different,absolute,worst
+all,399,421606,421607,1,1,1
+python,220,235069,235070,1,1,1
+rust,179,186537,186537,0,0,0

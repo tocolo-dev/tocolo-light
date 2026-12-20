@@ -865,7 +865,13 @@ if __name__ == "__main__":
         intervals([folder], folder)
     languages()
     augmented()
+    prospect()
     if not args.accuracy_only:
-        for folder in (*panels, RESULTS / "integrated", RESULTS / "adapt32"):
+        for folder in (
+            *panels,
+            RESULTS / "integrated",
+            RESULTS / "adapt32",
+            RESULTS / "prospect" / "records",
+        ):
             timing(folder)
     print("portable checks passed")
