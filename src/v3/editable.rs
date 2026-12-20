@@ -209,6 +209,65 @@ impl Editable {
     }
 }
 
+/// Method for an edit estimate relative to an externally counted revision.
+pub const ANCHOR_METHOD: &str = "tocolo-light-v3-anchored";
+
+/// An observed count minus the unrounded estimate of the same text.
+///
+/// Use only for revisions of the same document under the same tokenizer.
+/// An anchor cannot tell whether two pieces of text are related. Refresh
+/// it after large edits. No tokenization, prompt history, or input buffer
+/// is stored here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    offset: i128,
+    profile: Profile,
+}
+
+impl Editable {
+    /// Associate a raw-token count with this revision. Supply a count for
+    /// this exact UTF-8 text without chat, tool or other request overhead.
+    /// Returns None if the count is outside Light's raw byte bounds.
+    ///
+    /// Each later estimate uses this same reference. No rounded deltas are
+    /// fed back into the anchor.
+    pub fn anchor(&self, raw_tokens: u64) -> Option<Anchor> {
+        if (raw_tokens == 0) != (self.bytes == 0) || raw_tokens > self.bytes as u64 {
+            return None;
+        }
+        Some(Anchor {
+            offset: (i128::from(raw_tokens) << 13) - self.as_fragment().averaged_raw(),
+            profile: self.profile(),
+        })
+    }
+}
+
+impl Anchor {
+    /// Estimate this revision from the observed count and the difference
+    /// between the two unrounded summary scores. Refuse mismatched profiles.
+    pub fn estimate(&self, revision: &Editable) -> Result<Estimate, JoinError> {
+        if self.profile != revision.profile() {
+            return Err(JoinError::DifferentFamily);
+        }
+        let n = revision.bytes;
+        let tokens = if n == 0 {
+            0
+        } else {
+            let score = revision.as_fragment().averaged_raw() + self.offset;
+            ((score + 4096) >> 13).clamp(1, n as i128) as u64
+        };
+        Ok(Estimate {
+            tokens,
+            quality: "estimate",
+            method: ANCHOR_METHOD,
+            family: self.profile,
+            mode: Mode::Full,
+            sampled_bytes: n,
+            total_bytes: n,
+        })
+    }
+}
+
 // A table contains the marginal cost of 64 more bytes in each synthetic
 // period. The upper half covers ABBB and its rotations, the lower ABAB.
 // These windows have distinct ASCII symbols, so they never replace a
@@ -339,6 +398,46 @@ mod tests {
     use super::*;
     use crate::v3::UNIVERSAL_INDEX;
     use std::{format, string::String};
+
+    #[test]
+    fn anchoring_keeps_the_original_count_and_checks_inputs() {
+        for i in 0..=UNIVERSAL_INDEX {
+            let e = Estimator::from_profile(Profile::from_index(i).unwrap());
+            let base = e.editable("four city names and a number");
+            let anchor = base.anchor(7).unwrap();
+            let empty = e.editable("");
+            assert_eq!(
+                empty.anchor(0).unwrap().estimate(&base).unwrap().tokens,
+                base.tokens()
+            );
+            assert_eq!(anchor.estimate(&empty).unwrap().tokens, 0);
+            assert!(empty.anchor(1).is_none());
+            assert!(base.anchor(0).is_none());
+            assert!(base.anchor(1000).is_none());
+            let a = e.editable("four city ");
+            let b = e.editable(" and a number");
+            let rev = a.splice("names", b).unwrap();
+            let after = anchor.estimate(&rev).unwrap();
+            assert_eq!(after.tokens, 7);
+            assert_eq!(after.method, ANCHOR_METHOD);
+            assert_eq!(after.quality, "estimate");
+            assert_eq!(after.family, e.profile());
+            assert_eq!(after.mode, Mode::Full);
+            assert!(!after.sampled());
+            let modified = a.splice("names in Jūrmala", b).unwrap();
+            assert_eq!(
+                anchor.estimate(&modified),
+                anchor.estimate(&e.editable("four city names in Jūrmala and a number"))
+            );
+            let other = Estimator::from_profile(
+                Profile::from_index((i + 1) % (UNIVERSAL_INDEX + 1)).unwrap(),
+            );
+            assert_eq!(
+                anchor.estimate(&other.editable("")),
+                Err(JoinError::DifferentFamily)
+            );
+        }
+    }
 
     #[test]
     fn fits_in_one_cache_line() {

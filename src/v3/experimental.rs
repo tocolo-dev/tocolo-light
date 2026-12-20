@@ -1,6 +1,6 @@
 //! Rust-only research counters. The opt-in feature leaves the existing
 //! modes, serialized summaries and language bindings unchanged.
-pub use super::editable::{EDIT_METHOD, Editable};
+pub use super::editable::{ANCHOR_METHOD, Anchor, EDIT_METHOD, Editable};
 use super::{Estimate, FamTables, Fragment, Mode, read6};
 
 /// Scoring method for a fragment averaged across both byte alignments.
@@ -17,12 +17,20 @@ impl Fragment {
     /// O(1) work, no allocation. Does not change the fragment, its wire format,
     /// or the result of [`Self::tokens`]. Still an estimate.
     pub fn averaged_tokens(&self) -> u64 {
+        if self.bytes == 0 {
+            return 0;
+        }
+        ((self.averaged_raw().saturating_add(4096)) >> 13).clamp(1, self.bytes as i128) as u64
+    }
+
+    // Keep fractional token contributions until after any baseline correction.
+    pub(super) fn averaged_raw(&self) -> i128 {
         let n = self.bytes;
         if n == 0 {
             return 0;
         }
         if let Some(v) = self.pattern.and_then(|p| p.count(self.profile, n)) {
-            return v;
+            return i128::from(v) << 13;
         }
         let f = FamTables::for_profile(self.profile);
         let score = |w: &[u8]| f.full_4096(read6(w));
@@ -44,9 +52,9 @@ impl Fragment {
             (self.interior[0].saturating_add(self.interior[1]), edges)
         };
         // Calibration targets are y and y-1, in 1/4096 token units.
-        // Restore the missing initial boundary, then round the mean once.
-        let sum = interior.saturating_add(i128::from(edges) + 4096 + 4096);
-        (sum >> 13).clamp(1, n as i128) as u64
+        // Restore the missing initial boundary. The sum now represents
+        // the mean in 1/8192 token units.
+        interior.saturating_add(i128::from(edges) + 4096)
     }
 
     /// Return a full-coverage raw-text estimate with a distinct method name.
