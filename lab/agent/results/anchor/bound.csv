@@ -1,0 +1,9 @@
+format,profiles,metric,left,right,distance,tokens,min_worst_wape
+records,5,delta,5,8,27194,396324,6.861558
+records,5,end,5,8,286806,3145264,9.118662
+records,19,delta,13,20,53422,407418,13.112332
+records,19,end,13,20,531577,3233693,16.438697
+plain,5,delta,5,8,29210,370522,7.883473
+plain,5,end,5,8,284084,2913978,9.74901
+plain,19,delta,13,20,56023,381859,14.671122
+plain,19,end,13,20,523493,2996231,17.471717

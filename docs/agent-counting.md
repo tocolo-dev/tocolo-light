@@ -740,3 +740,59 @@ Even with good overall results the [mixed set](../lab/agent/results/prospect/tra
 had 7.12% WAPE on 52 premise texts and 5.48% on 217 schemas. The
 5% target applies to the tested workload averages. It says little
 about one particular schema or language.
+
+## Can the caller skip model selection?
+
+**For the tested range of tokenizers I would still choose a family once.**
+A single estimate for the same bytes cannot meet the 5% target on
+all these profiles. One piece of extra information does help. If a
+caller already knows the correct raw count for the history, it can
+estimate the new tokens without naming the target tokenizer.
+
+We [reserved the remaining 93 qualifying issues](../lab/agent/ANCHOR.md)
+after excluding 2,190 earlier training and test issues. Each had four
+more additions after at least 16 KiB of JSON history. The median
+history was 41,413 bytes. Full Tocolo agreed with independent raw
+counts at [17,670 request boundaries](../lab/agent/results/anchor/controls.csv)
+across 19 profiles and two serializations. This tests shorter histories
+than the primary agent experiment.
+
+The [Rust experiment](../lab/agent/anchor.rs) gives these methods the
+initial raw count and no model name. **Scaled** averages the GPT,
+Gemma and Qwen 4 table cells offline, weighting GPT twice. Sample
+the history once and use the ratio of known to estimated tokens
+to scale all subsequent growth. **Nearest** instead samples the
+history with all three tables, picks the closest estimate and keeps
+only that stream. Its initialization costs three samples. A third
+method also scales that chosen stream. Each can resume from a
+checkpoint without filling the cache with the whole history again.
+
+| Growth method | Profiles ≤5%, JSON | Profiles ≤5%, literal | Worst JSON | Worst literal |
+|---|---:|---:|---:|---:|
+| Add bytes ÷ 4 | 0/19 | 0/19 | 27.33% | 26.36% |
+| Keep prefix bytes per token | 0/19 | 0/19 | 24.14% | 23.57% |
+| Shared scores, no scaling | 8/19 | 5/19 | 15.14% | 16.22% |
+| Shared, scaled | 16/19 | 17/19 | 6.21% | 7.18% |
+| Nearest | 16/19 | 16/19 | 8.15% | 8.81% |
+| Nearest, scaled | 18/19 | 17/19 | 6.71% | 8.33% |
+| Original tables with family selected | 19/19 | 19/19 | 3.66% | 4.99% |
+| Latest five tables with family selected | 5/5 | 5/5 | 1.71% | 1.73% |
+
+The shared scaled scorer passed for all five earlier profiles in both
+formats. DeepSeek V3 was the hardest for this approach across all 19.
+Choosing the nearest table and scaling it gave a much better median,
+2.68% and 2.99%, while raising the worst error. Charging 500 unrelated
+tokens to the known prefix in a stress test left **zero of 19** profiles
+below 5% on literal additions with the scaled shared table. These
+methods depend on matching the exact prefix, including its formatting.
+
+Without either the correct starting count or the model, the
+[lower bound](../lab/agent/results/anchor/bound.csv) on the worst growth
+error across 19 profiles was 13.11% for JSON and 14.67% for literal
+messages. For final requests the respective bounds were 16.44% and
+17.47%. They come from comparing Mistral 7B and Command A Plus by
+[the triangle inequality](first-pass.md#can-one-answer-serve-every-tokenizer).
+
+[Profile results](../lab/agent/results/anchor/accuracy.csv) ·
+[Summary](../lab/agent/results/anchor/summary.csv) ·
+[Table choices](../lab/agent/results/anchor/choices.csv)

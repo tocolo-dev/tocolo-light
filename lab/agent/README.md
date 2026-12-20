@@ -444,3 +444,30 @@ Use the live monitor for `python3 lab/agent/adapt_times.py measure --prospect`.
 As with the previous measurement, count each rotation only after checking
 the full host trace. Each rotation includes 11 methods. Each method visits
 each position in the order once within a profile and operation.
+
+## Withholding the model name
+
+The [model selection experiment](ANCHOR.md) needs the three earlier
+shards, frozen tables, the 19 reference tokenizers and a current
+copy of the linked Rust crate. Retain all files under `target`.
+The new worker reads the raw shared coefficients only through a
+private adapter. Such a table has no public family identifier.
+
+```sh
+python3 lab/agent/anchor_cases.py inventory
+python3 lab/agent/anchor_cases.py select
+python3 lab/agent/anchor_truth.py label --jobs 18
+python3 lab/agent/anchor_worker.py build
+python3 lab/agent/anchor_eval.py score --jobs 18
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+The score phase checks the Rust outputs against [separate formulas](anchor_eval.py).
+For scaled, scaled with an unthinned prefix, nearest and scaled nearest,
+it also checks the original totals after 64 writes per addition. The
+`_500` diagnostics measure the impact of a wrong initial count on the
+choice or scale. We subtract the extra 500 tokens from recorded totals
+so the final errors reflect only the resulting changes in predictions.
+The [summary](results/anchor/summary.csv) groups the five previous
+profiles, the 14 additional profiles and all 19. Medians are over
+profile WAPEs. Larger groups can contain equivalent tokenizers.

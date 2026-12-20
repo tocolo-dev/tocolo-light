@@ -842,6 +842,110 @@ def prospect():
     paired_tests(spec, RESULTS / "prospect", "prospect")
 
 
+def anchor():
+    import statistics
+
+    root = RESULTS / "anchor"
+    cases = metadata("anchor_cases.json")
+    truth = metadata("anchor_truth.json")
+    assert cases["selection"] == sha("ANCHOR.md") and cases["profiles"] == sha(
+        "prospect_cases.json"
+    )
+    assert (
+        cases["steps"] == 4
+        and cases["excluded"] == 2190
+        and sum(cases["projects"].values()) == 93
+    )
+    assert truth["selection"] == sha("anchor_cases.json") and truth[
+        "interpreter"
+    ] == sha("anchor_truth.py")
+    controls = index(rows(root, "controls"), "format", "profile")
+    a = index(rows(root, "accuracy"), "format", "profile", "method", "metric")
+    s = index(rows(root, "summary"), "format", "profiles", "method", "metric")
+    paths = index(rows(root, "choices"), "format", "profile", "offset")
+    floor = index(rows(root, "bound"), "format", "profiles", "metric")
+    formats = ("records", "plain")
+    assert len(controls) == 38 and len(paths) == 76 and len(floor) == 8
+    methods = {i[2] for i in a} - {"named"}
+    assert (
+        len(methods) == 11
+        and len(a) == (19 * 11 + 5) * 4 * 2
+        and len(s) == (11 * 3 + 1) * 2 * 2
+    )
+    for f in formats:
+        assert cases[f]["issues"] == 93
+        profiles = list(truth["panels"][f])
+        assert len(profiles) == 19 and set(map(str, PROFILES)) < set(profiles)
+        for i in profiles:
+            pin = controls[f, i]
+            assert pin["reference"] == truth["panels"][f][i]
+            assert int(pin["differences"]) == 0 and int(pin["requests"]) == 465
+            for offset in ("0", "500"):
+                assert (
+                    sum(
+                        int(paths[f, i, offset]["choice_" + j])
+                        for j in ("0", "5", "11")
+                    )
+                    == 93
+                )
+            for k in methods | ({"named"} if int(i) in PROFILES else set()):
+                for m in ("delta", "total", "end", "net"):
+                    r = a[f, i, k, m]
+                    assert int(r["observations"]) == (
+                        372 if m in ("delta", "total") else 93
+                    )
+                    assert (
+                        abs(
+                            100 * int(r["abs_error"]) / int(r["tokens"])
+                            - float(r["wape_pct"])
+                        )
+                        < 1e-6
+                    )
+                    assert int(r["severe"]) <= min(int(r["miss512"]), int(r["under10"]))
+                    if m in ("delta", "net"):
+                        assert pin["added_tokens"] == r["tokens"]
+                assert a[f, i, k, "net"]["abs_error"] == a[f, i, k, "end"]["abs_error"]
+                assert int(a[f, i, k, "end"]["tokens"]) == int(
+                    pin["prefix_tokens"]
+                ) + int(pin["added_tokens"])
+        for n in (5, 14, 19):
+            keep = [
+                i for i in profiles if n == 19 or ((int(i) in PROFILES) == (n == 5))
+            ]
+            assert len(keep) == n
+            for m in ("delta", "end"):
+                if n != 14:
+                    bound = floor[f, str(n), m]
+                    assert (
+                        abs(
+                            float(bound["min_worst_wape"])
+                            - 100 * int(bound["distance"]) / int(bound["tokens"])
+                        )
+                        < 1e-6
+                    )
+                    assert int(bound["tokens"]) == sum(
+                        int(a[f, bound[j], "original", m]["tokens"])
+                        for j in ("left", "right")
+                    )
+                for k in methods | ({"named"} if n == 5 else set()):
+                    batch = [a[f, i, k, m] for i in keep]
+                    r = s[f, str(n), k, m]
+                    err = [float(x["wape_pct"]) for x in batch]
+                    assert float(r["worst_wape"]) == max(err) and int(
+                        r["passed"]
+                    ) == sum(v <= 5 for v in err)
+                    assert float(r["worst_wape"]) == float(
+                        a[f, r["worst_profile"], k, m]["wape_pct"]
+                    )
+                    assert abs(float(r["median_wape"]) - statistics.median(err)) < 1e-6
+                    for col in ("observations", "under10", "miss512", "severe"):
+                        assert int(r[col]) == sum(int(x[col]) for x in batch)
+                    assert int(r["largest_under"]) == max(
+                        int(x["largest_under"]) for x in batch
+                    )
+    print("checked anchor", len(a), "rows")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -866,6 +970,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    anchor()
     if not args.accuracy_only:
         for folder in (
             *panels,
