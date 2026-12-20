@@ -18,7 +18,7 @@ from transfer import path as sixth_file
 CRATE = LAB / "pair-worker"
 EXE = CRATE / "target/release/cascade"
 BRANCH = r"""
-        "pair128" | "recentered" | "check128" => {
+        "pair128" | "recentered" | "check128" | "half" => {
             use light::v3::experimental::{Pair128, PAIR128_METHOD};
             let p=Estimator::new(model).unwrap().profile();
             let file=if name=="recentered" {
@@ -29,6 +29,9 @@ BRANCH = r"""
             let data=fs::read(lab.join(file)).unwrap();
             let c=Pair128::from_weights(&data).unwrap();
             assert_eq!(c.profile(),p);
+            if name=="half" {
+                return serve(args,&[("half",&|s|c.half(s))],start);
+            }
             if name=="check128" {
                 return serve(args,&[("check128",&|s| {
                     let r=c.estimate(s);
@@ -48,8 +51,33 @@ BRANCH = r"""
 """
 
 
+def source(path, _src):
+    # Leave the public counting path intact. The lab-only copy of the
+    # traversal changes just the payload cap for the sampling ablation.
+    text = (PROJECT / path).read_text()
+    if path == "src/v3/segmented.rs":
+        start = text.index("    fn count(&self, text:")
+        end = text.index("    fn report(&self", start)
+        body = text[start:end]
+        assert body.count("let cap = budget(n);") == 1
+        half = body.replace("fn count(", "fn half_budget(").replace(
+            "let cap = budget(n);", "let cap = budget(n) / 2;"
+        )
+        text = text[:end] + half + text[end:]
+    if path == "src/v3/pair128.rs":
+        method = """
+        /// Private study of a halved sampling cap.
+        pub fn half(&self, text: &str) -> u64 {
+            self.half_budget(text)
+        }
+        """
+        spot = text.index("    /// One header")
+        text = text[:spot] + method + text[spot:]
+    return text
+
+
 def build():
-    export_core(CRATE, lambda path, _src: (PROJECT / path).read_text())
+    export_core(CRATE, source)
     template = (HERE / "compare.rs").read_text()
     marker = '        "compact" => {'
     assert template.count(marker) == 1
@@ -71,6 +99,9 @@ def parity():
     assert json.loads(artificial.read_bytes()) == list(stand_run.synthetic())
     files.append(artificial)
     last = [seventh.path(g) for g in seventh.GROUPS]
+    texts = [t for p in files + last for t in json.loads(p.read_bytes())]
+    half = stand_run.plan(texts, limit=2048)
+    same = (half[0] <= 2055) | np.array([len(set(t)) == 1 for t in texts])
     count = 0
     for i in EXACT:
         expected = values(stand.EXE, files, i, "plain128")
@@ -85,6 +116,9 @@ def parity():
         np.testing.assert_array_equal(
             values(EXE, files + last, i, "check128"), expected
         )
+        smaller = values(EXE, files + last, i, "half")
+        stand_run.independent(half, i, "plain128", smaller)
+        np.testing.assert_array_equal(smaller[same], expected[same])
         count += len(expected)
         print("matched", i, len(expected), flush=True)
     print("Total", count, flush=True)

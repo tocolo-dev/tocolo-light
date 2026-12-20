@@ -10,10 +10,9 @@ import stand
 import stand_inputs as inputs
 import stand_screen as screen
 from build import PIN, digest
-from cache_lab import HERE, LAB, csv_out, json_out
+from cache_lab import HERE, LAB, json_out
 from evaluate import verify
 from labels import EXACT, model, oracle
-from report import stats
 from study import Study
 from transfer import GROUPS as PRIOR
 from transfer import path as prior_file
@@ -47,7 +46,7 @@ def signature():
     }
 
 
-def plan(texts):
+def plan(texts, *, limit=4096):
     # Exclude possible run overrides only from the independent integer replay.
     # All records stay in the accuracy and timing comparisons.
     b = [s.encode() for s in texts]
@@ -55,7 +54,7 @@ def plan(texts):
     size = np.array(list(map(len, b)))
     short = ordinary & (size <= 128)
     large = ordinary & (size > 128)
-    geometry = recount.plan(texts)
+    geometry = recount.plan(texts, limit=limit)
     windows = np.concatenate(
         [
             np.ndarray((len(x),), "<u8", b"\xff\xff" + x + b"\xff" * 7, strides=(1,))
@@ -75,9 +74,10 @@ def plan(texts):
     return size, short, large, geometry, windows, ptr
 
 
-def independent(plan, i, key, result):
+def independent(plan, i, key, result, raw=None):
     n, short, large, geometry, windows, ptr = plan
-    raw = (stand.PACKS / stand.filename(i, key)).read_bytes()[8:]
+    if raw is None:
+        raw = (stand.PACKS / stand.filename(i, key)).read_bytes()[8:]
     spec = stand.spec(key)
     both = np.add.reduceat(screen.lookup(spec, raw)(windows), ptr, dtype=np.int64)
     tiny = np.clip((both + 128) // 128, 1, n[short])
@@ -171,48 +171,7 @@ def score():
 
 def errors():
     STUDY.errors()
-    rows, extremes = [], []
-    for g in STUDY.groups:
-        texts = json.loads(inputs.path(g).read_bytes())
-        sources = np.array(
-            [x[0] for x in json.loads(inputs.path(g, True).read_bytes())]
-        )
-        blocks = [STUDY.answers(i, g) for i in EXACT]
-        y = np.stack([b["y"] for b in blocks])
-        for k in STUDY.comparisons:
-            z = np.stack([b[k] for b in blocks])
-            delta = z - y
-            # Preserve only the source category and magnitudes of the worst
-            # misses, never a text, source record ID or file name.
-            for direction, pos in (("under", delta.argmin()), ("over", delta.argmax())):
-                a, b = np.unravel_index(pos, y.shape)
-                extremes.append(
-                    {
-                        "group": g,
-                        "method": k,
-                        "direction": direction,
-                        "source": sources[b],
-                        "profile": EXACT[a],
-                        "size": len(texts[b].encode()),
-                        "truth": y[a, b],
-                        "estimate": z[a, b],
-                        "compact": blocks[a]["compact"][b],
-                        "segmented": blocks[a]["segmented"][b],
-                    }
-                )
-            for src in sorted(set(sources)):
-                ix = sources == src
-                rows.append(
-                    dict(
-                        group=g,
-                        source=src,
-                        n=int(ix.sum()),
-                        method=k,
-                        **stats(y[:, ix], z[:, ix]),
-                    )
-                )
-    csv_out("standalone_sources.csv", rows)
-    csv_out("standalone_extremes.csv", extremes)
+    STUDY.sources()
 
 
 if __name__ == "__main__":

@@ -19,16 +19,16 @@ def lower_bound(group, truth, profiles):
         tokens = int(x.sum() + y.sum())
         distance = int(np.abs(x - y).sum())
         candidates.append(
-            dict(
-                group=group,
-                profiles=len(profiles),
-                left=PROFILES[a][0],
-                right=PROFILES[b][0],
-                left_tokens=int(x.sum()),
-                right_tokens=int(y.sum()),
-                absolute=distance,
-                min_worst_wape=round(100 * distance / tokens, 6),
-            )
+            {
+                "group": group,
+                "profiles": len(profiles),
+                "left": PROFILES[a][0],
+                "right": PROFILES[b][0],
+                "left_tokens": int(x.sum()),
+                "right_tokens": int(y.sum()),
+                "absolute": distance,
+                "min_worst_wape": round(100 * distance / tokens, 6),
+            }
         )
     return max(candidates, key=lambda r: r["min_worst_wape"])
 

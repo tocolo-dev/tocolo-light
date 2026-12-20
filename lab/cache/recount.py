@@ -10,7 +10,10 @@ def phase(k):
     return (((b ^ (b >> 15)) * 0x846CA68B) & mask) >> 16
 
 
-def plan(texts):
+def plan(texts, *, limit=4096, block=32):
+    assert block >= 2 and not block & (block - 1)
+    assert block <= limit and not limit & (limit - 1)
+    assert 4 * limit // block <= 512
     pos = []
     for t in texts:
         s = t.encode()
@@ -21,7 +24,7 @@ def plan(texts):
     n = np.array([len(s) for s in pos], dtype=np.int64)
     assert len(pos) > 0
     body = (n - 6) // 2
-    cap = np.where(n < 32768, 4096, np.where(n < 131072, 8192, 16384))
+    cap = limit * np.where(n < 32768, 1, np.where(n < 131072, 2, 4))
     take = np.minimum(body, cap // 2)
     left = []
     centers = []
@@ -34,11 +37,11 @@ def plan(texts):
         if total == num:
             section = windows[2 : 2 + 2 * total : 2]
         else:
-            count = int(num // 16)
+            count = int(num * 2 // block)
             bins = np.arange(count) * 65536 + phases[:count]
             skip = (total - num) * bins // (count * 65536)
-            starts = 2 + np.arange(count) * 32 + 2 * skip
-            section = windows[starts[:, None] + np.arange(0, 32, 2)].ravel()
+            starts = 2 + np.arange(count) * block + 2 * skip
+            section = windows[starts[:, None] + np.arange(0, block, 2)].ravel()
         assert len(section) == num
         centers.append(section)
         last.append(windows[2 + 2 * total :: 2])

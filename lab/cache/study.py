@@ -23,7 +23,7 @@ class Study:
     exe: Path
     groups: tuple[str, ...]
     methods: tuple[str, ...]
-    path: Callable[[str], Path]
+    path: Callable[..., Path]
     comparisons: tuple[str, ...]
     isolated: int = 128
     repeat: int = 2
@@ -36,13 +36,22 @@ class Study:
                 values = np.asarray(cmd(k, 0), dtype=np.int64)
             assert values.shape == (n,)
             result[k] = values
+        if "sampled" in self.methods:
+            with energy.worker(str(self.exe), files, "all:" + model(i)) as (_, n, cmd):
+                flags = np.asarray(cmd("fallback", 0), dtype=np.int64)
+                assert flags.shape == (n,) and set(flags) <= {0, 1}
+                np.testing.assert_array_equal(cmd("sampled", 0), result["sampled"])
+            result["fallback"] = flags
         return result
 
     def answers(self, i, g):
         with np.load(self.root / f"{i}.npz") as data:
             j = self.groups.index(g)
             a, b = data["edges"][j : j + 2]
-            return {k: data[k][a:b] for k in ("y", *self.methods)}
+            keys = ("y", *self.methods)
+            if "sampled" in self.methods:
+                keys += ("fallback",)
+            return {k: data[k][a:b] for k in keys}
 
     def errors(self):
         summary, profiles = [], []
@@ -68,6 +77,11 @@ class Study:
                             **stats(truth[j], z[j]),
                         )
                     )
+                if "sampled" in self.methods:
+                    for row, block in zip(rows, blocks, strict=True):
+                        row["exact_fallback"] = (
+                            int(block["fallback"].sum()) if k == "sampled" else ""
+                        )
                 profiles.extend(rows)
                 passed = sum(20 * r["absolute"] <= r["tokens"] for r in rows)
                 summary.append(
@@ -84,6 +98,53 @@ class Study:
         csv_out(self.root.name + "_profiles.csv", profiles)
         csv_out(self.root.name + "_accuracy.csv", summary)
         json_out(REPORT / (self.root.name + "_intervals.json"), intervals)
+
+    def sources(self):
+        rows, extremes = [], []
+        for g in self.groups:
+            texts = json.loads(self.path(g).read_bytes())
+            sources = np.array(
+                [x[0] for x in json.loads(self.path(g, True).read_bytes())]
+            )
+            blocks = [self.answers(i, g) for i in EXACT]
+            y = np.stack([b["y"] for b in blocks])
+            for k in self.comparisons:
+                z = np.stack([b[k] for b in blocks])
+                delta = z - y
+                # Preserve only the source category and magnitudes of the worst
+                # misses, never a text, source record ID or file name.
+                for direction, pos in (
+                    ("under", delta.argmin()),
+                    ("over", delta.argmax()),
+                ):
+                    a, b = np.unravel_index(pos, y.shape)
+                    extremes.append(
+                        {
+                            "group": g,
+                            "method": k,
+                            "direction": direction,
+                            "source": sources[b],
+                            "profile": EXACT[a],
+                            "size": len(texts[b].encode()),
+                            "truth": y[a, b],
+                            "estimate": z[a, b],
+                            "compact": blocks[a]["compact"][b],
+                            "segmented": blocks[a]["segmented"][b],
+                        }
+                    )
+                for src in sorted(set(sources)):
+                    ix = sources == src
+                    rows.append(
+                        dict(
+                            group=g,
+                            source=src,
+                            n=int(ix.sum()),
+                            method=k,
+                            **stats(y[:, ix], z[:, ix]),
+                        )
+                    )
+        csv_out(self.root.name + "_sources.csv", rows)
+        csv_out(self.root.name + "_extremes.csv", extremes)
 
     def individual(self, files, i, order, truth, sequence):
         times = {}

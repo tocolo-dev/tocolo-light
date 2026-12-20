@@ -58,3 +58,42 @@ Source overlap in topic and style remains possible.
   Include setup separately, process energy, reuse and pressure passes.
   Check agreement with the independent integer replay on ordinary text.
   No fitting, threshold changes or candidate selection on the new draw.
+
+## Fixed comparisons
+
+Compare regular and default sampled Tocolo, UTF-8 bytes and Unicode scalar
+counts divided by four (round up), Segmented, Compact, Pair128 and two
+changes to Pair128. Nine rotations per workload and timed profile yield
+252 trials. Test sampling and calibration separately. There is no combined
+method in this comparison.
+
+**Recentered** changes only the adjacent-byte scores. Keep the signed
+four-byte table, the Rust loop and the sample budget identical. Use the
+[fixed hashes](center_packs.json). Group the original calibration strings
+by source, kind, language where available and byte band. Retain strata
+of 16 or more examples and 4 KiB or more. This leaves 448 strata from
+893,786 entries. Work with both alignments, whose combined target is
+twice the token count minus one. For the log fit, use the geometric
+mean of actual divided by predicted totals within a stratum, weighting
+by the predicted count and flooring both at one. Fit a regularized
+least-squares correction to those implied total differences. Round to
+units of 1/64 token, allow at most eight units of movement per coefficient
+and refine the highest impact entries by integer coordinate descent.
+
+The [development screen](results/calibration_dev.csv) compared 33 recipes
+on six profiles with 13 earlier workloads, on ordinary text over 512 bytes.
+Choose `log-0.005`. It reduced mean WAPE from 3.07% to 2.84% and median
+absolute bias from 1.96% to 1.33%. The lower penalty of 0.001 reached
+2.79% and 1.13%, but the worst WAPE rose from 4.67% to 4.86% and large
+underestimates on 513–4,096 byte examples rose from 25 to 35. Both log
+variants increased short-text error. The goal here is a long-text tool.
+
+**Half** uses the original table with 2, 4 or 8 KiB of payload in the
+same 32-byte blocks. Thresholds stay at 32 KiB and 128 KiB of input.
+Check the first sampling transition at 2,056 bytes. In a separate
+[screen of 12 configurations](results/budgets_dev.csv) over the same 13
+workloads and all 19 reference profiles, 2 KiB kept 246 of 247 passes
+while reducing total payload from 7,255,151 to 4,536,983 bytes. At
+1 KiB only 240 passed using the same blocks. At 2 KiB smaller 16-byte
+blocks had slightly lower mean WAPE, but would change the inner loop.
+Keep the shared loads and vary just one thing.
