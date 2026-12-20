@@ -1,0 +1,9 @@
+group,profiles,texts,no_common_integer_within_5pct,min_possible_wape,universal_wape,using_o200k_for_all_wape,matched_segmented_wape
+short_commands,19,4608,4496,22.81563,26.48843,28.96217,2.21153
+short_commands,4,4608,3641,8.5738,12.86476,12.30644,3.53937
+short_clinc,19,2048,1036,1.70294,4.13742,2.80696,1.1124
+short_clinc,4,2048,532,1.45017,4.1048,2.29943,0.97746
+short_prompts,19,1343,1190,7.81271,10.04727,10.93955,3.38825
+short_prompts,4,1343,762,3.00196,7.39664,5.85145,3.72202
+short_mixed,19,1152,934,2.09423,3.22264,2.98609,1.99099
+short_mixed,4,1152,443,1.44469,2.88257,2.38388,1.97737

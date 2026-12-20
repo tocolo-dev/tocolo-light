@@ -5,8 +5,8 @@
   "max_gap_s": 0.32558,
   "builders_peak": 0,
   "other_tests_peak": 0,
-  "median_trial_pre_peak": 0.10925,
-  "median_trial_background_mean": 0.04167,
-  "accepted": 256,
-  "discarded": 66
+  "median_trial_pre_peak": 0.11295,
+  "median_trial_background_mean": 0.042164999999999994,
+  "accepted": 308,
+  "discarded": 84
 }

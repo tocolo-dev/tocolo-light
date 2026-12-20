@@ -1,0 +1,8 @@
+{
+  "samples": 10008,
+  "samples_with_builds_or_tests": 7060,
+  "samples_at_least_90pct_cpu_with_builds_or_tests": 2812,
+  "peak_machine_cpu": 1.0,
+  "peak_builders": 38,
+  "peak_other_tests": 6
+}

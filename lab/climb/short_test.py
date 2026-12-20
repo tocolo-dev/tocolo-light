@@ -4,10 +4,12 @@ import argparse
 import json
 import os
 
+import energy
 import numpy as np
 from accuracy import assignment, metrics, write_csv
 from build import HERE, OUT
-from labels import EXACT, PILOT, PROFILES, group_counts, inputs, run
+from labels import EXACT, PILOT, PROFILES, group_counts, inputs, model, run
+from labels import EXE as MAIN
 from measure import startup, timed
 from quiet import Gate
 from short import EXE
@@ -94,6 +96,40 @@ def verify():
     write_csv("short_sources.csv", rows)
 
 
+def agnostic():
+    """Post-hoc comparison with one generic answer across tokenizer families."""
+    rows = []
+    for group in GROUPS:
+        with energy.worker(str(MAIN), inputs(group), model(0)) as (_, n, call):
+            generic = np.asarray(call("universal", 0), dtype=np.int64)
+        data = {i: reference(group, i) for i in EXACT}
+        for ids in (EXACT, PILOT):
+            y = np.stack([data[i]["y"] for i in ids])
+            aware = np.stack([data[i]["segmented"] for i in ids])
+            assert y.shape == (len(ids), n)
+            # For an even number of profiles, either central value is optimal.
+            best = np.sort(y, axis=0)[(len(ids) - 1) // 2]
+            low = (95 * y.max(axis=0) + 99) // 100
+            high = (105 * y.min(axis=0)) // 100
+
+            def error(z, y=y):
+                return round(float(100 * np.abs(z - y).sum() / y.sum()), 5)
+
+            rows.append(
+                {
+                    "group": group,
+                    "profiles": len(ids),
+                    "texts": n,
+                    "no_common_integer_within_5pct": int((low > high).sum()),
+                    "min_possible_wape": error(best),
+                    "universal_wape": error(generic),
+                    "using_o200k_for_all_wape": error(data[0]["segmented"]),
+                    "matched_segmented_wape": error(aware),
+                }
+            )
+    write_csv("short_agnostic.csv", rows)
+
+
 def times():
     check_assets(PILOT)
     gate = Gate(OUT / (os.environ["MONITOR"] + ".jsonl"))
@@ -109,7 +145,7 @@ def times():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("verify", "time"))
+    parser.add_argument("mode", choices=("verify", "time", "agnostic"))
     if not __debug__:
         raise RuntimeError("Use checks")
-    {"verify": verify, "time": times}[parser.parse_args().mode]()
+    {"verify": verify, "time": times, "agnostic": agnostic}[parser.parse_args().mode]()
