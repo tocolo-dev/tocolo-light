@@ -18,6 +18,8 @@ include = [
 default = ["v2", "v3"]
 v2 = []
 v3 = []
+# Rust-only research. No ABI or default policy changes.
+experimental = ["v3"]
 
 [workspace]
 members = ["bindings/native", "lab/runner"]

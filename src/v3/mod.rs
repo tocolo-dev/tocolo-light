@@ -30,6 +30,9 @@
 use crate::{Family, UnknownModel, runs, sample::Run};
 use core::fmt;
 
+#[cfg(feature = "experimental")]
+pub mod experimental;
+
 /// Identifier for the third generation of unified raw-text scoring tables.
 pub const METHOD: &str = "tocolo-light-v3";
 
