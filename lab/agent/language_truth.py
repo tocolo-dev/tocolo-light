@@ -89,8 +89,16 @@ def label(key, jobs):
         json_out(reference(key, i), labels)
         info[str(i)] = meta(key, i)
         print("labeled", key, i, len(data), flush=True)
-    assert info["10"]["reference"] == info["11"]["reference"]
-    assert len({m["reference"] for m in info.values()}) == 4
+    # The two Qwen references agree throughout the coding replays.
+    # This is a property of those texts. Check each language separately.
+    if key in FORMATS:
+        assert info["10"]["reference"] == info["11"]["reference"]
+        assert len({m["reference"] for m in info.values()}) == 4
+    else:
+        refs = [read(reference(key, i)) for i in (10, 11)]
+        differing = sum(a != b for a, b in zip(*refs, strict=True))
+        assert len({m["reference"] for m in info.values()}) == 4 + int(differing > 0)
+        print(key, "Qwen count differences", differing, flush=True)
     pin(pins(key), info)
     for i in MODELS:
         verify(key, i)

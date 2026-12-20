@@ -1,0 +1,6 @@
+group,cases,qwen35,qwen4,different,absolute,worst
+all,376,483766,483775,1,9,9
+regex-1.13.2.crate,15,9667,9667,0,0,0
+serde_json-1.0.157.crate,74,66499,66499,0,0,0
+tokio-1.54.1.crate,204,184932,184932,0,0,0
+unicode-segmentation-1.14.0.crate,83,222668,222677,1,9,9

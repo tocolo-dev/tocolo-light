@@ -318,3 +318,50 @@ after all development jobs have finished. A `report` pass regenerates
 summaries from the saved results. Preserve the original trace files
 to check the timings. `audit.py` without `--accuracy-only` includes
 those checks on the published aggregates.
+
+## Training with longer multilingual paragraphs
+
+The [plan](LANGUAGE.md) fixes the table before labeling 128 more
+issues with two serializers and four more collections. The earlier
+Light files also need the pinned XQuAD archive in `target/bench`.
+Use the cache described above. The raw replay files stay in `target`.
+
+```sh
+python3 lab/agent/language_fit.py build
+python3 lab/agent/language_fit.py label --jobs 18
+python3 lab/agent/language_fit.py fit --jobs 18
+python3 lab/agent/language_screen.py --jobs 18
+python3 lab/agent/language_cases.py
+python3 lab/agent/language_truth.py --jobs 18
+python3 lab/agent/language_eval.py score --jobs 5
+python3 lab/agent/language_summary.py --jobs 5
+python3 -I lab/agent/audit.py --accuracy-only
+```
+
+The two Qwen reference digests agree on the coding replays. The first
+TyDi run stopped before scoring because the same equality check failed
+on passage counts. They differ on 161 passages. Preserve the coding
+check and verify each of the five references separately against both
+archived labels where available and full Tocolo. Keep the original
+four-profile aggregation, then repeat with all five. Report both for
+all seven non-agent collections. This changes no inputs, pack, model,
+parameter or acceptance target. The first four columns of each
+[reference comparison](results/languages/reference_differences.csv)
+identify its collection, group, sample count and Qwen 3.5 total.
+
+For the new results `mixed_pair` uses the variable single-pass sampler,
+`mixed_roll` uses the supplied starting count, `mixed_auto` samples it
+once and `mixed_scan` reads all bytes. The caps here use this same
+mixed fit. The earlier `fit_*` rows retain the prior tool calibration.
+Inputs that appear twice are two views of the same issue. Report results
+for each view separately.
+
+To exercise the same code in a standalone Rust program, build the
+[append example](../../examples/append.rs). Verify intermediate line
+counts against the saved whole-turn totals for both formats, three
+initializations and all five packs.
+
+```sh
+cargo build --example append --release --features experimental --locked --offline
+python3 lab/agent/check_append.py --issues 4
+```

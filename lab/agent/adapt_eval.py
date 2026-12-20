@@ -2,7 +2,9 @@
 
 import argparse
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from functools import partial
 
 import adapt_budget as budget
@@ -58,13 +60,29 @@ def panel(n):
     )
 
 
-def split(source, i, pieces, values):
+@dataclass(frozen=True)
+class Coverage:
+    tables: tuple = (
+        ("standard", "rolling", "auto", "scan", "pair"),
+        ("balanced", "fit_roll", "fit_auto", "fit_scan", "fit_pair"),
+        ("agent", "agent_roll", None, None, None),
+        ("blend", "blend_roll", None, None, None),
+    )
+    selected: str = "balanced"
+    path: Callable = budget.path
+    worker: Callable = rust.worker
+
+    def streams(self):
+        return next(row[1:4] for row in self.tables if row[0] == self.selected)
+
+
+def split(source, i, pieces, values, coverage):
     y = values["truth"]
     f = source.root / f"fragmented-{i}.json"
     json_out(f, [[x, int(v)] for x, v in zip(pieces, y[:, 0], strict=True)])
     rows = []
-    for k in ("fit_roll", "fit_auto", "fit_scan"):
-        with rust.worker(i, k, f) as (_, m, cmd):
+    for k in coverage.streams():
+        with coverage.worker(i, k, f) as (_, m, cmd):
             assert m == ISSUES and cmd("seed", 1) > 0 and cmd("advance", 1) > 0
             x = np.array(cmd("values", 0)).reshape(source.steps * 64 + 1, m)
         pred = x[::64].T
@@ -82,18 +100,13 @@ def split(source, i, pieces, values):
     return rows
 
 
-def integers(i, values, geo):
+def integers(i, values, geo, coverage):
     """No Rust LUT calls. Reconstruct samples and raw integer sums independently."""
     y = values["truth"]
-    for name, key, auto, scan, pair in [
-        ("standard", "rolling", "auto", "scan", "pair"),
-        ("balanced", "fit_roll", "fit_auto", "fit_scan", "fit_pair"),
-        ("agent", "agent_roll", None, None, None),
-        ("blend", "blend_roll", None, None, None),
-    ]:
+    for name, key, auto, scan, pair in coverage.tables:
 
         def plan(op, name=name):
-            return grid.prepare(i, geo[op], budget.path(name, i))
+            return grid.prepare(i, geo[op], coverage.path(name, i))
 
         advance = plan("advance")
         rolling = budget.predict(advance, y, "advance")
@@ -116,7 +129,7 @@ def integers(i, values, geo):
         np.testing.assert_array_equal(
             budget.predict(whole, y, "whole"), values[scan][:, -1]
         )
-        if name == "balanced":
+        if name == coverage.selected:
             for k, (cap, width) in rust.CAPPED.items():
                 np.testing.assert_array_equal(
                     budget.predict(advance, y, "advance", cap, width),
@@ -136,10 +149,10 @@ def integers(i, values, geo):
                 )
 
 
-def drift(i, values, n):
+def drift(i, values, n, methods):
     y = values["truth"]
     for end in range(8, n + 1, 8):
-        for k in rust.METHODS:
+        for k in methods:
             x = values[k]
             for metric, actual, estimate in [
                 ("end", y[:, end], x[:, end]),
@@ -160,7 +173,7 @@ def drift(i, values, n):
                 }
 
 
-def report(source, jobs):
+def report(source, jobs, coverage=Coverage()):
     data = source.episodes()
     geo = {op: grid.points(data, op) for op in ("advance", "whole", "seed")}
     pieces = [
@@ -173,8 +186,8 @@ def report(source, jobs):
         assert values["hf_id_match"].all()
         np.testing.assert_array_equal(values["truth"], values["hf"])
         np.testing.assert_array_equal(values["exact_add"], values["hf_add"])
-        integers(i, values, geo)
-        rows = split(source, i, pieces, values)
+        integers(i, values, geo, coverage)
+        rows = split(source, i, pieces, values, coverage)
         print("arithmetic and split checks passed", source.steps, i, flush=True)
         return values, rows
 
@@ -191,7 +204,7 @@ def report(source, jobs):
             intervals.evaluate(
                 source.output.name,
                 [samples],
-                rust.METHODS,
+                source.methods,
                 {
                     "delta": "rolling",
                     "total": "rolling",
@@ -204,13 +217,17 @@ def report(source, jobs):
     outputs = {
         "intervals": [*rows],
         "fragments": [x for _, part in checked.values() for x in part],
-        "drift": [x for i, val in samples.items() for x in drift(i, val, source.steps)],
+        "drift": [
+            x
+            for i, val in samples.items()
+            for x in drift(i, val, source.steps, source.methods)
+        ],
     }
     if source.steps == 32:
         outputs["timed_errors"] = [
             {"profile": i, "method": k, "metric": metric, **ac.stats(a, b)}
             for i, val in samples.items()
-            for k in rust.METHODS
+            for k in source.methods
             for metric, (a, b) in ac.comparison(
                 val["truth"][:TIMED], val[k][:TIMED]
             ).items()

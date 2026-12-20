@@ -274,6 +274,30 @@ v3 stream and full Tocolo stream also matched. No wrapper or network
 request is needed. The correction and fixed sample caps remain lab
 experiments.
 
+### Try a growing request locally
+
+After [generating the packs](../lab/agent/README.md#training-with-longer-multilingual-paragraphs),
+compare the SHA-256 of the file with the corresponding
+[profile entry](../lab/agent/language_cases.json). Profile 0 here
+means GPT-5.5. Run the [append example](../examples/append.rs)
+from the root of the worktree.
+
+```sh
+pack=target/climb/cache/agentlab/adapt/languages/tables/exact-all-4-0.tlp
+shasum -a 256 "$pack"
+cargo build --release --locked --offline --features experimental --example append
+printf '%s\n' '{"role":"user","content":"Show the diff."}' '{"role":"tool","content":"No changes."}' | target/release/examples/append "$pack"
+```
+
+Each row gives cumulative byte length, estimated tokens and the
+signed change from the preceding row. The first row describes the
+starting state. Standard input is literal UTF-8, including line endings.
+The example can also accept a prefix file after the pack. It estimates
+that file once and continues from there. Supply its known raw count as
+the third argument to skip the initial estimate. The example reads the
+file into memory. In an application `resume` can borrow an existing
+string and needs only its length and last three bytes.
+
 ## Can a stream do fewer lookups?
 
 The [sparse experiment](../lab/agent/RESIDUAL.md) keeps the two-byte
@@ -499,3 +523,96 @@ all 215,545 profile and text pairs.
 Gemma 4 reached 5.19% on FLORES. On WiLI the number of undercounts
 above 10% went from 3,778 to 6,508 over four distinct references.
 This rules out the tool fit as a general replacement.
+
+## Can the same two tables handle different message formats?
+
+We had a reason to try one more change. The training data already
+contained over 180,000 short multilingual texts. We grouped those
+examples by source and language into longer paragraphs, counted
+their exact concatenations, then included those in the offline fit.
+The [selected table](../lab/agent/LANGUAGE.md) has the same 128 KiB
+layout, two lookups and arithmetic. Here **mixed** refers to
+`exact-all-4`, and **tool** to the previous `floor-all-4` fit.
+The name `exact` in a training file describes the reference targets.
+Every Pair128 answer is an estimate.
+
+In development, this recovered most of the lost ground on other texts.
+One-shot error went from 4.53% to 3.80% on FLORES, 3.56% to 2.88% on WiLI
+and 4.15% to 3.83% on LongBench. Then we froze the table and rechecked
+it on a seventh group of 128 issues. These came from pandas (98), Dask
+(17) and Pydantic (13). There was no exact match with any training
+addition. The workloads still share tools and code with training.
+
+The same 2,048 additions were evaluated twice. In one replay the
+message bodies were escaped JSON strings. The second put them on
+separate lines with literal quotes and newlines. This is **one group
+of issues**, with 8,192 growth comparisons per format across four
+references. All 21,760 boundaries including starting requests and
+the fifth profile matched exact Tocolo, its stream and the Tokenizers
+ID digest. Repeating each addition as 64 writes produced identical
+final counts in every mixed stream.
+
+| Task | Compact JSON | Literal bodies |
+|---|---:|---:|
+| Growth, bytes ÷ 4 per update | 20.85% | 18.71% |
+| Growth, original rolling | 2.92% | 3.20% |
+| Growth, tool rolling | 1.34% | 2.47% |
+| **Growth, mixed rolling** | **1.37%** | **2.38%** |
+| Growth, mixed with 2 KiB cap | 2.52% | 2.96% |
+| Growth, mixed with 4 KiB cap | 1.91% | 2.54% |
+| Growth, subtract mixed samples | 82.29% | 85.08% |
+| Final, full Tocolo sampled | 1.21% | 0.94% |
+| Final, original Pair128 | 2.17% | 2.89% |
+| Final, tool Pair128 | 1.33% | 1.88% |
+| **Final, mixed Pair128** | **1.33%** | **1.76%** |
+| Final, mixed estimated prefix then rolling | 1.03% | 1.61% |
+| Final, mixed full scan | 0.50% | 1.43% |
+| Final, mixed known prefix then rolling | 0.22% | 0.55% |
+
+Against the original rolling table, growth error fell by **53%**
+and **26%**. Paired 95% intervals for the decreases were 1.45–1.64
+and 0.71–0.94 percentage points. This passes the 25% target, narrowly
+on literal text. In the same order, 6 and 8 additions fell short by
+more than 10%. The largest misses were 499 and 587 tokens. Signed
+bias rose from +0.07% on JSON to +1.78% on literal text. This matters
+when deciding how much context to discard. A systematic overestimate
+can throw away useful text.
+
+The known-prefix replay missed 11 of 278 budget crossings on JSON
+and zero of 247 on literal text. With a 1% reserve it missed none in
+either test, with 397 of 19,058 and 380 of 19,997 exact verifications.
+With a sampled initial prefix it missed 25 and two respectively at the
+same reserve. A 5% reserve still missed one crossing on JSON.
+
+[JSON results](../lab/agent/results/languages/records/intervals.csv) ·
+[Literal results](../lab/agent/results/languages/plain/intervals.csv) ·
+[Budget test](../lab/agent/results/languages/records/budgets.csv)
+
+### What about other uses?
+
+After picking the table, we measured 6,010 more historical evaluation
+texts over 512 bytes. These were outside the development comparison.
+All 30,050 independently calculated counts agreed with full Tocolo.
+
+| Collection | Texts | Original | Tool | Mixed | Worst mixed profile | Earlier Light v3 | Bytes ÷ 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| TyDi QA | 2,594 | 3.67% | 3.83% | 3.81% | 4.17% | 2.44% | 28.95% |
+| English dialogue | 340 | 1.95% | 1.88% | 2.05% | 2.54% | 1.32% | 7.98% |
+| Rust source | 376 | 3.35% | 3.52% | 3.46% | 4.12% | 2.46% | 31.52% |
+| XQuAD | 2,700 | 4.63% | 4.66% | 4.79% | **5.34%** | 2.68% | 36.83% |
+
+The mixed table had higher error than the original on each collection.
+Each increase was within 0.25 percentage points. The broader accuracy
+test still **failed**. Llama 4 on XQuAD exceeded the 5% target and
+the pooled error on Spanish passages was 6.73%, with +6.21% bias.
+The earlier Light v3 model was consistently more accurate here.
+
+One important detail about pooling is specific to these texts. Qwen 3.5
+and 4 produced the same IDs throughout the coding replays. Their
+counts [differ elsewhere](../lab/agent/results/languages/reference_differences.csv),
+including on 161 TyDi passages and 234 XQuAD passages. We retained the
+planned GPT, Gemma, Llama and Qwen 4 pool for comparisons and show a
+[second average using all five](../lab/agent/results/languages/transfer.csv).
+Including Qwen 3.5 changes the mixed estimate on each of these four
+collections by at most 0.13 percentage points. It leaves the conclusion
+unchanged. All five profiles use their own labels and fitted tables.

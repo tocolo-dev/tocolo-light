@@ -1,0 +1,47 @@
+{
+  "0": {
+    "selection": "4d468fd14099c408001e310f2946bf34da0c4d3e440f815815badf5d2847f2fc",
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "corpus": "c8f07a6d558f9e1ea019aac4fe5202253f71606eebc0e7e638eaa4adbf01d1e0",
+    "profile": 0,
+    "reference": "751256792cc1c571fec1b6396abc3b708c3ca62614e63db3c3be52351d53a8b8",
+    "steps": 16,
+    "all": "de40f76a5e733d5ec6e999d0b87806cf4ee79efc1dedea3983e23b7226706faa"
+  },
+  "5": {
+    "selection": "4d468fd14099c408001e310f2946bf34da0c4d3e440f815815badf5d2847f2fc",
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "corpus": "c8f07a6d558f9e1ea019aac4fe5202253f71606eebc0e7e638eaa4adbf01d1e0",
+    "profile": 5,
+    "reference": "7c6feef971364e68fac0cfcd12ee4f99854f746bb1a690f4bfe27db55762f361",
+    "steps": 16,
+    "all": "e221c1d36d408cf06da3075a94549fb0e22aa1ee37e126efe01f8a7e09ccaf21"
+  },
+  "8": {
+    "selection": "4d468fd14099c408001e310f2946bf34da0c4d3e440f815815badf5d2847f2fc",
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "corpus": "c8f07a6d558f9e1ea019aac4fe5202253f71606eebc0e7e638eaa4adbf01d1e0",
+    "profile": 8,
+    "reference": "554593ea1a2ec1caf0a942ff3a66074aff926917bf7172b908a0d204f9b0ad98",
+    "steps": 16,
+    "all": "5bf9b79483256a3fdab7b0d90d31547fe60977e8b5347f119289946dcef6b15c"
+  },
+  "10": {
+    "selection": "4d468fd14099c408001e310f2946bf34da0c4d3e440f815815badf5d2847f2fc",
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "corpus": "c8f07a6d558f9e1ea019aac4fe5202253f71606eebc0e7e638eaa4adbf01d1e0",
+    "profile": 10,
+    "reference": "488e2caadbb7ff33962eed706838fdbb07269b0c2348277de91da72bcb99f8f6",
+    "steps": 16,
+    "all": "bb036a883bfdd2c6b406e5e6cac72c8877abddc5da19a8a6c4f9b383541889a9"
+  },
+  "11": {
+    "selection": "4d468fd14099c408001e310f2946bf34da0c4d3e440f815815badf5d2847f2fc",
+    "encoders": "909515675c1eb4daf3d7f7c4940fb6c9545100b29d9080ad37f31d520066e671",
+    "corpus": "c8f07a6d558f9e1ea019aac4fe5202253f71606eebc0e7e638eaa4adbf01d1e0",
+    "profile": 11,
+    "reference": "488e2caadbb7ff33962eed706838fdbb07269b0c2348277de91da72bcb99f8f6",
+    "steps": 16,
+    "all": "bb036a883bfdd2c6b406e5e6cac72c8877abddc5da19a8a6c4f9b383541889a9"
+  }
+}

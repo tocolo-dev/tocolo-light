@@ -37,9 +37,9 @@ def export():
         put(table(k, i), raw)
 
 
-def run(i, k, file, operation):
+def run(i, k, file, operation, pack=table):
     method = "rolling" if operation == "advance" else "pair"
-    with energy.worker(str(rust.EXE), [file, table(k, i)], method + ":" + model(i)) as (
+    with energy.worker(str(rust.EXE), [file, pack(k, i)], method + ":" + model(i)) as (
         _,
         n,
         cmd,
@@ -57,12 +57,12 @@ def stats(panel, i, k, metric, target, values):
     )
 
 
-def coding(panel, i, k, source, check):
+def coding(panel, i, k, source, check, pack=table):
     file = source.paths(i, "rolling")[0]
     values = check[i]
     y = values["truth"]
-    add = run(i, k, file, "advance")
-    end = run(i, k, file, "whole")
+    add = run(i, k, file, "advance", pack)
+    end = run(i, k, file, "whole", pack)
     assert (add[:, 0] == y[:, 0]).all()
     if k == "standard":
         np.testing.assert_array_equal(add, values["rolling"])
@@ -70,15 +70,20 @@ def coding(panel, i, k, source, check):
     if k == "balanced" and "fit_roll" in values:
         np.testing.assert_array_equal(add, values["fit_roll"])
         np.testing.assert_array_equal(end, values["fit_pair"][:, -1])
+    if k == "exact-all-4" and "mixed_roll" in values:
+        np.testing.assert_array_equal(add, values["mixed_roll"])
+        np.testing.assert_array_equal(end, values["mixed_pair"][:, -1])
     return [
         stats(panel, i, k, "delta", np.diff(y), np.diff(add)),
         stats(panel, i, k, "end", y[:, -1], end),
     ]
 
 
-def ordinary(panel, i, k, file, check):
+def ordinary(panel, i, k, file, check, pack=table):
     y = check[i]
-    end = run(i, k, file, "whole")
+    end = run(i, k, file, "whole", pack)
+    if k == "exact-all-4" and "mixed_pair" in y:
+        np.testing.assert_array_equal(end, y["mixed_pair"])
     if k in ("standard", "balanced"):
         np.testing.assert_array_equal(end, y["pair" if k == "standard" else "fit_pair"])
     return stats(panel, i, k, "other", y["regular"], end)

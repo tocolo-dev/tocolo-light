@@ -104,18 +104,27 @@ def checks(root):
         "repetition": ("warning.json", "warning_truth.json", 17, 4),
         "adapt32": ("adapt_inputs.json", "adapt_truth32.json", 26, 11),
         "adapt8": ("adapt_inputs.json", "adapt_truth8.json", 26, 11),
+        "records": ("language_cases.json", "language_records.json", 28, 15),
+        "plain": ("language_cases.json", "language_plain.json", 28, 15),
     }[panel]
     source = metadata(manifest)
     pins = metadata(file)
-    assert source["minimum_seed_bytes"] == 65536
-    adjusted = panel.startswith("adapt")
-    steps = 32 if panel == "adapt32" else 8
-    if adjusted:
-        source = source["panels"][str(steps)]
-    assert source["steps"] == steps
+    mixed = panel in ("records", "plain")
+    adjusted = panel.startswith("adapt") or mixed
+    steps = 16 if mixed else 32 if panel == "adapt32" else 8
+    if mixed:
+        assert source["agents"]["steps"] == steps
+        source = source["agents"][panel]
+        assert source["shared_additions"] == 0
+    else:
+        assert source["minimum_seed_bytes"] == 65536
+        if adjusted:
+            source = source["panels"][str(steps)]
+        assert source["steps"] == steps
+        assert source["timed"]["issues"] == (128 if panel == "repetition" else 32)
     assert source["all"]["issues"] == 128
-    assert source["timed"]["issues"] == (128 if panel == "repetition" else 32)
-    assert source["all"]["prefix_bytes"]["min"] >= 65536
+    if panel != "plain":
+        assert source["all"]["prefix_bytes"]["min"] >= 65536
     if panel == "confirmation":
         assert source["exclude"] == sha("issues.json")
     if panel == "repetition":
@@ -134,7 +143,10 @@ def checks(root):
         assert r["model"] == metadata("truth.json")[str(i)]["model"] and int(
             r["requests"]
         ) == 128 * (1 + steps)
-        if adjusted:
+        if mixed:
+            assert pin["selection"] == sha("LANGUAGE.md")
+            assert pin["steps"] == steps and pin["profile"] == i
+        elif adjusted:
             assert pin["selection"] == sha("ADAPT.md") and pin["steps"] == steps
             assert pin["packs"] == sha("adapt_packs.json") and pin["profile"] == i
         assert r["truth_hash"] == pin["reference"] and pin["corpus"] == sha(manifest)
@@ -162,8 +174,8 @@ def checks(root):
             assert float(r["wape_pct"]) == int(r["different"]) == 0
         if k == "hf_add" and "exact_add" in methods:
             assert r["wape_pct"] == data[i, "exact_add", op]["wape_pct"]
-        if k == "fit_auto" and op in ("delta", "net"):
-            assert r["wape_pct"] == data[i, "fit_roll", op]["wape_pct"]
+        if k in ("fit_auto", "mixed_auto") and op in ("delta", "net"):
+            assert r["wape_pct"] == data[i, k.replace("auto", "roll"), op]["wape_pct"]
         assert abs(float(r["bias_pct"])) <= float(r["wape_pct"]) + 1e-5
         if k == "auto" and op in ("delta", "net"):
             assert r["wape_pct"] == data[i, "rolling", op]["wape_pct"]
@@ -175,7 +187,8 @@ def checks(root):
         groups.setdefault((r["profile"], r["method"], r["metric"]), []).append(r)
     for i, k, op in product(map(str, PROFILES), methods, ("delta", "end")):
         bins = groups[i, k, op]
-        assert len(bins) == (4 if op == "delta" else 3)
+        limit = 4 if op == "delta" else 3
+        assert len(bins) == limit or (mixed and 0 < len(bins) < limit)
         ref = data[i, k, op]
         for f in ("observations", "tokens", "under10", "under5", "different"):
             assert sum(int(r[f]) for r in bins) == int(ref[f])
@@ -190,7 +203,9 @@ def checks(root):
     idx = index(small, "profile", "method", "writes_per_turn")
     keys = {r["method"] for r in small}
     writes = ("64",) if adjusted or panel == "residual" else ("1", "8", "64")
-    if adjusted:
+    if mixed:
+        assert keys == {"mixed_roll", "mixed_auto", "mixed_scan"}
+    elif adjusted:
         assert keys == {"fit_roll", "fit_auto", "fit_scan"}
     assert len(idx) == len(writes) * 5 * len(keys)
     for i, k, w in product(map(str, PROFILES), keys, writes):
@@ -260,6 +275,7 @@ def checks(root):
         "pair",
         "bytes4",
         "fit_roll",
+        "mixed_roll",
         "cap2",
     ]:
         if k not in methods:
@@ -290,7 +306,8 @@ def parity():
 def intervals(panels, root=RESULTS):
     table = rows(root, "intervals")
     idx = index(table, "panel", "profile", "method", "metric")
-    assert len(idx) == (6 * 8 * 4 + (6 + 3 + 4) * 3 if root == RESULTS else 6 * 26 * 4)
+    n = 28 if root.name in ("records", "plain") else 26
+    assert len(idx) == (6 * 8 * 4 + (6 + 3 + 4) * 3 if root == RESULTS else 6 * n * 4)
     all_data = {
         p.name: index(rows(p, "accuracy"), "profile", "method", "metric")
         for p in panels
@@ -496,6 +513,180 @@ def domains():
     print("cross-domain checks", sum(s["kept"] for s in spec["suites"].values()) * 5)
 
 
+def languages():
+    train = metadata("language_inputs.json")
+    assert (train["rows"], train["groups"], train["documents"], train["bytes"]) == (
+        183222,
+        249,
+        17814,
+        29188935,
+    )
+    labels = metadata("language_labels.json")
+    assert labels["data"] == sha("language_inputs.json") and labels["encoders"] == sha(
+        "truth.json"
+    )
+    assert len(set(labels["counts"].values())) == 5
+    fits = metadata("language_fits.json")
+    for k, name in {
+        "input": "language_labels",
+        "mixed": "adapt_mix",
+        "agent": "adapt_fit",
+        "regularizer": "adapt_prior",
+    }.items():
+        assert fits[k] == sha(name + ".json")
+    spec = metadata("language_cases.json")
+    assert spec["fit"] == sha("language_fits.json")
+    assert spec["background"] == sha("adapt_inputs.json")
+    assert spec["choice"] == "exact-all-4" and len(fits["candidates"]) == 16
+    assert set(spec["packs"]) == {"standard", "balanced", spec["choice"]}
+    assert len({h for p in spec["packs"].values() for h in p.values()}) == 15
+    for key in ("standard", "balanced"):
+        assert spec["packs"][key] == metadata("adapt_packs.json")["hashes"][key]
+    terms = index(
+        rows(RESULTS, "language_screen"), "panel", "profile", "metric", "method"
+    )
+    assert len(terms) == 1350
+    assert {k[3] for k in terms} == {"standard", "balanced", *fits["candidates"]}
+    folders = {
+        "first": RESULTS,
+        "second": RESULTS / "confirmation",
+        "third": RESULTS / "residual",
+        "fourth": RESULTS / "repetition",
+        "updates32": RESULTS / "adapt32",
+        "updates8": RESULTS / "adapt8",
+    }
+    prior = {
+        k: index(rows(path, "accuracy"), "profile", "method", "metric")
+        for k, path in folders.items()
+    }
+    control = index(rows(RESULTS / "domains", "summary"), "suite", "profile", "method")
+    for (name, profile, metric, k), row in terms.items():
+        total, error = int(row["tokens"]), int(row["abs_error"])
+        assert abs(100 * error / total - float(row["wape_pct"])) < 1e-6
+        assert int(row["severe"]) <= min(int(row["big"]), int(row["under10"]))
+        if k in ("standard", "balanced"):
+            stem = "fit_" if k == "balanced" else ""
+            if name in prior:
+                if stem and not name.startswith("updates"):
+                    continue
+                method = (
+                    stem + "pair"
+                    if metric == "end"
+                    else "fit_roll"
+                    if stem
+                    else "rolling"
+                )
+                earlier = prior[name][profile, method, metric]
+            else:
+                assert metric == "other"
+                earlier = control[name, profile, stem + "pair"]
+            for col in (
+                "tokens",
+                "observations",
+                "wape_pct",
+                "bias_pct",
+                "under10",
+                "largest_under",
+            ):
+                assert row[col] == earlier[col]
+    issues = spec["agents"]
+    assert issues["eligible"] == 134 and sum(issues["projects"].values()) == 128
+    assert issues["records"]["hash"] != issues["plain"]["hash"]
+    root = RESULTS / "languages"
+    checked = index(rows(root, "joined_controls"), "profile")
+    assert len(checked) == 5
+    for (i,), r in checked.items():
+        assert r["reference"] == labels["counts"][i] and int(r["tocolo_differ"]) == 0
+        assert int(r["observations"]) == train["documents"]
+    assert int(checked["10",]["vs_qwen4"]) == 378
+    for form in ("records", "plain"):
+        checks(root / form)
+        intervals([root / form], root / form)
+    for name, suite in spec["suites"].items():
+        truth = metadata("language_" + name + ".json")
+        separate = truth["10"]["reference"] != truth["11"]["reference"]
+        assert len({r["reference"] for r in truth.values()}) == 4 + int(separate)
+        refs = rows(root, name + "_references")
+        total = refs[0]
+        assert total["group"] == "all" and len(refs) == 1 + suite["groups"]
+        assert (int(total["different"]) > 0) == separate
+        assert int(total["cases"]) == suite["cases"]
+        for k in ("cases", "qwen35", "qwen4", "absolute", "different"):
+            assert int(total[k]) == sum(int(r[k]) for r in refs[1:])
+        for i in PROFILES:
+            info = truth[str(i)]
+            assert info["profile"] == i and info["selection"] == sha("LANGUAGE.md")
+            assert info["encoders"] == sha("truth.json") and info["corpus"] == sha(
+                "language_cases.json"
+            )
+        records = rows(root, name)
+        table = index(records, "profile", "method", "group")
+        assert table["10", "regular", "all"]["tokens"] == total["qwen35"]
+        assert table["11", "regular", "all"]["tokens"] == total["qwen4"]
+        assert len(table) == (1 + suite["groups"]) * 5 * 11
+        for r in records:
+            assert r["suite"] == name
+            assert (
+                abs(100 * int(r["abs_error"]) / int(r["tokens"]) - float(r["wape_pct"]))
+                < 1e-6
+            )
+            if r["method"] == "regular":
+                assert int(r["different"]) == 0
+            if r["group"] == "all":
+                assert int(r["observations"]) == suite["cases"]
+                parts = [
+                    s
+                    for (p, k, g), s in table.items()
+                    if p == r["profile"] and k == r["method"] and g != "all"
+                ]
+                assert len(parts) == suite["groups"]
+                for col in (
+                    "tokens",
+                    "observations",
+                    "abs_error",
+                    "signed_error",
+                    "under10",
+                    "under5",
+                    "different",
+                ):
+                    assert sum(int(s[col]) for s in parts) == int(r[col])
+    references = index(rows(root, "reference_differences"), "suite")
+    totals = index(rows(root, "transfer"), "suite", "method", "pool")
+    assert len(references) == 7 and len(totals) == 2 * (3 * 3 + 4 * 11)
+    prior = {"pair": "standard", "fit_pair": "balanced", "mixed_pair": spec["choice"]}
+    for (name,), overview in references.items():
+        if name in spec["suites"]:
+            assert overview == dict(rows(root, name + "_references")[0], suite=name)
+        else:
+            for p, k in (("10", "qwen35"), ("11", "qwen4")):
+                assert control[name, p, "regular"]["tokens"] == overview[k]
+        obs = (
+            [r for r in rows(root, name) if r["group"] == "all"]
+            if name in spec["suites"]
+            else []
+        )
+        for (suite, method, pool), r in totals.items():
+            if name != suite:
+                continue
+            profiles = [str(i) for i in PROFILES if pool == "all_five" or i != 10]
+            batch = (
+                [o for o in obs if o["method"] == method and o["profile"] in profiles]
+                if obs
+                else [terms[name, p, "other", prior[method]] for p in profiles]
+            )
+            assert len(batch) == len(profiles)
+            for k in ("observations", "tokens", "abs_error", "signed_error", "under10"):
+                assert int(r[k]) == sum(int(b[k]) for b in batch)
+            assert float(r["worst_profile_pct"]) == max(
+                float(b["wape_pct"]) for b in batch
+            )
+            assert (
+                abs(100 * int(r["abs_error"]) / int(r["tokens"]) - float(r["wape_pct"]))
+                < 1e-6
+            )
+    print("language checks", sum(s["cases"] for s in spec["suites"].values()) * 5)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -517,6 +708,7 @@ if __name__ == "__main__":
     for folder in (RESULTS / "adapt32", RESULTS / "adapt8"):
         checks(folder)
         intervals([folder], folder)
+    languages()
     if not args.accuracy_only:
         for folder in (*panels, RESULTS / "integrated", RESULTS / "adapt32"):
             timing(folder)
