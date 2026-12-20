@@ -1,0 +1,103 @@
+{
+  "seed": 60815427,
+  "inputs": {
+    "commands": {
+      "n": 1536,
+      "sources": {
+        "pl-PL": 64,
+        "vi-VN": 64,
+        "pt-PT": 64,
+        "it-IT": 64,
+        "nl-NL": 64,
+        "ko-KR": 64,
+        "zh-CN": 64,
+        "ru-RU": 64,
+        "es-ES": 64,
+        "fr-FR": 64,
+        "he-IL": 64,
+        "en-US": 64,
+        "hi-IN": 64,
+        "el-GR": 64,
+        "ja-JP": 64,
+        "tr-TR": 64,
+        "th-TH": 64,
+        "id-ID": 64,
+        "bn-BD": 64,
+        "sw-KE": 64,
+        "de-DE": 64,
+        "fi-FI": 64,
+        "ta-IN": 64,
+        "ar-SA": 64
+      },
+      "bytes": 85352,
+      "text_sha256": "529157f19373b9b7dd30998df6c516671a3a8a4d5d421286c75f6af15b43ed29",
+      "ids_sha256": "a7859426edb0265f36b1b5f0186193f3ed03c21f539c434a3c29b6b7c0e0e67e"
+    },
+    "forum": {
+      "n": 768,
+      "sources": {
+        "post": 768
+      },
+      "bytes": 937922,
+      "text_sha256": "40cd280dbf91dc9ea19e716dd9a11aec0982bbbad7440a0a5d1bb4575ce856ab",
+      "ids_sha256": "99a56827a405df03e30bb81b2312c474ec890294353377233a1fec1d8a0a1287"
+    },
+    "articles": {
+      "n": 361,
+      "sources": {
+        "vi": 72,
+        "en": 128,
+        "es": 26,
+        "ar": 54,
+        "zh": 13,
+        "hi": 68
+      },
+      "bytes": 486199,
+      "text_sha256": "63d2dda2016953203445a1ddf44477ded72ebe7b4b816d6eeb67fc9e603ba91b",
+      "ids_sha256": "fa65eef309bdb76c3fda2043d9d11fd1c9c9117c56e48e57903a2a60a1cbf155"
+    },
+    "rust": {
+      "n": 78,
+      "sources": {
+        "anyhow-1.0.105": 8,
+        "base64-0.22.1": 13,
+        "proc-macro2-1.0.107": 8,
+        "bytemuck-1.25.2": 7,
+        "anstream-1.0.1": 7,
+        "semver-1.0.28": 6,
+        "bstr-1.14.0": 12,
+        "cc-1.14.0": 17
+      },
+      "bytes": 843970,
+      "text_sha256": "ba60d1c850b7b717016be09ec7ace7ab8d775cee331bd4836fb8b523ee911beb",
+      "ids_sha256": "eba9d55a2a366192ef4cd0743413fe141c9c592cb16e642fe2814227aa775b89"
+    },
+    "dialogues": {
+      "n": 192,
+      "sources": {
+        "history": 192
+      },
+      "bytes": 1383830,
+      "text_sha256": "4a36264c107658abd6f916286894cb8c4ca0a01d3c26cb1e219ad3bcd39f5911",
+      "ids_sha256": "1f6a5b5fe42180c23ae4860716dafb1f79ef699550a1a9d3daaae84bc660d389"
+    },
+    "requests": {
+      "n": 106,
+      "sources": {
+        "user": 106
+      },
+      "bytes": 37714,
+      "text_sha256": "72907582ebcd168f4be0ce497f9c89a5ea19a8d622840698b26c3e5f371b8efa",
+      "ids_sha256": "b23a6dbc3a4ee6afb4bf8c71191e9e74274769844c17523130c1923779ccdb58"
+    },
+    "sql": {
+      "n": 640,
+      "sources": {
+        "record": 640
+      },
+      "bytes": 160233,
+      "text_sha256": "c10bbef74f7a3c61fff6fa28dbe33a0029243f7952d3b34a00fee340b17fce75",
+      "ids_sha256": "f4939d7b2361328deac0fc0cf297faedfd36c09988be18318fa9ac26ed1fe7d5"
+    }
+  }
+}
