@@ -136,3 +136,15 @@ time and process energy alongside latency, including the worker threads.
 This measures an already available pool. Never spawn workers per input.
 Use this diagnostic to make recommendations for a batch API. It has no
 effect on the primary criteria of the single-counter study.
+
+### Startup scheduling note
+
+Back-to-back process launches caused repeated load rejections during
+the startup diagnostic. After five automatic stops, 16 of 24 blocks
+were complete and 41 attempts had been rejected. Exclude that incomplete
+schedule from the comparison. Rerun all 24 blocks with **6 ms between
+worker launches**. This wait happens before process creation and outside
+every measurement. Keep the inputs, order rotations, binary, timer
+boundaries and load thresholds unchanged. This applies only to
+`standlaunch`. Single passes, memory pressure runs, filters and ordered
+batches retain their original schedule.

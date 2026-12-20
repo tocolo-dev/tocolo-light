@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+import time
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -68,6 +69,7 @@ class Startup:
     blocks: int
     get_path: Callable[[str], Path]
     answers: Callable[[int, str], dict]
+    gap_ms: int = 0
 
     def once(self, paths, counts, i, block):
         rows = []
@@ -75,6 +77,10 @@ class Startup:
             offset = (PILOT.index(i) + block + j) % len(self.methods)
             row = {}
             for k in self.methods[offset:] + self.methods[:offset]:
+                # Space independent processes to reduce load from repeated
+                # launches. Sit outside every process and every Rust timer.
+                if self.gap_ms:
+                    time.sleep(self.gap_ms / 1000)
                 with energy.worker(str(self.exe), [path], k + ":" + model(i)) as (
                     _,
                     n,
@@ -118,6 +124,8 @@ class Startup:
                         "inputs": digest(source),
                         "methods": list(self.methods),
                     }
+                    if self.gap_ms:
+                        job["gap_ms"] = self.gap_ms
                     dest = self.root / f"{g}-{i}-{block}.json"
                     if measure and not dest.exists():
                         counts = self.answers(i, g)

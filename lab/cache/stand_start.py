@@ -22,6 +22,7 @@ TEST = Startup(
     2,
     STUDY.path,
     STUDY.answers,
+    gap_ms=6,
 )
 
 
