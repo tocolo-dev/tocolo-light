@@ -32,10 +32,10 @@ def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def control(relative):
+def control(relative, revision=CONTROL):
     """Use the original worker sources when reproducing primary timings."""
     return subprocess.check_output(
-        ["git", "show", f"{CONTROL}:{relative}"], cwd=PROJECT
+        ["git", "show", f"{revision}:{relative}"], cwd=PROJECT
     )
 
 

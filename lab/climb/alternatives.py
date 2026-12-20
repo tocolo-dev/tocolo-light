@@ -13,7 +13,7 @@ import subprocess
 import energy
 import numpy as np
 from accuracy import metrics, write_csv
-from build import FIELD, HERE, OUT, PROJECT, digest, put, verify_export
+from build import FIELD, HERE, OUT, PROJECT, control, digest, put, verify_export
 from labels import EXACT, PROFILES, group_counts, inputs, model
 from measure import timed
 from quiet import Gate
@@ -64,7 +64,10 @@ def build():
                 raw += b"\n#[allow(missing_docs)] pub mod packed;\n#[allow(missing_docs)] pub mod packed_hot;\n"
             put(core / p.relative_to(source), raw)
     put(core / "src/v3/packed.rs", (HERE / "indexed.rs").read_bytes())
-    put(core / "src/v3/packed_hot.rs", (PROJECT / "src/v3/specialized.rs").read_bytes())
+    put(
+        core / "src/v3/packed_hot.rs",
+        control("src/v3/specialized.rs", "b505521f0ebdf005bea3532e434b4dd7637bce89"),
+    )
     manifest = (
         (FIELD / "Cargo.toml").read_text().replace('name="shootout"', 'name="sweep"')
     )
@@ -88,6 +91,8 @@ def build():
         [
             "cargo",
             "build",
+            "--bin",
+            "sweep",
             "--locked",
             "--offline",
             "--release",
