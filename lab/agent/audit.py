@@ -102,10 +102,17 @@ def checks(root):
         "confirmation": ("confirm.json", "confirm_truth.json", 24, 9),
         "residual": ("reserve.json", "reserve_truth.json", 17, 4),
         "repetition": ("warning.json", "warning_truth.json", 17, 4),
+        "adapt32": ("adapt_inputs.json", "adapt_truth32.json", 26, 11),
+        "adapt8": ("adapt_inputs.json", "adapt_truth8.json", 26, 11),
     }[panel]
     source = metadata(manifest)
     pins = metadata(file)
-    assert source["steps"] == 8 and source["minimum_seed_bytes"] == 65536
+    assert source["minimum_seed_bytes"] == 65536
+    adjusted = panel.startswith("adapt")
+    steps = 32 if panel == "adapt32" else 8
+    if adjusted:
+        source = source["panels"][str(steps)]
+    assert source["steps"] == steps
     assert source["all"]["issues"] == 128
     assert source["timed"]["issues"] == (128 if panel == "repetition" else 32)
     assert source["all"]["prefix_bytes"]["min"] >= 65536
@@ -124,10 +131,12 @@ def checks(root):
     assert len(control) == 5
     for i in PROFILES:
         r, pin = control[str(i),], pins[str(i)]
-        assert (
-            r["model"] == metadata("truth.json")[str(i)]["model"]
-            and int(r["requests"]) == 1152
-        )
+        assert r["model"] == metadata("truth.json")[str(i)]["model"] and int(
+            r["requests"]
+        ) == 128 * (1 + steps)
+        if adjusted:
+            assert pin["selection"] == sha("ADAPT.md") and pin["steps"] == steps
+            assert pin["packs"] == sha("adapt_packs.json") and pin["profile"] == i
         assert r["truth_hash"] == pin["reference"] and pin["corpus"] == sha(manifest)
         assert all(int(v) == 0 for k, v in r.items() if k.endswith("_differ"))
         if panel != "results":
@@ -144,11 +153,17 @@ def checks(root):
     for i, k, op in product(map(str, PROFILES), methods, metrics):
         r = data[i, k, op]
         n = int(r["observations"])
-        assert n == (1024 if op in ("delta", "total") else 128)
+        assert n == (128 * steps if op in ("delta", "total") else 128)
         assert int(r["tokens"]) == int(data[i, "regular", op]["tokens"]) > 0
         assert 0 <= int(r["under10"]) <= int(r["under5"]) <= int(r["different"]) <= n
-        if k in {"regular", "stream", "hf", "exact_add", "hf_add"}:
+        if k in {"regular", "stream", "hf"} or (
+            not adjusted and k in {"exact_add", "hf_add"}
+        ):
             assert float(r["wape_pct"]) == int(r["different"]) == 0
+        if k == "hf_add" and "exact_add" in methods:
+            assert r["wape_pct"] == data[i, "exact_add", op]["wape_pct"]
+        if k == "fit_auto" and op in ("delta", "net"):
+            assert r["wape_pct"] == data[i, "fit_roll", op]["wape_pct"]
         assert abs(float(r["bias_pct"])) <= float(r["wape_pct"]) + 1e-5
         if k == "auto" and op in ("delta", "net"):
             assert r["wape_pct"] == data[i, "rolling", op]["wape_pct"]
@@ -174,12 +189,18 @@ def checks(root):
     small = rows(root, "fragments") if panel != "repetition" else []
     idx = index(small, "profile", "method", "writes_per_turn")
     keys = {r["method"] for r in small}
-    writes = ("64",) if panel == "residual" else ("1", "8", "64")
+    writes = ("64",) if adjusted or panel == "residual" else ("1", "8", "64")
+    if adjusted:
+        assert keys == {"fit_roll", "fit_auto", "fit_scan"}
     assert len(idx) == len(writes) * 5 * len(keys)
     for i, k, w in product(map(str, PROFILES), keys, writes):
         r = idx[i, k, w]
-        if panel == "residual":
-            assert int(r["boundaries"]) == 1152 and int(r["different"]) == 0
+        if adjusted or panel == "residual":
+            assert (
+                int(r["boundaries"]) == 128 * (steps + 1) and int(r["different"]) == 0
+            )
+            if adjusted:
+                assert int(r["writes"]) == 128 * steps * 64
             continue
         ref = data[i, k, "delta"]
         if k in ROLLING or w == "1":
@@ -218,7 +239,29 @@ def checks(root):
                 if prev:
                     assert checked >= prev[0] and miss <= prev[1]
                 prev = checked, miss
-    for k in ["rolling", "correct", "quick2", "three", "pair", "bytes4"]:
+    if adjusted:
+        drift = index(rows(root, "drift"), "profile", "method", "metric", "turn")
+        assert len(drift) == len(PROFILES) * count * 3 * (steps // 8)
+        for i, k, op in product(map(str, PROFILES), methods, ("delta", "net", "end")):
+            r = drift[i, k, op, str(steps)]
+            assert all(r[x] == v for x, v in data[i, k, op].items())
+        if steps == 32:
+            earlier = rows(root, "timed_errors")
+            assert len(index(earlier, "profile", "method", "metric")) == len(data)
+            for r in earlier:
+                assert int(r["observations"]) == (
+                    32 if r["metric"] in ("end", "net") else 1024
+                )
+    for k in [
+        "rolling",
+        "correct",
+        "quick2",
+        "three",
+        "pair",
+        "bytes4",
+        "fit_roll",
+        "cap2",
+    ]:
         if k not in methods:
             continue
         delta = pooled([r for r in raw if r["method"] == k and r["metric"] == "delta"])
@@ -244,10 +287,10 @@ def parity():
     print("linked comparisons", sum(int(r["boundaries"]) for r in values))
 
 
-def intervals(panels):
-    table = rows(RESULTS, "intervals")
+def intervals(panels, root=RESULTS):
+    table = rows(root, "intervals")
     idx = index(table, "panel", "profile", "method", "metric")
-    assert len(idx) == 6 * 8 * 4 + (6 + 3 + 4) * 3
+    assert len(idx) == (6 * 8 * 4 + (6 + 3 + 4) * 3 if root == RESULTS else 6 * 26 * 4)
     all_data = {
         p.name: index(rows(p, "accuracy"), "profile", "method", "metric")
         for p in panels
@@ -306,11 +349,18 @@ def timing(root):
             "integrated": 90,
             "residual": 55,
             "repetition": 55,
+            "adapt32": 110,
         }[root.name]
     )
     for r in data:
         i, k, mode = r["profile"], r["method"], r[op]
         assert int(i) in PROFILES and int(r["rotations"]) == 11
+        if root.name == "adapt32":
+            assert int(r["items"]) == (32 if mode == "whole" else 1024)
+            a, b = ("pair", "fit_pair") if mode == "whole" else ("rolling", "fit_roll")
+            for field, base_key in [("vs_original", a), ("vs_selected", b)]:
+                rel = float(idx[i, base_key, mode]["ns"]) / float(r["ns"])
+                assert math.isclose(rel, float(r[field]), rel_tol=2e-4, abs_tol=1e-4)
         assert all(
             math.isfinite(float(r[f])) and float(r[f]) >= 0
             for f in ("ns", "cpu_ns", "energy_nj", "instructions", "cycles", "setup_ns")
@@ -344,6 +394,108 @@ def timing(root):
     print(root.name, "guarded rotations", sum(int(r["accepted"]) for r in loads))
 
 
+def fits():
+    source = metadata("adapt_inputs.json")
+    assert source["reserved_issues"] == 768 and source["minimum_seed_bytes"] == 65536
+    assert all(h == sha(name) for name, h in source["prior"].items())
+    train = source["calibration"]
+    assert (train["issues"], train["turns"], train["bytes"]) == (1166, 14173, 35340178)
+    labels = metadata("adapt_labels.json")
+    assert labels["corpus"] == sha("adapt_inputs.json") and labels["encoders"] == sha(
+        "truth.json"
+    )
+    assert labels["counts"]["10"] == labels["counts"]["11"]
+    fit = metadata("adapt_fit.json")
+    assert fit["labels"] == sha("adapt_labels.json") and fit["source"] == sha(
+        "adapt_fit.rs"
+    )
+    assert len(fit["fits"]) == 20
+    mix = metadata("adapt_mix.json")
+    assert mix["hashes"]["agent"] == sha("adapt_fit.json")
+    assert (mix["additional_examples"], mix["additional_bytes"]) == (59373, 30089939)
+    assert metadata("adapt_prior.json")["parent"] == sha("adapt_mix.json")
+    packs = metadata("adapt_packs.json")
+    assert packs["original"] == sha("adapt_fit.json") and packs["policies"] == sha(
+        "adapt_prior.json"
+    )
+    assert packs["hashes"]["standard"] == fit["originals"]
+    assert len({h for d in packs["hashes"].values() for h in d.values()}) == 20
+    assert packs["keys"]["balanced"] == "floor-all-4"
+    for key, n in (("adapt", 19), ("mix", 19), ("prior", 17)):
+        small = rows(RESULTS, key + "_summary")
+        assert len(index(small, "profile", "method", "metric")) == n * 6 * 3
+        raw = rows(RESULTS, key + "_screen")
+        assert len(index(raw, "profile", "method", "metric", "panel")) == n * 5 * 16
+        for r in small:
+            profiles = (
+                {"0", "5", "8", "11"} if r["profile"] == "pooled" else {r["profile"]}
+            )
+            group = [
+                x
+                for x in raw
+                if x["profile"] in profiles
+                and x["method"] == r["method"]
+                and x["metric"] == r["metric"]
+            ]
+            assert int(r["cases"]) == len(group)
+            for field in ("observations", "tokens", "under10", "big", "severe"):
+                assert int(r[field]) == sum(int(x[field]) for x in group)
+            pct = 100 * sum(int(x["abs_error"]) for x in group) / int(r["tokens"])
+            assert abs(float(r["wape"]) - pct) < 1e-6
+            assert (
+                abs(
+                    float(r["avg_pct"])
+                    - sum(float(x["wape_pct"]) for x in group) / len(group)
+                )
+                < 1e-6
+            )
+    print("calibration comparisons passed")
+
+
+def domains():
+    spec = metadata("adapt_domains.json")
+    assert spec["packs"] == sha("adapt_packs.json")
+    root = RESULTS / "domains"
+    summary = index(rows(root, "summary"), "suite", "profile", "method")
+    assert len(summary) == 3 * 5 * 10
+    for name, details in spec["suites"].items():
+        raw = rows(root, name)
+        assert (
+            len(index(raw, "profile", "method", "group"))
+            == (details["groups"] + 1) * 50
+        )
+        groups = {}
+        for row in raw:
+            assert row["suite"] == name
+            key = name, row["profile"], row["method"]
+            if row["group"] == "all":
+                assert (
+                    summary[key] == row and int(row["observations"]) == details["kept"]
+                )
+            else:
+                groups.setdefault(key, []).append(row)
+            if row["method"] == "regular":
+                assert int(row["abs_error"]) == int(row["different"]) == 0
+        assert len(groups) == 50
+        for key, values in groups.items():
+            r = summary[key]
+            for field in (
+                "observations",
+                "tokens",
+                "abs_error",
+                "signed_error",
+                "different",
+                "under10",
+                "under5",
+            ):
+                assert int(r[field]) == sum(int(x[field]) for x in values)
+            assert (
+                abs(float(r["wape_pct"]) - 100 * int(r["abs_error"]) / int(r["tokens"]))
+                < 1e-6
+            )
+    print("cross-domain checks", sum(s["kept"] for s in spec["suites"].values()) * 5)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -360,7 +512,12 @@ if __name__ == "__main__":
         checks(folder)
     parity()
     intervals(panels)
+    fits()
+    domains()
+    for folder in (RESULTS / "adapt32", RESULTS / "adapt8"):
+        checks(folder)
+        intervals([folder], folder)
     if not args.accuracy_only:
-        for folder in (*panels, RESULTS / "integrated"):
+        for folder in (*panels, RESULTS / "integrated", RESULTS / "adapt32"):
             timing(folder)
     print("portable checks passed")
