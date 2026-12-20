@@ -1,6 +1,6 @@
 //! Editing experiment. Each maximal repeated scalar has one local correction.
 //! Only the two runs touching a join can change. No input bytes are retained
-//! beyond the five needed at either end to rescore a join.
+//! beyond the seven needed at either end to rescore a join.
 use super::{
     Estimate, Estimator, FamTables, Fragment, JoinError, Mode, Pattern, Profile, read6, runs,
     variable_digits,
@@ -27,16 +27,22 @@ pub struct Editable {
     suffix: usize,
     first: char,
     last: char,
-    head: [u8; 5],
-    tail: [u8; 5],
-    profile: Profile,
+    head: [u8; 7],
+    tail: [u8; 7],
+    profile_id: u8,
     digits: bool,
 }
 
 impl Estimator {
     /// Summarize a whole string for subsequent editing. Ignores the sampling mode.
     pub fn editable(self, text: &str) -> Editable {
-        let fragment = self.prepare(text);
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        let k = n.min(7);
+        let mut head = [0; 7];
+        let mut tail = [0; 7];
+        head[..k].copy_from_slice(&bytes[..k]);
+        tail[..k].copy_from_slice(&bytes[n - k..]);
         let first = text.chars().next().unwrap_or('\0');
         let last = text.chars().next_back().unwrap_or('\0');
         let prefix = text.len() - text.trim_start_matches(first).len();
@@ -52,16 +58,16 @@ impl Estimator {
             corrections(text, self.profile, &f)
         };
         Editable {
-            sum: fragment.interior[0] + fragment.interior[1] + extra,
+            sum: interior(bytes, self.profile, &f) + extra,
             bytes: text.len(),
             prefix,
             suffix,
             first,
             last,
-            head: fragment.head,
-            tail: fragment.tail,
-            profile: self.profile,
-            digits: fragment.pattern == Some(Pattern::Digit),
+            head,
+            tail,
+            profile_id: self.profile.index(),
+            digits: n > 0 && !variable_digits(self.profile) && bytes.iter().all(u8::is_ascii_digit),
         }
     }
 }
@@ -87,11 +93,12 @@ impl Editable {
     // Reuse v3's handling of boundary windows. The two slots are added before
     // reading an averaged count, so their individual parities do not matter.
     fn as_fragment(&self) -> Fragment {
+        let start = self.bytes.min(7).saturating_sub(5);
         Fragment {
-            profile: self.profile,
+            profile: self.profile(),
             bytes: self.bytes,
-            head: self.head,
-            tail: self.tail,
+            head: self.head[..5].try_into().unwrap(),
+            tail: self.tail[start..start + 5].try_into().unwrap(),
             interior: [self.sum, 0],
             pattern: self.pattern(),
         }
@@ -99,7 +106,7 @@ impl Editable {
 
     /// The resolved tokenizer family or Universal profile.
     pub const fn profile(&self) -> Profile {
-        self.profile
+        Profile::from_index(self.profile_id).unwrap()
     }
 
     /// Number of original UTF-8 bytes summarized.
@@ -118,7 +125,7 @@ impl Editable {
             tokens: self.tokens(),
             quality: "estimate",
             method: EDIT_METHOD,
-            family: self.profile,
+            family: self.profile(),
             mode: Mode::Full,
             total_bytes: self.bytes,
             sampled_bytes: self.bytes,
@@ -128,23 +135,52 @@ impl Editable {
     /// Join adjacent UTF-8 pieces with no inserted delimiter. The result
     /// agrees with preparing their concatenation, including runs across seams.
     pub fn join(self, right: Self) -> Result<Self, JoinError> {
-        let joined = self.as_fragment().join(right.as_fragment())?;
+        if self.profile_id != right.profile_id {
+            return Err(JoinError::DifferentFamily);
+        }
+        let bytes = self
+            .bytes
+            .checked_add(right.bytes)
+            .ok_or(JoinError::LengthOverflow)?;
         if self.bytes == 0 {
             return Ok(right);
         }
         if right.bytes == 0 {
             return Ok(self);
         }
+        let a = self.bytes.min(7);
+        let b = right.bytes.min(7);
+        let k = bytes.min(7);
+        let mut head = self.head;
+        head[a..k].copy_from_slice(&right.head[..k - a]);
+        let mut tail = [0; 7];
+        tail[..k - b].copy_from_slice(&self.tail[a + b - k..a]);
+        tail[k - b..k].copy_from_slice(&right.tail[..b]);
+        let f = FamTables::for_profile(self.profile());
+        // Add just the six- and eight-byte windows crossing the join.
+        let mut seam = [0; 14];
+        seam[..a].copy_from_slice(&self.tail[..a]);
+        seam[a..a + b].copy_from_slice(&right.head[..b]);
+        let mut sum = self.sum + right.sum;
+        for word in seam[a.saturating_sub(5)..a + b.min(5)].windows(6) {
+            sum += i128::from(f.full_4096(read6(word)));
+        }
+        for word in seam[..a + b].windows(8) {
+            let w = u64::from_le_bytes(word.try_into().unwrap());
+            if w as u32 == (w >> 32) as u32 {
+                sum += i128::from(period_adjustment(w, self.profile(), &f));
+            }
+        }
         let mut out = Self {
-            sum: joined.interior[0] + joined.interior[1],
-            bytes: joined.bytes,
+            sum,
+            bytes,
             prefix: self.prefix,
             suffix: right.suffix,
             first: self.first,
             last: right.last,
-            head: joined.head,
-            tail: joined.tail,
-            profile: self.profile,
+            head,
+            tail,
+            profile_id: self.profile_id,
             digits: self.digits && right.digits,
         };
         if self.last == right.first {
@@ -156,8 +192,7 @@ impl Editable {
                 out.suffix = total
             }
             if total > START {
-                let f = FamTables::for_profile(self.profile);
-                let cost = |n| correction(self.profile, &f, self.last, n);
+                let cost = |n| correction(self.profile(), &f, self.last, n);
                 out.sum += cost(total) - cost(self.suffix) - cost(right.prefix);
             }
         }
@@ -166,12 +201,71 @@ impl Editable {
 
     /// Replace the gap between two summaries with a new string.
     pub fn splice(self, insert: &str, suffix: Self) -> Result<Self, JoinError> {
-        if self.profile != suffix.profile {
+        if self.profile_id != suffix.profile_id {
             return Err(JoinError::DifferentFamily);
         }
-        self.join(Estimator::from_profile(self.profile).editable(insert))?
+        self.join(Estimator::from_profile(self.profile()).editable(insert))?
             .join(suffix)
     }
+}
+
+// A table contains the marginal cost of 64 more bytes in each synthetic
+// period. The upper half covers ABBB and its rotations, the lower ABAB.
+// These windows have distinct ASCII symbols, so they never replace a
+// contribution from a long same-scalar run.
+static PERIODS: &[u8; super::ROWS * 32768] = include_bytes!("periods.bin");
+
+#[inline]
+fn period_adjustment(w: u64, profile: Profile, f: &FamTables<'_>) -> i64 {
+    let v = w as u32;
+    if v & 0x8080_8080 != 0 || v == (v as u8 as u32) * 0x0101_0101 {
+        return 0;
+    }
+    let [a, b, c, d] = v.to_le_bytes();
+    let index = |x: u8, y: u8| usize::from(x) * 128 + usize::from(y);
+    let id = if a == c && b == d {
+        index(a, b)
+    } else if b == c && c == d {
+        16384 + index(a, b)
+    } else if c == d && d == a {
+        16384 + index(b, a)
+    } else if d == a && a == b {
+        16384 + index(c, a)
+    } else if a == b && b == c {
+        16384 + index(d, a)
+    } else {
+        return 0;
+    };
+    let rate = PERIODS[profile.index() as usize * 32768 + id];
+    i64::from(rate) * 128 - f.full_4096(w)
+}
+
+fn interior(bytes: &[u8], profile: Profile, f: &FamTables<'_>) -> i128 {
+    // An eight-byte window can adjust the six-byte score at the same offset.
+    // The last two six-byte windows lack two bytes of look-ahead.
+    let mut sum = 0;
+    let mut start = 0;
+    let end = bytes.len().saturating_sub(7);
+    while start < end {
+        let stop = (start + (1 << 20)).min(end);
+        let mut base = 0;
+        let mut six = [0; 5];
+        let mut extra = 0;
+        for word in bytes[start..stop + 7].windows(8) {
+            let w = u64::from_le_bytes(word.try_into().unwrap());
+            if w as u32 == (w >> 32) as u32 {
+                extra += period_adjustment(w, profile, f);
+            }
+            base += f.ptf_64((w >> 8) as u32);
+            FamTables::six_acc(w, &mut six);
+        }
+        sum += i128::from((base << 6) + f.dot_m6(six) + extra);
+        start = stop;
+    }
+    for w in bytes[end..].windows(6) {
+        sum += i128::from(f.full_4096(read6(w)))
+    }
+    sum
 }
 
 // A run of one UTF-8 scalar is periodic with width 1..=4. At most four
@@ -291,6 +385,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn periodic_adjustments_are_associative() {
+        for i in 0..=UNIVERSAL_INDEX {
+            let e = Estimator::from_profile(Profile::from_index(i).unwrap());
+            for unit in [
+                "ab", "\\n", "\\t", "\\r\\n", "|---", "--|-", "---|", "1234", "\r\n", "01", "🌲_",
+                "  \t ",
+            ] {
+                let text = format!("__{}__🙂{}", unit.repeat(10), unit.repeat(4));
+                let whole = e.editable(&text);
+                let mut each = e.editable("");
+                for (pos, ch) in text.char_indices() {
+                    each = each
+                        .join(e.editable(&text[pos..pos + ch.len_utf8()]))
+                        .unwrap();
+                }
+                assert_eq!(whole, each);
+            }
+        }
+    }
     #[test]
     fn probes_find_the_same_runs_as_a_scalar_scan() {
         let profile = Profile::Universal;
