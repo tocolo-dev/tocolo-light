@@ -1,5 +1,5 @@
 //! Reuse one 128 KiB estimator across UTF-8 files or read stdin as one text.
-//! Check the pack digest against lab/cache/plain_packs.json before use.
+//! Verify the pack in lab/cache/plain_packs.json or lab/agent/family_fit.json.
 #![forbid(unsafe_code)]
 
 use std::{env, error::Error, fs, io, path::Path};
@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1).peekable();
     let pack = args
         .next()
-        .ok_or("Pass a plain128.tlp pack and optional UTF-8 files")?;
+        .ok_or("Pass a Pair128 pack and optional UTF-8 files")?;
     let bytes = fs::read(pack)?;
     let counter = Pair128::from_weights(&bytes).ok_or("Invalid Pair128 pack")?;
     let report = |text: &str, name: &Path| {
