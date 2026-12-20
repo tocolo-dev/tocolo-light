@@ -1,0 +1,53 @@
+{
+  "seed": 10972831,
+  "inputs": {
+    "chat": {
+      "n": 1536,
+      "sources": {
+        "short": 768,
+        "medium": 768
+      },
+      "bytes": 436916,
+      "text_sha256": "2e8b60d51aff56b517543ac29f35104f7e77dafea16afde1a14461aaf3c50dd5",
+      "ids_sha256": "2139f7cb5dfb305e5ee649c574ca9c4157a5bd6d17035b8f74e52576d8e87d21"
+    },
+    "mixed": {
+      "n": 1280,
+      "sources": {
+        "sql_context": 160,
+        "dialogue": 160,
+        "reply": 160,
+        "forum_title": 160,
+        "sql_answer": 160,
+        "forum_text": 160,
+        "user": 160,
+        "sql_question": 160
+      },
+      "bytes": 1608798,
+      "text_sha256": "9cfc3b89f784f31f4f012099dbc07b2824eb9de25498bc14cf2731847d04ffb3",
+      "ids_sha256": "2ca327e15c048cace49a6360203ffaf4c61f89b9691b38c614d8acf0c61a9796"
+    },
+    "code": {
+      "n": 171,
+      "sources": {
+        "hyper-1.11.1": 36,
+        "rustls-0.23.46": 36,
+        "mio-1.2.3": 27,
+        "quinn-proto-0.11.18": 36,
+        "tower-0.5.3": 36
+      },
+      "bytes": 1687352,
+      "text_sha256": "b71b7b6212bc06d02334d230925b34637ab23c1af83de421d071e274bc237966",
+      "ids_sha256": "8c5fe1841744632e8dcfed54ea18b9da522defe4aed3f54198fc8c0394aefb35"
+    },
+    "dialogues": {
+      "n": 144,
+      "sources": {
+        "dialogue": 144
+      },
+      "bytes": 1067150,
+      "text_sha256": "7e2616a08198bd81cc08f613e73d0f736e3ea6e80b9e3e648519928972d0ddba",
+      "ids_sha256": "6a3ac405a7d065b455a2fbfa6691416d635beb205df15f6268210bff2ab85908"
+    }
+  }
+}
