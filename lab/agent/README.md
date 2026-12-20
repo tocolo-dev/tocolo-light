@@ -392,7 +392,14 @@ short interval. All 19 outputs were identical. The larger
 [training sweep](density.py) with `--jobs 18 --observe` used 240.7
 CPU-seconds over 20.82 seconds, averaging 11.6 and reaching about 14.
 These include time waiting for memory and other activity. Neither
-group alone has 14 cores. Library calls still have no thread pool.
+group alone has 14 cores.
+
+The [larger calibration check](tail_fit.py) ran 171 fits including 19
+byte-identical controls. With 18 workers it used 1,417.510 CPU-seconds
+in 93.671 elapsed seconds. This averages 15.13 cores and reached 16.70
+over the busiest sampled interval. This establishes use of both core
+types without assigning individual tasks to either group. The figures
+are for one development run. Library calls still have no thread pool.
 The separate measurement harness admits only quiet, build-free
 rotations under the rules above.
 

@@ -102,8 +102,12 @@ def evaluate(name, jobs, score):
         for k, vals in d["values"].items():
             for m, v in vals.items():
                 if k in (OLD, fit.CONTROL):
-                    prior = "rolling" if m == "delta" else "pair"
-                    assert v == old[prior if k == OLD else "dual_" + prior]
+                    prior = (
+                        ("rolling", "dual_roll")
+                        if m == "delta"
+                        else ("pair", "dual_pair")
+                    )
+                    assert v == old[prior[0] if k == OLD else prior[1]]
                 rows.append(stats(name, i, k, m, *pairs(y, v, m)))
         return rows
 
