@@ -101,6 +101,10 @@ def coefficient(features, x, kind, size, win):
     if kind == "p":
         assert size == 16
         return x & 65535
+    if kind == "l":
+        # Keep the full preceding byte and fold the high bit of the next.
+        assert size == 15
+        return x & 32767
     if kind == "c":
         assert size == 16
         return (x >> 8) & 65535

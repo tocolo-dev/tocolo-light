@@ -3,14 +3,19 @@
 import argparse
 import json
 import os
+from collections import defaultdict
 from statistics import median
 
 from build import PIN, digest
 from cache_lab import LAB, OUT, REPORT, csv_out, json_out
 from compare import EXE
 from followup import EXE as FOLLOWUP
+from ordered import EXE as ORDERED
 from quiet import GAP, LEAD, LIMIT, PRE, STEP, trace
+from screening import EXE as FILTER
 from sensitivity import SECONDS, preceding
+from stand import EXE as STANDALONE
+from stand_start import TEST as STARTUP
 from timings import check
 
 STAGES = {
@@ -28,7 +33,48 @@ STAGES = {
     "quartet-screen/times": 42,
     "followup/first": 160,
     "followup/isolated": 80,
+    "standalone/first": 216,
+    "standalone/isolated": 216,
+    "standlaunch": 24,
+    "filter": 432,
+    "ordered": 480,
 }
+
+
+def sensitivity(stage):
+    # Repeat the first-pass calculation on complete rotations only. Include
+    # sparse cells with no estimates rather than dropping them silently.
+    groups = defaultdict(list)
+    for path in sorted((LAB / stage).glob("*.json")):
+        r = json.loads(path.read_bytes())
+        job = r["job"]
+        groups[job["profile"], job["group"]].append(r)
+    for (profile, group), trials in sorted(groups.items()):
+        quiet = [r for r in trials if r["load"]["during"]["background_peak"] <= 0.10]
+
+        def times(sample):
+            return {
+                k: median(r["results"][k]["first"]["ns"] for r in sample)
+                for k in sample[0]["results"]
+            }
+
+        all_times = times(trials)
+        subset = times(quiet) if len(quiet) >= 3 else None
+        for k, v in sorted(all_times.items()):
+            yield {
+                "stage": stage,
+                "profile": profile,
+                "group": group,
+                "method": k,
+                "trials": len(trials),
+                "quiet": len(quiet),
+                "all_ns": round(v, 6),
+                "all_ratio": round(all_times["regular"] / v, 6),
+                "quiet_ns": round(subset[k], 6) if subset else "",
+                "quiet_ratio": round(subset["regular"] / subset[k], 6)
+                if subset
+                else "",
+            }
 
 
 def guard(history, times, stage, expected):
@@ -89,12 +135,24 @@ def report(partial):
     if partial:
         return
     csv_out("guard.csv", stages)
+    csv_out(
+        "sensitivity.csv",
+        [
+            row
+            for stage in ("measured/fresh", "followup/first", "standalone/first")
+            for row in sensitivity(stage)
+        ],
+    )
     json_out(
         REPORT / "guard.json",
         dict(
             reference=PIN,
             binary=digest(EXE),
             followup_binary=digest(FOLLOWUP),
+            standalone_binary=digest(STANDALONE),
+            startup_binary=digest(STARTUP.exe),
+            filter_binary=digest(FILTER),
+            batch_binary=digest(ORDERED),
             step_s=STEP,
             max_allowed_gap_s=GAP,
             preceding_s=SECONDS,
