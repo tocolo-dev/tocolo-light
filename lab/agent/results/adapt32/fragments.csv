@@ -1,0 +1,16 @@
+profile,method,writes_per_turn,writes,boundaries,different
+0,fit_roll,64,262144,4224,0
+0,fit_auto,64,262144,4224,0
+0,fit_scan,64,262144,4224,0
+5,fit_roll,64,262144,4224,0
+5,fit_auto,64,262144,4224,0
+5,fit_scan,64,262144,4224,0
+8,fit_roll,64,262144,4224,0
+8,fit_auto,64,262144,4224,0
+8,fit_scan,64,262144,4224,0
+10,fit_roll,64,262144,4224,0
+10,fit_auto,64,262144,4224,0
+10,fit_scan,64,262144,4224,0
+11,fit_roll,64,262144,4224,0
+11,fit_auto,64,262144,4224,0
+11,fit_scan,64,262144,4224,0
