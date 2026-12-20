@@ -61,15 +61,15 @@ def chunks(row):
         previous = role
 
 
-def load():
+def load(path=RAW, byte_count=70817777, expected=DIGEST):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     pa.set_cpu_count(1)
     pa.set_io_thread_count(1)
-    assert RAW.stat().st_size == 70817777
-    assert hashlib.sha256(RAW.read_bytes()).hexdigest() == DIGEST
-    source = pq.ParquetFile(RAW)
+    assert path.stat().st_size == byte_count
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
+    source = pq.ParquetFile(path)
     for batch in source.iter_batches(batch_size=8, use_threads=False):
         yield from batch.to_pylist()
 
@@ -149,15 +149,17 @@ def describe_lengths(data):
     }
 
 
-def build():
+def select(rows, *, exclude=(), salt="Light-replay-1/"):
     # Choose one eligible trajectory at random (deterministically) per
     # issue. Do not select by outcome, token count or any error metric.
     def priority(text):
-        return hashlib.sha256(("Light-replay-1/" + text).encode()).digest()
+        return hashlib.sha256((salt + text).encode()).digest()
 
     picked = {}
-    for i, row in enumerate(load()):
+    for i, row in enumerate(rows):
         issue = row["instance_id"]
+        if issue in exclude:
+            continue
         parts = list(chunks(row))
         if len(parts) <= STEPS:
             continue
@@ -168,10 +170,15 @@ def build():
         if issue not in picked or key < picked[issue][0]:
             picked[issue] = (key, i, [prefix, *parts[-STEPS:]])
     unique = sorted(picked, key=lambda x: priority("issue/" + x))
+    return unique, picked
+
+
+def build():
+    unique, picked = select(load())
     chosen = unique[:ISSUES]
     assert len(chosen) == ISSUES
     records = [picked[s][2] for s in chosen]
-    assert len({priority("".join(r)) for r in records}) == ISSUES
+    assert len({"".join(r) for r in records}) == ISSUES
     json_out(ROOT / "episodes.json", records)
     json_out(ROOT / "sources.json", [[s, picked[s][1]] for s in chosen])
     manifest = {

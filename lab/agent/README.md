@@ -86,3 +86,24 @@ pause between processes. Apply the same [quiet CPU rules](../cache/PROTOCOL.md)
 and independently re-read the observed host trace before reporting results.
 Use median ns per request or update across rotations and matched profile
 ratios. No timing claims based on a saturated or overlapping host.
+
+## Additional checks and a second set of issues
+
+Two [budget diagnostics](risk.py) use 16,384, 32,768, 65,536 and
+131,072 tokens as hypothetical input budgets. For a new request,
+test the final string. For an append, consider the decision only when
+the previous request truly fit. Count overflows accepted by an estimate
+even with 0%, 1%, 2%, 5% or 10% of the budget held back. Count exact
+rechecks for the remaining decisions. These thresholds describe tests
+and do not assert actual provider limits.
+
+For [fragmentation](fragments.py), split every addition into eight and
+then 64 small writes at Unicode scalar boundaries. Demand exactly the
+same end-of-turn count for each rolling estimator. Check whether adding
+independently rounded counts has that property.
+
+Reserve [a second panel](confirm.json) of 128 issues from the next shard
+with the same size and turn thresholds. Exclude every issue in the first
+panel and verify that no final text is duplicated. Do not inspect its
+counts or use its timings to choose parameters. The original panel can
+then be used to screen more frugal sampling methods.
