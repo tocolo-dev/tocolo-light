@@ -1,0 +1,68 @@
+{
+  "source": "https://huggingface.co/datasets/PolarSeeker/OpenSeeker-v1-Data/resolve/4354b22a7f2119d668785c8a90e9eafcfaffbd7f/default/train/0006.parquet",
+  "sha256": "300002126e71858e63840bc82fb587bdf4d2c3d19b59f99871a2c7c5f85aa401",
+  "protocol": "02e5321c03a570db1ea142aedef5ac84d2abb41e5e7e9b0ee7538d6f92359889",
+  "packs": "fee17f3a94d11933f5972b19264c141206a4c13e0ab3d8a5a3a64190dd6d02cf",
+  "training": "566df37552fe253c0497a1552c6b992bc85d88a2dd1b3dd14ddfb643df937ab1",
+  "steps": 8,
+  "min_json_prefix": 65536,
+  "eligible": 269,
+  "excluded_training": 0,
+  "indices": "8a547a6a3d2cdce0d5cd12bbcd23416a74135494aab0220474f548314563bc71",
+  "records": {
+    "digest": "400deccfb0019eadab5612ac734b204608b4f48781b96880bce6e80eaa311741",
+    "sizes": {
+      "issues": 128,
+      "prefix_bytes": {
+        "min": 68599,
+        "median": 214855.5,
+        "p95": 675787,
+        "max": 1112114,
+        "total": 32929385
+      },
+      "added_bytes": {
+        "min": 690,
+        "median": 4923.5,
+        "p95": 10018,
+        "max": 22343,
+        "total": 5611388
+      },
+      "end_bytes": {
+        "min": 103545,
+        "median": 251208.5,
+        "p95": 697420,
+        "max": 1181712,
+        "total": 38540773
+      },
+      "over_128k": 115
+    }
+  },
+  "plain": {
+    "digest": "afa9e445525f81983518be0f415986831fc9ec7d378f82f563d57be85615794b",
+    "sizes": {
+      "issues": 128,
+      "prefix_bytes": {
+        "min": 67302,
+        "median": 210659.5,
+        "p95": 664210,
+        "max": 1093452,
+        "total": 32329904
+      },
+      "added_bytes": {
+        "min": 646,
+        "median": 4826.0,
+        "p95": 9875,
+        "max": 22103,
+        "total": 5506855
+      },
+      "end_bytes": {
+        "min": 101449,
+        "median": 246071.0,
+        "p95": 685206,
+        "max": 1161922,
+        "total": 37836759
+      },
+      "over_128k": 112
+    }
+  }
+}
