@@ -1,0 +1,122 @@
+"""Re-read the host observer trace before accepting any timing reports."""
+
+import argparse
+import json
+import os
+from statistics import median
+
+from build import PIN, digest
+from cache_lab import LAB, OUT, REPORT, csv_out, json_out
+from compare import EXE
+from followup import EXE as FOLLOWUP
+from quiet import GAP, LEAD, LIMIT, PRE, STEP, trace
+from sensitivity import SECONDS, preceding
+from timings import check
+
+STAGES = {
+    "layout": 4,
+    "race/screen": 20,
+    "race/deeper": 28,
+    "thermal-trials/dev": 100,
+    "spread-trials": 48,
+    "trim/timing": 70,
+    "measured/development": 9,
+    "measured/fresh": 196,
+    "bursts": 32,
+    "launch": 48,
+    "engine/times": 70,
+    "quartet-screen/times": 42,
+    "followup/first": 160,
+    "followup/isolated": 80,
+}
+
+
+def guard(history, times, stage, expected):
+    root = LAB / stage
+    files = sorted(root.glob("*.json"))
+    if len(files) != expected:
+        raise ValueError(f"{stage} has {len(files)} of {expected} trials")
+    runs = []
+    for file in files:
+        trial = json.loads(file.read_bytes())
+        current = check(trial, times, history)
+        before = preceding(history, times, trial["load"]["during"]["start"])
+        assert before.get("build_free"), (stage, file.name, before)
+        assert current["max_gap_s"] <= GAP
+        assert not current["builders_peak"] and not current["other_tests_peak"]
+        runs.append(dict(**current, preceding_background=before["max_background"]))
+    peaks = {
+        k: round(max(x[k] for x in runs), 6)
+        for k in (
+            "pre_peak",
+            "background_peak",
+            "host_peak",
+            "preceding_background",
+            "max_gap_s",
+            "builders_peak",
+            "other_tests_peak",
+        )
+    }
+    return dict(
+        stage=stage,
+        accepted=len(runs),
+        discarded=sum(x["discarded"] for x in runs),
+        within15=sum(
+            max(x["preceding_background"], x["background_peak"]) <= PRE for x in runs
+        ),
+        **peaks,
+        median_background=round(median(x["background_mean"] for x in runs), 6),
+        monitored_s=round(sum(x["monitored_s"] for x in runs), 3),
+    )
+
+
+def report(partial):
+    history = trace(OUT / (os.environ["MONITOR"] + ".jsonl"))
+    times = [r[0] for r in history]
+    stages = []
+    for name, n in STAGES.items():
+        if partial and len(list((LAB / name).glob("*.json"))) != n:
+            continue
+        result = guard(history, times, name, n)
+        print(
+            name,
+            result["accepted"],
+            result["discarded"],
+            result["background_peak"],
+            flush=True,
+        )
+        stages.append(result)
+    if partial:
+        return
+    csv_out("guard.csv", stages)
+    json_out(
+        REPORT / "guard.json",
+        dict(
+            reference=PIN,
+            binary=digest(EXE),
+            followup_binary=digest(FOLLOWUP),
+            step_s=STEP,
+            max_allowed_gap_s=GAP,
+            preceding_s=SECONDS,
+            pre_s=LEAD,
+            pre_limit=PRE,
+            background_limit=LIMIT,
+            logical_cpus=history[-1][1],
+            **{
+                field: sum(row[field] for row in stages)
+                for field in ("accepted", "discarded", "within15")
+            },
+            **{
+                field: max(row[field] for row in stages)
+                for field in ("background_peak", "max_gap_s", "pre_peak")
+            },
+        ),
+    )
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--partial", action="store_true")
+    if not __debug__:
+        raise RuntimeError("Enable checks")
+    report(ap.parse_args().partial)
