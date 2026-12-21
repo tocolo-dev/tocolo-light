@@ -1,11 +1,14 @@
 //! Unified all-26 (+ model-agnostic [`Profile::Universal`]) raw-text token estimator
-//! using shared-tag full-rank byte contexts (`Pair + Tri + Four`) and a single-load
-//! bit-packed Rank-5 shared 6-byte basis.
+//! with a 192 KiB L2-resident long-text core (`Pair2 + Tagged Four64`), compact
+//! short-text precision (`Words128K` + `ShortTri32`), single-buffer grouped reads,
+//! and embedded uniform-run protection.
 //!
 //! All five modes (`Tiny`, `Fast`, `Selective`, `Balanced`, `Full`), plus
-//! zero-allocation append-only [`Stream`] and O(1) associative [`Fragment`]
-//! composition, share one compact table set covering all 26 model families
-//! plus a zero-disk-cost model-agnostic [`Profile::Universal`] frontier median.
+//! zero-allocation append-only [`Stream`] (with O(1) [`Stream::resume`]) and O(1)
+//! associative [`Fragment`] composition (with parity-invariant [`Fragment::averaged_tokens`]),
+//! share one compact table set covering all 26 model families (including all 7
+//! closed-source frontier proxy families) plus a zero-disk-cost [`Profile::Universal`]
+//! frontier median.
 //!
 //! ```
 //! use tocolo_light::v3::{self, Estimator, Mode};
@@ -25,88 +28,84 @@
 //! stream.push("hello ");
 //! stream.push("world");
 //! assert_eq!(stream.tokens(), counter.with_mode(Mode::Full).tokens("hello world"));
+//!
+//! // Resume in O(1) from a known raw-prefix token count (reads only final 3 bytes):
+//! let mut resumed = counter.resume("hello ", 2).unwrap();
+//! resumed.push("world");
+//! assert!(resumed.tokens() >= 2);
 //! # Ok::<(), tocolo_light::UnknownModel>(())
 //! ```
 use crate::{Family, UnknownModel, runs, sample::Run};
 use core::fmt;
 
-#[cfg(feature = "experimental")]
-mod compact;
-#[cfg(feature = "experimental")]
-mod editable;
-#[cfg(feature = "experimental")]
-pub mod experimental;
-#[cfg(feature = "experimental")]
-mod pair128;
-#[cfg(feature = "experimental")]
-mod pair128_stream;
-#[cfg(feature = "experimental")]
-mod segmented;
-#[cfg(feature = "experimental")]
-mod specialized;
-
 /// Identifier for the third generation of unified raw-text scoring tables.
 pub const METHOD: &str = "tocolo-light-v3";
+
+/// Scoring method for a [`Fragment`] averaged across both byte alignments.
+pub const AVERAGED_METHOD: &str = "tocolo-light-v3-averaged";
 
 /// Stable profile index reserved for [`Profile::Universal`] in the v3 C ABI (`26`).
 pub const UNIVERSAL_INDEX: u8 = Family::NAMES.len() as u8;
 
 const ROWS: usize = Family::NAMES.len() + 1;
 const PAIRS: usize = 1 << 16;
-const S3: usize = 1 << 17;
-const S4: usize = 1 << 17;
-const S6: usize = 1 << 20;
-const FAM_STRIDE: usize = PAIRS + S3 + S4;
+const S4: usize = 1 << 16;
+const S3: usize = 1 << 15;
+const SW: usize = 1 << 17;
+const WORD_STRIDE: usize = SW / 2;
+const FAM_STRIDE: usize = PAIRS + S4;
 const MULT64: u64 = 0x9e37_79b9_7f4a_7c15;
-const MASK48: u64 = 0xffff_ffff_ffff;
+const SHORT: usize = 128;
+const MEDIUM_TRI: usize = 512;
+const MIX24_WINDOWS: usize = 1536;
+const MIX24_WIDTH: usize = 16;
+const MIX24_BYTES: usize = MIX24_WINDOWS * MIX24_WIDTH;
+const BAL32_WINDOWS: usize = 2048;
+const BAL32_WIDTH: usize = 16;
+const BAL32_BYTES: usize = BAL32_WINDOWS * BAL32_WIDTH;
 
 #[repr(C, align(64))]
 struct Aligned<const N: usize>([u8; N]);
 
-static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
-    env!("OUT_DIR"),
-    "/v3_tri_tags.bin"
-)));
 static FOUR_TAGS: Aligned<S4> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_four_tags.bin"
 )));
-static SIX: Aligned<{ S6 * 4 }> = Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_six.bin")));
+static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/v3_tri_tags.bin"
+)));
+static WORD_TAGS: Aligned<{ SW * 3 }> = Aligned(*include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/v3_word_tags.bin"
+)));
 static FAMS: Aligned<{ ROWS * FAM_STRIDE }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin")));
-static UNIV_RUN: &[u8; 512] = include_bytes!(concat!(env!("OUT_DIR"), "/v3_univ_run.bin"));
-
-const M6_I32: [[i32; 5]; ROWS] = {
-    let raw = *include_bytes!(concat!(env!("OUT_DIR"), "/v3_m6.bin"));
-    let mut out = [[0i32; 5]; ROWS];
-    let mut r = 0;
-    while r < ROWS {
-        let mut c = 0;
-        while c < 5 {
-            let o = r * 10 + c * 2;
-            out[r][c] = i16::from_le_bytes([raw[o], raw[o + 1]]) as i32;
-            c += 1;
-        }
-        r += 1;
-    }
-    out
-};
+static TRIS: Aligned<{ ROWS * S3 }> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_tris.bin")));
+static WORDS: Aligned<{ ROWS * WORD_STRIDE }> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_words.bin")));
+static REPEAT: Aligned<{ ROWS * 256 * 2 }> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_repeat.bin")));
 
 /// Sampling and scoring policy for the unified v3 estimator.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Mode {
-    /// Score `Pair + Tri + Four` on up to 512 bytes for ultra-low-latency previews.
+    /// Score `Pair2 + Four64` on up to 512 bytes for ultra-low-latency previews.
     Tiny = 3,
-    /// Score `Pair + Tri + Four` on up to 2,048 bytes without 6-byte lookups.
+    /// Score `Pair2 + Four64` on up to 2,048 bytes.
     Fast = 1,
-    /// Default sweet spot: full 6-byte context up to 128 bytes, then exact `Pair + Tri + Four`
-    /// with phase-rotated 1-in-4 6-byte correction (stratified over 4 / 8 / 16 KiB beyond 4,103 bytes).
+    /// Default sweet spot: `Words128K` + `ShortTri32` on short prompts (`<=512 B`),
+    /// exact `Pair2 + Four64` up to 4,103 bytes, then L2-resident grouped sampling
+    /// (`4 KiB` / `8 KiB` / `24 KiB` above 128 KiB) with embedded-run protection.
     #[default]
     Selective = 4,
-    /// Score full 6-byte context across adaptive 4 / 8 / 16 KiB stratified samples.
+    /// Higher-coverage stratified sampling (`8 KiB` / `16 KiB` / `32 KiB` above 128 KiB)
+    /// for extra stability on heterogeneous mega-documents.
     Balanced = 0,
-    /// Score full 6-byte context across every byte (still an estimate).
+    /// Score `Pair2 + Four64` across every byte (still an estimate; matches [`Stream`]
+    /// and [`Fragment`] bit-for-bit).
     Full = 2,
 }
 
@@ -139,12 +138,28 @@ impl Mode {
                     2048
                 }
             }
-            Self::Selective | Self::Balanced => {
-                let cap = budget(len);
-                if len.saturating_sub(6) / 2 <= cap / 2 {
-                    len
+            Self::Selective => {
+                if len >= 131_072 {
+                    MIX24_BYTES
                 } else {
-                    cap
+                    let cap = if len < 32_768 { 4096 } else { 8192 };
+                    if len.saturating_sub(6) / 2 <= cap / 2 {
+                        len
+                    } else {
+                        cap
+                    }
+                }
+            }
+            Self::Balanced => {
+                if len >= 131_072 {
+                    BAL32_BYTES
+                } else {
+                    let cap = if len < 32_768 { 8192 } else { 16_384 };
+                    if len.saturating_sub(6) / 2 <= cap / 2 {
+                        len
+                    } else {
+                        cap
+                    }
                 }
             }
             Self::Full => len,
@@ -321,11 +336,11 @@ impl Estimator {
         }
         let f = FamTables::for_profile(self.profile);
         match self.mode {
-            Mode::Tiny => score_pairs(text, self.profile, 512, |x| f.ptf_raw_64(x)),
-            Mode::Fast => score_pairs(text, self.profile, 2048, |x| f.ptf_raw_64(x)),
-            Mode::Selective => score_wide(text, self.profile, &f, false, b.len() >= 136),
-            Mode::Balanced => score_wide(text, self.profile, &f, false, false),
-            Mode::Full => score_wide(text, self.profile, &f, true, false),
+            Mode::Tiny => score_fast(text, self.profile, &f, 512),
+            Mode::Fast => score_fast(text, self.profile, &f, 2048),
+            Mode::Selective => score_main(text, self.profile, &f, false),
+            Mode::Balanced => score_main(text, self.profile, &f, true),
+            Mode::Full => score_full(text, self.profile, &f),
         }
     }
 
@@ -346,6 +361,16 @@ impl Estimator {
     /// Its count matches [`Mode::Full`] bit-for-bit across arbitrary UTF-8 chunks.
     pub const fn stream(self) -> Stream {
         Stream::from_profile(self.profile)
+    }
+
+    /// Resume a zero-allocation append-only stream in O(1) time from an externally
+    /// known raw-text token count of `prefix` (reads only `prefix.len()` and its
+    /// final 3 bytes).
+    ///
+    /// Returns `None` if emptiness disagrees with `known_tokens == 0` or if
+    /// `known_tokens > prefix.len() as u64`.
+    pub fn resume(self, prefix: &str, known_tokens: u64) -> Option<Stream> {
+        Stream::resume_from_profile(self.profile, prefix, known_tokens)
     }
 
     /// Pre-score a static UTF-8 fragment once for O(1) reuse and splicing.
@@ -481,9 +506,8 @@ pub fn estimate(text: &str) -> Estimate {
 
 struct FamTables<'a> {
     pair: &'a [u8; PAIRS],
-    tri: &'a [u8; S3],
     four: &'a [u8; S4],
-    m6: &'a [i32; 5],
+    idx: usize,
 }
 
 impl<'a> FamTables<'a> {
@@ -491,93 +515,73 @@ impl<'a> FamTables<'a> {
     fn for_profile(profile: Profile) -> Self {
         let idx = usize::from(profile.index());
         let row = &FAMS.0.as_chunks::<FAM_STRIDE>().0[idx];
-        let (pair_s, rest) = row.split_at(PAIRS);
-        let (tri_s, four_s) = rest.split_at(S3);
+        let (pair_s, four_s) = row.split_at(PAIRS);
         Self {
             pair: pair_s.try_into().unwrap(),
-            tri: tri_s.try_into().unwrap(),
             four: four_s.try_into().unwrap(),
-            m6: &M6_I32[idx],
+            idx,
         }
     }
 
     #[inline(always)]
-    fn pair_raw(&self, x: u32) -> i64 {
+    fn tri(&self) -> &'static [u8; S3] {
+        &TRIS.0.as_chunks::<S3>().0[self.idx]
+    }
+
+    #[inline(always)]
+    fn words(&self) -> &'static [u8; WORD_STRIDE] {
+        &WORDS.0.as_chunks::<WORD_STRIDE>().0[self.idx]
+    }
+
+    #[inline(always)]
+    fn repeat_rate(&self, b: u8) -> i16 {
+        let row = &REPEAT.0.as_chunks::<512>().0[self.idx];
+        let o = usize::from(b) * 2;
+        i16::from_le_bytes([row[o], row[o + 1]])
+    }
+
+    /// Stage-1 `Pair2 + Four64` in 1/64 token units WITHOUT subtracting 128.
+    #[inline(always)]
+    fn pf_raw_64(&self, x: u32) -> i64 {
+        let h = u64::from(x).wrapping_mul(MULT64);
+        let slot = (h >> 48) as usize;
+        let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
         i64::from(self.pair[(x & 0xffff) as usize])
             + i64::from(self.pair[((x >> 8) & 0xffff) as usize])
+            + (mask & i64::from(self.four[slot] as i8))
     }
 
+    /// Stage-1 `Pair2 + Four64` in 1/64 token units (including -128 pair bias).
     #[inline(always)]
-    fn tri_64(&self, x: u32) -> i64 {
-        let h = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+    fn pf_64(&self, x: u32) -> i64 {
+        self.pf_raw_64(x) - 128
+    }
+
+    /// Stage-1 + Stage-2 `ShortTri32` residual in 1/64 token units (for `<=512 B`).
+    #[inline(always)]
+    fn pft_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
+        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+        let s3 = (h3 >> 49) as usize;
+        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+        self.pf_64(x) + (m3 & i64::from(tri[s3] as i8))
+    }
+
+    /// Look up a `<=16`-byte space-delimited segment in `Words128K` (exact 24-bit tag).
+    #[inline(always)]
+    fn known_word(&self, h: u64, words: &[u8; WORD_STRIDE]) -> Option<u8> {
         let slot = (h >> 47) as usize;
-        let mask = -i64::from(TRI_TAGS.0[slot] == (h >> 39) as u8);
-        mask & i64::from(self.tri[slot] as i8)
-    }
-
-    #[inline(always)]
-    fn four_64(&self, x: u32) -> i64 {
-        let h = u64::from(x).wrapping_mul(MULT64);
-        let slot = (h >> 47) as usize;
-        let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 39) as u8);
-        mask & i64::from(self.four[slot] as i8)
-    }
-
-    #[inline(always)]
-    fn six_acc(w: u64, acc: &mut [i32; 5]) {
-        let h = (w & MASK48).wrapping_mul(MULT64);
-        let word = u32::from_le_bytes(SIX.0.as_chunks::<4>().0[(h >> 44) as usize]);
-        let s = (word as i32) & -i32::from((word as u8) == (h >> 36) as u8);
-        acc[0] += (s << 18) >> 26;
-        acc[1] += (s << 13) >> 27;
-        acc[2] += (s << 8) >> 27;
-        acc[3] += (s << 4) >> 28;
-        acc[4] += s >> 28;
-    }
-
-    #[inline(always)]
-    fn dot_m6(&self, acc: [i32; 5]) -> i64 {
-        let m = self.m6;
-        i64::from(m[0]) * i64::from(acc[0])
-            + i64::from(m[1]) * i64::from(acc[1])
-            + i64::from(m[2]) * i64::from(acc[2])
-            + i64::from(m[3]) * i64::from(acc[3])
-            + i64::from(m[4]) * i64::from(acc[4])
-    }
-
-    #[inline(always)]
-    fn six_4096(&self, w: u64) -> i64 {
-        let h = (w & MASK48).wrapping_mul(MULT64);
-        let word = u32::from_le_bytes(SIX.0.as_chunks::<4>().0[(h >> 44) as usize]);
-        let s = (word as i32) & -i32::from((word as u8) == (h >> 36) as u8);
-        let u1 = (s << 18) >> 26;
-        let u2 = (s << 13) >> 27;
-        let u3 = (s << 8) >> 27;
-        let u4 = (s << 4) >> 28;
-        let u5 = s >> 28;
-        let m = self.m6;
-        let a = m[0] * u1 + m[1] * u2;
-        let b = m[2] * u3 + m[3] * u4;
-        i64::from((a + b) + m[4] * u5)
-    }
-
-    /// Pair + Tri + Four in 1/64 token units WITHOUT subtracting 128 (bias hoisted by caller).
-    #[inline(always)]
-    fn ptf_raw_64(&self, x: u32) -> i64 {
-        self.pair_raw(x) + self.tri_64(x) + self.four_64(x)
-    }
-
-    /// Pair + Tri + Four in 1/64 token units (including -128 pair bias).
-    #[inline(always)]
-    fn ptf_64(&self, x: u32) -> i64 {
-        self.ptf_raw_64(x) - 128
-    }
-
-    /// Full Pair + Tri + Four + Shared-Six in 1/4096 token units.
-    #[inline(always)]
-    fn full_4096(&self, w: u64) -> i64 {
-        let center = (w >> 8) as u32;
-        (self.ptf_64(center) << 6) + self.six_4096(w)
+        let tag = ((h >> 20) & 0xff_ffff) as u32;
+        let o = slot * 3;
+        let stored = u32::from(WORD_TAGS.0[o])
+            | (u32::from(WORD_TAGS.0[o + 1]) << 8)
+            | (u32::from(WORD_TAGS.0[o + 2]) << 16);
+        if stored == tag {
+            let nib = (words[slot >> 1] >> (4 * (slot & 1))) & 0xf;
+            if nib != 0 {
+                return Some(nib);
+            }
+        }
+        None
     }
 }
 
@@ -597,16 +601,30 @@ const PHASES: [u16; 512] = {
     values
 };
 
-#[inline(always)]
-fn offset(slack: usize, i: usize, count: usize) -> usize {
-    let position = (i << 16) + usize::from(PHASES[i]);
-    ((slack as u128 * position as u128) >> (16 + count.trailing_zeros())) as usize
-}
+const MIX24_FRACTIONS: [u64; MIX24_WINDOWS] = {
+    let mut out = [0u64; MIX24_WINDOWS];
+    let mut i = 0;
+    while i < MIX24_WINDOWS {
+        let num = ((i as u64) << 16) + phase(i as u32 + 1) as u64;
+        out[i] = (((num as u128) << 64) / ((MIX24_WINDOWS as u128) << 16)) as u64;
+        i += 1;
+    }
+    out
+};
 
-// Scale the same fraction as `offset()` into the high end of a u64 so the
-// upper half of the 128-bit product gives the exact floor in a single multiply.
+const BAL32_FRACTIONS: [u64; BAL32_WINDOWS] = {
+    let mut out = [0u64; BAL32_WINDOWS];
+    let mut i = 0;
+    while i < BAL32_WINDOWS {
+        let num = ((i as u64) << 16) + phase(i as u32 + 1) as u64;
+        out[i] = (((num as u128) << 64) / ((BAL32_WINDOWS as u128) << 16)) as u64;
+        i += 1;
+    }
+    out
+};
+
 #[inline(always)]
-pub(super) fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
+fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
     debug_assert!(i < count && count.is_power_of_two() && count <= PHASES.len());
     let position = ((i as u64) << 16) + u64::from(PHASES[i]);
     let fraction = position << (48 - count.trailing_zeros());
@@ -614,12 +632,8 @@ pub(super) fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
 }
 
 #[inline(always)]
-const fn budget(n: usize) -> usize {
-    match n {
-        0..32768 => 4096,
-        32768..131072 => 8192,
-        _ => 16384,
-    }
+fn frac_even_byte(fraction: u64, slack: usize) -> usize {
+    ((u128::from(fraction) * (2 * slack as u128)) >> 64) as usize & !1
 }
 
 #[inline(always)]
@@ -628,18 +642,13 @@ const fn variable_digits(profile: Profile) -> bool {
 }
 
 #[inline(always)]
-fn run_for_profile(run: Run, profile: Profile, len: usize) -> u64 {
-    match profile {
-        Profile::Family(family) => run.for_family(family, len),
-        Profile::Universal => {
-            let b = match run {
-                Run::Digit => b'0',
-                Run::Byte(b) => b,
-            };
-            let rate = i16::from_le_bytes(UNIV_RUN.as_chunks::<2>().0[b as usize]);
-            Run::for_rate(rate, len)
-        }
-    }
+fn run_for_profile(run: Run, profile: Profile, f: &FamTables<'_>, len: usize) -> u64 {
+    let b = match run {
+        Run::Digit => b'0',
+        Run::Byte(b) => b,
+    };
+    let _ = profile;
+    Run::for_rate(f.repeat_rate(b), len)
 }
 
 #[inline(always)]
@@ -653,7 +662,7 @@ fn run_candidate(bytes: &[u8], profile: Profile) -> Option<Run> {
 }
 
 #[inline]
-fn unicode_run(text: &str, profile: Profile, coverage: usize) -> Option<u64> {
+fn unicode_run(text: &str, profile: Profile, full_check: bool) -> Option<u64> {
     let first = text.chars().next()?;
     let w = first.len_utf8();
     let b = text.as_bytes();
@@ -663,19 +672,22 @@ fn unicode_run(text: &str, profile: Profile, coverage: usize) -> Option<u64> {
         if b.get(w..2 * w) != Some(prefix) || !n.is_multiple_of(w) || &b[n - w..] != prefix {
             return None;
         }
-        if n == coverage {
+        if full_check {
             if b[w..] != b[..n - w] {
                 return None;
             }
         } else {
-            let count = coverage / 64;
-            for i in 0..count {
-                let at = 64 * i + 2 * offset((n - coverage) / 2, i, count);
+            const PROBES: usize = 64;
+            let slack = (n - 64) / 2;
+            for i in 0..PROBES {
+                let at = 64 * i + (paired_offset(2 * slack, i, PROBES) & !1);
                 let start = if i == 0 { at } else { at - 2 };
-                let chunk = &b[start..at + 64];
-                let pos = start % w;
-                if chunk[..w] != b[pos..pos + w] || chunk[w..] != chunk[..chunk.len() - w] {
-                    return None;
+                if at + 64 <= n {
+                    let chunk = &b[start..at + 64];
+                    let pos = start % w;
+                    if chunk[..w] != b[pos..pos + w] || chunk[w..] != chunk[..chunk.len() - w] {
+                        return None;
+                    }
                 }
             }
         }
@@ -690,347 +702,430 @@ fn finish64(total: i64, n: usize) -> u64 {
 }
 
 #[inline(always)]
+fn finish64_wide(total: i128, n: usize) -> u64 {
+    ((total + 32) >> 6).clamp(1, n as i128) as u64
+}
+
+#[inline(always)]
 fn finish4096(total: i128, n: usize) -> u64 {
     ((total + 2048) >> 12).clamp(1, n as i128) as u64
 }
 
 #[inline(always)]
-fn score_pairs(text: &str, profile: Profile, cap: usize, point_raw: impl Fn(u32) -> i64) -> u64 {
+fn load_u64(b: &[u8], pos: usize) -> u64 {
+    u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap())
+}
+
+// One bit per ASCII space, in byte order.
+#[inline(always)]
+fn spaces(word: u64) -> u64 {
+    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let x = word ^ 0x2020_2020_2020_2020;
+    let bits = !(((x & LOW) + LOW) | x | LOW);
+    bits.wrapping_mul(0x0002_0408_1020_4081) >> 56
+}
+
+/// Score `Pair2 + Four64` across a contiguous slice starting with 1 left-context byte
+/// and ending with at least 2 right-context bytes (scores `pairs = (chunk.len() - 2) / 2` pairs).
+#[inline(always)]
+fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
+    let mut sum = 0i64;
+    let mut pairs = 0i64;
+    while b.len() >= 20 {
+        for j in 0..4 {
+            let w = load_u64(b, j * 4);
+            sum += f.pf_raw_64(w as u32) + f.pf_raw_64((w >> 16) as u32);
+        }
+        pairs += 8;
+        b = &b[16..];
+    }
+    while let Some(w) = b.first_chunk::<4>() {
+        sum += f.pf_raw_64(u32::from_le_bytes(*w));
+        pairs += 1;
+        b = &b[2..];
+    }
+    sum - 128 * pairs
+}
+
+/// Score `<=128`-byte strings using `Words128K` space-delimited lookup with
+/// dual-alignment `Pair2 + Four64 + ShortTri32` fallback.
+#[inline]
+fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
+    let n = b.len();
+    let mut pad = [255u8; SHORT + 16];
+    pad[8..8 + n].copy_from_slice(b);
+    let tri = f.tri();
+    let words = f.words();
+    let mut start = 0usize;
+    let mut sum = 0i64;
+    let score_seg = |s: usize, e: usize| -> i64 {
+        let len = e - s;
+        if len <= 16 {
+            let shift = 8 * 8usize.saturating_sub(len);
+            let head = load_u64(&pad, s + 8) & (u64::MAX >> shift);
+            let tail = load_u64(&pad, e) >> shift;
+            let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+            let h = x.wrapping_mul(MULT64);
+            let h = h ^ (h >> 31);
+            if let Some(known) = f.known_word(h, words) {
+                return i64::from(known) * 128;
+            }
+        }
+        let mut acc = 0i64;
+        for i in s..e {
+            let x = u32::from_le_bytes(pad[i + 7..i + 11].try_into().unwrap());
+            acc += f.pft_64(x, tri);
+        }
+        acc + 64 * i64::from(e == n)
+    };
+    for offset in (0..n).step_by(64) {
+        let mut mask = 0u64;
+        for j in 0..8 {
+            mask |= spaces(load_u64(&pad, 8 + offset + 8 * j)) << (8 * j);
+        }
+        if offset == 0 {
+            mask &= !1;
+        }
+        while mask != 0 {
+            let end = offset + mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            sum += score_seg(start, end);
+            start = end;
+        }
+    }
+    sum += score_seg(start, n);
+    ((sum + 64) >> 7).clamp(1, n as i64) as u64
+}
+
+/// Score `129..=512`-byte strings unsampled with `Pair2 + Four64 + ShortTri32`.
+#[inline]
+fn score_medium_pft(b: &[u8], f: &FamTables<'_>) -> u64 {
+    let n = b.len();
+    let tri = f.tri();
+    let at = |i: usize| b.get(i).copied().unwrap_or(255);
+    let mut sum = f.pft_64(u32::from_le_bytes([255, b[0], at(1), at(2)]), tri);
+    let mut i = 2usize;
+    while i + 2 < n {
+        let x = u32::from_le_bytes(b[i - 1..i + 3].try_into().unwrap());
+        sum += f.pft_64(x, tri);
+        i += 2;
+    }
+    while i < n {
+        let x = u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]);
+        sum += f.pft_64(x, tri);
+        i += 2;
+    }
+    finish64(sum, n)
+}
+
+#[inline(always)]
+fn ends_pf(b: &[u8], body: usize, f: &FamTables<'_>) -> i64 {
+    let at = |i: usize| b.get(i).copied().unwrap_or(255);
+    let mut sum = f.pf_64(u32::from_le_bytes([255, b[0], at(1), at(2)]));
+    let mut idx = 2 * body + 2;
+    while idx < b.len() {
+        sum += f.pf_64(u32::from_le_bytes([
+            b[idx - 1],
+            b[idx],
+            at(idx + 1),
+            at(idx + 2),
+        ]));
+        idx += 2;
+    }
+    sum
+}
+
+/// Exact unsampled Stage-1 `Pair2 + Four64` across every byte (matches `Stream` & `Fragment`).
+#[inline]
+fn score_full(text: &str, profile: Profile, f: &FamTables<'_>) -> u64 {
+    let b = text.as_bytes();
+    let n = b.len();
+    if !b[0].is_ascii()
+        && let Some(v) = unicode_run(text, profile, true)
+    {
+        return v;
+    }
+    if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
+        return run_for_profile(r, profile, f, n);
+    }
+    if n < 8 {
+        let at = |i: usize| b.get(i).copied().unwrap_or(255);
+        let mut sum = 0i64;
+        let mut i = 0;
+        while i < n {
+            let left = if i == 0 { 255 } else { b[i - 1] };
+            sum += f.pf_64(u32::from_le_bytes([left, b[i], at(i + 1), at(i + 2)]));
+            i += 2;
+        }
+        return finish64(sum, n);
+    }
+    let body = (n - 6) / 2;
+    let mut total = i128::from(ends_pf(b, body, f));
+    // Chunk interior so i64 subtotals never overflow even on multi-GiB slices.
+    const CHUNK: usize = 1 << 24;
+    let mut pos = 0;
+    let end = 2 * body;
+    while pos < end {
+        let stop = (pos + CHUNK).min(end);
+        total += i128::from(score_contiguous_pf(&b[pos + 1..stop + 3], f));
+        pos = stop;
+    }
+    finish64_wide(total, n)
+}
+
+/// Fast/Tiny mode (`512 B` or `2,048 B` cap) using grouped single-buffer reads + block runs.
+#[inline]
+fn score_fast(text: &str, profile: Profile, f: &FamTables<'_>, cap: usize) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(3) / 2;
     let take = cap / 2;
-    let coverage = if body <= take { n } else { cap };
+    if body <= take {
+        return score_full(text, profile, f);
+    }
     if !b[0].is_ascii()
-        && let Some(v) = unicode_run(text, profile, coverage)
+        && let Some(v) = unicode_run(text, profile, false)
     {
         return v;
     }
-    let mut run = run_candidate(b, profile);
-    if body <= take
-        && let Some(r) = run.filter(|r| r.matches(b))
-    {
-        return run_for_profile(r, profile, n);
-    }
-
-    let at = |i: usize| b.get(i).copied().unwrap_or(255);
-    let mut ends = point_raw(u32::from_le_bytes([255, b[0], at(1), at(2)])) - 128;
-    if n >= 3 {
-        let j = (n - 1) & !1;
-        ends += point_raw(u32::from_le_bytes([b[j - 1], b[j], at(j + 1), 255])) - 128;
-    }
-    let window = |mut chunk: &[u8]| {
-        let mut sum = 0i64;
-        let mut pairs = 0i64;
-        while chunk.len() >= 18 {
-            for j in 0..8 {
-                let i = 2 * j;
-                sum += point_raw(u32::from_le_bytes(chunk[i..i + 4].try_into().unwrap()));
-            }
-            pairs += 8;
-            chunk = &chunk[16..];
-        }
-        while let Some(w) = chunk.first_chunk::<4>() {
-            sum += point_raw(u32::from_le_bytes(*w));
-            pairs += 1;
-            chunk = &chunk[2..];
-        }
-        sum - 128 * pairs
-    };
-    if body <= take {
-        return finish64(ends + window(&b[1..]), n);
-    }
-
     let count = cap / 32;
     let slack = body - take;
-    run = run.filter(|r| r.matches(&b[..3]) && r.matches(&b[n - 3..]));
-    if let Some(r) = run.filter(|r| {
-        (0..count).all(|i| {
-            let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
-            r.matches(&b[start..start + 34])
-        })
+    if let Some(r) = run_candidate(b, profile).filter(|r| {
+        r.matches(&b[..3])
+            && r.matches(&b[n - 3..])
+            && (0..count).all(|i| {
+                let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
+                r.matches(&b[start..start + 34])
+            })
     }) {
-        return run_for_profile(r, profile, n);
+        return run_for_profile(r, profile, f, n);
     }
     const GROUP: usize = 16;
-    let mut sum = 0i64;
-    let mut rows = [[0u8; 34]; GROUP];
+    let var_dig = variable_digits(profile);
+    let mut sum64 = 0i64;
+    let mut sum4096 = 0i64;
+    let mut rows = [[0u8; 36]; GROUP];
+    let at = |i: usize| b.get(i).copied().unwrap_or(255);
+    let mut ends = f.pf_64(u32::from_le_bytes([255, b[0], at(1), at(2)]));
+    let j = (n - 1) & !1;
+    ends += f.pf_64(u32::from_le_bytes([b[j - 1], b[j], at(j + 1), 255]));
     for base in (0..count).step_by(GROUP) {
-        for (j, row) in rows.iter_mut().enumerate() {
-            let i = base + j;
+        for (lane, row) in rows.iter_mut().enumerate() {
+            let i = base + lane;
             let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
-            *row = *b[start..].first_chunk().unwrap();
+            if start + 36 <= n {
+                *row = *b[start..].first_chunk().unwrap();
+            } else {
+                row[..34].copy_from_slice(&b[start..start + 34]);
+                row[34] = 255;
+                row[35] = 255;
+            }
         }
         for row in &rows {
-            for k in 0..16 {
-                let o = 2 * k;
-                sum += point_raw(u32::from_le_bytes(row[o..o + 4].try_into().unwrap()));
+            let b0 = row[0];
+            if b0 < 128
+                && !(var_dig && b0.is_ascii_digit())
+                && row[16] == b0
+                && row[32] == b0
+                && row[..34].iter().all(|&c| c == b0)
+            {
+                sum4096 += 32 * i64::from(f.repeat_rate(b0));
+            } else {
+                for k in 0..8 {
+                    let w = load_u64(row, k * 4);
+                    sum64 += f.pf_raw_64(w as u32) + f.pf_raw_64((w >> 16) as u32);
+                }
+                sum64 -= 16 * 128;
             }
         }
     }
-    sum -= 128 * (count as i64 * 16);
-    let total = i128::from(ends) * 64 + i128::from(sum) * 64 * body as i128 / take as i128;
+    let sample4096 = (sum64 << 6) + sum4096;
+    let total = i128::from(ends) * 64 + i128::from(sample4096) * body as i128 / take as i128;
     finish4096(total, n)
 }
 
-#[inline(always)]
-fn section_full_acc<const PAIRS: usize>(
-    mut b: &[u8],
-    f: &FamTables<'_>,
-    six: &mut [i32; 5],
-) -> i64 {
-    let mut bsum = 0i64;
-    let mut n_pairs = 0i64;
-    while b.len() >= 2 * PAIRS + 6 {
-        for i in 0..PAIRS {
-            let start = i * 2;
-            let w = u64::from_le_bytes(b[start..start + 8].try_into().unwrap());
-            bsum += f.ptf_raw_64((w >> 8) as u32);
-            FamTables::six_acc(w, six);
-        }
-        n_pairs += PAIRS as i64;
-        b = &b[2 * PAIRS..];
-    }
-    while let Some(word) = b.first_chunk::<8>() {
-        let w = u64::from_le_bytes(*word);
-        bsum += f.ptf_raw_64((w >> 8) as u32);
-        FamTables::six_acc(w, six);
-        n_pairs += 1;
-        b = &b[2..];
-    }
-    bsum - 128 * n_pairs
-}
-
-#[inline(always)]
-fn section_full_4096<const PAIRS: usize>(b: &[u8], f: &FamTables<'_>) -> i64 {
-    let mut six = [0i32; 5];
-    let bsum = section_full_acc::<PAIRS>(b, f, &mut six);
-    (bsum << 6) + f.dot_m6(six)
-}
-
-/// Score `Pair + Tri + Four` only (no 6-byte lookups), hoisted bias.
-#[inline(always)]
-fn section_ptf_64(mut b: &[u8], f: &FamTables<'_>) -> i64 {
-    let mut bsum = 0i64;
-    let mut n_pairs = 0i64;
-    while b.len() >= 22 {
-        for i in 0..8 {
-            let s = i * 2 + 1;
-            bsum += f.ptf_raw_64(u32::from_le_bytes(b[s..s + 4].try_into().unwrap()));
-        }
-        n_pairs += 8;
-        b = &b[16..];
-    }
-    while let Some(word) = b.first_chunk::<8>() {
-        bsum += f.ptf_raw_64((u64::from_le_bytes(*word) >> 8) as u32);
-        n_pairs += 1;
-        b = &b[2..];
-    }
-    bsum - 128 * n_pairs
-}
-
-/// Score `Pair + Tri + Four` on every pair and phase-rotated 1-in-4 `Six` (`4×` weighted)
-/// across each 8-pair (16-byte) block, rotating the `Six` phase `(0, 1, 2, 3)` across
-/// consecutive blocks to break any 4/8/16-byte periodicity and overlap L3 latency with L1/L2.
-/// Any trailing `< 8` pairs receive exact `1×` `Six` so short remainders stay unbiased.
-#[inline(always)]
-fn section_selective_acc(
-    mut b: &[u8],
-    f: &FamTables<'_>,
-    mut block: usize,
-    six4: &mut [i32; 5],
-) -> (i64, i64) {
-    let mut bsum = 0i64;
-    let mut tail_six = 0i64;
-    let mut n_pairs = 0i64;
-    while b.len() >= 22 {
-        let p = block & 3;
-        let o0 = p * 2;
-        let o1 = (p + 4) * 2;
-        FamTables::six_acc(u64::from_le_bytes(b[o0..o0 + 8].try_into().unwrap()), six4);
-        FamTables::six_acc(u64::from_le_bytes(b[o1..o1 + 8].try_into().unwrap()), six4);
-        for i in 0..8 {
-            let s = i * 2 + 1;
-            bsum += f.ptf_raw_64(u32::from_le_bytes(b[s..s + 4].try_into().unwrap()));
-        }
-        n_pairs += 8;
-        block += 1;
-        b = &b[16..];
-    }
-    while let Some(word) = b.first_chunk::<8>() {
-        let w = u64::from_le_bytes(*word);
-        bsum += f.ptf_raw_64((w >> 8) as u32);
-        tail_six += f.six_4096(w);
-        n_pairs += 1;
-        b = &b[2..];
-    }
-    (bsum - 128 * n_pairs, tail_six)
-}
-
-#[inline(always)]
-fn endpoints_wide(b: &[u8], body: usize, f: &FamTables<'_>) -> i64 {
-    let n = b.len() - 2 * body;
-    let (first, mut last) = if let Some(start) = b.first_chunk::<8>() {
-        let end = u64::from_le_bytes(*b.last_chunk::<8>().unwrap());
-        (u64::from_le_bytes(*start), !(!end >> (8 * (8 - n))))
-    } else {
-        let mut pad = [255; 8];
-        pad[..n].copy_from_slice(b);
-        let word = u64::from_le_bytes(pad);
-        (word, word)
-    };
-    let mut bsum = 0i64;
-    let mut six = [0i32; 5];
-    let w0 = (first << 16) | 65535;
-    bsum += f.ptf_64((w0 >> 8) as u32);
-    FamTables::six_acc(w0, &mut six);
-    for _ in 1..n.div_ceil(2) {
-        bsum += f.ptf_64((last >> 8) as u32);
-        FamTables::six_acc(last, &mut six);
-        last = (last >> 16) | 0xffff_0000_0000_0000;
-    }
-    (bsum << 6) + f.dot_m6(six)
-}
-
+/// Grouped 64-block staged sampling for 32-byte strata (`4 KiB`, `8 KiB`, `16 KiB`).
 #[inline]
-fn score_wide(
-    text: &str,
+fn sample_blocks32(
+    b: &[u8],
+    slack: usize,
+    count: usize,
     profile: Profile,
     f: &FamTables<'_>,
-    force_full: bool,
-    selective_six: bool,
-) -> u64 {
-    const WIDTH: usize = 32;
+) -> i64 {
+    const BLOCK: usize = 32;
+    const GROUP: usize = 64;
+    debug_assert!(count.is_multiple_of(GROUP));
+    let var_dig = variable_digits(profile);
+    let mut sum64 = 0i64;
+    let mut sum4096 = 0i64;
+    let mut keys = [[0u8; BLOCK + 4]; GROUP];
+    for start in (0..count).step_by(GROUP) {
+        for (j, row) in keys.iter_mut().enumerate() {
+            let i = start + j;
+            let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
+            *row = *b[at..].first_chunk().unwrap();
+        }
+        for row in &keys {
+            let b0 = row[0];
+            if b0 < 128
+                && !(var_dig && b0.is_ascii_digit())
+                && row[16] == b0
+                && row[32] == b0
+                && row[..BLOCK + 2].iter().all(|&c| c == b0)
+            {
+                sum4096 += (BLOCK as i64) * i64::from(f.repeat_rate(b0));
+            } else {
+                for lane in 0..BLOCK / 4 {
+                    let w = load_u64(row, lane * 4);
+                    sum64 += f.pf_raw_64(w as u32) + f.pf_raw_64((w >> 16) as u32);
+                }
+                sum64 -= (BLOCK as i64 / 2) * 128;
+            }
+        }
+    }
+    (sum64 << 6) + sum4096
+}
+
+/// Grouped 64-block staged sampling for 16-byte strata (`mix24` 24 KiB or `Balanced` 32 KiB >= 128 KiB).
+#[inline]
+fn sample_blocks16<const WINDOWS: usize>(
+    b: &[u8],
+    slack: usize,
+    fractions: &[u64; WINDOWS],
+    profile: Profile,
+    f: &FamTables<'_>,
+) -> i64 {
+    const WIDTH: usize = 16;
+    const GROUP: usize = 64;
+    const {
+        assert!(WINDOWS.is_multiple_of(GROUP));
+    }
+    let var_dig = variable_digits(profile);
+    let mut sum64 = 0i64;
+    let mut sum4096 = 0i64;
+    let mut rows = [[0u8; WIDTH + 4]; GROUP];
+    let (groups, _) = fractions.as_chunks::<GROUP>();
+    for (block, fracs) in groups.iter().enumerate() {
+        for j in 0..GROUP {
+            let i = block * GROUP + j;
+            let extra = frac_even_byte(fracs[j], slack);
+            let at = 1 + WIDTH * i + extra;
+            rows[j] = *b[at..].first_chunk().unwrap();
+        }
+        for row in &rows {
+            let b0 = row[0];
+            if b0 < 128
+                && !(var_dig && b0.is_ascii_digit())
+                && row[8] == b0
+                && row[16] == b0
+                && row[..WIDTH + 2].iter().all(|&c| c == b0)
+            {
+                sum4096 += (WIDTH as i64) * i64::from(f.repeat_rate(b0));
+            } else {
+                for lane in 0..WIDTH / 4 {
+                    let w = load_u64(row, lane * 4);
+                    sum64 += f.pf_raw_64(w as u32) + f.pf_raw_64((w >> 16) as u32);
+                }
+                sum64 -= (WIDTH as i64 / 2) * 128;
+            }
+        }
+    }
+    (sum64 << 6) + sum4096
+}
+
+/// Main `Mode::Selective` and `Mode::Balanced` scorer.
+#[inline]
+fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(6) / 2;
-    let cap = budget(n);
-    let take = cap / 2;
-    let unsampled = force_full || body <= take;
-    let coverage = if unsampled { n } else { cap };
-    if !b[0].is_ascii()
-        && let Some(v) = unicode_run(text, profile, coverage)
-    {
-        return v;
-    }
-    let run = run_candidate(b, profile);
-    if unsampled {
-        if let Some(r) = run.filter(|r| r.matches(b)) {
-            return run_for_profile(r, profile, n);
+    if n >= 131_072 {
+        if !b[0].is_ascii()
+            && let Some(v) = unicode_run(text, profile, false)
+        {
+            return v;
         }
-        let mut total = i128::from(endpoints_wide(b, body, f));
-        let interior_end = 2 * body;
-        if selective_six {
-            // Piecewise-continuous Selective:
-            //   [0..128 B]    : full Pair + Tri + Four + Six (exact short-prompt precision)
-            //   [128..512 B]  : Pair + Tri + Four only (avoids 4x Six variance & L3 misses)
-            //   [512..4103 B] : Pair + Tri + Four + phase-rotated 1-in-4 Six
-            let p1 = 128usize.min(interior_end);
-            let p2 = 512usize.min(interior_end);
-            let mut bsum = 0i64;
-            let mut six1 = [0i32; 5];
-            if p1 > 0 {
-                bsum += section_full_acc::<8>(&b[..p1 + 6], f, &mut six1);
-            }
-            if p2 > p1 {
-                bsum += section_ptf_64(&b[p1..p2 + 6], f);
-            }
-            if interior_end > p2 {
-                let mut six4 = [0i32; 5];
-                let (bs, tail_six) =
-                    section_selective_acc(&b[p2..interior_end + 6], f, 0, &mut six4);
-                total +=
-                    i128::from(((bsum + bs) << 6) + f.dot_m6(six1) + 4 * f.dot_m6(six4) + tail_six);
-            } else {
-                total += i128::from((bsum << 6) + f.dot_m6(six1));
-            }
-            return finish4096(total, n);
+        let pairs = if balanced {
+            BAL32_BYTES / 2
+        } else {
+            MIX24_BYTES / 2
+        };
+        let slack = body - pairs;
+        if let Some(r) = run_candidate(b, profile).filter(|r| {
+            r.matches(&b[..6])
+                && r.matches(&b[n - 7..])
+                && (0..64).all(|k| {
+                    let at = if balanced {
+                        let idx = k * 32;
+                        1 + 16 * idx + frac_even_byte(BAL32_FRACTIONS[idx], slack)
+                    } else {
+                        let idx = k * 24;
+                        1 + 16 * idx + frac_even_byte(MIX24_FRACTIONS[idx], slack)
+                    };
+                    r.matches(&b[at..at + 18])
+                })
+        }) {
+            return run_for_profile(r, profile, f, n);
         }
-        // Chunk at 1 MiB (512K pairs) so inner i32 Six accumulators never overflow.
-        const BLOCK: usize = 1 << 20;
-        let mut pos = 0;
-        while pos < interior_end {
-            let stop = (pos + BLOCK).min(interior_end);
-            let slice = &b[pos..stop + 6];
-            let mut six = [0i32; 5];
-            let bsum = section_full_acc::<8>(slice, f, &mut six);
-            total += i128::from((bsum << 6) + f.dot_m6(six));
-            pos = stop;
-        }
+        let sample4096 = if balanced {
+            sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, profile, f)
+        } else {
+            sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, profile, f)
+        };
+        let total = i128::from(ends_pf(b, body, f)) * 64
+            + i128::from(sample4096) * body as i128 / pairs as i128;
         return finish4096(total, n);
     }
 
-    let count = cap / WIDTH;
+    let cap = if balanced {
+        if n < 32_768 { 8192 } else { 16_384 }
+    } else if n < 32_768 {
+        4096
+    } else {
+        8192
+    };
+    let take = cap / 2;
+    if body <= take {
+        if !b[0].is_ascii()
+            && let Some(v) = unicode_run(text, profile, true)
+        {
+            return v;
+        }
+        if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
+            return run_for_profile(r, profile, f, n);
+        }
+        if n <= SHORT {
+            return score_short_words(b, f);
+        }
+        if n <= MEDIUM_TRI {
+            return score_medium_pft(b, f);
+        }
+        let total = i128::from(ends_pf(b, body, f))
+            + i128::from(score_contiguous_pf(&b[1..2 * body + 3], f));
+        return finish64_wide(total, n);
+    }
+
+    if !b[0].is_ascii()
+        && let Some(v) = unicode_run(text, profile, false)
+    {
+        return v;
+    }
+    let count = cap / 32;
     let slack = body - take;
-    if let Some(r) = run.filter(|r| {
+    if let Some(r) = run_candidate(b, profile).filter(|r| {
         r.matches(&b[..6])
             && r.matches(&b[n - 7..])
             && (0..count).all(|i| {
-                let pos = WIDTH * i + (paired_offset(2 * slack, i, count) & !1);
-                r.matches(&b[pos..pos + WIDTH + 6])
+                let at = 32 * i + (paired_offset(2 * slack, i, count) & !1);
+                r.matches(&b[at..at + 38])
             })
     }) {
-        return run_for_profile(r, profile, n);
+        return run_for_profile(r, profile, f, n);
     }
-    const GROUP: usize = 32;
-    let mut rows = [[0u8; WIDTH + 6]; GROUP];
-    let sum: i64 = if selective_six {
-        let mut bsum = 0i64;
-        let mut six4 = [0i32; 5];
-        for base in (0..count).step_by(GROUP) {
-            for (j, row) in rows.iter_mut().enumerate() {
-                let i = base + j;
-                let pos = WIDTH * i + (paired_offset(2 * slack, i, count) & !1);
-                *row = *b[pos..].first_chunk().unwrap();
-            }
-            for [even, odd] in rows.as_chunks::<2>().0 {
-                for o in [0usize, 8, 18, 26] {
-                    FamTables::six_acc(
-                        u64::from_le_bytes(even[o..o + 8].try_into().unwrap()),
-                        &mut six4,
-                    );
-                }
-                for k in 0..16 {
-                    let s = k * 2 + 1;
-                    bsum += f.ptf_raw_64(u32::from_le_bytes(even[s..s + 4].try_into().unwrap()));
-                }
-                for o in [4usize, 12, 22, 30] {
-                    FamTables::six_acc(
-                        u64::from_le_bytes(odd[o..o + 8].try_into().unwrap()),
-                        &mut six4,
-                    );
-                }
-                for k in 0..16 {
-                    let s = k * 2 + 1;
-                    bsum += f.ptf_raw_64(u32::from_le_bytes(odd[s..s + 4].try_into().unwrap()));
-                }
-            }
-        }
-        bsum -= 128 * (count as i64 * 16);
-        (bsum << 6) + 4 * f.dot_m6(six4)
-    } else {
-        let mut bsum = 0i64;
-        let mut six = [0i32; 5];
-        for base in (0..count).step_by(GROUP) {
-            for (j, row) in rows.iter_mut().enumerate() {
-                let i = base + j;
-                let pos = WIDTH * i + (paired_offset(2 * slack, i, count) & !1);
-                *row = *b[pos..].first_chunk().unwrap();
-            }
-            for row in &rows {
-                for k in 0..16 {
-                    let o = k * 2;
-                    let w = u64::from_le_bytes(row[o..o + 8].try_into().unwrap());
-                    bsum += f.ptf_raw_64((w >> 8) as u32);
-                    FamTables::six_acc(w, &mut six);
-                }
-            }
-        }
-        bsum -= 128 * (count as i64 * 16);
-        (bsum << 6) + f.dot_m6(six)
-    };
+    let sample4096 = sample_blocks32(b, slack, count, profile, f);
     let total =
-        i128::from(endpoints_wide(b, body, f)) + i128::from(sum) * body as i128 / take as i128;
+        i128::from(ends_pf(b, body, f)) * 64 + i128::from(sample4096) * body as i128 / take as i128;
     finish4096(total, n)
 }
 
@@ -1083,11 +1178,12 @@ impl Pattern {
 
     #[inline]
     fn count(self, profile: Profile, len: usize) -> Option<u64> {
+        let f = FamTables::for_profile(profile);
         match self {
-            Self::Digit => Some(run_for_profile(Run::Digit, profile, len)),
+            Self::Digit => Some(run_for_profile(Run::Digit, profile, &f, len)),
             Self::Byte(b) => {
                 if len >= 2 || b.is_ascii_digit() {
-                    Some(run_for_profile(Run::Byte(b), profile, len))
+                    Some(run_for_profile(Run::Byte(b), profile, &f, len))
                 } else {
                     None
                 }
@@ -1101,28 +1197,34 @@ impl Pattern {
 }
 
 #[inline(always)]
-fn read6(slice: &[u8]) -> u64 {
-    u64::from_le_bytes([
-        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], 0, 0,
-    ])
+fn suffix3(previous: [u8; 3], input: &[u8]) -> [u8; 3] {
+    match input {
+        [.., a, b, c] => [*a, *b, *c],
+        [a, b] => [previous[2], *a, *b],
+        [a] => [previous[1], previous[2], *a],
+        [] => previous,
+    }
 }
 
 // =========================================================================
-// Zero-allocation append-only Stream (bit-exact with Mode::Full)
+// Zero-allocation append-only Stream (bit-exact with Mode::Full + O(1) resume)
 // =========================================================================
 
 /// Append-only streaming token estimator with zero heap allocation.
 ///
-/// Copying a `Stream` creates an instant checkpoint. Its count matches
-/// [`Mode::Full`] bit-for-bit regardless of how the UTF-8 input is chunked.
+/// Copying a `Stream` creates an instant checkpoint. When started empty, its count
+/// matches [`Mode::Full`] bit-for-bit regardless of how the UTF-8 input is chunked.
+/// Use [`Stream::resume`] (or [`Estimator::resume`]) to seed a stream in O(1) time
+/// from an externally known prefix count by reading only the final three bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct Stream {
     profile: Profile,
-    total: i128,
+    units: i128,
     bytes: usize,
-    tail: [u8; 7],
-    tail_len: u8,
+    prefix: usize,
+    tail: [u8; 3],
     pattern: Option<Pattern>,
+    seeded: bool,
 }
 
 impl Default for Stream {
@@ -1156,12 +1258,57 @@ impl Stream {
     pub const fn from_profile(profile: Profile) -> Self {
         Self {
             profile,
-            total: 0,
+            units: 0,
             bytes: 0,
-            tail: [255, 255, 0, 0, 0, 0, 0],
-            tail_len: 2,
+            prefix: 0,
+            tail: [255; 3],
             pattern: None,
+            seeded: false,
         }
+    }
+
+    /// Resume a model-agnostic stream in O(1) time from a known raw-prefix token count.
+    pub fn resume_universal(prefix: &str, known_tokens: u64) -> Option<Self> {
+        Self::resume_from_profile(Profile::Universal, prefix, known_tokens)
+    }
+
+    /// Strictly resolve a model/family and resume a stream in O(1) time from a known count.
+    pub fn resume(
+        model: &str,
+        prefix: &str,
+        known_tokens: u64,
+    ) -> Result<Option<Self>, UnknownModel> {
+        Profile::resolve(model).map(|p| Self::resume_from_profile(p, prefix, known_tokens))
+    }
+
+    /// Flexibly resolve a model name (falling back to [`Profile::Universal`]) and resume in O(1).
+    pub fn resume_for_model(model: &str, prefix: &str, known_tokens: u64) -> Option<Self> {
+        Self::resume_from_profile(Profile::resolve_loose(model), prefix, known_tokens)
+    }
+
+    /// Resume a stream for a resolved family in O(1) time from a known count.
+    pub fn resume_from_family(family: Family, prefix: &str, known_tokens: u64) -> Option<Self> {
+        Self::resume_from_profile(Profile::Family(family), prefix, known_tokens)
+    }
+
+    /// Resume a stream for a resolved [`Profile`] in O(1) time from a known count.
+    ///
+    /// Reads only `prefix.len()` and at most its final three UTF-8 bytes. Returns
+    /// `None` if `prefix.is_empty()` disagrees with `known_tokens == 0` or if
+    /// `known_tokens > prefix.len() as u64`.
+    pub fn resume_from_profile(profile: Profile, prefix: &str, known_tokens: u64) -> Option<Self> {
+        if prefix.is_empty() != (known_tokens == 0) || known_tokens > prefix.len() as u64 {
+            return None;
+        }
+        Some(Self {
+            profile,
+            units: i128::from(known_tokens) * 64,
+            bytes: prefix.len(),
+            prefix: prefix.len(),
+            tail: suffix3([255; 3], prefix.as_bytes()),
+            pattern: None,
+            seeded: true,
+        })
     }
 
     /// Profile associated with this stream.
@@ -1174,7 +1321,7 @@ impl Stream {
         self.profile.family()
     }
 
-    /// Total UTF-8 bytes pushed so far.
+    /// Total UTF-8 bytes accumulated so far (including any resumed prefix).
     pub const fn total_bytes(&self) -> usize {
         self.bytes
     }
@@ -1187,68 +1334,67 @@ impl Stream {
             return Some(self.tokens());
         }
         let new_bytes = self.bytes.checked_add(chunk.len())?;
-        if self.bytes == 0 {
-            self.pattern = Pattern::initial(chunk, self.profile);
+        if !self.seeded {
+            if self.bytes == 0 {
+                self.pattern = Pattern::initial(chunk, self.profile);
+            }
+            self.pattern = self.pattern.filter(|p| p.matches(chunk));
         }
-        self.pattern = self.pattern.filter(|p| p.matches(chunk));
-        self.bytes = new_bytes;
 
+        let b = chunk.as_bytes();
         let f = FamTables::for_profile(self.profile);
-        let mut b = chunk.as_bytes();
-        let mut tlen = usize::from(self.tail_len);
+        let [a, p1, p2] = self.tail;
+        let (repair, left, data) = if self.bytes % 2 == 1 {
+            let second = b.get(1).copied().unwrap_or(255);
+            let change = f.pf_64(u32::from_le_bytes([p1, p2, b[0], second]))
+                - f.pf_64(u32::from_le_bytes([p1, p2, 255, 255]));
+            (change, b[0], &b[1..])
+        } else if self.bytes == 0 {
+            (0, 255, b)
+        } else {
+            let change = f.pf_64(u32::from_le_bytes([a, p1, p2, b[0]]))
+                - f.pf_64(u32::from_le_bytes([a, p1, p2, 255]));
+            (change, p2, b)
+        };
 
-        // Drain into the 6-byte sliding window until aligned at tlen == 4 for bulk scan.
-        while !b.is_empty() && !(tlen == 4 && b.len() >= 12) {
-            let need = 6 - tlen;
-            let take = need.min(b.len());
-            self.tail[tlen..tlen + take].copy_from_slice(&b[..take]);
-            tlen += take;
-            b = &b[take..];
-            if tlen == 6 {
-                self.total += i128::from(f.full_4096(read6(&self.tail)));
-                self.tail.copy_within(2..6, 0);
-                tlen = 4;
+        let mut delta = i128::from(repair);
+        if !data.is_empty() {
+            if data.len() < 8 {
+                let mut pad = [255u8; 10];
+                pad[0] = left;
+                pad[1..1 + data.len()].copy_from_slice(data);
+                for i in (0..data.len()).step_by(2) {
+                    delta +=
+                        i128::from(f.pf_64(u32::from_le_bytes(pad[i..i + 4].try_into().unwrap())));
+                }
+            } else {
+                let body = (data.len() - 6) / 2;
+                let at = |j: usize| data.get(j).copied().unwrap_or(255);
+                delta += i128::from(f.pf_64(u32::from_le_bytes([left, data[0], data[1], data[2]])));
+                let mut idx = 2 * body + 2;
+                while idx < data.len() {
+                    delta += i128::from(f.pf_64(u32::from_le_bytes([
+                        data[idx - 1],
+                        data[idx],
+                        at(idx + 1),
+                        at(idx + 2),
+                    ])));
+                    idx += 2;
+                }
+                const CHUNK: usize = 1 << 24;
+                let mut pos = 0;
+                let end = 2 * body;
+                while pos < end {
+                    let stop = (pos + CHUNK).min(end);
+                    delta += i128::from(score_contiguous_pf(&data[pos + 1..stop + 3], &f));
+                    pos = stop;
+                }
             }
         }
 
-        // Bulk fast path: tlen == 4 and b.len() >= 12.
-        if tlen == 4 && b.len() >= 12 {
-            let bridge = [
-                self.tail[0],
-                self.tail[1],
-                self.tail[2],
-                self.tail[3],
-                b[0],
-                b[1],
-                b[2],
-                b[3],
-            ];
-            let bw = u64::from_le_bytes(bridge);
-            self.total += i128::from(f.full_4096(bw));
-            self.total += i128::from(f.full_4096(bw >> 16));
-
-            // Score all complete 6-byte windows starting on even offsets inside `b`.
-            const BLOCK: usize = 1 << 20;
-            let complete = (b.len() - 4) / 2;
-            let fast_pairs = b.len().saturating_sub(6) / 2;
-            let mut pos = 0;
-            let fast_end = 2 * fast_pairs;
-            while pos < fast_end {
-                let stop = (pos + BLOCK).min(fast_end);
-                self.total += i128::from(section_full_4096::<8>(&b[pos..stop + 6], &f));
-                pos = stop;
-            }
-            // If `b` ended with one final 6-byte window not covered by 8-byte loads:
-            if fast_pairs < complete {
-                let last_start = 2 * fast_pairs;
-                self.total += i128::from(f.full_4096(read6(&b[last_start..last_start + 6])));
-            }
-            let rem = &b[2 * complete..];
-            self.tail[..rem.len()].copy_from_slice(rem);
-            tlen = rem.len();
-        }
-
-        self.tail_len = tlen as u8;
+        self.units += delta;
+        self.tail = suffix3(self.tail, b);
+        self.bytes = new_bytes;
         Some(self.tokens())
     }
 
@@ -1258,22 +1404,15 @@ impl Stream {
         if self.bytes == 0 {
             return 0;
         }
-        if let Some(v) = self.pattern.and_then(|p| p.count(self.profile, self.bytes)) {
+        if !self.seeded
+            && let Some(v) = self.pattern.and_then(|p| p.count(self.profile, self.bytes))
+        {
             return v;
         }
-        let f = FamTables::for_profile(self.profile);
-        let tlen = usize::from(self.tail_len);
-        let mut pad = [255u8; 10];
-        pad[..tlen].copy_from_slice(&self.tail[..tlen]);
-        let mut sum = self.total;
-        let rem_windows = (tlen - 1) / 2;
-        for j in 0..rem_windows {
-            sum += i128::from(f.full_4096(read6(&pad[2 * j..2 * j + 6])));
-        }
-        finish4096(sum, self.bytes)
+        finish64_wide(self.units, self.bytes)
     }
 
-    /// Return the current estimate with full metadata (`Mode::Full`, unsampled).
+    /// Return the current estimate with full metadata (`Mode::Full`, unsampled for new bytes).
     #[inline]
     pub fn estimate(&self) -> Estimate {
         Estimate {
@@ -1282,7 +1421,7 @@ impl Stream {
             method: METHOD,
             family: self.profile,
             mode: Mode::Full,
-            sampled_bytes: self.bytes,
+            sampled_bytes: self.bytes - self.prefix,
             total_bytes: self.bytes,
         }
     }
@@ -1291,44 +1430,54 @@ impl Stream {
     #[inline]
     pub fn to_raw(&self) -> [u8; 40] {
         let mut out = [0u8; 40];
-        out[0..16].copy_from_slice(&self.total.to_le_bytes());
+        out[0..16].copy_from_slice(&self.units.to_le_bytes());
         out[16..24].copy_from_slice(&(self.bytes as u64).to_le_bytes());
+        out[24..32].copy_from_slice(&(self.prefix as u64).to_le_bytes());
         let (pk, pv) = encode_pattern(self.pattern);
-        out[24..28].copy_from_slice(&pv.to_le_bytes());
-        out[28] = pk;
-        out[29] = self.profile.index();
-        out[30] = self.tail_len;
-        out[31..38].copy_from_slice(&self.tail);
+        let packed = (pv & 0x001f_ffff) | (u32::from(pk) << 28) | (u32::from(self.seeded) << 30);
+        out[32..36].copy_from_slice(&packed.to_le_bytes());
+        out[36] = self.profile.index();
+        out[37..40].copy_from_slice(&self.tail);
         out
     }
 
     /// Restore a stream from its 40-byte layout, failing closed on any invalid field.
     #[inline]
     pub fn from_raw(raw: [u8; 40]) -> Option<Self> {
-        if raw[38..40] != [0, 0] {
-            return None;
-        }
-        let total = i128::from_le_bytes(raw[0..16].try_into().ok()?);
+        let units = i128::from_le_bytes(raw[0..16].try_into().ok()?);
         let bytes = usize::try_from(u64::from_le_bytes(raw[16..24].try_into().ok()?)).ok()?;
-        let pv = u32::from_le_bytes(raw[24..28].try_into().ok()?);
-        let pattern = decode_pattern(raw[28], pv)?;
-        let profile = Profile::from_index(raw[29])?;
-        let tail_len = raw[30];
-        if !(2..=5).contains(&tail_len) {
+        let prefix = usize::try_from(u64::from_le_bytes(raw[24..32].try_into().ok()?)).ok()?;
+        if prefix > bytes {
             return None;
         }
-        if bytes == 0 && (tail_len != 2 || total != 0 || pattern.is_some()) {
+        let packed = u32::from_le_bytes(raw[32..36].try_into().ok()?);
+        if (packed & 0x8fe0_0000) != 0 {
             return None;
         }
-        let mut tail = [0u8; 7];
-        tail.copy_from_slice(&raw[31..38]);
+        let pk = ((packed >> 28) & 3) as u8;
+        let seeded = ((packed >> 30) & 1) != 0;
+        let pv = packed & 0x001f_ffff;
+        let pattern = decode_pattern(pk, pv)?;
+        let profile = Profile::from_index(raw[36])?;
+        let mut tail = [0u8; 3];
+        tail.copy_from_slice(&raw[37..40]);
+        if !seeded && prefix != 0 {
+            return None;
+        }
+        if seeded && pattern.is_some() {
+            return None;
+        }
+        if bytes == 0 && (units != 0 || tail != [255; 3] || pattern.is_some()) {
+            return None;
+        }
         Some(Self {
             profile,
-            total,
+            units,
             bytes,
+            prefix,
             tail,
-            tail_len,
             pattern,
+            seeded,
         })
     }
 }
@@ -1346,8 +1495,8 @@ const fn encode_pattern(pattern: Option<Pattern>) -> (u8, u32) {
 #[inline]
 fn decode_pattern(kind: u8, val: u32) -> Option<Option<Pattern>> {
     match kind {
-        0 => Some(None),
-        1 => Some(Some(Pattern::Digit)),
+        0 if val == 0 => Some(None),
+        1 if val == 0 => Some(Some(Pattern::Digit)),
         2 if val <= 127 => Some(Some(Pattern::Byte(val as u8))),
         3 => char::from_u32(val).map(|ch| Some(Pattern::Scalar(ch))),
         _ => None,
@@ -1355,20 +1504,21 @@ fn decode_pattern(kind: u8, val: u32) -> Option<Option<Pattern>> {
 }
 
 // =========================================================================
-// Zero-allocation associative Fragment monoid (O(1) join & splice!)
+// Zero-allocation associative Fragment monoid (O(1) join, splice & averaged!)
 // =========================================================================
 
 /// Pre-scored reusable summary of a UTF-8 fragment (zero heap allocation).
 ///
-/// Joining two fragments runs in O(1) time (~20 ns regardless of length), is
-/// associative at both even and odd byte alignments, and produces counts
-/// bit-for-bit identical to [`Mode::Full`].
+/// Joining two fragments runs in O(1) time (~15 ns regardless of length), is
+/// associative at both even and odd byte alignments, and produces [`Self::tokens`]
+/// bit-for-bit identical to [`Mode::Full`]. Call [`Self::averaged_tokens`] for an
+/// O(1) parity-invariant count that eliminates odd-byte edit flicker.
 #[derive(Clone, Copy, Debug)]
 pub struct Fragment {
     profile: Profile,
     interior: [i128; 2],
-    head: [u8; 5],
-    tail: [u8; 5],
+    head: [u8; 3],
+    tail: [u8; 3],
     bytes: usize,
     pattern: Option<Pattern>,
 }
@@ -1398,13 +1548,13 @@ impl Fragment {
     pub fn from_profile(profile: Profile, text: &str) -> Self {
         let b = text.as_bytes();
         let n = b.len();
-        let mut head = [0u8; 5];
-        let mut tail = [0u8; 5];
-        let edge = n.min(5);
+        let mut head = [0u8; 3];
+        let mut tail = [0u8; 3];
+        let edge = n.min(3);
         head[..edge].copy_from_slice(&b[..edge]);
         tail[..edge].copy_from_slice(&b[n - edge..]);
 
-        let interior = if n < 6 {
+        let interior = if n < 4 {
             [0, 0]
         } else {
             let f = FamTables::for_profile(profile);
@@ -1455,41 +1605,42 @@ impl Fragment {
 
         let na = self.bytes;
         let nb = other.bytes;
-        let la = na.min(5);
-        let lb = nb.min(5);
+        let la = na.min(3);
+        let lb = nb.min(3);
 
-        // Combine head (first min(na+nb, 5) bytes).
+        // Combine head (first min(na+nb, 3) bytes).
         let mut head = self.head;
-        if na < 5 {
-            let take = (5 - na).min(lb);
+        if na < 3 {
+            let take = (3 - na).min(lb);
             head[na..na + take].copy_from_slice(&other.head[..take]);
         }
 
-        // Combine tail (last min(na+nb, 5) bytes).
-        let mut tail = [0u8; 5];
-        if nb >= 5 {
+        // Combine tail (last min(na+nb, 3) bytes).
+        let mut tail = [0u8; 3];
+        if nb >= 3 {
             tail = other.tail;
         } else {
-            let need_from_a = (5 - nb).min(la);
+            let need_from_a = (3 - nb).min(la);
             tail[..need_from_a].copy_from_slice(&self.tail[la - need_from_a..la]);
             tail[need_from_a..need_from_a + nb].copy_from_slice(&other.tail[..nb]);
         }
 
-        // Combine interior sums at both global parities plus up to 5 seam windows.
+        // Combine interior sums at both global parities plus up to 3 seam windows.
         let shift = na & 1;
         let mut interior = [
             self.interior[0] + other.interior[shift],
             self.interior[1] + other.interior[shift ^ 1],
         ];
         let mid_len = la + lb;
-        if mid_len >= 6 {
+        if mid_len >= 4 {
             let f = FamTables::for_profile(self.profile);
-            let mut mid = [0u8; 10];
+            let mut mid = [0u8; 6];
             mid[..la].copy_from_slice(&self.tail[..la]);
             mid[la..mid_len].copy_from_slice(&other.head[..lb]);
-            let base_parity = (na - la) & 1;
-            for s in 0..=mid_len - 6 {
-                interior[(base_parity + s) & 1] += i128::from(f.full_4096(read6(&mid[s..s + 6])));
+            let base_center_parity = (na - la + 1) & 1;
+            for s in 0..=mid_len - 4 {
+                let x = u32::from_le_bytes(mid[s..s + 4].try_into().unwrap());
+                interior[(base_center_parity + s) & 1] += i128::from(f.pf_64(x));
             }
         }
 
@@ -1520,51 +1671,26 @@ impl Fragment {
             return v;
         }
         let f = FamTables::for_profile(self.profile);
-        if n < 6 {
-            let mut pad = [255u8; 12];
-            pad[2..2 + n].copy_from_slice(&self.head[..n]);
+        if n < 4 {
+            let mut pad = [255u8; 6];
+            pad[1..1 + n].copy_from_slice(&self.head[..n]);
             let mut sum = 0i128;
             for k in 0..n.div_ceil(2) {
-                sum += i128::from(f.full_4096(read6(&pad[2 * k..2 * k + 6])));
+                let x = u32::from_le_bytes(pad[2 * k..2 * k + 4].try_into().unwrap());
+                sum += i128::from(f.pf_64(x));
             }
-            return finish4096(sum, n);
+            return finish64_wide(sum, n);
         }
         let mut sum = self.interior[0];
-        // Left boundary window k = 0: [255, 255, head[0..4]]
-        let left = [
-            255,
-            255,
-            self.head[0],
-            self.head[1],
-            self.head[2],
-            self.head[3],
-        ];
-        sum += i128::from(f.full_4096(read6(&left)));
-        // Right boundary windows from self.tail[..5]:
-        if n.is_multiple_of(2) {
-            let r0 = [
-                self.tail[1],
-                self.tail[2],
-                self.tail[3],
-                self.tail[4],
-                255,
-                255,
-            ];
-            sum += i128::from(f.full_4096(read6(&r0)));
+        let left = u32::from_le_bytes([255, self.head[0], self.head[1], self.head[2]]);
+        sum += i128::from(f.pf_64(left));
+        let right = if n.is_multiple_of(2) {
+            u32::from_le_bytes([self.tail[0], self.tail[1], self.tail[2], 255])
         } else {
-            let r0 = [
-                self.tail[0],
-                self.tail[1],
-                self.tail[2],
-                self.tail[3],
-                self.tail[4],
-                255,
-            ];
-            let r1 = [self.tail[2], self.tail[3], self.tail[4], 255, 255, 255];
-            sum += i128::from(f.full_4096(read6(&r0)));
-            sum += i128::from(f.full_4096(read6(&r1)));
-        }
-        finish4096(sum, n)
+            u32::from_le_bytes([self.tail[1], self.tail[2], 255, 255])
+        };
+        sum += i128::from(f.pf_64(right));
+        finish64_wide(sum, n)
     }
 
     /// Return the estimate with full metadata (`Mode::Full`, unsampled).
@@ -1574,6 +1700,68 @@ impl Fragment {
             tokens: self.tokens(),
             quality: "estimate",
             method: METHOD,
+            family: self.profile,
+            mode: Mode::Full,
+            sampled_bytes: self.bytes,
+            total_bytes: self.bytes,
+        }
+    }
+
+    /// Estimate the total by averaging both byte alignments already stored in this
+    /// summary in O(1) time with zero allocations.
+    ///
+    /// Unlike [`Self::tokens`] (which uses even alignment and can jitter slightly
+    /// when an odd-length edit shifts suffix parity), every four-byte window
+    /// contributes exactly once, so only windows touching an edit change.
+    #[inline]
+    pub fn averaged_tokens(&self) -> u64 {
+        let n = self.bytes;
+        if n == 0 {
+            return 0;
+        }
+        if let Some(v) = self.pattern.and_then(|p| p.count(self.profile, n)) {
+            return v;
+        }
+        let f = FamTables::for_profile(self.profile);
+        let sum: i128 = if n < 4 {
+            let mut pad = [255u8; 6];
+            pad[1..1 + n].copy_from_slice(&self.head[..n]);
+            let mut s = 0i128;
+            for i in 0..n {
+                let x = u32::from_le_bytes(pad[i..i + 4].try_into().unwrap());
+                s += i128::from(f.pf_64(x));
+            }
+            s
+        } else {
+            let l0 = f.pf_64(u32::from_le_bytes([
+                255,
+                self.head[0],
+                self.head[1],
+                self.head[2],
+            ]));
+            let r0 = f.pf_64(u32::from_le_bytes([
+                self.tail[0],
+                self.tail[1],
+                self.tail[2],
+                255,
+            ]));
+            let r1 = f.pf_64(u32::from_le_bytes([self.tail[1], self.tail[2], 255, 255]));
+            self.interior[0]
+                .saturating_add(self.interior[1])
+                .saturating_add(i128::from(l0 + r0 + r1))
+        };
+        // Even alignment targets y and odd alignment targets y - 1 (in 1/64 units).
+        // Add +64 for the missing initial start and +64 for rounding => +128, then >> 7.
+        ((sum.saturating_add(128)) >> 7).clamp(1, n as i128) as u64
+    }
+
+    /// Return the alignment-averaged estimate with full metadata (`AVERAGED_METHOD`).
+    #[inline]
+    pub fn averaged_estimate(&self) -> Estimate {
+        Estimate {
+            tokens: self.averaged_tokens(),
+            quality: "estimate",
+            method: AVERAGED_METHOD,
             family: self.profile,
             mode: Mode::Full,
             sampled_bytes: self.bytes,
@@ -1592,15 +1780,15 @@ impl Fragment {
         out[40..44].copy_from_slice(&pv.to_le_bytes());
         out[44] = pk;
         out[45] = self.profile.index();
-        out[46..51].copy_from_slice(&self.head);
-        out[51..56].copy_from_slice(&self.tail);
+        out[46..49].copy_from_slice(&self.head);
+        out[49..52].copy_from_slice(&self.tail);
         out
     }
 
     /// Restore a fragment from its 64-byte layout, failing closed on any invalid field.
     #[inline]
     pub fn from_raw(raw: [u8; 64]) -> Option<Self> {
-        if raw[56..64] != [0; 8] {
+        if raw[52..64] != [0; 12] {
             return None;
         }
         let i0 = i128::from_le_bytes(raw[0..16].try_into().ok()?);
@@ -1609,12 +1797,12 @@ impl Fragment {
         let pv = u32::from_le_bytes(raw[40..44].try_into().ok()?);
         let pattern = decode_pattern(raw[44], pv)?;
         let profile = Profile::from_index(raw[45])?;
-        let mut head = [0u8; 5];
-        let mut tail = [0u8; 5];
-        head.copy_from_slice(&raw[46..51]);
-        tail.copy_from_slice(&raw[51..56]);
+        let mut head = [0u8; 3];
+        let mut tail = [0u8; 3];
+        head.copy_from_slice(&raw[46..49]);
+        tail.copy_from_slice(&raw[49..52]);
         if bytes == 0
-            && (i0 != 0 || i1 != 0 || head != [0; 5] || tail != [0; 5] || pattern.is_some())
+            && (i0 != 0 || i1 != 0 || head != [0; 3] || tail != [0; 3] || pattern.is_some())
         {
             return None;
         }
@@ -1629,37 +1817,38 @@ impl Fragment {
     }
 }
 
+/// Score all `b.len() - 3` complete interior 4-byte windows `b[j..j+4]`
+/// grouped by center-byte parity `((j + 1) & 1)`:
+/// `acc[0]` holds even-centered windows (`i = 2, 4, ... <= n - 3`),
+/// `acc[1]` holds odd-centered windows (`i = 1, 3, ... <= n - 3`).
 fn score_both_parities(b: &[u8], f: &FamTables<'_>) -> [i128; 2] {
     const BLOCK: usize = 1 << 20;
-    let count = b.len() - 5;
+    let count = b.len() - 3;
     let mut acc = [0i128; 2];
     let mut start = 0;
     while start < count {
         let stop = (start + BLOCK).min(count);
-        let mut bsum = [0i64; 2];
+        let mut s = [0i64; 2];
         let mut n_p = [0i64; 2];
-        let mut six = [[0i32; 5]; 2];
-        let mut p = start;
-        while p + 8 <= stop && p + 15 <= b.len() {
-            for j in 0..8 {
-                let k = p + j;
-                let w = u64::from_le_bytes(b[k..k + 8].try_into().unwrap());
-                let par = k & 1;
-                bsum[par] += f.ptf_raw_64((w >> 8) as u32);
-                FamTables::six_acc(w, &mut six[par]);
+        let mut j = start;
+        while j + 8 <= stop {
+            for k in 0..8 {
+                let p = j + k;
+                let x = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
+                let par = (p + 1) & 1;
+                s[par] += f.pf_raw_64(x);
                 n_p[par] += 1;
             }
-            p += 8;
+            j += 8;
         }
-        for j in p..stop {
-            let w = read6(&b[j..j + 6]);
-            let par = j & 1;
-            bsum[par] += f.ptf_raw_64((w >> 8) as u32);
-            FamTables::six_acc(w, &mut six[par]);
+        for p in j..stop {
+            let x = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
+            let par = (p + 1) & 1;
+            s[par] += f.pf_raw_64(x);
             n_p[par] += 1;
         }
-        acc[0] += i128::from(((bsum[0] - 128 * n_p[0]) << 6) + f.dot_m6(six[0]));
-        acc[1] += i128::from(((bsum[1] - 128 * n_p[1]) << 6) + f.dot_m6(six[1]));
+        acc[0] += i128::from(s[0] - 128 * n_p[0]);
+        acc[1] += i128::from(s[1] - 128 * n_p[1]);
         start = stop;
     }
     acc

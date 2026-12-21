@@ -10,7 +10,7 @@ categories = ["text-processing", "algorithms", "no-std"]
 readme = "README.md"
 include = [
     "Cargo.toml", "Cargo.lock", "build.rs", "/README.md", "LICENSE", "NOTICE",
-    "src/**", "tests/*.rs", "tests/*.tsv", "examples/**", "docs/**",
+    "src/**", "tests/*.rs", "tests/*.tsv", "examples/**", "docs/*.md",
     "lab/README.md", "bindings/js/README.md", "bindings/python/README.md",
 ]
 
@@ -18,8 +18,6 @@ include = [
 default = ["v2", "v3"]
 v2 = []
 v3 = []
-# Rust-only research. No ABI or default policy changes.
-experimental = ["v3"]
 
 [workspace]
 members = ["bindings/native", "lab/runner"]
@@ -43,17 +41,5 @@ name = "corpus_total"
 required-features = ["v3"]
 
 [[example]]
-name = "segmented"
-required-features = ["experimental"]
-
-[[example]]
-name = "compact"
-required-features = ["experimental"]
-
-[[example]]
-name = "pair128"
-required-features = ["experimental"]
-
-[[example]]
 name = "append"
-required-features = ["experimental"]
+required-features = ["v3"]

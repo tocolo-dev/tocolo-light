@@ -9,16 +9,85 @@ const MODES: [Mode; 4] = [Mode::Tiny, Mode::Fast, Mode::Balanced, Mode::Full];
 
 // Straight summation over a padded copy. This intentionally shares neither
 // the optimized slice handling nor its implementation of the two end costs.
+fn decode_v2(raw: &[u8]) -> Vec<u8> {
+    const PROFILES: usize = Family::NAMES.len();
+    const PAIRS: usize = 1 << 16;
+    const BUCKETS: usize = 1 << 17;
+    let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    assert_eq!(&raw[..4], b"TLV2");
+    assert_eq!(u32_le(&raw[4..8]), 1);
+    let mut pos = 8;
+    let op = &raw[pos..pos + PROFILES];
+    pos += PROFILES;
+    let pp = &raw[pos..pos + PROFILES];
+    pos += PROFILES;
+    let oc = &raw[pos..pos + PROFILES];
+    pos += PROFILES;
+    let pc = &raw[pos..pos + PROFILES];
+    pos += PROFILES;
+    let lo_bytes = &raw[pos..pos + PROFILES * PAIRS];
+    pos += PROFILES * PAIRS;
+    let hi_bytes = &raw[pos..pos + PROFILES * PAIRS];
+    pos += PROFILES * PAIRS;
+    let ctx_bytes = &raw[pos..pos + PROFILES * BUCKETS];
+    pos += PROFILES * BUCKETS;
+    assert_eq!(pos, raw.len());
+
+    let mut pairs = vec![vec![0i16; PAIRS]; PROFILES];
+    for (slot_i, &fam_u8) in op.iter().enumerate() {
+        let fam = usize::from(fam_u8);
+        let par = pp[fam];
+        let lo = &lo_bytes[slot_i * PAIRS..(slot_i + 1) * PAIRS];
+        let hi = &hi_bytes[slot_i * PAIRS..(slot_i + 1) * PAIRS];
+        if par == 255 {
+            for i in 0..PAIRS {
+                pairs[fam][i] = i16::from_le_bytes([lo[i], hi[i]]);
+            }
+        } else {
+            let prev = pairs[usize::from(par)].clone();
+            for i in 0..PAIRS {
+                pairs[fam][i] = prev[i].wrapping_add(i16::from_le_bytes([lo[i], hi[i]]));
+            }
+        }
+    }
+    let mut ctx = vec![vec![0u8; BUCKETS]; PROFILES];
+    for (slot_i, &fam_u8) in oc.iter().enumerate() {
+        let fam = usize::from(fam_u8);
+        let par = pc[fam];
+        let ch = &ctx_bytes[slot_i * BUCKETS..(slot_i + 1) * BUCKETS];
+        if par == 255 {
+            ctx[fam].copy_from_slice(ch);
+        } else {
+            let prev = ctx[usize::from(par)].clone();
+            for i in 0..BUCKETS {
+                ctx[fam][i] = prev[i].wrapping_add(ch[i]);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(PROFILES * (PAIRS * 2 + BUCKETS));
+    for row in &pairs {
+        for &v in row {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for row in &ctx {
+        out.extend_from_slice(row);
+    }
+    out
+}
+
 fn direct(text: &str, family: Family, mode: Mode) -> u64 {
+    static FAST_DEC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    static CTX_DEC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     if text.is_empty() {
         return 0;
     }
     let index = family.index() as usize;
     let fast = matches!(mode, Mode::Fast | Mode::Tiny);
     let bytes: &[u8] = if fast {
-        include_bytes!("../src/v2/fast.bin")
+        FAST_DEC.get_or_init(|| decode_v2(include_bytes!("../src/v2/fast.bin")))
     } else {
-        include_bytes!("../src/v2/context.bin")
+        CTX_DEC.get_or_init(|| decode_v2(include_bytes!("../src/v2/context.bin")))
     };
     let size = 131072;
     let mut padded = vec![255; 3];

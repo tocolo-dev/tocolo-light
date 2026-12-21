@@ -79,7 +79,7 @@ impl Run {
             Self::Byte(b) => bytes.iter().all(|&c| c == b),
         }
     }
-    #[cfg(any(feature = "v2", feature = "v3"))]
+    #[cfg(feature = "v2")]
     pub(crate) fn for_family(self, family: Family, len: usize) -> u64 {
         let w =
             &RATES.as_chunks::<2>().0.as_chunks::<{ scan::EXPANDED }>().0[family.index() as usize];

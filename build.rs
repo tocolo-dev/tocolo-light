@@ -20,6 +20,10 @@ fn word(bytes: &[u8]) -> u16 {
     u16::from_le_bytes([bytes[0], bytes[1]])
 }
 
+fn u32_le(b: &[u8]) -> u32 {
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
 /// Exact round-ties-even median of 10 integer values (pure integer arithmetic).
 fn median10(mut vals: [i32; 10]) -> i32 {
     vals.sort_unstable();
@@ -89,11 +93,21 @@ fn main() {
     }
     fs::write(out.join("density.bin"), dense).unwrap();
 
+    let has_v2 = env::var_os("CARGO_FEATURE_V2").is_some();
+    let has_v3 = env::var_os("CARGO_FEATURE_V3").is_some();
+
+    // Losslessly expand MST-encoded v2 tables (bit-exact with original raw layout).
+    if has_v2 {
+        println!("cargo:rerun-if-changed=src/v2/fast.bin");
+        println!("cargo:rerun-if-changed=src/v2/context.bin");
+        expand_v2("src/v2/fast.bin", &out.join("v2_fast.bin"), profiles);
+        expand_v2("src/v2/context.bin", &out.join("v2_context.bin"), profiles);
+    }
+
     // Deduplicate the 1.69 MiB Unicode repeated-scalar table into 16-scalar
     // pages (~392 KiB total, 4.3x smaller binary/RAM, O(1) runtime lookup).
     // When v3 is enabled, also append row 26 = element-wise frontier median.
-    let has_v3 = env::var_os("CARGO_FEATURE_V3").is_some();
-    if env::var_os("CARGO_FEATURE_V2").is_some() || has_v3 {
+    if has_v2 || has_v3 {
         let runs = include_bytes!("src/v2/runs.bin");
         const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
         const PAGE: usize = 16;
@@ -131,11 +145,17 @@ fn main() {
         fs::write(out.join("runs_index.bin"), &index).unwrap();
     }
 
-    // Expand unified all-26 (+ Universal row 26) v3 parameter tables once on the build host.
+    // Expand unified all-26 (+ Universal row 26) Option A v3 parameter tables.
     if has_v3 {
         println!("cargo:rerun-if-changed=src/v3/shared.bin");
         println!("cargo:rerun-if-changed=src/v3/families.bin");
-        let mut univ_run = Vec::with_capacity(256 * 2);
+        // Emit compact repeat-rate table (27 rows x 256 i16 = 13.5 KiB) for embedded & whole runs.
+        let mut repeat_all = Vec::with_capacity((profiles + 1) * 256 * 2);
+        for fi in 0..profiles {
+            for b in 0..256 {
+                repeat_all.extend_from_slice(&rates[fi * scan::EXPANDED + scan::REPEAT + b]);
+            }
+        }
         for b in 0..256 {
             let mut vals = [0i32; 10];
             for (k, &fi) in FRONTIER.iter().enumerate() {
@@ -144,89 +164,122 @@ fn main() {
                 ));
             }
             let med = median10(vals) as i16;
-            univ_run.extend_from_slice(&med.to_le_bytes());
+            repeat_all.extend_from_slice(&med.to_le_bytes());
         }
-        fs::write(out.join("v3_univ_run.bin"), &univ_run).unwrap();
+        fs::write(out.join("v3_repeat.bin"), &repeat_all).unwrap();
         expand_v3(&out, profiles);
     }
 }
 
-fn u32_le(b: &[u8]) -> u32 {
-    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+fn expand_v2(src_path: &str, dst_path: &std::path::Path, profiles: usize) {
+    const PAIRS: usize = 1 << 16;
+    const BUCKETS: usize = 1 << 17;
+    let raw = fs::read(src_path).expect("missing v2 table");
+    assert_eq!(&raw[..4], b"TLV2");
+    assert_eq!(u32_le(&raw[4..8]), 1);
+    let mut pos = 8;
+    let op = &raw[pos..pos + profiles];
+    pos += profiles;
+    let pp = &raw[pos..pos + profiles];
+    pos += profiles;
+    let oc = &raw[pos..pos + profiles];
+    pos += profiles;
+    let pc = &raw[pos..pos + profiles];
+    pos += profiles;
+    let lo_bytes = &raw[pos..pos + profiles * PAIRS];
+    pos += profiles * PAIRS;
+    let hi_bytes = &raw[pos..pos + profiles * PAIRS];
+    pos += profiles * PAIRS;
+    let ctx_bytes = &raw[pos..pos + profiles * BUCKETS];
+    pos += profiles * BUCKETS;
+    assert_eq!(pos, raw.len());
+
+    let mut pairs = vec![vec![0i16; PAIRS]; profiles];
+    for (slot_i, &fam_u8) in op.iter().enumerate() {
+        let fam = usize::from(fam_u8);
+        let par = pp[fam];
+        let lo = &lo_bytes[slot_i * PAIRS..(slot_i + 1) * PAIRS];
+        let hi = &hi_bytes[slot_i * PAIRS..(slot_i + 1) * PAIRS];
+        if par == 255 {
+            for i in 0..PAIRS {
+                pairs[fam][i] = i16::from_le_bytes([lo[i], hi[i]]);
+            }
+        } else {
+            let prev = pairs[usize::from(par)].clone();
+            for i in 0..PAIRS {
+                let d = i16::from_le_bytes([lo[i], hi[i]]);
+                pairs[fam][i] = prev[i].wrapping_add(d);
+            }
+        }
+    }
+
+    let mut ctx = vec![vec![0u8; BUCKETS]; profiles];
+    for (slot_i, &fam_u8) in oc.iter().enumerate() {
+        let fam = usize::from(fam_u8);
+        let par = pc[fam];
+        let ch = &ctx_bytes[slot_i * BUCKETS..(slot_i + 1) * BUCKETS];
+        if par == 255 {
+            ctx[fam].copy_from_slice(ch);
+        } else {
+            let prev = ctx[usize::from(par)].clone();
+            for i in 0..BUCKETS {
+                ctx[fam][i] = prev[i].wrapping_add(ch[i]);
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(profiles * (PAIRS * 2 + BUCKETS));
+    for row in &pairs {
+        for &v in row {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for row in &ctx {
+        out.extend_from_slice(row);
+    }
+    fs::write(dst_path, &out).unwrap();
 }
 
 fn expand_v3(out: &std::path::Path, profiles: usize) {
+    const PAIRS: usize = 1 << 16;
     let shared = fs::read("src/v3/shared.bin").expect("missing src/v3/shared.bin");
     assert_eq!(&shared[..4], b"TLV3");
-    assert_eq!(u32_le(&shared[4..8]), 2);
-    let s3 = u32_le(&shared[8..12]) as usize;
-    let s4 = u32_le(&shared[12..16]) as usize;
-    let s6 = u32_le(&shared[16..20]) as usize;
-    let rank6 = u32_le(&shared[20..24]) as usize;
-    assert_eq!((s3, s4, s6, rank6), (1 << 17, 1 << 17, 1 << 20, 5));
+    assert_eq!(u32_le(&shared[4..8]), 3);
+    let s4 = u32_le(&shared[8..12]) as usize;
+    let s3 = u32_le(&shared[12..16]) as usize;
+    let sw = u32_le(&shared[16..20]) as usize;
+    assert_eq!(u32_le(&shared[20..24]), 0);
+    assert_eq!((s4, s3, sw), (1 << 16, 1 << 15, 1 << 17));
     let mut pos = 24;
-    let t3 = &shared[pos..pos + s3];
-    pos += s3;
-    let t4 = &shared[pos..pos + s4];
+    let four_tags = &shared[pos..pos + s4];
     pos += s4;
-    let t6 = &shared[pos..pos + s6];
-    pos += s6;
-    let u1 = &shared[pos..pos + s6];
-    pos += s6;
-    let u2 = &shared[pos..pos + s6];
-    pos += s6;
-    let u3 = &shared[pos..pos + s6];
-    pos += s6;
-    let u4 = &shared[pos..pos + s6];
-    pos += s6;
-    let u5 = &shared[pos..pos + s6];
-    pos += s6;
+    let tri_tags = &shared[pos..pos + s3];
+    pos += s3;
+    let word_tags = &shared[pos..pos + sw * 3];
+    pos += sw * 3;
     assert_eq!(pos, shared.len());
+    fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
+    fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
+    fs::write(out.join("v3_word_tags.bin"), word_tags).unwrap();
 
-    // Bit-pack [tag:8, u1:6, u2:5, u3:5, u4:4, u5:4] into ONE aligned u32 per 6-byte slot.
-    let mut six = Vec::with_capacity(s6 * 4);
-    for i in 0..s6 {
-        let q1 = u1[i] as i8;
-        let q2 = u2[i] as i8;
-        let q3 = u3[i] as i8;
-        let q4 = u4[i] as i8;
-        let q5 = u5[i] as i8;
-        assert!((-31..=31).contains(&q1));
-        assert!((-15..=15).contains(&q2));
-        assert!((-15..=15).contains(&q3));
-        assert!((-7..=7).contains(&q4));
-        assert!((-7..=7).contains(&q5));
-        let word = u32::from(t6[i])
-            | ((u32::from(u1[i]) & 0x3f) << 8)
-            | ((u32::from(u2[i]) & 0x1f) << 14)
-            | ((u32::from(u3[i]) & 0x1f) << 19)
-            | ((u32::from(u4[i]) & 0x0f) << 24)
-            | ((u32::from(u5[i]) & 0x0f) << 28);
-        six.extend_from_slice(&word.to_le_bytes());
-    }
-    fs::write(out.join("v3_tri_tags.bin"), t3).unwrap();
-    fs::write(out.join("v3_four_tags.bin"), t4).unwrap();
-    fs::write(out.join("v3_six.bin"), &six).unwrap();
-
-    // Decode MST parent-delta encoded per-family Pair(64K), Tri(128K), Four(128K)
-    // and lay them out contiguously per family (320 KiB/fam) for cache locality.
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
-    assert_eq!(u32_le(&fam_raw[4..8]), 2);
+    assert_eq!(u32_le(&fam_raw[4..8]), 3);
     assert_eq!(u32_le(&fam_raw[8..12]) as usize, profiles);
-    assert_eq!(u32_le(&fam_raw[12..16]) as usize, s3);
-    assert_eq!(u32_le(&fam_raw[16..20]) as usize, s4);
-    assert_eq!(u32_le(&fam_raw[20..24]) as usize, rank6);
+    assert_eq!(u32_le(&fam_raw[12..16]) as usize, s4);
+    assert_eq!(u32_le(&fam_raw[16..20]) as usize, s3);
+    assert_eq!(u32_le(&fam_raw[20..24]) as usize, sw);
     let mut fpos = 24;
-    let m6 = &fam_raw[fpos..fpos + profiles * rank6 * 2];
-    fpos += profiles * rank6 * 2;
-    let order = &fam_raw[fpos..fpos + profiles];
+    let order_p = &fam_raw[fpos..fpos + profiles];
     fpos += profiles;
-    let parent = &fam_raw[fpos..fpos + profiles];
+    let parent_p = &fam_raw[fpos..fpos + profiles];
+    fpos += profiles;
+    let order_w = &fam_raw[fpos..fpos + profiles];
+    fpos += profiles;
+    let parent_w = &fam_raw[fpos..fpos + profiles];
     fpos += profiles;
 
-    const PAIRS: usize = 1 << 16;
-    let decode_mst = |enc: &[u8], stride: usize| -> Vec<Vec<u8>> {
+    let decode_mst = |enc: &[u8], stride: usize, order: &[u8], parent: &[u8]| -> Vec<Vec<u8>> {
         let mut out_rows = vec![vec![0u8; stride]; profiles];
         for (slot_i, &fam_u8) in order.iter().enumerate() {
             let fam = usize::from(fam_u8);
@@ -235,8 +288,8 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
             if par == 255 {
                 out_rows[fam].copy_from_slice(chunk);
             } else {
-                let p_row = out_rows[usize::from(par)].clone();
-                for (dst, (&pv, &dv)) in out_rows[fam].iter_mut().zip(p_row.iter().zip(chunk)) {
+                let prev = out_rows[usize::from(par)].clone();
+                for (dst, (&pv, &dv)) in out_rows[fam].iter_mut().zip(prev.iter().zip(chunk)) {
                     *dst = pv.wrapping_add(dv);
                 }
             }
@@ -245,24 +298,44 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     };
 
     let p_bytes = profiles * PAIRS;
-    let t_bytes = profiles * s3;
     let f_bytes = profiles * s4;
-    let pairs = decode_mst(&fam_raw[fpos..fpos + p_bytes], PAIRS);
+    let t_bytes = profiles * s3;
+    let w_stride = sw / 2;
+    let w_bytes = profiles * w_stride;
+    let pairs = decode_mst(&fam_raw[fpos..fpos + p_bytes], PAIRS, order_p, parent_p);
     fpos += p_bytes;
-    let tris = decode_mst(&fam_raw[fpos..fpos + t_bytes], s3);
-    fpos += t_bytes;
-    let fours = decode_mst(&fam_raw[fpos..fpos + f_bytes], s4);
+    let fours = decode_mst(&fam_raw[fpos..fpos + f_bytes], s4, order_p, parent_p);
     fpos += f_bytes;
-    assert_eq!(fpos, fam_raw.len());
+    let tris = decode_mst(&fam_raw[fpos..fpos + t_bytes], s3, order_p, parent_p);
+    fpos += t_bytes;
 
-    let fam_stride = PAIRS + s3 + s4;
-    let mut fams = Vec::with_capacity((profiles + 1) * fam_stride);
+    // Decode per-nibble MST deltas for Words128K (2 x 4-bit counts per byte).
+    let w_enc = &fam_raw[fpos..fpos + w_bytes];
+    fpos += w_bytes;
+    assert_eq!(fpos, fam_raw.len());
+    let mut words = vec![vec![0u8; w_stride]; profiles];
+    for (slot_i, &fam_u8) in order_w.iter().enumerate() {
+        let fam = usize::from(fam_u8);
+        let par = parent_w[fam];
+        let chunk = &w_enc[slot_i * w_stride..(slot_i + 1) * w_stride];
+        if par == 255 {
+            words[fam].copy_from_slice(chunk);
+        } else {
+            let prev = words[usize::from(par)].clone();
+            for (dst, (&pv, &dv)) in words[fam].iter_mut().zip(prev.iter().zip(chunk)) {
+                let lo = (pv & 0xf).wrapping_add(dv & 0xf) & 0xf;
+                let hi = ((pv >> 4).wrapping_add(dv >> 4)) & 0xf;
+                *dst = lo | (hi << 4);
+            }
+        }
+    }
+
+    // Lay out Pair(64K) + Four(64K) contiguously per family (128 KiB/fam) for L2 locality.
+    let mut fams = Vec::with_capacity((profiles + 1) * (PAIRS + s4));
     for fi in 0..profiles {
         fams.extend_from_slice(&pairs[fi]);
-        fams.extend_from_slice(&tris[fi]);
         fams.extend_from_slice(&fours[fi]);
     }
-    // Derive row 26 (Universal model-agnostic frontier median) at zero disk cost.
     let mut u_pairs = vec![0u8; PAIRS];
     for i in 0..PAIRS {
         let mut vals = [0i32; 10];
@@ -270,14 +343,6 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
             vals[k] = i32::from(pairs[fi][i]);
         }
         u_pairs[i] = median10(vals).clamp(0, 255) as u8;
-    }
-    let mut u_tris = vec![0u8; s3];
-    for i in 0..s3 {
-        let mut vals = [0i32; 10];
-        for (k, &fi) in FRONTIER.iter().enumerate() {
-            vals[k] = i32::from(tris[fi][i] as i8);
-        }
-        u_tris[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
     }
     let mut u_fours = vec![0u8; s4];
     for i in 0..s4 {
@@ -288,20 +353,47 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
         u_fours[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
     }
     fams.extend_from_slice(&u_pairs);
-    fams.extend_from_slice(&u_tris);
     fams.extend_from_slice(&u_fours);
+    fs::write(out.join("v3_fams.bin"), &fams).unwrap();
 
-    let mut m6_all = Vec::with_capacity((profiles + 1) * rank6 * 2);
-    m6_all.extend_from_slice(m6);
-    for c in 0..rank6 {
+    // Lay out ShortTri32 (32 KiB/fam) + Universal row 26.
+    let mut tris_all = Vec::with_capacity((profiles + 1) * s3);
+    for row in &tris {
+        tris_all.extend_from_slice(row);
+    }
+    let mut u_tris = vec![0u8; s3];
+    for i in 0..s3 {
         let mut vals = [0i32; 10];
         for (k, &fi) in FRONTIER.iter().enumerate() {
-            let o = fi * rank6 * 2 + c * 2;
-            vals[k] = i32::from(i16::from_le_bytes([m6[o], m6[o + 1]]));
+            vals[k] = i32::from(tris[fi][i] as i8);
         }
-        let med = median10(vals).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-        m6_all.extend_from_slice(&med.to_le_bytes());
+        u_tris[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
     }
-    fs::write(out.join("v3_m6.bin"), &m6_all).unwrap();
-    fs::write(out.join("v3_fams.bin"), &fams).unwrap();
+    tris_all.extend_from_slice(&u_tris);
+    fs::write(out.join("v3_tris.bin"), &tris_all).unwrap();
+
+    // Lay out Words128K (64 KiB/fam) + Universal row 26 (populated when >= 8/10 frontier agree).
+    let mut words_all = Vec::with_capacity((profiles + 1) * w_stride);
+    for row in &words {
+        words_all.extend_from_slice(row);
+    }
+    let mut u_words = vec![0u8; w_stride];
+    for slot in 0..sw {
+        let mut active = [0u8; 10];
+        let mut nz = 0usize;
+        for &fi in &FRONTIER {
+            let v = (words[fi][slot >> 1] >> (4 * (slot & 1))) & 0xf;
+            if v != 0 {
+                active[nz] = v;
+                nz += 1;
+            }
+        }
+        if nz >= 8 {
+            active[..nz].sort_unstable();
+            let med = active[nz / 2];
+            u_words[slot >> 1] |= med << (4 * (slot & 1));
+        }
+    }
+    words_all.extend_from_slice(&u_words);
+    fs::write(out.join("v3_words.bin"), &words_all).unwrap();
 }

@@ -16,15 +16,11 @@ const MODES: [Mode; 5] = [
 ];
 
 /// Independent, un-optimized byte-at-a-time reference oracle for `Mode::Full`
-/// directly decoding `src/v3/shared.bin` and `src/v3/families.bin`!
+/// and `Fragment::averaged_tokens`, directly decoding `TLV3` v3 `src/v3/shared.bin`
+/// and `src/v3/families.bin` (including Universal row 26)!
 struct Oracle {
-    t3: Vec<u8>,
-    t4: Vec<u8>,
-    t6: Vec<u8>,
-    u: [Vec<i8>; 5],
-    m6: Vec<[i64; 5]>,
+    four_tags: Vec<u8>,
     pairs: Vec<Vec<u8>>,
-    tris: Vec<Vec<i8>>,
     fours: Vec<Vec<i8>>,
 }
 
@@ -33,52 +29,33 @@ impl Oracle {
         let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
         let sh = include_bytes!("../src/v3/shared.bin");
         assert_eq!(&sh[..4], b"TLV3");
-        assert_eq!(u32_le(&sh[4..8]), 2);
-        let s3 = u32_le(&sh[8..12]);
-        let s4 = u32_le(&sh[12..16]);
-        let s6 = u32_le(&sh[16..20]);
-        let rank6 = u32_le(&sh[20..24]);
-        assert_eq!(rank6, 5);
-        let mut p = 24;
-        let t3 = sh[p..p + s3].to_vec();
-        p += s3;
-        let t4 = sh[p..p + s4].to_vec();
-        p += s4;
-        let t6 = sh[p..p + s6].to_vec();
-        p += s6;
-        let u = core::array::from_fn(|_| {
-            let plane: Vec<i8> = sh[p..p + s6].iter().map(|&v| v as i8).collect();
-            p += s6;
-            plane
-        });
+        assert_eq!(u32_le(&sh[4..8]), 3);
+        let s4 = u32_le(&sh[8..12]);
+        let s3 = u32_le(&sh[12..16]);
+        let sw = u32_le(&sh[16..20]);
+        assert_eq!(u32_le(&sh[20..24]), 0);
+        assert_eq!((s4, s3, sw), (1 << 16, 1 << 15, 1 << 17));
+        let four_tags = sh[24..24 + s4].to_vec();
 
         let fb = include_bytes!("../src/v3/families.bin");
         assert_eq!(&fb[..4], b"TLV3");
-        assert_eq!(u32_le(&fb[4..8]), 2);
+        assert_eq!(u32_le(&fb[4..8]), 3);
         let rows = u32_le(&fb[8..12]);
-        assert_eq!(u32_le(&fb[20..24]), 5);
+        assert_eq!(u32_le(&fb[12..16]), s4);
+        assert_eq!(u32_le(&fb[16..20]), s3);
+        assert_eq!(u32_le(&fb[20..24]), sw);
         let mut q = 24;
-        let mut m6 = Vec::with_capacity(rows);
-        for _ in 0..rows {
-            m6.push([
-                i64::from(i16::from_le_bytes([fb[q], fb[q + 1]])),
-                i64::from(i16::from_le_bytes([fb[q + 2], fb[q + 3]])),
-                i64::from(i16::from_le_bytes([fb[q + 4], fb[q + 5]])),
-                i64::from(i16::from_le_bytes([fb[q + 6], fb[q + 7]])),
-                i64::from(i16::from_le_bytes([fb[q + 8], fb[q + 9]])),
-            ]);
-            q += 10;
-        }
-        let order = &fb[q..q + rows];
+        let order_p = &fb[q..q + rows];
         q += rows;
-        let parent = &fb[q..q + rows];
+        let parent_p = &fb[q..q + rows];
         q += rows;
+        q += 2 * rows; // order_w, parent_w
 
         let decode = |enc: &[u8], stride: usize| -> Vec<Vec<u8>> {
             let mut out = vec![vec![0u8; stride]; rows];
-            for (i, &fam_u8) in order.iter().enumerate() {
+            for (i, &fam_u8) in order_p.iter().enumerate() {
                 let fam = usize::from(fam_u8);
-                let par = parent[fam];
+                let par = parent_p[fam];
                 let ch = &enc[i * stride..(i + 1) * stride];
                 if par == 255 {
                     out[fam].copy_from_slice(ch);
@@ -92,85 +69,124 @@ impl Oracle {
             out
         };
         let p_bytes = rows * 65536;
-        let t_bytes = rows * s3;
         let f_bytes = rows * s4;
-        let pairs = decode(&fb[q..q + p_bytes], 65536);
+        let mut pairs = decode(&fb[q..q + p_bytes], 65536);
         q += p_bytes;
-        let tris: Vec<Vec<i8>> = decode(&fb[q..q + t_bytes], s3)
+        let mut fours: Vec<Vec<i8>> = decode(&fb[q..q + f_bytes], s4)
             .into_iter()
             .map(|r| r.into_iter().map(|v| v as i8).collect())
             .collect();
-        q += t_bytes;
-        let fours: Vec<Vec<i8>> = decode(&fb[q..q + f_bytes], s4)
-            .into_iter()
-            .map(|r| r.into_iter().map(|v| v as i8).collect())
-            .collect();
+
+        // Derive Universal row 26 identically to build.rs.
+        const FRONTIER: [usize; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
+        let median10 = |mut vals: [i32; 10]| -> i32 {
+            vals.sort_unstable();
+            let sum = vals[4] + vals[5];
+            let half = sum.div_euclid(2);
+            if (sum & 1) != 0 && (half & 1) != 0 {
+                half + 1
+            } else {
+                half
+            }
+        };
+        let mut u_pairs = vec![0u8; 65536];
+        for i in 0..65536 {
+            let mut vals = [0i32; 10];
+            for (k, &fi) in FRONTIER.iter().enumerate() {
+                vals[k] = i32::from(pairs[fi][i]);
+            }
+            u_pairs[i] = median10(vals).clamp(0, 255) as u8;
+        }
+        let mut u_fours = vec![0i8; s4];
+        for i in 0..s4 {
+            let mut vals = [0i32; 10];
+            for (k, &fi) in FRONTIER.iter().enumerate() {
+                vals[k] = i32::from(fours[fi][i]);
+            }
+            u_fours[i] = median10(vals).clamp(-128, 127) as i8;
+        }
+        pairs.push(u_pairs);
+        fours.push(u_fours);
+
         Self {
-            t3,
-            t4,
-            t6,
-            u,
-            m6,
+            four_tags,
             pairs,
-            tris,
             fours,
         }
     }
 
-    fn full_no_runs(&self, text: &str, family: Family) -> u64 {
+    fn window64(&self, fi: usize, x: u32) -> i64 {
+        let mut v = i64::from(self.pairs[fi][(x & 0xffff) as usize])
+            + i64::from(self.pairs[fi][((x >> 8) & 0xffff) as usize])
+            - 128;
+        let h4 = u64::from(x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let s4 = (h4 >> 48) as usize;
+        if self.four_tags[s4] == (h4 >> 40) as u8 {
+            v += i64::from(self.fours[fi][s4]);
+        }
+        v
+    }
+
+    fn full_no_runs(&self, text: &str, profile: Profile) -> u64 {
         if text.is_empty() {
             return 0;
         }
-        let fi = usize::from(family.index());
+        let fi = usize::from(profile.index());
         let b = text.as_bytes();
         let n = b.len();
-        let mut padded = Vec::with_capacity(n + 7);
-        padded.extend_from_slice(&[255, 255]);
+        let mut padded = Vec::with_capacity(n + 4);
+        padded.push(255);
         padded.extend_from_slice(b);
-        padded.extend_from_slice(&[255; 5]);
+        padded.extend_from_slice(&[255; 3]);
         let mut sum = 0i128;
         for k in 0..n.div_ceil(2) {
-            let s = &padded[2 * k..2 * k + 6];
-            let w6 = u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], 0, 0]);
-            let c4 = u32::from_le_bytes([s[1], s[2], s[3], s[4]]);
-            let pl = u16::from_le_bytes([s[1], s[2]]) as usize;
-            let pr = u16::from_le_bytes([s[2], s[3]]) as usize;
-            let mut v64 = i64::from(self.pairs[fi][pl]) + i64::from(self.pairs[fi][pr]) - 128;
-            let h3 = u64::from(c4 & 0xff_ffff).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            let i3 = (h3 >> 47) as usize;
-            if self.t3[i3] == (h3 >> 39) as u8 {
-                v64 += i64::from(self.tris[fi][i3]);
-            }
-            let h4 = u64::from(c4).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            let i4 = (h4 >> 47) as usize;
-            if self.t4[i4] == (h4 >> 39) as u8 {
-                v64 += i64::from(self.fours[fi][i4]);
-            }
-            let h6 = w6.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            let i6 = (h6 >> 44) as usize;
-            let mut d6 = 0i64;
-            if self.t6[i6] == (h6 >> 36) as u8 {
-                let m = self.m6[fi];
-                d6 = (0..5).map(|c| m[c] * i64::from(self.u[c][i6])).sum();
-            }
-            sum += i128::from((v64 << 6) + d6);
+            let x = u32::from_le_bytes(padded[2 * k..2 * k + 4].try_into().unwrap());
+            sum += i128::from(self.window64(fi, x));
         }
-        ((sum + 2048) >> 12).clamp(1, n as i128) as u64
+        ((sum + 32) >> 6).clamp(1, n as i128) as u64
+    }
+
+    fn averaged_no_runs(&self, text: &str, profile: Profile) -> u64 {
+        if text.is_empty() {
+            return 0;
+        }
+        let fi = usize::from(profile.index());
+        let b = text.as_bytes();
+        let n = b.len();
+        let mut padded = Vec::with_capacity(n + 4);
+        padded.push(255);
+        padded.extend_from_slice(b);
+        padded.extend_from_slice(&[255; 3]);
+        let mut sum = 0i128;
+        for i in 0..n {
+            let x = u32::from_le_bytes(padded[i..i + 4].try_into().unwrap());
+            sum += i128::from(self.window64(fi, x));
+        }
+        ((sum + 128) >> 7).clamp(1, n as i128) as u64
     }
 }
 
 #[test]
 fn unrolled_full_agrees_with_independent_oracle_all_26_families() {
     let oracle = Oracle::load();
-    for name in Family::NAMES {
-        let c = Estimator::new(name).unwrap().with_mode(Mode::Full);
+    for idx in 0..=v3::UNIVERSAL_INDEX {
+        let profile = Profile::from_index(idx).unwrap();
+        let c = Estimator::from_profile(profile).with_mode(Mode::Full);
         let mut text = String::new();
         for i in 0..80 {
             text.push_str(["a", "Z", "0", "我", "é", "💪", "!", "\0", "\r\n", " "][i % 10]);
             assert_eq!(
                 c.tokens(&text),
-                oracle.full_no_runs(&text, c.family().unwrap()),
-                "{name} len={}",
+                oracle.full_no_runs(&text, profile),
+                "{} len={}",
+                profile.name(),
+                text.len()
+            );
+            assert_eq!(
+                c.prepare(&text).averaged_tokens(),
+                oracle.averaged_no_runs(&text, profile),
+                "avg {} len={}",
+                profile.name(),
                 text.len()
             );
         }
@@ -185,9 +201,10 @@ fn unrolled_full_agrees_with_independent_oracle_all_26_families() {
             "\0a\0",
             "カタカナ",
         ] {
+            assert_eq!(c.tokens(sample), oracle.full_no_runs(sample, profile));
             assert_eq!(
-                c.tokens(sample),
-                oracle.full_no_runs(sample, c.family().unwrap())
+                c.prepare(sample).averaged_tokens(),
+                oracle.averaged_no_runs(sample, profile)
             );
         }
     }
@@ -664,14 +681,20 @@ fn universal_profile_shorthands_resolve_loose_and_raw_validation() {
         );
     }
 
-    // 5. Stream::from_raw and Fragment::from_raw reject non-zero padding and bad empty states.
+    // 5. Stream::from_raw and Fragment::from_raw reject invalid padding, reserved bits, and bad empty states.
     let mut raw_st = u.stream().to_raw();
     assert!(Stream::from_raw(raw_st).is_some());
-    raw_st[38] = 1;
+    raw_st[38] = 1; // bytes == 0 with tail != [255; 3]
     assert!(Stream::from_raw(raw_st).is_none());
     let mut raw_st2 = u.stream().to_raw();
-    raw_st2[30] = 3; // bytes == 0 with tail_len != 2
+    raw_st2[24] = 3; // prefix > bytes
     assert!(Stream::from_raw(raw_st2).is_none());
+    let mut raw_st3 = u.stream().to_raw();
+    raw_st3[35] |= 0x80; // reserved bit set
+    assert!(Stream::from_raw(raw_st3).is_none());
+    let mut raw_st4 = u.stream().to_raw();
+    raw_st4[36] = v3::UNIVERSAL_INDEX + 1; // invalid profile index
+    assert!(Stream::from_raw(raw_st4).is_none());
 
     let mut raw_fr = u.prepare("").to_raw();
     assert!(Fragment::from_raw(raw_fr).is_some());
@@ -686,4 +709,160 @@ fn universal_profile_shorthands_resolve_loose_and_raw_validation() {
             .with_mode(Mode::Full)
             .tokens(sample)
     );
+}
+
+#[test]
+fn stream_resume_tracks_exact_suffix_deltas_and_roundtrips() {
+    let est = Estimator::new("gpt-4o").unwrap();
+    // Reject inconsistent empty / out-of-range seeds.
+    assert!(est.resume("", 1).is_none());
+    assert!(est.resume("a", 0).is_none());
+    assert!(est.resume("abc", 4).is_none());
+    assert!(Stream::resume("nonexistent-model", "hi", 1).is_err());
+
+    // Empty resume behaves cleanly.
+    let mut empty = est.resume("", 0).unwrap();
+    assert_eq!(empty.total_bytes(), 0);
+    assert_eq!(empty.tokens(), 0);
+    assert_eq!(empty.estimate().sampled_bytes, 0);
+    assert_eq!(
+        empty.push("hello world"),
+        Some(est.with_mode(Mode::Full).tokens("hello world"))
+    );
+    assert_eq!(empty.estimate().sampled_bytes, 11);
+
+    // Resuming with exact Full prefix count tracks suffix additions closely across every UTF-8 split.
+    let doc = "System prompt: answer briefly.\nUser: こんにちは 🚀 123456!\nAssistant: sure thing.";
+    for model in ["o200k", "claude-modern", "gemini4", "glm5", "universal"] {
+        let e = Estimator::new(model).unwrap();
+        let full = e.with_mode(Mode::Full);
+        let whole = full.tokens(doc);
+        for (idx, _) in doc.char_indices() {
+            let prefix = &doc[..idx];
+            let suffix = &doc[idx..];
+            let seed = full.tokens(prefix);
+            let mut st = e.resume(prefix, seed).unwrap();
+            assert_eq!(st.tokens(), seed);
+            assert_eq!(st.total_bytes(), prefix.len());
+            assert_eq!(st.estimate().sampled_bytes, 0);
+            assert_eq!(st.estimate().sampled(), !prefix.is_empty());
+
+            // Round-trip via raw bytes before and after pushing.
+            let restored = Stream::from_raw(st.to_raw()).unwrap();
+            assert_eq!(restored.to_raw(), st.to_raw());
+
+            // Pushing suffix in small pieces matches pushing all at once.
+            let mut st_piece = restored;
+            for ch in suffix.chars() {
+                let mut buf = [0u8; 4];
+                st_piece.push(ch.encode_utf8(&mut buf)).unwrap();
+            }
+            let total = st.push(suffix).unwrap();
+            assert_eq!(st_piece.tokens(), total, "{model} split={idx}");
+            assert_eq!(st.total_bytes(), doc.len());
+            assert_eq!(st.estimate().sampled_bytes, suffix.len());
+            // Rounding of the integer seed can differ by at most 1 token from an unseeded Full pass.
+            assert!(
+                total.abs_diff(whole) <= 1,
+                "{model} split={idx} resumed={total} full={whole}"
+            );
+            assert_eq!(Stream::from_raw(st.to_raw()).unwrap().to_raw(), st.to_raw());
+        }
+    }
+    // Convenience constructors work identically.
+    assert!(Stream::resume_universal("hello", 1).is_some());
+    assert!(Stream::resume_for_model("unknown-future-llm", "hello", 1).is_some());
+    assert!(Stream::resume("gpt-4o", "hello", 1).unwrap().is_some());
+}
+
+#[test]
+fn fragment_averaged_tokens_and_embedded_runs() {
+    // 1. Fragment::averaged_tokens / averaged_estimate metadata & parity stability.
+    for model in ["o200k", "claude-modern", "gemma3", "grok", "universal"] {
+        let e = Estimator::new(model).unwrap();
+        let tail = "fn tokenize(input: &str) -> u64 { /* stable suffix */ 42 }\n".repeat(40);
+        let f_even = e.prepare("aa").join(e.prepare(&tail)).unwrap();
+        let f_odd = e.prepare("aaa").join(e.prepare(&tail)).unwrap();
+        let est_even = f_even.averaged_estimate();
+        let est_odd = f_odd.averaged_estimate();
+        assert_eq!(est_even.method, v3::AVERAGED_METHOD);
+        assert_eq!(est_even.mode, Mode::Full);
+        assert_eq!(est_even.tokens, f_even.averaged_tokens());
+        assert_eq!(est_even.sampled_bytes, f_even.total_bytes());
+        assert!(!est_even.sampled());
+        // Adding 1 ASCII char 'a' cannot cause large parity flicker across a 2 KiB suffix.
+        assert!(
+            est_odd.tokens.abs_diff(est_even.tokens) <= 2,
+            "{model}: even={} odd={}",
+            est_even.tokens,
+            est_odd.tokens
+        );
+        // Empty fragment averaged_tokens == 0.
+        assert_eq!(e.prepare("").averaged_tokens(), 0);
+        // Pure run fragment averaged_tokens == tokens.
+        let r = e.prepare(&"0".repeat(100));
+        assert_eq!(r.averaged_tokens(), r.tokens());
+    }
+
+    // 2. Embedded uniform runs stay accurate in BOTH sampled and full modes!
+    let space_run = format!("prefix text: {} :suffix text", " ".repeat(4000));
+    let eq_run = format!("header\n{}\nfooter", "=".repeat(4000));
+    let long_space = format!(
+        "{}{}{}",
+        "normal prose words here. ".repeat(3000),
+        " ".repeat(60000),
+        "end.".repeat(2000)
+    );
+    for model in ["o200k", "qwen4", "claude-modern", "gemini4", "universal"] {
+        let e = Estimator::new(model).unwrap();
+        for mode in MODES {
+            let c = e.with_mode(mode);
+            let t_sp = c.tokens(&space_run);
+            // 4000 spaces is ~32-125 tokens depending on family, NEVER 1 or 4000!
+            assert!(
+                (15..=400).contains(&t_sp),
+                "{model} {mode:?} embedded spaces got {t_sp}"
+            );
+            let t_eq = c.tokens(&eq_run);
+            assert!(
+                (20..=700).contains(&t_eq),
+                "{model} {mode:?} embedded '=' got {t_eq}"
+            );
+            let t_long = c.tokens(&long_space);
+            assert!(
+                t_long > 10_000 && t_long < 35_000,
+                "{model} {mode:?} long_space={t_long}"
+            );
+        }
+    }
+
+    // 3. Short-text Words128K (<=128 B) and ShortTri32 (129..=512 B) edge boundaries.
+    for edge in [
+        " ",
+        "  a",
+        "a ",
+        "hello world",
+        &"a ".repeat(64),     // exact 128 B
+        &"a ".repeat(65),     // 130 B (ShortTri32)
+        &"word ".repeat(102), // 510 B
+        &"word ".repeat(103), // 515 B (Pair2+Four64)
+    ] {
+        for model in ["o200k", "claude-modern", "kimi", "universal"] {
+            let e = Estimator::new(model).unwrap();
+            let t = e.tokens(edge);
+            assert!(
+                t >= 1 && t <= edge.len() as u64,
+                "{model} len={} got {t}",
+                edge.len()
+            );
+            assert_eq!(t, e.with_mode(Mode::Balanced).tokens(edge));
+        }
+    }
+
+    // 4. Sampling payloads above 128 KiB (Selective 24 KiB, Balanced 32 KiB).
+    assert_eq!(Mode::Selective.payload(100_000), 8192);
+    assert_eq!(Mode::Selective.payload(131_072), 24_576);
+    assert_eq!(Mode::Balanced.payload(10_000), 8192);
+    assert_eq!(Mode::Balanced.payload(100_000), 16_384);
+    assert_eq!(Mode::Balanced.payload(131_072), 32_768);
 }

@@ -1,6 +1,8 @@
-//! Reuse one rolling counter. Read UTF-8 lines, including their terminators.
-//! Usage: append PACK [PREFIX_FILE [RAW_TOKENS]] < additions.jsonl
-//! Verify the chosen research pack against its manifest before loading.
+//! Reuse one rolling v3 stream. Read UTF-8 lines, including their terminators.
+//! Usage: append [MODEL [PREFIX_FILE [RAW_TOKENS]]] < additions.jsonl
+//!
+//! When PREFIX_FILE is given, `Estimator::resume` seeds the stream in O(1) time
+//! by inspecting only the prefix length and its final three UTF-8 bytes.
 #![forbid(unsafe_code)]
 
 use std::{
@@ -9,27 +11,32 @@ use std::{
     fs,
     io::{self, BufRead, Write},
 };
-use tocolo_light::v3::experimental::Pair128;
+use tocolo_light::v3::Estimator;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
-    let bytes = fs::read(args.next().ok_or("Pass a Pair128 pack")?)?;
-    let counter = Pair128::from_weights(&bytes).ok_or("Invalid Pair128 pack")?;
+    let estimator = match args.next() {
+        Some(model) => {
+            let name = model.to_str().ok_or("Model name must be valid UTF-8")?;
+            Estimator::new(name)?
+        }
+        None => Estimator::universal(),
+    };
     let mut state = if let Some(path) = args.next() {
         let prefix = fs::read_to_string(path)?;
         let initial = match args.next() {
-            // The supplied count must cover exactly these raw bytes and family.
+            // The supplied count must cover exactly these raw bytes and profile.
             Some(n) => n.to_str().ok_or("Expected an integer")?.parse::<u64>()?,
-            None => counter.tokens(&prefix),
+            None => estimator.tokens(&prefix),
         };
-        counter
+        estimator
             .resume(&prefix, initial)
             .ok_or("Invalid prefix count")?
     } else {
-        counter.stream()
+        estimator.stream()
     };
     if args.next().is_some() {
-        return Err("Expected PACK [PREFIX_FILE [RAW_TOKENS]]".into());
+        return Err("Expected [MODEL [PREFIX_FILE [RAW_TOKENS]]]".into());
     }
 
     let mut input = io::stdin().lock();

@@ -154,8 +154,8 @@ const fn width(budget: usize) -> usize {
 const TABLE_BYTES: usize = ROWS * (PAIRS * 2 + BUCKETS);
 type Rates = [[u8; 2]; PAIRS];
 type Context = [u8; BUCKETS];
-static FAST: &[u8; TABLE_BYTES] = include_bytes!("fast.bin");
-static CONTEXT: &[u8; TABLE_BYTES] = include_bytes!("context.bin");
+static FAST: &[u8; TABLE_BYTES] = include_bytes!(concat!(env!("OUT_DIR"), "/v2_fast.bin"));
+static CONTEXT: &[u8; TABLE_BYTES] = include_bytes!(concat!(env!("OUT_DIR"), "/v2_context.bin"));
 
 #[inline]
 fn tables(data: &[u8; TABLE_BYTES], index: usize) -> (&Rates, &Context) {

@@ -108,12 +108,12 @@ fn experimental_mode_is_explicit_and_reports_its_budget() {
 #[cfg(feature = "v3")]
 #[test]
 fn v3_cli_modes_and_metadata() {
-    let body = "δ€w".repeat(1000);
+    let body = "δ€w".repeat(2000);
     for (mode, scored) in [
         ("tiny", 512),
         ("fast", 2048),
         ("selective", 4096),
-        ("balanced", 4096),
+        ("balanced", 8192),
         ("full", body.len()),
     ] {
         let out = run(&["--json", "--v3", "--mode", mode], body.as_bytes());

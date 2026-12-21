@@ -21,7 +21,7 @@ Usage: tocolo-light [--v2|--v3] [--model ID] [--mode tiny|fast|selective|balance
 Without TEXT or --file, reads all stdin including any trailing newline.
 Use -- before a literal beginning with '-'. Defaults to o200k and balanced
 (or universal and selective with --v3).
-Use --v3 for the unified all-26 (+ universal) scorer with 6-byte context and selective mode.
+Use --v3 for the unified all-26 (+ universal) scorer with L2-resident context and selective mode.
 Use --loose with --v3 to match future model snapshots by prefix and fall back to universal.
 Use --v2 for the legacy second-generation Rust scorer.
 --fits exits 0 when the estimate is within TOKENS, 1 when over budget, 2 on error.
