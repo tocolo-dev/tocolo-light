@@ -1311,3 +1311,34 @@ No core placement or CPU frequency was fixed.
 [Matched errors](../lab/agent/results/prospect/records/timed_errors.csv) ·
 [All costs and ratios](../lab/agent/results/prospect/records/times.csv) ·
 [Load and coverage](../lab/agent/results/prospect/records/guard.csv)
+
+## Can we cap the work at two or four KiB?
+
+**For coding previews the fixed samples are promising. For search
+they miss our accuracy target.** We [tested all three caps](../lab/agent/DECISIONS.md#could-we-use-a-fixed-sample-for-large-requests)
+with the new scores. Each of 477 histories yielded a final request in
+two formats. We counted those 954 texts separately for each of 19
+profiles. The 152 comparisons below are four panels × two formats ×
+19 tokenizers. Each WAPE is for one panel, format and tokenizer.
+
+| Sample for a final request | Comparisons ≤5% | Worst WAPE | Under by >10% out of 18,126 | Largest shortfall |
+|---|---:|---:|---:|---:|
+| Current variable size | 151 / 152 | 5.18% | 0 | 11,026 |
+| Fixed 4 KiB | 140 / 152 | 5.77% | 1 | 16,334 |
+| Fixed 2 KiB | 125 / 152 | 6.27% | 68 | 21,785 |
+| Fixed 1 KiB | 104 / 152 | 7.44% | 364 | 28,449 |
+
+Both 2 and 4 KiB passed all 76 coding comparisons. On the first set of
+search histories with literal bodies only **9 of 19** profiles stayed
+within 5% with 2 KiB. The variable sample met the target there for
+19 of 19. On the second literal set Kimi K2.6 missed even with the
+variable sample. The average is sensitive to the text source and the
+profile. The large absolute misses also matter when planning budgets.
+
+The existing variable sample remains the better general candidate.
+The fixed variant uses a different sampling pattern. We cannot attribute
+the whole difference to sample size. The timing above is for the
+coding subset. This comparison adds accuracy results only.
+
+[By panel and format](../lab/agent/results/fixed/summary.csv) ·
+[By profile](../lab/agent/results/fixed/accuracy.csv)

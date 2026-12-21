@@ -1516,6 +1516,38 @@ def headroom():
     )
 
 
+def fixed_transfer():
+    keys = ("panel", "format", "method")
+    summary = index(rows(RESULTS / "fixed", "summary"), *keys)
+    data = index(rows(RESULTS / "fixed", "accuracy"), *keys, "profile")
+    names = ("pair", "fixed1", "fixed2", "fixed4")
+    profiles = set(metadata("family_fit.json")["tables"])
+    assert len(profiles) == 19 and len(summary) == 32 and len(data) == 608
+    for group in product(
+        ("coding", "short", "web", "web2"), ("records", "plain"), names
+    ):
+        a = summary[group]
+        items = [data[(*group, p)] for p in profiles]
+        for r in items:
+            assert int(r["requests"]) == (93 if group[0] == "short" else 128)
+            assert (
+                r["tokens"] == data[group[0], group[1], "pair", r["profile"]]["tokens"]
+            )
+            for field in ("under10", "under512"):
+                assert 0 <= int(r[field]) <= int(r["requests"])
+            assert 0 <= int(r["worst"]) <= int(r["error"])
+            assert (
+                abs(100 * int(r["error"]) / int(r["tokens"]) - float(r["wape"])) <= 1e-6
+            )
+        for field in ("tokens", "requests", "error", "under10", "under512"):
+            assert int(a[field]) == sum(int(r[field]) for r in items)
+        assert int(a["passed"]) == sum(float(r["wape"]) <= 5 for r in items)
+        assert float(a["worst_wape"]) == max(float(r["wape"]) for r in items)
+        assert int(a["worst"]) == max(int(r["worst"]) for r in items)
+        assert abs(100 * int(a["error"]) / int(a["tokens"]) - float(a["wape"])) <= 1e-6
+    print("fixed samples", len(data), "comparisons across", len(profiles), "profiles")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -1540,6 +1572,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    fixed_transfer()
     headroom()
     feedback()
     tail()

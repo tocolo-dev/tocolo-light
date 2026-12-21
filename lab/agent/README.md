@@ -617,3 +617,14 @@ separate correlated decisions. The [window counts](results/headroom/windows.csv)
 are widths of intervals of remaining tokens. In particular, `danger`
 counts additions with a nonempty unsafe interval, and `unsafe_slots`
 sums the widths of those intervals.
+
+## Test whether smaller samples transfer
+
+Run `python3 lab/agent/fixed_transfer.py score --jobs 18` after the
+[remaining space experiment](HEADROOM.md). The original private Rust
+worker, with the same 19 family packs, processes the full final request
+for each original, 1 KiB, 2 KiB and 4 KiB policy. The variable sampler
+must reproduce every earlier final answer. The fixed samples must
+reproduce the earlier five-profile coding answers too. Repeat with
+`report` to recreate [the summaries](results/fixed/summary.csv)
+without rerunning the worker. See the [transfer test](DECISIONS.md#could-we-use-a-fixed-sample-for-large-requests).
