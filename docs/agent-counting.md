@@ -1342,3 +1342,59 @@ coding subset. This comparison adds accuracy results only.
 
 [By panel and format](../lab/agent/results/fixed/summary.csv) ·
 [By profile](../lab/agent/results/fixed/accuracy.csv)
+
+## Does full Tocolo catch up by sampling longer requests?
+
+**It closes some of the gap.** In the [earlier 32-turn study](#can-the-same-pair128-loop-learn-from-tool-output)
+we timed the first 32 held-out issues with the first fit for tool
+results (`floor-all-4`). This panel has a median final request of
+180,785 bytes, with **29 of 32 above 128 KiB**. Sampled Tocolo was
+2.71–2.89× faster than its regular exact count across the five
+profiles. The sample did less for the shorter eight-turn panel.
+The panels differ in content, too.
+
+| Method | Time per final request | WAPE on timed requests | Median time saved vs fitted variable sample |
+|---|---:|---:|---:|
+| Full Tocolo, exact | 259–308 µs | 0% | — |
+| Full Tocolo, sampled | 90–106 µs | 1.07% | — |
+| Fitted Pair128, variable | 8.04–9.27 µs | 1.05% | — |
+| Fixed 4 KiB | 3.57–3.80 µs | 2.22% | 59% |
+| Fixed 2 KiB | 1.83–2.18 µs | 2.73% | 77% |
+| Fixed 1 KiB | 1.08–1.30 µs | 3.99% | 88% |
+
+Times are the range of five profile medians. WAPE pools the four
+distinct references. The fitted variable sample was 29.0–38.3×
+faster than full exact counting. For these longer requests the
+2 KiB variant was 122–169× faster than exact. It saved 83% of the
+variable sample's median process energy. Unlike the 1 KiB alternative
+it met the [earlier coding test](../lab/agent/ADAPT.md#sampling-and-validation-plan)
+for undercounts over 10% in each group. The [transfer results](#can-we-cap-the-work-at-two-or-four-kib)
+show the cost of relying on coding traffic alone.
+
+On 1,024 additions with a median size of 1,883 bytes, the fitted
+stream took 557–616 ns and 1.55–1.70 µJ per turn. Full Tocolo's
+exact stream took 13.2–14.3 µs and 50.8–83.0 µJ. The growth WAPE
+was 1.23% for the fitted stream versus 2.76% before the training
+change. Median relative time increased 7.0% and estimated energy
+fell 3.6%. For whole requests these changes were −6.1% and +3.3%.
+Both comparisons met the predeclared 10% tolerance.
+
+Capping each complete addition at 2 KiB saved 26% time and 37%
+energy versus the fitted stream. The growth error rose to 2.54%.
+This cleared the coding criteria for **complete** turns but the
+time saving did not reproduce on the eight-turn panel with shorter
+additions and updated coefficients. There is little reason to add
+a split-sensitive rule to the streaming API.
+
+Over the initial history and all 32 updates, speed over the full
+stream was 3.04–3.41× with an exact starting count charged,
+17.9–19.9× reading every byte with Light or 24.5–29.3× with a
+sampled start. Every timed profile met the target for growth
+after initialization. When limiting the analysis to rotations
+with at most 10% background load, only one of five profiles had
+three qualifying rotations for updates. The lowest observed
+individual fitted-stream speed ratio in the main run was 17.9×.
+
+[Timing and energy](../lab/agent/results/adapt32/times.csv) ·
+[Corresponding errors](../lab/agent/results/adapt32/timed_errors.csv) ·
+[CPU checks](../lab/agent/results/adapt32/guard.csv)
