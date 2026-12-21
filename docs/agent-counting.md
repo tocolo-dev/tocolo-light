@@ -292,6 +292,52 @@ v3 stream and full Tocolo stream also matched. No wrapper or network
 request is needed. The correction and fixed sample caps remain lab
 experiments.
 
+### What if each turn arrives in many pieces?
+
+**Ask for one count per turn if you can.** Asking for 64 live updates
+cost about three times as much in Light. Each piece still took only
+26–30 ns. Every split produced the same Light estimate at the end of
+the turn. Independent exact counts of the pieces can disagree with
+the count of the whole text because tokens can span the joins.
+
+The [linked comparison](../lab/agent/LINKED.md) used the original
+Pair128 weights and the first 32 sessions from the second panel.
+We measured 256 turns with a median length of 1,879 bytes. The
+fragmented version scored 16,384 pieces with a median length of
+29 bytes. Both streams return an answer after every write.
+
+| Initialized stream | Time per write | Estimated energy per write | Time for one turn |
+|---|---:|---:|---:|
+| Exact, whole turn | 14.45–16.21 µs | 45.9–79.7 µJ | 14.45–16.21 µs |
+| Light, whole turn | 556–570 ns | 1.66–1.71 µJ | 0.56–0.57 µs |
+| Exact, 64 writes | 473–566 ns | 1.76–2.77 µJ | 30.24–36.20 µs |
+| Light, 64 writes | 26–30 ns | 77–92 nJ | 1.69–1.92 µs |
+
+These are the ranges of five profile medians over 11 rotations.
+Light's advantage over the exact stream was 25.9–28.4× for whole
+turns and 15.8–21.4× for fragmented turns. Restricting to the
+[quieter rotations](../lab/agent/results/integrated/times.csv)
+gave 25.9–31.5× and 15.9–21.4×. We checked every timed output
+against the saved results. Accuracy labels apply at turn boundaries.
+
+The linked version was 1–11% faster than the private prototype on
+whole turns. For fragmented turns it won three comparisons and lost
+two by up to 7.1%. Its median relative energy was within 1% of the
+prototype in both tests. There is little evidence of a systematic
+cost to calling the library from Rust.
+
+For **eight fragmented turns including the initial history**, exact
+streaming took 434–508 µs across profiles. Light took 201–226 µs
+if it had to obtain an exact starting count, 35–36 µs scanning the
+prefix with Light or 21–24 µs sampling the prefix once. This excludes
+loading the counters, obtaining the bytes and splitting the text.
+The [later test with new weights](#how-fast-are-the-new-scores-on-held-out-issues)
+uses whole turns.
+
+[Write sizes](../lab/agent/results/integrated/inputs.csv) ·
+[Timing and energy](../lab/agent/results/integrated/times.csv) ·
+[CPU checks](../lab/agent/results/integrated/guard.csv)
+
 ### Try a growing request locally
 
 After [generating the packs](../lab/agent/README.md#expanding-the-fixed-recipe-to-all-19-reference-profiles),

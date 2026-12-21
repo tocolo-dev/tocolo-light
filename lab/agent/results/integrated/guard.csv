@@ -1,0 +1,3 @@
+stage,accepted,discarded,within15,pre_peak,background_peak,host_peak,preceding_background,max_gap_s,builders_peak,other_tests_peak,median_background,monitored_s
+agentlab/confirmation/integrated/1,55,3,0,0.1391,0.1707,0.2251,0.3211,0.32459,0,0,0.04823,77.733
+agentlab/confirmation/integrated/64,55,7,2,0.1492,0.1771,0.1771,0.3211,0.32228,0,0,0.04299,79.418
