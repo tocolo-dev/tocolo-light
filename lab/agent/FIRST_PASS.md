@@ -16,6 +16,7 @@ clock observation without the private working files.
 ```sh
 python3 -I lab/agent/recheck_audit.py
 python3 -I lab/agent/packet_audit.py
+python3 -I lab/agent/coverage_audit.py
 ```
 
 ## Working data
@@ -175,3 +176,69 @@ rendering each. The full accuracy result uses many more requests.
 See [the paired test plan](HEAD_TO_HEAD.md), [the context decisions](LIMITS.md)
 and [individual errors and times](INDIVIDUAL.md).
 Use full tokenization to enforce a hard limit.
+
+## What caused the remaining errors?
+
+Use the locked outputs as **development data** for each follow-up.
+Continue to keep CPU-intensive preparation separate from timing.
+Run the commands in order in the same environment. Use
+`coverage_audit.py` for the portable checks. Input digests and
+`pin` checks protect the recorded experiment from being overwritten
+by a different result. Fresh timing observations are hardware-specific.
+
+### Sampling and table changes
+
+The [coverage study](MEDIUM.md) reserves the next issues before
+screening and compares only a frozen layout with the earlier
+estimators on new data. Each coverage score has an independent
+scalar implementation.
+
+```sh
+python3 lab/agent/diagnose.py
+python3 lab/agent/medium_cases.py
+python3 lab/agent/medium_sweep.py --jobs "$jobs"
+python3 lab/agent/medium_time.py prepare --jobs 4
+python3 lab/agent/medium_time.py measure
+python3 lab/agent/medium_time.py report
+python3 lab/agent/medium_confirm.py run --jobs "$jobs"
+python3 lab/agent/medium_cost.py prepare
+python3 lab/agent/medium_cost.py measure
+```
+
+The recorded choice is in [medium_choice.json](medium_choice.json).
+The `freeze` action of `medium_time.py` was used for the original
+decision. Use a separate study directory and separate unseen cases
+for new choices. The [structural training study](SHAPES.md) uses
+those six earlier panels for development and reserves another
+928 histories before fitting. The generator uses the Python 3.12
+keyword lists. The suffix of an `all` key is the numerator of the
+training weight with a denominator of 4,096. `all0` retains the
+prior weights. `all256` adds all three synthetic families at 1/16.
+
+```sh
+python3 lab/agent/shape_cases.py
+python3 lab/agent/shape_fit.py prepare --jobs "$jobs"
+python3 lab/agent/shape_fit.py fit --jobs "$jobs"
+python3 lab/agent/shape_select.py --jobs 8
+python3 lab/agent/shape_confirm.py run --jobs "$jobs"
+python3 lab/agent/shape_cost.py prepare
+python3 lab/agent/shape_cost.py measure
+```
+
+### Changes with identical estimates
+
+The [copy experiments](FILL.md) compare the longer branch of mix24.
+The [one-buffer study](ONE_BUFFER.md) compares the grouped library
+loop from `479f0eb` with a candidate in a private copy. The original
+estimator, grouped loop, and compiled workers are separate. Each
+comparison verifies its own original outputs before timing.
+
+```sh
+python3 lab/agent/fill.py build
+python3 lab/agent/fill.py prepare --jobs 4
+python3 lab/agent/fill.py measure
+# Only if a new variant qualifies and is selected in the screen
+python3 lab/agent/fill.py measure --stage confirm
+python3 lab/agent/one_buffer.py prepare --jobs 4
+python3 lab/agent/one_buffer.py measure
+```

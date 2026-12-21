@@ -138,7 +138,104 @@ def medium():
     print("Checked 592 placements, eight finalists and 58,368 held-out counts")
 
 
+def shapes():
+    choice = read("shape_choice.json")
+    tables = read("shape_fits.json")
+    packs = tables["packs"]
+    assert len(packs) == 14 and all(
+        set(v) == common["PROFILES"] for v in packs.values()
+    )
+    assert packs["all0"] == read("passage_fits.json")["tables"]["t16p10"]
+    assert tables["labels"] == digest("shape_labels.json")
+    assert read("shape_labels.json")["design"] == digest("shape_inputs.json")
+    assert read("shape_inputs.json")["reserved"] == digest("shape_cases.json")
+    assert sum(read("shape_inputs.json")["counts"].values()) == 11421
+    for key, path in {
+        "plan": "SHAPES.md",
+        "panels": "shape_cases.json",
+        "previous": "medium_choice.json",
+        "fits": "shape_fits.json",
+        "worker": "shape_worker.rs",
+        "script": "shape_select.py",
+        "kernel": "medium.rs",
+        "accuracy": "results/shapes/accuracy.csv",
+        "ranking": "results/shapes/selection.csv",
+    }.items():
+        assert choice[key] == digest(path)
+    dev = index("shapes/accuracy", "panel", "fit")
+    sel = index("shapes/selection", "fit")
+    sizes = {
+        "final": 512,
+        "coding": 37,
+        "smith": 512,
+        "transfer": 512,
+        "tools": 1024,
+        "pages": 512,
+    }
+    assert set(dev) == set(product((*sizes, "pool"), packs)) and set(sel) == set(
+        product(packs)
+    )
+    for r in dev.values():
+        errors(r)
+    for k in packs:
+        pooled(dev, sizes, k)
+
+    def fields(k):
+        r = dev["pool", k]
+        return [float(r[f]) for f in ("wape", "p99", "token_tail")] + [
+            max(float(r["under_pct"]), float(r["over_pct"])),
+            misses(r, 10) + 0.5,
+        ]
+
+    for (k,), r in sel.items():
+        values = [a / b for a, b in zip(fields(k), fields("all0"), strict=True)]
+        for name, x in zip(
+            ("wape", "p99", "token_tail", "max", "outside10"), values, strict=True
+        ):
+            near(r[name + "_ratio"], x)
+        near(r["score"], geometric_mean(values))
+        largest = max(
+            float(dev[p, k]["wape"]) / float(dev[p, "all0"]["wape"]) for p in sizes
+        )
+        near(largest, r["worst_panel_wape_ratio"])
+        allowed = max(values[:2]) <= 1.02 and largest <= 1.05 and max(values[3:]) < 1
+        assert int(r["eligible"]) == allowed and int(r["qualified"]) == (
+            allowed and values[2] <= 0.90
+        )
+    assert not any(int(r["qualified"]) for r in sel.values())
+    winner = min(
+        (float(r["score"]), k) for (k,), r in sel.items() if int(r["eligible"])
+    )[1]
+    assert [k for (k,), r in sel.items() if int(r["selected"])] == [winner]
+    assert choice["winner"] == winner and choice["status"] == "partial"
+    print(
+        "Verified 266 tables by manifest and the structural screen on 118,142 development comparisons"
+    )
+
+
+def pooled(rows, sizes, k):
+    summary = rows["pool", k]
+    for f in (
+        "absolute",
+        "signed",
+        "tokens",
+        "n",
+        "under5",
+        "over5",
+        "under10",
+        "over10",
+        "under512",
+        "over512",
+    ):
+        assert sum(int(rows[p, k][f]) for p in sizes) == int(summary[f])
+    for f in ("worst_under", "worst_over", "under_pct", "over_pct"):
+        near(max(float(rows[p, k][f]) for p in sizes), summary[f])
+    for p, n in sizes.items():
+        assert int(rows[p, k]["n"]) == n * 38
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable checks")
     medium()
+    shapes()
