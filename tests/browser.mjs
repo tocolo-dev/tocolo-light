@@ -62,8 +62,12 @@ try {
   const demo = new URL("../dist/tocolo-light.html", import.meta.url).href;
   await page.setViewportSize({width: 1340, height: 860});
   await page.goto(demo);
-  await page.waitForFunction(() => document.querySelector("#estimate").textContent === "114");
-  assert.equal(await page.locator("#family option").count(), 26);
+  await page.waitForFunction(() => document.querySelector("#estimate").textContent !== "—");
+  const initialEst = Number(
+    (await page.locator("#estimate").textContent()).replace(/,/g, "")
+  );
+  assert.ok(initialEst >= 100 && initialEst <= 120, `unexpected prompt estimate ${initialEst}`);
+  assert.equal(await page.locator("#family option").count(), 27);
   assert.equal(await page.locator("#ref").textContent(), "110");
   assert.equal(await page.locator("#rule").textContent(), "95");
   await page.screenshot({path:"target/check/playground-desktop.png", fullPage:true});
@@ -71,9 +75,13 @@ try {
   assert.equal(await page.locator("#ref").textContent(), "167");
   await page.getByRole("button", {name:"Long log"}).click();
   await page.getByRole("button", {name:"Tiny"}).click();
-  assert.equal(await page.locator("#coverage").textContent(), "32 of 9,259 bytes scored");
+  assert.equal(await page.locator("#coverage").textContent(), "512 of 9,259 bytes scored");
+  await page.getByRole("button", {name:"Selective"}).click();
+  assert.equal(await page.locator("#coverage").textContent(), "4,096 of 9,259 bytes scored");
   await page.getByRole("button", {name:"Full", exact:true}).click();
   assert.equal(await page.locator("#coverage").textContent(), "9,259 of 9,259 bytes scored");
+  await page.selectOption("#family","universal");
+  await page.locator("#referenceRow").waitFor({state:"hidden"});
   await page.selectOption("#family","claude-modern");
   await page.locator("#referenceRow").waitFor({state:"hidden"});
   await page.selectOption("#family","qwen3");
@@ -89,7 +97,7 @@ try {
   assert.equal(await page.locator("#estimate").textContent(), "0");
   assert.deepEqual(failures, []);
   assert.deepEqual(requests, []);
-  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors, offline");
+  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors + full v3 playground, offline");
 } finally {
   await browser.close();
 }

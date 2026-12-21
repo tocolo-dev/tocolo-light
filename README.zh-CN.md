@@ -1,0 +1,82 @@
+# Tocolo Light
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+
+快速、离线、零运行时依赖的 UTF-8 文本、对话消息与多模态元数据 Token 估算库。Rust 核心采用 `#![no_std]` 与 `#![forbid(unsafe_code)]`，估算路径零堆内存分配，无需下载词表、模型权重或联网。
+
+Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平衡点：比精确分词器快 **19×–337×**，在全部 26 个主流模型家族（覆盖 GPT、Claude、Gemini/Gemma、Qwen 3/3.5/4、DeepSeek、GLM-4/5、Kimi、Llama、Mistral、Grok、MiniMax、Command A）上的加权绝对误差仅 **1.2%–2.8%**；无需指定模型时，`Universal` 默认模式误差仅 **8.87%**（对比 `字符数 / 4` 的 **34.20%**，对中文与多语言文本提升尤为显著）。
+
+## 核心特性
+
+- **零参数替代 `chars / 4`**：直接调用 `tokens(text)` 使用跨 10 大前沿模型中位数构造的 `Universal` 配置，对中文、日文、代码和混合文本同样准确。
+- **全 26 模型家族 + 简写路由**：支持完整模型 ID、单词简写（`"gpt"`、`"claude"`、`"gemini"`、`"qwen"`、`"deepseek"`、`"glm"`、`"kimi"` 等），以及自动回退到 `universal` 的宽松匹配（`for_model` / `--loose`）。
+- **极致体积与零延迟浏览器 WASM**：压缩后 Rust crate 仅 **`4.0 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.21 MiB`**（低于 V8 主线程 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）。
+- **面向 Agent 的 O(1) 增量能力**：
+  - `Stream`（40 字节状态）与 O(1) **`Stream::resume`**（53 KiB 前缀仅 **1.7 ns** 恢复；Python `abi3` 仅 **70.5 ns/push**，较 `ctypes` 快 **12.4×**）。
+  - `Fragment`（64 字节可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 中间替换 `splice`（**64.1 ns**）。
+  - 单遍 O(budget) 截断 `truncate` 与分块 `chunks`。
+- **对话消息与多模态元数据估算**：零分配 `chat_tokens`（自动计入各模型家族对话模板开销），以及 5–10 ns 仅基于尺寸/时长/采样率的图片、音频、视频 Token 计算（`MediaEstimator` / `media::Profile`）。
+
+## 快速上手
+
+### Rust
+
+```rust
+use tocolo_light::{Estimator, Message, media, tokens};
+
+let quick = tokens("你好，世界！Hello world");
+let qwen = Estimator::new("qwen")?;
+let n = qwen.tokens("深度学习与大语言模型推理优化");
+let chat = qwen.chat_tokens([
+    Message::new("system", "请简洁回答。"),
+    Message::new("user", "什么是 BPE 分词？"),
+]);
+let img = media::Profile::new("Qwen/Qwen3.5-9B")?
+    .count(media::Part::Image { width: 1024, height: 1024, detail: media::Detail::Auto })?;
+```
+
+### Python
+
+```python
+import tocolo_light as tl
+
+print(tl.tokens("你好，世界！"))                         # 零参数通用模式
+est = tl.Estimator("qwen")                              # 支持 "qwen"、"deepseek"、"glm" 等简写
+print(est.truncate("很长的中文文档...", 512))            # O(budget) 单遍截断
+print(est.chat_tokens([{"role": "user", "content": "你好"}]))
+print(tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").total)
+```
+
+### JavaScript / TypeScript（Node 与浏览器同步运行）
+
+```js
+import { Estimator, MediaEstimator, tokens } from "tocolo-light";
+
+console.log(tokens("你好，世界！"));
+const est = new Estimator("deepseek");
+console.log(est.chatTokens([{ role: "user", content: "介绍一下注意力机制" }]));
+```
+
+### 命令行 CLI
+
+```sh
+tocolo-light '你好，世界！'
+tocolo-light --model qwen --json '深度学习'
+tocolo-light --model deepseek --fits 4096 --file prompt.txt
+tocolo-light --model claude --truncate 512 --file doc.md
+```
+
+## 独立盲测基准（`policy19`）
+
+在 Apple Silicon 上与精确参考 `tocolo v2.1.0` 对比（全部 26 个家族在日常与长文盲测中误差均 `< 5%`）：
+
+| 测试集 | 19 精确家族 WAPE | 7 闭源代理 WAPE | 首次耗时 | 预热耗时 | 相对精确分词加速 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `policy19/everyday`（13,169 条，`Selective`） | **2.76%** | **2.71%** | 284 ns | 258 ns | **19.4× – 21.1×** |
+| `policy19/everyday`（无参数 `Universal`） | **8.87%**（`chars/4`: 34.2%） | **9.66%** | 283 ns | 255 ns | **~20×** |
+| `policy19/longform`（309 篇长文，`Selective`） | **2.18%** | **1.66%** | 2.69 µs | 2.36 µs | **286× – 337×** |
+| Agent `coding/rec` / `search/rec` | **1.31%** / **1.22%** | — | 3.58 / 10.7 µs | 3.03 / 9.50 µs | **65× – 203×** |
+
+> 注意：所有结果均为离线估算值；严格上下文硬上限或计费核算请使用目标模型的精确分词器。
+
+更多文档请见 [README.md](README.md)、[docs/bindings.md](docs/bindings.md)（10 种语言绑定）与 [docs/models.md](docs/models.md)。

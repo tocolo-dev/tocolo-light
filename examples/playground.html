@@ -2,94 +2,131 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'none'">
-<title>Tocolo Light · Token estimates</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Tocolo Light — Offline Token Estimator</title>
 <style>
 :root {
-  color-scheme:light; --ink:#122f2b; --accent:#006c5d; --muted:#556761;
-  --line:#d7deda; --sheet:#fff; --paper:#f4f6f2; --tint:#d9eee5;
-  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
-  font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --bg:#f4f7f5; --surface:#fff; --soft:#edf2ef; --ink:#12201b; --muted:#56665f;
+  --line:#d5e0da; --accent:#006c5d; --accent-strong:#005347; --accent-soft:#dff1ec;
+  --ref:#1f58b5; --rule:#76867f;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
 }
 * { box-sizing:border-box }
-body { margin:0; background:var(--paper); color:var(--ink) }
-button,input,select,textarea { font:inherit; color:inherit }
-button,select { cursor:pointer }
-button { background:none; border:0; padding:0 }
-button:focus-visible, input:focus-visible, textarea:focus-visible,select:focus-visible {
-  outline:3px solid #00937d; outline-offset:3px;
+body { margin:0; font:15px/1.55 var(--sans); color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased }
+header {
+  position:sticky; top:0; z-index:2; height:64px; padding:0 24px;
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  background:rgba(255,255,255,.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line);
 }
-main,header { width:min(1120px,92vw); margin:auto }
-header { display:flex; align-items:center; justify-content:space-between; height:74px; border-bottom:1px solid var(--line) }
-.brand { font-size:22px; letter-spacing:-.05em; font-weight:710; display:flex; align-items:center; gap:9px }
-.brand em { font-weight:430; font-style:normal; color:var(--accent) }
-.brand svg { width:29px; height:29px }
-.local { display:flex; gap:8px; align-items:center; font:12px var(--mono); color:var(--muted) }
-.local::before { content:""; width:7px; height:7px; border-radius:50%; background:#158261 }
-.intro { display:flex; gap:24px; align-items:end; justify-content:space-between; padding:38px 0 28px }
-h1 { font-size:clamp(32px,3.5vw,44px); font-weight:620; letter-spacing:-.05em; line-height:1.08; margin:0 0 12px }
-p { margin:0; line-height:1.52 }
-.intro p { color:var(--muted); max-width:580px; font-size:16px }
-label,.eyebrow { color:var(--muted); font-size:13px; font-weight:600 }
-select { min-width:220px; background:white; color:var(--ink); border:1px solid #bdcbc4; padding:10px 34px 10px 13px; border-radius:8px; display:block; font-size:15px; margin-top:7px }
-.grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(370px,1fr); gap:20px }
-.panel { background:var(--sheet); border:1px solid var(--line); border-radius:17px; min-width:0; overflow:hidden }
+.brand { display:flex; align-items:center; gap:11px; font-weight:700; font-size:19px; letter-spacing:-.02em }
+.brand svg { width:30px; height:30px; flex:none }
+.brand em { font-style:normal; color:var(--accent) }
+.badges { display:flex; align-items:center; gap:8px }
+.local {
+  display:inline-flex; align-items:center; gap:7px; padding:5px 11px; border-radius:99px;
+  background:var(--accent-soft); color:var(--accent-strong); font-size:12px; font-weight:600;
+}
+.local::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent) }
+main { max-width:1180px; margin:0 auto; padding:0 24px 48px }
+.intro {
+  display:flex; align-items:end; justify-content:space-between; gap:24px;
+  padding:28px 0 22px;
+}
+h1 { margin:0; font-size:clamp(26px,3.2vw,34px); line-height:1.15; letter-spacing:-.03em }
+.intro p { margin:6px 0 0; color:var(--muted); max-width:600px }
+.intro label { display:grid; gap:6px; font-size:12px; font-weight:600; color:var(--muted); min-width:250px }
+select {
+  height:42px; padding:0 36px 0 13px; border-radius:10px; border:1px solid var(--line);
+  background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%2356665f' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 13px center;
+  color:var(--ink); font:500 14px/1 var(--sans); appearance:none; cursor:pointer;
+}
+select:focus-visible,button:focus-visible,textarea:focus-visible,input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.grid { display:grid; grid-template-columns:minmax(0,1.28fr) minmax(330px,.92fr); gap:20px; align-items:start }
+.panel { background:var(--surface); border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 1px 2px rgba(18,32,27,.04) }
 .editor { display:flex; flex-direction:column }
-.menu { display:flex; justify-content:space-between; align-items:center; padding:21px 23px 13px }
-h2 { font-size:19px; font-weight:630; letter-spacing:-.025em; margin:0 }
-#clear { font-size:14px; font-weight:520; color:var(--accent); padding:3px 5px }
-#clear:hover { text-decoration:underline }
-#samples { display:flex; gap:6px; padding:2px 22px 17px; flex-wrap:wrap }
-#samples button { font-size:13px; border-radius:6px; font-weight:510; padding:7px 11px; background:#f1f4f1 }
-#samples button[aria-pressed=true] { background:var(--tint); color:#004f40 }
-#samples button:hover { box-shadow:inset 0 0 0 1px #88b7a6 }
-textarea { width:100%; border:0; border-block:1px solid #e5eae7; flex:1;
-  min-height:335px; resize:vertical; padding:21px 24px; line-height:1.6;
-  font-size:16px; font-family:inherit; color:#213733; background:#fdfefc; tab-size:4 }
-textarea:focus-visible { outline-offset:-3px }
-textarea.code { font:14px/1.6 var(--mono) }
-.meta { display:flex; padding:16px 24px; gap:19px; color:var(--muted); font:12px var(--mono); flex-wrap:wrap }
-.measure { display:flex; flex-direction:column }
-.hero { background:#083c34; color:#f8fff8; padding:24px 26px; position:relative }
-.hero .eyebrow { color:#bfe5d5 }
-#estimate { display:block; font-size:clamp(54px,6vw,72px); font-weight:520; letter-spacing:-.055em; line-height:1.13;
-   font-variant-numeric:tabular-nums; margin:4px 0 8px; overflow-wrap:anywhere }
-#coverage { color:#d3eee4; font-size:14px }
-.body { padding:21px 25px 24px; flex:1; display:flex; flex-direction:column }
-#modes { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; margin:10px 0; background:#f1f4f1; padding:4px; border-radius:9px }
-#modes button { font-weight:550; font-size:14px; padding:9px 3px; border-radius:6px; color:var(--muted) }
-#modes button[aria-pressed=true] { color:#005749; background:#fff; box-shadow:0 1px 4px #142d2425 }
-#modes button:hover { color:#003b30 }
-#desc,#referenceHint { color:var(--muted); font-size:13.5px }
-#desc { min-height:44px }
-.comparison { margin-top:16px; border-top:1px solid var(--line); padding-top:18px; display:grid; gap:14px }
-.line { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px }
-.line strong { font:600 15px var(--mono) }
-.track { height:5px; margin-top:7px; border-radius:5px; background:#ebefec }
-.track i { display:block; height:100%; border-radius:inherit; background:var(--accent); transition:width .16s ease-out }
-#ruleBar { background:#d9823c }
-#refBar { background:#889994 }
-#referenceHint { margin-top:14px; min-height:41px }
-footer { font-size:13px; color:var(--muted); display:flex; gap:20px; justify-content:space-between; padding:19px 2px 29px; line-height:1.55 }
+.menu { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px 10px }
+.menu h2 { margin:0; font-size:15px; letter-spacing:-.01em }
+button { font:500 13px/1 var(--sans); color:var(--ink); background:var(--soft); border:1px solid transparent; border-radius:8px; padding:7px 11px; cursor:pointer; transition:background .15s,border-color .15s,color .15s }
+button:hover { background:#e2eae5 }
+#clear { background:transparent; color:var(--muted); border-color:var(--line) }
+#clear:hover { color:var(--ink); border-color:#b6c6bd }
+#samples { display:flex; flex-wrap:wrap; gap:7px; padding:2px 20px 14px; border-bottom:1px solid var(--line) }
+#samples button[aria-pressed="true"] { background:var(--accent); color:#fff }
+textarea {
+  width:100%; min-height:330px; padding:18px 20px; border:0; resize:vertical;
+  font:14px/1.6 var(--mono); color:var(--ink); background:var(--surface); outline:none;
+}
+.meta {
+  display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px;
+  padding:12px 20px; border-top:1px solid var(--line); background:#fafcfb;
+  color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums;
+}
+.hero { padding:22px 24px 20px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#f7fbf9,#fff) }
+.hero-top { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.eyebrow { font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+#timing { font-family:var(--mono); font-size:12px; color:var(--accent-strong); background:var(--accent-soft); padding:2px 8px; border-radius:99px }
+#estimate {
+  display:block; margin-top:6px; font-size:clamp(42px,5vw,58px); font-weight:700;
+  line-height:1.05; letter-spacing:-.04em; font-variant-numeric:tabular-nums;
+}
+#coverage { margin:8px 0 0; color:var(--muted); font-size:13px }
+.body { padding:20px 24px 24px }
+#modes {
+  display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin-top:10px;
+  padding:4px; border-radius:11px; background:var(--soft);
+}
+#modes button { padding:8px 4px; background:transparent; border-radius:8px; font-size:12.5px }
+#modes button[aria-pressed="true"] { background:var(--surface); color:var(--accent-strong); font-weight:600; box-shadow:0 1px 2px rgba(18,32,27,.1) }
+#desc { margin:12px 0 0; color:var(--muted); font-size:13.5px; min-height:40px }
+.comparison { display:grid; gap:13px; margin-top:18px; padding-top:18px; border-top:1px solid var(--line) }
+.line { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13.5px }
+.line strong { font-variant-numeric:tabular-nums }
+.track { height:8px; margin-top:5px; border-radius:99px; background:var(--soft); overflow:hidden }
+.track i { display:block; height:100%; border-radius:99px; transition:width .18s ease }
+#countBar { background:var(--accent) }
+#ruleBar { background:var(--rule) }
+#refBar { background:var(--ref) }
+#referenceRow[hidden] { display:none }
+#referenceHint { margin:12px 0 0; color:var(--muted); font-size:12.5px }
+.budget-box { margin-top:18px; padding-top:18px; border-top:1px solid var(--line) }
+.budget-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px }
+#budgetValue { font-family:var(--mono); font-size:13px; font-weight:600; color:var(--accent-strong) }
+#budgetSlider { width:100%; accent-color:var(--accent); cursor:pointer }
+#truncatePreview {
+  margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--soft);
+  font:12px/1.5 var(--mono); color:var(--ink); max-height:84px; overflow:auto;
+  white-space:pre-wrap; word-break:break-word;
+}
+#truncateMeta { margin:6px 0 0; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums }
+footer {
+  display:flex; justify-content:space-between; align-items:baseline; gap:16px;
+  margin-top:20px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:13px;
+}
+footer p { margin:0 }
 footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
-@media(max-width:820px){
+@media(max-width:860px){
   .grid { grid-template-columns:minmax(0,1fr) }
-  .intro { align-items:start; flex-direction:column; padding:28px 0 20px; gap:16px }
+  .intro { align-items:start; flex-direction:column; padding:24px 0 18px; gap:14px }
   .intro label,select { width:100% }
-  textarea { min-height:245px }
-  .meta { padding:14px 18px; gap:10px }
-  .body,.hero { padding:20px }
-  footer { flex-direction:column; gap:10px }
+  textarea { min-height:240px }
+  .meta { padding:12px 16px; gap:10px }
+  .body,.hero { padding:18px }
+  footer { flex-direction:column; gap:8px }
 }
 @media(max-width:480px){
-  header { height:60px }.brand {font-size:20px}.local {font-size:11px}
-  .menu {padding:17px 15px 12px}
-  #samples {padding:2px 15px 14px; gap:5px} #samples button {font-size:12px;padding:7px}
-  textarea { padding:15px 17px }
-  #modes button {font-size:12px}
-  .line {font-size:13px}
-  .body,.hero {padding:17px}
+  header { height:58px; padding:0 16px }
+  .brand { font-size:18px }
+  .local { font-size:11px; padding:4px 9px }
+  main { padding:0 16px 36px }
+  .menu { padding:14px 14px 10px }
+  #samples { padding:2px 14px 12px; gap:5px }
+  #samples button { font-size:12px; padding:6px 9px }
+  textarea { padding:14px 16px }
+  #modes button { font-size:11px; padding:7px 2px }
+  .line { font-size:13px }
+  .body,.hero { padding:16px }
 }
 @media(prefers-reduced-motion:reduce){.track i{transition:none}}
 </style>
@@ -103,13 +140,15 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
     </svg>
     <span>Tocolo <em>Light</em></span>
   </div>
-  <div class="local">Runs offline</div>
+  <div class="badges">
+    <div class="local">100% offline WASM</div>
+  </div>
 </header>
 <main>
   <div class="intro">
     <div><h1>Estimate tokens</h1>
-      <p>Choose a model family and try a sample or paste your own text.</p></div>
-    <label for="family">Model family<select id="family"></select></label>
+      <p>Try the unified all-26 (+ universal) engine right in your browser with zero network calls.</p></div>
+    <label for="family">Model profile<select id="family"></select></label>
   </div>
   <div class="grid">
     <section class="panel editor">
@@ -120,11 +159,14 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
     </section>
     <section class="panel measure" aria-label="Token counts">
       <div class="hero" aria-live="polite" aria-atomic="true">
-        <div class="eyebrow">Estimated tokens</div>
+        <div class="hero-top">
+          <div class="eyebrow">Estimated tokens</div>
+          <span id="timing">—</span>
+        </div>
         <output id="estimate" for="input family">—</output><p id="coverage"></p>
       </div>
       <div class="body">
-        <div class="eyebrow" id="modeHeading">Sampling mode</div>
+        <div class="eyebrow" id="modeHeading">Scoring mode</div>
         <div id="modes" role="group" aria-labelledby="modeHeading"></div>
         <p id="desc"></p>
         <div class="comparison">
@@ -133,89 +175,139 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
           <div id="referenceRow"><div class="line"><span>Saved tokenizer count</span><strong id="ref"></strong></div><div class="track"><i id="refBar"></i></div></div>
         </div>
         <p id="referenceHint"></p>
+        <div class="budget-box">
+          <div class="budget-head">
+            <label class="eyebrow" for="budgetSlider">Live truncate budget</label>
+            <span id="budgetValue">64 tokens</span>
+          </div>
+          <input id="budgetSlider" type="range" min="1" max="256" value="64">
+          <div id="truncatePreview"></div>
+          <p id="truncateMeta"></p>
+        </div>
       </div>
     </section>
   </div>
-  <footer><p>All modes estimate raw text. Use the target tokenizer for strict limits. Chat framing and media are excluded.</p><span>tocolo-light-v1</span></footer>
+  <footer><p>All modes estimate raw text. Use the target tokenizer for strict limits. Chat framing and media are separate helpers.</p><span>tocolo-light-v3</span></footer>
 </main>
 <script>
 const light = (() => {
   /* __ENGINE__ */
-  return {Estimator: V1Estimator, families};
+  return {Estimator, families};
 })();
 const samples = /* __SAMPLES__ */ [];
 const modes = {
-  tiny:"Scores up to 32 bytes. Useful for a rough first pass over many documents.",
-  fast:"Scores up to 256 bytes in eight windows on longer inputs.",
-  balanced:"Scores up to 1,024 bytes in 16 windows on longer inputs. A good starting point.",
-  full:"Scores every byte with the same heuristic. Useful for mixed content."
+  tiny:"Scores up to 512 bytes for ultra-low-latency previews.",
+  fast:"Scores up to 2,048 bytes with grouped single-buffer reads.",
+  selective:"Default sweet spot: exact short-word precision (≤512 B) + L2-resident grouped sampling.",
+  balanced:"Higher-coverage stratified sampling (8–32 KiB) for heterogeneous long documents.",
+  full:"Scores every byte (matches Stream and Fragment bit-for-bit)."
 };
 const byId = id => document.getElementById(id);
 const input = byId("input");
 const family = byId("family");
+const slider = byId("budgetSlider");
 const format = n => n.toLocaleString("en-US");
-let mode = "balanced";
+let mode = "selective";
 let counter;
 let frame;
+
 function paint() {
   const text = input.value;
-  const chosen = samples.find(s => s.text === text);
-  const ref = chosen?.references[family.value];
-  const hasRef = Number.isInteger(ref);
-  let characters = 0;
-  for (const _ of text) ++characters;
-  const rule = Math.ceil(characters / 4);
-  if (!counter || counter.mode !== mode || counter.family !== family.value)
-    counter = new light.Estimator(family.value, mode);
+  const t0 = performance.now();
   const result = counter.estimate(text);
-  byId("characters").textContent = format(characters) + (characters === 1 ? " character" : " characters");
-  byId("bytes").textContent = format(result.totalBytes) + " UTF-8 bytes";
+  const dtUs = (performance.now() - t0) * 1000;
+  const characters = Array.from(text).length;
+  const rule = Math.ceil(characters / 4);
+  const sample = samples.find(item => item.text === text);
+  const reference = sample && sample.references[family.value];
+  const scale = Math.max(result.tokens, rule, reference ?? 0, 1);
+
   byId("estimate").textContent = format(result.tokens);
-  byId("coverage").textContent = format(result.sampledBytes) + " of " + format(result.totalBytes) + " bytes scored";
-  byId("desc").textContent = modes[mode];
-  const values = {count:result.tokens, rule, ref:hasRef ? ref : 0};
-  const maximum = Math.max(...Object.values(values), 1);
-  for (const [name,n] of Object.entries(values)) {
-    byId(name).textContent = format(n);
-    byId(name+"Bar").style.width = (100*n/maximum)+"%";
+  byId("timing").textContent = dtUs < 1000 ? `${dtUs.toFixed(1)} µs` : `${(dtUs / 1000).toFixed(2)} ms`;
+  byId("coverage").textContent = result.totalBytes
+    ? `${format(result.sampledBytes)} of ${format(result.totalBytes)} bytes scored`
+    : "Empty input";
+  byId("characters").textContent = `${format(characters)} characters`;
+  byId("bytes").textContent = `${format(result.totalBytes)} UTF-8 bytes`;
+  byId("count").textContent = format(result.tokens);
+  byId("rule").textContent = format(rule);
+  byId("countBar").style.width = `${result.tokens / scale * 100}%`;
+  byId("ruleBar").style.width = `${rule / scale * 100}%`;
+
+  const row = byId("referenceRow");
+  const hint = byId("referenceHint");
+  if (reference !== undefined) {
+    row.hidden = false;
+    byId("ref").textContent = format(reference);
+    byId("refBar").style.width = `${reference / scale * 100}%`;
+    const diff = result.tokens - reference;
+    hint.textContent = diff === 0
+      ? "Matches the saved reference tokenizer count for this sample."
+      : `Difference from saved reference: ${diff > 0 ? "+" : ""}${format(diff)} tokens (${(Math.abs(diff) / Math.max(reference, 1) * 100).toFixed(1)}%).`;
+  } else {
+    row.hidden = true;
+    hint.textContent = sample && family.value === "universal"
+      ? "Universal is a zero-config model-agnostic median across ten frontier tokenizers."
+      : sample
+      ? "No exact reference count is saved for this proxy family."
+      : "Saved exact tokenizer references are shown for built-in samples.";
   }
-  byId("referenceRow").hidden = !hasRef;
-  byId("referenceHint").textContent = hasRef
-    ? "Saved for this sample using the "+result.family+" reference tokenizer. Editing the text hides this comparison."
-    : chosen ? "No exact reference is available for this family."
-    : "Saved counts are available for the original examples and families with exact local references.";
+
+  const maxBudget = Math.max(16, Math.min(2048, result.tokens + 16));
+  slider.max = String(maxBudget);
+  const budget = Math.min(Number(slider.value), maxBudget);
+  slider.value = String(budget);
+  byId("budgetValue").textContent = `${format(budget)} tokens`;
+  if (!text) {
+    byId("truncatePreview").textContent = "";
+    byId("truncateMeta").textContent = "Enter text to preview O(budget) UTF-8 truncation.";
+  } else {
+    const cut = counter.prefixWithinTokens(text, budget);
+    const prefix = counter.truncate(text, budget);
+    const suffix = cut < result.totalBytes ? "…" : "";
+    byId("truncatePreview").textContent = prefix.slice(0, 420) + (prefix.length > 420 ? "…" : suffix);
+    byId("truncateMeta").textContent = cut >= result.totalBytes
+      ? `Entire input fits within ${format(budget)} tokens (${format(result.totalBytes)} bytes).`
+      : `Truncated to ${format(cut)} of ${format(result.totalBytes)} UTF-8 bytes in a single pass.`;
+  }
+
   for (const button of byId("samples").children)
-    button.setAttribute("aria-pressed", String(chosen?.label === button.textContent));
+    button.setAttribute("aria-pressed", String(button.textContent === (sample?.label ?? "")));
+}
+
+function rebuild() {
+  counter = new light.Estimator(family.value, mode);
+  byId("desc").textContent = modes[mode];
   for (const button of byId("modes").children)
-    button.setAttribute("aria-pressed", String(button.value === mode));
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  paint();
 }
-function update() {
-  cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(paint);
-}
-input.addEventListener("input", update);
-family.addEventListener("change", update);
-byId("clear").onclick = () => { input.value=""; input.className=""; input.focus(); paint(); };
-for (const id of light.families()) family.add(new Option(id,id));
+
+const univOpt = new Option("universal (auto)", "universal");
+family.add(univOpt);
+for (const name of light.families()) family.add(new Option(name, name));
+family.value = "o200k";
 for (const key of Object.keys(modes)) {
-  const b=document.createElement("button");
-  b.textContent=key[0].toUpperCase()+key.slice(1);
-  b.value=key;
-  b.onclick=()=>{ mode=key; paint(); };
-  byId("modes").append(b);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.mode = key;
+  button.textContent = key[0].toUpperCase() + key.slice(1);
+  button.onclick = () => { mode = key; rebuild(); };
+  byId("modes").append(button);
 }
-for (const s of samples) {
-  const b=document.createElement("button");
-  b.textContent=s.label;
-  b.onclick=()=>{
-    input.value=s.text;
-    input.scrollTop=0;
-    input.className=["Code","JSON","Long log"].includes(s.label)?"code":"";
-    paint();
-  };
-  byId("samples").append(b);
+for (const item of samples) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = item.label;
+  button.onclick = () => { input.value = item.text; paint(); };
+  byId("samples").append(button);
 }
-byId("samples").firstElementChild.click();
+family.onchange = rebuild;
+slider.oninput = paint;
+input.oninput = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(paint); };
+byId("clear").onclick = () => { input.value = ""; input.focus(); paint(); };
+input.value = samples[0]?.text ?? "";
+rebuild();
 </script>
 </body>
 </html>

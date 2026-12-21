@@ -1,33 +1,41 @@
 # Bindings and local builds
 
-Every adapter uses the same Rust scorer. Results describe **raw text** with
-`quality = "estimate"` and `method = "tocolo-light-v1"`. Resolve a
-[model or family](models.md) once, then reuse the estimator. Choose `tiny`,
-`fast`, `balanced` or `full`. Empty strings return zero. Embedded NULs are
-ordinary text. Use a real tokenizer when exceeding a limit is unacceptable.
+Every language adapter calls the exact same `#![no_std]` Rust core through a
+handle-free, zero-allocation C ABI. By default, every binding exposes the
+unified all-26 (+ `universal`) engine (`method = "tocolo-light-v3"`, default
+mode `selective`), plus `Stream` (with O(1) `resume`), associative `Fragment`
+(with parity-invariant `averaged_tokens`), `chat_tokens`, and metadata-only
+`MediaEstimator`.
 
-These packages are local prototypes. The commands below run from a source
-checkout. The runtime needs no credentials, external data or network.
+The legacy first-generation (`tocolo-light-v1`) engine remains available in
+every binding under `V1Estimator` (or `Estimator.V1` in Java/Kotlin) and C ABI
+`tocolo_light_v1_*` with 100% frozen parity against `tests/contract.tsv`.
+
+Resolve a [model or family](models.md) once, then reuse the estimator. Empty
+strings return zero. Embedded NULs are ordinary text. All modes are estimates;
+use an exact tokenizer when exceeding a hard context limit is unacceptable.
+
 Building distribution files uses Python 3.11+ and Rust 1.91+. The combined
-build also needs npm and the `wasm32-unknown-unknown` Rust target.
+build also needs npm and the `wasm32-unknown-unknown` Rust target:
 
 ```sh
 export CARGO_NET_OFFLINE=true
 cargo build --release --locked -p tocolo-light -p tocolo-light-native
-python3 scripts/package.py
+python3 scripts/package.py --abi3
 ```
 
-Use `--only native`, `--only python` or `--only js` with `package.py` to
-build a subset. Install any missing build tools first. Generated files go
-in `dist/`. The archive and wheel contain binaries for the build host.
-See the [Rust example](../README.md#rust) and [release checks](releasing.md).
+Use `--only native`, `--only python` or `--only js` with `package.py` to build
+a subset. Generated files go into `dist/`. See [releasing.md](releasing.md) for
+the full verification matrix.
 
 ## Python
 
-Use a Python 3.10+ virtual environment. For the faster CPython path, add
-`--abi3` when building on macOS or Linux with a C compiler and Python
-development headers. This builds both the accelerated wheel and the portable
-`ctypes` wheel. Pip selects the compatible build from the local directory.
+Python 3.10+ with an embedded native library. Pass `--abi3` on macOS or Linux
+(with a C compiler and Python headers) to build the CPython 3.10+ stable-ABI
+accelerator wheel alongside the portable `ctypes` wheel. The `abi3` extension
+accelerates `tokens`, `tokens_batch`, `prefix_within_tokens`, `Stream`, and
+`Fragment` directly via `METH_FASTCALL` (**70.5 ns/push** on `Stream.push`,
+**12.4× faster** than `ctypes`):
 
 ```sh
 python3 scripts/package.py --only python --abi3
@@ -35,187 +43,153 @@ python3 -m pip install --no-index --find-links=dist --no-deps tocolo-light==0.1.
 ```
 
 ```python
-from tocolo_light import Estimator
+import tocolo_light as tl
 
-counter = Estimator("gpt-4o", mode="balanced")
-assert counter.tokens("hello world") == 2
-print(counter.estimate("今日は良い天気です"))
+# Zero-arg drop-in replacement for len(text) // 4:
+print(tl.tokens("hello world"))
+
+# Model-aware estimation, streaming resume, chat messages, and media:
+est = tl.Estimator("claude", mode="selective")
+dyn = tl.Estimator.for_model("gpt-6-mini-2027")  # never raises; falls back to "universal"
+st = est.resume("You are helpful.\n", known_tokens=4)
+print(st.push("Explain Rust lifetimes."))
+print(est.chat_tokens([{"role": "user", "content": "今日は良い天気です"}]))
+print(tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").total)  # 3000
 ```
 
-Both wheels include the native library. The `cp310-abi3` build uses the
-[limited API](https://docs.python.org/3/c-api/stable.html) to pass an
-immutable string directly to Rust. Free-threaded builds can use the portable
-wheel. For direct source imports through `ctypes`, add
-`bindings/python` to `PYTHONPATH` and set `TOCOLO_LIGHT_LIBRARY` to the
-absolute library path. CPython reuses an immutable string's cached UTF-8
-view. Bytes are checked in full. [Python details](../bindings/python/README.md)
+See [bindings/python/README.md](../bindings/python/README.md).
 
 ## JavaScript, TypeScript and WebAssembly
 
-Install the tarball in your own Node 18+ project with
-`npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz`.
+Synchronous, zero-network WebAssembly for Node 18+ and browsers. The unified
+all-26 + `universal` WASM binary is **7.21 MiB** — cleanly under V8's 8 MiB
+main-thread synchronous compilation cap, so **both Node and browsers run full
+unified estimation without async init**:
+
+```sh
+npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz
+```
 
 ```js
-import { Estimator, families } from "tocolo-light";
+import { Estimator, MediaEstimator, families, tokens } from "tocolo-light";
 
-const counter = new Estimator("gpt-4o", "fast");
-console.log(counter.tokens("hello world"), counter.estimate("こんにちは"));
+console.log(tokens("hello world"));
+const est = new Estimator("gpt-4o", "selective");
+console.log(est.truncate("The quick brown fox jumps over the lazy dog.", 4));
+console.log(est.chatTokens([{ role: "user", content: "こんにちは" }]));
+console.log(new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", true));
 console.log(families());
 ```
 
-Node supports ESM, CommonJS and both sets of TypeScript declarations.
-The Node entry reads `core.wasm` once, on demand. The `tocolo-light/browser`
-export is a self-contained ES module with embedded WebAssembly. The browser
-must allow WebAssembly compilation. Strings are encoded before scoring.
-Invalid UTF-8 arrays and unpaired UTF-16 surrogates throw. See [JavaScript
-details](../bindings/js/README.md).
-
-Open `dist/tocolo-light.html` directly for the self-contained playground.
-It works offline and keeps input on the device. Exact reference counts are
-precomputed for the offered examples and available only for unedited text
-and matching reference families.
-
-For a custom Wasm host, `dist/tocolo-light-0.1.0.wasm` exports the v1 C
-functions, memory and `__heap_base`. The [JavaScript adapter](../bindings/js/engine.js)
-shows how to reserve scratch space and refresh views after memory growth.
-Addresses and `size_t` are 32-bit. The output is two little-endian 64-bit
-integers. Keep input and output separate.
+Open `dist/tocolo-light.html` directly for the self-contained offline full-`v3`
+browser playground (universal + all 26 families, 5 modes, live truncate slider,
+microsecond timing). See [bindings/js/README.md](../bindings/js/README.md).
 
 ## C and C++
 
-The native ZIP includes `bin/`, `lib/`, `include/` and source adapters.
-In a source checkout, the headers are under `bindings/include` and
-`bindings/cpp`. Link `-ltocolo_light` with the library directory on the
-linker and runtime loader search paths. For example, from the repository
-
-```sh
-cc -std=c11 -Ibindings/include tests/native.c -Ltarget/release \
-   -ltocolo_light -Wl,-rpath,"$PWD/target/release" -o target/native-test
-target/native-test
-```
+Headers live under `bindings/include/tocolo_light.h` and
+`bindings/cpp/tocolo_light.hpp` (and `include/` in the native release ZIP).
+Link `-ltocolo_light`.
 
 ```c
 #include "tocolo_light.h"
 int main(void) {
-    int32_t id = tocolo_light_v1_resolve((const uint8_t *)"gpt-4o", 6);
+    int32_t id = tocolo_light_v3_resolve((const uint8_t *)"claude", 6);
     if (id < 0) return 1;
     tocolo_light_result result;
-    int status = tocolo_light_v1_estimate(id, TOCOLO_LIGHT_BALANCED,
+    int status = tocolo_light_v3_estimate(id, TOCOLO_LIGHT_SELECTIVE,
         (const uint8_t *)"hello world", 11, &result);
-    return status == 0 && result.tokens == 2 ? 0 : 1;
+    return status == 0 && result.tokens >= 2 ? 0 : 1;
 }
 ```
-
-The [C header](../bindings/include/tocolo_light.h) defines the error codes.
-Pass byte lengths excluding any terminator. An error leaves the output
-untouched. The checked entry validates the entire input. The trusted
-`_estimate_valid_utf8` entry is only for adapters that already guarantee
-valid UTF-8 in one immutable buffer for the entire call. Violating that
-contract is undefined behavior. There are no handles to destroy.
 
 ```cpp
 #include "tocolo_light.hpp"
+using namespace tocolo_light;
+
 int main() {
-    tocolo_light::Estimator counter("gpt-4o", tocolo_light::Mode::balanced);
-    return counter.estimate("hello world").tokens == 2 ? 0 : 1;
+    Estimator est("claude");
+    auto res = est.estimate("hello world");
+    MediaEstimator media("gpt-6-astra");
+    return res.tokens >= 2 && media.image(2048, 2048, Detail::high).image == 3000 ? 0 : 1;
 }
 ```
 
-The C++17 wrapper throws `std::invalid_argument` on an unknown model,
-unsupported mode or invalid input.
+The C ABI preserves every `tocolo_light_v1_*` symbol untouched alongside
+`tocolo_light_v3_*` (estimation, `prefix_within_tokens`, `stream_*`,
+`fragment_*`, `chat_overhead`) and `tocolo_light_media_*`.
 
 ## Go
 
-The local module in `bindings/go` uses Go 1.20+ and cgo. A consuming module
-can use `require tocolo-light v0.1.0` and
-`replace tocolo-light => ../tocolo-light/bindings/go`. Supply
-`CGO_ENABLED=1` and `CGO_LDFLAGS=-L/absolute/path/to/lib`. Make the same
-library available to the loader, for example via `DYLD_LIBRARY_PATH` on
-macOS or `LD_LIBRARY_PATH` on Linux during development.
+Go 1.20+ module under `bindings/go` via cgo (`CGO_ENABLED=1`,
+`CGO_LDFLAGS=-L/abs/path/to/lib`):
 
 ```go
 import light "tocolo-light"
 
-func count(text string) (uint64, error) {
-    counter, err := light.New("gpt-4o", light.Balanced)
-    if err != nil { return 0, err }
-    return counter.Tokens(text)
-}
+est, err := light.New("gpt-4o", light.Selective)
+n, err := est.Tokens("hello world")
+chat, err := est.ChatTokens([]light.Message{{Role: "user", Content: "Hi"}})
+m, err := light.NewMedia("gpt-6-astra")
+img, err := m.Image(2048, 2048, light.DetailHigh)
 ```
-
-Go strings may contain arbitrary bytes, so the adapter checks UTF-8.
-`counter.Estimate(text)` also reports the family and sampling details.
 
 ## Swift
 
-The Swift 5.9+ package under `bindings/swift` exposes the `TocoloLight`
-library through a system module. Add it as a local SwiftPM dependency.
-Set the library search path and runpath to the built native directory.
-The [Swift test command](../scripts/test_bindings.py) shows the linker flags.
+Swift 5.9+ SwiftPM package under `bindings/swift`:
 
 ```swift
 import TocoloLight
 
-let counter = try Estimator(model: "gpt-4o", mode: .balanced)
-let result = try counter.estimate("hello world")
-print(result.tokens, result.sampled)
+let est = try Estimator(model: "gpt-4o", mode: .selective)
+let res = try est.estimate("hello world")
+let chat = try est.chatTokens([Message(role: "user", content: "Hi")])
+let img = try MediaEstimator(model: "gpt-6-astra").image(width: 2048, height: 2048, detail: .high)
 ```
 
 ## Ruby
 
-`python3 scripts/package_extra.py --only ruby` builds and tests the host
-gem. Install using `gem install --local dist/tocolo-light-*.gem`. The
-adapter uses Fiddle and supports a source override via an absolute
-`TOCOLO_LIGHT_LIBRARY` path.
+Fiddle-based binding under `bindings/ruby` (`python3 scripts/package_extra.py --only ruby`):
 
 ```ruby
 require "tocolo_light"
 
-counter = TocoloLight::Estimator.new("gpt-4o", mode: :balanced)
-puts counter.estimate("hello world").tokens
+est = TocoloLight::Estimator.new("gpt-4o")
+puts est.tokens("hello world")
+puts est.chat_tokens([{ role: "user", content: "Hello!" }])
+puts TocoloLight::MediaEstimator.new("gpt-6-astra").image(2048, 2048, detail: :high).total
 ```
 
 ## Java and Kotlin
 
-`python3 scripts/package_extra.py --only jvm` builds a host-specific JAR
-with a Java 17 API. Put this JAR and `net.java.dev.jna:jna-jpms:5.19.1`
-on the classpath. JNA can load the embedded native library. For a separate
-library, set `-Djna.library.path=/absolute/path/to/lib`.
+Java 17+ JNA binding under `bindings/jvm` (`python3 scripts/package_extra.py --only jvm`):
 
 ```java
 import tocolo.light.Estimator;
 
-class Example {
-    public static void main(String[] args) {
-        var counter = new Estimator("gpt-4o", Estimator.Mode.BALANCED);
-        System.out.println(counter.estimate("hello world").tokens());
-    }
-}
+var est = new Estimator("gpt-4o", Estimator.Mode.SELECTIVE);
+long n = est.tokens("hello world");
+long chat = est.chatTokens(java.util.List.of(new Estimator.Message("user", "Hello!")));
+long img = new Estimator.Media("gpt-6-astra").image(2048, 2048, Estimator.Detail.HIGH).total();
 ```
 
 ```kotlin
 import tocolo.light.Estimator
 
-fun main() {
-    val counter = Estimator("gpt-4o", Estimator.Mode.BALANCED)
-    println(counter.tokens("hello world"))
-}
+val est = Estimator("gpt-4o")
+println(est.tokens("hello world"))
+println(Estimator.Media("gpt-6-astra").image(2048, 2048, Estimator.Detail.HIGH).total())
 ```
 
 ## C# and .NET
 
-`python3 scripts/package_extra.py --only dotnet` creates a .NET 10
-package with the host's runtime-specific native library. Add the local
-`dist/` directory as a NuGet source and reference `Tocolo.Light` version
-`0.1.0` in a matching project.
+.NET 10 binding under `bindings/dotnet` (`python3 scripts/package_extra.py --only dotnet`):
 
 ```csharp
 using Tocolo.Light;
 
-var counter = new Estimator("gpt-4o", Mode.Balanced);
-Console.WriteLine(counter.Estimate("hello world").Tokens);
+var est = new Estimator("gpt-4o", Mode.Selective);
+Console.WriteLine(est.Tokens("hello world"));
+Console.WriteLine(est.ChatTokens(new[] { new Message("user", "Hello!") }));
+Console.WriteLine(new MediaEstimator("gpt-6-astra").Image(2048, 2048, Detail.High).Total);
 ```
-
-The Java, Kotlin and .NET bindings check UTF-16 and convert it to UTF-8
-before calling the native library. The [CPU measurements](benchmarks.md)
-distinguish the bounded Rust scorer from work in the host runtime.

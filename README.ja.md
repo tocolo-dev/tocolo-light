@@ -1,0 +1,82 @@
+# Tocolo Light
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+
+UTF-8 テキスト、チャットメッセージ列、マルチモーダルメタデータのための高速・オフライン・依存関係ゼロのトークン数推定ライブラリです。Rust コアは `#![no_std]`・`#![forbid(unsafe_code)]` で実装され、計測時のヒープ確保はゼロ、トークナイザファイルやネットワーク接続も不要です。
+
+厳密な BPE トークナイザと単純な `文字数 / 4` の中間にある最適点を目指し、正確トークナイザ比 **19×–337× 高速** でありながら全 26 モデルファミリーで **1.2%–2.8% WAPE** を達成しています。モデル指定なしの `Universal` でも **8.87% WAPE**（`文字数 / 4` の **34.20%** に対して約 4 倍高精度、特に日本語・中国語・コード混在文で大きな差が出ます）。
+
+## 主な特徴
+
+- **`chars / 4` のドロップイン代替**：引数なしの `tokens(text)` で主要 10 フロンティアモデルの中央値プロファイル `Universal` を利用できます。
+- **全 26 モデルファミリー対応＋短縮名ルーティング**：正式モデル ID、短縮名（`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"` 等）、未知のスナップショット名を安全に `universal` へフォールバックする `for_model` / `--loose` に対応。
+- **コンパクトな配布サイズ**：Rust クレートは圧縮時 **`4.0 MiB`**、全 26 ファミリー＋`Universal` 搭載のブラウザ WASM は **`7.21 MiB`**（V8 の 8 MiB 同期コンパイル制限未満のため、Node・ブラウザ両方で非同期初期化不要）。
+- **エージェント向け O(1) プリミティブ**：
+  - `Stream`（40 B）と O(1) **`Stream::resume`**（53 KiB プレフィックスを **1.7 ns** で再開、Python `abi3` では **70.5 ns/push**・`ctypes` 比 **12.4× 高速**）。
+  - `Fragment`（64 B 結合モノイド）：O(1) `join`（**25.0 ns**）、偶奇ゆらぎを抑える `averaged_tokens`（**26.8 ns**）、プロンプト差し替え `splice`（**64.1 ns**）。
+  - 単一パス O(budget) の `truncate` / `chunks` と O(1) 判定の `fits`。
+- **チャットメッセージ＆マルチモーダル推定**：ヒープ確保ゼロの `chat_tokens` と、解像度・再生時間・サンプルレートのみから 5–10 ns で計算する画像・音声・動画トークン推定（`MediaEstimator` / `media::Profile`）。
+
+## クイックスタート
+
+### Rust
+
+```rust
+use tocolo_light::{Estimator, Message, media, tokens};
+
+let quick = tokens("こんにちは、世界！");
+let est = Estimator::new("claude")?;
+let n = est.tokens("日本語とコードが混在するテキストのトークン数を推定します。");
+let chat = est.chat_tokens([
+    Message::new("system", "簡潔に答えてください。"),
+    Message::new("user", "BPE とは何ですか？"),
+]);
+let img = media::Profile::new("gpt-6-astra")?
+    .count(media::Part::Image { width: 2048, height: 2048, detail: media::Detail::High })?;
+```
+
+### Python
+
+```python
+import tocolo_light as tl
+
+print(tl.tokens("こんにちは、世界！"))                    # モデル指定なし Universal
+est = tl.Estimator("gemini")                             # 短縮名対応
+print(est.truncate("長い日本語ドキュメント...", 512))      # O(budget) 切り詰め
+print(est.chat_tokens([{"role": "user", "content": "こんにちは"}]))
+print(tl.MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", True).total)
+```
+
+### JavaScript / TypeScript（Node・ブラウザ同期実行）
+
+```js
+import { Estimator, MediaEstimator, tokens } from "tocolo-light";
+
+console.log(tokens("こんにちは、世界！"));
+const est = new Estimator("gpt-4o");
+console.log(est.chatTokens([{ role: "user", content: "要約してください" }]));
+```
+
+### CLI
+
+```sh
+tocolo-light 'こんにちは、世界！'
+tocolo-light --model claude --json 'こんにちは、世界！'
+tocolo-light --model gpt-4o --fits 4096 --file prompt.txt
+tocolo-light --model gpt-4o --truncate 512 --file doc.txt
+```
+
+## ホールドアウト評価結果（`policy19`）
+
+Apple Silicon 環境で参照実装 `tocolo v2.1.0` と比較（全 26 ファミリーが日常文・長文の両方で WAPE 5% 未満）：
+
+| ベンチマーク | 19 正確ファミリー WAPE | 7 プロキシ WAPE | 初回レイテンシ | ウォーム | 正確比高速化 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `policy19/everyday`（13,169 件、`Selective`） | **2.76%** | **2.71%** | 284 ns | 258 ns | **19.4× – 21.1×** |
+| `policy19/everyday`（引数なし `Universal`） | **8.87%**（`chars/4`: 34.2%） | **9.66%** | 283 ns | 255 ns | **約 20×** |
+| `policy19/longform`（309 文書、`Selective`） | **2.18%** | **1.66%** | 2.69 µs | 2.36 µs | **286× – 337×** |
+| Agent `coding/rec` / `search/rec` | **1.31%** / **1.22%** | — | 3.58 / 10.7 µs | 3.03 / 9.50 µs | **65× – 203×** |
+
+> 注意：すべての出力は推定値です。厳密なコンテキスト上限や課金計算には対象モデルの正確なトークナイザを使用してください。
+
+詳細は [README.md](README.md)、[docs/bindings.md](docs/bindings.md)（10 言語バインディング）、[docs/models.md](docs/models.md) をご覧ください。
