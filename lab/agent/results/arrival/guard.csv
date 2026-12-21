@@ -1,0 +1,2 @@
+stage,accepted,discarded,within15,pre_peak,background_peak,host_peak,preceding_background,max_gap_s,builders_peak,other_tests_peak,median_background,monitored_s
+agentlab/arrival/first,396,126,1,0.1498,0.1793,0.3166,0.9761,0.32408,0,0,0.052755,613.213

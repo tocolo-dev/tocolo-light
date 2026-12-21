@@ -1609,6 +1609,112 @@ def sparse_transfer():
     print("sparse updates", len(data), "comparisons across", len(profiles), "profiles")
 
 
+def arrival():
+    """Check each timing row and apply the fixed first-pass selection rules."""
+    from statistics import median
+
+    root = RESULTS / "arrival"
+    profiles = ("0", "5", "8", "11")
+    panels = {
+        "wide": ("k112", "k224", "k320", "k448"),
+        "search": ("web", "web2"),
+        "small": ("k48", "k80"),
+        "coding": ("coding",),
+    }
+    methods = (
+        "regular",
+        "sampled",
+        "sample1024",
+        "bytes4",
+        "pair128",
+        "stage",
+        "lane",
+        "endpoints",
+        "queue",
+        "stage_if",
+        "edges_if",
+    )
+    inputs = index(rows(root, "inputs"), "group")
+    groups = {g for panel in panels.values() for g in panel}
+    assert set(inputs) == {(g,) for g in groups}
+    (load,) = rows(root, "guard")
+    assert int(load["accepted"]) == 396 and int(load["discarded"]) >= 0
+    assert int(load["builders_peak"]) == int(load["other_tests_peak"]) == 0
+    assert float(load["pre_peak"]) <= 0.15 and float(load["background_peak"]) <= 0.18
+    assert float(load["max_gap_s"]) <= 0.60
+    keys = ("group", "profile", "method")
+    costs = index(rows(root, "arrival_first"), *keys)
+    sensitivity = index(rows(root, "sensitivity"), *keys)
+    assert len(costs) == len(sensitivity) == 396
+    for g, p, m in product(groups, profiles, methods):
+        case = inputs[g,]
+        if g.startswith("k"):
+            size = int(g[1:]) * 1024
+            assert size - 3 <= int(case["min_bytes"]) <= int(case["max_bytes"]) <= size
+            assert int(case["n"]) == 16
+            assert int(case["grouped"]) == (16 if g in panels["wide"] else 0)
+        else:
+            assert int(case["n"]) == 32 and 0 <= int(case["grouped"]) <= 32
+        r = costs[g, p, m]
+        s = sensitivity[g, p, m]
+        assert r["n"] == case["n"] and int(r["rotations"]) == int(s["trials"]) == 11
+        assert int(r["first_reps"]) == (1024 if m == "bytes4" else 1)
+        assert s["all_ns"] == r["first_ns"] and s["all_ratio"] == r["first_ns_ratio"]
+        assert 0 <= int(s["quiet"]) <= 11
+        assert bool(s["quiet_ns"]) == bool(s["quiet_ratio"]) == (int(s["quiet"]) >= 3)
+        if m == "regular":
+            assert float(r["wape"]) == 0
+        if m in methods[5:]:
+            assert r["wape"] == costs[g, p, "pair128"]["wape"]
+        for phase, metric in product(
+            ("first", "pressure", "reuse"), ("ns", "energy_nj")
+        ):
+            field = phase + "_" + metric
+            value = float(r[field])
+            assert math.isfinite(value) and value > 0
+            factor = float(costs[g, p, "regular"][field]) / value
+            assert math.isclose(
+                factor, float(r[field + "_ratio"]), rel_tol=2e-5, abs_tol=2e-5
+            )
+
+    def fraction(panel, method, field, reference="pair128"):
+        return [
+            float(costs[g, p, method][field]) / float(costs[g, p, reference][field])
+            for g, p in product(panels[panel], profiles)
+        ]
+
+    passed = []
+    for method in methods[-2:]:
+        eligible = True
+        for panel in panels:
+            times = fraction(panel, method, "first_ns")
+            energy = fraction(panel, method, "first_energy_nj")
+            wins = sum(t < 1 for t in times)
+            if panel in ("wide", "search"):
+                eligible &= (
+                    median(times) <= 0.85
+                    and median(energy) <= 1
+                    and wins >= 0.75 * len(times)
+                )
+            else:
+                eligible &= max(median(times), median(energy)) <= 1.05
+            print(
+                method,
+                panel,
+                f"{wins}/{len(times)} faster, "
+                f"{1 - median(times):.1%} time saved, {1 - median(energy):.1%} energy saved",
+            )
+        if eligible:
+            passed.append(method)
+    if len(passed) == 2:
+        relative = median(fraction("search", "edges_if", "first_ns", "stage_if"))
+        choice = "edges_if" if relative < 0.95 else "stage_if"
+    else:
+        choice = passed[0] if passed else "pair128"
+    print("First-pass candidate for linked checks", choice)
+    return choice
+
+
 def decisions(accuracy_only):
     info = metadata("decisions.json")
     for k, f in [
@@ -1746,4 +1852,5 @@ if __name__ == "__main__":
         ):
             timing(folder)
         matched()
+        arrival()
     print("portable checks passed")

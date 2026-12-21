@@ -964,6 +964,55 @@ and dialogue panels with both budgets it saved 8.6%. This motivated
 [a separate test on agent requests](../lab/agent/ARRIVAL.md)
 that switches read order based on spacing.
 
+### Did it work on full agent requests?
+
+**It helped on real search requests, but neither switching rule met
+every requirement.** This [replication](../lab/agent/ARRIVAL.md)
+tested the `all4-1` coefficients on 32 coding histories and two sets
+of 32 search histories. It also compared six different length cuts
+on separate search texts. All 4,608 estimates from six read orders
+matched the normal predictions exactly. The exact counts matched
+independent labels. The four timed profiles here are GPT-5.5,
+Gemma 4, Llama 4 and Qwen 4. These inputs were new to the timing
+comparison. We already knew the accuracy on the full requests.
+
+| Median time saved versus the same counter | Search | Coding | 112–448 KiB | 48 and 80 KiB |
+|---|---:|---:|---:|---:|
+| Copy blocks above the spacing threshold | 45.9% | 18.3% | 55.1% | −5.9% |
+| Read ends above the spacing threshold | 44.6% | 16.1% | 58.1% | −5.1% |
+| Always copy sampled blocks, exploratory | 53.3% | 24.9% | 57.9% | 24.8% |
+| Always read both ends, exploratory | 52.2% | 28.0% | 57.2% | 16.0% |
+
+The two primary candidates switched at an average spacing of 384
+bytes. Both won all eight search comparisons, saving 19.4% and
+21.9% of median relative process energy respectively. Both also
+exceeded the allowed 5% slowdown on the smaller inputs, where they
+did the usual arithmetic. The slowdown narrowed to 3.4% and 4.3%
+on the subset with at most 10% background activity. None of the
+eight search comparisons had three rotations under that stricter
+cutoff. We kept the original and did not proceed with [the proposed
+linked test of the switching rules](../lab/agent/LINKED_READS.md).
+
+The unconditional copy is interesting because at **80 KiB**, an
+average sample spacing of 320 bytes, it reduced time by 47.8%. At
+48 KiB it cost 2.2% more. On search JSON the median time across
+profiles fell from 9.00 to 4.49 µs. On the second search panel with
+literal tool results it fell from 11.43 to 5.24 µs. The gain comes
+from how we fetch the same bytes. There is no accuracy trade.
+
+These [396 rotations](../lab/agent/results/arrival/guard.csv) were
+separate from the cache study. We discarded 162 attempts, including
+36 on interrupted runs that could not be attributed to the next
+completed rotation. We also set aside a [partial schedule](../lab/agent/ARRIVAL.md#resolution-of-the-length-only-control)
+with 31 complete rotations and five rejections because a length-only
+measurement fell below clock resolution. Only the byte-length heuristic
+uses batched throughput in this comparison. The other measurements
+use a single traversal at a time.
+
+[Lengths and number using grouped reads](../lab/agent/results/arrival/inputs.csv) ·
+[Time, energy and errors](../lab/agent/results/arrival/arrival_first.csv) ·
+[Lower background load](../lab/agent/results/arrival/sensitivity.csv)
+
 ## How did we control for other work on the Mac?
 
 Every timing accepted in the cache study had a 30-second lead-in with **no observed

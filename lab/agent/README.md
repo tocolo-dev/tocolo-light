@@ -688,3 +688,28 @@ committed records. It checks summaries, coverage, timing ratios and the
 load thresholds without access to the local corpora or binaries.
 Use `--accuracy-only` to skip the timing reports. The probe logs
 used to independently check CPU coverage stay on the measurement Mac.
+
+## Repeat the grouped reads on agent requests
+
+Use this [separate comparison](ARRIVAL.md) after all `all4-1`
+packs and the final search data are in place. Run the build and
+verification separately from the measurements. The original worker
+uses a private export of the scoring code, with an independent check
+against every reference count and the earlier final estimates.
+
+```sh
+python3 lab/agent/arrival.py build --jobs 18
+python3 lab/agent/arrival.py prepare --jobs 4
+python3 lab/agent/arrival.py measure
+python3 lab/agent/arrival.py check --jobs 4
+python3 lab/agent/arrival.py report
+python3 -I lab/agent/audit.py
+```
+
+The [timing table](results/arrival/arrival_first.csv) records the
+number of first traversals in `first_reps`. Only `bytes4` needed
+repetition to clear the clock resolution. The portable audit checks
+the fixed conditions for the two proposed read-order switches.
+`endpoints` names the unconditional early reads of both ends. The
+other name `edges` is used for the array of group boundaries in this
+private benchmark.
