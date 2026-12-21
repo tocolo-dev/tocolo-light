@@ -50,7 +50,7 @@ def fraction(s):
     return len(re.sub(rb"[\x00-\x7f]+", b"", b)), len(b)
 
 
-def select():
+def ranked():
     web_fit.inputs()
     seen, full = previous()
     used = {fingerprint(s) for s, _ in family_labels.rows()}
@@ -99,7 +99,12 @@ def select():
         )
     stats["eligible"] = len(eligible)
     print(stats, flush=True)
-    chosen = sorted(eligible)[:512]
+    return sorted(eligible), stats
+
+
+def select():
+    ranked_cases, stats = ranked()
+    chosen = ranked_cases[:512]
     inputs = base.save("transfer", chosen)
     pin(META, dict(identity(), inventory=dict(stats), inputs=inputs))
 
