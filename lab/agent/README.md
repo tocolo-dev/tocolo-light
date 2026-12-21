@@ -654,3 +654,37 @@ Other methods receive the previous raw count before every turn.
 Keep the same [observer and CPU settings](#timing) for the last
 command. Use `report` with both scripts to regenerate the CSVs.
 The worker verifies every path again on every timed rotation.
+
+## Check the sparse stream on the final scores
+
+After the [sparse worker](residual_worker.py) and all four agent panels
+are available, run `python3 lab/agent/sparse_transfer.py --jobs 18`.
+This is a [transfer check](SPARSE.md) on previously labelled inputs.
+It replays the same rolling calls with the frozen `all4-1` coefficients
+and checks all end-of-turn counts against an independent integer
+calculation. It creates the private packed tables and inputs in a
+temporary directory. It does not change the input packs or the library.
+
+## Join accuracy with the actual timing inputs
+
+After running the individual timing and accuracy reports above, run
+
+```sh
+python3 lab/agent/matched.py
+python3 -I lab/agent/audit.py
+```
+
+The first command reads the local replays and joins all 660 method,
+profile and operation combinations to the [same histories](results/matched.csv).
+This number counts method summaries. Several methods participate in
+each rotation and each combination is measured repeatedly. Use
+`ns_per_write` for one streamed piece and `ns` for the cost of
+the complete turn. The linked study groups every 64 intermediate writes
+when computing accuracy for the fragmented case. The yes/no decision
+study has separate ground truth and its own [costs](results/decisions/times.csv).
+
+The second command needs only Python's standard library and the
+committed records. It checks summaries, coverage, timing ratios and the
+load thresholds without access to the local corpora or binaries.
+Use `--accuracy-only` to skip the timing reports. The probe logs
+used to independently check CPU coverage stay on the measurement Mac.

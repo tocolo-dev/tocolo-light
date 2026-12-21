@@ -1548,6 +1548,67 @@ def fixed_transfer():
     print("fixed samples", len(data), "comparisons across", len(profiles), "profiles")
 
 
+def sparse_transfer():
+    root = RESULTS / "sparse"
+    keys = ("panel", "format", "method")
+    summary = index(rows(root, "summary"), *keys)
+    data = index(rows(root, "accuracy"), *keys, "profile")
+    previous = index(
+        [
+            r
+            for r in rows(RESULTS / "feedback", "errors")
+            if (r["model"], r["metric"], r["rule"]) == ("rolling", "delta", "none")
+        ],
+        "panel",
+        "format",
+    )
+    names = ("rolling", "three", "none_two_2", "none_four_3", "none_four_4")
+    profiles = set(metadata("family_fit.json")["tables"])
+    assert len(summary) == 40 and len(data) == 760 and len(previous) == 8
+    fields = (
+        "observations",
+        "tokens",
+        "abs_error",
+        "under10",
+        "over10",
+        "under512",
+        "severe",
+    )
+    for group in product(
+        ("coding", "short", "web", "web2"), ("records", "plain"), names
+    ):
+        a = summary[group]
+        items = [data[(*group, p)] for p in profiles]
+        failed = 0
+        for r in items:
+            control = data[(*group[:2], "rolling", r["profile"])]
+            assert r["tokens"] == control["tokens"]
+            n = int(r["observations"])
+            assert n == (372 if group[0] == "short" else 1024)
+            assert 0 <= int(r["severe"]) <= int(r["under512"]) <= n
+            assert int(r["severe"]) <= int(r["under10"]) <= n - int(r["over10"])
+            assert 0 <= int(r["worst"]) <= int(r["abs_error"])
+            assert (
+                abs(100 * int(r["abs_error"]) / int(r["tokens"]) - float(r["wape"]))
+                <= 1e-6
+            )
+            failed += float(control["wape"]) <= 5 < float(r["wape"])
+        assert int(a["new_failures"]) == failed
+        assert int(a["passed"]) == sum(float(r["wape"]) <= 5 for r in items)
+        assert float(a["worst_wape"]) == max(float(r["wape"]) for r in items)
+        assert int(a["worst"]) == max(int(r["worst"]) for r in items)
+        for f in fields:
+            assert int(a[f]) == sum(int(r[f]) for r in items)
+        assert (
+            abs(100 * int(a["abs_error"]) / int(a["tokens"]) - float(a["wape"])) <= 1e-6
+        )
+        if group[2] == "rolling":
+            old = previous[group[:2]]
+            for f in (*fields[:-1], "wape", "worst_wape", "worst"):
+                assert a[f] == old[f]
+    print("sparse updates", len(data), "comparisons across", len(profiles), "profiles")
+
+
 def decisions(accuracy_only):
     info = metadata("decisions.json")
     for k, f in [
@@ -1669,6 +1730,7 @@ if __name__ == "__main__":
     prospect()
     decisions(args.accuracy_only)
     fixed_transfer()
+    sparse_transfer()
     headroom()
     feedback()
     tail()

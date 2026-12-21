@@ -240,6 +240,38 @@ Corrected rolling missed eight with no reserve and zero with 1%, with
 with 5%. The errors of a whole request and the errors on new tokens
 answer different questions.
 
+### Did correction and smaller samples earn their cost?
+
+On the [first 32 issues](../lab/agent/results/confirmation/times.csv)
+the original rolling loop took 521–526 ns and the corrected version
+569–629 ns per turn. For those same 256 additions, WAPE pooled over
+four distinct references fell from 2.74% to 2.38%. Both estimates
+passed the speed and accuracy targets on all five profiles.
+The reference stream took 14.0–15.5 µs. The median per-profile change
+for correction was **9.2% more time and 11.3% less estimated energy**.
+Both require the prefix count. Comparing it to an estimate also
+increased setup from 17–21 ns to 5.8–6.6 µs per history, excluding
+the cost of obtaining that count.
+
+The reduction in error on all 128 issues justifies considering correction
+on this workload. The speed penalty narrowly met the 10% allowance
+in the main run but rose to 14.3% in the subset with background load
+at or below 10%. Later [tests with previous counts](#can-previous-counts-correct-a-later-estimate)
+also show why a single adjustment cannot be assumed to travel well.
+
+The 2 KiB cap per complete addition saved only 4.7% of the ordinary
+rolling time, below the 20% target. The 1 KiB cap saved 32.8% but had
+too many large misses. For a **new final request**, the primary 4 KiB
+sample took 3.81–4.10 µs versus 6.64–7.80 µs for variable sampling.
+It saved 46% of median time and 65% of estimated energy. WAPE on the
+timed requests rose from 1.97% to 2.63%. Both still met the targets
+on all five timed profiles. Even so,
+the [wider test with new scores](#can-we-cap-the-work-at-two-or-four-kib)
+found input types for which this cap was too small.
+
+[Full second-panel results](../lab/agent/results/confirmation/accuracy.csv) ·
+[CPU checks](../lab/agent/results/confirmation/guard.csv)
+
 ## Trying it in Rust
 
 Use the opt-in `experimental` feature and one checked [Pair128
@@ -319,6 +351,10 @@ turns and 15.8–21.4× for fragmented turns. Restricting to the
 [quieter rotations](../lab/agent/results/integrated/times.csv)
 gave 25.9–31.5× and 15.9–21.4×. We checked every timed output
 against the saved results. Accuracy labels apply at turn boundaries.
+On these [same inputs](../lab/agent/results/matched.csv), Light had
+2.74% pooled growth WAPE at both write sizes. Adding independent
+Tocolo or Tokenizers counts gave 0% error for whole turns and 6.20%
+for 64 writes. Bytes divided by four gave 18.05% and 16.68%.
 
 The linked version was 1–11% faster than the private prototype on
 whole turns. For fragmented turns it won three comparisons and lost
@@ -407,6 +443,58 @@ over 2,000 escaped cursor control sequences and over 2,000 escaped line
 breaks. It was also a difficult case for Qwen. In this panel, a 1% reserve
 with a known seed caught all 112 [budget crossings](../lab/agent/results/residual/budgets.csv).
 That says little about risk at other limits, especially one near such a log.
+
+### What did fewer lookups actually save?
+
+On [the timed subset](../lab/agent/results/residual/times.csv),
+using three adjustments in four took 458–511 ns and 1.22–1.30 µJ
+per update. The original took 512–523 ns and 1.55–1.56 µJ. All five
+profiles got faster, saving a median 10.5% of time and 16.5% of
+estimated energy. Restricting to rotations at or below 10% background
+load shrank the median time saving to 6.1%. The latter comparison
+has just three qualifying rotations for one profile.
+
+**The result depends on the issues.** On those first 32 histories
+the terminal log above lifted Gemma 4 growth WAPE to 5.81% on the
+original and 5.90% on three of four. Both cleared 5% on the full
+128-issue accuracy panel. Both cleared the combined speed and accuracy
+test on only four of the five [matched rows](../lab/agent/results/matched.csv).
+The 27% median time saving from tripling one adjustment in four
+also came with a Gemma 4 failure on this timed subset.
+
+### Do sparse lookups work with the newer scores?
+
+We [replayed](../lab/agent/SPARSE.md) the same lookup patterns on
+the later `all4-1` coefficients. This was an accuracy test on previously
+labelled data. The eight workloads combine four panels and two formats,
+with 19 profiles. The Rust counts agreed with independent integer sums
+for every method and every addition.
+
+| Adjustments per four pairs | Comparisons at or below 5% WAPE | Pooled WAPE | More than 10% low | More than 10% high |
+|---|---:|---:|---:|---:|
+| All four | 151 / 152 | 2.78% | 57 | 2,153 |
+| Three, scaled by 4/3 | 150 / 152 | 2.83% | 88 | 2,289 |
+| Two, doubled | 151 / 152 | 2.91% | 173 | 2,550 |
+| One, tripled | 152 / 152 | 2.65% | 162 | 4,916 |
+| One, quadrupled | 148 / 152 | 3.17% | 1,182 | 4,319 |
+
+Counts in the last two columns are out of 130,872 correlated
+updates. Keeping only three adjustments caused a new failure on
+literal search results and added 0.13–0.26 percentage points of
+WAPE on coding, above the 0.10 allowance. Tripling one in four
+looks attractive when pooling the workloads because long search
+responses dominate the token total. On compact coding messages
+it raised WAPE from 1.28% to 2.52%. Severe misses of at least
+512 tokens and over 10% rose from one to three across the full set.
+
+**Retain the original rolling loop.** None of the reductions met
+the transfer criteria. Improving the order in which we fetch inputs
+for a fresh request is a separate opportunity that can preserve
+every score.
+
+[Transfer summary](../lab/agent/results/sparse/summary.csv) ·
+[Each profile](../lab/agent/results/sparse/accuracy.csv) ·
+[Timing CPU checks](../lab/agent/results/residual/guard.csv)
 
 ## Can we recognize a bad tool log before trusting the estimate?
 
@@ -1535,3 +1623,51 @@ exact count of the actual request.
 [Measured costs by profile](../lab/agent/results/decisions/times.csv) ·
 [Decisions, checks and missed overflows](../lab/agent/results/decisions/paths.csv) ·
 [Rust implementation](../lab/agent/decision.rs)
+
+## How to compare the timings
+
+[Matched costs and errors](../lab/agent/results/matched.csv) joins
+the first traversal of each input to the accuracy of that exact
+subset. For a fresh request compare `ns` with a full count. For an
+update compare it with an exact stream. Divide the exact time by
+Light's time to get `speed`. A value of 20 means an average of
+20 estimates in the time for one exact count on this workload.
+The `passes` flag requires 10× speed and no more than 5% WAPE.
+Some studies had other requirements too. Each row describes one
+combination of profile, workload and method.
+
+* `ns` and `energy_nj` cover a complete turn even in the fragmented
+  test. `ns_per_write` is the cost of one piece. Error on a turn
+  compares the change in total counts at successive turn boundaries.
+* `from_scratch_speed` includes processing the initial history. It
+  charges an exact starting count to any method requiring one. It
+  still excludes counter construction. The timed loops use borrowed
+  UTF-8 data and already constructed counters.
+* Energy is a macOS process estimate across all worker threads. It
+  includes the small cost of the measurement exchange. `noop_nj`
+  measures that floor separately. Results near it cannot resolve the
+  cost of the estimator alone. The conditional [budget comparison](../lab/agent/results/decisions/times.csv)
+  includes fallback work and has its own separate decision labels.
+
+We kept **770 rotations** across the counting and budget studies.
+The [observer](../lab/climb/quiet.py) saw no compiler or competing
+Tocolo build or test during these rotations or in the preceding
+30 seconds. Peak load across the last three seconds before each test
+was at most 14.96%. During the tests the highest measured background
+load was 17.91%, after accounting for observed worker CPU time. The
+largest gap between readings was 0.325 seconds. Short activity
+between readings can escape detection.
+
+We discarded **133 attempts**. The per-stage summaries record 113
+attributed to subsequent successful rotations. The launch logs
+record 20 more before interruptions, two on the first panel, twelve
+on the 32-turn panel and six on the decision test. We kept the same
+cutoffs after every restart. For `quiet_speed` we also require at
+least three rotations at or below 10% background load throughout.
+[Development jobs](../lab/agent/README.md#how-much-cpu-does-development-use)
+could use all 18 logical CPUs and ran separately. The measured
+implementations had access to a four-thread pool. Light's scoring
+loop does its work on the caller's thread.
+
+[Full reproduction procedure](../lab/agent/README.md) ·
+[Portable checks](../lab/agent/audit.py)
