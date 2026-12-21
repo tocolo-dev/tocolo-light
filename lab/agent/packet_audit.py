@@ -395,6 +395,87 @@ def costs():
     print("Fresh 8-method costs verified")
 
 
+def individual():
+    guard = index("individual/guard", "stage")
+    assert len(guard) == 2
+    assert {k.split("/")[-2] for (k,) in guard} == {"idle", "pressure"}
+    for row in guard.values():
+        assert int(row["accepted"]) == 96
+        assert int(row["builders_peak"]) == int(row["other_tests_peak"]) == 0
+        assert float(row["pre_peak"]) <= 0.15 and float(row["background_peak"]) <= 0.18
+        assert float(row["max_gap_s"]) <= 0.6
+    populations = index("packet/final/accuracy", "panel", "method")
+    risks = index("limits/risks", "panel", "method")
+    changes = index("individual/transitions", "panel", "event", "unit")
+    tails = index("individual/tails", "panel", "selected_by")
+    assert len(changes) == 32 and len(tails) == 12
+    for (p, event, unit), r in changes.items():
+
+        def expected(k, p=p, event=event, unit=unit):
+            if unit == "issue":
+                field = {
+                    "outside5": "any5",
+                    "outside10": "any10",
+                    "under5": "any_under5",
+                    "under512": "any_under512",
+                }[event]
+                return int(risks[p, k][field])
+            assert unit == "comparison"
+            item = populations[p, k]
+            if event.startswith("outside"):
+                n = event.removeprefix("outside")
+                return int(item["under" + n]) + int(item["over" + n])
+            return int(item[event])
+
+        n, res, persist, new, other = [
+            int(r[f]) for f in ("n", "resolved", "persistent", "introduced", "neither")
+        ]
+        assert min(res, persist, new, other) >= 0 and n == res + persist + new + other
+        assert n == int(
+            risks[p, "chosen"]["issues"]
+            if unit == "issue"
+            else populations[p, "chosen"]["n"]
+        )
+        assert (
+            expected("before") == res + persist and expected("chosen") == persist + new
+        )
+    for (p, k), r in tails.items():
+        n = int(r["n"])
+        assert n == sum(int(r[f]) for f in ("better", "tied", "worse"))
+        for m in ("before", "chosen"):
+            total = int(r[m + "_absolute"])
+            near(r[m + "_mean"], total / n)
+            if k == "all":
+                assert total == int(populations[p, m]["absolute"]) and n == int(
+                    populations[p, m]["n"]
+                )
+            elif m == k:
+                assert n * 100 >= int(populations[p, m]["n"])
+                assert float(r[k + "_median"]) >= int(r["threshold"])
+    timed = index("head_cost/accuracy", "panel", "profile", "method")
+    calls = index("individual/times", "panel", "profile", "mib", "method")
+    assert len(calls) == 192
+    for (p, i, mib, k), r in calls.items():
+        a = timed[p, i, k]
+        assert (
+            mib in ("0", "32")
+            and int(r["n"]) == int(a["n"]) == 32
+            and int(r["rounds"]) == 6
+        )
+        assert 0 < float(r["p50_ns"]) <= float(r["p95_ns"])
+        n = int(r["within5"])
+        assert n == 32 - int(a["under5"]) - int(a["over5"])
+        assert (
+            max(n + int(r["tenfold"]) - 32, 0)
+            <= int(r["both"])
+            <= min(n, int(r["tenfold"]))
+        )
+        assert 0 <= int(r["faster_equal_or_better"]) <= int(r["faster_before"]) <= 32
+        if k in ("regular", "sampled", "before", "after"):
+            near(r["speed_" + k], 1)
+    print("Individual errors, paired tails and request-level speeds verified")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable checks")
@@ -412,3 +493,4 @@ if __name__ == "__main__":
         )
         locked(final)
         costs()
+        individual()

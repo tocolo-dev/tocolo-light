@@ -163,12 +163,15 @@ python3 lab/agent/packet_eval.py run final --jobs "$jobs"
 python3 lab/agent/head_growth.py run --jobs "$jobs"
 python3 lab/agent/limits.py
 python3 lab/agent/head_cost.py prepare --jobs 4
+python3 lab/agent/individual.py errors
 python3 lab/agent/head_cost.py measure
+python3 lab/agent/individual.py measure
 ```
 
 For error intervals, a whole question or issue contributes both
 renderings and all profiles to a single bootstrap draw. The cost and
 growth panels use the same first 32 histories per source with one
 rendering each. The full accuracy result uses many more requests.
-See [the paired test plan](HEAD_TO_HEAD.md) and [the context decisions](LIMITS.md).
+See [the paired test plan](HEAD_TO_HEAD.md), [the context decisions](LIMITS.md)
+and [individual errors and times](INDIVIDUAL.md).
 Use full tokenization to enforce a hard limit.
