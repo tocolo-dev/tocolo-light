@@ -7,13 +7,17 @@ import os as _os
 import sys as _sys
 from dataclasses import dataclass
 from pathlib import Path as _Path
-from typing import Iterable, Iterator, Literal, overload
+from typing import Iterable, Iterator, Literal, Mapping, overload
 
 __version__ = "0.1.0"
 __all__ = [
+    "ChatEstimate",
+    "Detail",
     "Estimate",
     "Estimator",
     "Fragment",
+    "MediaCounts",
+    "MediaEstimator",
     "Mode",
     "Stream",
     "V1Estimator",
@@ -27,12 +31,32 @@ __all__ = [
 
 Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
 V1Mode = Literal["balanced", "fast", "full", "tiny"]
+Detail = Literal["auto", "low", "medium", "high", "original"]
 _V1_MODES = ("balanced", "fast", "full", "tiny")
 _MODES = ("balanced", "fast", "full", "tiny", "selective")
+_DETAILS = ("auto", "low", "medium", "high", "original")
 
 
 class _Output(_c.Structure):
     _fields_ = [("tokens", _c.c_uint64), ("sampled_bytes", _c.c_uint64)]
+
+
+class _ChatOverhead(_c.Structure):
+    _fields_ = [
+        ("per_message", _c.c_uint32),
+        ("per_name", _c.c_uint32),
+        ("reply_primer", _c.c_uint32),
+    ]
+
+
+class _MediaCounts(_c.Structure):
+    _fields_ = [
+        ("image", _c.c_uint64),
+        ("audio", _c.c_uint64),
+        ("video", _c.c_uint64),
+        ("clipped_audio", _c.c_uint8),
+        ("reserved", _c.c_uint8 * 7),
+    ]
 
 
 def _configure_estimate_fn(fn):
@@ -147,6 +171,41 @@ def _load():
         if fn is not None:
             fn.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
             fn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_chat_overhead", None)
+    if fn is not None:
+        fn.argtypes = [_c.c_int32, _c.POINTER(_ChatOverhead)]
+        fn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_media_resolve", None)
+    if fn is not None:
+        fn.argtypes = [_c.c_char_p, _c.c_size_t]
+        fn.restype = _c.c_int32
+        lib.tocolo_light_media_profile_name.argtypes = [_c.c_int32]
+        lib.tocolo_light_media_profile_name.restype = _c.c_char_p
+        lib.tocolo_light_media_image.argtypes = [
+            _c.c_int32,
+            _c.c_uint32,
+            _c.c_uint32,
+            _c.c_int32,
+            _c.POINTER(_MediaCounts),
+        ]
+        lib.tocolo_light_media_image.restype = _c.c_int32
+        lib.tocolo_light_media_audio.argtypes = [
+            _c.c_int32,
+            _c.c_uint64,
+            _c.c_uint32,
+            _c.POINTER(_MediaCounts),
+        ]
+        lib.tocolo_light_media_audio.restype = _c.c_int32
+        lib.tocolo_light_media_video.argtypes = [
+            _c.c_int32,
+            _c.c_uint32,
+            _c.c_uint32,
+            _c.c_int32,
+            _c.c_uint64,
+            _c.c_uint8,
+            _c.POINTER(_MediaCounts),
+        ]
+        lib.tocolo_light_media_video.restype = _c.c_int32
     return lib
 
 
@@ -189,6 +248,35 @@ class Estimate:
     @property
     def sampled(self) -> bool:
         return self.sampled_bytes < self.total_bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ChatEstimate:
+    """Approximate token count for a chat message list including template framing."""
+
+    tokens: int
+    message_count: int
+    framing_tokens: int
+    total_bytes: int
+    family: str
+    mode: str
+    quality: Literal["estimate"] = "estimate"
+    method: Literal["tocolo-light-chat-v1"] = "tocolo-light-chat-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class MediaCounts:
+    """Metadata-only multimodal token breakdown."""
+
+    image: int = 0
+    audio: int = 0
+    video: int = 0
+    clipped_audio: bool = False
+    method: Literal["tocolo-light-media-v1"] = "tocolo-light-media-v1"
+
+    @property
+    def total(self) -> int:
+        return self.image + self.audio + self.video
 
 
 def _ctypes_count(
@@ -412,6 +500,72 @@ class Estimator:
     def prepare(self, text: str | bytes) -> Fragment:
         """Pre-score a static fragment once for O(1) associative join and splicing."""
         return Fragment._prepare(self._id, self._family, text)
+
+    def chat_overhead(self) -> tuple[int, int, int]:
+        """Return (per_message, per_name, reply_primer) chat framing tokens."""
+        fn = getattr(_lib, "tocolo_light_v3_chat_overhead", None)
+        if fn is None:
+            raise RuntimeError("Loaded native library was built without chat support")
+        oh = _ChatOverhead()
+        if fn(self._id, _c.byref(oh)) != 0:
+            raise RuntimeError("Invalid estimator profile")
+        return (oh.per_message, oh.per_name, oh.reply_primer)
+
+    def chat_estimate(
+        self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
+    ) -> ChatEstimate:
+        """Estimate tokens for an iterable of chat messages (dicts or (role, content) tuples)."""
+        per_msg, per_name, primer = self.chat_overhead()
+        text_tokens = 0
+        framing = 0
+        total_bytes = 0
+        count = 0
+        for msg in messages:
+            if isinstance(msg, Mapping):
+                role = msg.get("role", "")
+                content = msg.get("content", "")
+                name = msg.get("name")
+            elif isinstance(msg, tuple) and len(msg) in (2, 3):
+                role = msg[0]
+                content = msg[1]
+                name = msg[2] if len(msg) == 3 else None
+            else:
+                raise TypeError(
+                    "Each message must be a mapping with 'role'/'content' or a (role, content) tuple"
+                )
+            if not isinstance(role, (str, bytes)) or not isinstance(
+                content, (str, bytes)
+            ):
+                raise TypeError("message role and content must be str or bytes")
+            count += 1
+            framing += per_msg
+            r_est = self.estimate(role)
+            c_est = self.estimate(content)
+            text_tokens += r_est.tokens + c_est.tokens
+            total_bytes += r_est.total_bytes + c_est.total_bytes
+            if name is not None:
+                if not isinstance(name, (str, bytes)):
+                    raise TypeError("message name must be str, bytes, or None")
+                framing += per_name
+                n_est = self.estimate(name)
+                text_tokens += n_est.tokens
+                total_bytes += n_est.total_bytes
+        if count > 0:
+            framing += primer
+        return ChatEstimate(
+            tokens=text_tokens + framing,
+            message_count=count,
+            framing_tokens=framing,
+            total_bytes=total_bytes,
+            family=self._family,
+            mode=_MODES[self._mode],
+        )
+
+    def chat_tokens(
+        self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
+    ) -> int:
+        """Estimate total tokens for a sequence of chat messages."""
+        return self.chat_estimate(messages).tokens
 
 
 class Stream:
@@ -732,3 +886,118 @@ def estimate_v1(
 ) -> Estimate:
     """Convenience entry point for a single legacy v1 estimate."""
     return V1Estimator(model, mode).estimate(text)
+
+
+def _check_media_status(status: int, raw: _MediaCounts) -> MediaCounts:
+    if status == -7:
+        raise OverflowError("Media token count overflow")
+    if status != 0:
+        raise ValueError("Unsupported or invalid media request")
+    return MediaCounts(
+        image=raw.image,
+        audio=raw.audio,
+        video=raw.video,
+        clipped_audio=bool(raw.clipped_audio),
+    )
+
+
+class MediaEstimator:
+    """Zero-allocation metadata-only multimodal token estimator (requires specific model ID)."""
+
+    __slots__ = ("_id", "_profile")
+
+    def __init__(self, model: str):
+        if not isinstance(model, str):
+            raise TypeError("model must be a string")
+        fn = getattr(_lib, "tocolo_light_media_resolve", None)
+        if fn is None:
+            raise RuntimeError("Loaded native library was built without media support")
+        raw = str.encode(model)
+        self._id = fn(raw, len(raw))
+        if self._id < 0:
+            raise ValueError(f"Unsupported media model: {model!r}")
+        self._profile = _lib.tocolo_light_media_profile_name(self._id).decode("ascii")
+
+    @property
+    def profile(self) -> str:
+        return self._profile
+
+    def image(
+        self, width: int, height: int, detail: Detail = "auto"
+    ) -> MediaCounts:
+        """Count tokens for a still image from pixel dimensions and detail mode."""
+        if detail not in _DETAILS:
+            raise ValueError("detail must be auto, low, medium, high or original")
+        if (
+            isinstance(width, bool)
+            or isinstance(height, bool)
+            or not isinstance(width, int)
+            or not isinstance(height, int)
+            or width < 0
+            or height < 0
+            or width > 0xFFFFFFFF
+            or height > 0xFFFFFFFF
+        ):
+            raise ValueError("width and height must be u32 integers")
+        out = _MediaCounts()
+        status = _lib.tocolo_light_media_image(
+            self._id, width, height, _DETAILS.index(detail), _c.byref(out)
+        )
+        return _check_media_status(status, out)
+
+    def audio(self, frames: int, rate: int) -> MediaCounts:
+        """Count tokens for an audio clip from PCM frame count and sample rate in Hz."""
+        if (
+            isinstance(frames, bool)
+            or isinstance(rate, bool)
+            or not isinstance(frames, int)
+            or not isinstance(rate, int)
+            or frames < 0
+            or rate < 0
+            or frames > 0xFFFFFFFFFFFFFFFF
+            or rate > 0xFFFFFFFF
+        ):
+            raise ValueError("frames and rate must be non-negative integers")
+        out = _MediaCounts()
+        status = _lib.tocolo_light_media_audio(
+            self._id, frames, rate, _c.byref(out)
+        )
+        return _check_media_status(status, out)
+
+    def video(
+        self,
+        width: int,
+        height: int,
+        millis: int,
+        detail: Detail = "auto",
+        soundtrack: bool = False,
+    ) -> MediaCounts:
+        """Count tokens for a video clip from dimensions, duration in ms, detail, and soundtrack."""
+        if detail not in _DETAILS:
+            raise ValueError("detail must be auto, low, medium, high or original")
+        if (
+            isinstance(width, bool)
+            or isinstance(height, bool)
+            or isinstance(millis, bool)
+            or not isinstance(width, int)
+            or not isinstance(height, int)
+            or not isinstance(millis, int)
+            or width < 0
+            or height < 0
+            or millis < 0
+            or width > 0xFFFFFFFF
+            or height > 0xFFFFFFFF
+            or millis > 0xFFFFFFFFFFFFFFFF
+        ):
+            raise ValueError("width, height, and millis must be non-negative integers")
+        out = _MediaCounts()
+        status = _lib.tocolo_light_media_video(
+            self._id,
+            width,
+            height,
+            _DETAILS.index(detail),
+            millis,
+            1 if soundtrack else 0,
+            _c.byref(out),
+        )
+        return _check_media_status(status, out)

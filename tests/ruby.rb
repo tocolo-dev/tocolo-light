@@ -64,4 +64,12 @@ raise "universal default failed" unless u.family == "universal" && u.tokens("hel
 raise "shorthand failed" unless TocoloLight::Estimator.new("gpt").family == "o200k"
 raise "loose gpt failed" unless TocoloLight::Estimator.for_model("gpt-6-2027").family == "o200k"
 raise "loose fallback failed" unless TocoloLight::Estimator.for_model("future-unknown").family == "universal"
-puts "Ruby OK · #{rows} v1 vectors + unified checks"
+chat_tok = o.chat_tokens([{ role: "system", content: "Be concise." }, { role: "user", content: "hello world", name: "alice" }])
+raise "chat failed" unless chat_tok > 10 && o.chat_tokens([]).zero?
+mgpt = TocoloLight::MediaEstimator.new("gpt-6-astra")
+raise "media image failed" unless mgpt.profile == "gpt-6" && mgpt.image(2048, 2048, detail: :high).image == 3000
+mgem = TocoloLight::MediaEstimator.new("google/gemini-3-flash-preview")
+vid = mgem.video(320, 176, 10_000, detail: :auto, soundtrack: true)
+raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.total == 910
+invalid { TocoloLight::MediaEstimator.new("o200k") }
+puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

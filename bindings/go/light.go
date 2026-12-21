@@ -211,6 +211,60 @@ func (e Estimator) Prepare(text string) (Fragment, error) {
 	return f, nil
 }
 
+// ChatOverhead holds approximate per-message and reply-primer framing tokens.
+type ChatOverhead struct {
+	PerMessage  uint32
+	PerName     uint32
+	ReplyPrimer uint32
+}
+
+// Message represents a single chat turn (Name is optional).
+type Message struct {
+	Role    string
+	Content string
+	Name    string
+}
+
+// ChatOverhead returns the approximate chat template framing overhead for this profile.
+func (e Estimator) ChatOverhead() ChatOverhead {
+	var oh C.tocolo_light_chat_overhead
+	C.tocolo_light_v3_chat_overhead(e.id, &oh)
+	return ChatOverhead{
+		PerMessage:  uint32(oh.per_message),
+		PerName:     uint32(oh.per_name),
+		ReplyPrimer: uint32(oh.reply_primer),
+	}
+}
+
+// ChatTokens estimates total tokens for a slice of chat messages including framing overhead.
+func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
+	if len(messages) == 0 {
+		return 0, nil
+	}
+	oh := e.ChatOverhead()
+	var total uint64
+	for _, m := range messages {
+		rt, err := e.Tokens(m.Role)
+		if err != nil {
+			return 0, err
+		}
+		ct, err := e.Tokens(m.Content)
+		if err != nil {
+			return 0, err
+		}
+		total += uint64(oh.PerMessage) + rt + ct
+		if m.Name != "" {
+			nt, err := e.Tokens(m.Name)
+			if err != nil {
+				return 0, err
+			}
+			total += uint64(oh.PerName) + nt
+		}
+	}
+	total += uint64(oh.ReplyPrimer)
+	return total, nil
+}
+
 // Join combines two fragments from the same family in O(1) time.
 func (f Fragment) Join(other Fragment) (Fragment, error) {
 	var out Fragment
@@ -319,4 +373,84 @@ func (e V1Estimator) Estimate(text string) (V1Estimate, error) {
 		TotalBytes: len(text), Family: e.Family(), Mode: e.mode,
 		Quality: "estimate", Method: V1Method,
 	}, nil
+}
+
+// Detail controls multimodal image/video detail mode.
+type Detail int32
+
+const (
+	DetailAuto     Detail = C.TOCOLO_LIGHT_DETAIL_AUTO
+	DetailLow      Detail = C.TOCOLO_LIGHT_DETAIL_LOW
+	DetailMedium   Detail = C.TOCOLO_LIGHT_DETAIL_MEDIUM
+	DetailHigh     Detail = C.TOCOLO_LIGHT_DETAIL_HIGH
+	DetailOriginal Detail = C.TOCOLO_LIGHT_DETAIL_ORIGINAL
+)
+
+// MediaCounts reports metadata-only multimodal token totals.
+type MediaCounts struct {
+	Image        uint64
+	Audio        uint64
+	Video        uint64
+	ClippedAudio bool
+}
+
+// Total returns the sum of image, audio, and video tokens.
+func (c MediaCounts) Total() uint64 { return c.Image + c.Audio + c.Video }
+
+// MediaEstimator computes zero-allocation metadata-only media token counts.
+type MediaEstimator struct {
+	id C.int32_t
+}
+
+// NewMedia resolves a specific multimodal model ID (never a text family name).
+func NewMedia(model string) (MediaEstimator, error) {
+	id := C.tocolo_light_media_resolve(pointer(model), C.size_t(len(model)))
+	runtime.KeepAlive(model)
+	if id < 0 {
+		return MediaEstimator{}, errors.New("tocolo-light: unsupported media model")
+	}
+	return MediaEstimator{id: id}, nil
+}
+
+// Profile returns the canonical media profile name.
+func (m MediaEstimator) Profile() string {
+	return C.GoString(C.tocolo_light_media_profile_name(m.id))
+}
+
+func checkMedia(status C.int32_t, out C.tocolo_light_media_counts) (MediaCounts, error) {
+	if status < 0 {
+		return MediaCounts{}, errors.New("tocolo-light: unsupported or invalid media request")
+	}
+	return MediaCounts{
+		Image:        uint64(out.image),
+		Audio:        uint64(out.audio),
+		Video:        uint64(out.video),
+		ClippedAudio: out.clipped_audio != 0,
+	}, nil
+}
+
+// Image counts tokens for a still image from pixel dimensions and detail level.
+func (m MediaEstimator) Image(width, height uint32, detail Detail) (MediaCounts, error) {
+	var out C.tocolo_light_media_counts
+	status := C.tocolo_light_media_image(m.id, C.uint32_t(width), C.uint32_t(height), C.int32_t(detail), &out)
+	return checkMedia(status, out)
+}
+
+// Audio counts tokens for an audio clip from PCM frame count and sample rate in Hz.
+func (m MediaEstimator) Audio(frames uint64, rate uint32) (MediaCounts, error) {
+	var out C.tocolo_light_media_counts
+	status := C.tocolo_light_media_audio(m.id, C.uint64_t(frames), C.uint32_t(rate), &out)
+	return checkMedia(status, out)
+}
+
+// Video counts tokens for a video clip from dimensions, duration in ms, detail, and soundtrack flag.
+func (m MediaEstimator) Video(width, height uint32, millis uint64, detail Detail, soundtrack bool) (MediaCounts, error) {
+	var out C.tocolo_light_media_counts
+	var sound C.uint8_t
+	if soundtrack {
+		sound = 1
+	}
+	status := C.tocolo_light_media_video(m.id, C.uint32_t(width), C.uint32_t(height),
+		C.int32_t(detail), C.uint64_t(millis), sound, &out)
+	return checkMedia(status, out)
 }

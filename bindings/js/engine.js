@@ -3,6 +3,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const v1Modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
 const modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
+const details = Object.freeze(["auto", "low", "medium", "high", "original"]);
 let wasm, scratch, bytes, view;
 
 function init() {
@@ -224,6 +225,58 @@ class Estimator {
   prepare(text) {
     return Fragment._prepare(this.#id, this.#family, text);
   }
+  chatOverhead() {
+    if (typeof wasm.tocolo_light_v3_chat_overhead !== "function") {
+      throw new Error("WebAssembly module was built without chat support");
+    }
+    reserve(32);
+    const code = wasm.tocolo_light_v3_chat_overhead(this.#id, scratch);
+    if (code) throw new Error("Invalid estimator profile");
+    return {
+      perMessage: view.getUint32(0, true),
+      perName: view.getUint32(4, true),
+      replyPrimer: view.getUint32(8, true),
+    };
+  }
+  chatEstimate(messages) {
+    const oh = this.chatOverhead();
+    let textTokens = 0;
+    let framingTokens = 0;
+    let totalBytes = 0;
+    let messageCount = 0;
+    for (const msg of messages) {
+      if (!msg || typeof msg !== "object") throw new TypeError("Expected message object");
+      const role = msg.role ?? "";
+      const content = msg.content ?? "";
+      const name = msg.name;
+      messageCount++;
+      framingTokens += oh.perMessage;
+      const rEst = this.#count(role, true);
+      const cEst = this.#count(content, true);
+      textTokens += rEst.tokens + cEst.tokens;
+      totalBytes += rEst.totalBytes + cEst.totalBytes;
+      if (name !== undefined && name !== null) {
+        framingTokens += oh.perName;
+        const nEst = this.#count(name, true);
+        textTokens += nEst.tokens;
+        totalBytes += nEst.totalBytes;
+      }
+    }
+    if (messageCount > 0) framingTokens += oh.replyPrimer;
+    return {
+      tokens: textTokens + framingTokens,
+      messageCount,
+      framingTokens,
+      totalBytes,
+      family: this.#family,
+      mode: modes[this.#mode],
+      quality: "estimate",
+      method: "tocolo-light-chat-v1",
+    };
+  }
+  chatTokens(messages) {
+    return this.chatEstimate(messages).tokens;
+  }
 }
 
 const INTERNAL = Symbol();
@@ -437,4 +490,86 @@ function tokens(text, model = "universal", mode = "selective", options) {
     return getDefault().tokens(text);
   }
   return new Estimator(model, mode, options).tokens(text);
+}
+
+function mediaProfileName(id) {
+  const ptr = wasm.tocolo_light_media_profile_name(id);
+  if (!ptr) return null;
+  const data = new Uint8Array(wasm.memory.buffer, ptr, 24);
+  return decoder.decode(data.subarray(0, data.indexOf(0)));
+}
+
+function readMediaCounts(code) {
+  if (code === -7) throw new RangeError("Media token count overflow");
+  if (code !== 0) throw new RangeError("Unsupported or invalid media request");
+  const mView = new DataView(wasm.memory.buffer, scratch + 16, 32);
+  const image = mView.getUint32(0, true) + mView.getUint32(4, true) * 4294967296;
+  const audio = mView.getUint32(8, true) + mView.getUint32(12, true) * 4294967296;
+  const video = mView.getUint32(16, true) + mView.getUint32(20, true) * 4294967296;
+  const clippedAudio = mView.getUint8(24) !== 0;
+  return {
+    image,
+    audio,
+    video,
+    total: image + audio + video,
+    clippedAudio,
+    method: "tocolo-light-media-v1",
+  };
+}
+
+class MediaEstimator {
+  #id;
+  #profile;
+  constructor(model) {
+    if (typeof model !== "string") throw new TypeError("Expected a model name");
+    init();
+    if (typeof wasm.tocolo_light_media_resolve !== "function") {
+      throw new Error("WebAssembly module was built without media support");
+    }
+    const length = write(model);
+    this.#id = wasm.tocolo_light_media_resolve(scratch + 16, length);
+    bytes.fill(0, 0, length);
+    if (this.#id < 0) throw new RangeError("Unsupported media model");
+    this.#profile = mediaProfileName(this.#id);
+  }
+  get profile() { return this.#profile; }
+  image(width, height, detail = "auto") {
+    const d = details.indexOf(detail);
+    if (d < 0) throw new RangeError("Expected auto, low, medium, high or original");
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0 || width > 0xffffffff || height > 0xffffffff) {
+      throw new RangeError("width and height must be u32 integers");
+    }
+    reserve(32);
+    try {
+      return readMediaCounts(wasm.tocolo_light_media_image(this.#id, width, height, d, scratch + 16));
+    } finally {
+      bytes.fill(0, 0, 32);
+    }
+  }
+  audio(frames, rate) {
+    if (!Number.isInteger(frames) || !Number.isInteger(rate) || frames < 0 || rate < 0 || rate > 0xffffffff) {
+      throw new RangeError("frames and rate must be non-negative integers");
+    }
+    reserve(32);
+    try {
+      return readMediaCounts(wasm.tocolo_light_media_audio(this.#id, BigInt(frames), rate, scratch + 16));
+    } finally {
+      bytes.fill(0, 0, 32);
+    }
+  }
+  video(width, height, millis, detail = "auto", soundtrack = false) {
+    const d = details.indexOf(detail);
+    if (d < 0) throw new RangeError("Expected auto, low, medium, high or original");
+    if (!Number.isInteger(width) || !Number.isInteger(height) || !Number.isInteger(millis) || width < 0 || height < 0 || millis < 0 || width > 0xffffffff || height > 0xffffffff) {
+      throw new RangeError("width, height, and millis must be non-negative integers");
+    }
+    reserve(32);
+    try {
+      return readMediaCounts(
+        wasm.tocolo_light_media_video(this.#id, width, height, d, BigInt(millis), soundtrack ? 1 : 0, scratch + 16)
+      );
+    } finally {
+      bytes.fill(0, 0, 32);
+    }
+  }
 }

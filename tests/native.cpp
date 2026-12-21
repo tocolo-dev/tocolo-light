@@ -72,5 +72,16 @@ int main(int argc, char **argv) {
     auto ujoined = ufa.join(ufb);
     assert(ujoined.tokens() == ust.tokens());
     assert(ujoined.averaged_tokens() >= 2 && ujoined.averaged_tokens() <= 11);
-    std::cout << "C and C++ OK · " << rows << " v1 vectors + unified checks\n";
+    Message msgs[] = {{"system", "Be concise."}, {"user", "hello world", "alice"}};
+    assert(Estimator("gpt-4o").chat_tokens(msgs) ==
+           10 + Estimator("gpt-4o").tokens("system") + Estimator("gpt-4o").tokens("Be concise.") +
+           Estimator("gpt-4o").tokens("user") + Estimator("gpt-4o").tokens("hello world") +
+           Estimator("gpt-4o").tokens("alice"));
+    MediaEstimator m_gpt("gpt-6-astra");
+    assert(m_gpt.profile() == "gpt-6" && m_gpt.image(2048, 2048, Detail::high).image == 3000);
+    MediaEstimator m_gem("google/gemini-3-flash-preview");
+    auto vid = m_gem.video(320, 176, 10000, Detail::auto_detail, true);
+    assert(vid.video == 660 && vid.audio == 250 && vid.total() == 910);
+    invalid([] { MediaEstimator("o200k"); });
+    std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

@@ -11,12 +11,18 @@ extern "C" {
 #define TOCOLO_LIGHT_METHOD "tocolo-light-v1"
 #define TOCOLO_LIGHT_V3_METHOD "tocolo-light-v3"
 #define TOCOLO_LIGHT_V3_AVERAGED_METHOD "tocolo-light-v3-averaged"
+#define TOCOLO_LIGHT_CHAT_METHOD "tocolo-light-chat-v1"
+#define TOCOLO_LIGHT_MEDIA_METHOD "tocolo-light-media-v1"
 enum { TOCOLO_LIGHT_BALANCED = 0, TOCOLO_LIGHT_FAST = 1, TOCOLO_LIGHT_FULL = 2,
        TOCOLO_LIGHT_TINY = 3, TOCOLO_LIGHT_SELECTIVE = 4 };
 enum { TOCOLO_LIGHT_UNIVERSAL = 26 };
+enum { TOCOLO_LIGHT_DETAIL_AUTO = 0, TOCOLO_LIGHT_DETAIL_LOW = 1,
+       TOCOLO_LIGHT_DETAIL_MEDIUM = 2, TOCOLO_LIGHT_DETAIL_HIGH = 3,
+       TOCOLO_LIGHT_DETAIL_ORIGINAL = 4 };
 enum { TOCOLO_LIGHT_OK = 0, TOCOLO_LIGHT_UNKNOWN_FAMILY = -1,
        TOCOLO_LIGHT_INVALID_UTF8 = -2, TOCOLO_LIGHT_INVALID_MODE = -3,
-       TOCOLO_LIGHT_INVALID_BUFFER = -4 };
+       TOCOLO_LIGHT_INVALID_BUFFER = -4, TOCOLO_LIGHT_MEDIA_UNSUPPORTED = -5,
+       TOCOLO_LIGHT_MEDIA_INVALID = -6, TOCOLO_LIGHT_MEDIA_OVERFLOW = -7 };
 
 typedef struct {
     uint64_t tokens;
@@ -120,6 +126,38 @@ int32_t tocolo_light_v3_fragment_tokens(const tocolo_light_v3_fragment *fragment
 /* O(1) parity-averaged token count (eliminates odd-byte edit flicker). */
 int32_t tocolo_light_v3_fragment_averaged_tokens(
     const tocolo_light_v3_fragment *fragment, uint64_t *out_tokens);
+
+/* Approximate per-message and reply-primer framing overhead for chat templates. */
+typedef struct {
+    uint32_t per_message;
+    uint32_t per_name;
+    uint32_t reply_primer;
+} tocolo_light_chat_overhead;
+
+int32_t tocolo_light_v3_chat_overhead(int32_t id,
+                                      tocolo_light_chat_overhead *out);
+
+/* Zero-allocation, metadata-only multimodal token accounting.
+   Never resolves text family names (such as "o200k") — requires specific model IDs. */
+typedef struct {
+    uint64_t image;
+    uint64_t audio;
+    uint64_t video;
+    uint8_t clipped_audio;
+    uint8_t reserved[7];
+} tocolo_light_media_counts;
+
+int32_t tocolo_light_media_resolve(const uint8_t *model, size_t len);
+const char *tocolo_light_media_profile_name(int32_t id);
+int32_t tocolo_light_media_image(int32_t id, uint32_t width, uint32_t height,
+                                 int32_t detail,
+                                 tocolo_light_media_counts *out);
+int32_t tocolo_light_media_audio(int32_t id, uint64_t frames, uint32_t rate,
+                                 tocolo_light_media_counts *out);
+int32_t tocolo_light_media_video(int32_t id, uint32_t width, uint32_t height,
+                                 int32_t detail, uint64_t millis,
+                                 uint8_t soundtrack,
+                                 tocolo_light_media_counts *out);
 #ifdef __cplusplus
 }
 #endif

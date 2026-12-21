@@ -77,5 +77,18 @@ final class EstimatorTests: XCTestCase {
         XCTAssertEqual(try Estimator(model: "gpt").family, "o200k")
         XCTAssertEqual(try Estimator.forModel("gpt-6-2027").family, "o200k")
         XCTAssertEqual(try Estimator.forModel("future-unknown").family, "universal")
+        let chatTok = try o.chatTokens([
+            Message(role: "system", content: "Be concise."),
+            Message(role: "user", content: "hello world", name: "alice"),
+        ])
+        XCTAssertGreaterThan(chatTok, 10)
+        XCTAssertEqual(try o.chatTokens([]), 0)
+        let mGpt = try MediaEstimator(model: "gpt-6-astra")
+        XCTAssertEqual(mGpt.profile, "gpt-6")
+        XCTAssertEqual(try mGpt.image(width: 2048, height: 2048, detail: .high).image, 3000)
+        let mGem = try MediaEstimator(model: "google/gemini-3-flash-preview")
+        let vid = try mGem.video(width: 320, height: 176, millis: 10_000, detail: .auto, soundtrack: true)
+        XCTAssertEqual(vid.total, 910)
+        XCTAssertThrowsError(try MediaEstimator(model: "o200k"))
     }
 }

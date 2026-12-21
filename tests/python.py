@@ -152,7 +152,26 @@ assert f_joined.tokens() == v3_full.tokens(
     "You are a helpful assistant.\nExplain Rust."
 )
 assert abs(f_joined.averaged_tokens() - f_joined.tokens()) <= 2
+# Exercise chat message estimation and metadata-only media accounting.
+msgs = [
+    {"role": "system", "content": "Be concise."},
+    {"role": "user", "content": "hello world", "name": "alice"},
+]
+chat_res = v3_o.chat_estimate(msgs)
+assert chat_res.method == "tocolo-light-chat-v1" and chat_res.framing_tokens == 10
+assert chat_res.tokens == v3_o.chat_tokens(msgs) and chat_res.message_count == 2
+assert v3_o.chat_tokens([]) == 0
+m_gpt = light.MediaEstimator("gpt-6-astra")
+assert m_gpt.profile == "gpt-6" and m_gpt.image(2048, 2048, "high").image == 3000
+m_gem = light.MediaEstimator("google/gemini-3-flash-preview")
+vid = m_gem.video(320, 176, 10_000, "auto", True)
+assert (vid.video, vid.audio, vid.total) == (660, 250, 910)
+m_gemma = light.MediaEstimator("gemma-4-e2b-it")
+aud = m_gemma.audio(480_001, 16_000)
+assert aud.audio == 750 and aud.clipped_audio
 for bad in [
+    lambda: light.MediaEstimator("o200k"),
+    lambda: m_gpt.image(0, 60),
     lambda: light.Estimator("unknown"),
     lambda: light.Estimator("o200k", "turbo"),
     lambda: light.estimate(b"abc\xff"),

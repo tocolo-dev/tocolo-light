@@ -14,6 +14,9 @@ const BAD_FAMILY: i32 = -1;
 const BAD_UTF8: i32 = -2;
 const BAD_MODE: i32 = -3;
 const BAD_BUFFER: i32 = -4;
+const MEDIA_UNSUPPORTED: i32 = -5;
+const MEDIA_INVALID: i32 = -6;
+const MEDIA_OVERFLOW: i32 = -7;
 
 /// Two little-endian u64s on Wasm, native endianness on C targets.
 #[derive(Debug, Default)]
@@ -734,6 +737,223 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_averaged_tokens(
     };
     unsafe { out_tokens.write_unaligned(frag.averaged_tokens()) };
     0
+}
+
+/// Caller-owned chat template framing overhead.
+#[derive(Debug, Default)]
+#[repr(C)]
+pub struct ChatOverheadC {
+    pub per_message: u32,
+    pub per_name: u32,
+    pub reply_primer: u32,
+}
+
+/// Look up the approximate chat template framing overhead for profile `id` (`0..=26`).
+///
+/// # Safety
+/// `out` must point to writable storage for a `ChatOverheadC`.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_chat_overhead(id: i32, out: *mut ChatOverheadC) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(oh) = u8::try_from(id)
+        .ok()
+        .and_then(light::ChatOverhead::for_profile_index)
+    else {
+        return BAD_FAMILY;
+    };
+    // SAFETY: out points to caller-owned writable storage.
+    unsafe {
+        out.write_unaligned(ChatOverheadC {
+            per_message: oh.per_message,
+            per_name: oh.per_name,
+            reply_primer: oh.reply_primer,
+        });
+    }
+    0
+}
+
+/// Caller-owned metadata-only multimodal token counts.
+#[derive(Debug, Default)]
+#[repr(C)]
+pub struct MediaCountsC {
+    pub image: u64,
+    pub audio: u64,
+    pub video: u64,
+    pub clipped_audio: u8,
+    pub reserved: [u8; 7],
+}
+
+static MEDIA_NAMES: [[u8; 24]; light::media::PROFILE_NAMES.len()] = {
+    let mut names = [[0; 24]; light::media::PROFILE_NAMES.len()];
+    let mut i = 0;
+    while i < names.len() {
+        let name = light::media::PROFILE_NAMES[i].as_bytes();
+        assert!(name.len() < 24);
+        let mut j = 0;
+        while j < name.len() {
+            names[i][j] = name[j];
+            j += 1;
+        }
+        i += 1;
+    }
+    names
+};
+
+fn media_err(err: light::media::Error) -> i32 {
+    match err {
+        light::media::Error::Unsupported => MEDIA_UNSUPPORTED,
+        light::media::Error::Invalid => MEDIA_INVALID,
+        light::media::Error::Overflow => MEDIA_OVERFLOW,
+    }
+}
+
+/// Resolve a multimodal model ID to a stable media profile index (`0..12`), or a
+/// negative error code (`MEDIA_UNSUPPORTED`, `BAD_UTF8`, `BAD_BUFFER`).
+///
+/// # Safety
+/// Pass the UTF-8 model identifier in a readable buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_media_resolve(data: *const u8, len: usize) -> i32 {
+    // SAFETY: inherited from the caller.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let Ok(id) = str::from_utf8(raw) else {
+        return BAD_UTF8;
+    };
+    light::media::Profile::new(id).map_or_else(media_err, |p| i32::from(p.index()))
+}
+
+/// Return the canonical media profile name for `id` (`0..12`), or NULL if invalid.
+#[unsafe(no_mangle)]
+pub extern "C" fn tocolo_light_media_profile_name(id: i32) -> *const c_char {
+    MEDIA_NAMES
+        .get(id as usize)
+        .map_or(ptr::null(), |n| n.as_ptr().cast())
+}
+
+unsafe fn write_media(
+    profile: light::media::Profile,
+    part: light::media::Part,
+    out: *mut MediaCountsC,
+) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let counts = match profile.count(part) {
+        Ok(c) => c,
+        Err(err) => return media_err(err),
+    };
+    // SAFETY: out points to caller-owned writable storage.
+    unsafe {
+        out.write_unaligned(MediaCountsC {
+            image: counts.image,
+            audio: counts.audio,
+            video: counts.video,
+            clipped_audio: u8::from(counts.clipped_audio),
+            reserved: [0; 7],
+        });
+    }
+    0
+}
+
+/// Count tokens for a still image described purely by pixel dimensions and detail code.
+///
+/// # Safety
+/// `out` must point to writable storage for `MediaCountsC`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_media_image(
+    id: i32,
+    width: u32,
+    height: u32,
+    detail: i32,
+    out: *mut MediaCountsC,
+) -> i32 {
+    let Some(profile) = u8::try_from(id)
+        .ok()
+        .and_then(light::media::Profile::from_index)
+    else {
+        return BAD_FAMILY;
+    };
+    let Some(detail) = light::media::Detail::from_code(detail) else {
+        return BAD_MODE;
+    };
+    // SAFETY: out validity checked in write_media.
+    unsafe {
+        write_media(
+            profile,
+            light::media::Part::Image {
+                width,
+                height,
+                detail,
+            },
+            out,
+        )
+    }
+}
+
+/// Count tokens for an audio clip described by PCM frame count and sample rate in Hz.
+///
+/// # Safety
+/// `out` must point to writable storage for `MediaCountsC`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_media_audio(
+    id: i32,
+    frames: u64,
+    rate: u32,
+    out: *mut MediaCountsC,
+) -> i32 {
+    let Some(profile) = u8::try_from(id)
+        .ok()
+        .and_then(light::media::Profile::from_index)
+    else {
+        return BAD_FAMILY;
+    };
+    // SAFETY: out validity checked in write_media.
+    unsafe { write_media(profile, light::media::Part::Audio { frames, rate }, out) }
+}
+
+/// Count tokens for a video clip described by dimensions, detail, duration in ms, and soundtrack flag.
+///
+/// # Safety
+/// `out` must point to writable storage for `MediaCountsC`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_media_video(
+    id: i32,
+    width: u32,
+    height: u32,
+    detail: i32,
+    millis: u64,
+    soundtrack: u8,
+    out: *mut MediaCountsC,
+) -> i32 {
+    let Some(profile) = u8::try_from(id)
+        .ok()
+        .and_then(light::media::Profile::from_index)
+    else {
+        return BAD_FAMILY;
+    };
+    let Some(detail) = light::media::Detail::from_code(detail) else {
+        return BAD_MODE;
+    };
+    // SAFETY: out validity checked in write_media.
+    unsafe {
+        write_media(
+            profile,
+            light::media::Part::Video {
+                width,
+                height,
+                detail,
+                millis,
+                soundtrack: soundtrack != 0,
+            },
+            out,
+        )
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,34 @@
 export type Mode = "balanced" | "fast" | "full" | "tiny" | "selective";
 export type V1Mode = "balanced" | "fast" | "full" | "tiny";
+export type Detail = "auto" | "low" | "medium" | "high" | "original";
+export interface ChatOverhead {
+  readonly perMessage: number;
+  readonly perName: number;
+  readonly replyPrimer: number;
+}
+export interface ChatMessage {
+  readonly role: string | Uint8Array;
+  readonly content: string | Uint8Array;
+  readonly name?: string | Uint8Array | null;
+}
+export interface ChatEstimate {
+  readonly tokens: number;
+  readonly messageCount: number;
+  readonly framingTokens: number;
+  readonly totalBytes: number;
+  readonly family: string;
+  readonly mode: Mode;
+  readonly quality: "estimate";
+  readonly method: "tocolo-light-chat-v1";
+}
+export interface MediaCounts {
+  readonly image: number;
+  readonly audio: number;
+  readonly video: number;
+  readonly total: number;
+  readonly clippedAudio: boolean;
+  readonly method: "tocolo-light-media-v1";
+}
 export interface Estimate {
   readonly tokens: number;
   readonly quality: "estimate";
@@ -29,6 +58,9 @@ export declare class Estimator {
   stream(): Stream;
   resume(prefix: string | Uint8Array, knownTokens: number): Stream;
   prepare(text: string | Uint8Array): Fragment;
+  chatOverhead(): ChatOverhead;
+  chatEstimate(messages: Iterable<ChatMessage>): ChatEstimate;
+  chatTokens(messages: Iterable<ChatMessage>): number;
 }
 export declare class Stream {
   constructor(model?: string);
@@ -55,6 +87,13 @@ export declare class V1Estimator {
   readonly mode: V1Mode;
   tokens(text: string | Uint8Array): number;
   estimate(text: string | Uint8Array): Estimate;
+}
+export declare class MediaEstimator {
+  constructor(model: string);
+  readonly profile: string;
+  image(width: number, height: number, detail?: Detail): MediaCounts;
+  audio(frames: number, rate: number): MediaCounts;
+  video(width: number, height: number, millis: number, detail?: Detail, soundtrack?: boolean): MediaCounts;
 }
 export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): Estimate;
 export declare function tokens(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): number;

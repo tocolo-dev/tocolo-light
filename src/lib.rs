@@ -29,9 +29,11 @@
 #![deny(missing_docs)]
 
 mod catalog;
+pub mod chat;
 mod density;
 #[cfg(target_arch = "wasm32")]
 mod groups;
+pub mod media;
 #[cfg(target_arch = "wasm32")]
 mod pairs;
 #[cfg(feature = "v3")]
@@ -43,6 +45,9 @@ pub mod v3;
 #[cfg(target_arch = "wasm32")]
 mod weights;
 
+#[cfg(feature = "v3")]
+pub use crate::chat::ChatEstimate;
+pub use crate::chat::{CHAT_METHOD, ChatOverhead, Message};
 #[cfg(feature = "v3")]
 pub use crate::v3::{
     AVERAGED_METHOD, Chunks, Estimator, Fragment, JoinError, METHOD, Mode, Profile, Stream,

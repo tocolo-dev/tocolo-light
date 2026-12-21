@@ -83,6 +83,29 @@ public sealed class Estimator
     public Stream Resume(string prefix, ulong knownTokens) => Light.Stream.ResumeId(_id, Family, prefix, knownTokens);
     public Fragment Prepare(string text) => Fragment.Prepare(_id, Family, text);
 
+    public ChatOverhead ChatOverhead()
+    {
+        int status = Native.ChatOverhead(_id, out var oh);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return new ChatOverhead(oh.PerMessage, oh.PerName, oh.ReplyPrimer);
+    }
+
+    public ulong ChatTokens(IEnumerable<Message> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        var oh = ChatOverhead();
+        ulong total = 0;
+        ulong count = 0;
+        foreach (var msg in messages)
+        {
+            count++;
+            total += oh.PerMessage + Tokens(msg.Role) + Tokens(msg.Content);
+            if (msg.Name is not null) total += oh.PerName + Tokens(msg.Name);
+        }
+        if (count > 0) total += oh.ReplyPrimer;
+        return total;
+    }
+
     internal static class Native
     {
         private const string Lib = "tocolo_light";
@@ -135,6 +158,99 @@ public sealed class Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_fragment_averaged_tokens", CallingConvention = CallingConvention.Cdecl)]
         public static extern int FragmentAveragedTokens(byte[] state, out ulong outTokens);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ChatOverheadRaw
+        {
+            public uint PerMessage;
+            public uint PerName;
+            public uint ReplyPrimer;
+        }
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_chat_overhead", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ChatOverhead(int id, out ChatOverheadRaw outOverhead);
+    }
+}
+
+public readonly record struct ChatOverhead(uint PerMessage, uint PerName, uint ReplyPrimer);
+public readonly record struct Message(string Role, string Content, string? Name = null);
+
+public enum Detail { Auto = 0, Low = 1, Medium = 2, High = 3, Original = 4 }
+
+public readonly record struct MediaCounts(ulong Image, ulong Audio, ulong Video, bool ClippedAudio)
+{
+    public ulong Total => Image + Audio + Video;
+}
+
+/// <summary>Metadata-only multimodal token estimator (requires specific model ID).</summary>
+public sealed class MediaEstimator
+{
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private readonly int _id;
+    public string Profile { get; }
+
+    public MediaEstimator(string model)
+    {
+        byte[] name = Utf8.GetBytes(model);
+        _id = Native.Resolve(name, (nuint)name.Length);
+        if (_id < 0) throw new ArgumentException("Unsupported media model", nameof(model));
+        Profile = Marshal.PtrToStringUTF8(Native.ProfileName(_id))
+            ?? throw new InvalidOperationException("Missing Tocolo Light media profile");
+    }
+
+    private static MediaCounts Check(int status, in Native.CountsRaw raw)
+    {
+        if (status == -7) throw new OverflowException("Media token count overflow");
+        if (status != 0) throw new ArgumentException("Unsupported or invalid media request");
+        return new MediaCounts(raw.Image, raw.Audio, raw.Video, raw.ClippedAudio != 0);
+    }
+
+    public MediaCounts Image(uint width, uint height, Detail detail = Detail.Auto)
+    {
+        int status = Native.Image(_id, width, height, (int)detail, out var raw);
+        return Check(status, in raw);
+    }
+
+    public MediaCounts Audio(ulong frames, uint rate)
+    {
+        int status = Native.Audio(_id, frames, rate, out var raw);
+        return Check(status, in raw);
+    }
+
+    public MediaCounts Video(uint width, uint height, ulong millis, Detail detail = Detail.Auto, bool soundtrack = false)
+    {
+        int status = Native.Video(_id, width, height, (int)detail, millis, (byte)(soundtrack ? 1 : 0), out var raw);
+        return Check(status, in raw);
+    }
+
+    private static class Native
+    {
+        private const string Lib = "tocolo_light";
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CountsRaw
+        {
+            public ulong Image;
+            public ulong Audio;
+            public ulong Video;
+            public byte ClippedAudio;
+            public byte R1, R2, R3, R4, R5, R6, R7;
+        }
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_media_resolve", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int Resolve(byte[] name, nuint length);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_media_profile_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr ProfileName(int id);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_media_image", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int Image(int id, uint width, uint height, int detail, out CountsRaw outCounts);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_media_audio", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int Audio(int id, ulong frames, uint rate, out CountsRaw outCounts);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_media_video", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int Video(int id, uint width, uint height, int detail, ulong millis, byte soundtrack, out CountsRaw outCounts);
     }
 }
 

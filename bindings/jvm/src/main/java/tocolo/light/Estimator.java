@@ -50,6 +50,12 @@ public final class Estimator {
         int tocolo_light_v3_fragment_join(byte[] left, byte[] right, byte[] outState);
         int tocolo_light_v3_fragment_tokens(byte[] state, long[] outTokens);
         int tocolo_light_v3_fragment_averaged_tokens(byte[] state, long[] outTokens);
+        int tocolo_light_v3_chat_overhead(int id, int[] outOverhead);
+        int tocolo_light_media_resolve(byte[] name, SizeT length);
+        Pointer tocolo_light_media_profile_name(int id);
+        int tocolo_light_media_image(int id, int width, int height, int detail, long[] outCounts);
+        int tocolo_light_media_audio(int id, long frames, int rate, long[] outCounts);
+        int tocolo_light_media_video(int id, int width, int height, int detail, long millis, byte soundtrack, long[] outCounts);
     }
 
     private static final Abi LIBRARY = Native.load("tocolo_light", Abi.class);
@@ -146,6 +152,82 @@ public final class Estimator {
     public Stream stream() { return Stream.fromId(id, family); }
     public Stream resume(String prefix, long knownTokens) { return Stream.resumeId(id, family, prefix, knownTokens); }
     public Fragment prepare(String text) { return Fragment.prepare(id, family, text); }
+
+    public record Message(String role, String content, String name) {
+        public Message(String role, String content) { this(role, content, null); }
+    }
+
+    public record ChatOverhead(int perMessage, int perName, int replyPrimer) {}
+
+    public ChatOverhead chatOverhead() {
+        int[] out = new int[3];
+        int status = LIBRARY.tocolo_light_v3_chat_overhead(id, out);
+        if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+        return new ChatOverhead(out[0], out[1], out[2]);
+    }
+
+    public long chatTokens(Iterable<Message> messages) {
+        ChatOverhead oh = chatOverhead();
+        long total = 0;
+        long count = 0;
+        for (Message msg : messages) {
+            Objects.requireNonNull(msg);
+            count++;
+            total += oh.perMessage() + tokens(msg.role()) + tokens(msg.content());
+            if (msg.name() != null) total += oh.perName() + tokens(msg.name());
+        }
+        if (count > 0) total += oh.replyPrimer();
+        return total;
+    }
+
+    public enum Detail {
+        AUTO(0), LOW(1), MEDIUM(2), HIGH(3), ORIGINAL(4);
+        private final int code;
+        Detail(int code) { this.code = code; }
+    }
+
+    public record MediaCounts(long image, long audio, long video, boolean clippedAudio) {
+        public long total() { return image + audio + video; }
+    }
+
+    /** Metadata-only multimodal token estimator (requires specific model ID). */
+    public static final class Media {
+        private final int id;
+        private final String profile;
+
+        public Media(String model) {
+            Utf8 input = encode(model);
+            id = LIBRARY.tocolo_light_media_resolve(input.data(), new SizeT(input.length()));
+            if (id < 0) throw new IllegalArgumentException("Unsupported media model");
+            profile = LIBRARY.tocolo_light_media_profile_name(id).getString(0, "US-ASCII");
+        }
+
+        public String profile() { return profile; }
+
+        private static MediaCounts check(int status, long[] raw) {
+            if (status != 0) throw new IllegalArgumentException("Unsupported or invalid media request");
+            return new MediaCounts(raw[0], raw[1], raw[2], (raw[3] & 0xffL) != 0);
+        }
+
+        public MediaCounts image(int width, int height) { return image(width, height, Detail.AUTO); }
+        public MediaCounts image(int width, int height, Detail detail) {
+            Objects.requireNonNull(detail);
+            long[] out = new long[4];
+            return check(LIBRARY.tocolo_light_media_image(id, width, height, detail.code, out), out);
+        }
+
+        public MediaCounts audio(long frames, int rate) {
+            long[] out = new long[4];
+            return check(LIBRARY.tocolo_light_media_audio(id, frames, rate, out), out);
+        }
+
+        public MediaCounts video(int width, int height, long millis, Detail detail, boolean soundtrack) {
+            Objects.requireNonNull(detail);
+            long[] out = new long[4];
+            return check(LIBRARY.tocolo_light_media_video(
+                id, width, height, detail.code, millis, (byte) (soundtrack ? 1 : 0), out), out);
+        }
+    }
 
     /** Append-only streaming counter (40-byte state, matches Mode.FULL bit-for-bit). */
     public static final class Stream {

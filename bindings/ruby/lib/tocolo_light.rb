@@ -7,6 +7,7 @@ module TocoloLight
   VERSION = "0.1.0"
   MODES = %i[balanced fast full tiny selective].freeze
   V1_MODES = %i[balanced fast full tiny].freeze
+  DETAILS = %i[auto low medium high original].freeze
 
   module Native
     extend self
@@ -103,6 +104,40 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    CHAT_OVERHEAD_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_chat_overhead"], [INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    MEDIA_RESOLVE = begin
+      Fiddle::Function.new(LIB["tocolo_light_media_resolve"], [PTR, LEN], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    MEDIA_PROFILE_NAME = begin
+      Fiddle::Function.new(LIB["tocolo_light_media_profile_name"], [INT], PTR)
+    rescue Fiddle::DLError
+      nil
+    end
+    MEDIA_IMAGE = begin
+      Fiddle::Function.new(LIB["tocolo_light_media_image"], [INT, INT, INT, INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    MEDIA_AUDIO = begin
+      Fiddle::Function.new(LIB["tocolo_light_media_audio"], [INT, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    MEDIA_VIDEO = begin
+      Fiddle::Function.new(
+        LIB["tocolo_light_media_video"],
+        [INT, INT, INT, INT, Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_CHAR, PTR],
+        INT
+      )
+    rescue Fiddle::DLError
+      nil
+    end
 
     def self.buffer(text)
       raise TypeError, "Expected String" unless text.is_a?(String)
@@ -191,6 +226,30 @@ module TocoloLight
 
     def prepare(text)
       Fragment.prepare_id(@id, @family, text)
+    end
+
+    def chat_overhead
+      raise LoadError, "Loaded library was built without chat support" unless Native::CHAT_OVERHEAD_V3
+      output = Fiddle::Pointer.malloc(12, Fiddle::RUBY_FREE)
+      status = Native::CHAT_OVERHEAD_V3.call(@id, output)
+      raise RuntimeError, "Invalid estimator profile" unless status.zero?
+      output[0, 12].unpack("L3")
+    end
+
+    def chat_tokens(messages)
+      per_msg, per_name, primer = chat_overhead
+      total = 0
+      count = 0
+      messages.each do |msg|
+        role = msg[:role] || msg["role"] || ""
+        content = msg[:content] || msg["content"] || ""
+        name = msg.key?(:name) ? msg[:name] : msg["name"]
+        count += 1
+        total += per_msg + tokens(role) + tokens(content)
+        total += per_name + tokens(name) unless name.nil?
+      end
+      total += primer if count.positive?
+      total
     end
   end
 
@@ -358,6 +417,59 @@ module TocoloLight
 
     def tokens(text)
       estimate(text).tokens
+    end
+  end
+
+  MediaCounts = Struct.new(:image, :audio, :video, :clipped_audio, keyword_init: true) do
+    def total
+      image + audio + video
+    end
+
+    def method
+      "tocolo-light-media-v1"
+    end
+  end
+
+  class MediaEstimator
+    attr_reader :profile
+
+    def initialize(model)
+      raise LoadError, "Loaded library was built without media support" unless Native::MEDIA_RESOLVE
+      bytes = Native.buffer(model)
+      @id = Native::MEDIA_RESOLVE.call(bytes, bytes.bytesize)
+      raise ArgumentError, "Unsupported media model" if @id.negative?
+      @profile = Native::MEDIA_PROFILE_NAME.call(@id).to_s.freeze
+      freeze
+    end
+
+    def image(width, height, detail: :auto)
+      d = DETAILS.index(detail)
+      raise ArgumentError, "Invalid detail mode" unless d
+      output = Fiddle::Pointer.malloc(32, Fiddle::RUBY_FREE)
+      status = Native::MEDIA_IMAGE.call(@id, width, height, d, output)
+      unpack_counts(status, output)
+    end
+
+    def audio(frames, rate)
+      output = Fiddle::Pointer.malloc(32, Fiddle::RUBY_FREE)
+      status = Native::MEDIA_AUDIO.call(@id, frames, rate, output)
+      unpack_counts(status, output)
+    end
+
+    def video(width, height, millis, detail: :auto, soundtrack: false)
+      d = DETAILS.index(detail)
+      raise ArgumentError, "Invalid detail mode" unless d
+      output = Fiddle::Pointer.malloc(32, Fiddle::RUBY_FREE)
+      status = Native::MEDIA_VIDEO.call(@id, width, height, d, millis, soundtrack ? 1 : 0, output)
+      unpack_counts(status, output)
+    end
+
+    private
+
+    def unpack_counts(status, output)
+      raise ArgumentError, "Unsupported or invalid media request" unless status.zero?
+      img, aud, vid, clipped = output[0, 25].unpack("Q3C")
+      MediaCounts.new(image: img, audio: aud, video: vid, clipped_audio: clipped != 0).freeze
     end
   end
 end

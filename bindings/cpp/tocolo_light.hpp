@@ -6,6 +6,18 @@
 namespace tocolo_light {
 enum class Mode { balanced = 0, fast = 1, full = 2, tiny = 3, selective = 4 };
 
+struct ChatOverhead {
+    uint32_t per_message;
+    uint32_t per_name;
+    uint32_t reply_primer;
+};
+
+struct Message {
+    std::string_view role;
+    std::string_view content;
+    std::string_view name = {};
+};
+
 struct Estimate {
     uint64_t tokens;
     uint64_t sampled_bytes;
@@ -62,6 +74,25 @@ public:
     }
     std::string_view truncate(std::string_view text, uint64_t max_tokens) const {
         return text.substr(0, prefix_within_tokens(text, max_tokens));
+    }
+    ChatOverhead chat_overhead() const {
+        tocolo_light_chat_overhead oh{};
+        if (tocolo_light_v3_chat_overhead(id_, &oh) != 0)
+            throw std::invalid_argument("Invalid Tocolo Light profile");
+        return {oh.per_message, oh.per_name, oh.reply_primer};
+    }
+    template<typename Messages>
+    uint64_t chat_tokens(const Messages &messages) const {
+        ChatOverhead oh = chat_overhead();
+        uint64_t total = 0;
+        size_t count = 0;
+        for (const auto &msg : messages) {
+            ++count;
+            total += oh.per_message + tokens(msg.role) + tokens(msg.content);
+            if (!msg.name.empty()) total += oh.per_name + tokens(msg.name);
+        }
+        if (count > 0) total += oh.reply_primer;
+        return total;
     }
     Stream stream() const;
     Stream resume(std::string_view prefix, uint64_t known_tokens) const;
@@ -236,5 +267,46 @@ public:
         return {result.tokens, result.sampled_bytes, text.size(), family(), mode_};
     }
     uint64_t tokens(std::string_view text) const { return estimate(text).tokens; }
+};
+
+enum class Detail { auto_detail = 0, low = 1, medium = 2, high = 3, original = 4 };
+
+struct MediaCounts {
+    uint64_t image;
+    uint64_t audio;
+    uint64_t video;
+    bool clipped_audio;
+    uint64_t total() const noexcept { return image + audio + video; }
+};
+
+class MediaEstimator {
+    int32_t id_;
+    static MediaCounts check(int32_t status, const tocolo_light_media_counts &raw) {
+        if (status == TOCOLO_LIGHT_MEDIA_OVERFLOW)
+            throw std::overflow_error("Media token count overflow");
+        if (status != 0)
+            throw std::invalid_argument("Unsupported or invalid media request");
+        return {raw.image, raw.audio, raw.video, raw.clipped_audio != 0};
+    }
+public:
+    explicit MediaEstimator(std::string_view model)
+        : id_(tocolo_light_media_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())) {
+        if (id_ < 0) throw std::invalid_argument("Unsupported media model");
+    }
+    std::string_view profile() const noexcept { return tocolo_light_media_profile_name(id_); }
+    MediaCounts image(uint32_t width, uint32_t height, Detail detail = Detail::auto_detail) const {
+        tocolo_light_media_counts out{};
+        return check(tocolo_light_media_image(id_, width, height, static_cast<int32_t>(detail), &out), out);
+    }
+    MediaCounts audio(uint64_t frames, uint32_t rate) const {
+        tocolo_light_media_counts out{};
+        return check(tocolo_light_media_audio(id_, frames, rate, &out), out);
+    }
+    MediaCounts video(uint32_t width, uint32_t height, uint64_t millis,
+                      Detail detail = Detail::auto_detail, bool soundtrack = false) const {
+        tocolo_light_media_counts out{};
+        return check(tocolo_light_media_video(id_, width, height, static_cast<int32_t>(detail),
+                                              millis, soundtrack ? 1 : 0, &out), out);
+    }
 };
 } // namespace tocolo_light

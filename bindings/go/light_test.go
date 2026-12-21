@@ -173,4 +173,25 @@ func TestUnified(t *testing.T) {
 	if sh, err := New("gemini", Selective); err != nil || sh.Family() != "gemini4" {
 		t.Fatalf("shorthand gemini: %v %v", sh.Family(), err)
 	}
+	chatTok, err := e.ChatTokens([]Message{
+		{Role: "system", Content: "Be concise."},
+		{Role: "user", Content: "hello world", Name: "alice"},
+	})
+	if err != nil || chatTok <= 10 {
+		t.Fatalf("chat tokens: %d %v", chatTok, err)
+	}
+	if zero, err := e.ChatTokens(nil); err != nil || zero != 0 {
+		t.Fatalf("empty chat: %d %v", zero, err)
+	}
+	mgpt, err := NewMedia("gpt-6-astra")
+	if err != nil || mgpt.Profile() != "gpt-6" {
+		t.Fatalf("media gpt-6: %v %v", mgpt.Profile(), err)
+	}
+	img, err := mgpt.Image(2048, 2048, DetailHigh)
+	if err != nil || img.Image != 3000 || img.Total() != 3000 {
+		t.Fatalf("media image: %+v %v", img, err)
+	}
+	if _, err := NewMedia("o200k"); err == nil {
+		t.Fatal("expected unsupported media model error")
+	}
 }

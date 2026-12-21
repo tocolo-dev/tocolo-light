@@ -1,13 +1,16 @@
 import {
   Estimator,
   Fragment,
+  MediaEstimator,
   Stream,
   V1Estimator,
   estimate,
   estimateV1,
   families,
   tokens,
+  type ChatEstimate,
   type Estimate,
+  type MediaCounts,
   type Mode,
   type V1Mode,
 } from "tocolo-light";
@@ -28,6 +31,10 @@ const frag: Fragment = counter.prepare("hello ").join(counter.prepare("world"));
 const avg: number = frag.averagedTokens();
 if (res.method !== "tocolo-light-v3" || quick < 2 || cp.push("world") !== frag.tokens() || Math.abs(rst.push("world") - frag.tokens()) > 1 || avg < 2)
   throw new Error("Invalid TypeScript unified result");
+const chat: ChatEstimate = counter.chatEstimate([{ role: "user", content: "hello" }]);
+const media: MediaCounts = new MediaEstimator("gpt-6-astra").image(2048, 2048, "high");
+if (chat.method !== "tocolo-light-chat-v1" || media.total !== 3000)
+  throw new Error("Invalid TypeScript chat/media result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new V1Estimator("gpt-4o", "exact");
 // @ts-expect-error Unknown modes are not supported.

@@ -68,6 +68,16 @@ public final class JavaContract {
         check(est.fits("hello world", 2) && !est.fits("hello world", 1));
         check(est.truncate(doc, 24).length() < doc.length());
         invalid(() -> fa.join(new Estimator.Fragment("hi", "claude-modern")));
-        System.out.println("Java OK · " + rows.size() + " v1 vectors + unified checks");
+        long chatTok = est.chatTokens(java.util.List.of(
+            new Estimator.Message("system", "Be concise."),
+            new Estimator.Message("user", "hello world", "alice")
+        ));
+        check(chatTok > 10 && est.chatTokens(java.util.List.of()) == 0);
+        var mGpt = new Estimator.Media("gpt-6-astra");
+        check(mGpt.profile().equals("gpt-6") && mGpt.image(2048, 2048, Estimator.Detail.HIGH).image() == 3000);
+        var mGem = new Estimator.Media("google/gemini-3-flash-preview");
+        check(mGem.video(320, 176, 10000, Estimator.Detail.AUTO, true).total() == 910);
+        invalid(() -> new Estimator.Media("o200k"));
+        System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }

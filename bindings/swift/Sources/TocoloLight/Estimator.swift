@@ -13,6 +13,27 @@ public enum LightError: Error {
     case incompatibleLibrary
     case familyMismatch
     case invalidPrefixCount
+    case unsupportedMedia
+    case invalidMedia
+    case overflow
+}
+
+public struct Message: Sendable {
+    public let role: String
+    public let content: String
+    public let name: String?
+
+    public init(role: String, content: String, name: String? = nil) {
+        self.role = role
+        self.content = content
+        self.name = name
+    }
+}
+
+public struct ChatOverhead: Sendable, Equatable {
+    public let perMessage: UInt32
+    public let perName: UInt32
+    public let replyPrimer: UInt32
 }
 
 public struct Estimate: Sendable {
@@ -101,6 +122,25 @@ public struct Estimator: Sendable {
 
     public func prepare(_ text: String) throws -> Fragment {
         try Fragment(id: id, family: family, text: text)
+    }
+
+    public func chatOverhead() -> ChatOverhead {
+        var oh = tocolo_light_chat_overhead()
+        _ = tocolo_light_v3_chat_overhead(id, &oh)
+        return ChatOverhead(perMessage: oh.per_message, perName: oh.per_name, replyPrimer: oh.reply_primer)
+    }
+
+    public func chatTokens(_ messages: [Message]) throws -> UInt64 {
+        if messages.isEmpty { return 0 }
+        let oh = chatOverhead()
+        var total: UInt64 = 0
+        for msg in messages {
+            total += UInt64(oh.perMessage) + (try tokens(msg.role)) + (try tokens(msg.content))
+            if let name = msg.name {
+                total += UInt64(oh.perName) + (try tokens(name))
+            }
+        }
+        return total + UInt64(oh.replyPrimer)
     }
 }
 
@@ -272,5 +312,68 @@ public struct V1Estimator: Sendable {
 
     public func tokens(_ text: String) throws -> UInt64 {
         try estimate(text).tokens
+    }
+}
+
+public enum Detail: Int32, Sendable {
+    case auto = 0
+    case low = 1
+    case medium = 2
+    case high = 3
+    case original = 4
+}
+
+public struct MediaCounts: Sendable, Equatable {
+    public let image: UInt64
+    public let audio: UInt64
+    public let video: UInt64
+    public let clippedAudio: Bool
+    public var total: UInt64 { image + audio + video }
+}
+
+/// Zero-allocation metadata-only multimodal token estimator.
+public struct MediaEstimator: Sendable {
+    private let id: Int32
+    public let profile: String
+
+    public init(model: String) throws {
+        var model = model
+        let resolved = model.withUTF8 { tocolo_light_media_resolve($0.baseAddress, $0.count) }
+        guard resolved >= 0, let name = tocolo_light_media_profile_name(resolved) else {
+            throw LightError.unsupportedMedia
+        }
+        id = resolved
+        profile = String(cString: name)
+    }
+
+    private func map(_ status: Int32, _ out: tocolo_light_media_counts) throws -> MediaCounts {
+        if status == Int32(TOCOLO_LIGHT_MEDIA_OVERFLOW) { throw LightError.overflow }
+        if status == Int32(TOCOLO_LIGHT_MEDIA_INVALID) { throw LightError.invalidMedia }
+        guard status == 0 else { throw LightError.unsupportedMedia }
+        return MediaCounts(
+            image: out.image, audio: out.audio, video: out.video,
+            clippedAudio: out.clipped_audio != 0)
+    }
+
+    public func image(width: UInt32, height: UInt32, detail: Detail = .auto) throws -> MediaCounts {
+        var out = tocolo_light_media_counts()
+        let status = tocolo_light_media_image(id, width, height, detail.rawValue, &out)
+        return try map(status, out)
+    }
+
+    public func audio(frames: UInt64, rate: UInt32) throws -> MediaCounts {
+        var out = tocolo_light_media_counts()
+        let status = tocolo_light_media_audio(id, frames, rate, &out)
+        return try map(status, out)
+    }
+
+    public func video(
+        width: UInt32, height: UInt32, millis: UInt64,
+        detail: Detail = .auto, soundtrack: Bool = false
+    ) throws -> MediaCounts {
+        var out = tocolo_light_media_counts()
+        let status = tocolo_light_media_video(
+            id, width, height, detail.rawValue, millis, soundtrack ? 1 : 0, &out)
+        return try map(status, out)
     }
 }

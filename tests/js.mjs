@@ -102,5 +102,29 @@ for (const lib of [cjs, esm, browser]) {
   assert.throws(() => new lib.Estimator("", "selective"), RangeError);
   assert.throws(() => new lib.Estimator("o200k", "turbo"), RangeError);
   assert.throws(() => lib.estimate(new Uint8Array([255])), TypeError);
+  const chatEst = o.chatEstimate([
+    { role: "system", content: "Be concise." },
+    { role: "user", content: "hello world", name: "alice" },
+  ]);
+  assert.equal(chatEst.method, "tocolo-light-chat-v1");
+  assert.equal(chatEst.framingTokens, 10);
+  assert.equal(chatEst.tokens, o.chatTokens([
+    { role: "system", content: "Be concise." },
+    { role: "user", content: "hello world", name: "alice" },
+  ]));
+  assert.equal(o.chatTokens([]), 0);
+  const mGpt = new lib.MediaEstimator("gpt-6-astra");
+  assert.equal(mGpt.profile, "gpt-6");
+  assert.equal(mGpt.image(2048, 2048, "high").image, 3000);
+  const mGem = new lib.MediaEstimator("google/gemini-3-flash-preview");
+  const vid = mGem.video(320, 176, 10000, "auto", true);
+  assert.equal(vid.video, 660);
+  assert.equal(vid.audio, 250);
+  assert.equal(vid.total, 910);
+  const mGemma = new lib.MediaEstimator("gemma-4-e2b-it");
+  const aud = mGemma.audio(480001, 16000);
+  assert.equal(aud.audio, 750);
+  assert.equal(aud.clippedAudio, true);
+  assert.throws(() => new lib.MediaEstimator("o200k"), RangeError);
 }
-console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "v1 vectors + unified checks");
+console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "v1 vectors + unified/chat/media checks");

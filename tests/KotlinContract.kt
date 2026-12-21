@@ -31,5 +31,7 @@ fun main(args: Array<String>) {
     check(kotlin.math.abs(rst.push("world from Kotlin!") - full) <= 1)
     val frag = est.prepare("hello ").join(est.prepare("world from Kotlin!"))
     check(frag.tokens() == full && frag.averagedTokens() >= 2)
-    println("Kotlin OK · " + rows.size + " v1 vectors + unified checks")
+    check(est.chatTokens(listOf(Estimator.Message("user", "hello world"))) > 5)
+    check(Estimator.Media("gpt-6-astra").image(2048, 2048, Estimator.Detail.HIGH).total() == 3000L)
+    println("Kotlin OK · " + rows.size + " v1 vectors + unified/chat/media checks")
 }
