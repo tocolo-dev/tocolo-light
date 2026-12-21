@@ -1,5 +1,9 @@
 # What does a first count cost?
 
+For long agent requests, see the [later grouped reads and accuracy
+study](agent-first-pass.md). It revisits the earlier timing result
+below with balanced launch order and separate tests of individual calls.
+
 **Use Pair128 to preview many longer texts. Keep full Tocolo for the
 final count.** On 768 replies and forum posts for GPT-5.5 the 128 KiB
 prototype took **213 ns per string** with 3.35% weighted absolute error.

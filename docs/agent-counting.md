@@ -1,5 +1,8 @@
 # Counting a growing agent request
 
+For a new history or an edit that invalidates the prefix, see
+[the first count of a long request](agent-first-pass.md).
+
 **Keep a running count when the history is unchanged.** On 128 held-out
 coding issues, [Pair128 across 19 profiles](#does-one-training-recipe-work-for-19-profiles)
 estimated newly added tokens with **1.28% weighted error for JSON and

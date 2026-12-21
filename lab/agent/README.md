@@ -2,7 +2,8 @@
 
 Read the [results and guidance](../../docs/agent-counting.md) alongside
 the [confirmation plan](CONFIRM.md). For the later long-request study
-see [reproduction and portable checks](FIRST_PASS.md).
+see the [first-pass results](../../docs/agent-first-pass.md) and
+[reproduction and portable checks](FIRST_PASS.md).
 
 An agent choosing which tool output fits in a long request has two distinct
 jobs. An unchanged prefix can be reused after an append. A large new request
