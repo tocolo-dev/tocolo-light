@@ -24,6 +24,11 @@ speed over the exact stream for a complete eight-turn session.
 Obtaining an exact initial count first reduced that advantage to
 **1.38–1.58×**. These measurements exclude loading the counter.
 
+For [a yes or no budget decision](docs/agent-counting.md#do-fewer-budget-checks-actually-save-time),
+the cost of checking flagged requests with full Tocolo often erased
+Light's advantage over keeping an exact stream. Use the timing for the
+task your application actually performs.
+
 On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
 averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.
 The older 36 MiB estimator took 828 ns and exact counting took 4,389 ns.

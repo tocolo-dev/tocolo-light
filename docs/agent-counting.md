@@ -22,6 +22,9 @@ The first study uses the original coefficients.
 
 If only a budget warning is needed, a [preliminary length check](#when-would-an-agent-skip-light-altogether)
 skipped both counters on 94% of decisions with a known prior count.
+When we [included the cost of rechecking flagged requests](#do-fewer-budget-checks-actually-save-time),
+keeping an exact stream was usually as fast as that check plus Light
+and a whole-request fallback.
 
 ## What stayed the same?
 
@@ -1398,3 +1401,72 @@ individual fitted-stream speed ratio in the main run was 17.9×.
 [Timing and energy](../lab/agent/results/adapt32/times.csv) ·
 [Corresponding errors](../lab/agent/results/adapt32/timed_errors.csv) ·
 [CPU checks](../lab/agent/results/adapt32/guard.csv)
+
+## Do fewer budget checks actually save time?
+
+**If an exact stream is already available, keep it.** Checking byte
+length, using Light only if needed and calling `fits` on the whole
+request near a limit beat a maintained exact stream on both time and
+energy in only **four of ten** workload and profile comparisons.
+The policy did beat the simpler byte check with the same full-request
+fallback every time. These are results for a yes/no question. A
+preview that returns a number solves a different problem.
+
+We [selected](../lab/agent/DECISIONS.md) compact JSON turns with a
+32,768-token limit on the coding panel and 65,536 on the first search
+panel after inspecting the earlier budget frequencies. For each profile
+we included updates whose prior request still fit. We gave the exact
+stream its existing state. We gave other methods the correct prior
+count on every turn. If obtaining those counts requires repeated
+tokenization, charge that too. The policies with fallback still
+need a full tokenizer.
+
+| GPT-5.5, average cost per decision | Coding time | Coding energy | Search time | Search energy |
+|---|---:|---:|---:|---:|
+| Full `fits` on every request | 336 µs | 2,213 µJ | 2,457 µs | 15,899 µJ |
+| Exact stream ready to continue | 10.76 µs | 45.4 µJ | 87.78 µs | 572.2 µJ |
+| Check length, then full `fits` | 39.41 µs | 167.6 µJ | 231.35 µs | 1,399.1 µJ |
+| Check length, Light, then full `fits` | 9.72 µs | 41.2 µJ | 91.05 µs | 487.5 µJ |
+| Check length, then `fits` on new text | 4.55 µs | 13.6 µJ | 9.20 µs | 35.6 µJ |
+| Check length, Light, then `fits` on new text | 1.05 µs | 3.3 µJ | 3.69 µs | 12.8 µJ |
+
+Each value is the median of 11 first-pass averages. These include the
+actual verification work on flagged turns. They exclude counter setup
+and initial stream preparation. For coding, preparing the exact stream
+once per history cost 155–168 µs across the five profiles. For search
+it cost 350–871 µs. All trial orders and the [110 retained rotations](../lab/agent/results/decisions/guard.csv)
+passed the CPU and coverage checks.
+
+* In 4,315 coding decisions there were 80 actual overflows. In 2,364
+  search decisions there were 49. Comparing bytes divided by four
+  with remaining space and verifying the rest missed **29 of 129**.
+  Light without a margin missed one.
+* The combined policy checked length first, called Light on 494 of
+  the 6,679 decisions and requested 147 whole-input verifications
+  when the new estimate exceeded 90% of the remaining space. It
+  missed none here. Using only the length check would have required
+  494 whole-input verifications. Adding Light sped this up by
+  2.64–4.06× on coding and 2.47–3.07× on search.
+* Versus the exact stream the combined policy gave median speed ratios
+  of **0.99× and 0.96×** across profiles. Requiring at most 10%
+  background CPU load kept at least three rotations for each comparison
+  and gave medians of 0.99× and 1.00×. The cost of occasionally
+  revisiting the whole history erased most of the saving.
+* **If new text can be counted separately**, the same combined rule
+  with verification just on that addition was 3.45–4.31× faster
+  on coding and 2.49–4.60× faster on search than checking length
+  and then verifying the addition directly. The two stages used
+  20.6–36.0% of the simpler method's estimated energy.
+
+We independently encoded each complete addition and found no difference
+from the true change in these 6,679 cases. These were complete turns
+with a consistent JSON separator. Counting arbitrary fragments
+independently can change the answer. Even on complete turns the
+[all-threshold check](#when-would-an-agent-skip-light-altogether)
+shows the risk of accepting unchecked estimates. This is evidence for
+fast previews on these inputs. A strict limit still warrants an
+exact count of the actual request.
+
+[Measured costs by profile](../lab/agent/results/decisions/times.csv) ·
+[Decisions, checks and missed overflows](../lab/agent/results/decisions/paths.csv) ·
+[Rust implementation](../lab/agent/decision.rs)
