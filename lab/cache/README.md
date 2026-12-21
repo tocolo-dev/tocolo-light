@@ -7,6 +7,8 @@ an exact fallback with real token caps. The [eighth draw](BALANCE.md)
 tests recalibration and smaller samples in the integrated Pair128 scorer.
 Two further diagnostics compare [equivalent Rust loads](STANDALONE.md#do-we-still-need-wide-loads)
 and [sampling across input sizes](SCALE.md) with full Tocolo.
+The [sparse input study](GATHER.md) tests four ways of fetching
+the same sampled bytes in a different order.
 All local counters are for raw UTF-8 text. None is a billing or request-format
 estimator. Only one family needs to be resident at a time.
 
@@ -354,6 +356,8 @@ python3 "$c/reads.py" build
 python3 "$c/reads.py" check
 python3 "$c/scale.py" build
 python3 "$c/scale.py" score
+python3 "$c/gather.py" build
+python3 "$c/gather.py" check
 ```
 
 ### Timing with a quiet host
@@ -375,6 +379,13 @@ at most 18% background load throughout. A gap over 0.60 s invalidates
 a trial. If the host stays busy, let other work finish. Repeating a command
 resumes from verified complete rotations. The programs fail closed if a
 hash or the observer data no longer match.
+
+If the observer expires, allow the timing command to stop. Restart the
+observer with a new log name. Use the new name for `MONITOR` in the
+original terminal and put previous log names, oldest first and separated
+by commas, in `MONITOR_HISTORY`. Resume the interrupted command on the
+same boot. Logs may not overlap. The guard checks the new lead-in and
+the final audit reads the previous observations as well.
 
 The first two searches below are needed only for the historical development
 portion of the observer audit. They compile in the private probe directory
@@ -416,6 +427,7 @@ python3 "$c/ordered.py" measure
 python3 "$c/balance.py" first
 python3 "$c/reads.py" measure
 python3 "$c/scale.py" first
+python3 "$c/gather.py" first
 ```
 
 To recreate the summaries on the development machine, keep the binary
@@ -438,6 +450,7 @@ python3 "$c/ordered.py" report
 python3 "$c/balance.py" report
 python3 "$c/reads.py" report
 python3 "$c/scale.py" report
+python3 "$c/gather.py" report
 python3 "$c/guard_report.py"
 python3 -I "$c/audit.py"
 touch "target/climb/$MONITOR.stop"

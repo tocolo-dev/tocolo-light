@@ -924,3 +924,89 @@ A larger spacing can make it harder to fetch input in time. The
 [measurement](../lab/cache/results/scale_first.csv) motivates testing
 the order of those reads. It does not identify a particular hardware
 mechanism.
+
+## Can we get the same counts with cheaper reads?
+
+**Yes, when sampled blocks are far apart.** We can keep every
+prediction intact. Instead of reading one block and doing all its
+score lookups before reading another, first load a group of 16
+blocks. This allows the processor to work on several independent
+addresses at once. We did not measure individual cache misses.
+
+The [experiment](../lab/cache/GATHER.md) kept the weight tables,
+sample locations, budgets and arithmetic fixed. Each of eight versions
+matched the original implementation in all 15,940 comparisons, including
+edge cases. We defined widely spaced samples in advance as 256 and
+512 KiB texts at either budget, and 64 and 128 KiB texts at half
+budget. These have roughly 512 bytes or more between block starts.
+
+| Read order | Faster on first pass | Time saved | Energy saved | Time saved after 64 MiB of other reads |
+|---|---:|---:|---:|---:|
+| Copy 16 blocks before scoring | 24/24 | 58.2% | 28.7% | 56.3% |
+| Same offset in all 16 blocks | 24/24 | 33.8% | 5.0% | 32.6% |
+| Read both ends of all 16 blocks first | 24/24 | 59.8% | 32.2% | 57.6% |
+| Keep a rolling queue of 16 blocks | 24/24 | 38.8% | 13.6% | 24.4% |
+
+Medians are over [paired comparisons](../lab/cache/results/gather_first.csv)
+with the unchanged loop for the same budget, workload and profile.
+At 512 KiB with the ordinary budget the median of four profile times
+fell from 17.41 µs to **6.71 µs** when we loaded the ends early.
+This method used **9.5% more instructions** across the wide comparisons
+but took 60.5% fewer cycles. With at most 10% background load, the
+22 qualifying comparisons still showed a 59.1% median time saving.
+
+**More closely spaced samples gave a different answer.** Reading the
+ends first saved just 0.2% across the 16 KiB comparisons at both
+budgets and the 64 and 128 KiB comparisons at normal budget. At
+64 KiB with the normal budget it took 7.3% longer. At half budget on
+that same size the time fell from 4.14 to 1.73 µs. Across the Rust
+and dialogue panels with both budgets it saved 8.6%. This motivated
+[a separate test on agent requests](../lab/agent/ARRIVAL.md)
+that switches read order based on spacing.
+
+## How did we control for other work on the Mac?
+
+Every timing accepted in the cache study had a 30-second lead-in with **no observed
+compiler or competing Tocolo build or test**. The [host observer](../lab/climb/quiet.py)
+sampled aggregate CPU load and process counts. The guard also required
+at most 15% host load for the final three seconds and at most 18%
+background load throughout each rotation. It credited only observed CPU
+time of the benchmark worker across adjacent readings. An overlap,
+a busy sample or a coverage gap above 0.60 s discarded the entire
+rotation, including all competing methods. No other builds were stopped
+or rescheduled.
+
+We [rechecked the observer trace](../lab/cache/guard_report.py)
+independently. Across **3,367 accepted timing trials**, none showed
+a competing build or test. The maximum observed gap was 0.330 s and
+peak background CPU use was 17.98%. The reports record 130 discards, with
+one further rejection before an interruption in the grouped reads study.
+The [two incomplete launch schedules](../lab/cache/STANDALONE.md#startup-scheduling-note)
+were also set aside, including 101 otherwise valid rotations and
+75 rejected attempts. The reruns used the same load thresholds and
+waited between independent processes outside the timers.
+
+**Would a tighter cutoff change the result?** Recalculate first-pass
+ratios using only rotations with at most 10% background load throughout.
+Require at least three qualifying rotations per comparison. For the
+128 KiB prototype all 16 longer tests still qualified and passed, with
+24.7–106.9× speed. For integrated Pair128, 15 of 16 longer tests
+qualified, and all 15 still passed, with 23.1–85.7× speed. The median
+absolute change in speed ratio across the qualifying integrated tests,
+including shorter diagnostics, was 0.4%. One earlier chat comparison
+with the hybrid scorer crossed the target from 9.97× to 10.13×.
+Treat numbers near a threshold with caution.
+
+The experiment did not control core placement, clock speed or temperature.
+Sampling cannot rule out every short-lived job between readings. Process
+energy is the macOS estimate for the measured process and its threads,
+including the interface to the timing harness. It excludes loading the
+weights unless stated otherwise. It cannot measure power at the wall,
+the rest of an application or carbon emissions. All measurements are
+from one Apple M5 Max. These are native Rust observations and do not
+measure a language binding or WebAssembly.
+
+[Observed limits and hashes](../lab/cache/results/guard.json) ·
+[Per-stage counts](../lab/cache/results/guard.csv) ·
+[Stricter load check](../lab/cache/results/sensitivity.csv) ·
+[Reproduction guide](../lab/cache/README.md)

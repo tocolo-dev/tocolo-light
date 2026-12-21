@@ -10,6 +10,7 @@ from build import PIN, digest
 from cache_lab import LAB, OUT, REPORT, csv_out, json_out
 from compare import EXE
 from followup import EXE as FOLLOWUP
+from gather import EXE as GATHER
 from ordered import EXE as ORDERED
 from pair_check import EXE as BALANCE
 from quiet import GAP, LEAD, LIMIT, PRE, STEP, trace
@@ -44,6 +45,7 @@ STAGES = {
     "balance/first": 252,
     "reads": 168,
     "scale/first": 364,
+    "gather/first": 308,
 }
 
 
@@ -152,6 +154,7 @@ def report(partial):
                 "balance/first",
                 "reads",
                 "scale/first",
+                "gather/first",
             )
             for row in sensitivity(stage)
         ],
@@ -169,6 +172,7 @@ def report(partial):
             balance_binary=digest(BALANCE),
             reads_binary=digest(READS),
             scale_binary=digest(SCALE),
+            gather_binary=digest(GATHER),
             step_s=STEP,
             max_allowed_gap_s=GAP,
             preceding_s=SECONDS,

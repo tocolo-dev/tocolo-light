@@ -688,6 +688,57 @@ def by_size():
     matched(panels, profiles, "scale_first", methods, len(methods))
 
 
+def gather():
+    cases = (
+        "size16384",
+        "size65536",
+        "size131072",
+        "size262144",
+        "size524288",
+        "rust",
+        "dialogues",
+    )
+    methods = ("stage", "lane", "edges", "queue")
+    times = indexed("gather_first", "group", "profile", "method")
+    source = indexed("scale_profiles", "group", "method", "profile")
+    assert len(times) == len(cases) * len(TIMED) * 11
+    sparse = []
+    for g in cases:
+        for i in map(str, TIMED):
+            exact = times[g, i, "regular"]
+            check_time(exact, exact, 11)
+            assert float(exact["wape"]) == 0
+            for b, key in (("half", "_half"), ("pair128", "")):
+                ref = source[g, b, i]
+                base = times[g, i, b]
+                for m in (b, *(way + key for way in methods)):
+                    row = times[g, i, m]
+                    check_time(row, exact, 11)
+                    assert row["wape"] == ref["wape"] and row["n"] == ref["n"]
+                    assert row["n"] == exact["n"] and row["model"] == exact["model"]
+                if g in ("size262144", "size524288") or (
+                    key and g in ("size65536", "size131072")
+                ):
+                    sparse.append((g, i, base, key))
+    assert len(sparse) == 24
+    for k in methods:
+
+        def paired(field, name=k):
+            return [
+                float(times[g, i, name + key][field]) / float(base[field])
+                for g, i, base, key in sparse
+            ]
+
+        ratios = paired("first_ns")
+        wins = sum(x < 1 for x in ratios)
+        saved = 1 - median(ratios)
+        energy = 1 - median(paired("first_energy_nj"))
+        repeat = wins >= 18 and saved >= 0.15 and energy >= 0
+        print(
+            f"{k} sparse time saved {saved:.2%}, {wins}/24 wins, energy saved {energy:.2%}. Replicate = {repeat}."
+        )
+
+
 def sensitivity():
     rows = indexed("sensitivity", "stage", "group", "method", "profile")
     for stage, file in (
@@ -697,6 +748,7 @@ def sensitivity():
         ("balance/first", "balance_first"),
         ("reads", "reads_timing"),
         ("scale/first", "scale_first"),
+        ("gather/first", "gather_first"),
     ):
         comparisons = indexed(file, "group", "method", "profile")
         for (g, k, i), ref in comparisons.items():
@@ -718,7 +770,7 @@ def sensitivity():
                 )
             else:
                 assert r["quiet_ns"] == r["quiet_ratio"] == ""
-    assert len(rows) == 196 + 80 + 216 + 252 + 168 + 364
+    assert len(rows) == 196 + 80 + 216 + 252 + 168 + 364 + 308
 
 
 def controls():
@@ -760,12 +812,13 @@ def controls():
         ("balance/first", 252),
         ("reads", 168),
         ("scale/first", 364),
+        ("gather/first", 308),
     ):
         assert next(r for r in runs if r["stage"] == stage)["accepted"] == str(n)
     binaries = [v for k, v in guard.items() if k.endswith("binary")]
-    assert len(set(binaries)) == len(binaries) == 9
+    assert len(set(binaries)) == len(binaries) == 10
     assert all(len(bytes.fromhex(v)) == 32 for v in binaries)
-    assert guard["accepted"] == 3059
+    assert guard["accepted"] == 3367
     return guard
 
 
@@ -782,6 +835,7 @@ if __name__ == "__main__":
     interaction()
     input_loads()
     by_size()
+    gather()
     sensitivity()
     guard = controls()
     n = sum(int(v["both"]) for v in pairs.values())
