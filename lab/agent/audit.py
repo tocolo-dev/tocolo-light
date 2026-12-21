@@ -1548,6 +1548,101 @@ def fixed_transfer():
     print("fixed samples", len(data), "comparisons across", len(profiles), "profiles")
 
 
+def decisions(accuracy_only):
+    info = metadata("decisions.json")
+    for k, f in [
+        ("protocol", "DECISIONS.md"),
+        ("preview", "headroom.json"),
+        ("source", "decision.rs"),
+        ("setup", "decision.py"),
+        ("tables", "family_fit.json"),
+        ("lock", "Cargo.lock"),
+    ]:
+        assert info[k] == sha(f)
+    root = RESULTS / "decisions"
+    keys = ("panel", "profile", "method")
+    paths = index(rows(root, "paths"), *keys)
+    methods = info["methods"]
+    assert len(paths) == 110 and len(methods) == 11
+    assert info["budgets"] == {"coding": 32768, "web": 65536}
+    counts = 0
+    for p, i in product(info["budgets"], map(str, PROFILES)):
+
+        def result(k, f, p=p, i=i):
+            return int(paths[p, i, k][f])
+
+        for k in methods:
+            r = paths[p, i, k]
+            for f in (
+                "histories",
+                "decisions",
+                "crossings",
+                "different_counts",
+                "max_join_error",
+            ):
+                assert int(r[f]) == result("stream", f)
+            n = int(r["decisions"])
+            assert 0 < int(r["histories"]) <= n <= 8 * int(r["histories"])
+            assert int(r["budget"]) == info["budgets"][p]
+            assert 0 <= int(r["missed"]) <= int(r["crossings"]) <= n
+            assert 0 <= int(r["false_alarm"]) <= n - int(r["crossings"])
+            assert 0 <= int(r["full"]) + int(r["added"]) <= n
+            assert int(r["light"]) == (
+                n
+                if k in ("fresh", "reserve10")
+                else result("bytes", "full")
+                if k.startswith("combined")
+                else 0
+            )
+            if k in ("fits", "stream"):
+                assert int(r["full"]) == (n if k == "fits" else 0)
+                assert int(r["missed"]) == int(r["false_alarm"]) == 0
+            if k.endswith("add"):
+                assert not int(r["full"])
+            else:
+                assert int(r["added"]) == int(r["false_alarm"]) == 0
+        counts += result("stream", "decisions")
+        assert result("combined", "full") == result("combined_add", "added")
+        assert result("combined", "full") <= min(
+            result("bytes", "full"), result("reserve10", "full")
+        )
+        assert (
+            result("quarter", "full")
+            <= result("half", "full")
+            <= result("bytes", "full")
+            == result("bytes_add", "added")
+        )
+    print("decision paths", counts, "cases per method")
+    if accuracy_only:
+        return
+    costs = index(rows(root, "times"), *keys)
+    assert set(costs) == set(paths)
+    for (p, i, k), r in costs.items():
+        for f in ("budget", "decisions", "histories"):
+            assert paths[p, i, k][f] == r[f]
+        assert bool(r["seed_ns"]) == bool(r["seed_nj"]) == (k == "stream")
+        assert int(r["rotations"]) == 11 and 0 <= int(r["quiet"]) <= 11
+        assert bool(r["quiet_vs_stream"]) == (int(r["quiet"]) >= 3)
+        for f in ("ns", "energy_nj", "cpu_ns", "instructions", "cycles"):
+            assert float(r[f]) > 0
+        for base in ("stream", "bytes", "add", "bytes_add", "fits"):
+            for field, prefix in (("ns", "vs_"), ("energy_nj", "energy_vs_")):
+                assert math.isclose(
+                    float(costs[p, i, base][field]) / float(r[field]),
+                    float(r[prefix + base]),
+                    rel_tol=1e-5,
+                    abs_tol=1e-5,
+                )
+    guards = rows(root, "guard")
+    assert len(guards) == 2
+    for r in guards:
+        assert int(r["accepted"]) == 55 and int(r["discarded"]) >= 0
+        assert int(r["builders_peak"]) == int(r["other_tests_peak"]) == 0
+        assert float(r["pre_peak"]) <= 0.15 and float(r["background_peak"]) <= 0.18
+        assert float(r["max_gap_s"]) <= 0.60
+    print("decision timing", len(costs), "methods and workloads")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--accuracy-only", action="store_true")
@@ -1572,6 +1667,7 @@ if __name__ == "__main__":
     languages()
     augmented()
     prospect()
+    decisions(args.accuracy_only)
     fixed_transfer()
     headroom()
     feedback()

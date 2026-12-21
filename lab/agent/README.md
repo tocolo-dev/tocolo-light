@@ -628,3 +628,29 @@ must reproduce every earlier final answer. The fixed samples must
 reproduce the earlier five-profile coding answers too. Repeat with
 `report` to recreate [the summaries](results/fixed/summary.csv)
 without rerunning the worker. See the [transfer test](DECISIONS.md#could-we-use-a-fixed-sample-for-large-requests).
+
+## Measure a yes or no decision
+
+Run the [decision replay](DECISIONS.md) after the remaining-space
+check, with both full Tocolo and the original Light crate available
+in the isolated environment. The [Rust caller](decision.rs) records
+whether it called Light, checked the whole request or checked just
+the addition. The low bit is the fit decision. All four bits must
+match [the independent calculation](decision.py) on every call.
+
+```sh
+python3 lab/agent/decision.py build
+python3 lab/agent/decision.py prepare --jobs 18
+python3 lab/agent/decision.py check
+python3 lab/agent/decision_times.py measure
+```
+
+The untimed check verifies 73,469 decisions over 11 methods. See
+[decisions by path](results/decisions/paths.csv). An output may agree
+with the expected behavior of a policy while missing an actual
+crossing. The `missed` and `false_alarm` columns compare each policy
+with exact labels. Only the stream prepares a real initial state.
+Other methods receive the previous raw count before every turn.
+Keep the same [observer and CPU settings](#timing) for the last
+command. Use `report` with both scripts to regenerate the CSVs.
+The worker verifies every path again on every timed rotation.
