@@ -154,6 +154,17 @@ textarea {
 .kv { padding:12px; border-radius:12px; background:var(--soft); border:1px solid var(--line) }
 .kv span { display:block; font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em }
 .kv strong { display:block; margin-top:4px; font:700 20px/1.1 var(--mono); font-variant-numeric:tabular-nums }
+.chunk-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; padding:18px 24px; border-bottom:1px solid var(--line); align-items:end }
+.chunk-controls input[type="range"] { width:100%; accent-color:var(--accent); cursor:pointer }
+.chunk-list { display:grid; gap:12px; padding:20px 24px 24px }
+.chunk-card { border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:12px; background:var(--surface); overflow:hidden }
+.chunk-card.alt { border-left-color:var(--ref) }
+.chunk-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:9px 14px; background:var(--soft); border-bottom:1px solid var(--line); font-size:12.5px }
+.chunk-head strong { font-family:var(--mono); color:var(--ink) }
+.chunk-meta { display:flex; flex-wrap:wrap; gap:8px; align-items:center; color:var(--muted); font-family:var(--mono); font-size:12px }
+.ov-pill { padding:2px 7px; border-radius:99px; background:var(--warn-soft); color:var(--warn); font-weight:600; font-size:11.5px }
+.chunk-body { margin:0; padding:12px 14px; font:13px/1.55 var(--mono); color:var(--ink); white-space:pre-wrap; word-break:break-word; overflow-x:auto }
+.ov-mark { background:var(--warn-soft); color:inherit; border-radius:4px; padding:1px 2px; box-shadow:inset 0 -2px 0 var(--warn) }
 footer {
   display:flex; justify-content:space-between; align-items:baseline; gap:16px;
   margin-top:24px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:13px;
@@ -207,6 +218,7 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
   <div class="lab-tabs" role="tablist" aria-label="Playground workspaces" id="labTabs">
     <button type="button" role="tab" data-tab="estimate" aria-selected="true">Estimate &amp; Truncate</button>
     <button type="button" role="tab" data-tab="compare" aria-selected="false">Compare Models</button>
+    <button type="button" role="tab" data-tab="chunks" aria-selected="false">Chunking Lab</button>
     <button type="button" role="tab" data-tab="chat" aria-selected="false">Chat Messages</button>
     <button type="button" role="tab" data-tab="media" aria-selected="false">Media Calculator</button>
   </div>
@@ -263,6 +275,39 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
         <p class="sub-note" id="compareSummary">Comparing 11 frontier profiles + chars ÷ 4 simultaneously.</p>
       </div>
       <div class="cmp-list" id="compareList"></div>
+    </section>
+  </div>
+
+  <!-- Tab 3: Chunking Lab -->
+  <div id="pane-chunks" class="tab-pane" hidden>
+    <section class="panel">
+      <div class="hero">
+        <div class="hero-top">
+          <div class="eyebrow">RAG Chunking Lab (uses text from Estimate tab)</div>
+          <span class="pill-mono" id="chunkTiming">—</span>
+        </div>
+        <p class="sub-note" id="chunkSummary">Boundary-aware splitting with live token overlap shading.</p>
+      </div>
+      <div class="chunk-controls">
+        <div class="field">
+          <div class="budget-head" style="margin:0"><label for="chunkMax">Max tokens / chunk</label><span class="pill-mono" id="chunkMaxVal">48</span></div>
+          <input id="chunkMax" type="range" min="8" max="256" value="48">
+        </div>
+        <div class="field">
+          <div class="budget-head" style="margin:0"><label for="chunkOverlap">Overlap tokens</label><span class="pill-mono" id="chunkOverlapVal">8</span></div>
+          <input id="chunkOverlap" type="range" min="0" max="64" value="8">
+        </div>
+        <div class="field">
+          <span>Split boundary</span>
+          <div class="seg" id="chunkBoundary">
+            <button type="button" data-bound="char" aria-pressed="false">char</button>
+            <button type="button" data-bound="word" aria-pressed="true">word</button>
+            <button type="button" data-bound="line" aria-pressed="false">line</button>
+            <button type="button" data-bound="paragraph" aria-pressed="false">paragraph</button>
+          </div>
+        </div>
+      </div>
+      <div class="chunk-list" id="chunkList"></div>
     </section>
   </div>
 
@@ -434,6 +479,7 @@ const format = n => n.toLocaleString("en-US");
 let mode = "selective";
 let activeTab = "estimate";
 let mediaKind = "image";
+let chunkBound = "word";
 let counter;
 let frame;
 
@@ -647,9 +693,88 @@ function paintMedia() {
   }
 }
 
+function findOverlapLen(prev, curr) {
+  const maxCheck = Math.min(prev.length, curr.length);
+  for (let n = maxCheck; n > 0; n--) {
+    if (prev.endsWith(curr.slice(0, n))) return n;
+  }
+  return 0;
+}
+
+function paintChunks() {
+  const text = input.value;
+  const maxTok = Math.max(8, Number(byId("chunkMax").value) | 0);
+  const ovInput = byId("chunkOverlap");
+  const maxOv = Math.max(0, maxTok - 1);
+  ovInput.max = String(Math.min(128, maxOv));
+  const ovTok = Math.min(maxOv, Math.max(0, Number(ovInput.value) | 0));
+  ovInput.value = String(ovTok);
+  byId("chunkMaxVal").textContent = format(maxTok);
+  byId("chunkOverlapVal").textContent = format(ovTok);
+  const host = byId("chunkList");
+  host.innerHTML = "";
+  if (!text) {
+    byId("chunkTiming").textContent = "—";
+    byId("chunkSummary").textContent = "Enter text in the Estimate tab to inspect boundary-aware RAG chunks.";
+    return;
+  }
+  const t0 = performance.now();
+  const pieces = [...counter.chunks(text, maxTok, { overlapTokens: ovTok, boundary: chunkBound })];
+  const dtUs = (performance.now() - t0) * 1000;
+  const enc = new TextEncoder();
+  const fullEst = new light.Estimator(family.value, "full");
+  let sumTok = 0;
+  const counts = pieces.map(p => { const n = fullEst.tokens(p); sumTok += n; return n; });
+  const avgTok = pieces.length ? (sumTok / pieces.length).toFixed(1) : "0";
+  byId("chunkTiming").textContent = dtUs < 1000 ? `${dtUs.toFixed(1)} µs` : `${(dtUs / 1000).toFixed(2)} ms`;
+  byId("chunkSummary").textContent = `${format(pieces.length)} chunks · avg ${avgTok} tokens/chunk · split=${chunkBound}, overlap=${format(ovTok)} tok (${family.value}).`;
+  const limit = Math.min(pieces.length, 48);
+  for (let i = 0; i < limit; i++) {
+    const piece = pieces[i];
+    const ovChars = i > 0 && ovTok > 0 ? findOverlapLen(pieces[i - 1], piece) : 0;
+    const card = document.createElement("div");
+    card.className = i % 2 === 1 ? "chunk-card alt" : "chunk-card";
+    const head = document.createElement("div");
+    head.className = "chunk-head";
+    const title = document.createElement("strong");
+    title.textContent = `Chunk #${i + 1}`;
+    const meta = document.createElement("div");
+    meta.className = "chunk-meta";
+    const tokSpan = document.createElement("span");
+    tokSpan.textContent = `${format(counts[i])} tokens · ${format(enc.encode(piece).byteLength)} B`;
+    meta.append(tokSpan);
+    if (ovChars > 0) {
+      const pill = document.createElement("span");
+      pill.className = "ov-pill";
+      pill.textContent = `${format(fullEst.tokens(piece.slice(0, ovChars)))} overlap tok`;
+      meta.append(pill);
+    }
+    head.append(title, meta);
+    const body = document.createElement("pre");
+    body.className = "chunk-body";
+    if (ovChars > 0) {
+      const mark = document.createElement("mark");
+      mark.className = "ov-mark";
+      mark.textContent = piece.slice(0, ovChars);
+      body.append(mark, document.createTextNode(piece.slice(ovChars)));
+    } else {
+      body.textContent = piece;
+    }
+    card.append(head, body);
+    host.append(card);
+  }
+  if (pieces.length > limit) {
+    const more = document.createElement("p");
+    more.className = "sub-note";
+    more.textContent = `Showing first ${limit} of ${format(pieces.length)} chunks.`;
+    host.append(more);
+  }
+}
+
 function paint() {
   paintEstimate();
   if (activeTab === "compare") paintCompare();
+  if (activeTab === "chunks") paintChunks();
   if (activeTab === "chat") paintChat();
   if (activeTab === "media") paintMedia();
 }
@@ -667,7 +792,7 @@ function selectTab(tab) {
   for (const b of byId("labTabs").children) {
     b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   }
-  for (const id of ["estimate", "compare", "chat", "media"]) {
+  for (const id of ["estimate", "compare", "chunks", "chat", "media"]) {
     byId(`pane-${id}`).hidden = id !== tab;
   }
   paint();
@@ -695,6 +820,15 @@ for (const item of samples) {
 for (const b of byId("labTabs").children) {
   b.onclick = () => selectTab(b.dataset.tab);
 }
+for (const b of byId("chunkBoundary").children) {
+  b.onclick = () => {
+    chunkBound = b.dataset.bound;
+    for (const x of byId("chunkBoundary").children) x.setAttribute("aria-pressed", String(x.dataset.bound === chunkBound));
+    paintChunks();
+  };
+}
+byId("chunkMax").oninput = paintChunks;
+byId("chunkOverlap").oninput = paintChunks;
 for (const b of byId("mediaKind").children) {
   b.onclick = () => {
     mediaKind = b.dataset.kind;

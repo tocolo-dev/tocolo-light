@@ -95,6 +95,12 @@ try {
   assert.equal(await page.locator("#estimate").textContent(), "9");
   await page.getByRole("tab", {name:"Compare Models"}).click();
   assert.equal(await page.locator("#compareList .cmp-row").count(), 12);
+  await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
+  await page.getByRole("button", {name:"JSON"}).click();
+  await page.getByRole("tab", {name:"Chunking Lab"}).click();
+  assert.ok(await page.locator("#chunkList .chunk-card").count() >= 2);
+  assert.ok(await page.locator("#chunkList .ov-mark").count() >= 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.getByRole("tab", {name:"Chat Messages"}).click();
   assert.ok(Number((await page.locator("#chatTotal").textContent()).replace(/,/g, "")) > 20);
   await page.getByRole("tab", {name:"Media Calculator"}).click();
@@ -110,7 +116,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(failures, []);
   assert.deepEqual(requests, []);
-  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors + 4-tab v3 playground + 10-lang site, offline");
+  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors + 5-tab v3 playground + 10-lang site, offline");
 } finally {
   await browser.close();
 }

@@ -1590,35 +1590,83 @@ mod range_kernel {
             let p1 = ((x >> 8) & 0xffff) as usize;
             let h = u64::from(x).wrapping_mul(MULT64);
             let slot = (h >> 48) as usize;
-            let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
-            for k in 0..RANGE_LANES {
-                sums[k] += i64::from(self.pairs[k][p0])
-                    + i64::from(self.pairs[k][p1])
-                    + (mask & i64::from(self.fours[k][slot] as i8));
+            let hit = FOUR_TAGS.0[slot] == (h >> 40) as u8;
+            if hit {
+                for k in 0..RANGE_LANES {
+                    sums[k] += i64::from(self.pairs[k][p0])
+                        + i64::from(self.pairs[k][p1])
+                        + i64::from(self.fours[k][slot] as i8);
+                }
+            } else {
+                for k in 0..RANGE_LANES {
+                    sums[k] += i64::from(self.pairs[k][p0]) + i64::from(self.pairs[k][p1]);
+                }
+            }
+        }
+    }
+
+    const BATCH_STEPS: usize = 2048;
+
+    /// L2-friendly hit-list accumulator: probes `FOUR_TAGS` once, stores only
+    /// actual 4-gram hits, then sweeps each profile's `Pair2 + Four64` linearly
+    /// so all 11 lanes stay cache-hot with zero missed-tag loads.
+    struct PfBatch {
+        pairs: [u16; BATCH_STEPS * 2],
+        fours: [u16; BATCH_STEPS],
+        np: usize,
+        nf: usize,
+        steps: i64,
+    }
+
+    impl PfBatch {
+        #[inline]
+        fn new() -> Self {
+            Self {
+                pairs: [0; BATCH_STEPS * 2],
+                fours: [0; BATCH_STEPS],
+                np: 0,
+                nf: 0,
+                steps: 0,
             }
         }
 
         #[inline(always)]
-        fn add_pft_raw(
-            &self,
-            x: u32,
-            tris: &[&[u8; S3]; RANGE_LANES],
-            sums: &mut [i64; RANGE_LANES],
-        ) {
-            let p0 = (x & 0xffff) as usize;
-            let p1 = ((x >> 8) & 0xffff) as usize;
-            let h4 = u64::from(x).wrapping_mul(MULT64);
-            let s4 = (h4 >> 48) as usize;
-            let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
-            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-            let s3 = (h3 >> 49) as usize;
-            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-            for k in 0..RANGE_LANES {
-                sums[k] += i64::from(self.pairs[k][p0])
-                    + i64::from(self.pairs[k][p1])
-                    + (m4 & i64::from(self.fours[k][s4] as i8))
-                    + (m3 & i64::from(tris[k][s3] as i8));
+        fn push(&mut self, x: u32) {
+            self.pairs[self.np] = (x & 0xffff) as u16;
+            self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
+            self.np += 2;
+            let h = u64::from(x).wrapping_mul(MULT64);
+            let slot = (h >> 48) as usize;
+            if FOUR_TAGS.0[slot] == (h >> 40) as u8 {
+                self.fours[self.nf] = slot as u16;
+                self.nf += 1;
             }
+            self.steps += 1;
+        }
+
+        #[inline]
+        fn flush(&mut self, rt: &RangeTables<'_>, sums: &mut [i64; RANGE_LANES]) {
+            if self.steps == 0 {
+                return;
+            }
+            let pairs = &self.pairs[..self.np];
+            let fours = &self.fours[..self.nf];
+            let bias = 128 * self.steps;
+            for k in 0..RANGE_LANES {
+                let ptab = rt.pairs[k];
+                let ftab = rt.fours[k];
+                let mut s = sums[k] - bias;
+                for &p in pairs {
+                    s += i64::from(ptab[p as usize]);
+                }
+                for &slot in fours {
+                    s += i64::from(ftab[slot as usize] as i8);
+                }
+                sums[k] = s;
+            }
+            self.np = 0;
+            self.nf = 0;
+            self.steps = 0;
         }
     }
 
@@ -1647,25 +1695,26 @@ mod range_kernel {
     #[inline]
     fn range_contiguous_pf(mut b: &[u8], rt: &RangeTables<'_>) -> [i64; RANGE_LANES] {
         let mut sums = [0i64; RANGE_LANES];
-        let mut pairs = 0i64;
+        let mut batch = PfBatch::new();
         while b.len() >= 20 {
+            if batch.steps as usize + 8 > BATCH_STEPS {
+                batch.flush(rt, &mut sums);
+            }
             for j in 0..4 {
                 let w = load_u64(b, j * 4);
-                rt.add_pf_raw(w as u32, &mut sums);
-                rt.add_pf_raw((w >> 16) as u32, &mut sums);
+                batch.push(w as u32);
+                batch.push((w >> 16) as u32);
             }
-            pairs += 8;
             b = &b[16..];
         }
         while let Some(w) = b.first_chunk::<4>() {
-            rt.add_pf_raw(u32::from_le_bytes(*w), &mut sums);
-            pairs += 1;
+            if batch.steps as usize >= BATCH_STEPS {
+                batch.flush(rt, &mut sums);
+            }
+            batch.push(u32::from_le_bytes(*w));
             b = &b[2..];
         }
-        let bias = 128 * pairs;
-        for s in &mut sums {
-            *s -= bias;
-        }
+        batch.flush(rt, &mut sums);
         sums
     }
 
@@ -1805,38 +1854,74 @@ mod range_kernel {
         let tri_rows = TRIS.0.as_chunks::<S3>().0;
         let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
         let at = |i: usize| b.get(i).copied().unwrap_or(255);
-        let mut sums = [0i64; RANGE_LANES];
-        rt.add_pft_raw(
-            u32::from_le_bytes([255, b[0], at(1), at(2)]),
-            &tris,
-            &mut sums,
-        );
-        let mut count = 1i64;
+        // n <= 512 => at most 256 steps (512 pairs, 256 fours, 256 tris).
+        let mut pairs = [0u16; 520];
+        let mut fours = [0u16; 260];
+        let mut tri_hits = [0u16; 260];
+        let mut np = 0usize;
+        let mut nf = 0usize;
+        let mut nt = 0usize;
+        let mut push = |x: u32| {
+            pairs[np] = (x & 0xffff) as u16;
+            pairs[np + 1] = ((x >> 8) & 0xffff) as u16;
+            np += 2;
+            let h4 = u64::from(x).wrapping_mul(MULT64);
+            let s4 = (h4 >> 48) as usize;
+            if FOUR_TAGS.0[s4] == (h4 >> 40) as u8 {
+                fours[nf] = s4 as u16;
+                nf += 1;
+            }
+            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+            let s3 = (h3 >> 49) as usize;
+            if TRI_TAGS.0[s3] == (h3 >> 41) as u8 {
+                tri_hits[nt] = s3 as u16;
+                nt += 1;
+            }
+        };
+        push(u32::from_le_bytes([255, b[0], at(1), at(2)]));
+        let mut steps = 1usize;
         let mut s = &b[1..];
         while s.len() >= 12 {
             let w0 = load_u64(s, 0);
             let w1 = load_u64(s, 4);
-            rt.add_pft_raw(w0 as u32, &tris, &mut sums);
-            rt.add_pft_raw((w0 >> 16) as u32, &tris, &mut sums);
-            rt.add_pft_raw(w1 as u32, &tris, &mut sums);
-            rt.add_pft_raw((w1 >> 16) as u32, &tris, &mut sums);
-            count += 4;
+            push(w0 as u32);
+            push((w0 >> 16) as u32);
+            push(w1 as u32);
+            push((w1 >> 16) as u32);
+            steps += 4;
             s = &s[8..];
         }
         while let Some(w) = s.first_chunk::<4>() {
-            rt.add_pft_raw(u32::from_le_bytes(*w), &tris, &mut sums);
-            count += 1;
+            push(u32::from_le_bytes(*w));
+            steps += 1;
             s = &s[2..];
         }
-        let mut i = (count as usize) * 2;
+        let mut i = steps * 2;
         while i < n {
-            let x = u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]);
-            rt.add_pft_raw(x, &tris, &mut sums);
-            count += 1;
+            push(u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]));
+            steps += 1;
             i += 2;
         }
-        let bias = 128 * count;
-        core::array::from_fn(|k| finish64(sums[k] - bias, n))
+        let p_slice = &pairs[..np];
+        let f_slice = &fours[..nf];
+        let t_slice = &tri_hits[..nt];
+        let bias = 128 * (steps as i64);
+        core::array::from_fn(|k| {
+            let ptab = rt.pairs[k];
+            let ftab = rt.fours[k];
+            let ttab = tris[k];
+            let mut sum = -bias;
+            for &p in p_slice {
+                sum += i64::from(ptab[p as usize]);
+            }
+            for &slot in f_slice {
+                sum += i64::from(ftab[slot as usize] as i8);
+            }
+            for &slot in t_slice {
+                sum += i64::from(ttab[slot as usize] as i8);
+            }
+            finish64(sum, n)
+        })
     }
 
     #[inline]
@@ -1962,6 +2047,7 @@ mod range_kernel {
         const GROUP: usize = 16;
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
+        let mut batch = PfBatch::new();
         let mut rows = [[0u8; 36]; GROUP];
         let at = |i: usize| b.get(i).copied().unwrap_or(255);
         let mut ends = [0i64; RANGE_LANES];
@@ -1994,17 +2080,18 @@ mod range_kernel {
                         *s += 32 * i64::from(RangeTables::repeat_rate(k, b0));
                     }
                 } else {
+                    if batch.steps as usize + 16 > BATCH_STEPS {
+                        batch.flush(rt, &mut sum64);
+                    }
                     for k in 0..8 {
                         let w = load_u64(row, k * 4);
-                        rt.add_pf_raw(w as u32, &mut sum64);
-                        rt.add_pf_raw((w >> 16) as u32, &mut sum64);
-                    }
-                    for s in &mut sum64 {
-                        *s -= 16 * 128;
+                        batch.push(w as u32);
+                        batch.push((w >> 16) as u32);
                     }
                 }
             }
         }
+        batch.flush(rt, &mut sum64);
         core::array::from_fn(|k| {
             let sample4096 = (sum64[k] << 6) + sum4096[k];
             let total =
@@ -2024,6 +2111,7 @@ mod range_kernel {
         const GROUP: usize = 64;
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
+        let mut batch = PfBatch::new();
         let mut keys = [[0u8; BLOCK + 4]; GROUP];
         for start in (0..count).step_by(GROUP) {
             for (j, row) in keys.iter_mut().enumerate() {
@@ -2042,17 +2130,18 @@ mod range_kernel {
                         *s += (BLOCK as i64) * i64::from(RangeTables::repeat_rate(k, b0));
                     }
                 } else {
+                    if batch.steps as usize + (BLOCK / 2) > BATCH_STEPS {
+                        batch.flush(rt, &mut sum64);
+                    }
                     for lane in 0..BLOCK / 4 {
                         let w = load_u64(row, lane * 4);
-                        rt.add_pf_raw(w as u32, &mut sum64);
-                        rt.add_pf_raw((w >> 16) as u32, &mut sum64);
-                    }
-                    for s in &mut sum64 {
-                        *s -= (BLOCK as i64 / 2) * 128;
+                        batch.push(w as u32);
+                        batch.push((w >> 16) as u32);
                     }
                 }
             }
         }
+        batch.flush(rt, &mut sum64);
         core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
     }
 
@@ -2067,6 +2156,7 @@ mod range_kernel {
         const GROUP: usize = 64;
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
+        let mut batch = PfBatch::new();
         let mut rows = [[0u8; WIDTH + 4]; GROUP];
         let (groups, _) = fractions.as_chunks::<GROUP>();
         for (block, fracs) in groups.iter().enumerate() {
@@ -2087,17 +2177,18 @@ mod range_kernel {
                         *s += (WIDTH as i64) * i64::from(RangeTables::repeat_rate(k, b0));
                     }
                 } else {
+                    if batch.steps as usize + (WIDTH / 2) > BATCH_STEPS {
+                        batch.flush(rt, &mut sum64);
+                    }
                     for lane in 0..WIDTH / 4 {
                         let w = load_u64(row, lane * 4);
-                        rt.add_pf_raw(w as u32, &mut sum64);
-                        rt.add_pf_raw((w >> 16) as u32, &mut sum64);
-                    }
-                    for s in &mut sum64 {
-                        *s -= (WIDTH as i64 / 2) * 128;
+                        batch.push(w as u32);
+                        batch.push((w >> 16) as u32);
                     }
                 }
             }
         }
+        batch.flush(rt, &mut sum64);
         core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
     }
 

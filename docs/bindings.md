@@ -61,35 +61,47 @@ See [bindings/python/README.md](../bindings/python/README.md).
 
 ## JavaScript, TypeScript and WebAssembly
 
-Synchronous, zero-network WebAssembly for Node 18+ and browsers. The unified
-all-26 + `universal` WASM binary is **7.21 MiB** — cleanly under V8's 8 MiB
-main-thread synchronous compilation cap, so **both Node and browsers run full
-unified estimation without async init**:
+Synchronous, zero-network WebAssembly for Node 18+, browsers, and edge runtimes.
+Two entrypoints ship inside the single `tocolo-light` npm package:
+
+- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.21 MiB`**
+  — cleanly under V8's 8 MiB main-thread synchronous compilation cap, so **both
+  Node and browsers run full unified estimation without async init**).
+- `tocolo-light/universal`: sub-1 MiB edge-optimized `universal`-only WASM
+  (**`813.5 KiB` raw / `671.8 KiB` gz9**, **`7.73 ms`** cold import — fits
+  Cloudflare Workers Free Tier's `1 MiB` compressed limit).
 
 ```sh
 npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz
 ```
 
 ```js
-import { Estimator, MediaEstimator, families, tokens } from "tocolo-light";
+import { Estimator, MediaEstimator, families, tokens, tokensRange } from "tocolo-light";
+// Or for sub-1 MiB Cloudflare Workers / Vercel Edge bundles:
+// import { Estimator, tokens } from "tocolo-light/universal";
 
 console.log(tokens("hello world"));
+console.log(tokensRange("hello world"));
 const est = new Estimator("gpt-4o", "selective");
-console.log(est.truncate("The quick brown fox jumps over the lazy dog.", 4));
+console.log(est.truncate("The quick brown fox jumps over the lazy dog.", 4, "word"));
+console.log([...est.chunks(longDoc, 256, { overlapTokens: 32, boundary: "word" })]);
 console.log(est.chatTokens([{ role: "user", content: "こんにちは" }]));
 console.log(new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", true));
 console.log(families());
 ```
 
-Open `dist/tocolo-light.html` directly for the self-contained offline full-`v3`
-browser playground (universal + all 26 families, 5 modes, live truncate slider,
-microsecond timing). See [bindings/js/README.md](../bindings/js/README.md).
+Open `dist/tocolo-light.html` directly for the self-contained 5-tab offline
+full-`v3` browser playground (Estimate & Truncate, Compare Models, Chunking Lab,
+Chat Messages, and Media Calculator). See [bindings/js/README.md](../bindings/js/README.md).
 
-## C and C++
+## C, C++, pkg-config, CMake and Homebrew
 
 Headers live under `bindings/include/tocolo_light.h` and
 `bindings/cpp/tocolo_light.hpp` (and `include/` in the native release ZIP).
-Link `-ltocolo_light`.
+The native ZIP also bundles relocatable `lib/pkgconfig/tocolo-light.pc` and
+`lib/cmake/TocoloLight/TocoloLightConfig.cmake`, and a Homebrew formula template
+lives in `packaging/homebrew/tocolo-light.rb`. Link `-ltocolo_light`, or use
+`pkg-config --cflags --libs tocolo-light` / `find_package(TocoloLight REQUIRED)`.
 
 ```c
 #include "tocolo_light.h"

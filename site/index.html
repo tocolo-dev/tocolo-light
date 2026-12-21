@@ -137,9 +137,9 @@ footer {
   <div class="hero">
     <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
     <h1>Token estimation that beats <code>chars / 4</code> by 4×–15×, at nanosecond speed.</h1>
-    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.8 MiB Rust crate, 5.5 MB npm package (7.21 MiB synchronous WASM), and bindings for 10 languages.</p>
+    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.8 MiB Rust crate, 813 KiB edge WASM (<code>672 KiB</code> gz for Cloudflare Workers), 7.21 MiB full synchronous WASM, and bindings for 10 languages.</p>
     <div class="actions">
-      <a class="btn primary" href="./playground.html">Open 4-Tab Offline Playground</a>
+      <a class="btn primary" href="./playground.html">Open 5-Tab Offline Playground</a>
       <a class="btn" href="#quickstart">Get Started</a>
     </div>
   </div>
@@ -148,7 +148,7 @@ footer {
     <div class="stat"><strong>2.18% – 2.76%</strong><span>Held-out WAPE across all 26 families (vs 34.2% for chars/4)</span></div>
     <div class="stat"><strong>19× – 337×</strong><span>Faster than exact BPE (258 ns everyday, 2.36 µs longform)</span></div>
     <div class="stat"><strong>1.7 ns / 25 ns</strong><span>O(1) Stream::resume and O(1) Fragment::join prompt splicing</span></div>
-    <div class="stat"><strong>3.8 MiB</strong><span>Compressed crate · 5.5 MB npm · 10 languages</span></div>
+    <div class="stat"><strong>813 KiB</strong><span>Sub-1 MiB edge WASM (672 KiB gz, 7.7 ms cold) · 3.8 MiB crate</span></div>
   </div>
 
   <section id="quickstart">
@@ -195,8 +195,8 @@ footer {
         <p>Track growing agent transcripts incrementally in 40 bytes, resume in 1.7 ns from an API's known prefix count, or pre-score static system prompts as 64-byte associative monoids for 25 ns splicing.</p>
       </div>
       <div class="card">
-        <h3>Chat Messages &amp; Media Metadata</h3>
-        <p>Zero-allocation chat message list framing (<code>chat_tokens</code>) plus 5–10 ns metadata-only image, audio, and video token accounting for GPT-5.4/5.5/6, Claude, Gemini 2.5–4, Gemma 4, Llama 4, and Qwen.</p>
+        <h3>Chat, Tools, RAG Chunking &amp; Media</h3>
+        <p>Zero-allocation chat framing, tool schema accounting, O(N) <code>fit_messages</code> sliding-window eviction, boundary-aware overlapping RAG chunking, plus 5–10 ns metadata-only image/audio/video accounting.</p>
       </div>
     </div>
   </section>
@@ -250,16 +250,16 @@ const chat = est.chatTokens([{ role: "user", content: "Hello!" }]);
 const vid = new MediaEstimator("google/gemini-3-flash-preview")
   .video(320, 176, 10_000, "auto", true);
 // vid.total === 910 (660 video + 250 audio)`,
-  CLI: `# Zero-arg universal estimate (selective mode by default):
-tocolo-light "hello world"
+  CLI: `# Codebase profiler (skips .git, target, node_modules, binaries):
+tocolo-light --dir src --top 10 -m claude
 
-# Model-aware JSON output, budget check (--fits), and O(budget) truncation:
-tocolo-light --json -m claude "hello world"
-tocolo-light -m gpt-4o --fits 4096 --file prompt.txt
-tocolo-light -m gpt-4o --truncate 512 --file document.md
+# Boundary-aware overlapping RAG chunker & JSONL dataset scorer:
+tocolo-light --chunks 256 --overlap 32 --split word --file README.md
+tocolo-light --jsonl --file prompts.jsonl -m gpt-4o
 
-# Flexible snapshot matching with universal fallback:
-tocolo-light --loose -m gpt-6-2027 "hello world"`,
+# Model comparison, chat+tools JSON, and metadata-only media:
+tocolo-light --compare --file prompt.md
+tocolo-light --chat -m claude --json --file request.json`,
   Go: `est, _ := light.New("gpt-4o", light.Selective)
 n, _ := est.Tokens("hello world")
 chat, _ := est.ChatTokens([]light.Message{{Role: "user", Content: "Hi"}})

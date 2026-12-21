@@ -30,21 +30,27 @@ WAPE** across all 26 model families (and **8.87%** with zero arguments via
   `ShortTri32` for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `mix24`
   (`24 KiB`) sampling above `128 KiB`, and embedded uniform-run protection.
 - **Compact distribution footprints**: **`3.8 MiB`** compressed `.crate`
-  (well under crates.io's 10 MiB cap); **`7.21 MiB`** full all-26 + `Universal`
-  WASM binary (cleanly under V8's 8 MiB main-thread sync-compile cap so **both
-  Node and browsers run full estimation synchronously**); **`~348 KiB`**
-  `v1`-only slim WASM via `--no-default-features`.
-- **Asymmetric O(1) primitives across all 10 languages**:
-  - `Stream` (40 B) + O(1) **`Stream::resume`** (**1.7 ns** seed on a 53 KiB
-    prefix; **555 ns** per 2 KiB update; **70.5 ns/push** in Python `abi3`,
-    **12.4×** faster than `ctypes`).
+  (with pre-paged `418 KiB` `src/runs.bin`, well under crates.io's 10 MiB cap);
+  **`7.21 MiB`** full all-26 + `Universal` WASM binary (cleanly under V8's 8 MiB
+  main-thread sync-compile cap so **both Node and browsers run full estimation
+  synchronously**); **`813.5 KiB` raw / `671.8 KiB` gz9** sub-1 MiB edge WASM
+  via `tocolo-light/universal` / `--features universal-only` (**`7.73 ms`**
+  Node cold start — fits Cloudflare Workers Free Tier's 1 MiB cap);
+  **`~348 KiB`** `v1`-only slim WASM via `--no-default-features`.
+- **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
+  - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
+    (**1.7 ns** seed on a 53 KiB prefix; **555 ns** per 2 KiB update; **70.5 ns/push**
+    in Python `abi3`, **12.4×** faster than `ctypes`).
   - `Fragment` (64 B) O(1) associative monoid: **25.0 ns** 3-way `join`,
     **26.8 ns** parity-invariant **`Fragment::averaged_tokens`**, **64.1 ns**
     53 KiB prompt `splice`.
-  - Single-pass O(budget) `truncate` (**1.09 µs** for 53 KiB -> 512 tokens) and
-    `chunks`, plus `fits` O(1) fast path.
-- **Chat message lists & 5–10 ns multimodal metadata**: Zero-alloc
-  `chat_tokens` / `chat_estimate` with per-family framing overhead, plus
+  - Single-pass O(budget) boundary-aware `truncate_at` (`Char`, `Word`, `Line`,
+    `Paragraph`) and overlapping RAG `chunks_with` (`128.5 µs` for 20 KiB -> 23
+    overlapping word-boundary chunks in Python `abi3`), plus `fits` O(1) fast path
+    and L2-friendly single-pass 11-profile `tokens_range`.
+- **Chat, tool schemas, sliding-window eviction & 5–10 ns multimodal metadata**:
+  Zero-alloc `chat_tokens`, `tools_tokens`, `request_tokens`, and single-pass
+  O(N) `fit_messages` (evicting oldest non-leading turns to fit a budget), plus
   `media::Profile` / `MediaEstimator` for still images, audio, and video across
   GPT-5.4/5.5/6, Claude, Gemini 2.5–4, Gemma 4, Llama 4, and Qwen.
 
@@ -96,9 +102,16 @@ assert_eq!(img.image, 3000);
 # Zero-config universal estimate (defaults to universal + selective):
 tocolo-light 'hello world'
 
-# Model-aware JSON output, budget check (--fits), and O(budget) truncation:
+# Codebase profiler, dataset JSONL, and boundary-aware overlapping RAG chunker:
+tocolo-light --dir src --top 10 -m claude
+tocolo-light --jsonl --file prompts.jsonl -m gpt-4o
+tocolo-light --chunks 256 --overlap 32 --split word --file README.md
+
+# Model-aware JSON output, budget check (--fits), compare, chat+tools, and media:
 tocolo-light --model claude --json 'hello world'
-tocolo-light --loose --model gpt-6-mini-2027 'hello world'
+tocolo-light --compare --file prompt.md
+tocolo-light --chat -m claude --json --file request.json
+tocolo-light -m gpt-6-astra --media image:2048x2048:high --json
 tocolo-light --model gpt-4o --fits 4096 --file prompt.txt
 tocolo-light --model gpt-4o --truncate 512 --file doc.txt
 tocolo-light --families
@@ -168,8 +181,9 @@ predated `tocolo`'s Dec 19 `grok.rs` CJK/code update.*
 ## Documentation & Interactive Playground
 
 - **Offline Browser Playground**: Run `python3 scripts/package.py --only js` and
-  open `dist/tocolo-light.html` (full all-26 + `Universal` WASM, 5 modes, live
-  `truncate` slider, microsecond readout, 100% offline). Static landing page in
+  open `dist/tocolo-light.html` (5-tab offline WASM playground: Estimate &
+  Truncate, Compare Models, **Chunking Lab** with live overlap shading, Chat
+  Messages, and Media Calculator). Static landing page in
   [site/index.html](site/index.html).
 - **Guides**:
   - [docs/v3.md](docs/v3.md) — Unified engine architecture, tables, and Cargo features

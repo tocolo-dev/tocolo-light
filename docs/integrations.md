@@ -33,6 +33,21 @@ const { low, median, high } = tokensRange(text);
 const counts = tokensBatch(chunks, "claude");
 ```
 
+For size-constrained edge runtimes (Cloudflare Workers Free Tier `1 MiB`
+compressed cap, Deno Deploy, Vercel Edge), import the **`813.5 KiB` raw /
+`671.8 KiB` gz9** universal-only subpath (**`7.73 ms`** cold start):
+
+```ts
+import { Estimator, tokens } from "tocolo-light/universal";
+
+export default {
+  async fetch(req: Request) {
+    const body = await req.text();
+    return Response.json({ tokens: tokens(body) });
+  },
+};
+```
+
 ## 2. OpenAI SDK (Chat Messages, Streaming & Budget Guard)
 
 ```python
@@ -40,11 +55,14 @@ import tocolo_light as tl
 
 est = tl.Estimator.for_model(model_name)  # matches future snapshots; falls back to universal
 
-# Fast pre-flight chat budget check (includes role/content/name + template framing):
-est_tokens = est.chat_tokens(messages)
-if est_tokens > max_context - reserve_output:
-    # Trim older turns or truncate tool output in O(budget) time:
-    messages[-1]["content"] = est.truncate(messages[-1]["content"], 4096)
+# Pre-flight chat + tool schema budget check and O(N) sliding-window eviction:
+tool_tokens = est.tools_tokens(tools)
+plan = est.fit_messages(messages, max_tokens=max_context - reserve_output - tool_tokens, keep_leading=1)
+if plan.dropped_count:
+    messages = messages[:plan.kept_leading] + messages[plan.drop_end:]
+
+# Or truncate a single oversized tool output cleanly on a word boundary:
+messages[-1]["content"] = est.truncate(messages[-1]["content"], 4096, boundary="word")
 
 # Account for image attachments in 5–10 ns (no image decoding):
 img_tokens = tl.MediaEstimator("gpt-6-astra").image(width, height, detail="high").total
@@ -92,25 +110,42 @@ for raw_chunk in incoming_tcp_chunks {
 let final_tokens = stream.finish()?;
 ```
 
-## 5. RAG Chunking (LangChain / LlamaIndex Replacement)
+## 5. Boundary-Aware Overlapping RAG Chunking (LangChain / LlamaIndex Replacement)
 
 ```python
 import tocolo_light as tl
 
 est = tl.Estimator("gpt-4o")
-chunks = list(est.chunks(markdown_document, max_tokens=512))
+chunks = list(est.chunks(markdown_document, max_tokens=512, overlap_tokens=64, boundary="paragraph"))
 ```
 
-## 6. CLI Workflows (CI Pipelines, Shell Scripts, Prompt Auditing)
+```rust
+use tocolo_light::{ChunkOptions, Estimator, SplitBoundary};
+
+let est = Estimator::new("gpt-4o")?;
+let opts = ChunkOptions::new(512).with_overlap(64).with_boundary(SplitBoundary::Paragraph);
+let chunks: Vec<&str> = est.chunks_with(markdown_document, opts).collect();
+```
+
+## 6. CLI Workflows (Codebase Profiling, JSONL Datasets, Chunking, Prompt Auditing)
 
 ```sh
+# Profile an entire codebase (skips .git, target, node_modules, binaries) & show top 10 files:
+tocolo-light --dir src --top 10 -m claude
+
+# Score every line of a JSONL prompt/eval dataset:
+tocolo-light --jsonl --file eval.jsonl -m gpt-4o
+
+# Split a document into overlapping word-boundary chunks directly from the CLI:
+tocolo-light --chunks 256 --overlap 32 --split word --json --file docs/v3.md
+
 # Compare token count across 10 frontier families + chars/4 simultaneously:
 tocolo-light --compare --file prompt.md
 
 # Print conservative frontier spread (low median high):
 tocolo-light --range --json --file prompt.md
 
-# Score an OpenAI/Anthropic messages JSON payload directly:
+# Score an OpenAI/Anthropic messages + tools JSON payload directly:
 tocolo-light --chat -m claude --json --file request.json
 
 # Account for image, audio, or video metadata without decoding media files:

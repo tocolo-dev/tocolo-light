@@ -36,24 +36,57 @@ Three cache states are reported because table footprint matters in production:
 | `Estimator::truncate` (53 KiB -> 512 tokens) | **1.09 µs** | Single-pass O(budget) UTF-8 safe |
 | `media::Profile::count` (image/audio/video) | **5–10 ns** | Pure integer metadata math |
 
-### Python `abi3` Accelerator vs Portable `ctypes`
+### Single-Pass 11-Profile `tokens_range` (Rust / C ABI, `Selective`)
+
+`tokens_range` computes `(low, median, high)` across `Universal` plus 10
+frontier tokenizers (`o200k`, `claude-modern`, `gemma4`, `gemini4`, `llama4`,
+`qwen4`, `deepseek`, `mistral`, `grok`, `mistral-large`) using an L2-friendly
+hit-list batch (`PfBatch`) that hashes and probes shared `FOUR_TAGS` /
+`TRI_TAGS` / `WORD_TAGS` once and sweeps each lane sequentially — 100%
+bit-exact with calling all 11 estimators individually:
+
+| Payload Size | 11× Individual Calls | Single-Pass `tokens_range` | Speedup |
+| --- | ---: | ---: | ---: |
+| `64 B` | 599 ns | **235 ns** | **2.55×** |
+| `224 B` | 1,592 ns | **1,484 ns** | **1.07×** |
+| `4 KiB` | 12.33 µs | **11.20 µs** | **1.10×** |
+| `20 KiB` | 15.85 µs | **11.18 µs** | **1.42×** |
+| `200 KiB` | 91.66 µs | **68.81 µs** | **1.33×** |
+
+### Node.js / Edge WASM: Full vs Sub-1 MiB `tocolo-light/universal`
+
+Measured on Node v22 (Apple Silicon arm64) on a `224 B` mixed English/CJK/JSON
+payload (`Selective` mode):
+
+| npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.21 MiB` / `4.9 MiB` | 48.81 ms | **0.49 µs** | **0.38 ms** (2.6M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`813.5 KiB` / `671.8 KiB`** | **7.73 ms** (**6.3× faster**) | **0.48 µs** | **0.37 ms** (2.7M/s) | — |
+
+### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
 Building with `python3 scripts/package.py --abi3` compiles
 [accelerator.c](../bindings/python/accelerator.c) against the CPython 3.10+
-Limited API:
+Limited API (Apple Silicon arm64, Python 3.12):
 
 | Python Operation | Portable `ctypes` | `cp310-abi3` C Accelerator | Speedup |
 | --- | ---: | ---: | ---: |
-| `stream.push(chunk)` | 876.5 ns | **70.5 ns** | **12.4×** |
+| `est.tokens(224 B)` | 941 ns | **234 ns** | **4.0×** |
+| `est.tokens_batch(1,000 × 224 B)` | 0.91 ms | **0.13 ms** (7.7M/s) | **7.0×** |
+| `tokens_range(224 B)` (11 profiles) | 2.44 µs | **1.74 µs** | **1.4×** |
+| `stream.push(2 KiB)` | 1,269 ns | **633 ns** | **2.0×** |
+| `stream.push(short)` | 876.5 ns | **70.5 ns** | **12.4×** |
 | `frag.join(b).averaged_tokens()` | 759.3 ns | **181.6 ns** | **4.2×** |
+| `chunks(20 KiB, max=256, overlap=32, word)` | 326.0 µs | **128.5 µs** | **2.5×** |
 
 ## Distribution Footprints
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **~3.8 MiB** | Compressed; all 26 + `Universal` + `v1` + `chat` + `media` |
+| Rust standalone `.crate` | **3.8 MiB** | Compressed (`7.6 MiB` unpacked; pre-paged `TLR1` `src/runs.bin` = `418 KiB`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Full `v1 + v3` Browser/Node WASM | **7.21 MiB** | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **813.5 KiB** (`671.8 KiB` gz9) | Cleanly under Cloudflare Workers Free Tier's `1 MiB` compressed cap |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally
