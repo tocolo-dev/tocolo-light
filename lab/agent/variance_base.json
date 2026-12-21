@@ -1,0 +1,7 @@
+{
+  "base": "t16p10",
+  "plan": "0bd1c2d4f76cbc3bd37e6b91345c730292cc9ae2a12aca84261b09180b718c01",
+  "training": "7e2ad3db197cd3a41a4269ce22602e4708281a02c32af06b0215edfd6ff1d209",
+  "screen": "66213bc46a28828a6eb37903bc454b93772b7dcfd79f9220a16c7b708865cbbc",
+  "rationale": "On p16x this fit crossed both search accuracy targets with fewer large shortfalls than higher context weights. At 19 profiles it gave a smaller maximum validation shortfall and lower coding WAPE than any other passage addition."
+}

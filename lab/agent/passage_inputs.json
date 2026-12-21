@@ -1,0 +1,14 @@
+{
+  "plan": "0fea639247491ef8ae0ab86162a3ae8dd6b40332d2d2b875b206040734b138b6",
+  "source": "https://huggingface.co/datasets/rajpurkar/squad/resolve/7b6d24c440a36b6815f21b70d25016731768db1f/plain_text/train-00000-of-00001.parquet",
+  "sha": "ea7f52bac024f6b1bdc7aaa2a4ee302cba8c2fdc8d4a235cf18a9a5196b6175b",
+  "previous": "d464fbf3e24686359d7ce62e0cc88a7a9479367e1efb5aa6dd1c9289d033fc32",
+  "texts": "9fde6cf5dc925fa4274898104ea2b6cd8953eb38d9fe7038e216b58a73146374",
+  "design": {
+    "context": "609bf7c0ee2f6b8a8dab1c8ad97e4f0ac17e4dc5bbfff6c98c529a7e2efa6980",
+    "documents": "df76f034716495c0bbf3cb21eb8b22ebe67ba58b107cc40d8ed733fff637b0b1"
+  },
+  "candidates": 15705,
+  "eligible": 15688,
+  "counts": 47064
+}
