@@ -1,0 +1,4 @@
+stage,accepted,discarded,within15,pre_peak,background_peak,host_peak,preceding_background,max_gap_s,builders_peak,other_tests_peak,median_background,monitored_s
+agentlab/recheck/speed/first,896,13,444,0.1491,0.1755,0.1755,0.6152,0.32511,0,0,0.02925,189.58
+agentlab/recheck/speed/idle,96,1,22,0.1306,0.1582,0.1582,0.1582,0.31902,0,0,0.025975,17.983
+agentlab/recheck/speed/pressure,96,3,4,0.1445,0.1622,0.1622,0.7992,0.32239,0,0,0.026385,22.363

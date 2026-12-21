@@ -1,4 +1,4 @@
-"""Build a private copy of the current Rust library with bounded diagnostics added."""
+"""Build the original private agent scorer with bounded diagnostics added."""
 
 import argparse
 import subprocess
@@ -8,7 +8,7 @@ import confirm_build
 import energy
 import linked
 import native
-from build import digest, put, verify_export
+from build import control, digest, put, verify_export
 from cache_lab import LAB, PROJECT
 from labels import model
 from traces import HERE
@@ -89,9 +89,8 @@ def source():
 
 
 def stage():
-    # The public stream, all original scoring code and library tables
-    # must match the current checkout byte for byte. The private module
-    # contains only experiments, accessible as sibling Rust code.
+    # Keep historical comparisons reproducible after grouped reads.
+    # Only the staged private copy uses the original sampled loop.
     manifest = (PROJECT / "Cargo.toml").read_text().split("[workspace]")[0]
     files = {
         "core/Cargo.toml": manifest.encode(),
@@ -102,7 +101,12 @@ def stage():
     for p in (PROJECT / "build.rs", *(PROJECT / "src").rglob("*")):
         if p.is_file():
             key = "core/" + str(p.relative_to(PROJECT))
-            files[key] = p.read_bytes()
+            if key == "core/src/v3/segmented.rs":
+                files[key] = control(
+                    "src/v3/segmented.rs", "7317016f35922184c1af1e40c0cb333164b133fe"
+                )
+            else:
+                files[key] = p.read_bytes()
     files["core/src/v3/mod.rs"] += b"\n#[allow(missing_docs)] pub mod append;\n"
     files["core/src/v3/append.rs"] = confirm_build.rolling().encode()
     return files
