@@ -149,14 +149,20 @@ def select():
 def episodes(name, fmt):
     m = read(META)
     assert m["plan"] == digest(PLAN) and m["sha"] == SHA and m["steps"] == STEPS
-    meta = m["splits"][name]
+    return load_episodes(name, fmt, m["splits"][name])
+
+
+def load_episodes(name, fmt, meta):
     base = BASE / name
     assert digest(base / "indices.json") == meta["indices"]
     path = base / (fmt + ".json")
     assert digest(path) == meta[fmt]["sha"]
-    rows = [
-        json.loads(line.rstrip(b",\n")) for line in path.read_bytes().split(b"\n")[1:-2]
-    ]
+    with path.open("rb") as source:
+        rows = [
+            json.loads(line.rstrip(b",\n"))
+            for line in source
+            if line not in (b"[\n", b"]\n")
+        ]
     assert all(len(row) == STEPS + 1 for row in rows)
     assert traces.describe_lengths(rows) == meta[fmt]["sizes"]
     return rows

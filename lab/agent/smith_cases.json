@@ -1,0 +1,73 @@
+{
+  "plan": "75aaa39edf02b13e780babf2c16d632325548fa23ecb61f115bb489c4a90cc6b",
+  "previous": "78d79c7ce37e47bc78fece69b0170075dedac975f9ec7f21b865af9491e0ee65",
+  "url": "https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories/resolve/08e109b4a59eaeebf80e4675cd125d42e7ac99a4/data/tool-00000-of-00008.parquet",
+  "sha": "ac76e9efe75978f83d4daec98a55604587dd58b0f1509364893b8778cbf5b487",
+  "sources": {
+    "owner_or_repeat": 809,
+    "short": 88,
+    "eligible": 2116
+  },
+  "owners_excluded": 11,
+  "owners": 98,
+  "largest_owner": 14,
+  "inputs": {
+    "indices": "3bff041a8ade81749c0d60a6f084bb1cc710949f2a352c9f5f10ce62e242f119",
+    "records": {
+      "sha": "48c97dd56fb559e76d206a9c88e85238bf4bc6a5700c63dfdb6f10a25a4c3a9a",
+      "sizes": {
+        "issues": 512,
+        "prefix_bytes": {
+          "min": 1670,
+          "median": 58700.0,
+          "p95": 230058,
+          "max": 391008,
+          "total": 39564685
+        },
+        "added_bytes": {
+          "min": 187,
+          "median": 1501.0,
+          "p95": 10675,
+          "max": 114460,
+          "total": 13457244
+        },
+        "end_bytes": {
+          "min": 33098,
+          "median": 80630.5,
+          "p95": 259302,
+          "max": 533131,
+          "total": 53021929
+        },
+        "over_128k": 107
+      }
+    },
+    "plain": {
+      "sha": "3d905237c4b87d63ba7beed58565e1c6fa75817ec100ee8a0e9e69047bf6cf8d",
+      "sizes": {
+        "issues": 512,
+        "prefix_bytes": {
+          "min": 1660,
+          "median": 56592.5,
+          "p95": 218528,
+          "max": 390722,
+          "total": 38567144
+        },
+        "added_bytes": {
+          "min": 160,
+          "median": 1456.5,
+          "p95": 10354,
+          "max": 114450,
+          "total": 13112898
+        },
+        "end_bytes": {
+          "min": 31644,
+          "median": 78328.0,
+          "p95": 251712,
+          "max": 532733,
+          "total": 51680042
+        },
+        "over_128k": 104
+      }
+    }
+  }
+}
