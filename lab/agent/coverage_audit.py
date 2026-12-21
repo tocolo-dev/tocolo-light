@@ -1,0 +1,144 @@
+"""Check follow-up choices and trial counts using only Python and tracked reports."""
+
+import runpy
+from itertools import product
+from pathlib import Path
+from statistics import geometric_mean, median
+
+HERE = Path(__file__).resolve().parent
+packet = runpy.run_path(str(HERE / "packet_audit.py"))
+common = packet["common"]
+index, near, guards = common["index"], common["near"], common["guards"]
+errors, profiles = common["errors"], common["PILOT"]
+read, digest = packet["read"], packet["digest"]
+
+
+def trial(base, groups, methods, rotations):
+    guards(base + "/guard", {"runs": len(groups) * len(profiles) * rotations})
+    rows = index(base + "/times", "group", "profile", "method")
+    assert set(rows) == set(product(groups, profiles, methods))
+    for (g, p, _), r in rows.items():
+        assert int(r["rotations"]) == rotations and 0 <= int(r["quiet"]) <= rotations
+        for f in ("first_ns", "first_energy_nj", "pressure_ns", "reuse_ns"):
+            assert float(r[f]) > 0
+            for ref in ("chosen", "before"):
+                k = ref + "_" + f + "_ratio"
+                if k in r:
+                    near(r[k], float(r[f]) / float(rows[g, p, ref][f]))
+    return rows
+
+
+def misses(r, n=5):
+    return int(r["under" + str(n)]) + int(r["over" + str(n)])
+
+
+def medium():
+    plan = read("medium_sweep.json")
+    choice = read("medium_choice.json")
+    assert choice["panels"] == digest("medium_cases.json")
+    assert choice["plan"] == plan["plan"] == digest("MEDIUM.md")
+    assert choice["previous"] == plan["earlier"] == digest("recheck_choice.json")
+    assert choice["sweep"] == digest("medium_sweep.json")
+    assert choice["ranking"] == digest("results/medium/screen/selection.csv")
+    assert plan["schedule"] == digest("results/medium/schedules.csv")
+    assert plan["summary"] == digest("results/medium/accuracy.csv")
+    assert plan["reference"] == digest("medium_reference.rs")
+    schedules = index("medium/schedules", "group", "method", "shift")
+    accuracy = index("medium/accuracy", "group", "method")
+    assert len(schedules) == 592 and len(accuracy) == 74
+    limits = {"wape": 0.90, "p99": 0.90, "misses": 0.80, "token_tail": 1.0}
+    for r in schedules.values():
+        errors(r)
+        assert misses(r) == int(r["misses"])
+    for (g, k), r in accuracy.items():
+        ratios = []
+        for name, stat in (("current", lambda v: v[0]), ("median", median)):
+            for f in limits:
+                a, b = [
+                    stat([float(schedules[g, m, str(j)][f]) for j in range(8)])
+                    for m in (k, "chosen")
+                ]
+                near(a, r[name + "_" + f])
+                offset = 0.5 if f == "misses" and min(a, b) == 0 else 0.0
+                ratios.append((a + offset) / (b + offset))
+                near(ratios[-1], r[name + "_" + f + "_ratio"])
+        near(geometric_mean(ratios), r["error"])
+    budgets = {r["budget"] for r in accuracy.values()} - {"baseline"}
+    assert len(budgets) == 8
+    assert set(plan["methods"]) == {
+        min(
+            (float(r["error"]), k)
+            for (g, k), r in accuracy.items()
+            if g == "coding" and r["budget"] == b
+        )[1]
+        for b in budgets
+    }
+    groups = ("coding", "smith")
+    rows = trial("medium/screen", groups, ("before", "chosen", *plan["methods"]), 10)
+    ranks = index("medium/screen/selection", "method")
+    assert set(ranks) == set(product(("chosen", *plan["methods"])))
+    for (k,), r in ranks.items():
+        t, e = [
+            median(
+                float(rows[g, p, k]["chosen_first_" + f + "_ratio"])
+                for g, p in product(groups, profiles)
+            )
+            for f in ("ns", "energy_nj")
+        ]
+        near(t, r["time_ratio"])
+        near(e, r["energy_ratio"])
+        near((t * float(accuracy["coding", k]["error"])) ** 0.375 * e**0.25, r["score"])
+        good = t <= 1.15 and all(
+            median(float(rows[g, p, k]["before_first_ns_ratio"]) for p in profiles)
+            <= 1.05
+            for g in groups
+        )
+        assert int(r["speed"]) == good
+        for stage in ("improved", "qualified"):
+            passes = good
+            for prefix in ("current_", "median_"):
+                passes &= float(accuracy["search", k][prefix + "wape_ratio"]) <= 1.05
+                for field, bound in limits.items():
+                    value = float(accuracy["coding", k][prefix + field + "_ratio"])
+                    if stage == "qualified":
+                        passes &= value <= bound
+                    elif field != "token_tail":
+                        passes &= value < 1
+            assert int(r[stage]) == passes
+    assert not any(int(r["qualified"]) for r in ranks.values())
+    winner = min(
+        (float(r["score"]), k) for (k,), r in ranks.items() if int(r["improved"])
+    )[1]
+    assert choice["status"] == "improved" and choice["winner"] == winner
+    assert choice["layout"] == plan["methods"][winner]
+    trial(
+        "medium/confirm",
+        ("tools", "pages", "search"),
+        ("before", "regular", "chosen", "new"),
+        8,
+    )
+    data = index("medium/confirm/accuracy", "panel", "subset", "method")
+    paired = index("medium/confirm/paired", "panel", "subset", "metric")
+    assert len(data) == 20 and len(paired) == 8
+    for r in data.values():
+        errors(r)
+    for (p, subset, metric), r in paired.items():
+        a, b = (data[p, subset, k] for k in ("chosen", "new"))
+        n = int(r["n"])
+        assert n == int(a["n"]) == int(b["n"]) and a["tokens"] == b["tokens"]
+        assert misses(a) - misses(b) == int(r["resolved"]) - int(r["introduced"])
+        change = (
+            (int(b["absolute"]) - int(a["absolute"])) / int(a["tokens"])
+            if metric == "wape"
+            else (misses(b) - misses(a)) / n
+        )
+        near(r["difference"], 100 * change)
+        assert float(r["low"]) <= float(r["difference"]) <= float(r["high"])
+    assert sum(int(data[p, "all", "regular"]["n"]) for p in ("tools", "pages")) == 58368
+    print("Checked 592 placements, eight finalists and 58,368 held-out counts")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable checks")
+    medium()
