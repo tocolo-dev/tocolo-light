@@ -1,0 +1,81 @@
+{
+  "plan": "b8fc60b8de514ca81cbc74337f8c41c09458da933c078c6833c612c4c9e503ce",
+  "earlier": "b89a5af39b7018b70feba1ab321ccaccd8e2ffbdce873775882196fc6ac3011c",
+  "schedule": "8cfdd862605ea60bb8318b7a12ce73ecb63fe759f1608d93bfb8b005f7e741b3",
+  "summary": "9d39ed39efb9fae63d6f02ea2617e31d8a7e3dd57922ff5186da7b17553f8763",
+  "reference": "db2e57d339a52e768392b1f75166f69c46a6d6855c9732751b25c7b44969fd1c",
+  "methods": {
+    "step4_1_16_0": [
+      4096,
+      16,
+      4,
+      1,
+      false
+    ],
+    "step6_1_16_0": [
+      4096,
+      16,
+      6,
+      1,
+      false
+    ],
+    "dense_1_8_1": [
+      5120,
+      8,
+      2,
+      1,
+      true
+    ],
+    "plus4_1_16_1": [
+      5120,
+      16,
+      4,
+      1,
+      true
+    ],
+    "plus6_1_8_1": [
+      5120,
+      8,
+      6,
+      1,
+      true
+    ],
+    "reduced_2_8_0": [
+      5120,
+      8,
+      2,
+      2,
+      false
+    ],
+    "half_2_8_1": [
+      6144,
+      8,
+      2,
+      2,
+      true
+    ],
+    "quarter_4_8_1": [
+      6144,
+      8,
+      2,
+      4,
+      true
+    ]
+  },
+  "inputs": {
+    "coding": {
+      "json": "1b3b05f65a4cc2b2ea64984b0cac227af1c514a14eb85f64356919e31d4fbcca",
+      "bin": "10de557e4ea9ee7c77772aa7180833289b20f6b4bcf70cfd09783123e18ccf35",
+      "all.npy": "0aae5e3e31cdce50a3547e4d5b4bff73d3ac61d13cde9157a8e0b9aefde309cd",
+      "truth.npy": "88871d0a472164e8a3cea4a9e6de41175437e11413f0d0bdabed164c630867b0",
+      "chosen.npy": "d07f4214b99cd9ee505a48fb222377f4e8142d23325cb6d0f7497b5c5eacefa9"
+    },
+    "search": {
+      "json": "93ba51055ee775d61a62cb40db9f3e597b5fd470b4c9bb00a7bf538c07320fa4",
+      "bin": "872a3ae0b5081e27bd15da4cc677dd9fce626629ce9c98315c74459e4fc6542b",
+      "all.npy": "67f2a746b8e024d145447f5ca16d9c6ba3c3199d47553b7f525e56e93d5fbf9b",
+      "truth.npy": "cf38572affbfc2c99a4eac3d0d8eb56259e860803a7177398c2f2a12e630e354",
+      "chosen.npy": "7cc4a69df6aca06a7bc090c21ecb837641b98291d0b83140d398b132d590b395"
+    }
+  }
+}
