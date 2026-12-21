@@ -1,0 +1,18 @@
+{
+  "source": "https://huggingface.co/datasets/PaddlePaddle/dureader_robust/resolve/f502073a58309128b7c58c863232dc0b1f521b7d/plain_text/train/0000.parquet",
+  "sha": "3652ab044d02a2aa3a769e8907b54a412be6f0fc0d691c6c9463f1dc245a39d9",
+  "plan": "21b893f179e6ae6b2bc823152833f380d1679d2977ce6ee74cb2e82f99f096cb",
+  "previous": "1b66434340cd6113a21de94443ecf03e728a2898a1a2624cbe02e9f66e5f536a",
+  "reservation": "78d79c7ce37e47bc78fece69b0170075dedac975f9ec7f21b865af9491e0ee65",
+  "smith": "60689166935ddd89efda4b5752fc1655f1294fae27d78fe3f16598a78cdf47b2",
+  "unique": 8004,
+  "eligible": 8004,
+  "groups": 1000,
+  "counts": 9004,
+  "text": "836c005c4cf28b17cccf93e128d2267c19cffba20e6a1607b0727ce99c5cf0f8",
+  "design": {
+    "risk": "73fc7b6c32dac42c9774f5f161f4cbd23f8be255996aafa5a7291373f0e86d1a",
+    "du": "045ff1ab40fb2937cf042208f7180e8499a44eb32c905ee8f405a4ef0660b18d",
+    "groups": "dd90d267e42dc5ab6d612f1baea15d559bf49c5490d2ecddd3d1002f51b2b609"
+  }
+}
