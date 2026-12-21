@@ -37,7 +37,7 @@ def earlier():
     return set(map(owner, ids)), full
 
 
-def select():
+def ranked():
     blocked, full = earlier()
     used = {fingerprint(s) for s, _ in family_labels.rows()}
     used.update(map(fingerprint, tail_inputs.training()))
@@ -80,7 +80,12 @@ def select():
             )
         )
     inventory["eligible"] = len(eligible)
-    chosen = sorted(eligible)[:512]
+    return sorted(eligible), inventory, blocked
+
+
+def select():
+    eligible, inventory, blocked = ranked()
+    chosen = eligible[:512]
     assert sum(inventory.values()) == 3013 and len(chosen) > 0
     owners = Counter(x[-1] for x in chosen)
     assert not (owners.keys() & blocked)
