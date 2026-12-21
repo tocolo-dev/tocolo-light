@@ -1821,8 +1821,10 @@ def staging(study, rotations):
         )
         orders = rows(root, "order")
         assert len(orders) == 2 * len(costs)
+        by_order = []
         for first in ("before", "after"):
             half = index([r for r in orders if r["first"] == first], "group", "profile")
+            by_order.append(half)
             assert set(half) == set(costs)
             for r in half.values():
                 assert int(r["rotations"]) * 2 == rotations
@@ -1840,8 +1842,67 @@ def staging(study, rotations):
                     "pass" if ok else "fail",
                     f"{1 - median(time):.1%} time saved, {1 - median(energy):.1%} energy saved",
                 )
+        for panel in panels:
+            for metric in ("ns", "energy_nj"):
+                a, b = [ratios(panel, metric, half) for half in by_order]
+                balanced = median(math.sqrt(x * y) for x, y in zip(a, b, strict=True))
+                print(
+                    "Secondary calculation by launch order",
+                    panel,
+                    metric,
+                    f"after/before {balanced:.4f}",
+                )
     print("Keep grouped reads" if passed else "Keep the previous implementation")
     return passed
+
+
+def placebo():
+    """Two identical processes test the effect of alternating labels."""
+    from statistics import median
+
+    root = RESULTS / "placebo"
+    profiles = ("0", "5", "8", "11")
+    panels = {
+        "unsampled": ("size256", "size4096"),
+        "64 KiB": ("size65536",),
+        "search": ("search",),
+    }
+    (r,) = rows(root, "guard")
+    assert r["stage"] == "agentlab/placebo/first"
+    assert int(r["accepted"]) == 256 and int(r["discarded"]) >= 0
+    assert int(r["builders_peak"]) == int(r["other_tests_peak"]) == 0
+    assert float(r["pre_peak"]) <= 0.15 and float(r["background_peak"]) <= 0.18
+    assert float(r["max_gap_s"]) <= 0.60
+    pairs = index(rows(root, "pairs"), "group", "profile", "field")
+    fields = ("ns", "energy_nj", "cycles", "instructions")
+    assert set(pairs) == set(
+        product({g for panel in panels.values() for g in panel}, profiles, fields)
+    )
+    for r in pairs.values():
+        assert int(r["rotations"]) == 16
+        for key in ("first", "second", "a_both", "b_both", "a_a", "a_b", "b_a", "b_b"):
+            v = float(r[key])
+            assert math.isfinite(v) and v > 0
+    for name, groups in panels.items():
+        for field in fields:
+            data = [pairs[g, p, field] for g, p in product(groups, profiles)]
+
+            def relative(x, y, data=data):
+                return [float(r[x]) / float(r[y]) for r in data]
+
+            direct = median(relative("b_both", "a_both"))
+            launch = median(relative("second", "first"))
+            stratified = median(
+                math.sqrt(x * y)
+                for x, y in zip(
+                    relative("b_a", "a_a"), relative("b_b", "a_b"), strict=True
+                )
+            )
+            print(
+                name,
+                field,
+                f"B/A {direct:.4f}, second/first {launch:.4f}, by order {stratified:.4f}",
+            )
 
 
 def decisions(accuracy_only):
@@ -1984,4 +2045,5 @@ if __name__ == "__main__":
         arrival()
         staging("staging", 12)
         staging("scaled", 16)
+        placebo()
     print("portable checks passed")

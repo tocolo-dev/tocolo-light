@@ -1133,6 +1133,44 @@ the 896 accepted rotations.
 [CPU log summary](../lab/agent/results/scaled/guard.csv) ·
 [Reproduction](../lab/agent/README.md#repeat-with-scaled-sample-positions)
 
+### Does launch order matter even for identical code?
+
+**Yes.** In [this control](../lab/agent/PLACEBO.md), A and B were
+two labels for the **same** prior executable, same method, same
+inputs and same weights. We alternated which came first. In the
+following table, positive numbers mean more time or energy. Each
+column is a median of paired relative differences by profile and
+input panel.
+
+| Input | Second vs first, time | Second vs first, energy | B vs A alternating, time | B vs A alternating, energy |
+|---|---:|---:|---:|---:|
+| 256 bytes and 4 KiB | +7.6% | −8.4% | −0.2% | +0.4% |
+| 64 KiB | +9.4% | −9.0% | −1.9% | +0.2% |
+| Search JSON | −0.8% | +23.2% | −0.02% | +2.6% |
+
+We saw effectively identical instruction counts under either label.
+[All 256 rotations](../lab/agent/results/placebo/guard.csv) passed
+the host checks. We discarded 10 more attempts. Alternating the order
+helped considerably. On the unsampled inputs **none** of the eight
+alternating energy comparisons between identical methods differed by
+more than 5%. This cannot establish that the 6.4% increase in the
+preceding experiment was due solely to the measurement setup.
+
+For a secondary calculation, compute a candidate-to-original ratio of
+median costs within each launch order and take the geometric mean of
+the two ratios. This gives the two orders equal weight even with
+different baseline costs. On the unsampled comparisons the difference
+between identical labels became +0.3% time and +1.2% energy. Applying
+the same calculation to the scaled candidate above gave −0.2% time
+and −0.4% energy at those sizes. The energy change on close samples
+was +4.1%. On search the measured savings remained large at 53.9% time
+and 20.1% energy. Since we chose this analysis after observing the
+earlier results, we left the original decision in place. A future
+replication should specify how to balance launch order before timing.
+
+[Identical-code results](../lab/agent/results/placebo/pairs.csv) ·
+[Reproduction](../lab/agent/README.md#check-the-effect-of-launch-order)
+
 ## How did we control for other work on the Mac?
 
 Every timing accepted in the cache study had a 30-second lead-in with **no observed

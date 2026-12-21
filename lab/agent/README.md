@@ -763,3 +763,20 @@ to each other. Compare the ratio of instructions per call to the one
 from the historical test on the same size controls. The
 [order split](results/scaled/order.csv) uses eight rotations with
 the original first and eight with the candidate first.
+
+### Check the effect of launch order
+
+The [identical-code test](PLACEBO.md) uses the earlier `scaled-worker`
+without any rebuild. Keep its manifest, executable, input files,
+expected outputs and the four packs from the preceding study. Both
+fresh processes run its `before` method. The [paired medians](results/placebo/pairs.csv)
+label the columns by process identity and first label. For example,
+`b_a` is the median for B when A ran first. `b_both` is the median for B
+regardless of order. `first` and `second` ignore the labels.
+
+```sh
+python3 lab/agent/placebo.py check
+python3 lab/agent/placebo.py measure
+python3 lab/agent/placebo.py report
+python3 -I lab/agent/audit.py
+```
