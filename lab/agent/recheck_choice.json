@@ -1,0 +1,21 @@
+{
+  "plan": "ba02502c3d8f26b30c6a7bb823b677d4de64ce6889bfbac7054d7bc7df61f4c1",
+  "split": "78d79c7ce37e47bc78fece69b0170075dedac975f9ec7f21b865af9491e0ee65",
+  "transfer": "60689166935ddd89efda4b5752fc1655f1294fae27d78fe3f16598a78cdf47b2",
+  "nonascii": "1ce5df91bb17f98647a5964fc34af9ecb09dc23ffc27c157b9032d546a0071b2",
+  "confirmation": "d934438a9f8231786ed25f9dedab26f3e8696f285fa245ac0b8bc10f9685f66d",
+  "limits": "13aeab6ff5d351d5b722992ac6944566bc4b3657603381627b8d7d4562138abe",
+  "screen": "da7a143d33a43772d79f6bfb7cd2c23095ad4de21af6d64aba013989b8e93627",
+  "ranking": "10ab20a2e81f4554b74420d993faa2c5b783b4e1096d402a07ef24b180978eb1",
+  "tables": "7e2ad3db197cd3a41a4269ce22602e4708281a02c32af06b0215edfd6ff1d209",
+  "selected": "chosen",
+  "method": "mix24",
+  "without_energy": "mix24",
+  "status": "met",
+  "recipe": {
+    "fit": "t16p10",
+    "layout": "p16q",
+    "below": "calibrated",
+    "threshold": 131072
+  }
+}
