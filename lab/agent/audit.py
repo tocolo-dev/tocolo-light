@@ -1715,6 +1715,93 @@ def arrival():
     return choice
 
 
+def staging():
+    """Audit the linked library comparison and apply STAGED.md as written."""
+    from statistics import median
+
+    root = RESULTS / "staging"
+    parity = index(rows(root, "parity"), "profile")
+    exact = set(metadata("family_labels.json")["profiles"])
+    assert set(parity) == {(p,) for p in exact} and len(exact) == 19
+    for row in parity.values():
+        assert int(row["natural"]) == 96 and int(row["stress"]) == 105
+        assert int(row["controls"]) == 1268 and int(row["equal"]) == 1469
+        assert len(bytes.fromhex(row["counts"])) == 32
+    print(
+        "Linked comparisons across 19 profiles",
+        sum(int(r["equal"]) for r in parity.values()),
+    )
+
+    (guard,) = rows(root, "guard")
+    assert guard["stage"] == "agentlab/staging/first"
+    assert int(guard["accepted"]) == 672 and int(guard["discarded"]) >= 0
+    assert int(guard["builders_peak"]) == int(guard["other_tests_peak"]) == 0
+    assert float(guard["pre_peak"]) <= 0.15 and float(guard["background_peak"]) <= 0.18
+    assert float(guard["max_gap_s"]) <= 0.60
+
+    panels = {
+        "unsampled": ("size256", "size4096"),
+        "close": ("size16384", "size65536", "k48", "k56"),
+        "wide": ("k72", "k88", "k104", "k224", "k288"),
+        "coding": ("coding",),
+        "search": ("search", "literal"),
+    }
+    sizes = {"size256": 512, "size4096": 512, "size16384": 128, "size65536": 32}
+    profiles = ("0", "5", "8", "11")
+    costs = index(rows(root, "times"), "group", "profile")
+    groups = {g for panel in panels.values() for g in panel}
+    assert set(costs) == set(product(groups, profiles)) and len(costs) == 56
+    for (group, _), row in costs.items():
+        assert int(row["n"]) == sizes.get(group, 12 if group.startswith("k") else 32)
+        assert int(row["rotations"]) == 12 and 0 <= int(row["quiet"]) <= 12
+        for method in ("before", "after"):
+            quiet = row[f"{method}_quiet_ns"]
+            assert bool(quiet) == (int(row["quiet"]) >= 3)
+            if quiet:
+                assert math.isfinite(float(quiet)) and float(quiet) > 0
+            for phase, field in product(
+                ("first", "pressure", "reuse"),
+                ("ns", "energy_nj", "cpu_ns", "instructions", "cycles"),
+            ):
+                x = float(row[f"{method}_{phase}_{field}"])
+                assert math.isfinite(x) and x > 0
+            for field in ("setup_ns", "second_ns", "third_ns"):
+                assert float(row[f"{method}_{field}"]) > 0
+
+    def ratios(panel, field):
+        return [
+            float(costs[g, p]["after_" + field]) / float(costs[g, p]["before_" + field])
+            for g, p in product(panels[panel], profiles)
+            if costs[g, p]["before_" + field]
+        ]
+
+    passed = True
+    for panel in panels:
+        time = ratios(panel, "first_ns")
+        energy = ratios(panel, "first_energy_nj")
+        quiet = ratios(panel, "quiet_ns")
+        wins = sum(x < 1 for x in time)
+        if panel in ("wide", "search"):
+            ok = (
+                median(time) <= 0.85
+                and wins >= 0.75 * len(time)
+                and median(energy) <= 1.0
+            )
+        else:
+            ok = max(median(time), median(energy)) <= 1.05
+        passed &= ok
+        saved = f"{1 - median(quiet):.1%}" if quiet else "unknown"
+        print(
+            panel,
+            "pass" if ok else "fail",
+            f"{wins}/{len(time)} faster, {1 - median(time):.1%} time saved, "
+            f"{1 - median(energy):.1%} energy saved, "
+            f"{saved} time saved on {len(quiet)} quiet pairs",
+        )
+    print("Keep grouped reads" if passed else "Keep the previous implementation")
+    return passed
+
+
 def decisions(accuracy_only):
     info = metadata("decisions.json")
     for k, f in [
@@ -1853,4 +1940,5 @@ if __name__ == "__main__":
             timing(folder)
         matched()
         arrival()
+        staging()
     print("portable checks passed")

@@ -260,23 +260,7 @@ pub(super) trait SegmentScores {
         }) {
             return run_for_profile(r, self.family(), n);
         }
-        // Fetch several independent sample locations before chasing table
-        // addresses. Pair128 uses the same 32 payload bytes and six bytes
-        // of context per block as the sequential path below.
-        const GROUP: usize = 16;
-        let sample: i64 = if Self::SHARE_PAIR_LOAD && count.is_multiple_of(GROUP) {
-            let mut sum = 0;
-            for start in (0..count).step_by(GROUP) {
-                let blocks: [[u8; BLOCK + 6]; GROUP] =
-                    core::array::from_fn(|j| chunk(start + j).try_into().unwrap());
-                for block in &blocks {
-                    sum += self.section::<2>(block);
-                }
-            }
-            sum
-        } else {
-            (0..count).map(|i| self.section::<2>(chunk(i))).sum()
-        };
+        let sample: i64 = (0..count).map(|i| self.section::<2>(chunk(i))).sum();
         let total =
             i128::from(self.ends(b, body)) + i128::from(sample) * body as i128 / take as i128;
         ((total + 32) >> 6).clamp(1, n as i128) as u64

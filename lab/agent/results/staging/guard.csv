@@ -1,0 +1,2 @@
+stage,accepted,discarded,within15,pre_peak,background_peak,host_peak,preceding_background,max_gap_s,builders_peak,other_tests_peak,median_background,monitored_s
+agentlab/staging/first,672,8,170,0.1492,0.1783,0.1783,0.4964,0.32566,0,0,0.026085,145.945

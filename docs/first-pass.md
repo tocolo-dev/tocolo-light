@@ -1013,6 +1013,64 @@ use a single traversal at a time.
 [Time, energy and errors](../lab/agent/results/arrival/arrival_first.csv) ·
 [Lower background load](../lab/agent/results/arrival/sensitivity.csv)
 
+### Does copying sampled blocks help in the Rust library?
+
+We [specified a new test](../lab/agent/STAGED.md) for one candidate.
+Whenever Pair128 samples, fetch 16 blocks before scoring them in
+order. Each block has 32 payload bytes plus six bytes of context.
+This uses 608 bytes of temporary storage on the stack. It leaves
+the score tables, sample positions, rounding and stream updates
+unchanged. The previous and candidate crates agreed on counts and
+metadata in [all 27,911 comparisons](../lab/agent/results/staging/parity.csv)
+across 19 profiles. These are checks for equivalent output, independent
+of the accuracy of that output.
+
+The new timing inputs included 32 more coding histories, 32 more
+search histories in JSON and 32 others with literal tool results.
+We also used length cuts on separate search histories and the earlier
+size controls. The larger cuts can share text. This measures first
+passes on panels of requests with the counter loaded. It excludes
+loading the pack and constructing requests.
+
+**Keep the previous Rust scorer.** Copying every group substantially
+improved long requests. But closely spaced samples used 8.5% more
+estimated process energy, exceeding the predeclared 5% ceiling.
+
+| Panel | Faster pairs | Time saved | Energy saved | Time saved at ≤10% background CPU |
+|---|---:|---:|---:|---:|
+| 256 bytes and 4 KiB, unsampled | 2/8 | −1.1% | 0.4% | −0.7% |
+| 16, 48, 56 and 64 KiB | 13/16 | 3.8% | −8.5% | 3.0% |
+| 72, 88, 104, 224 and 288 KiB | 18/20 | 51.3% | 16.6% | 51.0% |
+| Coding JSON | 4/4 | 35.6% | 8.5% | 35.6% |
+| Search JSON and literal | 8/8 | 48.1% | 17.9% | 47.1% |
+
+Each pair uses the same panel and profile. Compare medians from
+12 alternating process pairs, then take the median fraction saved.
+All 56 pairs had at least three qualifying rotations for the stricter
+CPU check. The [load monitor](../lab/agent/results/staging/guard.csv)
+rejected eight attempts. All 672 retained rotations showed zero
+competing builds or tests.
+
+The median across four profiles went from **5.84 to 3.74 µs** on
+coding requests, **10.54 to 5.43 µs** on search JSON, and **10.13
+to 5.31 µs** on search with literal messages. The median across
+profiles slowed by 0.8% at 256 bytes, 4.8% at 4 KiB, 0.7% at 64 KiB
+and 4.7% at 72 KiB. One 48 KiB profile was 0.06% slower.
+At 72 KiB the two slowdowns were 10.8% and 14.2%.
+
+The copy took about 11% more instructions on the sampled panels.
+That price buys very different results depending on how long the CPU
+would otherwise wait for data. For wide samples the measured cycles
+fell 47.9%, compared with just 3.0% for closely spaced samples. The
+wide speedup persisted after 64 MiB of unrelated reads, with 53.6%
+of the time saved. Small energy differences deserve caution. On the
+closely spaced inputs, splitting by launch order gave 2.4% energy
+saved with the original first and 18.6% extra with the copy first.
+We retained the balanced decision rule.
+
+[Paired measurements](../lab/agent/results/staging/times.csv) ·
+[Reproduction and candidate revision](../lab/agent/README.md#test-the-read-order-in-the-rust-library)
+
 ## How did we control for other work on the Mac?
 
 Every timing accepted in the cache study had a 30-second lead-in with **no observed

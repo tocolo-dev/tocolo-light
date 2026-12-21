@@ -713,3 +713,38 @@ the fixed conditions for the two proposed read-order switches.
 `endpoints` names the unconditional early reads of both ends. The
 other name `edges` is used for the array of group boundaries in this
 private benchmark.
+
+## Test the read order in the Rust library
+
+[STAGED.md](STAGED.md) specifies a separate test of the unconditional
+copy. Run it with the [Rust worker](staging.rs) and [driver](staging.py)
+at `98ae655`. Return to the current research revision for the last
+command, the portable audit. Reproduce earlier workers at `5937e5b`, before changing
+the read order. Keep the Git history available. The build reconstructs
+the old crate at `b5f41be` as a second path dependency and links both
+implementations with the same compiler settings. The two use the same
+`all4-1` packs and run in separate processes for measurement.
+
+Prepare the fixed 19-profile packs, final agent counts and the
+[cache study size inputs](../cache/scale_inputs.json) first. As in
+the earlier comparisons, keep the observer running. Finish compilation
+and output validation before collecting timings.
+
+```sh
+python3 lab/agent/staging.py build
+python3 lab/agent/staging.py prepare --jobs 18
+python3 lab/agent/staging.py measure
+python3 lab/agent/staging.py check --jobs 18
+python3 lab/agent/staging.py report
+python3 -I lab/agent/audit.py
+```
+
+`prepare` runs both versions on every input. [Parity](results/staging/parity.csv)
+records hashes of the resulting counts by profile. `check` verifies
+the saved files, reference totals and pinned build. `measure` alternates
+which version goes first. The [paired medians](results/staging/times.csv)
+include first, second, third, post-pressure and repeat passes. Times
+and process energy are per request except for setup. The quiet subset
+requires three or more complete pairs with background CPU use of at
+most 10%. The portable audit checks the decisions against the fixed
+criteria and the [observer limits](results/staging/guard.csv).
