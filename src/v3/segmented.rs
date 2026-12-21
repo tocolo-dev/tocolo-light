@@ -2,7 +2,8 @@
 //! See lab/climb/segment_fit.py for calibration and the experiment report
 //! for held-out errors. No token IDs, model files or tokenizer are used.
 use super::{
-    Estimate, Mode, Profile, budget, finish64, offset, run_candidate, run_for_profile, unicode_run,
+    Estimate, Mode, Profile, budget, finish64, offset, paired_offset, run_candidate,
+    run_for_profile, unicode_run,
 };
 
 const TABLE: usize = 1 << 24;
@@ -42,17 +43,6 @@ pub struct Segmented<'a> {
 #[inline(always)]
 fn load(b: &[u8], pos: usize) -> u64 {
     u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap())
-}
-
-// Scale the same fraction as offset() into the high end of a u64.
-// For i < count <= 512 the numerator has at most 16 + log2(count)
-// bits. Taking the upper half of the product gives the exact floor.
-#[inline(always)]
-fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
-    debug_assert!(i < count && count.is_power_of_two() && count <= super::PHASES.len());
-    let position = ((i as u64) << 16) + u64::from(super::PHASES[i]);
-    let fraction = position << (48 - count.trailing_zeros());
-    ((u128::from(fraction) * slack as u128) >> 64) as usize
 }
 
 // One bit per ASCII space, in byte order. Mask before adding to prevent
@@ -242,15 +232,17 @@ pub(super) trait SegmentScores {
     // Gather independent input blocks before doing the table lookups.
     #[inline(always)]
     fn paired_samples(&self, b: &[u8], slack: usize, count: usize) -> i64 {
-        const GROUP: usize = 16;
+        const GROUP: usize = 64;
         debug_assert!(Self::SHARE_PAIR_LOAD && count.is_multiple_of(GROUP));
         let mut sum = 0;
+        let mut keys = [[0u8; BLOCK + 4]; GROUP];
         for start in (0..count).step_by(GROUP) {
-            let keys: [[u8; BLOCK + 4]; GROUP] = core::array::from_fn(|j| {
+            for (j, row) in keys.iter_mut().enumerate() {
                 let i = start + j;
-                let at = BLOCK * i + 2 * paired_offset(slack, i, count) + 1;
-                *b[at..].first_chunk().unwrap()
-            });
+                let extra = paired_offset(2 * slack, i, count) & !1;
+                let at = BLOCK * i + extra + 1;
+                *row = *b[at..].first_chunk().unwrap();
+            }
             for row in &keys {
                 for lane in 0..BLOCK / 4 {
                     let word = load(row, lane * 4);

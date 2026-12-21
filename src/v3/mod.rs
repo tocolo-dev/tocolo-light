@@ -603,6 +603,16 @@ fn offset(slack: usize, i: usize, count: usize) -> usize {
     ((slack as u128 * position as u128) >> (16 + count.trailing_zeros())) as usize
 }
 
+// Scale the same fraction as `offset()` into the high end of a u64 so the
+// upper half of the 128-bit product gives the exact floor in a single multiply.
+#[inline(always)]
+pub(super) fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
+    debug_assert!(i < count && count.is_power_of_two() && count <= PHASES.len());
+    let position = ((i as u64) << 16) + u64::from(PHASES[i]);
+    let fraction = position << (48 - count.trailing_zeros());
+    ((u128::from(fraction) * slack as u128) >> 64) as usize
+}
+
 #[inline(always)]
 const fn budget(n: usize) -> usize {
     match n {
@@ -732,17 +742,33 @@ fn score_pairs(text: &str, profile: Profile, cap: usize, point_raw: impl Fn(u32)
     }
 
     let count = cap / 32;
-    let mut sum = 0i64;
+    let slack = body - take;
     run = run.filter(|r| r.matches(&b[..3]) && r.matches(&b[n - 3..]));
-    for i in 0..count {
-        let start = 1 + 32 * i + 2 * offset(body - take, i, count);
-        let part = &b[start..start + 34];
-        sum += window(part);
-        run = run.filter(|r| r.matches(part));
-    }
-    if let Some(r) = run {
+    if let Some(r) = run.filter(|r| {
+        (0..count).all(|i| {
+            let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
+            r.matches(&b[start..start + 34])
+        })
+    }) {
         return run_for_profile(r, profile, n);
     }
+    const GROUP: usize = 16;
+    let mut sum = 0i64;
+    let mut rows = [[0u8; 34]; GROUP];
+    for base in (0..count).step_by(GROUP) {
+        for (j, row) in rows.iter_mut().enumerate() {
+            let i = base + j;
+            let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
+            *row = *b[start..].first_chunk().unwrap();
+        }
+        for row in &rows {
+            for k in 0..16 {
+                let o = 2 * k;
+                sum += point_raw(u32::from_le_bytes(row[o..o + 4].try_into().unwrap()));
+            }
+        }
+    }
+    sum -= 128 * (count as i64 * 16);
     let total = i128::from(ends) * 64 + i128::from(sum) * 64 * body as i128 / take as i128;
     finish4096(total, n)
 }
@@ -935,31 +961,72 @@ fn score_wide(
     }
 
     let count = cap / WIDTH;
-    let chunk = |i| {
-        let pos = WIDTH * i + 2 * offset(body - take, i, count);
-        &b[pos..pos + WIDTH + 6]
-    };
+    let slack = body - take;
     if let Some(r) = run.filter(|r| {
-        r.matches(&b[..6]) && r.matches(&b[n - 7..]) && (0..count).all(|i| r.matches(chunk(i)))
+        r.matches(&b[..6])
+            && r.matches(&b[n - 7..])
+            && (0..count).all(|i| {
+                let pos = WIDTH * i + (paired_offset(2 * slack, i, count) & !1);
+                r.matches(&b[pos..pos + WIDTH + 6])
+            })
     }) {
         return run_for_profile(r, profile, n);
     }
+    const GROUP: usize = 32;
+    let mut rows = [[0u8; WIDTH + 6]; GROUP];
     let sum: i64 = if selective_six {
         let mut bsum = 0i64;
-        let mut tail_six = 0i64;
         let mut six4 = [0i32; 5];
-        for i in 0..count {
-            let (bs, ts) = section_selective_acc(chunk(i), f, i * 2, &mut six4);
-            bsum += bs;
-            tail_six += ts;
+        for base in (0..count).step_by(GROUP) {
+            for (j, row) in rows.iter_mut().enumerate() {
+                let i = base + j;
+                let pos = WIDTH * i + (paired_offset(2 * slack, i, count) & !1);
+                *row = *b[pos..].first_chunk().unwrap();
+            }
+            for [even, odd] in rows.as_chunks::<2>().0 {
+                for o in [0usize, 8, 18, 26] {
+                    FamTables::six_acc(
+                        u64::from_le_bytes(even[o..o + 8].try_into().unwrap()),
+                        &mut six4,
+                    );
+                }
+                for k in 0..16 {
+                    let s = k * 2 + 1;
+                    bsum += f.ptf_raw_64(u32::from_le_bytes(even[s..s + 4].try_into().unwrap()));
+                }
+                for o in [4usize, 12, 22, 30] {
+                    FamTables::six_acc(
+                        u64::from_le_bytes(odd[o..o + 8].try_into().unwrap()),
+                        &mut six4,
+                    );
+                }
+                for k in 0..16 {
+                    let s = k * 2 + 1;
+                    bsum += f.ptf_raw_64(u32::from_le_bytes(odd[s..s + 4].try_into().unwrap()));
+                }
+            }
         }
-        (bsum << 6) + 4 * f.dot_m6(six4) + tail_six
+        bsum -= 128 * (count as i64 * 16);
+        (bsum << 6) + 4 * f.dot_m6(six4)
     } else {
         let mut bsum = 0i64;
         let mut six = [0i32; 5];
-        for i in 0..count {
-            bsum += section_full_acc::<8>(chunk(i), f, &mut six);
+        for base in (0..count).step_by(GROUP) {
+            for (j, row) in rows.iter_mut().enumerate() {
+                let i = base + j;
+                let pos = WIDTH * i + (paired_offset(2 * slack, i, count) & !1);
+                *row = *b[pos..].first_chunk().unwrap();
+            }
+            for row in &rows {
+                for k in 0..16 {
+                    let o = k * 2;
+                    let w = u64::from_le_bytes(row[o..o + 8].try_into().unwrap());
+                    bsum += f.ptf_raw_64((w >> 8) as u32);
+                    FamTables::six_acc(w, &mut six);
+                }
+            }
         }
+        bsum -= 128 * (count as i64 * 16);
         (bsum << 6) + f.dot_m6(six)
     };
     let total =
