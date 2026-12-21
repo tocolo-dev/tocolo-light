@@ -1018,3 +1018,187 @@ fn tokens_range_and_property_stress_invariants() {
         assert!(t4 <= t12 && doc.is_char_boundary(t4) && doc.is_char_boundary(t12));
     }
 }
+
+#[test]
+fn single_pass_tokens_range_is_bit_exact_with_individual_profiles() {
+    use tocolo_light::{Profile, tokens_range_with_mode};
+
+    let frontier: [u8; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
+    let long_mixed =
+        "fn solve(x: &str) -> u64 { /* 中文日本語한국어 🚀 123456 */ 42 }\n".repeat(2500); // >131 KiB
+    let med_mixed = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n".repeat(400); // ~21 KiB
+    let big_40k = "alpha beta gamma delta 0123456789 中文測試 🚀\n".repeat(900); // ~40 KiB
+    let embed_run = format!("prefix {} suffix", " ".repeat(8000));
+    let ascii_run = "a".repeat(200_000);
+    let digit_run = "1234567890".repeat(20_000);
+    let unicode_run = "中".repeat(50_000);
+    let cases = [
+        "",
+        "a",
+        "hi",
+        "hello world",
+        "The quick brown fox jumps over 123 lazy dogs! 中文🚀",
+        &"a ".repeat(64),      // 128 B
+        &"word ".repeat(60),   // 300 B (ShortTri32)
+        &"token ".repeat(400), // 2400 B (Pair2+Four64 exact)
+        &med_mixed,            // ~21 KiB (4 KiB/8 KiB strata)
+        &big_40k,              // ~40 KiB (8 KiB/16 KiB strata)
+        &long_mixed,           // >131 KiB (mix24/bal32)
+        &embed_run,
+        &ascii_run,
+        &digit_run,
+        &unicode_run,
+    ];
+    for text in cases {
+        for mode in [
+            Mode::Tiny,
+            Mode::Fast,
+            Mode::Selective,
+            Mode::Balanced,
+            Mode::Full,
+        ] {
+            let fast = tokens_range_with_mode(text, mode);
+            let median = Estimator::universal().with_mode(mode).tokens(text);
+            let mut low = median;
+            let mut high = median;
+            for idx in frontier {
+                let c = Estimator::from_profile(Profile::from_index(idx).unwrap())
+                    .with_mode(mode)
+                    .tokens(text);
+                low = low.min(c);
+                high = high.max(c);
+            }
+            assert_eq!(
+                (fast.low, fast.median, fast.high),
+                (low, median, high),
+                "mismatch at mode={mode:?} len={}",
+                text.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn smart_chunking_boundaries_overlap_tools_fit_and_fmt_write() {
+    use core::fmt::Write as _;
+    use tocolo_light::{ChunkOptions, Message, SplitBoundary, Tool, media};
+
+    let est = Estimator::new("gpt-4o").unwrap();
+    let doc = "First paragraph has several short sentences here.\n\nSecond paragraph has more text about tokenization and RAG.\nThird line continues right here.\n\nFourth paragraph with 中文日本語 🚀 emoji.";
+
+    // 1. Truncate_at snaps to clean word / line / paragraph boundaries.
+    let tw = est.truncate_at(doc, 10, SplitBoundary::Word);
+    assert!(tw.ends_with(char::is_whitespace));
+    assert!(est.with_mode(Mode::Full).tokens(tw) <= 10);
+    let tp = est.truncate_at(doc, 18, SplitBoundary::Paragraph);
+    assert!(tp.ends_with("\n\n"));
+
+    // 2. Non-overlapping chunks_with covers entire text cleanly across all 4 boundaries.
+    for boundary in [
+        SplitBoundary::Char,
+        SplitBoundary::Word,
+        SplitBoundary::Line,
+        SplitBoundary::Paragraph,
+    ] {
+        let chunks: Vec<&str> = est
+            .chunks_with(doc, ChunkOptions::new(16).with_boundary(boundary))
+            .collect();
+        assert_eq!(chunks.concat(), doc);
+        assert!(chunks.len() >= 2);
+        for c in &chunks {
+            assert!(est.with_mode(Mode::Full).tokens(c) <= 16);
+        }
+    }
+
+    // 3. Overlapping chunks always advance, repeat trailing context, and terminate even when overlap >= max.
+    let ov: Vec<&str> = est
+        .chunks_with(
+            doc,
+            ChunkOptions::new(16)
+                .with_overlap(5)
+                .with_boundary(SplitBoundary::Word),
+        )
+        .collect();
+    assert!(ov.len() >= 3);
+    assert!(ov[0].starts_with("First paragraph"));
+    assert!(ov.last().unwrap().ends_with("emoji."));
+    // Verify adjacent overlap shares text!
+    let shared_word = ov[0].split_whitespace().last().unwrap();
+    assert!(ov[1].contains(shared_word));
+    // Adversarial overlap >= max_tokens must still terminate cleanly!
+    let adv: Vec<&str> = est
+        .chunks_with(
+            "one two three four five six",
+            ChunkOptions::new(3).with_overlap(99),
+        )
+        .collect();
+    assert!(!adv.is_empty() && adv.len() < 30);
+    assert_eq!(est.chunks_with(doc, ChunkOptions::new(0)).count(), 0);
+
+    // 4. core::fmt::Write on Stream and ByteStream (zero String allocation!).
+    let body = "hello world 🚀";
+    let mut s = est.stream();
+    write!(&mut s, "Turn {}: {body}", 42).unwrap();
+    assert_eq!(
+        s.tokens(),
+        est.with_mode(Mode::Full).tokens("Turn 42: hello world 🚀")
+    );
+    let mut bs = est.byte_stream();
+    write!(&mut bs, "Turn {}: {body}", 42).unwrap();
+    assert_eq!(bs.finish().unwrap(), s.tokens());
+
+    // 5. Tools, sliding-window fit_messages, and unified request_tokens.
+    let tools = [
+        Tool::new(
+            "get_weather",
+            "Fetch current weather for a city.",
+            r#"{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}"#,
+        ),
+        Tool::new(
+            "search_docs",
+            "Search indexed docs.",
+            r#"{"type":"object"}"#,
+        ),
+    ];
+    let t_tok = est.tools_tokens(tools);
+    assert!(t_tok > 30);
+    assert_eq!(est.tools_tokens(core::iter::empty()), 0);
+
+    let msgs = [
+        Message::new("system", "You are a helpful coding assistant."),
+        Message::new(
+            "user",
+            "Old turn one with plenty of words to push the budget up.",
+        ),
+        Message::new(
+            "assistant",
+            "Old reply one with even more words to fill context.",
+        ),
+        Message::new("user", "Old turn two talking about historical details."),
+        Message::new("user", "Latest question: fix the bug."),
+    ];
+    let full_chat = est.chat_tokens(msgs);
+    let plan_all = est.fit_messages(&msgs, full_chat, 1);
+    assert_eq!(plan_all.dropped_count, 0);
+    assert_eq!(plan_all.total_tokens, full_chat);
+
+    let tight_budget = est.chat_tokens([msgs[0], msgs[4]]) + 2;
+    let plan_trim = est.fit_messages(&msgs, tight_budget, 1);
+    assert_eq!(plan_trim.kept_leading, 1);
+    assert_eq!(plan_trim.drop_start, 1);
+    assert_eq!(plan_trim.drop_end, 4);
+    assert_eq!(plan_trim.dropped_count, 3);
+    assert_eq!(plan_trim.kept_count, 2);
+    assert!(plan_trim.total_tokens <= tight_budget);
+    assert_eq!(plan_trim.total_tokens, est.chat_tokens([msgs[0], msgs[4]]));
+
+    // Unified request_tokens = chat + tools + multimodal media parts
+    let mp = media::Profile::new("gpt-6-astra").unwrap();
+    let img = media::Part::Image {
+        width: 2048,
+        height: 2048,
+        detail: media::Detail::High,
+    };
+    let req = est.request_tokens(msgs, tools, Some(mp), [img]).unwrap();
+    assert_eq!(req, full_chat + t_tok + 3000);
+}

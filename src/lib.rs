@@ -45,14 +45,14 @@ pub mod v3;
 #[cfg(target_arch = "wasm32")]
 mod weights;
 
+pub use crate::chat::{CHAT_METHOD, ChatOverhead, Message, TOOL_METHOD, Tool, ToolOverhead};
 #[cfg(feature = "v3")]
-pub use crate::chat::ChatEstimate;
-pub use crate::chat::{CHAT_METHOD, ChatOverhead, Message};
+pub use crate::chat::{ChatEstimate, FitPlan};
 #[cfg(feature = "v3")]
 pub use crate::v3::{
-    AVERAGED_METHOD, ByteStream, Chunks, Estimator, Fragment, JoinError, METHOD, Mode, Profile,
-    Stream, TokenRange, UNIVERSAL_INDEX, Utf8StreamError, estimate, tokens, tokens_range,
-    tokens_range_with_mode,
+    AVERAGED_METHOD, ByteStream, ChunkOptions, Chunks, ChunksWith, Estimator, Fragment, JoinError,
+    METHOD, Mode, Profile, SplitBoundary, Stream, TokenRange, UNIVERSAL_INDEX, Utf8StreamError,
+    estimate, tokens, tokens_range, tokens_range_with_mode,
 };
 
 use core::fmt;
