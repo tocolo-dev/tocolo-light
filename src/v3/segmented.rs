@@ -44,6 +44,17 @@ fn load(b: &[u8], pos: usize) -> u64 {
     u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap())
 }
 
+// Scale the same fraction as offset() into the high end of a u64.
+// For i < count <= 512 the numerator has at most 16 + log2(count)
+// bits. Taking the upper half of the product gives the exact floor.
+#[inline(always)]
+fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
+    debug_assert!(i < count && count.is_power_of_two() && count <= super::PHASES.len());
+    let position = ((i as u64) << 16) + u64::from(super::PHASES[i]);
+    let fraction = position << (48 - count.trailing_zeros());
+    ((u128::from(fraction) * slack as u128) >> 64) as usize
+}
+
 // One bit per ASCII space, in byte order. Mask before adding to prevent
 // cross-byte carries. The multiply gathers the eight high bits.
 #[inline(always)]
@@ -226,6 +237,30 @@ pub(super) trait SegmentScores {
         sum
     }
 
+    // Pair128 consumes bits 8..40 of each point. Starting one byte
+    // later puts the first key at the bottom of each 8-byte load.
+    // Gather independent input blocks before doing the table lookups.
+    #[inline(always)]
+    fn paired_samples(&self, b: &[u8], slack: usize, count: usize) -> i64 {
+        const GROUP: usize = 16;
+        debug_assert!(Self::SHARE_PAIR_LOAD && count.is_multiple_of(GROUP));
+        let mut sum = 0;
+        for start in (0..count).step_by(GROUP) {
+            let keys: [[u8; BLOCK + 4]; GROUP] = core::array::from_fn(|j| {
+                let i = start + j;
+                let at = BLOCK * i + 2 * paired_offset(slack, i, count) + 1;
+                *b[at..].first_chunk().unwrap()
+            });
+            for row in &keys {
+                for lane in 0..BLOCK / 4 {
+                    let word = load(row, lane * 4);
+                    sum += self.point(word << 8) + self.point(word >> 8);
+                }
+            }
+        }
+        sum - count as i64 * (BLOCK as i64 / 2) * 64
+    }
+
     fn count(&self, text: &str) -> u64 {
         let n = text.len();
         if n == 0 {
@@ -260,7 +295,11 @@ pub(super) trait SegmentScores {
         }) {
             return run_for_profile(r, self.family(), n);
         }
-        let sample: i64 = (0..count).map(|i| self.section::<2>(chunk(i))).sum();
+        let sample: i64 = if Self::SHARE_PAIR_LOAD {
+            self.paired_samples(b, body - take, count)
+        } else {
+            (0..count).map(|i| self.section::<2>(chunk(i))).sum()
+        };
         let total =
             i128::from(self.ends(b, body)) + i128::from(sample) * body as i128 / take as i128;
         ((total + 32) >> 6).clamp(1, n as i128) as u64
@@ -284,6 +323,23 @@ mod tests {
     extern crate std;
     use super::*;
     use std::{string::String, vec};
+
+    #[test]
+    fn left_aligned_fractions_have_the_original_offsets() {
+        for count in [128, 256, 512] {
+            for i in 0..count {
+                for slack in [0, 1, 2, 31, 999, 65535, 65536, usize::MAX / 4, usize::MAX] {
+                    assert_eq!(paired_offset(slack, i, count), offset(slack, i, count));
+                }
+                for shift in 1..usize::BITS {
+                    let boundary = 1usize << shift;
+                    for slack in [boundary - 1, boundary, boundary + 1] {
+                        assert_eq!(paired_offset(slack, i, count), offset(slack, i, count));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn spaces_are_independent_even_in_adjacent_lanes() {

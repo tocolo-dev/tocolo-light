@@ -1,4 +1,4 @@
-"""Compare the actual Rust dependency to the previous revision with identical packs."""
+"""Repeat the linked read test for SCALED.md. See 98ae655 for STAGED.md."""
 
 import argparse
 import os
@@ -26,19 +26,19 @@ from residual_cases import pin
 from traces import HERE, REPORT, ROOT
 
 PRIOR = "b5f41befe0d8e301f8a27d026a8d1f3e41d4eaa0"
-FOLDER = ROOT / "staging"
-CRATE = LAB / "stage-worker"
+FOLDER = ROOT / "scaled"
+CRATE = LAB / "scaled-worker"
 EXE = CRATE / "target/release/cascade"
-OUTPUT = REPORT / "staging"
+OUTPUT = REPORT / "scaled"
 NATURAL = {
-    "coding": ("coding", "records", 32),
-    "search": ("web2", "records", 32),
-    "literal": ("web2", "plain", 64),
+    "coding": ("coding", "records", 64),
+    "search": ("web", "records", 96),
+    "literal": ("web", "plain", 64),
 }
 SMALL = ("size256", "size4096", "size16384", "size65536")
 CUTS = (48, 56, 72, 88, 104, 224, 288)
 GROUPS = (*NATURAL, *SMALL, *(f"k{n}" for n in CUTS))
-ROTATIONS = 12
+ROTATIONS = 16
 METHODS = ("before", "after")
 
 
@@ -145,16 +145,15 @@ def prepare(jobs, write):
 
     def verify(i):
         dest = FOLDER / f"expected-{i}.json"
+        checks = pair_check.values(EXE, [file(g) for g in groups], i, "check")
+        counts = {
+            g: checks[a:b].tolist()
+            for g, a, b in zip(groups, edges[:-1], edges[1:], strict=True)
+        }
         if write:
-            checks = pair_check.values(EXE, [file(g) for g in groups], i, "check")
-            json_out(
-                dest,
-                {
-                    g: checks[a:b].tolist()
-                    for g, a, b in zip(groups, edges[:-1], edges[1:], strict=True)
-                },
-            )
+            json_out(dest, counts)
         expected = read(dest)
+        assert counts == expected
         assert all(len(expected[g]) == n for g, n in zip(groups, groups_n, strict=True))
         for g, (panel, fmt, first) in NATURAL.items():
             old = fixed_transfer.control(panel, fmt, i)
@@ -178,7 +177,8 @@ def prepare(jobs, write):
 def signature():
     return {
         "prior": PRIOR,
-        "plan": digest(HERE / "STAGED.md"),
+        "plan": digest(HERE / "SCALED.md"),
+        "criteria": digest(HERE / "STAGED.md"),
         "driver": digest(HERE / "staging.py"),
         "clock": digest(CACHE / "first_pass.py"),
         "source": digest(CRATE / "src/main.rs"),
@@ -272,6 +272,19 @@ def measure(report):
         [summary(g, i, matched[g, i], len(values[i][g])) for g, i in pairs],
         OUTPUT,
     )
+    order_rows = []
+    for (g, i), trials in matched.items():
+        for first in METHODS:
+            subset = [t for t in trials if t["job"]["order"][0] == first]
+            assert len(subset) == ROTATIONS // 2
+            row = {"group": g, "profile": i, "first": first, "rotations": len(subset)}
+            for method in METHODS:
+                for field in ("ns", "energy_nj"):
+                    row[f"{method}_{field}"] = round(
+                        median(t["results"][method]["first"][field] for t in subset), 6
+                    )
+            order_rows.append(row)
+    csv_out("order.csv", order_rows, OUTPUT)
 
 
 if __name__ == "__main__":
