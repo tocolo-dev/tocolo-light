@@ -1,0 +1,9 @@
+panel,group,n,issues,below128k,records,profiles,absolute,full_scan_absolute,closer,within5,over10
+final,over5,95,24,50,42,19,267213,119393,95,92,0
+final,over10,0,0,0,0,0,0,0,0,0,0
+coding,over5,12,3,12,1,10,18528,11522,12,11,0
+coding,over10,0,0,0,0,0,0,0,0,0,0
+smith,over5,817,142,733,413,19,1711850,1101141,774,647,14
+smith,over10,25,2,4,16,15,269088,232014,25,0,14
+transfer,over5,228,45,155,121,19,950638,439170,228,225,0
+transfer,over10,0,0,0,0,0,0,0,0,0,0

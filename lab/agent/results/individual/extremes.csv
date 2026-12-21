@@ -1,0 +1,13 @@
+panel,extreme,format,profile,bytes,tokens,before_delta,chosen_delta,full_scan_delta
+final,under,plain,13,688009,229329,3859,-8327,82
+final,over,plain,9,893269,243680,3684,8327,2431
+final,relative,plain,14,127581,35398,3634,3501,632
+coding,under,plain,9,71250,32253,-1861,-1924,-1417
+coding,over,plain,25,65333,21659,914,957,198
+coding,relative,plain,1,71250,26849,-1790,-1886,-1338
+smith,under,plain,5,532733,177281,-9421,-10626,-9708
+smith,over,records,11,293644,104117,12963,15129,12784
+smith,relative,records,11,293644,104117,12963,15129,12784
+transfer,under,records,5,877021,305946,5827,-9793,-4323
+transfer,over,plain,25,989228,395915,19727,19051,10775
+transfer,relative,plain,10,127189,38322,3025,3383,1061
