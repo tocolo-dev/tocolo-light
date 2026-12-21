@@ -11,7 +11,7 @@ EXE = CRATE / "target/release/cascade"
 METHODS = ("regular", "compact", "segmented", "sel", "sampled", "bytes4", "chars4")
 
 
-def build(folder=CRATE, main=None, *, rayon=False):
+def build(folder=CRATE, main=None, *, rayon=False, jobs=1):
     verify_export()
     manifest = """[workspace]
 [package]
@@ -44,7 +44,7 @@ strip="symbols"
         folder / "src/main.rs",
         (HERE / "compare.rs").read_bytes() if main is None else main.encode(),
     )
-    flags = ["-j1", "--release", "--offline", "--locked", "--bin", "cascade"]
+    flags = [f"-j{jobs}", "--release", "--offline", "--locked", "--bin", "cascade"]
     subprocess.run(["cargo", "build", *flags], cwd=folder, check=True)
     subprocess.run(
         ["cargo", "clippy", *flags, "--", "-D", "warnings"], cwd=folder, check=True

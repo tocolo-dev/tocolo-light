@@ -158,7 +158,7 @@ class Study:
                 times[k] = result
         return {"times": times}
 
-    def run(self, single, report, spec):
+    def run(self, single, report, spec, *, output=REPORT):
         assert spec == json.loads((self.root / "manifest.json").read_bytes())
         gate = read = None
         if not report:
@@ -254,4 +254,4 @@ class Study:
                             **time_summary(data, k),
                         )
                     )
-        csv_out(self.root.name + "_" + kind + ".csv", rows)
+        csv_out(self.root.name + "_" + kind + ".csv", rows, output)
