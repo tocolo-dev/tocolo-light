@@ -1,0 +1,4 @@
+group,n,min_bytes,median_bytes,max_bytes
+coding,32,44454,65697.5,113481
+search,32,122377,270237.0,653915
+search2,32,115713,328134.0,918166
