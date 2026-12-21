@@ -1,0 +1,16 @@
+{
+  "plan": "b8fc60b8de514ca81cbc74337f8c41c09458da933c078c6833c612c4c9e503ce",
+  "panels": "449f29a62c3480e37ac15c3cb7243f5790a45fb82b30c0a5eff7346db5b46af3",
+  "sweep": "1cef7216c55046c6f4220ae7ec9b5f691064d45fac870f8486f9046e482fed06",
+  "ranking": "c89a97c16e8434afea0ac48116dff2c2be102d5beeda580b040e760da85c1e6d",
+  "previous": "b89a5af39b7018b70feba1ab321ccaccd8e2ffbdce873775882196fc6ac3011c",
+  "winner": "step4_1_16_0",
+  "status": "improved",
+  "layout": [
+    4096,
+    16,
+    4,
+    1,
+    false
+  ]
+}
