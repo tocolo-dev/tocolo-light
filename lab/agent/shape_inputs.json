@@ -1,0 +1,16 @@
+{
+  "plan": "7b7c777449c8d5bf2563e254178278730d3f40a0236254a7006560fd08898d3b",
+  "reserved": "feebd42e837819382609e80e7ee1c3f31466fb8b743c1b2082938c0394778a09",
+  "base": "80eb4974e76c46bace0dadc2cfa2123bacbf155daa42a43ffaf49f05fc6c4164",
+  "text": "80a4a42d4611f6382b5d7c3aad9eca2ef3cd82697703edb2534e0e6abf369af0",
+  "binary": {
+    "symbol": "ac33348b16313a9ca2f97cac9f20b531ce797cf72d78f715539551d0c7615aeb",
+    "keyword": "829548d2748ca15e5320320066adfa3301e11f352dff60ed1e0a0c0418278368",
+    "format": "6414235e970f7b67150d5ffee653dd1283b8ad8a0e22c2aa4dd8dd26fdf395c0"
+  },
+  "counts": {
+    "symbol": 4948,
+    "keyword": 4980,
+    "format": 1493
+  }
+}
