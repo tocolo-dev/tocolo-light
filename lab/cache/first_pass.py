@@ -43,7 +43,7 @@ def observation(read, pid, cmd, op, reps, n):
     return dict(ns=elapsed / total, **result, reps=reps)
 
 
-def once(paths, i, order, answers, read, exe=EXE, *, gap_ms=0):
+def once(paths, i, order, answers, read, exe=EXE, *, gap_ms=0, length_batch=1):
     results = {}
     for k in order:
         if gap_ms:
@@ -52,16 +52,21 @@ def once(paths, i, order, answers, read, exe=EXE, *, gap_ms=0):
             assert n == len(answers["y"])
             # Setup already finished. Do not touch either the scorer or
             # the texts with a calibration count before the primary timing.
-            a = observation(read, pid, cmd, k, 1, n)
-            b = cmd(k, 1)
-            c = cmd(k, 1)
+            # Length alone can finish inside a single clock tick. When
+            # requested, report throughput for this control only.
+            batch = length_batch if k == "bytes4" else 1
+            a = observation(read, pid, cmd, k, batch, n)
+            b = cmd(k, batch) / batch
+            c = cmd(k, batch) / batch
             assert min(a["ns"], b, c) > 0
             setup = cmd("setup", 0)
             assert cmd("pressure", PRESSURE) == 0
-            disturbed = observation(read, pid, cmd, k, 1, n)
+            disturbed = observation(read, pid, cmd, k, batch, n)
             reps = max(2, min(200_000, round(REUSE_NS / c)))
             steady = observation(read, pid, cmd, k, reps, n)
-            noise = [observation(read, pid, cmd, "noop", 0, n) for _ in range(5)]
+            noise = [
+                observation(read, pid, cmd, "noop", 0, n * batch) for _ in range(5)
+            ]
             ipc = {field: median(v[field] for v in noise) for field in energy.FIELDS}
             np.testing.assert_array_equal(cmd(k, 0), answers[k], err_msg=k)
             results[k] = {

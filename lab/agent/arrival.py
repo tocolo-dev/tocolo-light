@@ -39,6 +39,7 @@ GROUPS = (*NATURAL, *(f"k{n}" for n in SIZES))
 ORDERS = ("stage", "lane", "endpoints", "queue", "stage_if", "edges_if")
 assert tuple("edges" if k == "endpoints" else k for k in ORDERS[:4]) == gather.WAYS
 METHODS = ("regular", "sampled", "sample1024", "bytes4", "pair128", *ORDERS)
+LENGTH_BATCH = 1024
 
 
 def path(g):
@@ -184,6 +185,9 @@ def signature():
     return {
         "plan": digest(HERE / "ARRIVAL.md"),
         "script": digest(HERE / "arrival.py"),
+        "clock": digest(CACHE / "first_pass.py"),
+        "schedule": digest(CACHE / "study.py"),
+        "length_batch": LENGTH_BATCH,
         "source": digest(CRATE / "src/main.rs"),
         "binary": digest(EXE),
         "packs": digest(family_fit.PINS),
@@ -197,7 +201,7 @@ def signature():
 
 
 def measure(report):
-    STUDY.run(False, report, signature(), output=OUTPUT)
+    STUDY.run(False, report, signature(), output=OUTPUT, length_batch=LENGTH_BATCH)
     history = trace(OUT / (os.environ["MONITOR"] + ".jsonl"))
     times = [r[0] for r in history]
     stage = str((FOLDER / "first").relative_to(LAB))

@@ -62,3 +62,18 @@ the return after 64 MiB of unrelated reads and repeated calls. Rank
 using per-profile median first-pass times and then medians of paired
 fractions saved. Report secondary results at 10% background load
 where at least three rotations meet that limit.
+
+### Resolution of the length-only control
+
+The initial run stopped at a zero elapsed interval after 31 complete
+rotations and five load rejections. In a separate diagnostic on a
+16-item panel, 112 of 256 length-only traversals took zero visible
+clock ticks. All 256 traversals of each of the two candidate paths
+and the reference Pair128 path had a positive measured duration.
+Set aside the incomplete schedule. Repeat all 396 rotations from
+scratch. Batch only the `bytes4` control 1,024 times for the first,
+second, third and pressure measurements. Normalize its costs and
+empty-command floor by the total item count. Mark it as throughput
+only. Preserve single traversals for every estimator and all exact
+counters. Keep the inputs, candidate selection, binary and host
+checks unchanged.

@@ -158,8 +158,9 @@ class Study:
                 times[k] = result
         return {"times": times}
 
-    def run(self, single, report, spec, *, output=REPORT):
+    def run(self, single, report, spec, *, output=REPORT, length_batch=1):
         assert spec == json.loads((self.root / "manifest.json").read_bytes())
+        assert length_batch == spec.get("length_batch", 1) and length_batch >= 1
         gate = read = None
         if not report:
             if not single:
@@ -213,6 +214,7 @@ class Study:
                                 read,
                                 self.exe,
                                 gap_ms=self.gap_ms,
+                                length_batch=length_batch,
                             )
                         )
                     json_out(dest, dict(job=job, **result))
@@ -246,6 +248,14 @@ class Study:
                         )
                 else:
                     acc = stats(t["y"], t[k])
+                    if length_batch > 1:
+                        reps = length_batch if k == "bytes4" else 1
+                        identity["first_reps"] = reps
+                        assert all(
+                            r[k][phase]["reps"] == reps
+                            for r in data
+                            for phase in ("first", "pressure")
+                        )
                     rows.append(
                         dict(
                             **identity,
