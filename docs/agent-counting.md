@@ -8,6 +8,12 @@ on these issues, subtracting two independently sampled totals gave
 62.78% and 61.22% error. A running count is useful when deciding how
 much of a tool response to keep.
 
+On the [timed subset of long coding histories](#how-fast-are-the-new-scores-on-held-out-issues),
+updating with Light took **408–489 ns** versus 10.3–11.7 µs for
+the exact stream. When starting empty, the [choice of how to count
+the history](#what-if-the-first-count-is-missing) matters more
+than shaving a few nanoseconds off an addition.
+
 For a hard limit, check the exact serialized request with the right
 tokenizer and include any provider-specific overhead. Use the
 [Rust example](#try-a-growing-request-locally) to experiment with
@@ -1204,3 +1210,104 @@ measurement interface. Wall time excludes the interface.
 
 [Procedure](../lab/agent/README.md#timing) ·
 [CPU checks for these 110 rotations](../lab/agent/results/guard.csv)
+
+## How fast are the new scores on held-out issues?
+
+**Both main methods beat the 10× speed and 5% error targets on all
+five profiles.** We timed the [new scores](#one-table-for-both-formats)
+on the first 32 eligible histories with at least 64 KiB of starting
+text from the eighth coding panel. The median prefix was 83,850 bytes,
+the median addition 1,360 bytes and the median final request 104,406
+bytes. This is compact JSON. The two Qwen rows share exact answers
+here but can differ in cost and estimates.
+
+| Tokenizer | Light per update | Exact stream | Growth WAPE | Light on final request | Full exact | Final WAPE |
+|---|---:|---:|---:|---:|---:|---:|
+| GPT-5.5 | 483 ns | 11.67 µs | 1.44% | 6.02 µs | 194.57 µs | 1.22% |
+| Gemma 4 | 489 ns | 10.32 µs | 1.02% | 5.73 µs | 160.64 µs | 1.41% |
+| Llama 4 | 481 ns | 10.93 µs | 1.51% | 6.16 µs | 163.02 µs | 1.28% |
+| Qwen 3.5 | 483 ns | 11.19 µs | 1.10% | 5.56 µs | 170.78 µs | 1.44% |
+| Qwen 4 | 408 ns | 11.62 µs | 1.12% | 5.86 µs | 191.53 µs | 1.43% |
+
+Each row covers the same 256 additions and 32 final requests. Both
+update counters already have state. For a final request each reads
+the complete input or samples it once with an initialized counter.
+Each entry is the median of 11 first-pass averages. The exact stream
+uses 21.1–28.5 times the **elapsed time** and 23.4–47.4 times the
+**process energy** of rolling Pair128. For a final count the ratios
+are 26.4–32.7 and 151–234, respectively. The exact counter can work on
+multiple cores. Even the slowest relative result in a single rotation
+was above 14× on both tasks.
+
+### What if the first count is missing?
+
+| GPT-5.5, starting history plus eight updates | Time | Process energy | Running total WAPE |
+|---|---:|---:|---:|
+| Full Tocolo exact stream | 258.5 µs | 1,727 µJ | 0% |
+| Exact initial count, then Light | 173.6 µs | 1,355 µJ | 0.11% |
+| Read every byte with Light, beginning at byte zero | 18.0 µs | 55.6 µJ | 0.65% |
+| Sample the history once, then update with Light | 8.88 µs | 18.2 µJ | 1.16% |
+
+**If you need to estimate the first count, sample the history once.**
+This saved 23.0–29.4× in elapsed time versus the exact stream across
+the five profiles. For a closer estimate, reading every byte of the
+prefix once with Light still gave 11.7–14.5×. Paying separately to
+get an exact prefix brought the speed advantage down to 1.38–1.58×.
+If you know that count already, resuming on GPT-5.5 took about 21 ns
+per history in this batch.
+
+These figures exclude reading model files and constructing counters.
+In the final-request workers on GPT-5.5 the median setup time for
+Light, including reading the pack, was 80 µs. It was 12.4 ms for
+full Tocolo and 325 ms for Tokenizers.
+Setup happens once per process in the experiment. Files may already
+be in the OS cache. A one-off program can spend much more time loading
+the tokenizer than counting.
+
+### Other options on the same requests
+
+| GPT-5.5, one final request | Time | Process energy | WAPE |
+|---|---:|---:|---:|
+| Hugging Face Tokenizers 1.0, output IDs | 279.52 µs | 1,968 µJ | 0% |
+| Full Tocolo, count only | 194.57 µs | 1,449 µJ | 0% |
+| Full Tocolo, sampled | 171.98 µs | 1,438 µJ | 0.16% |
+| New Light, read all pairs | 17.53 µs | 55.3 µJ | 0.63% |
+| **New Light, variable sample** | **6.02 µs** | **9.01 µJ** | **1.22%** |
+| New Light, fixed 4 KiB | 3.63 µs | 5.82 µJ | 2.05% |
+| New Light, fixed 2 KiB | 2.31 µs | 2.74 µJ | 3.32% |
+| Count Unicode scalars and divide by four | 4.36 µs | 14.34 µJ | 15.24% |
+| Read UTF-8 length and divide by four | 2.6 ns | 0.23 µJ | 15.23% |
+
+The empty-command energy for the last row was also 0.23 µJ. Its
+incremental cost is too small for this measurement. The common
+phrase “characters divided by four” can describe two very different
+operations. Reading the length of a Rust `str` is constant time.
+Counting Unicode scalars requires scanning the text.
+
+Full Tocolo's sampled count gave only 1.09–1.15× speed over regular.
+Only four final requests exceeded 128 KiB. By comparison Light with
+its variable sample gave 24.1–29.9× versus sampled Tocolo. The
+[Tokenizers 1.0 call](../lab/agent/replay.rs) writes every ID to a
+reusable buffer. It took 273–280 µs on Llama and GPT, 2.51 ms for the
+Qwen profiles and 3.36 ms for Gemma. A counting-only result cannot
+replace these IDs. Encoding whole additions separately happened to
+give the right counts in all 256 cases per profile, with [other
+results at smaller write sizes](#estimating-what-changed).
+
+Across profiles the 2 KiB and 4 KiB fixed samples saved 61% and 30% median time versus
+the variable sample. On updates, capping new inputs at 2 KiB or 4 KiB
+saved only 11% and 18% respectively, while increasing growth error.
+Keep full coverage for the stream. The result should survive a change
+to the boundaries between writes.
+
+**What did training improve?** The original scores on this same
+GPT-5.5 subset gave 2.64% growth error and 2.01% final error. The
+new table gave 1.44% and 1.22%. The arithmetic and addresses read
+did not change. The old and new streams spent about 10,170 instructions
+per update. Median times still differed, with 407 ns versus 483 ns
+for GPT-5.5. Treat small speed differences between the tables cautiously.
+No core placement or CPU frequency was fixed.
+
+[Matched errors](../lab/agent/results/prospect/records/timed_errors.csv) ·
+[All costs and ratios](../lab/agent/results/prospect/records/times.csv) ·
+[Load and coverage](../lab/agent/results/prospect/records/guard.csv)

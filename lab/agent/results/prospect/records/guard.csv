@@ -1,0 +1,3 @@
+stage,accepted,discarded,within15,pre_peak,background_peak,host_peak,preceding_background,max_gap_s,builders_peak,other_tests_peak,median_background,monitored_s
+agentlab/adapt/literal/natural/test/records/times/whole,55,7,23,0.1423,0.1706,0.1706,0.2693,0.32058,0,0,0.04267,81.866
+agentlab/adapt/literal/natural/test/records/times/advance,55,6,25,0.1433,0.1418,0.1418,0.2803,0.32324,0,0,0.04393,81.368

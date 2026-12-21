@@ -16,6 +16,14 @@ histories](docs/agent-counting.md#would-this-work-for-a-search-agent)
 the same rolling estimator had 2.79% and 3.28% error. These are
 averages. Use the full exact stream to enforce a hard limit.
 
+On [32 of the longer coding histories](docs/agent-counting.md#how-fast-are-the-new-scores-on-held-out-issues),
+updates took **408–489 ns** with 1.02–1.51% error, compared with
+10.3–11.7 µs for full Tocolo's exact stream. Across five profiles,
+sampling the history once and reading every new byte gave **23–29×**
+speed over the exact stream for a complete eight-turn session.
+Obtaining an exact initial count first reduced that advantage to
+**1.38–1.58×**. These measurements exclude loading the counter.
+
 On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
 averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.
 The older 36 MiB estimator took 828 ns and exact counting took 4,389 ns.
