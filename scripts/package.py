@@ -60,6 +60,31 @@ def accelerator():
         "Py_GIL_DISABLED"
     ):
         raise SystemExit("Build abi3 with a standard CPython interpreter")
+    if sys.platform == "win32":
+        with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "_accelerator.pyd"
+            py_libs = Path(sys.base_prefix) / "libs"
+            subprocess.run(
+                [
+                    "cl",
+                    "/nologo",
+                    "/O2",
+                    "/LD",
+                    "/W3",
+                    f"/I{sysconfig.get_path('include')}",
+                    f"/I{ROOT / 'bindings/include'}",
+                    str(ROOT / "bindings/python/accelerator.c"),
+                    f"/Fe:{path}",
+                    "/link",
+                    f"/LIBPATH:{py_libs}",
+                    f"/LIBPATH:{TARGET / 'release'}",
+                    "python3.lib",
+                    "tocolo_light.dll.lib",
+                ],
+                check=True,
+                cwd=tmp,
+            )
+            return "_accelerator.pyd", path.read_bytes()
     if sys.platform == "darwin":
         major, minor = host_tag().split("_")[1:3]
         flags = [
@@ -99,11 +124,11 @@ def accelerator():
             ],
             check=True,
         )
-        return path.read_bytes()
+        return "_accelerator.abi3.so", path.read_bytes()
 
 
-def wheel(abi3=False):
-    tag = ("cp310-abi3-" if abi3 else "py3-none-") + host_tag()
+def wheel(abi3=False, platform_tag=None):
+    tag = ("cp310-abi3-" if abi3 else "py3-none-") + (platform_tag or host_tag())
     name = "tocolo_light"
     info = f"{name}-{VERSION}.dist-info"
     src = ROOT / "bindings/python"
@@ -114,7 +139,8 @@ def wheel(abi3=False):
     assert f'__version__ = "{VERSION}"'.encode() in files[f"{name}/__init__.py"]
     files[f"{name}/{LIB}"] = (TARGET / "release" / LIB).read_bytes()
     if abi3:
-        files[f"{name}/_accelerator.abi3.so"] = accelerator()
+        ext_name, ext_bytes = accelerator()
+        files[f"{name}/{ext_name}"] = ext_bytes
     for file in ["LICENSE", "NOTICE"]:
         files[f"{info}/licenses/{file}"] = (ROOT / file).read_bytes()
     files[f"{info}/METADATA"] = (
@@ -214,10 +240,6 @@ def javascript():
         for filename in ["README.md", "package.json", "index.d.ts"]:
             shutil.copyfile(src / filename, stage / filename)
         shutil.copyfile(src / "index.d.ts", stage / "index.d.cts")
-        (stage / "core.wasm").write_bytes(binary)
-        (stage / "node.js").write_text(
-            (src / "node.js").read_text() + js + f"\nexport {names};\n"
-        )
         (stage / "index.js").write_text(browser + js + f"\nexport {names};\n")
         (stage / "index.cjs").write_text(
             (src / "node.cjs").read_text() + js + f"\nmodule.exports = {names};\n"
@@ -246,7 +268,12 @@ def main():
     parser.add_argument(
         "--abi3",
         action="store_true",
-        help="also build a CPython 3.10+ accelerator wheel on macOS or Linux",
+        help="also build a CPython 3.10+ accelerator wheel (macOS, Linux, or Windows MSVC)",
+    )
+    parser.add_argument(
+        "--platform-tag",
+        default=None,
+        help="override the Python wheel platform tag (e.g. manylinux_2_28_x86_64)",
     )
     args = parser.parse_args()
     if args.abi3 and args.only not in ("all", "python"):
@@ -257,9 +284,9 @@ def main():
     if args.only != "js":
         cargo("--release", "-p", "tocolo-light-native", "-p", "tocolo-light")
         if args.only != "native":
-            artifacts.append(wheel())
+            artifacts.append(wheel(platform_tag=args.platform_tag))
             if args.abi3:
-                artifacts.append(wheel(abi3=True))
+                artifacts.append(wheel(abi3=True, platform_tag=args.platform_tag))
         if args.only != "python":
             artifacts.append(native())
     if args.only in ("all", "js"):

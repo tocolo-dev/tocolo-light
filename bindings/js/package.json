@@ -14,7 +14,6 @@
     ".": {
       "import": {
         "types": "./index.d.ts",
-        "node": "./node.js",
         "default": "./index.js"
       },
       "require": {
@@ -35,9 +34,7 @@
     "index.cjs",
     "index.d.ts",
     "index.d.cts",
-    "NOTICE",
-    "node.js",
-    "core.wasm"
+    "NOTICE"
   ],
   "engines": {
     "node": ">=18"
