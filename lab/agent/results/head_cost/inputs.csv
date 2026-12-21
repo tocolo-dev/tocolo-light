@@ -1,0 +1,5 @@
+panel,requests,min_bytes,median_bytes,max_bytes,below128k
+final,32,138055,270195.0,557919,0
+coding,32,42546,64825.5,103631,32
+smith,32,36802,86988.0,375378,24
+transfer,32,123291,301059.5,701871,1
