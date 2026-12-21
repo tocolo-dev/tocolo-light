@@ -26,6 +26,13 @@ When we [included the cost of rechecking flagged requests](#do-fewer-budget-chec
 keeping an exact stream was usually as fast as that check plus Light
 and a whole-request fallback.
 
+For a new request or a prefix that has changed, see the
+[comparison of 96 complete requests](#what-does-one-long-request-cost-in-rust).
+The [test with a separate timer per request](#what-if-the-caller-only-has-one-request)
+covers calls separated by other memory-intensive work. These measurements
+use the retained Rust scorer. The [experimental read orders](first-pass.md#can-we-get-the-same-counts-with-cheaper-reads)
+are separate.
+
 ## What stayed the same?
 
 The [raw input](../lab/agent/README.md#frozen-input) came from
@@ -1623,6 +1630,146 @@ exact count of the actual request.
 [Measured costs by profile](../lab/agent/results/decisions/times.csv) ·
 [Decisions, checks and missed overflows](../lab/agent/results/decisions/paths.csv) ·
 [Rust implementation](../lab/agent/decision.rs)
+
+## What does one long request cost in Rust?
+
+We [linked the retained counter](../lab/agent/REQUEST.md) with
+the `all4-1` coefficients and timed three more sets of 32 final
+requests. The median sizes were 66 kB of coding JSON, 270 kB of
+search with literal message bodies and 328 kB of search JSON.
+We had already measured accuracy on these histories. The four
+timed profiles were GPT-5.5, Gemma 4, Llama 4 and Qwen 4.
+[All 384 lengths](../lab/agent/results/request/accuracy.csv)
+from full Tocolo agreed with the independent reference and with
+Tokenizers 1.0.0. Tokenizers also produces the token IDs.
+
+This comparison uses native Rust with initialized counters on an
+Apple M5 Max. It excludes creating the strings, reading the model
+data and calling through a binding. Light used one caller. Full
+Tocolo could use the same four-worker Rayon pool as in the size
+study. We used the original sampled loop. The [faster experimental
+read orders](first-pass.md#can-we-reduce-the-cost-of-fetching-the-samples)
+remain separate checkpoints.
+
+### First traversal with an initialized counter
+
+**Pair128 met both goals in 12 of 12 comparisons.** We required
+at least 10× the speed of exact Tocolo and at most 5% weighted
+absolute error on the same profile and workload. Each row
+describes the same 32 requests under four tokenizer profiles.
+For each profile, take the median of 12 independent process timings
+and divide the comparison method's time by Light's time. The range
+in each column spans the four resulting values. Times are averages
+per request within each traversal. Errors are measured on these
+same requests.
+
+| Workload | Light time | Light weighted error | Speed vs full Tocolo | Speed vs sampled Tocolo |
+|---|---:|---:|---:|---:|
+| Coding JSON | 2.46–2.65 µs | 1.53–1.61% | 68–77× | 67–81× |
+| Search with literal results | 12.02–12.97 µs | 2.28–3.40% | 63–158× | 19–41× |
+| Search JSON | 10.63–12.80 µs | 2.04–3.29% | 74–199× | 20–47× |
+
+**Individual errors matter.** Pooling all four profiles and all
+96 requests gives 2.68% weighted absolute error. That sums 775,435
+absolute token errors over 28,932,688 reference tokens. All 128
+coding estimates were within 5%. Of 256 search estimates, **46
+missed by more than 5%**, including one by more than 10%.
+Across these inputs the worst undercount was 6,957 tokens and the
+worst overcount 15,083. The profiles share the same texts. Use full
+Tocolo to decide whether a request will actually fit.
+
+**The sampler in full Tocolo** returned exact counts for all 32
+coding requests per profile. It ran at 0.96–1.09× the speed of
+regular Tocolo there. For search, it fell back to exact counting
+on just 5 of the 64 requests per profile. It then ran 3.34–4.22×
+as fast as the full count and missed by more than 5% in only four
+of the 256 search comparisons. Pooled error over all requests
+was 1.24%.
+
+**Hugging Face Tokenizers 1.0.0** used ordinary text and a reusable
+output buffer. It took 173 µs for the GPT-5.5 coding requests and
+175 µs for Llama 4, a little faster than full Tocolo's 193 and 179 µs.
+On the same texts Gemma 4 and Qwen 4 took 2.04 and 1.51 ms with
+Tokenizers. On search it took 2.40–6.19 ms and full Tocolo took
+0.75–2.11 ms. Use a tokenizer if the caller needs IDs.
+
+**Dividing by four** depends on what the caller already has.
+Reading the stored UTF-8 length and dividing by four took
+0.69–1.09 ns per call as batched throughput. This gave 20.53%
+pooled error. Counting Unicode scalar values and dividing by four
+took about 2.48 µs for coding and 9.95–10.87 µs for search. That
+is close to Light's cost on these inputs. It gave 51.18% pooled
+error, with errors on every search request above 5% across all
+profiles. Both rules round up.
+
+### How much energy did a count use?
+
+The table gives the macOS estimate of process energy per request,
+in microjoules. One microjoule is one millionth of a joule. It
+covers all the worker threads plus the measurement exchange.
+Treat these as local estimates. They exclude setup and do not
+measure energy at the wall.
+
+| Workload | Light | Full Tocolo | Sampled Tocolo | Count scalars and divide by four |
+|---|---:|---:|---:|---:|
+| Coding JSON | 7.34–8.37 | 916–1,551 | 938–1,542 | 9.84–10.02 |
+| Search with literal results | 27.01–27.50 | 14,610–36,310 | 3,988–8,994 | 55.92–57.72 |
+| Search JSON | 27.03–27.29 | 15,818–38,023 | 4,083–8,115 | 60.19–61.02 |
+
+Full Tocolo spent 3.62–3.85 CPU seconds for each elapsed second on
+search, versus about one for Light. This helps explain why the energy
+ratio is larger than the time ratio. Tokenizers used 16.5–45.6 mJ
+per search request. The batched length rule was cheaper than all
+of these at **2.47–3.57 nJ** per call, with an empty-command floor
+of 0.21–0.28 nJ in that same batching scheme. Earlier single-pass
+measurements could not separate the length check from this floor.
+
+[First-pass results](../lab/agent/results/request/request_first.csv) ·
+[Request sizes](../lab/agent/results/request/inputs.csv) ·
+[Accuracy and individual misses](../lab/agent/results/request/accuracy.csv)
+
+### What if the caller only has one request?
+
+**Give each text its own timer.** We measured the same requests four
+times under each condition, changing which method ran first. We took
+the median of the four times for each request, then the median across
+the 32 requests in its panel. These ranges span the four profiles.
+The last two columns include 32 MiB of unrelated memory reads before
+every count. Those reads were outside the timer.
+
+| Workload | Light, no extra reads | Light after other reads | Full Tocolo after other reads |
+|---|---:|---:|---:|
+| Coding JSON | 1.66–1.97 µs | 2.25–2.42 µs | 179–201 µs |
+| Search with literal results | 11.52–12.86 µs | 18.49–19.16 µs | 813–1,740 µs |
+| Search JSON | 9.98–13.42 µs | 12.29–17.70 µs | 934–2,040 µs |
+
+With or without those extra reads, Light was at least 10× faster
+than regular Tocolo on **all 384 paired medians**. Light also beat the default sampler
+every time. The speed ratio relative to sampled Tocolo reached 10×
+in 379 of 384 comparisons without the extra reads and 378 with them.
+The 95th percentile for Light after other reads was 5.10–6.60 µs on
+coding and 20.31–25.52 µs across both search panels. This is a
+percentile across 32 request medians per profile. It gives only a
+rough picture of slow calls.
+
+**Which claims survive tighter load checks?** In the first-pass trials
+we kept 144 rotations and discarded 114 attempts. Of those discards,
+78 appear in the summary and 36 occurred at the end of interrupted
+runs. We kept 48 more rotations for individually timed calls and
+discarded 10. No competing build or test was observed during or
+in the 30 seconds before any retained rotation. Measured background
+load never exceeded 18%. A 10% ceiling and a minimum of three
+qualifying first-pass rotations left all four coding comparisons
+at 68–77× speed over regular Tocolo and one search comparison at 145×.
+Seven search comparisons lacked enough qualifying trials at that
+stricter ceiling. No measurements here establish latency on another
+CPU or in a language binding.
+
+[Per-request timing](../lab/agent/results/request/request_isolated.csv) ·
+[Paired wins](../lab/agent/results/request/wins.csv) ·
+[Host checks](../lab/agent/results/request/guard.csv) ·
+[Stricter load check](../lab/agent/results/request/sensitivity.csv) ·
+[Reproduction](../lab/agent/README.md#verify-the-final-request-comparison)
 
 ## How to compare the timings
 

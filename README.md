@@ -28,6 +28,17 @@ speed over the exact stream for a complete eight-turn session.
 Obtaining an exact initial count first reduced that advantage to
 **1.38–1.58×**. These measurements exclude loading the counter.
 
+On [96 complete agent requests](docs/agent-counting.md#what-does-one-long-request-cost-in-rust)
+across four profiles, Pair128's first pass was **63–199× faster**
+than exact Tocolo and 19–81× faster than its default sampler on
+an Apple M5 Max with the counters already loaded. Weighted error
+was 2.68%, compared with 1.24% for the
+sampler and 20.53% for byte length divided by four. **46 of 384**
+individual estimates missed by over 5%. Even after 32 MiB of
+[unrelated memory reads](docs/agent-counting.md#what-if-the-caller-only-has-one-request),
+Light retained a 10× advantage over exact counting on every request
+and profile in this test.
+
 For [a yes or no budget decision](docs/agent-counting.md#do-fewer-budget-checks-actually-save-time),
 the cost of checking flagged requests with full Tocolo often erased
 Light's advantage over keeping an exact stream. Use the timing for the

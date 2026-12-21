@@ -780,3 +780,46 @@ python3 lab/agent/placebo.py measure
 python3 lab/agent/placebo.py report
 python3 -I lab/agent/audit.py
 ```
+
+## Verify the final-request comparison
+
+[REQUEST.md](REQUEST.md) uses the retained Rust counter, the archived
+Tocolo 2.1 and Tokenizers 1.0.0. Prepare the four tokenizer files
+and independent counts from the preceding agent studies, the
+`all4-1` packs for each profile and the earlier benchmark packs
+for the full and compact workers. Use the original checked-out Light
+sources at `a7e15b8` for these measurements. Keep the raw trajectories
+and per-request records local. The generated route list under
+`target/` contains local absolute paths to the tokenizer files.
+
+```sh
+CARGO_BUILD_JOBS=18 python3 lab/agent/request.py build
+python3 lab/agent/request.py prepare --jobs 4
+python3 lab/agent/request.py check --jobs 4
+python3 lab/agent/request.py first
+python3 lab/agent/request.py single
+python3 lab/agent/request.py report
+python3 -I lab/agent/audit.py
+```
+
+Use the same CPU observer and environment as the other studies.
+If the older calibration worker predates the extra scalar tests
+in `pair128.rs`, run `python3 lab/agent/adapt_worker.py build` to
+refresh its local source copy. On the test Mac the release worker
+was byte-identical after rebuilding.
+Do the final portable audit on the revision containing the published
+summaries. `prepare` is the phase that runs all six methods, two
+independent exact checks and the additional comparisons to the saved
+agent answers. `check` verifies those files and their hashes. Each
+timed process also returns its estimates for a separate check.
+
+[Accuracy](results/request/accuracy.csv) contains 72 comparisons.
+[First passes](results/request/request_first.csv) lists the ratios
+of regular Tocolo cost to each method's cost. [Single calls](results/request/request_isolated.csv)
+give the distribution across 32 requests under each memory condition.
+[Wins](results/request/wins.csv) describes paired comparisons of those
+individual requests. Each process gets its own counter. Only the
+byte-length baseline uses a batch of 1,024 traversals to make its cost
+visible. The [host summary](results/request/guard.csv) covers both
+schedules. The [sensitivity check](results/request/sensitivity.csv)
+applies the additional 10% load ceiling to the first-pass schedule.

@@ -1905,6 +1905,95 @@ def placebo():
             )
 
 
+def request_costs():
+    """Compare first and individual calls on the same 96 serialized requests."""
+    root = RESULTS / "request"
+    panels = ("coding", "search", "search2")
+    profiles = ("0", "5", "8", "11")
+    methods = ("regular", "sampled", "pair128", "chars4", "bytes4", "hf")
+    inputs = index(rows(root, "inputs"), "group")
+    assert set(inputs) == set(product(panels))
+    for r in inputs.values():
+        assert int(r["n"]) == 32
+        assert (
+            0 < int(r["min_bytes"]) <= float(r["median_bytes"]) <= int(r["max_bytes"])
+        )
+    keys = ("group", "profile", "method")
+    acc = index(rows(root, "accuracy"), *keys)
+    primary = index(rows(root, "request_first"), *keys)
+    quiet = index(rows(root, "sensitivity"), *keys)
+    assert (
+        set(primary)
+        == set(acc)
+        == set(quiet)
+        == set(product(panels, profiles, methods))
+    )
+    passes = 0
+    for (g, p, k), r in primary.items():
+        a = acc[g, p, k]
+        q = quiet[g, p, k]
+        assert int(a["n"]) == int(r["n"]) == 32
+        assert int(r["rotations"]) == int(q["trials"]) == 12
+        assert int(r["first_reps"]) == (1024 if k == "bytes4" else 1)
+        assert q["all_ns"] == r["first_ns"] and q["all_ratio"] == r["first_ns_ratio"]
+        assert 0 <= int(q["quiet"]) <= 12
+        assert bool(q["quiet_ns"]) == bool(q["quiet_ratio"]) == (int(q["quiet"]) >= 3)
+        assert a["tokens"] == acc[g, p, "regular"]["tokens"]
+        y = int(a["tokens"])
+        error = int(a["absolute"])
+        assert y > 0 and error >= abs(int(a["signed"]))
+        assert round(100 * error / y, 5) == float(a["wape"]) == float(r["wape"])
+        assert 0 <= int(a["outside10"]) <= int(a["outside5"]) <= 32
+        if k in ("regular", "hf"):
+            assert error == 0
+        if k == "sampled":
+            assert 0 <= int(a["exact_fallback"]) <= 32
+        else:
+            assert not a["exact_fallback"]
+        for phase, metric in product(
+            ("first", "pressure", "reuse"), ("ns", "energy_nj")
+        ):
+            field = phase + "_" + metric
+            v = float(r[field])
+            assert math.isfinite(v) and v > 0
+            ratio = float(primary[g, p, "regular"][field]) / v
+            assert math.isclose(
+                ratio, float(r[field + "_ratio"]), rel_tol=1e-5, abs_tol=1e-5
+            )
+        if k == "pair128":
+            passes += int(20 * error <= y and float(r["first_ns_ratio"]) >= 10)
+
+    isolated = index(rows(root, "request_isolated"), *keys, "mib")
+    wins = index(rows(root, "wins"), *keys, "mib")
+    assert (
+        set(wins)
+        == set(isolated)
+        == set(product(panels, profiles, methods[:4], ("0", "32")))
+    )
+    for (g, p, k, mib), r in isolated.items():
+        assert int(r["n"]) == 32 and int(r["rotations"]) == 4
+        assert float(r["mean_ns"]) > 0 and 0 < float(r["median_ns"]) <= float(
+            r["p95_ns"]
+        )
+        w = wins[g, p, k, mib]
+        for base in ("regular", "sampled"):
+            assert 0 <= int(w["tenfold_" + base]) <= int(w["faster_" + base]) <= 32
+            assert float(w["vs_" + base]) > 0
+            if k == base:
+                assert float(w["vs_" + base]) == 1 and int(w["faster_" + base]) == 0
+    g = index(rows(root, "guard"), "stage")
+    assert len(g) == 2
+    for stage, target in (("first", 144), ("isolated", 48)):
+        r = g["agentlab/request/" + stage,]
+        assert int(r["accepted"]) == target and int(r["discarded"]) >= 0
+        assert int(r["builders_peak"]) == int(r["other_tests_peak"]) == 0
+        assert float(r["pre_peak"]) <= 0.15 and float(r["background_peak"]) <= 0.18
+        assert float(r["max_gap_s"]) <= 0.60
+    print(
+        f"Long requests, {passes}/12 at 10x and 5%, {len(isolated)} per-call summaries"
+    )
+
+
 def decisions(accuracy_only):
     info = metadata("decisions.json")
     for k, f in [
@@ -2046,4 +2135,5 @@ if __name__ == "__main__":
         staging("staging", 12)
         staging("scaled", 16)
         placebo()
+        request_costs()
     print("portable checks passed")

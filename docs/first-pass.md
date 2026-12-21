@@ -20,6 +20,7 @@ tools, media and any cross-language conversion.
 | One final prompt, a hard budget or short questions | Full Tocolo with a supported exact tokenizer. See [errors on short text](#where-the-small-scorer-makes-mistakes). |
 | A quick estimate of many strings over 512 bytes | [Pair128](#first-pass-on-the-seventh-draw), with one pack per active family. |
 | New tool output after an unchanged history | [Resume a checkpoint](agent-counting.md) and count the additional text. |
+| A new or edited agent history | See [complete requests](agent-counting.md#what-does-one-long-request-cost-in-rust) and [one call after unrelated reads](agent-counting.md#what-if-the-caller-only-has-one-request). |
 | Just one call after doing other work | Check the [cost after memory traffic](#a-single-call-after-unrelated-work) with the counter already loaded. |
 | One count in a new process | Compare [setup plus the count](#loading-the-table-for-just-one-request). |
 | Exact results for a subset of a large collection | [Filter and verify](#what-if-the-application-still-needs-exact-answers) only when some valid items can be discarded. |
@@ -1232,6 +1233,12 @@ shows how occasional full rechecks can absorb nearly all the saving.
   tokenizer. Include chat framing, tool definitions and provider
   overhead. Account for images and audio separately. These studies
   cover raw text only.
+* **Long agent requests.** In [a comparison of 96 requests](agent-counting.md#what-does-one-long-request-cost-in-rust),
+  Light saved roughly 0.17–2.10 ms per estimate versus regular
+  Tocolo on the first traversal. Use it for previews where that
+  difference matters. Across four profiles, 46 individual search
+  estimates missed by more than 5%. The [default Tocolo sampler](agent-counting.md#first-traversal-with-an-initialized-counter)
+  missed by that much four times.
 * **Many candidate texts.** On the eighth draw's GPT-5.5 forum posts,
   replacing one million exact counts with Pair128 would save about
   **4.2 seconds of serial work and 23 joules** at the observed rates.
