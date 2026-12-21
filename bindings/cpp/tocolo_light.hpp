@@ -2,9 +2,26 @@
 #include "tocolo_light.h"
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace tocolo_light {
 enum class Mode { balanced = 0, fast = 1, full = 2, tiny = 3, selective = 4 };
+
+enum class SplitBoundary { char_boundary = 0, word = 1, line = 2, paragraph = 3 };
+
+struct TokenRange {
+    uint64_t low;
+    uint64_t median;
+    uint64_t high;
+};
+
+inline TokenRange tokens_range(std::string_view text, Mode mode = Mode::selective) {
+    tocolo_light_token_range out{};
+    int32_t status = tocolo_light_v3_tokens_range(
+        static_cast<int32_t>(mode), reinterpret_cast<const uint8_t *>(text.data()), text.size(), &out);
+    if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or mode");
+    return {out.low, out.median, out.high};
+}
 
 struct ChatOverhead {
     uint32_t per_message;
@@ -72,8 +89,41 @@ public:
         if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
         return static_cast<size_t>(cut);
     }
-    std::string_view truncate(std::string_view text, uint64_t max_tokens) const {
-        return text.substr(0, prefix_within_tokens(text, max_tokens));
+    std::string_view truncate(std::string_view text, uint64_t max_tokens,
+                              SplitBoundary boundary = SplitBoundary::char_boundary) const {
+        if (boundary == SplitBoundary::char_boundary)
+            return text.substr(0, prefix_within_tokens(text, max_tokens));
+        uint64_t cut = 0;
+        int32_t status = tocolo_light_v3_prefix_within_tokens_at(
+            id_, reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens,
+            static_cast<int32_t>(boundary), &cut);
+        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+        return text.substr(0, static_cast<size_t>(cut));
+    }
+    std::vector<std::string_view> chunks(
+        std::string_view text, uint64_t max_tokens,
+        SplitBoundary boundary = SplitBoundary::char_boundary) const {
+        std::vector<std::string_view> out;
+        if (max_tokens == 0 || text.empty()) return out;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            std::string_view rem = text.substr(pos);
+            size_t cut = truncate(rem, max_tokens, boundary).size();
+            if (cut == 0) {
+                uint8_t lead = static_cast<uint8_t>(rem[0]);
+                cut = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                if (cut > rem.size()) cut = rem.size();
+            }
+            out.push_back(rem.substr(0, cut));
+            pos += cut;
+        }
+        return out;
+    }
+    template<typename Texts>
+    std::vector<uint64_t> tokens_batch(const Texts &texts) const {
+        std::vector<uint64_t> out;
+        for (const auto &t : texts) out.push_back(tokens(t));
+        return out;
     }
     ChatOverhead chat_overhead() const {
         tocolo_light_chat_overhead oh{};

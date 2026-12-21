@@ -137,6 +137,30 @@ typedef struct {
 int32_t tocolo_light_v3_chat_overhead(int32_t id,
                                       tocolo_light_chat_overhead *out);
 
+/* Split boundary codes for boundary-aware truncation and chunking. */
+enum {
+    TOCOLO_LIGHT_SPLIT_CHAR = 0,
+    TOCOLO_LIGHT_SPLIT_WORD = 1,
+    TOCOLO_LIGHT_SPLIT_LINE = 2,
+    TOCOLO_LIGHT_SPLIT_PARAGRAPH = 3
+};
+
+int32_t tocolo_light_v3_prefix_within_tokens_at(int32_t id, const uint8_t *data,
+                                                size_t len, uint64_t max_tokens,
+                                                int32_t boundary,
+                                                uint64_t *out_bytes);
+int32_t tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+    int32_t id, const uint8_t *data, size_t len, uint64_t max_tokens,
+    int32_t boundary, uint64_t *out_bytes);
+
+typedef struct {
+    uint32_t base;
+    uint32_t per_tool;
+} tocolo_light_tool_overhead;
+
+int32_t tocolo_light_v3_tool_overhead(int32_t id,
+                                      tocolo_light_tool_overhead *out);
+
 typedef struct {
     uint64_t low;
     uint64_t median;

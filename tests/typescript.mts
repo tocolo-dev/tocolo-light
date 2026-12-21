@@ -11,10 +11,15 @@ import {
   tokensBatch,
   tokensRange,
   type ChatEstimate,
+  type ChunkOptions,
   type Estimate,
+  type FitPlan,
   type MediaCounts,
   type Mode,
+  type SplitBoundary,
   type TokenRange,
+  type ToolDefinition,
+  type ToolOverhead,
   type V1Mode,
 } from "tocolo-light";
 const v1Mode: V1Mode = "balanced";
@@ -41,8 +46,23 @@ const rng: TokenRange = tokensRange("hello world 中文🚀");
 const bstream: Stream = counter.stream();
 bstream.pushBytes(new TextEncoder().encode("🚀").subarray(0, 2));
 bstream.pushBytes(new TextEncoder().encode("🚀").subarray(2));
-if (chat.method !== "tocolo-light-chat-v1" || media.total !== 3000 || batch.length !== 2 || rng.low > rng.median || rng.median > rng.high || bstream.finish() < 1)
-  throw new Error("Invalid TypeScript chat/media/range/stream result");
+const bound: SplitBoundary = "word";
+const opts: ChunkOptions = { overlapTokens: 1, boundary: bound };
+const chks: string[] = [...counter.chunks("one two three four five six seven eight nine ten", 4, opts)];
+const ov: ToolOverhead = counter.toolOverhead();
+const tools: ToolDefinition[] = [{ name: "search", description: "Search docs", parameters: { q: "string" } }];
+const ttok: number = counter.toolsTokens(tools);
+const plan: FitPlan = counter.fitMessages(
+  [
+    { role: "system", content: "Be concise." },
+    { role: "user", content: "Old turn ".repeat(20) },
+    { role: "user", content: "Latest question." },
+  ],
+  25,
+  1,
+);
+if (chat.method !== "tocolo-light-chat-v1" || media.total !== 3000 || batch.length !== 2 || rng.low > rng.median || rng.median > rng.high || bstream.finish() < 1 || chks.length < 2 || ov.base < 1 || ttok < 5 || plan.keptCount < 2 || plan.droppedCount !== 1)
+  throw new Error("Invalid TypeScript chat/media/range/stream/chunk/tools/fit result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new V1Estimator("gpt-4o", "exact");
 // @ts-expect-error Unknown modes are not supported.

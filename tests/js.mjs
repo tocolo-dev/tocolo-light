@@ -102,6 +102,18 @@ for (const lib of [cjs, esm, browser]) {
   const chunks = [...o.chunks(doc, 32)];
   assert.equal(chunks.join(""), doc);
   assert.ok(chunks.length >= 3);
+  const ovChunks = [...o.chunks("First paragraph here.\n\nSecond paragraph has plenty of words to split cleanly.", 10, { overlapTokens: 3, boundary: "word" })];
+  assert.ok(ovChunks.length >= 2);
+  assert.ok(o.toolsTokens([{ type: "function", function: { name: "get_weather", description: "Get weather", parameters: { type: "object" } } }]) > 20);
+  const fitList = [
+    { role: "system", content: "Be concise." },
+    { role: "user", content: "Old message one with extra words." },
+    { role: "assistant", content: "Old reply one with extra words." },
+    { role: "user", content: "Latest question." },
+  ];
+  const fit = o.fitMessages(fitList, o.chatTokens([fitList[0], fitList[3]]) + 1, 1);
+  assert.equal(fit.droppedCount, 2);
+  assert.equal(fit.keptCount, 2);
   const fullTokens = new lib.Estimator("gpt-4o", "full").tokens(doc);
   const st = o.stream();
   assert.equal(st.family, "o200k");

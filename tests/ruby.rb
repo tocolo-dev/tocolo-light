@@ -72,4 +72,9 @@ mgem = TocoloLight::MediaEstimator.new("google/gemini-3-flash-preview")
 vid = mgem.video(320, 176, 10_000, detail: :auto, soundtrack: true)
 raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.total == 910
 invalid { TocoloLight::MediaEstimator.new("o200k") }
+tr = TocoloLight.tokens_range("hello world 中文🚀")
+raise "tokens_range failed" unless tr.low > 0 && tr.low <= tr.median && tr.median <= tr.high
+cks = o.chunks("one two three four five six seven eight", 4, boundary: :word)
+raise "chunks failed" unless cks.length >= 2 && cks.join == "one two three four five six seven eight"
+raise "batch failed" unless o.tokens_batch(["hello world", "fn main() {}"])[0] == 2
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

@@ -194,4 +194,26 @@ func TestUnified(t *testing.T) {
 	if _, err := NewMedia("o200k"); err == nil {
 		t.Fatal("expected unsupported media model error")
 	}
+	if fm, err := ForModel("gpt-6-2027", Selective); err != nil || fm.Family() != "o200k" {
+		t.Fatalf("ForModel gpt: %v %v", fm, err)
+	}
+	if fm2, err := ForModel("unknown-2028", Selective); err != nil || fm2.Family() != "universal" {
+		t.Fatalf("ForModel fallback: %v %v", fm2, err)
+	}
+	rng, err := TokensRange("hello world 中文🚀", Selective)
+	if err != nil || rng.Low == 0 || rng.Low > rng.Median || rng.Median > rng.High {
+		t.Fatalf("TokensRange: %+v %v", rng, err)
+	}
+	wt, err := e.TruncateAt("alpha beta gamma delta epsilon", 3, SplitWord)
+	if err != nil || len(wt) == 0 {
+		t.Fatalf("TruncateAt: %q %v", wt, err)
+	}
+	cks, err := e.Chunks("one two three four five six seven eight nine ten eleven twelve", 4, SplitWord)
+	if err != nil || len(cks) < 2 {
+		t.Fatalf("Chunks: %v %v", cks, err)
+	}
+	batch, err := e.TokensBatch([]string{"hello", "world"})
+	if err != nil || len(batch) != 2 || batch[0] == 0 || batch[1] == 0 {
+		t.Fatalf("TokensBatch: %v %v", batch, err)
+	}
 }

@@ -100,4 +100,21 @@ int main(void) {
                                                    (const uint8_t *)"hello world", 11, &tr) == 0);
     assert(tocolo_light_v3_tokens_range(TOCOLO_LIGHT_SELECTIVE,
                                         (const uint8_t *)"\xff", 1, &tr) == TOCOLO_LIGHT_INVALID_UTF8);
+
+    uint64_t wlen = 0;
+    const char *words = "alpha beta gamma delta";
+    assert(tocolo_light_v3_prefix_within_tokens_at(id, (const uint8_t *)words, strlen(words), 3,
+                                                   TOCOLO_LIGHT_SPLIT_WORD, &wlen) == 0);
+    assert(wlen > 0 && wlen <= strlen(words));
+    assert(tocolo_light_v3_prefix_within_tokens_at_valid_utf8(id, (const uint8_t *)words,
+                                                              strlen(words), 3,
+                                                              TOCOLO_LIGHT_SPLIT_CHAR, &wlen) == 0);
+    assert(tocolo_light_v3_prefix_within_tokens_at(id, (const uint8_t *)words, strlen(words), 3,
+                                                   99, &wlen) == TOCOLO_LIGHT_INVALID_MODE);
+
+    tocolo_light_tool_overhead tov = {0, 0};
+    assert(tocolo_light_v3_tool_overhead(id, &tov) == 0);
+    assert(tov.base > 0 && tov.per_tool > 0);
+    assert(tocolo_light_v3_tool_overhead(TOCOLO_LIGHT_UNIVERSAL, &tov) == 0);
+    assert(tov.base > 0 && tov.per_tool > 0);
 }

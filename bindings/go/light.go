@@ -84,6 +84,44 @@ func NewLoose(model string, mode Mode) (Estimator, error) {
 	return Estimator{id, mode}, nil
 }
 
+// ForModel is an alias for NewLoose: flexibly resolves any UTF-8 model string
+// with automatic fallback to Universal.
+func ForModel(model string, mode Mode) (Estimator, error) {
+	return NewLoose(model, mode)
+}
+
+// SplitBoundary controls where TruncateAt and Chunks snap split boundaries.
+type SplitBoundary int32
+
+const (
+	SplitChar      SplitBoundary = C.TOCOLO_LIGHT_SPLIT_CHAR
+	SplitWord      SplitBoundary = C.TOCOLO_LIGHT_SPLIT_WORD
+	SplitLine      SplitBoundary = C.TOCOLO_LIGHT_SPLIT_LINE
+	SplitParagraph SplitBoundary = C.TOCOLO_LIGHT_SPLIT_PARAGRAPH
+)
+
+// TokenRange reports the (Low, Median, High) token spread across 10 frontier families.
+type TokenRange struct {
+	Low    uint64
+	Median uint64
+	High   uint64
+}
+
+// TokensRange estimates the frontier (Low, Median, High) token range in a single pass.
+func TokensRange(text string, mode Mode) (TokenRange, error) {
+	if mode < Balanced || mode > Selective {
+		return TokenRange{}, errors.New("tocolo-light: invalid mode")
+	}
+	var out C.tocolo_light_token_range
+	status := C.tocolo_light_v3_tokens_range(C.int32_t(mode), pointer(text),
+		C.size_t(len(text)), &out)
+	runtime.KeepAlive(text)
+	if status < 0 {
+		return TokenRange{}, errors.New("tocolo-light: invalid UTF-8 text")
+	}
+	return TokenRange{Low: uint64(out.low), Median: uint64(out.median), High: uint64(out.high)}, nil
+}
+
 // Family returns the resolved canonical profile name ("universal" or family name).
 func (e Estimator) Family() string {
 	return C.GoString(C.tocolo_light_v3_profile_name(e.id))
@@ -145,6 +183,68 @@ func (e Estimator) Truncate(text string, maxTokens uint64) (string, error) {
 		return "", err
 	}
 	return text[:cut], nil
+}
+
+// TruncateAt returns the longest valid UTF-8 prefix within maxTokens snapped to boundary.
+func (e Estimator) TruncateAt(text string, maxTokens uint64, boundary SplitBoundary) (string, error) {
+	var cut C.uint64_t
+	status := C.tocolo_light_v3_prefix_within_tokens_at(e.id, pointer(text),
+		C.size_t(len(text)), C.uint64_t(maxTokens), C.int32_t(boundary), &cut)
+	runtime.KeepAlive(text)
+	if status < 0 {
+		return "", errors.New("tocolo-light: invalid UTF-8 text or split boundary")
+	}
+	return text[:int(cut)], nil
+}
+
+// Chunks splits text into non-overlapping slices each fitting within maxTokens.
+func (e Estimator) Chunks(text string, maxTokens uint64, boundary SplitBoundary) ([]string, error) {
+	if maxTokens == 0 || len(text) == 0 {
+		return nil, nil
+	}
+	var out []string
+	pos := 0
+	for pos < len(text) {
+		rem := text[pos:]
+		piece, err := e.TruncateAt(rem, maxTokens, boundary)
+		if err != nil {
+			return nil, err
+		}
+		cut := len(piece)
+		if cut == 0 {
+			lead := rem[0]
+			switch {
+			case lead < 0x80:
+				cut = 1
+			case lead < 0xe0:
+				cut = 2
+			case lead < 0xf0:
+				cut = 3
+			default:
+				cut = 4
+			}
+			if cut > len(rem) {
+				cut = len(rem)
+			}
+			piece = rem[:cut]
+		}
+		out = append(out, piece)
+		pos += cut
+	}
+	return out, nil
+}
+
+// TokensBatch estimates token counts across a slice of UTF-8 strings.
+func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
+	out := make([]uint64, len(texts))
+	for i, t := range texts {
+		n, err := e.Tokens(t)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = n
+	}
+	return out, nil
 }
 
 // Stream is a 40-byte stack-allocated append-only streaming counter matching

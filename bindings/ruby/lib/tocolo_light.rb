@@ -119,6 +119,16 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    PREFIX_AT_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_prefix_within_tokens_at"], [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    TOKENS_RANGE_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_tokens_range"], [INT, PTR, LEN, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
     MEDIA_IMAGE = begin
       Fiddle::Function.new(LIB["tocolo_light_media_image"], [INT, INT, INT, INT, PTR], INT)
     rescue Fiddle::DLError
@@ -146,6 +156,21 @@ module TocoloLight
     end
   end
   private_constant :Native
+
+  BOUNDARIES = %i[char word line paragraph].freeze
+  TokenRange = Struct.new(:low, :median, :high, keyword_init: true)
+
+  def self.tokens_range(text, mode: :selective)
+    raise LoadError, "Loaded library was built without tokens_range support" unless Native::TOKENS_RANGE_V3
+    idx = MODES.index(mode)
+    raise ArgumentError, "Invalid Tocolo Light mode" unless idx
+    bytes = Native.buffer(text)
+    out = Fiddle::Pointer.malloc(24, Fiddle::RUBY_FREE)
+    status = Native::TOKENS_RANGE_V3.call(idx, bytes, bytes.bytesize, out)
+    raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+    lo, med, hi = out[0, 24].unpack("Q3")
+    TokenRange.new(low: lo, median: med, high: hi).freeze
+  end
 
   Estimate = Struct.new(:tokens, :sampled_bytes, :total_bytes, :family, :mode, keyword_init: true) do
     def quality
@@ -201,19 +226,48 @@ module TocoloLight
       tokens(text) <= max_tokens
     end
 
-    def prefix_within_tokens(text, max_tokens)
+    def tokens_batch(texts)
+      texts.map { |t| tokens(t) }
+    end
+
+    def prefix_within_tokens(text, max_tokens, boundary: :char)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
+      b_idx = BOUNDARIES.index(boundary)
+      raise ArgumentError, "Invalid split boundary" unless b_idx
       bytes = Native.buffer(text)
       output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
-      status = Native::PREFIX_V3.call(@id, bytes, bytes.bytesize, max_tokens, output)
+      status = if Native::PREFIX_AT_V3
+                 Native::PREFIX_AT_V3.call(@id, bytes, bytes.bytesize, max_tokens, b_idx, output)
+               else
+                 Native::PREFIX_V3.call(@id, bytes, bytes.bytesize, max_tokens, output)
+               end
       raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
       output[0, 8].unpack1("Q")
     end
 
-    def truncate(text, max_tokens)
-      cut = prefix_within_tokens(text, max_tokens)
+    def truncate(text, max_tokens, boundary: :char)
+      cut = prefix_within_tokens(text, max_tokens, boundary: boundary)
       bytes = Native.buffer(text)
       bytes.byteslice(0, cut).force_encoding(Encoding::UTF_8)
+    end
+
+    def chunks(text, max_tokens, boundary: :char)
+      raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
+      return [] if max_tokens.zero? || text.empty?
+      bytes = Native.buffer(text)
+      out = []
+      pos = 0
+      while pos < bytes.bytesize
+        rem = bytes.byteslice(pos, bytes.bytesize - pos)
+        cut = prefix_within_tokens(rem, max_tokens, boundary: boundary)
+        if cut.zero?
+          lead = rem.getbyte(0)
+          cut = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+        end
+        out << rem.byteslice(0, cut).force_encoding(Encoding::UTF_8)
+        pos += cut
+      end
+      out
     end
 
     def stream

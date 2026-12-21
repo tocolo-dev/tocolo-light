@@ -8,6 +8,8 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /** Reusable, thread-safe Java and Kotlin binding for raw text estimates (defaults to universal + SELECTIVE). */
@@ -42,6 +44,8 @@ public final class Estimator {
         Pointer tocolo_light_v3_profile_name(int id);
         int tocolo_light_v3_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
+        int tocolo_light_v3_prefix_within_tokens_at_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, int boundary, long[] outBytes);
+        int tocolo_light_v3_tokens_range_valid_utf8(int mode, byte[] text, SizeT length, long[] outRange);
         int tocolo_light_v3_stream_init(int id, byte[] state);
         int tocolo_light_v3_stream_resume_valid_utf8(int id, byte[] prefix, SizeT length, long knownTokens, byte[] outState);
         int tocolo_light_v3_stream_push_valid_utf8(byte[] state, byte[] text, SizeT length, long[] outTokens);
@@ -139,14 +143,73 @@ public final class Estimator {
         return Math.toIntExact(cut[0]);
     }
 
+    public enum SplitBoundary {
+        CHAR(0), WORD(1), LINE(2), PARAGRAPH(3);
+        private final int code;
+        SplitBoundary(int code) { this.code = code; }
+    }
+
+    public record TokenRange(long low, long median, long high) {}
+
+    public static TokenRange tokensRange(String text) { return tokensRange(text, Mode.SELECTIVE); }
+    public static TokenRange tokensRange(String text, Mode mode) {
+        Objects.requireNonNull(mode);
+        Utf8 input = encode(text);
+        long[] out = new long[3];
+        int status = LIBRARY.tocolo_light_v3_tokens_range_valid_utf8(mode.code, input.data(),
+            new SizeT(input.length()), out);
+        if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+        return new TokenRange(out[0], out[1], out[2]);
+    }
+
+    public long[] tokensBatch(List<String> texts) {
+        long[] out = new long[texts.size()];
+        for (int i = 0; i < texts.size(); i++) out[i] = tokens(texts.get(i));
+        return out;
+    }
+
     public String truncate(String text, long maxTokens) {
+        return truncate(text, maxTokens, SplitBoundary.CHAR);
+    }
+
+    public String truncate(String text, long maxTokens, SplitBoundary boundary) {
+        Objects.requireNonNull(boundary);
         Utf8 input = encode(text);
         long[] cut = new long[1];
-        int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_valid_utf8(id, input.data(),
-            new SizeT(input.length()), maxTokens, cut);
+        int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(id, input.data(),
+            new SizeT(input.length()), maxTokens, boundary.code, cut);
         if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
         int n = Math.toIntExact(cut[0]);
         return n >= input.length() ? text : new String(input.data(), 0, n, StandardCharsets.UTF_8);
+    }
+
+    public List<String> chunks(String text, long maxTokens) {
+        return chunks(text, maxTokens, SplitBoundary.CHAR);
+    }
+
+    public List<String> chunks(String text, long maxTokens, SplitBoundary boundary) {
+        Objects.requireNonNull(boundary);
+        List<String> out = new ArrayList<>();
+        if (maxTokens <= 0 || text.isEmpty()) return out;
+        Utf8 full = encode(text);
+        int pos = 0;
+        long[] cut = new long[1];
+        while (pos < full.length()) {
+            int remLen = full.length() - pos;
+            byte[] slice = pos == 0 ? full.data() : java.util.Arrays.copyOfRange(full.data(), pos, full.length());
+            int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                id, slice, new SizeT(remLen), maxTokens, boundary.code, cut);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            int n = Math.toIntExact(cut[0]);
+            if (n == 0) {
+                int lead = slice[0] & 0xff;
+                n = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                if (n > remLen) n = remLen;
+            }
+            out.add(new String(slice, 0, n, StandardCharsets.UTF_8));
+            pos += n;
+        }
+        return out;
     }
 
     public Stream stream() { return Stream.fromId(id, family); }

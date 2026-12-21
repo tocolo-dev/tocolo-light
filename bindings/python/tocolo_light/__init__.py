@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes as _c
+import json as _json
 import os as _os
 import sys as _sys
 from dataclasses import dataclass
@@ -15,10 +16,12 @@ __all__ = [
     "Detail",
     "Estimate",
     "Estimator",
+    "FitPlan",
     "Fragment",
     "MediaCounts",
     "MediaEstimator",
     "Mode",
+    "SplitBoundary",
     "Stream",
     "TokenRange",
     "V1Estimator",
@@ -35,9 +38,11 @@ __all__ = [
 Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
 V1Mode = Literal["balanced", "fast", "full", "tiny"]
 Detail = Literal["auto", "low", "medium", "high", "original"]
+SplitBoundary = Literal["char", "word", "line", "paragraph"]
 _V1_MODES = ("balanced", "fast", "full", "tiny")
 _MODES = ("balanced", "fast", "full", "tiny", "selective")
 _DETAILS = ("auto", "low", "medium", "high", "original")
+_BOUNDARIES = ("char", "word", "line", "paragraph")
 
 
 class _Output(_c.Structure):
@@ -49,6 +54,13 @@ class _TokenRange(_c.Structure):
         ("low", _c.c_uint64),
         ("median", _c.c_uint64),
         ("high", _c.c_uint64),
+    ]
+
+
+class _ToolOverhead(_c.Structure):
+    _fields_ = [
+        ("base", _c.c_uint32),
+        ("per_tool", _c.c_uint32),
     ]
 
 
@@ -196,6 +208,26 @@ def _load():
                 _c.POINTER(_TokenRange),
             ]
             rfn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_prefix_within_tokens_at", None)
+    if fn is not None:
+        for name in (
+            "tocolo_light_v3_prefix_within_tokens_at",
+            "tocolo_light_v3_prefix_within_tokens_at_valid_utf8",
+        ):
+            pfn = getattr(lib, name)
+            pfn.argtypes = [
+                _c.c_int32,
+                _c.c_void_p,
+                _c.c_size_t,
+                _c.c_uint64,
+                _c.c_int32,
+                _c.POINTER(_c.c_uint64),
+            ]
+            pfn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_tool_overhead", None)
+    if fn is not None:
+        fn.argtypes = [_c.c_int32, _c.POINTER(_ToolOverhead)]
+        fn.restype = _c.c_int32
     fn = getattr(lib, "tocolo_light_v3_chat_overhead", None)
     if fn is not None:
         fn.argtypes = [_c.c_int32, _c.POINTER(_ChatOverhead)]
@@ -256,6 +288,18 @@ def families() -> tuple[str, ...]:
     while raw := _lib.tocolo_light_v1_family_name(len(names)):
         names.append(raw.decode("ascii"))
     return tuple(names)
+
+
+@dataclass(frozen=True, slots=True)
+class FitPlan:
+    """Sliding-window eviction plan keeping leading pinned messages and newest turns."""
+
+    kept_leading: int
+    drop_start: int
+    drop_end: int
+    dropped_count: int
+    kept_count: int
+    total_tokens: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,42 +494,72 @@ class Estimator:
             raise TypeError("expected str or UTF-8 bytes")
         return self.tokens(text) <= max_tokens
 
-    def prefix_within_tokens(self, text: str | bytes, max_tokens: int) -> int:
-        """Return the UTF-8 byte offset of the longest Full prefix fitting within max_tokens."""
+    def prefix_within_tokens(
+        self,
+        text: str | bytes,
+        max_tokens: int,
+        *,
+        boundary: SplitBoundary = "char",
+    ) -> int:
+        """Return UTF-8 byte offset of the longest Full prefix within max_tokens."""
         if (
             isinstance(max_tokens, bool)
             or not isinstance(max_tokens, int)
             or max_tokens < 0
         ):
             raise ValueError("max_tokens must be a non-negative integer")
+        if boundary not in _BOUNDARIES:
+            raise ValueError("boundary must be char, word, line, or paragraph")
+        b_id = _BOUNDARIES.index(boundary)
         if _accelerator is not None:
-            return _accelerator.prefix_v3(self._id, text, max_tokens)
+            return _accelerator.prefix_v3(self._id, text, max_tokens, b_id)
         cut = _c.c_uint64()
+        fn_at = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_at", None)
         if isinstance(text, str) and _utf8 is not None:
             length = _c.c_ssize_t()
             pointer = _utf8(text, _c.byref(length))
-            status = _lib.tocolo_light_v3_prefix_within_tokens_valid_utf8(
-                self._id, pointer, length.value, max_tokens, _c.byref(cut)
-            )
+            if fn_at is not None:
+                status = _lib.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                    self._id, pointer, length.value, max_tokens, b_id, _c.byref(cut)
+                )
+            else:
+                status = _lib.tocolo_light_v3_prefix_within_tokens_valid_utf8(
+                    self._id, pointer, length.value, max_tokens, _c.byref(cut)
+                )
         else:
             raw = str.encode(text) if isinstance(text, str) else text
             if not isinstance(raw, bytes):
                 raise TypeError("expected str or UTF-8 bytes")
-            status = _lib.tocolo_light_v3_prefix_within_tokens(
-                self._id, raw, len(raw), max_tokens, _c.byref(cut)
-            )
+            if fn_at is not None:
+                status = fn_at(
+                    self._id, raw, len(raw), max_tokens, b_id, _c.byref(cut)
+                )
+            else:
+                status = _lib.tocolo_light_v3_prefix_within_tokens(
+                    self._id, raw, len(raw), max_tokens, _c.byref(cut)
+                )
         if status:
             raise ValueError("Expected valid UTF-8 bytes")
         return cut.value
 
     @overload
-    def truncate(self, text: str, max_tokens: int) -> str: ...
+    def truncate(
+        self, text: str, max_tokens: int, *, boundary: SplitBoundary = "char"
+    ) -> str: ...
     @overload
-    def truncate(self, text: bytes, max_tokens: int) -> bytes: ...
+    def truncate(
+        self, text: bytes, max_tokens: int, *, boundary: SplitBoundary = "char"
+    ) -> bytes: ...
 
-    def truncate(self, text: str | bytes, max_tokens: int) -> str | bytes:
+    def truncate(
+        self,
+        text: str | bytes,
+        max_tokens: int,
+        *,
+        boundary: SplitBoundary = "char",
+    ) -> str | bytes:
         """Return the longest UTF-8 prefix of text fitting within max_tokens."""
-        cut = self.prefix_within_tokens(text, max_tokens)
+        cut = self.prefix_within_tokens(text, max_tokens, boundary=boundary)
         if isinstance(text, bytes):
             return text[:cut]
         if cut == 0:
@@ -495,8 +569,15 @@ class Estimator:
             return text
         return raw[:cut].decode("utf-8")
 
-    def chunks(self, text: str, max_tokens: int) -> Iterator[str]:
-        """Yield non-overlapping UTF-8 slices of text each fitting within max_tokens."""
+    def chunks(
+        self,
+        text: str,
+        max_tokens: int,
+        *,
+        overlap_tokens: int = 0,
+        boundary: SplitBoundary = "char",
+    ) -> Iterator[str]:
+        """Yield UTF-8 slices of text fitting within max_tokens with optional overlap & boundary snapping."""
         if not isinstance(text, str):
             raise TypeError("chunks expects a str")
         if (
@@ -505,14 +586,24 @@ class Estimator:
             or max_tokens < 0
         ):
             raise ValueError("max_tokens must be a non-negative integer")
+        if (
+            isinstance(overlap_tokens, bool)
+            or not isinstance(overlap_tokens, int)
+            or overlap_tokens < 0
+        ):
+            raise ValueError("overlap_tokens must be a non-negative integer")
+        if boundary not in _BOUNDARIES:
+            raise ValueError("boundary must be char, word, line, or paragraph")
         if max_tokens == 0 or not text:
             return
         raw = str.encode(text)
         pos = 0
         total = len(raw)
+        eff_overlap = min(overlap_tokens, max(0, max_tokens - 1))
+        full_est = Estimator(self._family, "full") if eff_overlap > 0 else None
         while pos < total:
             view = raw[pos:]
-            cut = self.prefix_within_tokens(view, max_tokens)
+            cut = self.prefix_within_tokens(view, max_tokens, boundary=boundary)
             if cut == 0:
                 lead = raw[pos]
                 cut = (
@@ -520,8 +611,32 @@ class Estimator:
                     if lead < 0x80
                     else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
                 )
-            yield raw[pos : pos + cut].decode("utf-8")
-            pos += cut
+            chunk_str = raw[pos : pos + cut].decode("utf-8")
+            yield chunk_str
+            if pos + cut >= total:
+                break
+            if eff_overlap == 0:
+                pos += cut
+                continue
+            lo = 1
+            hi = len(chunk_str)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if full_est.tokens(chunk_str[mid:]) <= eff_overlap:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            next_char = hi
+            if next_char < len(chunk_str) and boundary != "char":
+                if not chunk_str[next_char - 1].isspace():
+                    ws = next_char
+                    while ws < len(chunk_str) and not chunk_str[ws].isspace():
+                        ws += 1
+                    while ws < len(chunk_str) and chunk_str[ws].isspace():
+                        ws += 1
+                    if ws < len(chunk_str):
+                        next_char = ws
+            pos += len(chunk_str[: max(1, next_char)].encode("utf-8"))
 
     def stream(self) -> Stream:
         """Start an append-only streaming counter matching Full mode bit-for-bit."""
@@ -600,6 +715,113 @@ class Estimator:
     ) -> int:
         """Estimate total tokens for a sequence of chat messages."""
         return self.chat_estimate(messages).tokens
+
+    def tool_overhead(self) -> tuple[int, int]:
+        """Return (base, per_tool) tool-declaration framing tokens."""
+        fn = getattr(_lib, "tocolo_light_v3_tool_overhead", None)
+        if fn is None:
+            return (12, 8)
+        oh = _ToolOverhead()
+        if fn(self._id, _c.byref(oh)) != 0:
+            raise RuntimeError("Invalid estimator profile")
+        return (oh.base, oh.per_tool)
+
+    def tools_tokens(self, tools: Iterable[Mapping[str, object]]) -> int:
+        """Estimate total tokens for OpenAI/Anthropic/Gemini tool declarations."""
+        base, per_tool = self.tool_overhead()
+        total = 0
+        count = 0
+        for item in tools:
+            if not isinstance(item, Mapping):
+                raise TypeError("Each tool must be a mapping")
+            fn_obj = item.get("function")
+            src = fn_obj if isinstance(fn_obj, Mapping) else item
+            name = src.get("name", "")
+            desc = src.get("description", "")
+            params = src.get("parameters", src.get("input_schema", ""))
+            if not isinstance(name, str) or not isinstance(desc, str):
+                raise TypeError("tool name and description must be strings")
+            params_str = (
+                params
+                if isinstance(params, str)
+                else ""
+                if params is None
+                else _json.dumps(params, separators=(",", ":"), ensure_ascii=False)
+            )
+            count += 1
+            total += per_tool + self.tokens(name) + self.tokens(desc) + self.tokens(params_str)
+        if count > 0:
+            total += base
+        return total
+
+    def fit_messages(
+        self,
+        messages: list[Mapping[str, str | None] | tuple[str, str]],
+        max_tokens: int,
+        *,
+        keep_leading: int = 1,
+    ) -> FitPlan:
+        """Compute O(N) sliding-window eviction plan keeping leading pins and newest turns."""
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < 0
+        ):
+            raise ValueError("max_tokens must be a non-negative integer")
+        if (
+            isinstance(keep_leading, bool)
+            or not isinstance(keep_leading, int)
+            or keep_leading < 0
+        ):
+            raise ValueError("keep_leading must be a non-negative integer")
+        n = len(messages)
+        if n == 0:
+            return FitPlan(0, 0, 0, 0, 0, 0)
+        per_msg, per_name, primer = self.chat_overhead()
+
+        def msg_cost(m) -> int:
+            if isinstance(m, Mapping):
+                role = m.get("role", "") or ""
+                content = m.get("content", "") or ""
+                name = m.get("name")
+            elif isinstance(m, tuple) and len(m) in (2, 3):
+                role, content = m[0], m[1]
+                name = m[2] if len(m) == 3 else None
+            else:
+                raise TypeError("Each message must be a mapping or (role, content) tuple")
+            c = per_msg + self.tokens(role) + self.tokens(content)
+            if name is not None:
+                c += per_name + self.tokens(name)
+            return c
+
+        pinned = min(keep_leading, n)
+        total = 0
+        kept_leading = 0
+        for i in range(pinned):
+            cost = msg_cost(messages[i])
+            nxt = (primer + cost) if kept_leading == 0 else (total + cost)
+            if nxt > max_tokens:
+                break
+            total = nxt
+            kept_leading += 1
+        drop_end = n
+        if kept_leading == pinned:
+            for i in range(n - 1, pinned - 1, -1):
+                cost = msg_cost(messages[i])
+                nxt = (primer + cost) if total == 0 else (total + cost)
+                if nxt > max_tokens:
+                    break
+                total = nxt
+                drop_end = i
+        dropped = max(0, drop_end - kept_leading)
+        return FitPlan(
+            kept_leading=kept_leading,
+            drop_start=kept_leading,
+            drop_end=drop_end,
+            dropped_count=dropped,
+            kept_count=n - dropped,
+            total_tokens=total,
+        )
 
 
 class Stream:

@@ -71,12 +71,52 @@ public sealed class Estimator
         return checked((int)cut);
     }
 
-    public string Truncate(string text, ulong maxTokens)
+    public ulong[] TokensBatch(IEnumerable<string> texts)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        var outList = new List<ulong>();
+        foreach (var t in texts) outList.Add(Tokens(t));
+        return outList.ToArray();
+    }
+
+    public static TokenRange TokensRange(string text, Mode mode = Mode.Selective)
     {
         byte[] input = Utf8.GetBytes(text);
-        int status = Native.Prefix(_id, input, (nuint)input.Length, maxTokens, out ulong cut);
+        int status = Native.TokensRange(mode, input, (nuint)input.Length, out var raw);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return new TokenRange(raw.Low, raw.Median, raw.High);
+    }
+
+    public string Truncate(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
+    {
+        byte[] input = Utf8.GetBytes(text);
+        int status = Native.PrefixAt(_id, input, (nuint)input.Length, maxTokens, (int)boundary, out ulong cut);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return (int)cut >= input.Length ? text : Utf8.GetString(input, 0, (int)cut);
+    }
+
+    public List<string> Chunks(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
+    {
+        var outList = new List<string>();
+        if (maxTokens == 0 || text.Length == 0) return outList;
+        byte[] full = Utf8.GetBytes(text);
+        int pos = 0;
+        while (pos < full.Length)
+        {
+            byte[] slice = pos == 0 ? full : full[pos..];
+            int status = Native.PrefixAt(_id, slice, (nuint)slice.Length, maxTokens, (int)boundary, out ulong cut);
+            if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+            int n = checked((int)cut);
+            if (n == 0)
+            {
+                byte lead = slice[0];
+                n = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                if (n > slice.Length) n = slice.Length;
+            }
+            outList.Add(Utf8.GetString(slice, 0, n));
+            pos += n;
+        }
+        return outList;
     }
 
     public Stream Stream() => Light.Stream.FromId(_id, Family);
@@ -135,6 +175,20 @@ public sealed class Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Prefix(int id, byte[] text, nuint length, ulong maxTokens, out ulong outBytes);
 
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int PrefixAt(int id, byte[] text, nuint length, ulong maxTokens, int boundary, out ulong outBytes);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct TokenRangeRaw
+        {
+            public ulong Low;
+            public ulong Median;
+            public ulong High;
+        }
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_tokens_range_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int TokensRange(Mode mode, byte[] text, nuint length, out TokenRangeRaw outRange);
+
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_init", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StreamInit(int id, byte[] state);
 
@@ -172,6 +226,8 @@ public sealed class Estimator
     }
 }
 
+public enum SplitBoundary { Char = 0, Word = 1, Line = 2, Paragraph = 3 }
+public readonly record struct TokenRange(ulong Low, ulong Median, ulong High);
 public readonly record struct ChatOverhead(uint PerMessage, uint PerName, uint ReplyPrimer);
 public readonly record struct Message(string Role, string Content, string? Name = null);
 

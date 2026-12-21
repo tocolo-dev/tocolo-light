@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: tocolo-light
+Description: Fast offline token estimation for UTF-8 text, chat messages, tools, and media metadata
+Version: @VERSION@
+Libs: -L${libdir} -ltocolo_light
+Cflags: -I${includedir}

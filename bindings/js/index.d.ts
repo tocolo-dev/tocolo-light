@@ -1,6 +1,34 @@
 export type Mode = "balanced" | "fast" | "full" | "tiny" | "selective";
 export type V1Mode = "balanced" | "fast" | "full" | "tiny";
 export type Detail = "auto" | "low" | "medium" | "high" | "original";
+export type SplitBoundary = "char" | "word" | "line" | "paragraph";
+export interface ChunkOptions {
+  readonly overlapTokens?: number;
+  readonly boundary?: SplitBoundary;
+}
+export interface ToolOverhead {
+  readonly base: number;
+  readonly perTool: number;
+}
+export interface ToolDefinition {
+  readonly name?: string;
+  readonly description?: string;
+  readonly parameters?: string | Record<string, unknown>;
+  readonly input_schema?: string | Record<string, unknown>;
+  readonly function?: {
+    readonly name?: string;
+    readonly description?: string;
+    readonly parameters?: string | Record<string, unknown>;
+  };
+}
+export interface FitPlan {
+  readonly keptLeading: number;
+  readonly dropStart: number;
+  readonly dropEnd: number;
+  readonly droppedCount: number;
+  readonly keptCount: number;
+  readonly totalTokens: number;
+}
 export interface TokenRange {
   readonly low: number;
   readonly median: number;
@@ -56,16 +84,19 @@ export declare class Estimator {
   tokensBatch(texts: Iterable<string | Uint8Array>): number[];
   estimate(text: string | Uint8Array): Estimate;
   fits(text: string | Uint8Array, maxTokens: number): boolean;
-  prefixWithinTokens(text: string | Uint8Array, maxTokens: number): number;
-  truncate(text: string, maxTokens: number): string;
-  truncate(text: Uint8Array, maxTokens: number): Uint8Array;
-  chunks(text: string, maxTokens: number): IterableIterator<string>;
+  prefixWithinTokens(text: string | Uint8Array, maxTokens: number, boundary?: SplitBoundary): number;
+  truncate(text: string, maxTokens: number, boundary?: SplitBoundary): string;
+  truncate(text: Uint8Array, maxTokens: number, boundary?: SplitBoundary): Uint8Array;
+  chunks(text: string, maxTokens: number, options?: ChunkOptions): IterableIterator<string>;
   stream(): Stream;
   resume(prefix: string | Uint8Array, knownTokens: number): Stream;
   prepare(text: string | Uint8Array): Fragment;
   chatOverhead(): ChatOverhead;
   chatEstimate(messages: Iterable<ChatMessage>): ChatEstimate;
   chatTokens(messages: Iterable<ChatMessage>): number;
+  toolOverhead(): ToolOverhead;
+  toolsTokens(tools: Iterable<ToolDefinition>): number;
+  fitMessages(messages: Iterable<ChatMessage>, maxTokens: number, keepLeading?: number): FitPlan;
 }
 export declare class Stream {
   constructor(model?: string);

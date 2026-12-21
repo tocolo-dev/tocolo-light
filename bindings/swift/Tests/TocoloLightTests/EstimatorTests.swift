@@ -90,5 +90,16 @@ final class EstimatorTests: XCTestCase {
         let vid = try mGem.video(width: 320, height: 176, millis: 10_000, detail: .auto, soundtrack: true)
         XCTAssertEqual(vid.total, 910)
         XCTAssertThrowsError(try MediaEstimator(model: "o200k"))
+        let rng = try tokensRange("hello world 中文🚀")
+        XCTAssertGreaterThan(rng.low, 0)
+        XCTAssertLessThanOrEqual(rng.low, rng.median)
+        XCTAssertLessThanOrEqual(rng.median, rng.high)
+        let wt = try o.truncate("alpha beta gamma delta epsilon", maxTokens: 3, boundary: .word)
+        XCTAssertFalse(wt.isEmpty)
+        let cks = try o.chunks("one two three four five six seven eight nine ten", maxTokens: 4, boundary: .word)
+        XCTAssertGreaterThanOrEqual(cks.count, 2)
+        let batch = try o.tokensBatch(["hello", "world"])
+        XCTAssertEqual(batch.count, 2)
+        XCTAssertGreaterThan(batch[0], 0)
     }
 }

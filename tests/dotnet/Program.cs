@@ -69,4 +69,10 @@ Check(mGpt.Profile == "gpt-6" && mGpt.Image(2048, 2048, Detail.High).Total == 30
 var mGem = new MediaEstimator("google/gemini-3-flash-preview");
 Check(mGem.Video(320, 176, 10000, Detail.Auto, true).Total == 910);
 Invalid(() => new MediaEstimator("o200k"));
-Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media checks");
+var rng = Estimator.TokensRange("hello world 中文🚀");
+Check(rng.Low > 0 && rng.Low <= rng.Median && rng.Median <= rng.High);
+Check(est.Truncate("alpha beta gamma delta epsilon", 3, SplitBoundary.Word).Length > 0);
+Check(est.Chunks("one two three four five six seven eight nine ten", 4, SplitBoundary.Word).Count >= 2);
+var batch = est.TokensBatch(new[] { "hello", "world" });
+Check(batch.Length == 2 && batch[0] > 0 && batch[1] > 0);
+Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media/chunk checks");

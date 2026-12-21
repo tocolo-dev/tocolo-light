@@ -357,6 +357,83 @@ unsafe fn prefix_v3(
     0
 }
 
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+unsafe fn prefix_at_v3(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    boundary: i32,
+    out_bytes: *mut u64,
+    trusted: bool,
+) -> i32 {
+    use light::v3;
+    if out_bytes.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(profile) = u8::try_from(id).ok().and_then(v3::Profile::from_index) else {
+        return BAD_FAMILY;
+    };
+    let Some(split) = v3::SplitBoundary::from_code(boundary) else {
+        return BAD_MODE;
+    };
+    // SAFETY: caller guarantees a readable input buffer for the call.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: only the prevalidated entry point sets trusted = true.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(text) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        text
+    };
+    let cut = v3::Estimator::from_profile(profile).prefix_within_tokens_at(text, max_tokens, split);
+    // SAFETY: out_bytes points to caller-owned writable storage separate from data.
+    unsafe { out_bytes.write_unaligned(cut as u64) };
+    0
+}
+
+/// Find the UTF-8 byte offset of the longest prefix fitting within `max_tokens`,
+/// snapped backwards to `boundary` (`0=char`, `1=word`, `2=line`, `3=paragraph`).
+///
+/// # Safety
+/// Non-empty input must be readable and immutable; `out_bytes` must be writable.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_at(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    boundary: i32,
+    out_bytes: *mut u64,
+) -> i32 {
+    // SAFETY: caller supplies valid pointers; input is validated as UTF-8.
+    unsafe { prefix_at_v3(id, data, len, max_tokens, boundary, out_bytes, false) }
+}
+
+/// Trusted-UTF-8 variant of `tocolo_light_v3_prefix_within_tokens_at`.
+///
+/// # Safety
+/// All input bytes must already be valid UTF-8.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    max_tokens: u64,
+    boundary: i32,
+    out_bytes: *mut u64,
+) -> i32 {
+    // SAFETY: by the stronger UTF-8 precondition above.
+    unsafe { prefix_at_v3(id, data, len, max_tokens, boundary, out_bytes, true) }
+}
+
 /// Find the UTF-8 byte offset of the longest prefix fitting within `max_tokens`
 /// under `v3::Mode::Full` in a single O(result) pass.
 ///
@@ -837,6 +914,40 @@ pub unsafe extern "C" fn tocolo_light_v3_tokens_range_valid_utf8(
 ) -> i32 {
     // SAFETY: inherited from caller.
     unsafe { tokens_range_v3(mode, bytes, len, out, true) }
+}
+
+/// Caller-owned approximate tool/function declaration framing overhead.
+#[derive(Debug, Default)]
+#[repr(C)]
+pub struct ToolOverheadC {
+    pub base: u32,
+    pub per_tool: u32,
+}
+
+/// Look up approximate tool-declaration framing overhead for profile `id` (`0..=26`).
+///
+/// # Safety
+/// `out` must point to writable storage for a `ToolOverheadC`.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tool_overhead(id: i32, out: *mut ToolOverheadC) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(oh) = u8::try_from(id)
+        .ok()
+        .and_then(light::ToolOverhead::for_profile_index)
+    else {
+        return BAD_FAMILY;
+    };
+    // SAFETY: out points to caller-owned writable storage.
+    unsafe {
+        out.write_unaligned(ToolOverheadC {
+            base: oh.base,
+            per_tool: oh.per_tool,
+        });
+    }
+    0
 }
 
 /// Caller-owned chat template framing overhead.

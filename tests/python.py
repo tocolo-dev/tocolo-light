@@ -156,6 +156,17 @@ assert light.Estimator("gpt-4o", "full").tokens(trunc_py) <= 32
 assert v3_o.truncate(doc_py.encode(), 32) == trunc_py.encode()
 pieces_py = list(v3_o.chunks(doc_py, 32))
 assert "".join(pieces_py) == doc_py and len(pieces_py) >= 4
+ov_py = list(v3_o.chunks("First paragraph here.\n\nSecond paragraph has more words to chunk cleanly.", 10, overlap_tokens=3, boundary="word"))
+assert len(ov_py) >= 2 and ov_py[0].endswith((" ", "\n"))
+assert v3_o.tools_tokens([{"type": "function", "function": {"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}}]) > 20
+fit_msgs = [
+    {"role": "system", "content": "Be concise."},
+    {"role": "user", "content": "Old message one with extra words."},
+    {"role": "assistant", "content": "Old reply one with extra words."},
+    {"role": "user", "content": "Latest question."},
+]
+plan_py = v3_o.fit_messages(fit_msgs, v3_o.chat_tokens([fit_msgs[0], fit_msgs[-1]]) + 1, keep_leading=1)
+assert plan_py.dropped_count == 2 and plan_py.kept_count == 2 and plan_py.drop_start == 1 and plan_py.drop_end == 3
 # Exercise handle-free Stream and associative Fragment monoid!
 v3_full = light.Estimator("claude-modern", "full")
 st = v3_full.stream()

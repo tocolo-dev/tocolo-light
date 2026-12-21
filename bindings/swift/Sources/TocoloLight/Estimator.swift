@@ -30,6 +30,30 @@ public struct Message: Sendable {
     }
 }
 
+public enum SplitBoundary: Int32, Sendable {
+    case char = 0
+    case word = 1
+    case line = 2
+    case paragraph = 3
+}
+
+public struct TokenRange: Equatable, Sendable {
+    public let low: UInt64
+    public let median: UInt64
+    public let high: UInt64
+}
+
+public func tokensRange(_ text: String, mode: Mode = .selective) throws -> TokenRange {
+    var text = text
+    return try text.withUTF8 { bytes in
+        var out = tocolo_light_token_range()
+        let status = tocolo_light_v3_tokens_range_valid_utf8(
+            mode.rawValue, bytes.baseAddress, bytes.count, &out)
+        guard status == 0 else { throw LightError.incompatibleLibrary }
+        return TokenRange(low: out.low, median: out.median, high: out.high)
+    }
+}
+
 public struct ChatOverhead: Sendable, Equatable {
     public let perMessage: UInt32
     public let perName: UInt32
@@ -94,22 +118,49 @@ public struct Estimator: Sendable {
         return try tokens(text) <= maxTokens
     }
 
-    public func prefixWithinTokens(_ text: String, maxTokens: UInt64) throws -> Int {
+    public func tokensBatch(_ texts: [String]) throws -> [UInt64] {
+        try texts.map { try tokens($0) }
+    }
+
+    public func prefixWithinTokens(
+        _ text: String, maxTokens: UInt64, boundary: SplitBoundary = .char
+    ) throws -> Int {
         var text = text
         return try text.withUTF8 { bytes in
             var cut: UInt64 = 0
-            let status = tocolo_light_v3_prefix_within_tokens_valid_utf8(
-                id, bytes.baseAddress, bytes.count, maxTokens, &cut)
+            let status = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                id, bytes.baseAddress, bytes.count, maxTokens, boundary.rawValue, &cut)
             guard status == 0 else { throw LightError.incompatibleLibrary }
             return Int(cut)
         }
     }
 
-    public func truncate(_ text: String, maxTokens: UInt64) throws -> String {
-        let cut = try prefixWithinTokens(text, maxTokens: maxTokens)
+    public func truncate(
+        _ text: String, maxTokens: UInt64, boundary: SplitBoundary = .char
+    ) throws -> String {
+        let cut = try prefixWithinTokens(text, maxTokens: maxTokens, boundary: boundary)
         if cut >= text.utf8.count { return text }
         let idx = text.utf8.index(text.utf8.startIndex, offsetBy: cut)
         return String(text[..<idx])
+    }
+
+    public func chunks(
+        _ text: String, maxTokens: UInt64, boundary: SplitBoundary = .char
+    ) throws -> [String] {
+        if maxTokens == 0 || text.isEmpty { return [] }
+        var out: [String] = []
+        var rem = text[...]
+        while !rem.isEmpty {
+            let s = String(rem)
+            var cut = try prefixWithinTokens(s, maxTokens: maxTokens, boundary: boundary)
+            if cut == 0 {
+                cut = rem.first!.utf8.count
+            }
+            let idx = rem.utf8.index(rem.utf8.startIndex, offsetBy: cut)
+            out.append(String(rem[..<idx]))
+            rem = rem[idx...]
+        }
+        return out
     }
 
     public func stream() -> Stream {

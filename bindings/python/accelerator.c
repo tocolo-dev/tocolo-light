@@ -142,13 +142,21 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
 
 static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
     (void)module;
-    if (nargs != 3) return PyErr_Format(PyExc_TypeError, "Expected three arguments");
+    if (nargs != 3 && nargs != 4)
+        return PyErr_Format(PyExc_TypeError, "Expected three or four arguments");
     long family = PyLong_AsLong(args[0]);
     if (family == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX)
         return PyErr_Format(PyExc_ValueError, "Invalid profile");
     unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[2]);
     if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+    long boundary = 0;
+    if (nargs == 4) {
+        boundary = PyLong_AsLong(args[3]);
+        if (boundary == -1 && PyErr_Occurred()) return NULL;
+        if (boundary < 0 || boundary > TOCOLO_LIGHT_SPLIT_PARAGRAPH)
+            return PyErr_Format(PyExc_ValueError, "Invalid split boundary");
+    }
 
     Py_ssize_t size;
     const char *data;
@@ -160,22 +168,26 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     if (trusted) {
         if (size > 16384 && max_tokens > 4096) {
             Py_BEGIN_ALLOW_THREADS
-            status = tocolo_light_v3_prefix_within_tokens_valid_utf8(
-                (int32_t)family, (const uint8_t *)data, (size_t)size, (uint64_t)max_tokens, &cut);
+            status = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (uint64_t)max_tokens, (int32_t)boundary, &cut);
             Py_END_ALLOW_THREADS
         } else {
-            status = tocolo_light_v3_prefix_within_tokens_valid_utf8(
-                (int32_t)family, (const uint8_t *)data, (size_t)size, (uint64_t)max_tokens, &cut);
+            status = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (uint64_t)max_tokens, (int32_t)boundary, &cut);
         }
     } else {
         if (size > 16384) {
             Py_BEGIN_ALLOW_THREADS
-            status = tocolo_light_v3_prefix_within_tokens(
-                (int32_t)family, (const uint8_t *)data, (size_t)size, (uint64_t)max_tokens, &cut);
+            status = tocolo_light_v3_prefix_within_tokens_at(
+                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (uint64_t)max_tokens, (int32_t)boundary, &cut);
             Py_END_ALLOW_THREADS
         } else {
-            status = tocolo_light_v3_prefix_within_tokens(
-                (int32_t)family, (const uint8_t *)data, (size_t)size, (uint64_t)max_tokens, &cut);
+            status = tocolo_light_v3_prefix_within_tokens_at(
+                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (uint64_t)max_tokens, (int32_t)boundary, &cut);
         }
     }
     if (status == TOCOLO_LIGHT_INVALID_UTF8)

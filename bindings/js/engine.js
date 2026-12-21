@@ -4,6 +4,7 @@ const decoder = new TextDecoder();
 const v1Modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
 const modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
 const details = Object.freeze(["auto", "low", "medium", "high", "original"]);
+const boundaries = Object.freeze(["char", "word", "line", "paragraph"]);
 let wasm, scratch, bytes, view;
 
 function init() {
@@ -178,43 +179,86 @@ class Estimator {
     }
     return this.#count(text, false) <= maxTokens;
   }
-  prefixWithinTokens(text, maxTokens) {
+  prefixWithinTokens(text, maxTokens, boundary = "char") {
     if (!Number.isInteger(maxTokens) || maxTokens < 0)
       throw new RangeError("Expected a non-negative integer maxTokens");
+    const b = boundaries.indexOf(boundary);
+    if (b < 0) throw new RangeError("Expected char, word, line or paragraph");
     const totalBytes = write(text);
-    const fn = typeof text === "string"
-      ? wasm.tocolo_light_v3_prefix_within_tokens_valid_utf8
-      : wasm.tocolo_light_v3_prefix_within_tokens;
+    const hasAt = typeof wasm.tocolo_light_v3_prefix_within_tokens_at === "function";
     try {
-      const code = fn(this.#id, scratch + 16, totalBytes, BigInt(maxTokens), scratch);
+      let code;
+      if (hasAt) {
+        const fn = typeof text === "string"
+          ? wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8
+          : wasm.tocolo_light_v3_prefix_within_tokens_at;
+        code = fn(this.#id, scratch + 16, totalBytes, BigInt(maxTokens), b, scratch);
+      } else {
+        const fn = typeof text === "string"
+          ? wasm.tocolo_light_v3_prefix_within_tokens_valid_utf8
+          : wasm.tocolo_light_v3_prefix_within_tokens;
+        code = fn(this.#id, scratch + 16, totalBytes, BigInt(maxTokens), scratch);
+      }
       if (code) throw new TypeError("Expected valid UTF-8");
       return view.getUint32(0, true);
     } finally {
       bytes.fill(0, 0, totalBytes);
     }
   }
-  truncate(text, maxTokens) {
-    const cut = this.prefixWithinTokens(text, maxTokens);
+  truncate(text, maxTokens, boundary = "char") {
+    const cut = this.prefixWithinTokens(text, maxTokens, boundary);
     if (text instanceof Uint8Array) return text.subarray(0, cut);
     if (cut === 0) return "";
     const encoded = encoder.encode(text);
     return cut >= encoded.byteLength ? text : decoder.decode(encoded.subarray(0, cut));
   }
-  *chunks(text, maxTokens) {
+  *chunks(text, maxTokens, options) {
     if (typeof text !== "string") throw new TypeError("Expected a string");
     if (!Number.isInteger(maxTokens) || maxTokens < 0)
       throw new RangeError("Expected a non-negative integer maxTokens");
+    const overlapTokens = options?.overlapTokens ?? 0;
+    const boundary = options?.boundary ?? "char";
+    if (!Number.isInteger(overlapTokens) || overlapTokens < 0)
+      throw new RangeError("Expected a non-negative integer overlapTokens");
+    if (boundaries.indexOf(boundary) < 0)
+      throw new RangeError("Expected char, word, line or paragraph");
     if (maxTokens === 0 || text.length === 0) return;
     const encoded = encoder.encode(text);
+    const effOverlap = Math.min(overlapTokens, Math.max(0, maxTokens - 1));
+    const fullEst = effOverlap > 0 ? new Estimator(this.#family, "full") : null;
     let pos = 0;
     while (pos < encoded.byteLength) {
-      let cut = this.prefixWithinTokens(encoded.subarray(pos), maxTokens);
+      let cut = this.prefixWithinTokens(encoded.subarray(pos), maxTokens, boundary);
       if (cut === 0) {
         const lead = encoded[pos];
         cut = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
       }
-      yield decoder.decode(encoded.subarray(pos, pos + cut));
-      pos += cut;
+      const chunkStr = decoder.decode(encoded.subarray(pos, pos + cut));
+      yield chunkStr;
+      if (pos + cut >= encoded.byteLength) break;
+      if (effOverlap === 0) {
+        pos += cut;
+        continue;
+      }
+      const chars = Array.from(chunkStr);
+      let lo = 1, hi = chars.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (fullEst.tokens(chars.slice(mid).join("")) <= effOverlap) {
+          hi = mid;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      let nextChar = hi;
+      if (nextChar < chars.length && boundary !== "char" && !/\s/.test(chars[nextChar - 1])) {
+        let ws = nextChar;
+        while (ws < chars.length && !/\s/.test(chars[ws])) ws++;
+        while (ws < chars.length && /\s/.test(chars[ws])) ws++;
+        if (ws < chars.length) nextChar = ws;
+      }
+      const stepBytes = encoder.encode(chars.slice(0, Math.max(1, nextChar)).join("")).byteLength;
+      pos += stepBytes;
     }
   }
   stream() {
@@ -277,6 +321,77 @@ class Estimator {
   }
   chatTokens(messages) {
     return this.chatEstimate(messages).tokens;
+  }
+  toolOverhead() {
+    if (typeof wasm.tocolo_light_v3_tool_overhead !== "function") {
+      return { base: 12, perTool: 8 };
+    }
+    reserve(32);
+    const code = wasm.tocolo_light_v3_tool_overhead(this.#id, scratch);
+    if (code) throw new Error("Invalid estimator profile");
+    return { base: view.getUint32(0, true), perTool: view.getUint32(4, true) };
+  }
+  toolsTokens(tools) {
+    const oh = this.toolOverhead();
+    let total = 0, count = 0;
+    for (const item of tools) {
+      if (!item || typeof item !== "object") throw new TypeError("Expected tool object");
+      const src = item.function && typeof item.function === "object" ? item.function : item;
+      const name = src.name ?? "";
+      const desc = src.description ?? "";
+      const rawParams = src.parameters ?? src.input_schema ?? "";
+      const params = typeof rawParams === "string" ? rawParams : JSON.stringify(rawParams);
+      count++;
+      total += oh.perTool + this.#count(name, false) + this.#count(desc, false) + this.#count(params, false);
+    }
+    if (count > 0) total += oh.base;
+    return total;
+  }
+  fitMessages(messages, maxTokens, keepLeading = 1) {
+    if (!Number.isInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative integer maxTokens");
+    if (!Number.isInteger(keepLeading) || keepLeading < 0)
+      throw new RangeError("Expected a non-negative integer keepLeading");
+    const list = Array.isArray(messages) ? messages : Array.from(messages);
+    const n = list.length;
+    if (n === 0) {
+      return { keptLeading: 0, dropStart: 0, dropEnd: 0, droppedCount: 0, keptCount: 0, totalTokens: 0 };
+    }
+    const oh = this.chatOverhead();
+    const costOf = (m) => {
+      if (!m || typeof m !== "object") throw new TypeError("Expected message object");
+      let c = oh.perMessage + this.#count(m.role ?? "", false) + this.#count(m.content ?? "", false);
+      if (m.name !== undefined && m.name !== null) c += oh.perName + this.#count(m.name, false);
+      return c;
+    };
+    const pinned = Math.min(keepLeading, n);
+    let total = 0, keptLeading = 0;
+    for (let i = 0; i < pinned; i++) {
+      const c = costOf(list[i]);
+      const nxt = keptLeading === 0 ? oh.replyPrimer + c : total + c;
+      if (nxt > maxTokens) break;
+      total = nxt;
+      keptLeading++;
+    }
+    let dropEnd = n;
+    if (keptLeading === pinned) {
+      for (let i = n - 1; i >= pinned; i--) {
+        const c = costOf(list[i]);
+        const nxt = total === 0 ? oh.replyPrimer + c : total + c;
+        if (nxt > maxTokens) break;
+        total = nxt;
+        dropEnd = i;
+      }
+    }
+    const droppedCount = Math.max(0, dropEnd - keptLeading);
+    return {
+      keptLeading,
+      dropStart: keptLeading,
+      dropEnd,
+      droppedCount,
+      keptCount: n - droppedCount,
+      totalTokens: total,
+    };
   }
 }
 

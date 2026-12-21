@@ -83,5 +83,12 @@ int main(int argc, char **argv) {
     auto vid = m_gem.video(320, 176, 10000, Detail::auto_detail, true);
     assert(vid.video == 660 && vid.audio == 250 && vid.total() == 910);
     invalid([] { MediaEstimator("o200k"); });
+    auto tr = tokens_range("hello world 中文🚀");
+    assert(tr.low > 0 && tr.low <= tr.median && tr.median <= tr.high);
+    auto cks = Estimator("gpt-4o").chunks("one two three four five six seven eight", 4, SplitBoundary::word);
+    assert(cks.size() >= 2);
+    std::string_view batch_in[] = {"hello world", "fn main() {}"};
+    auto batch_out = Estimator("gpt-4o").tokens_batch(batch_in);
+    assert(batch_out.size() == 2 && batch_out[0] == 2);
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

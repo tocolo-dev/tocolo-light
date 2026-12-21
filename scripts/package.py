@@ -199,6 +199,12 @@ def native():
         z.write(ROOT / "tests/contract.tsv", "tests/contract.tsv")
         z.write(ROOT / "bindings/include/tocolo_light.h", "include/tocolo_light.h")
         z.write(ROOT / "bindings/cpp/tocolo_light.hpp", "include/tocolo_light.hpp")
+        pc = (ROOT / "packaging/tocolo-light.pc.in").read_text().replace("@VERSION@", VERSION)
+        z.writestr("lib/pkgconfig/tocolo-light.pc", pc)
+        z.write(
+            ROOT / "packaging/TocoloLightConfig.cmake",
+            "lib/cmake/TocoloLight/TocoloLightConfig.cmake",
+        )
     return path
 
 

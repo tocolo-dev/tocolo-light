@@ -78,6 +78,12 @@ public final class JavaContract {
         var mGem = new Estimator.Media("google/gemini-3-flash-preview");
         check(mGem.video(320, 176, 10000, Estimator.Detail.AUTO, true).total() == 910);
         invalid(() -> new Estimator.Media("o200k"));
+        var tr = Estimator.tokensRange("hello world 中文🚀");
+        check(tr.low() > 0 && tr.low() <= tr.median() && tr.median() <= tr.high());
+        var cks = est.chunks("one two three four five six seven eight", 4, Estimator.SplitBoundary.WORD);
+        check(cks.size() >= 2 && String.join("", cks).equals("one two three four five six seven eight"));
+        long[] b = est.tokensBatch(java.util.List.of("hello world", "fn main() {}"));
+        check(b.length == 2 && b[0] == 2);
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }
