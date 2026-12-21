@@ -138,15 +138,32 @@ mod tests {
         let n = b.len();
         let step = if n <= 128 { 1 } else { 2 };
         let at = |i| b.get(i).copied().unwrap_or(255);
-        let mut sum = 0_i64;
-        for i in (0..n).step_by(step) {
+        let point = |i: usize| {
             let left = at(i.wrapping_sub(1));
             let word = u32::from_le_bytes([left, b[i], at(i + 1), at(i + 2)]);
             let pair = usize::from(left) + 256 * usize::from(b[i]);
             let key = word.wrapping_mul(0x9e37_79b9) >> 16;
-            sum += i64::from(pack[HEADER + pair]) - 64;
-            sum += i64::from(pack[HEADER + SLOTS + key as usize] as i8);
-        }
+            i64::from(pack[HEADER + pair]) - 64
+                + i64::from(pack[HEADER + SLOTS + key as usize] as i8)
+        };
+        let cap = Mode::Selective.payload(n);
+        let sum = if cap == n {
+            (0..n).step_by(step).map(point).sum::<i64>()
+        } else {
+            // Score scalar positions directly in the original text. No
+            // grouped reads, packed loads or optimized boundary handling.
+            let body = (n - 6) / 2;
+            let take = cap / 2;
+            let mut sample = 0;
+            for i in 0..cap / 32 {
+                let offset = crate::v3::offset(body - take, i, cap / 32);
+                for pair in 0..16 {
+                    sample += point(2 * (16 * i + offset + pair + 1));
+                }
+            }
+            let last = (2 * body + 2..n).step_by(2).map(point).sum::<i64>();
+            point(0) + last + sample * body as i64 / take as i64
+        };
         let rounded = if step == 1 {
             (sum + 128) / 128
         } else {
@@ -176,6 +193,35 @@ mod tests {
             assert_eq!(r.mode, Mode::Selective);
             assert_eq!(r.total_bytes, n);
             assert_eq!(r.sampled_bytes, Mode::Selective.payload(n));
+        }
+    }
+
+    #[test]
+    fn sampled_counts_match_scalar_scores_across_budget_changes() {
+        let raw = weights();
+        let counter = Pair128::from_weights(&raw).unwrap();
+        let mut x = 13_u32;
+        let mut text = String::new();
+        while text.len() < 530_000 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            text.push(match x >> 28 {
+                0 => '🧮',
+                1 => '字',
+                2 => 'ü',
+                _ => char::from(b' ' + (x >> 16) as u8 % 95),
+            });
+        }
+        for boundary in [4104, 32768, 65536, 131072, 262144, 524288] {
+            for n in boundary - 3..=boundary + 3 {
+                let mut s = String::from(&text[..text.floor_char_boundary(n)]);
+                while s.len() < n {
+                    s.push('!');
+                }
+                let result = counter.estimate(&s);
+                assert_eq!(result.tokens, direct(&raw, s.as_bytes()), "length {n}");
+                assert_eq!(result.tokens, counter.tokens(&s));
+                assert_eq!(result.sampled_bytes, Mode::Selective.payload(n));
+            }
         }
     }
 
