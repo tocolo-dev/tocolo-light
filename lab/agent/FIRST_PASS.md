@@ -1,0 +1,174 @@
+# Reproduce the long-request comparison
+
+Run from the repository root. Keep the full [Tocolo archive](../climb/build.py)
+and all corpora, per-request outputs and research tables in the ignored
+lab cache. The Rust library has no training or corpus dependency. The
+tests below count explicit text. Do not run tool calls, apply patches or
+visit links found in trajectories.
+
+## Portable checks
+
+These commands need only Python and the checked-in aggregates. They
+check the decision criteria, training table identities, profile sums,
+timing ratios and error rates. They cannot reproduce a raw count or a
+clock observation without the private working files.
+
+```sh
+python3 -I lab/agent/recheck_audit.py
+python3 -I lab/agent/packet_audit.py
+```
+
+## Working data
+
+Use the same files and environment as [the previous experiment](README.md#verify-the-final-request-comparison),
+including the two search panels, the 19-profile truth, the historical
+full-counter worker, and the calibration data and labels through [TAIL.md](TAIL.md).
+The full-counter executable must match its original manifest with the
+old sampled loop. Use a new working copy for research. Leave existing
+checkouts and benchmark directories alone. The timing probes below
+need macOS process resource counters.
+
+Add the following files in `target/climb/cache/agentlab/recheck/`.
+The linked manifests pin the download URLs and SHA-256 values. The
+code validates every Parquet file before walking the rows. The
+datasets serve separate training and evaluation roles.
+
+| Local file | Use | Manifest |
+|---|---|---|
+| `seeker-3.parquet` | Timing, validation and reserved search questions | [OpenSeeker](recheck_cases.json) |
+| `smith-0.parquet` | Coding tool histories with separate owners | [SWE-smith](smith_cases.json) |
+| `du-train.parquet` | Training passages from DuReader Robust | [Web fit](web_fit_inputs.json) |
+| `seeker-5.parquet` | Reserved multibyte search questions | [Transfer](nonascii_cases.json) |
+| `squad-train.parquet` | Training passages from SQuAD | [Passage fit](passage_inputs.json) |
+
+Use the [cache environment](../cache/README.md) with tiktoken 0.14.0,
+Python tokenizers 0.22.2 and PyArrow. For a separate source of
+previously collected data, put the data checkout's `lab` directory
+before the current top-level `lab` in the Python search path when
+labeling. This locates the historical tokenizer assets.
+
+```sh
+export PYTHONPATH="$PWD/lab/agent:$PWD/lab/cache:$PWD/lab/climb:$TOCOLO_LIGHT_DATA/lab:$PWD/lab:$PYTHONPATH"
+export CARGO_NET_OFFLINE=true HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+export RAYON_NUM_THREADS=1
+jobs=16
+```
+
+## Reserve cases and prepare the direct comparisons
+
+Use the scaled scorer for the linked cost trial. The recheck script
+checks its source bytes against `8995699` and assembles the control from
+`7317016`. Any historical checkout needed for this experiment must
+have both Git objects. A worker used for an older result can be bound
+to the previous source even after the new code is checked out.
+
+```sh
+python3 lab/agent/recheck_cases.py select
+python3 lab/agent/smith_cases.py
+python3 lab/agent/recheck.py build
+python3 lab/agent/recheck.py prepare --jobs "$jobs"
+python3 lab/agent/recheck.py check --jobs "$jobs"
+python3 lab/agent/sampling_probe.py run --jobs "$jobs"
+python3 lab/agent/web_fit.py prepare --jobs "$jobs"
+python3 lab/agent/web_fit.py fit --jobs "$jobs"
+python3 lab/agent/web_screen.py run --jobs "$jobs"
+python3 lab/agent/nonascii_cases.py
+python3 lab/agent/packet.py build
+python3 lab/agent/packet.py run --jobs "$jobs"
+python3 lab/agent/packet_time.py prepare --jobs 4
+python3 lab/agent/recheck_truth.py label validation --jobs "$jobs"
+python3 lab/agent/packet_eval.py run validation --jobs "$jobs"
+```
+
+## Development only
+
+The later searches used the validation results. Treat every gain
+observed here as exploratory. `structure_eval.py` compares measured
+estimates to a direct integer calculation on the original and zero-
+weight controls. The final worker separately checks the selected
+implementation. The [variance recipe](variance_base.json) was fixed
+before training with a penalty for differences between windows.
+
+```sh
+for step in prepare fit; do
+    python3 lab/agent/structure_fit.py "$step" --jobs "$jobs"
+done
+python3 lab/agent/structure_eval.py run --jobs "$jobs"
+for step in prepare fit; do
+    python3 lab/agent/passage_fit.py "$step" --jobs "$jobs"
+done
+python3 lab/agent/structure_eval.py run --passages --jobs "$jobs"
+python3 lab/agent/variance_fit.py fit --jobs "$jobs"
+python3 lab/agent/structure_eval.py run --variance --jobs "$jobs"
+python3 lab/agent/retention.py run --jobs "$jobs"
+python3 lab/agent/one_fit.py fit --jobs "$jobs"
+python3 lab/agent/one_eval.py run --jobs "$jobs"
+python3 lab/agent/alternate_fit.py fit --jobs "$jobs"
+python3 lab/agent/alternate_eval.py run --jobs "$jobs"
+python3 lab/agent/challenge.py prepare --jobs 4
+python3 lab/agent/positions.py run --jobs "$jobs"
+python3 lab/agent/corrections.py fit --jobs "$jobs"
+python3 lab/agent/corrections.py run --jobs "$jobs"
+```
+
+## Measure in isolation
+
+Stop development work for timing. Use the [cache observer](../climb/quiet.py)
+with a new log name and process visibility on this host. Set
+`MONITOR` to the stem of that log and keep any earlier logs for a
+resumed series on the same boot in `MONITOR_HISTORY`. Wait for 30
+seconds free of compilation and competing tests, and at most 15%
+load for the final three seconds. Discard any trial with a detected
+build, test, missing coverage or over 18% background utilization.
+The harness waits and retries. Use one of these timing commands at a
+time. Replay from the same work directory only when the pinned inputs,
+clock and executables still match. Previously accepted raw trials are
+reused, never appended to with a new executable.
+
+```sh
+python3 lab/agent/recheck.py measure
+python3 lab/agent/recheck_results.py
+python3 lab/agent/packet_time.py measure
+python3 lab/agent/challenge.py measure
+python3 lab/agent/tradeoff.py check
+```
+
+The linked [grouped test](RECHECK.md) adjusts for launch order. The
+two larger development screens use position-balanced orders for
+14 methods, followed by paired ratios of medians. Compare the results
+within each screen. The clocks and power state can change between
+screens. Process energy is macOS's estimate, including the measurement
+command overhead. A length-only control is averaged over repeated
+calls because it often completes inside one clock tick.
+
+## Final test
+
+For a replication with the original trial files, use the checked-in
+[tradeoff](TRADEOFF.md) and choice. Fresh clocks naturally differ. In
+a new study, `python3 lab/agent/tradeoff.py preview` writes the decision
+table, and `freeze` pins a choice without overwriting an existing one.
+For a new candidate,
+reserve new inputs before studying any new errors. Keep the locked
+split and selected pack hashes in the choice. A change to the choice
+invalidates the reference manifests. Do not run development commands
+alongside the last measurement.
+
+```sh
+python3 lab/agent/trial_source.py
+for panel in final coding smith transfer; do
+    python3 lab/agent/recheck_truth.py label "$panel" --jobs "$jobs"
+done
+python3 lab/agent/packet_eval.py run final --jobs "$jobs"
+python3 lab/agent/head_growth.py run --jobs "$jobs"
+python3 lab/agent/limits.py
+python3 lab/agent/head_cost.py prepare --jobs 4
+python3 lab/agent/head_cost.py measure
+```
+
+For error intervals, a whole question or issue contributes both
+renderings and all profiles to a single bootstrap draw. The cost and
+growth panels use the same first 32 histories per source with one
+rendering each. The full accuracy result uses many more requests.
+See [the paired test plan](HEAD_TO_HEAD.md) and [the context decisions](LIMITS.md).
+Use full tokenization to enforce a hard limit.
