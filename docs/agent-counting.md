@@ -1128,3 +1128,79 @@ Use exact counting when a missed overflow matters.
 
 [Calls and payloads by limit](../lab/agent/results/headroom/budgets.csv) ·
 [All possible remaining budgets](../lab/agent/results/headroom/windows.csv)
+
+## Does a fast update make the whole interaction faster?
+
+**It depends on the first count.** We measured the [original
+coefficients](../lab/agent/results/times.csv) on the first 32 coding
+histories. The middle history started with about 86 KB and a typical
+update added 2,601 bytes. Results below are medians of 11 first-pass
+averages, with 256 updates or 32 final requests per rotation. We
+checked accuracy on those same histories. Larger accuracy panels
+elsewhere on this page include different requests.
+
+### Starting a new session
+
+| GPT-5.5, history and eight additions | Time per session | Growth error | Running total error |
+|---|---:|---:|---:|
+| Full Tocolo exact stream | 340 µs | 0% | 0% |
+| Get exact count with Tocolo, then Light | 228 µs | 2.20% | 0.16% |
+| Light reads every byte of the history and additions | 23.4 µs | 2.20% | 1.67% |
+| Light samples the history and reads every addition | 10.9 µs | 2.20% | 1.98% |
+
+The time column includes prefix work. We add the cost of an exact
+prefix count when it would be needed, using the same rotation's
+Tocolo measurement. All counters have already been constructed.
+The last column measures running totals after all individual
+updates. A good starting count reduces errors in those totals
+without improving the estimate of a new tool response.
+
+Across the five profiles, paying to get an exact starting count left
+**1.47–1.63×** speed over Tocolo's stream. Estimating it instead gave
+**29.4–32.9×**. That choice pushed Gemma 4 running error to 5.27%,
+even though growth error remained below 4% in every profile.
+If exact counts are required and the initial text needs processing
+anyway, start the full stream and keep it.
+
+### After the history is ready
+
+| GPT-5.5, each additional turn | Time | Process energy | Growth error |
+|---|---:|---:|---:|
+| Recount the request with full Tocolo | 198 µs | 2,411 µJ | 0% |
+| Recount with sampled Tocolo | 135 µs | 1,688 µJ | 31.34% |
+| Maintain full Tocolo's exact stream | 16.5 µs | 58.4 µJ | 0% |
+| Encode only the addition with Tokenizers 1.0 | 12.3 µs | 75.7 µJ | 0% here |
+| Light v3 stream | 3.95 µs | 13.6 µJ | 4.20% |
+| Recompute a new Pair128 sample | 3.27 µs | 11.2 µJ | 61.89% |
+| **Rolling Pair128 with a known starting count** | **0.652 µs** | **1.92 µJ** | **2.20%** |
+| Add bytes ÷ 4 | 0.0049 µs | 0.037 µJ | 14.96% |
+
+A rolling update took **0.61–0.70 µs** across five profiles, giving
+25.1–26.1× speed and 29–47× lower estimated process energy than a
+full exact stream. Complete additions happened to tokenize cleanly
+on their own here. [Splitting additions into smaller pieces](#estimating-what-changed)
+breaks that assumption. A new sample of the whole context is a poor
+way to measure changes, for either sampled counter.
+
+### One final request
+
+On the same GPT-5.5 histories, initialized counters saw each final
+request for the first time. Tokenizers 1.0 took 405 µs to produce
+IDs. Full Tocolo took 255 µs to count and sampled Tocolo took 179 µs
+with 0.46% error. Pair128 took 7.72 µs with 1.86% error. It exceeded
+30× speed against exact counting on all five profiles, but **Gemma 4
+missed the joint target** at 5.011% weighted error. Counting Unicode
+scalars and dividing by four cost 5.62 µs with 13.84% error. Reading
+a stored UTF-8 byte length and dividing by four cost just 2.6 ns
+with 13.79% error.
+
+The empty-command measurement on the byte shortcut was 0.026 µJ per
+update, close to the raw reading. Keep energy estimates near this floor
+in perspective. For longer requests Tocolo can do work in parallel.
+On GPT-5.5 its 255 µs wall time involved 807 µs of CPU time and
+2,195 µJ. Tokenizers used 405 µs of CPU time and 2,685 µJ. These are
+macOS estimates for the process, including all its threads and the
+measurement interface. Wall time excludes the interface.
+
+[Procedure](../lab/agent/README.md#timing) ·
+[CPU checks for these 110 rotations](../lab/agent/results/guard.csv)
