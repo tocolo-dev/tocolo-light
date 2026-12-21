@@ -10,6 +10,7 @@ import packet_time
 import pair_check
 import recheck_cases as cases
 import recheck_truth as labels
+import trial_source
 from adapt_inputs import read
 from build import digest
 from cache_lab import csv_out
@@ -30,8 +31,26 @@ def layout_names(panel):
     return tuple(dict.fromkeys((*CONTROLS, "before", "after", "calibrated", choice)))
 
 
-def score(i, folder):
+def score(i, folder, panel):
     file = folder / "text.json"
+    if panel != "validation":
+        binary = folder / "text.bin"
+        # A locked test compares just the selected scorer and controls.
+        # Verify the compiled selection against direct, per-position division.
+        before, after, selected = (
+            pair_check.values(trial_source.EXE, [file], i, k)
+            for k in ("before", "after", "chosen")
+        )
+        np.testing.assert_array_equal(before, after)
+        old = trial_source.recipes()["before"]
+        np.testing.assert_array_equal(before, trial_source.direct(i, binary, old))
+        ref = {"fit": packet.PACK, "layout": "calibrated"}
+        calibrated = pair_check.values(packet.EXE, [file], i, "calibrated")
+        np.testing.assert_array_equal(calibrated, trial_source.direct(i, binary, ref))
+        np.testing.assert_array_equal(
+            selected, trial_source.direct(i, binary, trial_source.choice())
+        )
+        return np.column_stack([before, after, calibrated, selected])
     raw = packet.verify(i, [folder / "text.bin"])
     before = pair_check.values(packet.EXE, [file], i, "before")
     after = pair_check.values(packet.EXE, [file], i, "after")
@@ -45,6 +64,8 @@ def dest(panel, f):
 
 def generate(panel, jobs):
     assert read(packet.CHECK) == packet.signature()
+    if panel != "validation":
+        trial_source.verified()
     out = BASE / panel
     out.mkdir(exist_ok=True, parents=True)
     names = layout_names(panel)
@@ -63,15 +84,19 @@ def generate(panel, jobs):
                 ]
             )
             controls = [y, sampled, *[np.broadcast_to(v, y.shape) for v in lengths.T]]
-            values = np.stack(list(pool.map(partial(score, folder=path), EXACT)))
-            assert values.shape == (*y.shape, len(packet.METHODS))
+            values = np.stack(
+                list(pool.map(partial(score, folder=path, panel=panel), EXACT))
+            )
+            methods = (
+                packet.METHODS
+                if panel == "validation"
+                else ("before", "after", "calibrated", "chosen")
+            )
+            assert values.shape == (*y.shape, len(methods))
             a = np.stack(
                 [
                     *controls,
-                    *[
-                        values[:, :, packet.METHODS.index(k)]
-                        for k in names[len(controls) :]
-                    ],
+                    *[values[:, :, methods.index(k)] for k in names[len(controls) :]],
                 ],
                 axis=-1,
             )
@@ -84,6 +109,11 @@ def generate(panel, jobs):
 
 def signature(panel):
     return {
+        **(
+            {}
+            if panel == "validation"
+            else {"selected_build": digest(trial_source.CHECK)}
+        ),
         "plan": digest(packet_time.PLAN),
         "choice": None if panel == "validation" else digest(labels.CHOICE),
         "build": digest(packet.CHECK),
