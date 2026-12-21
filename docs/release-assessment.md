@@ -1,9 +1,9 @@
 # When is Tocolo Light worth using?
 
-> **Follow-up.** The [first-pass study](first-pass.md) compares the 36 MiB
-> estimator with a 2.06 MiB alternative and smaller scoring tables. It
-> measures setup and the cost of returning after other memory traffic.
-> The four earlier draws and their original recommendations follow.
+> **Follow-up.** The [current recommendation](first-pass.md#would-i-release-light)
+> covers the 128 KiB Pair128 scorer, [growing requests](agent-counting.md)
+> and the cost of checking estimates with an exact tokenizer. The four
+> earlier draws and their original recommendations follow.
 
 **Use full Tocolo by default. Hold off on publishing separate Light packages across languages.** A developer who already has the right tokenizer can get an exact count for a few extra microseconds on average in the mixed prompt test. For a limit, use `fits`. For a large collection, benchmark full Tocolo's batch and sampling APIs first. Keep [Segmented](../src/v3/segmented.rs) in the Rust experiment for processes that can skip most exact counts. The [long-context test](#long-contexts-where-the-time-savings-matter-most) gives the strongest reason to keep the work.
 

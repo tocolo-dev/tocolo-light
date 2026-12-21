@@ -1010,3 +1010,51 @@ measure a language binding or WebAssembly.
 [Per-stage counts](../lab/cache/results/guard.csv) ·
 [Stricter load check](../lab/cache/results/sensitivity.csv) ·
 [Reproduction guide](../lab/cache/README.md)
+
+## Would I release Light?
+
+**Keep the Rust experiment separate and defer general publication.**
+There is a reason for the estimator to exist. It gives a caller an
+inexpensive number each time an agent adds a tool result, and can
+preview many different continuations of one history. A service that
+already maintains an exact Tocolo stream should usually keep it for
+context limits. The [budget benchmark](agent-counting.md#do-fewer-budget-checks-actually-save-time)
+shows how occasional full rechecks can absorb nearly all the saving.
+
+* **One final prompt.** Use full Tocolo with a supported exact
+  tokenizer. Include chat framing, tool definitions and provider
+  overhead. Account for images and audio separately. These studies
+  cover raw text only.
+* **Many candidate texts.** On the eighth draw's GPT-5.5 forum posts,
+  replacing one million exact counts with Pair128 would save about
+  **4.2 seconds of serial work and 23 joules** at the observed rates.
+  One replacement saves about **4.2 microseconds**. These are
+  extrapolations from an initialized counter on one Mac. For a pipeline
+  that checks the finalists exactly, use the [filtering results](#what-if-the-application-still-needs-exact-answers)
+  and count how often the estimate discards a useful item.
+* **A growing request.** If the prefix is unchanged, start with its
+  known count, or [estimate it once](agent-counting.md#what-if-the-first-count-is-missing).
+  Keep a checkpoint and score every additional byte. This avoids
+  repeatedly estimating the same long prefix. Use the same family
+  throughout and rebuild after an edit.
+
+I would offer one counter with two operations, a one-shot estimate
+and a running update. Select the model family once. One universal
+answer [cannot meet the target](#can-one-answer-serve-every-tokenizer)
+across all tested families. Keep the sampling budget internal. A few
+methods that won time on coding traffic [lost accuracy on search](agent-counting.md#can-we-cap-the-work-at-two-or-four-kib).
+
+Before shipping, repeat the end-to-end comparison on an independent
+CPU and an actual application. Check tokenizer versioning, weight
+provenance and redistribution terms. One experimental pack holds
+128 KiB of scores plus an eight-byte header. A real distribution
+would need a way to select, verify and update the right pack. The
+local package still includes the older Light tables and excludes
+experimental packs.
+
+Keep one Rust implementation. For a native binding, borrow suitable
+buffers and consider batch calls. For a browser, measure conversion
+and transfer separately. Copying and encoding the whole request on
+every update can easily dominate scoring its last few bytes. A Rust
+consumer has no WebAssembly dependency. Existing defaults and bindings
+are unchanged.

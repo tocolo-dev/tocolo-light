@@ -1501,7 +1501,7 @@ coding subset. This comparison adds accuracy results only.
 
 ## Does full Tocolo catch up by sampling longer requests?
 
-**It closes some of the gap.** In the [earlier 32-turn study](#can-the-same-pair128-loop-learn-from-tool-output)
+**It closes some of the gap.** In the [earlier 32-turn study](#can-one-set-of-scores-handle-coding-agents-better)
 we timed the first 32 held-out issues with the first fit for tool
 results (`floor-all-4`). This panel has a median final request of
 180,785 bytes, with **29 of 32 above 128 KiB**. Sampled Tocolo was

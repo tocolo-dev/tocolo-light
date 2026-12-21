@@ -7,6 +7,10 @@ many candidates or previewing long contexts. The Rust-only
 for one tokenizer family. Packs stay local. Existing defaults and bindings
 are unchanged.
 
+[When Light is worth using](docs/first-pass.md#would-i-release-light) ·
+[Try a growing request in Rust](docs/agent-counting.md#try-a-growing-request-locally) ·
+[Compare the same inputs](docs/agent-counting.md#how-to-compare-the-timings)
+
 For [growing agent requests](docs/agent-counting.md), keep a checkpoint
 and count just the new text. Across [19 tokenizer profiles](docs/agent-counting.md#does-one-training-recipe-work-for-19-profiles)
 on 128 held-out coding issues, weighted error on new tokens was 1.28%
