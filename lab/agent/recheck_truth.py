@@ -8,6 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 
 import compare
+import nonascii_cases
 import numpy as np
 import pair_check
 import recheck_cases as cases
@@ -22,7 +23,8 @@ from truth import ROUTES
 
 CHOICE = HERE / "recheck_choice.json"
 BASE = cases.BASE / "truth"
-PANELS = ("validation", "final", "coding", "smith")
+PANELS = ("validation", "final", "coding", "smith", "transfer")
+ADDITIONAL = {"smith": smith_cases, "transfer": nonascii_cases}
 
 
 def folder(panel, f):
@@ -34,10 +36,11 @@ def open_set(panel):
     if panel != "validation":
         assert read(CHOICE)["split"] == digest(cases.META)
         assert read(CHOICE)["transfer"] == digest(smith_cases.META)
+        assert read(CHOICE)["nonascii"] == digest(nonascii_cases.META)
 
 
 def manifest(panel):
-    return smith_cases.META if panel == "smith" else cases.META
+    return ADDITIONAL.get(panel, cases).META
 
 
 def texts(panel, f):
@@ -52,7 +55,11 @@ def texts(panel, f):
 
 
 def prepare(panel, f):
-    rows = smith_cases.episodes(f) if panel == "smith" else cases.episodes(panel, f)
+    rows = (
+        ADDITIONAL[panel].episodes(f)
+        if panel in ADDITIONAL
+        else cases.episodes(panel, f)
+    )
     data = folder(panel, f)
     data.mkdir(parents=True, exist_ok=True)
     with (data / "text.bin").open("wb") as out, (data / "text.json").open("wb") as js:
@@ -89,8 +96,8 @@ def label(job):
 
 
 def population(panel):
-    if panel == "smith":
-        return read(smith_cases.META)["inputs"]["records"]["sizes"]["issues"]
+    if panel in ADDITIONAL:
+        return read(manifest(panel))["inputs"]["records"]["sizes"]["issues"]
     return read(cases.META)["splits"][panel]["records"]["sizes"]["issues"]
 
 

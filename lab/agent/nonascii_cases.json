@@ -1,0 +1,72 @@
+{
+  "plan": "45ce1e3aa58e397e3a9314e509ef5e5d76ce858d0d15230b006ae2472deeb38e",
+  "previous": "78d79c7ce37e47bc78fece69b0170075dedac975f9ec7f21b865af9491e0ee65",
+  "training": "2bd4c075b258267c5a4c9020b6b81fd0fbfba570040022c3ee9f0ab2c130542e",
+  "url": "https://huggingface.co/datasets/PolarSeeker/OpenSeeker-v1-Data/resolve/4354b22a7f2119d668785c8a90e9eafcfaffbd7f/default/train/0005.parquet",
+  "sha": "3d6b2e33f59c0da2cdfd5c127315bd1b8f14feb185b7272346ea8320ed660ab6",
+  "inventory": {
+    "character_mix": 607,
+    "length": 196,
+    "steps": 230,
+    "eligible": 814
+  },
+  "inputs": {
+    "indices": "ba20e1580b0e92a3b9d92b901a25719d671f964d0b746f92b021cd1a6362d827",
+    "records": {
+      "sha": "db784750d01773257576f8011d159b4e29b8501e4213de136af5ca1af0602df4",
+      "sizes": {
+        "issues": 512,
+        "prefix_bytes": {
+          "min": 65729,
+          "median": 256590.5,
+          "p95": 643186,
+          "max": 979718,
+          "total": 148692628
+        },
+        "added_bytes": {
+          "min": 420,
+          "median": 5197.0,
+          "p95": 10371,
+          "max": 26906,
+          "total": 23738389
+        },
+        "end_bytes": {
+          "min": 104017,
+          "median": 298559.5,
+          "p95": 699656,
+          "max": 1049524,
+          "total": 172431017
+        },
+        "over_128k": 476
+      }
+    },
+    "plain": {
+      "sha": "46d697ee95dd93a5a7fea9c42998d641c99ccd045c8dbd5529dd0d49b7240b8e",
+      "sizes": {
+        "issues": 512,
+        "prefix_bytes": {
+          "min": 64617,
+          "median": 251601.0,
+          "p95": 631471,
+          "max": 964190,
+          "total": 146015281
+        },
+        "added_bytes": {
+          "min": 368,
+          "median": 5099.0,
+          "p95": 10210,
+          "max": 26567,
+          "total": 23304937
+        },
+        "end_bytes": {
+          "min": 102048,
+          "median": 293348.0,
+          "p95": 683828,
+          "max": 1032830,
+          "total": 169320218
+        },
+        "over_128k": 474
+      }
+    }
+  }
+}

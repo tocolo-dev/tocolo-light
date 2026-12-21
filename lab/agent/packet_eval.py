@@ -210,7 +210,7 @@ def resample(panel, seed):
 
 
 def evaluate(stage, jobs, report):
-    panels = ("validation",) if stage == "validation" else ("final", "coding", "smith")
+    panels = ("validation",) if stage == "validation" else labels.PANELS[1:]
     out = packet.OUTPUT / stage
     results = []
     detail = []
