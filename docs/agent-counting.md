@@ -451,6 +451,25 @@ as plain rolling with a known prefix and no reserve. In this replay
 a 1% reserve caught all of them. Starting from a sampled prefix missed
 30 with that reserve. These decisions depend on the chosen budgets.
 
+### What did the fallback cost?
+
+On [all 1,024 turns](../lab/agent/results/repetition/times.csv) plain
+rolling took 438–456 ns with estimated process energy of 1.83–2.06 µJ.
+The warning alone took 452–492 ns including the rolling update. It
+added 11.6% to median relative time across the five profiles, above
+the 10% allowance, with almost unchanged median energy. Since it never
+fired, its exact fallback costs cannot be inferred from this test.
+
+Using a separate exact count for every addition of 16 KiB or more
+took 3.68–4.55 µs and 12.8–21.5 µJ per turn averaged over the panel.
+That was only 2.69–3.19× faster than an exact stream. Loading the full
+counter with that policy also brought initial setup to 9.1–50.6 ms
+versus 51–62 µs for plain rolling. These setup costs are separate
+from the per-turn measurements. **Keep both rules out of the library.**
+
+[Repetition test plan](../lab/agent/WARNING.md) ·
+[CPU checks](../lab/agent/results/repetition/guard.csv)
+
 ## How much evidence do the first four panels give us?
 
 Taken together, these panels contain 512 different coding issues,
