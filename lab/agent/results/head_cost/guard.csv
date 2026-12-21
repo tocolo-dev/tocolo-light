@@ -1,0 +1,2 @@
+stage,accepted,discarded,within15,pre_peak,background_peak,host_peak,preceding_background,max_gap_s,builders_peak,other_tests_peak,median_background,monitored_s
+agentlab/head_cost/runs,128,27,0,0.1489,0.1791,0.2356,0.3743,0.32374,0,0,0.045485,262.845
