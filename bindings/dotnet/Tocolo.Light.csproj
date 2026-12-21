@@ -4,7 +4,10 @@
     <Version>0.1.0</Version>
     <PackageId>Tocolo.Light</PackageId>
     <Authors>Tocolo Light contributors</Authors>
-    <Description>Raw-text token estimation with the Tocolo Light native library.</Description>
+    <Description>Fast offline token estimation for UTF-8 text, chat messages, and media metadata.</Description>
+    <PackageProjectUrl>https://tocolo-dev.github.io/tocolo-light/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/tocolo-dev/tocolo-light</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

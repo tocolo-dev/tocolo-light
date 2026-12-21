@@ -121,7 +121,10 @@ def wheel(abi3=False):
         f"""Metadata-Version: 2.4
 Name: tocolo-light
 Version: {VERSION}
-Summary: Model-aware offline token estimates for raw text
+Summary: Fast offline token estimates for UTF-8 text, chat messages, and multimodal metadata
+Home-page: https://tocolo-dev.github.io/tocolo-light/
+Project-URL: Repository, https://github.com/tocolo-dev/tocolo-light
+Project-URL: Documentation, https://github.com/tocolo-dev/tocolo-light/tree/main/docs
 License-Expression: MIT
 License-File: LICENSE
 License-File: NOTICE

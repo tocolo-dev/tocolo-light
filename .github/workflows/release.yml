@@ -1,0 +1,85 @@
+name: Release & GitHub Pages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build-native:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build native archive and Python wheels
+        shell: bash
+        run: |
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            python scripts/package.py --only python
+            python scripts/package.py --only native
+          else
+            python scripts/package.py --only python --abi3
+            python scripts/package.py --only native
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/*
+
+  build-web-and-crate:
+    name: Build WASM, npm, Crate & Pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build npm tarball, WASM, playground, and .crate
+        run: |
+          cargo package --locked
+          python scripts/test_crate.py
+          python scripts/package.py --only js
+          cp target/package/tocolo-light-*.crate dist/
+          mkdir -p _site
+          cp site/index.html _site/index.html
+          cp dist/tocolo-light.html _site/playground.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-web-crate
+          path: dist/*
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    name: Deploy GitHub Pages
+    needs: build-web-and-crate
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

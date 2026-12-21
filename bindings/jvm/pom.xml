@@ -6,6 +6,16 @@
   <version>0.1.0</version>
   <name>Tocolo Light</name>
   <description>JVM bindings for the Tocolo Light native library</description>
+  <url>https://tocolo-dev.github.io/tocolo-light/</url>
+  <licenses>
+    <license>
+      <name>MIT License</name>
+      <url>https://opensource.org/licenses/MIT</url>
+    </license>
+  </licenses>
+  <scm>
+    <url>https://github.com/tocolo-dev/tocolo-light</url>
+  </scm>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

@@ -2,6 +2,12 @@
   "name": "tocolo-light",
   "version": "0.1.0",
   "description": "Fast, offline model-aware token estimates for Node and the browser",
+  "homepage": "https://tocolo-dev.github.io/tocolo-light/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tocolo-dev/tocolo-light.git"
+  },
+  "keywords": ["tokens", "tokenizer", "llm", "wasm", "offline", "estimation"],
   "license": "MIT",
   "type": "module",
   "exports": {
