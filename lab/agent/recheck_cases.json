@@ -1,0 +1,261 @@
+{
+  "source": "https://huggingface.co/datasets/PolarSeeker/OpenSeeker-v1-Data/resolve/4354b22a7f2119d668785c8a90e9eafcfaffbd7f/default/train/0003.parquet",
+  "sha": "f36a2ab09601191b75ec6be946900a8b402025ca3c8f4fdbb07ec15051ac65a2",
+  "steps": 8,
+  "plan": "7566e2da3481bb129e4e826a62a6c737b3199efec8221f828d7000b719a57a4d",
+  "prior": "300002126e71858e63840bc82fb587bdf4d2c3d19b59f99871a2c7c5f85aa401",
+  "coding": "95cec46861cc6191d34f81781b91dc825370ac0b319902a771a1eb1ddc49b4bd",
+  "training": [
+    "566df37552fe253c0497a1552c6b992bc85d88a2dd1b3dd14ddfb643df937ab1",
+    "1b66434340cd6113a21de94443ecf03e728a2898a1a2624cbe02e9f66e5f536a"
+  ],
+  "coding_stats": {
+    "excluded_key": 1770,
+    "steps": 149,
+    "length": 62,
+    "eligible": 37
+  },
+  "search_stats": {
+    "steps": 264,
+    "length": 265,
+    "eligible": 1592
+  },
+  "splits": {
+    "coding": {
+      "indices": "22063ed62f69e17fca276ea0a298da65b32bffa531c615a30b08c821afc2217c",
+      "records": {
+        "sha": "d3beb8fcfef89412f5e5dd2d2b06f34d0ff3f2594d342e87a09186895cba8418",
+        "sizes": {
+          "issues": 37,
+          "prefix_bytes": {
+            "min": 33283,
+            "median": 46863,
+            "p95": 64014,
+            "max": 64647,
+            "total": 1831628
+          },
+          "added_bytes": {
+            "min": 501,
+            "median": 1441.5,
+            "p95": 5637,
+            "max": 31772,
+            "total": 705086
+          },
+          "end_bytes": {
+            "min": 42885,
+            "median": 68017,
+            "p95": 103813,
+            "max": 120902,
+            "total": 2536714
+          },
+          "over_128k": 0
+        }
+      },
+      "plain": {
+        "sha": "81cdc3ee554c1d1d8d7377107820ead03f7e4a05a5ef06a308f2f325a443d7bc",
+        "sizes": {
+          "issues": 37,
+          "prefix_bytes": {
+            "min": 32135,
+            "median": 45718,
+            "p95": 62242,
+            "max": 62692,
+            "total": 1764195
+          },
+          "added_bytes": {
+            "min": 475,
+            "median": 1377.0,
+            "p95": 5430,
+            "max": 30405,
+            "total": 677143
+          },
+          "end_bytes": {
+            "min": 41406,
+            "median": 65333,
+            "p95": 99710,
+            "max": 116236,
+            "total": 2441338
+          },
+          "over_128k": 0
+        }
+      }
+    },
+    "timing": {
+      "indices": "14c177ae62ad8926645126ff7119c664f39230cd43d37565c7c5286c96795a43",
+      "records": {
+        "sha": "0f8f4effdf6eb6895bf86c6c18f2a66636955458857be9ca1d331c3f48ca17c9",
+        "sizes": {
+          "issues": 128,
+          "prefix_bytes": {
+            "min": 70537,
+            "median": 230084.5,
+            "p95": 516580,
+            "max": 778856,
+            "total": 32434534
+          },
+          "added_bytes": {
+            "min": 399,
+            "median": 4189.0,
+            "p95": 10623,
+            "max": 20564,
+            "total": 4991815
+          },
+          "end_bytes": {
+            "min": 110400,
+            "median": 271244.0,
+            "p95": 546728,
+            "max": 816553,
+            "total": 37426349
+          },
+          "over_128k": 121
+        }
+      },
+      "plain": {
+        "sha": "9cb7a4a39af1cebc8919f576c7ab09eba3dd374015e9b1d4c79626de3a34e97f",
+        "sizes": {
+          "issues": 128,
+          "prefix_bytes": {
+            "min": 68846,
+            "median": 222387.0,
+            "p95": 499664,
+            "max": 757979,
+            "total": 31484427
+          },
+          "added_bytes": {
+            "min": 333,
+            "median": 4072.5,
+            "p95": 10313,
+            "max": 20088,
+            "total": 4838916
+          },
+          "end_bytes": {
+            "min": 107410,
+            "median": 263172.5,
+            "p95": 528553,
+            "max": 794454,
+            "total": 36323343
+          },
+          "over_128k": 121
+        }
+      }
+    },
+    "validation": {
+      "indices": "37baecf93dcb1d3f6d3187f6ee9b18c76ce69041ad410613f730250624b58703",
+      "records": {
+        "sha": "d8b37f5e27adee8a6e9c14773038f036e49c62c46e044d18b2a92a70ba9d4c07",
+        "sizes": {
+          "issues": 256,
+          "prefix_bytes": {
+            "min": 66609,
+            "median": 217267.0,
+            "p95": 514648,
+            "max": 680379,
+            "total": 64901423
+          },
+          "added_bytes": {
+            "min": 433,
+            "median": 4021.5,
+            "p95": 11638,
+            "max": 120723,
+            "total": 10332267
+          },
+          "end_bytes": {
+            "min": 92101,
+            "median": 257705.0,
+            "p95": 557193,
+            "max": 716569,
+            "total": 75233690
+          },
+          "over_128k": 240
+        }
+      },
+      "plain": {
+        "sha": "7cc2e18a25d7501d949b01279d429eed14479e23afe263140713b448ed0bd4d5",
+        "sizes": {
+          "issues": 256,
+          "prefix_bytes": {
+            "min": 65124,
+            "median": 211828.5,
+            "p95": 497947,
+            "max": 660277,
+            "total": 62976050
+          },
+          "added_bytes": {
+            "min": 363,
+            "median": 3906.0,
+            "p95": 11319,
+            "max": 103583,
+            "total": 10006572
+          },
+          "end_bytes": {
+            "min": 89922,
+            "median": 250345.5,
+            "p95": 539557,
+            "max": 695263,
+            "total": 72982622
+          },
+          "over_128k": 237
+        }
+      }
+    },
+    "final": {
+      "indices": "b982ab49be346b52b75c09bb6e9994be0bb064aa9ff323f722db0ba201bf620a",
+      "records": {
+        "sha": "2489135e198cb56c55d5061bd68c5bdfd22556c6c2ae1ec93c7f542632fbe8ea",
+        "sizes": {
+          "issues": 512,
+          "prefix_bytes": {
+            "min": 66393,
+            "median": 221848.5,
+            "p95": 539994,
+            "max": 831498,
+            "total": 132694789
+          },
+          "added_bytes": {
+            "min": 375,
+            "median": 4077.0,
+            "p95": 12126,
+            "max": 30772,
+            "total": 20883800
+          },
+          "end_bytes": {
+            "min": 80491,
+            "median": 262261.5,
+            "p95": 570952,
+            "max": 916137,
+            "total": 153578589
+          },
+          "over_128k": 489
+        }
+      },
+      "plain": {
+        "sha": "60519e1b46c902d6c51d0071c190913c50e0062b3af51370a95d4c38a90149b7",
+        "sizes": {
+          "issues": 512,
+          "prefix_bytes": {
+            "min": 64279,
+            "median": 214551.5,
+            "p95": 523735,
+            "max": 810977,
+            "total": 128823562
+          },
+          "added_bytes": {
+            "min": 323,
+            "median": 3951.0,
+            "p95": 11895,
+            "max": 30194,
+            "total": 20269794
+          },
+          "end_bytes": {
+            "min": 77862,
+            "median": 255148.0,
+            "p95": 551495,
+            "max": 893269,
+            "total": 149093356
+          },
+          "over_128k": 488
+        }
+      }
+    }
+  }
+}
