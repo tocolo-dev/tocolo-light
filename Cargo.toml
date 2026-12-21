@@ -20,6 +20,7 @@ include = [
 [features]
 default = ["v3"]
 v3 = []
+universal-only = []
 
 [workspace]
 members = ["bindings/native", "lab/runner"]

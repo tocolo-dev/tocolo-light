@@ -24,6 +24,10 @@
     "./browser": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./universal": {
+      "types": "./index.d.ts",
+      "default": "./universal.js"
     }
   },
   "main": "./index.cjs",
@@ -32,6 +36,7 @@
   "files": [
     "index.js",
     "index.cjs",
+    "universal.js",
     "index.d.ts",
     "index.d.cts",
     "NOTICE"

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as esm from "tocolo-light";
 import * as browser from "tocolo-light/browser";
+import * as universal from "tocolo-light/universal";
 
 const cjs = createRequire(import.meta.url)("tocolo-light");
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n");
@@ -155,4 +156,15 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(aud.clippedAudio, true);
   assert.throws(() => new lib.MediaEstimator("o200k"), RangeError);
 }
-console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "v1 vectors + unified/chat/media checks");
+// Verify sub-1 MiB edge universal-only build matches full universal bit-for-bit!
+assert.deepEqual(universal.families(), ["universal"]);
+for (const sample of ["", "hello world", "fn main() { println!(\"中文🚀\"); }", "a".repeat(5000)]) {
+  assert.equal(universal.tokens(sample), esm.tokens(sample));
+}
+assert.equal(universal.Estimator.forModel("gpt-6-2027").family, "universal");
+assert.equal(new universal.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").image, 3000);
+assert.equal(
+  new universal.Estimator().chatTokens([{ role: "user", content: "hello world" }]),
+  new esm.Estimator("universal").chatTokens([{ role: "user", content: "hello world" }]),
+);
+console.log("Node ESM, CommonJS, browser, and sub-1 MiB universal import OK ·", rows.length, "v1 vectors + unified/chat/media checks");

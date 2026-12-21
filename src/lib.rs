@@ -36,19 +36,19 @@ mod groups;
 pub mod media;
 #[cfg(target_arch = "wasm32")]
 mod pairs;
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 mod runs;
 mod sample;
 mod scan;
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 pub mod v3;
 #[cfg(target_arch = "wasm32")]
 mod weights;
 
 pub use crate::chat::{CHAT_METHOD, ChatOverhead, Message, TOOL_METHOD, Tool, ToolOverhead};
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 pub use crate::chat::{ChatEstimate, FitPlan};
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 pub use crate::v3::{
     AVERAGED_METHOD, ByteStream, ChunkOptions, Chunks, ChunksWith, Estimator, Fragment, JoinError,
     METHOD, Mode, Profile, SplitBoundary, Stream, TokenRange, UNIVERSAL_INDEX, Utf8StreamError,
@@ -144,7 +144,7 @@ impl Family {
 }
 
 /// A raw-text estimate. This excludes all request framing, tools and media.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Estimate<M = Mode, F = Profile> {
     /// Estimated number of tokens. Zero for empty text.
@@ -164,7 +164,7 @@ pub struct Estimate<M = Mode, F = Profile> {
 }
 
 /// A raw-text estimate. This excludes all request framing, tools and media.
-#[cfg(not(feature = "v3"))]
+#[cfg(not(any(feature = "v3", feature = "universal-only")))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Estimate<M = v1::Mode, F = Family> {
     /// Estimated number of tokens. Zero for empty text.

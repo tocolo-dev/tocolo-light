@@ -126,7 +126,7 @@ impl Run {
             Self::Byte(b) => bytes.iter().all(|&c| c == b),
         }
     }
-    #[cfg(feature = "v3")]
+    #[cfg(any(feature = "v3", feature = "universal-only"))]
     pub(crate) fn for_rate(rate: i16, len: usize) -> u64 {
         let numerator = (i64::from(rate) * 768 + SCALE / 2) / SCALE;
         (numerator as u128 * len as u128)

@@ -204,8 +204,28 @@ def native():
 
 def javascript():
     flags = os.environ.get("RUSTFLAGS", "") + " -C link-arg=--export=__heap_base"
+    # Build the sub-1 MiB edge universal-only WASM (~760 KiB raw / ~380 KiB gz)
+    # for Cloudflare Workers Free Tier, Vercel Edge, and lightweight frontends!
+    cargo(
+        "--profile",
+        "wasm",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "tocolo-light-native",
+        "--no-default-features",
+        "--features",
+        "universal-only",
+        env={"RUSTFLAGS": flags.strip()},
+    )
+    u_wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
+    u_binary = u_wasm.read_bytes()
+    assert len(u_binary) < 1024 * 1024, (
+        f"universal-only WASM ({len(u_binary)} B) exceeds 1 MiB edge budget"
+    )
+    shutil.copyfile(u_wasm, DIST / f"tocolo-light-universal-{VERSION}.wasm")
     # Build the full v1+v3 WASM (~7.2 MiB, cleanly under V8's 8 MiB sync-compile cap)
-    # so Node (core.wasm), browser bundles (index.js), AND playground HTML all ship
+    # so Node, browser bundles (index.js), AND playground HTML all ship
     # full all-26 + Universal unified estimation synchronously!
     cargo(
         "--profile",
@@ -225,6 +245,9 @@ def javascript():
     browser = (src / "browser.js").read_text().replace(
         "__TOCOLO_LIGHT_WASM__", base64.b64encode(binary).decode()
     )
+    u_browser = (src / "browser.js").read_text().replace(
+        "__TOCOLO_LIGHT_WASM__", base64.b64encode(u_binary).decode()
+    )
     template = (ROOT / "examples/playground.html").read_text()
     examples = (ROOT / "examples/samples.json").read_text().replace("<", r"\u003c")
     html = template.replace("/* __ENGINE__ */", browser + js).replace(
@@ -241,6 +264,7 @@ def javascript():
             shutil.copyfile(src / filename, stage / filename)
         shutil.copyfile(src / "index.d.ts", stage / "index.d.cts")
         (stage / "index.js").write_text(browser + js + f"\nexport {names};\n")
+        (stage / "universal.js").write_text(u_browser + js + f"\nexport {names};\n")
         (stage / "index.cjs").write_text(
             (src / "node.cjs").read_text() + js + f"\nmodule.exports = {names};\n"
         )
@@ -293,6 +317,7 @@ def main():
         artifacts.append(javascript())
         artifacts.append(DIST / "tocolo-light.html")
         artifacts.append(DIST / f"tocolo-light-{VERSION}.wasm")
+        artifacts.append(DIST / f"tocolo-light-universal-{VERSION}.wasm")
     for path in artifacts:
         print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
 

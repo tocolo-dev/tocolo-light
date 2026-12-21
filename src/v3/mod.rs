@@ -47,7 +47,11 @@ pub const AVERAGED_METHOD: &str = "tocolo-light-v3-averaged";
 /// Stable profile index reserved for [`Profile::Universal`] in the v3 C ABI (`26`).
 pub const UNIVERSAL_INDEX: u8 = Family::NAMES.len() as u8;
 
+#[cfg(feature = "v3")]
 const ROWS: usize = Family::NAMES.len() + 1;
+#[cfg(not(feature = "v3"))]
+const ROWS: usize = 1;
+#[cfg(feature = "v3")]
 const FRONTIER_INDICES: [u8; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
 const PAIRS: usize = 1 << 16;
 const S4: usize = 1 << 16;
@@ -209,10 +213,19 @@ impl Profile {
     pub const fn from_index(index: u8) -> Option<Self> {
         if index == UNIVERSAL_INDEX {
             Some(Self::Universal)
-        } else if let Some(family) = Family::from_index(index) {
-            Some(Self::Family(family))
         } else {
-            None
+            #[cfg(feature = "v3")]
+            {
+                if let Some(family) = Family::from_index(index) {
+                    Some(Self::Family(family))
+                } else {
+                    None
+                }
+            }
+            #[cfg(not(feature = "v3"))]
+            {
+                None
+            }
         }
     }
 
@@ -221,7 +234,14 @@ impl Profile {
         if name.eq_ignore_ascii_case("universal") || name.eq_ignore_ascii_case("auto") {
             Ok(Self::Universal)
         } else {
-            Family::resolve(name).map(Self::Family)
+            #[cfg(feature = "v3")]
+            {
+                Family::resolve(name).map(Self::Family)
+            }
+            #[cfg(not(feature = "v3"))]
+            {
+                Err(UnknownModel)
+            }
         }
     }
 
@@ -233,7 +253,14 @@ impl Profile {
         if s.is_empty() || s.eq_ignore_ascii_case("universal") || s.eq_ignore_ascii_case("auto") {
             return Self::Universal;
         }
-        Family::resolve_loose(s).map_or(Self::Universal, Self::Family)
+        #[cfg(feature = "v3")]
+        {
+            Family::resolve_loose(s).map_or(Self::Universal, Self::Family)
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            Self::Universal
+        }
     }
 }
 
@@ -767,19 +794,31 @@ pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
             high: 0,
         };
     }
-    let counts = score_range_all11(text, mode);
-    let median = counts[0];
-    let mut low = median;
-    let mut high = median;
-    for &c in &counts[1..] {
-        if c < low {
-            low = c;
+    #[cfg(feature = "v3")]
+    {
+        let counts = range_kernel::score_range_all11(text, mode);
+        let median = counts[0];
+        let mut low = median;
+        let mut high = median;
+        for &c in &counts[1..] {
+            if c < low {
+                low = c;
+            }
+            if c > high {
+                high = c;
+            }
         }
-        if c > high {
-            high = c;
+        TokenRange { low, median, high }
+    }
+    #[cfg(not(feature = "v3"))]
+    {
+        let median = Estimator::universal().with_mode(mode).tokens(text);
+        TokenRange {
+            low: median,
+            median,
+            high: median,
         }
     }
-    TokenRange { low, median, high }
 }
 
 // =========================================================================
@@ -795,7 +834,13 @@ struct FamTables<'a> {
 impl<'a> FamTables<'a> {
     #[inline(always)]
     fn for_profile(profile: Profile) -> Self {
+        #[cfg(feature = "v3")]
         let idx = usize::from(profile.index());
+        #[cfg(not(feature = "v3"))]
+        let idx = {
+            let _ = profile;
+            0usize
+        };
         let row = &FAMS.0.as_chunks::<FAM_STRIDE>().0[idx];
         let (pair_s, four_s) = row.split_at(PAIRS);
         Self {
@@ -1493,616 +1538,359 @@ fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -
 
 // Lane 0 is Universal (row 26), lanes 1..=10 are FRONTIER_INDICES.
 // None of these 11 profiles use GLM variable_digits (16 | 22).
-const RANGE_LANES: usize = 11;
-const RANGE_IDX: [usize; RANGE_LANES] = [
-    UNIVERSAL_INDEX as usize,
-    FRONTIER_INDICES[0] as usize,
-    FRONTIER_INDICES[1] as usize,
-    FRONTIER_INDICES[2] as usize,
-    FRONTIER_INDICES[3] as usize,
-    FRONTIER_INDICES[4] as usize,
-    FRONTIER_INDICES[5] as usize,
-    FRONTIER_INDICES[6] as usize,
-    FRONTIER_INDICES[7] as usize,
-    FRONTIER_INDICES[8] as usize,
-    FRONTIER_INDICES[9] as usize,
-];
+#[cfg(feature = "v3")]
+mod range_kernel {
+    use super::*;
 
-struct RangeTables<'a> {
-    pairs: [&'a [u8; PAIRS]; RANGE_LANES],
-    fours: [&'a [u8; S4]; RANGE_LANES],
-}
+    const RANGE_LANES: usize = 11;
+    const RANGE_IDX: [usize; RANGE_LANES] = [
+        UNIVERSAL_INDEX as usize,
+        FRONTIER_INDICES[0] as usize,
+        FRONTIER_INDICES[1] as usize,
+        FRONTIER_INDICES[2] as usize,
+        FRONTIER_INDICES[3] as usize,
+        FRONTIER_INDICES[4] as usize,
+        FRONTIER_INDICES[5] as usize,
+        FRONTIER_INDICES[6] as usize,
+        FRONTIER_INDICES[7] as usize,
+        FRONTIER_INDICES[8] as usize,
+        FRONTIER_INDICES[9] as usize,
+    ];
 
-impl<'a> RangeTables<'a> {
-    #[inline]
-    fn load() -> Self {
-        let rows = FAMS.0.as_chunks::<FAM_STRIDE>().0;
-        let pair_at =
-            |k: usize| -> &'static [u8; PAIRS] { rows[RANGE_IDX[k]][..PAIRS].try_into().unwrap() };
-        let four_at =
-            |k: usize| -> &'static [u8; S4] { rows[RANGE_IDX[k]][PAIRS..].try_into().unwrap() };
-        Self {
-            pairs: core::array::from_fn(pair_at),
-            fours: core::array::from_fn(four_at),
-        }
+    struct RangeTables<'a> {
+        pairs: [&'a [u8; PAIRS]; RANGE_LANES],
+        fours: [&'a [u8; S4]; RANGE_LANES],
     }
 
-    #[inline(always)]
-    fn repeat_rate(lane: usize, b: u8) -> i16 {
-        let row = &REPEAT.0.as_chunks::<512>().0[RANGE_IDX[lane]];
-        let o = usize::from(b) * 2;
-        i16::from_le_bytes([row[o], row[o + 1]])
-    }
-
-    #[inline(always)]
-    fn add_pf_raw(&self, x: u32, sums: &mut [i64; RANGE_LANES]) {
-        let p0 = (x & 0xffff) as usize;
-        let p1 = ((x >> 8) & 0xffff) as usize;
-        let h = u64::from(x).wrapping_mul(MULT64);
-        let slot = (h >> 48) as usize;
-        let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
-        for k in 0..RANGE_LANES {
-            sums[k] += i64::from(self.pairs[k][p0])
-                + i64::from(self.pairs[k][p1])
-                + (mask & i64::from(self.fours[k][slot] as i8));
-        }
-    }
-
-    #[inline(always)]
-    fn add_pft_raw(&self, x: u32, tris: &[&[u8; S3]; RANGE_LANES], sums: &mut [i64; RANGE_LANES]) {
-        let p0 = (x & 0xffff) as usize;
-        let p1 = ((x >> 8) & 0xffff) as usize;
-        let h4 = u64::from(x).wrapping_mul(MULT64);
-        let s4 = (h4 >> 48) as usize;
-        let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
-        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-        let s3 = (h3 >> 49) as usize;
-        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        for k in 0..RANGE_LANES {
-            sums[k] += i64::from(self.pairs[k][p0])
-                + i64::from(self.pairs[k][p1])
-                + (m4 & i64::from(self.fours[k][s4] as i8))
-                + (m3 & i64::from(tris[k][s3] as i8));
-        }
-    }
-}
-
-#[inline]
-fn range_ends_pf(b: &[u8], body: usize, rt: &RangeTables<'_>) -> [i64; RANGE_LANES] {
-    let at = |i: usize| b.get(i).copied().unwrap_or(255);
-    let mut sums = [0i64; RANGE_LANES];
-    rt.add_pf_raw(u32::from_le_bytes([255, b[0], at(1), at(2)]), &mut sums);
-    let mut pairs = 1i64;
-    let mut idx = 2 * body + 2;
-    while idx < b.len() {
-        rt.add_pf_raw(
-            u32::from_le_bytes([b[idx - 1], b[idx], at(idx + 1), at(idx + 2)]),
-            &mut sums,
-        );
-        pairs += 1;
-        idx += 2;
-    }
-    let bias = 128 * pairs;
-    for s in &mut sums {
-        *s -= bias;
-    }
-    sums
-}
-
-#[inline]
-fn range_contiguous_pf(mut b: &[u8], rt: &RangeTables<'_>) -> [i64; RANGE_LANES] {
-    let mut sums = [0i64; RANGE_LANES];
-    let mut pairs = 0i64;
-    while b.len() >= 20 {
-        for j in 0..4 {
-            let w = load_u64(b, j * 4);
-            rt.add_pf_raw(w as u32, &mut sums);
-            rt.add_pf_raw((w >> 16) as u32, &mut sums);
-        }
-        pairs += 8;
-        b = &b[16..];
-    }
-    while let Some(w) = b.first_chunk::<4>() {
-        rt.add_pf_raw(u32::from_le_bytes(*w), &mut sums);
-        pairs += 1;
-        b = &b[2..];
-    }
-    let bias = 128 * pairs;
-    for s in &mut sums {
-        *s -= bias;
-    }
-    sums
-}
-
-#[inline]
-fn range_short_words(b: &[u8], rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
-    let n = b.len();
-    let mut pad = [255u8; SHORT + 16];
-    pad[8..8 + n].copy_from_slice(b);
-    let tri_rows = TRIS.0.as_chunks::<S3>().0;
-    let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
-    let word_rows = WORDS.0.as_chunks::<WORD_STRIDE>().0;
-    let words: [&[u8; WORD_STRIDE]; RANGE_LANES] =
-        core::array::from_fn(|k| &word_rows[RANGE_IDX[k]]);
-
-    let mut sums = [0i64; RANGE_LANES];
-    let mut seg = |s: usize, e: usize| {
-        let len = e - s;
-        let mut hit_mask = 0u16;
-        if len <= 16 {
-            let shift = 8 * 8usize.saturating_sub(len);
-            let head = load_u64(&pad, s + 8) & (u64::MAX >> shift);
-            let tail = load_u64(&pad, e) >> shift;
-            let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
-            let h = x.wrapping_mul(MULT64);
-            let h = h ^ (h >> 31);
-            let slot = (h >> 47) as usize;
-            let tag = ((h >> 20) & 0xff_ffff) as u32;
-            let o = slot * 3;
-            let stored = u32::from_le_bytes(WORD_TAGS.0[o..o + 4].try_into().unwrap()) & 0xff_ffff;
-            if stored == tag {
-                let byte_i = slot >> 1;
-                let nib_shift = 4 * (slot & 1);
-                for k in 0..RANGE_LANES {
-                    let nib = (words[k][byte_i] >> nib_shift) & 0xf;
-                    if nib != 0 {
-                        sums[k] += i64::from(nib) * 128;
-                        hit_mask |= 1 << k;
-                    }
-                }
+    impl<'a> RangeTables<'a> {
+        #[inline]
+        fn load() -> Self {
+            let rows = FAMS.0.as_chunks::<FAM_STRIDE>().0;
+            let pair_at = |k: usize| -> &'static [u8; PAIRS] {
+                rows[RANGE_IDX[k]][..PAIRS].try_into().unwrap()
+            };
+            let four_at =
+                |k: usize| -> &'static [u8; S4] { rows[RANGE_IDX[k]][PAIRS..].try_into().unwrap() };
+            Self {
+                pairs: core::array::from_fn(pair_at),
+                fours: core::array::from_fn(four_at),
             }
         }
-        if hit_mask == (1 << RANGE_LANES) - 1 {
-            return;
+
+        #[inline(always)]
+        fn repeat_rate(lane: usize, b: u8) -> i16 {
+            let row = &REPEAT.0.as_chunks::<512>().0[RANGE_IDX[lane]];
+            let o = usize::from(b) * 2;
+            i16::from_le_bytes([row[o], row[o + 1]])
         }
-        let win = &pad[s + 7..e + 10];
-        let p_first = u16::from_le_bytes([win[0], win[1]]) as usize;
-        let p_last = u16::from_le_bytes([win[len], win[len + 1]]) as usize;
-        let base_bias = -128 * (len as i64) + 64 * i64::from(e == n);
-        let mut acc = [0i64; RANGE_LANES];
-        let mut interior = [0i64; RANGE_LANES];
-        for k in 0..RANGE_LANES {
-            if (hit_mask & (1 << k)) == 0 {
-                acc[k] =
-                    i64::from(rt.pairs[k][p_first]) + i64::from(rt.pairs[k][p_last]) + base_bias;
+
+        #[inline(always)]
+        fn add_pf_raw(&self, x: u32, sums: &mut [i64; RANGE_LANES]) {
+            let p0 = (x & 0xffff) as usize;
+            let p1 = ((x >> 8) & 0xffff) as usize;
+            let h = u64::from(x).wrapping_mul(MULT64);
+            let slot = (h >> 48) as usize;
+            let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
+            for k in 0..RANGE_LANES {
+                sums[k] += i64::from(self.pairs[k][p0])
+                    + i64::from(self.pairs[k][p1])
+                    + (mask & i64::from(self.fours[k][slot] as i8));
             }
         }
-        for w in win[..len + 2].windows(4) {
-            let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+
+        #[inline(always)]
+        fn add_pft_raw(
+            &self,
+            x: u32,
+            tris: &[&[u8; S3]; RANGE_LANES],
+            sums: &mut [i64; RANGE_LANES],
+        ) {
+            let p0 = (x & 0xffff) as usize;
+            let p1 = ((x >> 8) & 0xffff) as usize;
             let h4 = u64::from(x).wrapping_mul(MULT64);
             let s4 = (h4 >> 48) as usize;
             let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
             let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
             let s3 = (h3 >> 49) as usize;
             let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-            let pi = ((x >> 8) & 0xffff) as usize;
+            for k in 0..RANGE_LANES {
+                sums[k] += i64::from(self.pairs[k][p0])
+                    + i64::from(self.pairs[k][p1])
+                    + (m4 & i64::from(self.fours[k][s4] as i8))
+                    + (m3 & i64::from(tris[k][s3] as i8));
+            }
+        }
+    }
+
+    #[inline]
+    fn range_ends_pf(b: &[u8], body: usize, rt: &RangeTables<'_>) -> [i64; RANGE_LANES] {
+        let at = |i: usize| b.get(i).copied().unwrap_or(255);
+        let mut sums = [0i64; RANGE_LANES];
+        rt.add_pf_raw(u32::from_le_bytes([255, b[0], at(1), at(2)]), &mut sums);
+        let mut pairs = 1i64;
+        let mut idx = 2 * body + 2;
+        while idx < b.len() {
+            rt.add_pf_raw(
+                u32::from_le_bytes([b[idx - 1], b[idx], at(idx + 1), at(idx + 2)]),
+                &mut sums,
+            );
+            pairs += 1;
+            idx += 2;
+        }
+        let bias = 128 * pairs;
+        for s in &mut sums {
+            *s -= bias;
+        }
+        sums
+    }
+
+    #[inline]
+    fn range_contiguous_pf(mut b: &[u8], rt: &RangeTables<'_>) -> [i64; RANGE_LANES] {
+        let mut sums = [0i64; RANGE_LANES];
+        let mut pairs = 0i64;
+        while b.len() >= 20 {
+            for j in 0..4 {
+                let w = load_u64(b, j * 4);
+                rt.add_pf_raw(w as u32, &mut sums);
+                rt.add_pf_raw((w >> 16) as u32, &mut sums);
+            }
+            pairs += 8;
+            b = &b[16..];
+        }
+        while let Some(w) = b.first_chunk::<4>() {
+            rt.add_pf_raw(u32::from_le_bytes(*w), &mut sums);
+            pairs += 1;
+            b = &b[2..];
+        }
+        let bias = 128 * pairs;
+        for s in &mut sums {
+            *s -= bias;
+        }
+        sums
+    }
+
+    #[inline]
+    fn range_short_words(b: &[u8], rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
+        let n = b.len();
+        let mut pad = [255u8; SHORT + 16];
+        pad[8..8 + n].copy_from_slice(b);
+        let tri_rows = TRIS.0.as_chunks::<S3>().0;
+        let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
+        let word_rows = WORDS.0.as_chunks::<WORD_STRIDE>().0;
+        let words: [&[u8; WORD_STRIDE]; RANGE_LANES] =
+            core::array::from_fn(|k| &word_rows[RANGE_IDX[k]]);
+
+        let mut sums = [0i64; RANGE_LANES];
+        let mut seg = |s: usize, e: usize| {
+            let len = e - s;
+            let mut hit_mask = 0u16;
+            if len <= 16 {
+                let shift = 8 * 8usize.saturating_sub(len);
+                let head = load_u64(&pad, s + 8) & (u64::MAX >> shift);
+                let tail = load_u64(&pad, e) >> shift;
+                let x =
+                    head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+                let h = x.wrapping_mul(MULT64);
+                let h = h ^ (h >> 31);
+                let slot = (h >> 47) as usize;
+                let tag = ((h >> 20) & 0xff_ffff) as u32;
+                let o = slot * 3;
+                let stored =
+                    u32::from_le_bytes(WORD_TAGS.0[o..o + 4].try_into().unwrap()) & 0xff_ffff;
+                if stored == tag {
+                    let byte_i = slot >> 1;
+                    let nib_shift = 4 * (slot & 1);
+                    for k in 0..RANGE_LANES {
+                        let nib = (words[k][byte_i] >> nib_shift) & 0xf;
+                        if nib != 0 {
+                            sums[k] += i64::from(nib) * 128;
+                            hit_mask |= 1 << k;
+                        }
+                    }
+                }
+            }
+            if hit_mask == (1 << RANGE_LANES) - 1 {
+                return;
+            }
+            let win = &pad[s + 7..e + 10];
+            let p_first = u16::from_le_bytes([win[0], win[1]]) as usize;
+            let p_last = u16::from_le_bytes([win[len], win[len + 1]]) as usize;
+            let base_bias = -128 * (len as i64) + 64 * i64::from(e == n);
+            let mut acc = [0i64; RANGE_LANES];
+            let mut interior = [0i64; RANGE_LANES];
+            for k in 0..RANGE_LANES {
+                if (hit_mask & (1 << k)) == 0 {
+                    acc[k] = i64::from(rt.pairs[k][p_first])
+                        + i64::from(rt.pairs[k][p_last])
+                        + base_bias;
+                }
+            }
+            for w in win[..len + 2].windows(4) {
+                let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                let h4 = u64::from(x).wrapping_mul(MULT64);
+                let s4 = (h4 >> 48) as usize;
+                let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+                let s3 = (h3 >> 49) as usize;
+                let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                let pi = ((x >> 8) & 0xffff) as usize;
+                for k in 0..RANGE_LANES {
+                    if (hit_mask & (1 << k)) == 0 {
+                        acc[k] += (m4 & i64::from(rt.fours[k][s4] as i8))
+                            + (m3 & i64::from(tris[k][s3] as i8));
+                        interior[k] += i64::from(rt.pairs[k][pi]);
+                    }
+                }
+            }
+            let last = &win[len - 1..len + 3];
+            let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
+            let h4 = u64::from(x_last).wrapping_mul(MULT64);
+            let s4 = (h4 >> 48) as usize;
+            let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+            let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
+            let s3 = (h3 >> 49) as usize;
+            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
             for k in 0..RANGE_LANES {
                 if (hit_mask & (1 << k)) == 0 {
                     acc[k] += (m4 & i64::from(rt.fours[k][s4] as i8))
                         + (m3 & i64::from(tris[k][s3] as i8));
-                    interior[k] += i64::from(rt.pairs[k][pi]);
+                    sums[k] += acc[k] + (interior[k] << 1);
                 }
             }
-        }
-        let last = &win[len - 1..len + 3];
-        let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
-        let h4 = u64::from(x_last).wrapping_mul(MULT64);
-        let s4 = (h4 >> 48) as usize;
-        let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
-        let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
-        let s3 = (h3 >> 49) as usize;
-        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        for k in 0..RANGE_LANES {
-            if (hit_mask & (1 << k)) == 0 {
-                acc[k] +=
-                    (m4 & i64::from(rt.fours[k][s4] as i8)) + (m3 & i64::from(tris[k][s3] as i8));
-                sums[k] += acc[k] + (interior[k] << 1);
-            }
-        }
-    };
+        };
 
-    let mut start = 0usize;
-    let mut mask0 = (spaces(load_u64(&pad, 8))
-        | (spaces(load_u64(&pad, 16)) << 8)
-        | (spaces(load_u64(&pad, 24)) << 16)
-        | (spaces(load_u64(&pad, 32)) << 24))
-        & !1;
-    if n > 32 {
-        mask0 |= (spaces(load_u64(&pad, 40)) << 32)
-            | (spaces(load_u64(&pad, 48)) << 40)
-            | (spaces(load_u64(&pad, 56)) << 48)
-            | (spaces(load_u64(&pad, 64)) << 56);
-    }
-    while mask0 != 0 {
-        let end = mask0.trailing_zeros() as usize;
-        mask0 &= mask0 - 1;
-        seg(start, end);
-        start = end;
-    }
-    if n > 64 {
-        let mut mask1 = spaces(load_u64(&pad, 72))
-            | (spaces(load_u64(&pad, 80)) << 8)
-            | (spaces(load_u64(&pad, 88)) << 16)
-            | (spaces(load_u64(&pad, 96)) << 24);
-        if n > 96 {
-            mask1 |= (spaces(load_u64(&pad, 104)) << 32)
-                | (spaces(load_u64(&pad, 112)) << 40)
-                | (spaces(load_u64(&pad, 120)) << 48)
-                | (spaces(load_u64(&pad, 128)) << 56);
+        let mut start = 0usize;
+        let mut mask0 = (spaces(load_u64(&pad, 8))
+            | (spaces(load_u64(&pad, 16)) << 8)
+            | (spaces(load_u64(&pad, 24)) << 16)
+            | (spaces(load_u64(&pad, 32)) << 24))
+            & !1;
+        if n > 32 {
+            mask0 |= (spaces(load_u64(&pad, 40)) << 32)
+                | (spaces(load_u64(&pad, 48)) << 40)
+                | (spaces(load_u64(&pad, 56)) << 48)
+                | (spaces(load_u64(&pad, 64)) << 56);
         }
-        while mask1 != 0 {
-            let end = 64 + mask1.trailing_zeros() as usize;
-            mask1 &= mask1 - 1;
+        while mask0 != 0 {
+            let end = mask0.trailing_zeros() as usize;
+            mask0 &= mask0 - 1;
             seg(start, end);
             start = end;
         }
-    }
-    seg(start, n);
-    core::array::from_fn(|k| ((sums[k] + 64) >> 7).clamp(1, n as i64) as u64)
-}
-
-#[inline]
-fn range_medium_pft(b: &[u8], rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
-    let n = b.len();
-    let tri_rows = TRIS.0.as_chunks::<S3>().0;
-    let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
-    let at = |i: usize| b.get(i).copied().unwrap_or(255);
-    let mut sums = [0i64; RANGE_LANES];
-    rt.add_pft_raw(
-        u32::from_le_bytes([255, b[0], at(1), at(2)]),
-        &tris,
-        &mut sums,
-    );
-    let mut count = 1i64;
-    let mut s = &b[1..];
-    while s.len() >= 12 {
-        let w0 = load_u64(s, 0);
-        let w1 = load_u64(s, 4);
-        rt.add_pft_raw(w0 as u32, &tris, &mut sums);
-        rt.add_pft_raw((w0 >> 16) as u32, &tris, &mut sums);
-        rt.add_pft_raw(w1 as u32, &tris, &mut sums);
-        rt.add_pft_raw((w1 >> 16) as u32, &tris, &mut sums);
-        count += 4;
-        s = &s[8..];
-    }
-    while let Some(w) = s.first_chunk::<4>() {
-        rt.add_pft_raw(u32::from_le_bytes(*w), &tris, &mut sums);
-        count += 1;
-        s = &s[2..];
-    }
-    let mut i = (count as usize) * 2;
-    while i < n {
-        let x = u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]);
-        rt.add_pft_raw(x, &tris, &mut sums);
-        count += 1;
-        i += 2;
-    }
-    let bias = 128 * count;
-    core::array::from_fn(|k| finish64(sums[k] - bias, n))
-}
-
-#[inline]
-fn range_run_all(run: Run, n: usize) -> [u64; RANGE_LANES] {
-    let b = match run {
-        Run::Digit => b'0',
-        Run::Byte(b) => b,
-    };
-    core::array::from_fn(|k| Run::for_rate(RangeTables::repeat_rate(k, b), n))
-}
-
-#[inline]
-fn range_unicode_run(text: &str, full_check: bool) -> Option<[u64; RANGE_LANES]> {
-    let first = text.chars().next()?;
-    let w = first.len_utf8();
-    let b = text.as_bytes();
-    let n = b.len();
-    if n != w {
-        let prefix = &b[..w];
-        if b.get(w..2 * w) != Some(prefix) || !n.is_multiple_of(w) || &b[n - w..] != prefix {
-            return None;
+        if n > 64 {
+            let mut mask1 = spaces(load_u64(&pad, 72))
+                | (spaces(load_u64(&pad, 80)) << 8)
+                | (spaces(load_u64(&pad, 88)) << 16)
+                | (spaces(load_u64(&pad, 96)) << 24);
+            if n > 96 {
+                mask1 |= (spaces(load_u64(&pad, 104)) << 32)
+                    | (spaces(load_u64(&pad, 112)) << 40)
+                    | (spaces(load_u64(&pad, 120)) << 48)
+                    | (spaces(load_u64(&pad, 128)) << 56);
+            }
+            while mask1 != 0 {
+                let end = 64 + mask1.trailing_zeros() as usize;
+                mask1 &= mask1 - 1;
+                seg(start, end);
+                start = end;
+            }
         }
-        if full_check {
-            if b[w..] != b[..n - w] {
+        seg(start, n);
+        core::array::from_fn(|k| ((sums[k] + 64) >> 7).clamp(1, n as i64) as u64)
+    }
+
+    #[inline]
+    fn range_medium_pft(b: &[u8], rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
+        let n = b.len();
+        let tri_rows = TRIS.0.as_chunks::<S3>().0;
+        let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
+        let at = |i: usize| b.get(i).copied().unwrap_or(255);
+        let mut sums = [0i64; RANGE_LANES];
+        rt.add_pft_raw(
+            u32::from_le_bytes([255, b[0], at(1), at(2)]),
+            &tris,
+            &mut sums,
+        );
+        let mut count = 1i64;
+        let mut s = &b[1..];
+        while s.len() >= 12 {
+            let w0 = load_u64(s, 0);
+            let w1 = load_u64(s, 4);
+            rt.add_pft_raw(w0 as u32, &tris, &mut sums);
+            rt.add_pft_raw((w0 >> 16) as u32, &tris, &mut sums);
+            rt.add_pft_raw(w1 as u32, &tris, &mut sums);
+            rt.add_pft_raw((w1 >> 16) as u32, &tris, &mut sums);
+            count += 4;
+            s = &s[8..];
+        }
+        while let Some(w) = s.first_chunk::<4>() {
+            rt.add_pft_raw(u32::from_le_bytes(*w), &tris, &mut sums);
+            count += 1;
+            s = &s[2..];
+        }
+        let mut i = (count as usize) * 2;
+        while i < n {
+            let x = u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]);
+            rt.add_pft_raw(x, &tris, &mut sums);
+            count += 1;
+            i += 2;
+        }
+        let bias = 128 * count;
+        core::array::from_fn(|k| finish64(sums[k] - bias, n))
+    }
+
+    #[inline]
+    fn range_run_all(run: Run, n: usize) -> [u64; RANGE_LANES] {
+        let b = match run {
+            Run::Digit => b'0',
+            Run::Byte(b) => b,
+        };
+        core::array::from_fn(|k| Run::for_rate(RangeTables::repeat_rate(k, b), n))
+    }
+
+    #[inline]
+    fn range_unicode_run(text: &str, full_check: bool) -> Option<[u64; RANGE_LANES]> {
+        let first = text.chars().next()?;
+        let w = first.len_utf8();
+        let b = text.as_bytes();
+        let n = b.len();
+        if n != w {
+            let prefix = &b[..w];
+            if b.get(w..2 * w) != Some(prefix) || !n.is_multiple_of(w) || &b[n - w..] != prefix {
                 return None;
             }
-        } else {
-            const PROBES: usize = 64;
-            let slack = (n - 64) / 2;
-            for i in 0..PROBES {
-                let at = 64 * i + (paired_offset(2 * slack, i, PROBES) & !1);
-                let start = if i == 0 { at } else { at - 2 };
-                if at + 64 <= n {
-                    let chunk = &b[start..at + 64];
-                    let pos = start % w;
-                    if chunk[..w] != b[pos..pos + w] || chunk[w..] != chunk[..chunk.len() - w] {
-                        return None;
+            if full_check {
+                if b[w..] != b[..n - w] {
+                    return None;
+                }
+            } else {
+                const PROBES: usize = 64;
+                let slack = (n - 64) / 2;
+                for i in 0..PROBES {
+                    let at = 64 * i + (paired_offset(2 * slack, i, PROBES) & !1);
+                    let start = if i == 0 { at } else { at - 2 };
+                    if at + 64 <= n {
+                        let chunk = &b[start..at + 64];
+                        let pos = start % w;
+                        if chunk[..w] != b[pos..pos + w] || chunk[w..] != chunk[..chunk.len() - w] {
+                            return None;
+                        }
                     }
                 }
             }
         }
+        let mut out = [0u64; RANGE_LANES];
+        for (k, slot) in out.iter_mut().enumerate() {
+            let rate = runs::scalar_rate(RANGE_IDX[k], first)?;
+            *slot = runs::scale_rate(rate, n, w);
+        }
+        Some(out)
     }
-    let mut out = [0u64; RANGE_LANES];
-    for (k, slot) in out.iter_mut().enumerate() {
-        let rate = runs::scalar_rate(RANGE_IDX[k], first)?;
-        *slot = runs::scale_rate(rate, n, w);
-    }
-    Some(out)
-}
 
-#[inline]
-fn range_full(text: &str, rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
-    let b = text.as_bytes();
-    let n = b.len();
-    if !b[0].is_ascii()
-        && let Some(v) = range_unicode_run(text, true)
-    {
-        return v;
-    }
-    if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
-        return range_run_all(r, n);
-    }
-    if n < 8 {
-        let at = |i: usize| b.get(i).copied().unwrap_or(255);
-        let mut sums = [0i64; RANGE_LANES];
-        let mut pairs = 0i64;
-        let mut i = 0;
-        while i < n {
-            let left = if i == 0 { 255 } else { b[i - 1] };
-            rt.add_pf_raw(
-                u32::from_le_bytes([left, b[i], at(i + 1), at(i + 2)]),
-                &mut sums,
-            );
-            pairs += 1;
-            i += 2;
-        }
-        let bias = 128 * pairs;
-        return core::array::from_fn(|k| finish64(sums[k] - bias, n));
-    }
-    let body = (n - 6) / 2;
-    let ends = range_ends_pf(b, body, rt);
-    let mut totals: [i128; RANGE_LANES] = core::array::from_fn(|k| i128::from(ends[k]));
-    const CHUNK: usize = 1 << 24;
-    let mut pos = 0;
-    let end = 2 * body;
-    while pos < end {
-        let stop = (pos + CHUNK).min(end);
-        let part = range_contiguous_pf(&b[pos + 1..stop + 3], rt);
-        for k in 0..RANGE_LANES {
-            totals[k] += i128::from(part[k]);
-        }
-        pos = stop;
-    }
-    core::array::from_fn(|k| finish64_wide(totals[k], n))
-}
-
-#[inline]
-fn range_fast(text: &str, rt: &RangeTables<'_>, cap: usize) -> [u64; RANGE_LANES] {
-    let b = text.as_bytes();
-    let n = b.len();
-    let body = n.saturating_sub(3) / 2;
-    let take = cap / 2;
-    if body <= take {
-        return range_full(text, rt);
-    }
-    if !b[0].is_ascii()
-        && let Some(v) = range_unicode_run(text, false)
-    {
-        return v;
-    }
-    let count = cap / 32;
-    let slack = body - take;
-    if let Some(r) = Run::candidate(b).filter(|r| {
-        r.matches(&b[..3])
-            && r.matches(&b[n - 3..])
-            && (0..count).all(|i| {
-                let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
-                r.matches(&b[start..start + 34])
-            })
-    }) {
-        return range_run_all(r, n);
-    }
-    const GROUP: usize = 16;
-    let mut sum64 = [0i64; RANGE_LANES];
-    let mut sum4096 = [0i64; RANGE_LANES];
-    let mut rows = [[0u8; 36]; GROUP];
-    let at = |i: usize| b.get(i).copied().unwrap_or(255);
-    let mut ends = [0i64; RANGE_LANES];
-    rt.add_pf_raw(u32::from_le_bytes([255, b[0], at(1), at(2)]), &mut ends);
-    let j = (n - 1) & !1;
-    rt.add_pf_raw(
-        u32::from_le_bytes([b[j - 1], b[j], at(j + 1), 255]),
-        &mut ends,
-    );
-    for e in &mut ends {
-        *e -= 256;
-    }
-    for base in (0..count).step_by(GROUP) {
-        for (lane, row) in rows.iter_mut().enumerate() {
-            let i = base + lane;
-            let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
-            if start + 36 <= n {
-                *row = *b[start..].first_chunk().unwrap();
-            } else {
-                row[..34].copy_from_slice(&b[start..start + 34]);
-                row[34] = 255;
-                row[35] = 255;
-            }
-        }
-        for row in &rows {
-            let b0 = row[0];
-            if b0 < 128 && row[16] == b0 && row[32] == b0 && row[..34].iter().all(|&c| c == b0) {
-                for (k, s) in sum4096.iter_mut().enumerate() {
-                    *s += 32 * i64::from(RangeTables::repeat_rate(k, b0));
-                }
-            } else {
-                for k in 0..8 {
-                    let w = load_u64(row, k * 4);
-                    rt.add_pf_raw(w as u32, &mut sum64);
-                    rt.add_pf_raw((w >> 16) as u32, &mut sum64);
-                }
-                for s in &mut sum64 {
-                    *s -= 16 * 128;
-                }
-            }
-        }
-    }
-    core::array::from_fn(|k| {
-        let sample4096 = (sum64[k] << 6) + sum4096[k];
-        let total = i128::from(ends[k]) * 64 + i128::from(sample4096) * body as i128 / take as i128;
-        finish4096(total, n)
-    })
-}
-
-#[inline]
-fn range_sample_blocks32(
-    b: &[u8],
-    slack: usize,
-    count: usize,
-    rt: &RangeTables<'_>,
-) -> [i64; RANGE_LANES] {
-    const BLOCK: usize = 32;
-    const GROUP: usize = 64;
-    let mut sum64 = [0i64; RANGE_LANES];
-    let mut sum4096 = [0i64; RANGE_LANES];
-    let mut keys = [[0u8; BLOCK + 4]; GROUP];
-    for start in (0..count).step_by(GROUP) {
-        for (j, row) in keys.iter_mut().enumerate() {
-            let i = start + j;
-            let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
-            *row = *b[at..].first_chunk().unwrap();
-        }
-        for row in &keys {
-            let b0 = row[0];
-            if b0 < 128
-                && row[16] == b0
-                && row[32] == b0
-                && row[..BLOCK + 2].iter().all(|&c| c == b0)
-            {
-                for (k, s) in sum4096.iter_mut().enumerate() {
-                    *s += (BLOCK as i64) * i64::from(RangeTables::repeat_rate(k, b0));
-                }
-            } else {
-                for lane in 0..BLOCK / 4 {
-                    let w = load_u64(row, lane * 4);
-                    rt.add_pf_raw(w as u32, &mut sum64);
-                    rt.add_pf_raw((w >> 16) as u32, &mut sum64);
-                }
-                for s in &mut sum64 {
-                    *s -= (BLOCK as i64 / 2) * 128;
-                }
-            }
-        }
-    }
-    core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
-}
-
-#[inline]
-fn range_sample_blocks16<const WINDOWS: usize>(
-    b: &[u8],
-    slack: usize,
-    fractions: &[u64; WINDOWS],
-    rt: &RangeTables<'_>,
-) -> [i64; RANGE_LANES] {
-    const WIDTH: usize = 16;
-    const GROUP: usize = 64;
-    let mut sum64 = [0i64; RANGE_LANES];
-    let mut sum4096 = [0i64; RANGE_LANES];
-    let mut rows = [[0u8; WIDTH + 4]; GROUP];
-    let (groups, _) = fractions.as_chunks::<GROUP>();
-    for (block, fracs) in groups.iter().enumerate() {
-        for j in 0..GROUP {
-            let i = block * GROUP + j;
-            let extra = frac_even_byte(fracs[j], slack);
-            let at = 1 + WIDTH * i + extra;
-            rows[j] = *b[at..].first_chunk().unwrap();
-        }
-        for row in &rows {
-            let b0 = row[0];
-            if b0 < 128
-                && row[8] == b0
-                && row[16] == b0
-                && row[..WIDTH + 2].iter().all(|&c| c == b0)
-            {
-                for (k, s) in sum4096.iter_mut().enumerate() {
-                    *s += (WIDTH as i64) * i64::from(RangeTables::repeat_rate(k, b0));
-                }
-            } else {
-                for lane in 0..WIDTH / 4 {
-                    let w = load_u64(row, lane * 4);
-                    rt.add_pf_raw(w as u32, &mut sum64);
-                    rt.add_pf_raw((w >> 16) as u32, &mut sum64);
-                }
-                for s in &mut sum64 {
-                    *s -= (WIDTH as i64 / 2) * 128;
-                }
-            }
-        }
-    }
-    core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
-}
-
-#[inline]
-fn score_range_all11(text: &str, mode: Mode) -> [u64; RANGE_LANES] {
-    let rt = RangeTables::load();
-    match mode {
-        Mode::Full => return range_full(text, &rt),
-        Mode::Tiny => return range_fast(text, &rt, 512),
-        Mode::Fast => return range_fast(text, &rt, 2048),
-        Mode::Selective | Mode::Balanced => {}
-    }
-    let balanced = mode == Mode::Balanced;
-    let b = text.as_bytes();
-    let n = b.len();
-    let body = n.saturating_sub(6) / 2;
-    if n >= 131_072 {
-        if !b[0].is_ascii()
-            && let Some(v) = range_unicode_run(text, false)
-        {
-            return v;
-        }
-        let pairs = if balanced {
-            BAL32_BYTES / 2
-        } else {
-            MIX24_BYTES / 2
-        };
-        let slack = body - pairs;
-        if let Some(r) = Run::candidate(b).filter(|r| {
-            r.matches(&b[..6])
-                && r.matches(&b[n - 7..])
-                && (0..64).all(|k| {
-                    let at = if balanced {
-                        let idx = k * 32;
-                        1 + 16 * idx + frac_even_byte(BAL32_FRACTIONS[idx], slack)
-                    } else {
-                        let idx = k * 24;
-                        1 + 16 * idx + frac_even_byte(MIX24_FRACTIONS[idx], slack)
-                    };
-                    r.matches(&b[at..at + 18])
-                })
-        }) {
-            return range_run_all(r, n);
-        }
-        let sample4096 = if balanced {
-            range_sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, &rt)
-        } else {
-            range_sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, &rt)
-        };
-        let ends = range_ends_pf(b, body, &rt);
-        return core::array::from_fn(|k| {
-            let total =
-                i128::from(ends[k]) * 64 + i128::from(sample4096[k]) * body as i128 / pairs as i128;
-            finish4096(total, n)
-        });
-    }
-    let cap = if balanced {
-        if n < 32_768 { 8192 } else { 16_384 }
-    } else if n < 32_768 {
-        4096
-    } else {
-        8192
-    };
-    let take = cap / 2;
-    if body <= take {
+    #[inline]
+    fn range_full(text: &str, rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
+        let b = text.as_bytes();
+        let n = b.len();
         if !b[0].is_ascii()
             && let Some(v) = range_unicode_run(text, true)
         {
@@ -2111,42 +1899,315 @@ fn score_range_all11(text: &str, mode: Mode) -> [u64; RANGE_LANES] {
         if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
             return range_run_all(r, n);
         }
-        if n <= SHORT {
-            return range_short_words(b, &rt);
+        if n < 8 {
+            let at = |i: usize| b.get(i).copied().unwrap_or(255);
+            let mut sums = [0i64; RANGE_LANES];
+            let mut pairs = 0i64;
+            let mut i = 0;
+            while i < n {
+                let left = if i == 0 { 255 } else { b[i - 1] };
+                rt.add_pf_raw(
+                    u32::from_le_bytes([left, b[i], at(i + 1), at(i + 2)]),
+                    &mut sums,
+                );
+                pairs += 1;
+                i += 2;
+            }
+            let bias = 128 * pairs;
+            return core::array::from_fn(|k| finish64(sums[k] - bias, n));
         }
-        if n <= MEDIUM_TRI {
-            return range_medium_pft(b, &rt);
+        let body = (n - 6) / 2;
+        let ends = range_ends_pf(b, body, rt);
+        let mut totals: [i128; RANGE_LANES] = core::array::from_fn(|k| i128::from(ends[k]));
+        const CHUNK: usize = 1 << 24;
+        let mut pos = 0;
+        let end = 2 * body;
+        while pos < end {
+            let stop = (pos + CHUNK).min(end);
+            let part = range_contiguous_pf(&b[pos + 1..stop + 3], rt);
+            for k in 0..RANGE_LANES {
+                totals[k] += i128::from(part[k]);
+            }
+            pos = stop;
         }
+        core::array::from_fn(|k| finish64_wide(totals[k], n))
+    }
+
+    #[inline]
+    fn range_fast(text: &str, rt: &RangeTables<'_>, cap: usize) -> [u64; RANGE_LANES] {
+        let b = text.as_bytes();
+        let n = b.len();
+        let body = n.saturating_sub(3) / 2;
+        let take = cap / 2;
+        if body <= take {
+            return range_full(text, rt);
+        }
+        if !b[0].is_ascii()
+            && let Some(v) = range_unicode_run(text, false)
+        {
+            return v;
+        }
+        let count = cap / 32;
+        let slack = body - take;
+        if let Some(r) = Run::candidate(b).filter(|r| {
+            r.matches(&b[..3])
+                && r.matches(&b[n - 3..])
+                && (0..count).all(|i| {
+                    let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
+                    r.matches(&b[start..start + 34])
+                })
+        }) {
+            return range_run_all(r, n);
+        }
+        const GROUP: usize = 16;
+        let mut sum64 = [0i64; RANGE_LANES];
+        let mut sum4096 = [0i64; RANGE_LANES];
+        let mut rows = [[0u8; 36]; GROUP];
+        let at = |i: usize| b.get(i).copied().unwrap_or(255);
+        let mut ends = [0i64; RANGE_LANES];
+        rt.add_pf_raw(u32::from_le_bytes([255, b[0], at(1), at(2)]), &mut ends);
+        let j = (n - 1) & !1;
+        rt.add_pf_raw(
+            u32::from_le_bytes([b[j - 1], b[j], at(j + 1), 255]),
+            &mut ends,
+        );
+        for e in &mut ends {
+            *e -= 256;
+        }
+        for base in (0..count).step_by(GROUP) {
+            for (lane, row) in rows.iter_mut().enumerate() {
+                let i = base + lane;
+                let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
+                if start + 36 <= n {
+                    *row = *b[start..].first_chunk().unwrap();
+                } else {
+                    row[..34].copy_from_slice(&b[start..start + 34]);
+                    row[34] = 255;
+                    row[35] = 255;
+                }
+            }
+            for row in &rows {
+                let b0 = row[0];
+                if b0 < 128 && row[16] == b0 && row[32] == b0 && row[..34].iter().all(|&c| c == b0)
+                {
+                    for (k, s) in sum4096.iter_mut().enumerate() {
+                        *s += 32 * i64::from(RangeTables::repeat_rate(k, b0));
+                    }
+                } else {
+                    for k in 0..8 {
+                        let w = load_u64(row, k * 4);
+                        rt.add_pf_raw(w as u32, &mut sum64);
+                        rt.add_pf_raw((w >> 16) as u32, &mut sum64);
+                    }
+                    for s in &mut sum64 {
+                        *s -= 16 * 128;
+                    }
+                }
+            }
+        }
+        core::array::from_fn(|k| {
+            let sample4096 = (sum64[k] << 6) + sum4096[k];
+            let total =
+                i128::from(ends[k]) * 64 + i128::from(sample4096) * body as i128 / take as i128;
+            finish4096(total, n)
+        })
+    }
+
+    #[inline]
+    fn range_sample_blocks32(
+        b: &[u8],
+        slack: usize,
+        count: usize,
+        rt: &RangeTables<'_>,
+    ) -> [i64; RANGE_LANES] {
+        const BLOCK: usize = 32;
+        const GROUP: usize = 64;
+        let mut sum64 = [0i64; RANGE_LANES];
+        let mut sum4096 = [0i64; RANGE_LANES];
+        let mut keys = [[0u8; BLOCK + 4]; GROUP];
+        for start in (0..count).step_by(GROUP) {
+            for (j, row) in keys.iter_mut().enumerate() {
+                let i = start + j;
+                let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
+                *row = *b[at..].first_chunk().unwrap();
+            }
+            for row in &keys {
+                let b0 = row[0];
+                if b0 < 128
+                    && row[16] == b0
+                    && row[32] == b0
+                    && row[..BLOCK + 2].iter().all(|&c| c == b0)
+                {
+                    for (k, s) in sum4096.iter_mut().enumerate() {
+                        *s += (BLOCK as i64) * i64::from(RangeTables::repeat_rate(k, b0));
+                    }
+                } else {
+                    for lane in 0..BLOCK / 4 {
+                        let w = load_u64(row, lane * 4);
+                        rt.add_pf_raw(w as u32, &mut sum64);
+                        rt.add_pf_raw((w >> 16) as u32, &mut sum64);
+                    }
+                    for s in &mut sum64 {
+                        *s -= (BLOCK as i64 / 2) * 128;
+                    }
+                }
+            }
+        }
+        core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
+    }
+
+    #[inline]
+    fn range_sample_blocks16<const WINDOWS: usize>(
+        b: &[u8],
+        slack: usize,
+        fractions: &[u64; WINDOWS],
+        rt: &RangeTables<'_>,
+    ) -> [i64; RANGE_LANES] {
+        const WIDTH: usize = 16;
+        const GROUP: usize = 64;
+        let mut sum64 = [0i64; RANGE_LANES];
+        let mut sum4096 = [0i64; RANGE_LANES];
+        let mut rows = [[0u8; WIDTH + 4]; GROUP];
+        let (groups, _) = fractions.as_chunks::<GROUP>();
+        for (block, fracs) in groups.iter().enumerate() {
+            for j in 0..GROUP {
+                let i = block * GROUP + j;
+                let extra = frac_even_byte(fracs[j], slack);
+                let at = 1 + WIDTH * i + extra;
+                rows[j] = *b[at..].first_chunk().unwrap();
+            }
+            for row in &rows {
+                let b0 = row[0];
+                if b0 < 128
+                    && row[8] == b0
+                    && row[16] == b0
+                    && row[..WIDTH + 2].iter().all(|&c| c == b0)
+                {
+                    for (k, s) in sum4096.iter_mut().enumerate() {
+                        *s += (WIDTH as i64) * i64::from(RangeTables::repeat_rate(k, b0));
+                    }
+                } else {
+                    for lane in 0..WIDTH / 4 {
+                        let w = load_u64(row, lane * 4);
+                        rt.add_pf_raw(w as u32, &mut sum64);
+                        rt.add_pf_raw((w >> 16) as u32, &mut sum64);
+                    }
+                    for s in &mut sum64 {
+                        *s -= (WIDTH as i64 / 2) * 128;
+                    }
+                }
+            }
+        }
+        core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
+    }
+
+    #[inline]
+    pub(super) fn score_range_all11(text: &str, mode: Mode) -> [u64; RANGE_LANES] {
+        let rt = RangeTables::load();
+        match mode {
+            Mode::Full => return range_full(text, &rt),
+            Mode::Tiny => return range_fast(text, &rt, 512),
+            Mode::Fast => return range_fast(text, &rt, 2048),
+            Mode::Selective | Mode::Balanced => {}
+        }
+        let balanced = mode == Mode::Balanced;
+        let b = text.as_bytes();
+        let n = b.len();
+        let body = n.saturating_sub(6) / 2;
+        if n >= 131_072 {
+            if !b[0].is_ascii()
+                && let Some(v) = range_unicode_run(text, false)
+            {
+                return v;
+            }
+            let pairs = if balanced {
+                BAL32_BYTES / 2
+            } else {
+                MIX24_BYTES / 2
+            };
+            let slack = body - pairs;
+            if let Some(r) = Run::candidate(b).filter(|r| {
+                r.matches(&b[..6])
+                    && r.matches(&b[n - 7..])
+                    && (0..64).all(|k| {
+                        let at = if balanced {
+                            let idx = k * 32;
+                            1 + 16 * idx + frac_even_byte(BAL32_FRACTIONS[idx], slack)
+                        } else {
+                            let idx = k * 24;
+                            1 + 16 * idx + frac_even_byte(MIX24_FRACTIONS[idx], slack)
+                        };
+                        r.matches(&b[at..at + 18])
+                    })
+            }) {
+                return range_run_all(r, n);
+            }
+            let sample4096 = if balanced {
+                range_sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, &rt)
+            } else {
+                range_sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, &rt)
+            };
+            let ends = range_ends_pf(b, body, &rt);
+            return core::array::from_fn(|k| {
+                let total = i128::from(ends[k]) * 64
+                    + i128::from(sample4096[k]) * body as i128 / pairs as i128;
+                finish4096(total, n)
+            });
+        }
+        let cap = if balanced {
+            if n < 32_768 { 8192 } else { 16_384 }
+        } else if n < 32_768 {
+            4096
+        } else {
+            8192
+        };
+        let take = cap / 2;
+        if body <= take {
+            if !b[0].is_ascii()
+                && let Some(v) = range_unicode_run(text, true)
+            {
+                return v;
+            }
+            if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
+                return range_run_all(r, n);
+            }
+            if n <= SHORT {
+                return range_short_words(b, &rt);
+            }
+            if n <= MEDIUM_TRI {
+                return range_medium_pft(b, &rt);
+            }
+            let ends = range_ends_pf(b, body, &rt);
+            let cont = range_contiguous_pf(&b[1..2 * body + 3], &rt);
+            return core::array::from_fn(|k| {
+                finish64_wide(i128::from(ends[k]) + i128::from(cont[k]), n)
+            });
+        }
+        if !b[0].is_ascii()
+            && let Some(v) = range_unicode_run(text, false)
+        {
+            return v;
+        }
+        let count = cap / 32;
+        let slack = body - take;
+        if let Some(r) = Run::candidate(b).filter(|r| {
+            r.matches(&b[..6])
+                && r.matches(&b[n - 7..])
+                && (0..count).all(|i| {
+                    let at = 32 * i + (paired_offset(2 * slack, i, count) & !1);
+                    r.matches(&b[at..at + 38])
+                })
+        }) {
+            return range_run_all(r, n);
+        }
+        let sample4096 = range_sample_blocks32(b, slack, count, &rt);
         let ends = range_ends_pf(b, body, &rt);
-        let cont = range_contiguous_pf(&b[1..2 * body + 3], &rt);
-        return core::array::from_fn(|k| {
-            finish64_wide(i128::from(ends[k]) + i128::from(cont[k]), n)
-        });
+        core::array::from_fn(|k| {
+            let total =
+                i128::from(ends[k]) * 64 + i128::from(sample4096[k]) * body as i128 / take as i128;
+            finish4096(total, n)
+        })
     }
-    if !b[0].is_ascii()
-        && let Some(v) = range_unicode_run(text, false)
-    {
-        return v;
-    }
-    let count = cap / 32;
-    let slack = body - take;
-    if let Some(r) = Run::candidate(b).filter(|r| {
-        r.matches(&b[..6])
-            && r.matches(&b[n - 7..])
-            && (0..count).all(|i| {
-                let at = 32 * i + (paired_offset(2 * slack, i, count) & !1);
-                r.matches(&b[at..at + 38])
-            })
-    }) {
-        return range_run_all(r, n);
-    }
-    let sample4096 = range_sample_blocks32(b, slack, count, &rt);
-    let ends = range_ends_pf(b, body, &rt);
-    core::array::from_fn(|k| {
-        let total =
-            i128::from(ends[k]) * 64 + i128::from(sample4096[k]) * body as i128 / take as i128;
-        finish4096(total, n)
-    })
 }
 
 // =========================================================================

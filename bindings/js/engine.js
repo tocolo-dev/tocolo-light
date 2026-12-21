@@ -63,6 +63,7 @@ function familyName(id) {
 
 function families() {
   init();
+  if (typeof wasm.tocolo_light_v1_family_name !== "function") return ["universal"];
   const result = [];
   for (let i = 0; ; i++) {
     const name = familyName(i);

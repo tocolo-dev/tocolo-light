@@ -39,6 +39,7 @@ fn median10(mut vals: [i32; 10]) -> i32 {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_V3");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UNIVERSAL_ONLY");
     for path in [
         "groups.rs",
         "pairs.rs",
@@ -93,55 +94,61 @@ fn main() {
     fs::write(out.join("density.bin"), dense).unwrap();
 
     let has_v3 = env::var_os("CARGO_FEATURE_V3").is_some();
+    let has_univ_only = !has_v3 && env::var_os("CARGO_FEATURE_UNIVERSAL_ONLY").is_some();
 
-    // Deduplicate the 1.69 MiB Unicode repeated-scalar table into 16-scalar
-    // pages (~392 KiB total, 4.3x smaller binary/RAM, O(1) runtime lookup),
-    // appending row 26 = element-wise frontier median for Universal.
-    if has_v3 {
-        let runs = include_bytes!("src/runs.bin");
+    // Unpack pre-paged TLR1 Unicode repeated-scalar table (all 27 rows under `v3`,
+    // or a single ~20 KiB Universal row under `universal-only`).
+    if has_v3 || has_univ_only {
+        let blob = include_bytes!("src/runs.bin");
         const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
         const PAGE: usize = 16;
-        assert_eq!(runs.len(), profiles * SCALARS);
-        assert_eq!(SCALARS % PAGE, 0);
-        let mut seen: HashMap<[u8; PAGE], u16> = HashMap::new();
-        let mut pages = Vec::new();
-        let rows = profiles + 1;
-        let mut index = Vec::with_capacity((rows * SCALARS / PAGE) * 2);
-        let mut push_block = |block: [u8; PAGE]| {
-            let next = seen.len();
-            let id = *seen.entry(block).or_insert_with(|| {
-                pages.extend_from_slice(&block);
-                u16::try_from(next).expect("runs page index overflow")
-            });
-            index.extend_from_slice(&id.to_le_bytes());
-        };
-        for &block in runs.as_chunks::<PAGE>().0 {
-            push_block(block);
-        }
-        let mut univ_runs = vec![0u8; SCALARS];
-        for s in 0..SCALARS {
-            let mut vals = [0i32; 10];
-            for (k, &fi) in FRONTIER.iter().enumerate() {
-                vals[k] = i32::from(runs[fi * SCALARS + s]);
+        assert_eq!(&blob[..4], b"TLR1");
+        let rows = u32_le(&blob[4..8]) as usize;
+        let page = u32_le(&blob[8..12]) as usize;
+        let npages = u32_le(&blob[12..16]) as usize;
+        assert_eq!((rows, page), (profiles + 1, PAGE));
+        let p_start = 16;
+        let p_end = p_start + npages * PAGE;
+        let pages = &blob[p_start..p_end];
+        let index = &blob[p_end..];
+        let pages_per_row = SCALARS / PAGE;
+        assert_eq!(index.len(), rows * pages_per_row * 2);
+        if has_v3 {
+            fs::write(out.join("runs_pages.bin"), pages).unwrap();
+            fs::write(out.join("runs_index.bin"), index).unwrap();
+        } else {
+            // Re-compact only row 26 (Universal) for sub-1 MiB edge builds.
+            let u_start = profiles * pages_per_row * 2;
+            let u_index_raw = &index[u_start..u_start + pages_per_row * 2];
+            let mut remap: HashMap<u16, u16> = HashMap::new();
+            let mut u_pages = Vec::new();
+            let mut u_index = Vec::with_capacity(pages_per_row * 2);
+            for slot in u_index_raw.as_chunks::<2>().0 {
+                let old_id = word(slot);
+                let next_id = remap.len();
+                let new_id = *remap.entry(old_id).or_insert_with(|| {
+                    let off = usize::from(old_id) * PAGE;
+                    u_pages.extend_from_slice(&pages[off..off + PAGE]);
+                    u16::try_from(next_id).expect("universal runs page overflow")
+                });
+                u_index.extend_from_slice(&new_id.to_le_bytes());
             }
-            univ_runs[s] = median10(vals) as u8;
+            fs::write(out.join("runs_pages.bin"), &u_pages).unwrap();
+            fs::write(out.join("runs_index.bin"), &u_index).unwrap();
         }
-        for &block in univ_runs.as_chunks::<PAGE>().0 {
-            push_block(block);
-        }
-        fs::write(out.join("runs_pages.bin"), &pages).unwrap();
-        fs::write(out.join("runs_index.bin"), &index).unwrap();
     }
 
-    // Expand unified all-26 (+ Universal row 26) Option A v3 parameter tables.
-    if has_v3 {
+    // Expand unified Option A v3 parameter tables (all 27 rows under `v3`,
+    // or single Universal row under `universal-only`).
+    if has_v3 || has_univ_only {
         println!("cargo:rerun-if-changed=src/v3/shared.bin");
         println!("cargo:rerun-if-changed=src/v3/families.bin");
-        // Emit compact repeat-rate table (27 rows x 256 i16 = 13.5 KiB) for embedded & whole runs.
-        let mut repeat_all = Vec::with_capacity((profiles + 1) * 256 * 2);
-        for fi in 0..profiles {
-            for b in 0..256 {
-                repeat_all.extend_from_slice(&rates[fi * scan::EXPANDED + scan::REPEAT + b]);
+        let mut repeat_all = Vec::with_capacity(if has_v3 { (profiles + 1) * 512 } else { 512 });
+        if has_v3 {
+            for fi in 0..profiles {
+                for b in 0..256 {
+                    repeat_all.extend_from_slice(&rates[fi * scan::EXPANDED + scan::REPEAT + b]);
+                }
             }
         }
         for b in 0..256 {
@@ -155,11 +162,11 @@ fn main() {
             repeat_all.extend_from_slice(&med.to_le_bytes());
         }
         fs::write(out.join("v3_repeat.bin"), &repeat_all).unwrap();
-        expand_v3(&out, profiles);
+        expand_v3(&out, profiles, has_v3);
     }
 }
 
-fn expand_v3(out: &std::path::Path, profiles: usize) {
+fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
     const PAIRS: usize = 1 << 16;
     let shared = fs::read("src/v3/shared.bin").expect("missing src/v3/shared.bin");
     assert_eq!(&shared[..4], b"TLV3");
@@ -254,10 +261,16 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     }
 
     // Lay out Pair(64K) + Four(64K) contiguously per family (128 KiB/fam) for L2 locality.
-    let mut fams = Vec::with_capacity((profiles + 1) * (PAIRS + s4));
-    for fi in 0..profiles {
-        fams.extend_from_slice(&pairs[fi]);
-        fams.extend_from_slice(&fours[fi]);
+    let mut fams = Vec::with_capacity(if all_families {
+        (profiles + 1) * (PAIRS + s4)
+    } else {
+        PAIRS + s4
+    });
+    if all_families {
+        for fi in 0..profiles {
+            fams.extend_from_slice(&pairs[fi]);
+            fams.extend_from_slice(&fours[fi]);
+        }
     }
     let mut u_pairs = vec![0u8; PAIRS];
     for i in 0..PAIRS {
@@ -280,9 +293,15 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     fs::write(out.join("v3_fams.bin"), &fams).unwrap();
 
     // Lay out ShortTri32 (32 KiB/fam) + Universal row 26.
-    let mut tris_all = Vec::with_capacity((profiles + 1) * s3);
-    for row in &tris {
-        tris_all.extend_from_slice(row);
+    let mut tris_all = Vec::with_capacity(if all_families {
+        (profiles + 1) * s3
+    } else {
+        s3
+    });
+    if all_families {
+        for row in &tris {
+            tris_all.extend_from_slice(row);
+        }
     }
     let mut u_tris = vec![0u8; s3];
     for i in 0..s3 {
@@ -296,9 +315,15 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     fs::write(out.join("v3_tris.bin"), &tris_all).unwrap();
 
     // Lay out Words128K (64 KiB/fam) + Universal row 26 (populated when >= 8/10 frontier agree).
-    let mut words_all = Vec::with_capacity((profiles + 1) * w_stride);
-    for row in &words {
-        words_all.extend_from_slice(row);
+    let mut words_all = Vec::with_capacity(if all_families {
+        (profiles + 1) * w_stride
+    } else {
+        w_stride
+    });
+    if all_families {
+        for row in &words {
+            words_all.extend_from_slice(row);
+        }
     }
     let mut u_words = vec![0u8; w_stride];
     for slot in 0..sw {

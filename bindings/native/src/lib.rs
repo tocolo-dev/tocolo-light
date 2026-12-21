@@ -2,6 +2,7 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 use core::{ffi::c_char, ptr, slice, str};
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 use light::{Family, v1};
 
 #[cfg(target_arch = "wasm32")]
@@ -31,6 +32,7 @@ pub extern "C" fn tocolo_light_v1_abi_version() -> u32 {
     1
 }
 
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 static NAMES: [[u8; 32]; Family::NAMES.len()] = {
     let mut names = [[0; 32]; Family::NAMES.len()];
     let mut i = 0;
@@ -47,6 +49,7 @@ static NAMES: [[u8; 32]; Family::NAMES.len()] = {
     names
 };
 
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 #[unsafe(no_mangle)]
 pub extern "C" fn tocolo_light_v1_family_name(id: i32) -> *const c_char {
     NAMES
@@ -70,6 +73,7 @@ unsafe fn bytes<'a>(data: *const u8, len: usize) -> Result<&'a [u8], i32> {
 
 /// # Safety
 /// Pass the UTF-8 identifier in a readable buffer as specified in the C header.
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v1_resolve(data: *const u8, len: usize) -> i32 {
     // SAFETY: inherited from the caller.
@@ -83,6 +87,7 @@ pub unsafe extern "C" fn tocolo_light_v1_resolve(data: *const u8, len: usize) ->
     Family::resolve(id).map_or(BAD_FAMILY, |family| i32::from(family.index()))
 }
 
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 unsafe fn evaluate(
     id: i32,
     mode: i32,
@@ -136,6 +141,7 @@ unsafe fn evaluate(
 /// # Safety
 /// Non-empty input must be readable and immutable. The output must point to
 /// writable storage for a ResultV1 separate from the input.
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v1_estimate(
     id: i32,
@@ -153,6 +159,7 @@ pub unsafe extern "C" fn tocolo_light_v1_estimate(
 /// # Safety
 /// In addition to the requirements of tocolo_light_v1_estimate, all input
 /// bytes must already be valid UTF-8, including bytes outside the sample.
+#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v1_estimate_valid_utf8(
     id: i32,
@@ -165,18 +172,25 @@ pub unsafe extern "C" fn tocolo_light_v1_estimate_valid_utf8(
     unsafe { evaluate(id, mode, data, len, out, true) }
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 static UNIVERSAL_NAME: [u8; 10] = *b"universal\0";
 
 /// Return the canonical profile name for v3 (`0..26` family names, `26` = `"universal"`),
 /// or NULL if `id` is out of range.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn tocolo_light_v3_profile_name(id: i32) -> *const c_char {
     if id == i32::from(light::v3::UNIVERSAL_INDEX) {
         UNIVERSAL_NAME.as_ptr().cast()
     } else {
-        tocolo_light_v1_family_name(id)
+        #[cfg(feature = "v3")]
+        {
+            tocolo_light_v1_family_name(id)
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            ptr::null()
+        }
     }
 }
 
@@ -186,7 +200,7 @@ pub extern "C" fn tocolo_light_v3_profile_name(id: i32) -> *const c_char {
 ///
 /// # Safety
 /// Pass the UTF-8 identifier in a readable buffer as specified in the C header.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_resolve(data: *const u8, len: usize) -> i32 {
     // SAFETY: inherited from the caller.
@@ -207,7 +221,7 @@ pub unsafe extern "C" fn tocolo_light_v3_resolve(data: *const u8, len: usize) ->
 ///
 /// # Safety
 /// Pass the UTF-8 identifier in a readable buffer as specified in the C header.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_resolve_loose(data: *const u8, len: usize) -> i32 {
     // SAFETY: inherited from the caller.
@@ -221,7 +235,7 @@ pub unsafe extern "C" fn tocolo_light_v3_resolve_loose(data: *const u8, len: usi
     i32::from(light::v3::Profile::resolve_loose(id).index())
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 unsafe fn evaluate_v3(
     id: i32,
     mode: i32,
@@ -277,7 +291,7 @@ unsafe fn evaluate_v3(
 /// # Safety
 /// Non-empty input must be readable and immutable. The output must point to
 /// writable storage for a ResultV1 separate from the input.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_estimate(
     id: i32,
@@ -294,7 +308,7 @@ pub unsafe extern "C" fn tocolo_light_v3_estimate(
 ///
 /// # Safety
 /// All input bytes must already be valid UTF-8, including bytes outside the sample.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_estimate_valid_utf8(
     id: i32,
@@ -307,7 +321,7 @@ pub unsafe extern "C" fn tocolo_light_v3_estimate_valid_utf8(
     unsafe { evaluate_v3(id, mode, data, len, out, true) }
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 unsafe fn prefix_v3(
     id: i32,
     data: *const u8,
@@ -349,7 +363,7 @@ unsafe fn prefix_v3(
 /// # Safety
 /// Non-empty input must be readable and immutable. `out_bytes` must point to
 /// writable storage for a `u64` separate from the input.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens(
     id: i32,
@@ -366,7 +380,7 @@ pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens(
 ///
 /// # Safety
 /// All input bytes must already be valid UTF-8.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_valid_utf8(
     id: i32,
@@ -380,14 +394,14 @@ pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_valid_utf8(
 }
 
 /// Caller-owned 40-byte handle-free `v3::Stream` buffer.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[repr(C)]
 pub struct StreamV3 {
     pub bytes: [u8; 40],
 }
 
 /// Caller-owned 64-byte handle-free `v3::Fragment` buffer.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[repr(C)]
 pub struct FragmentV3 {
     pub bytes: [u8; 64],
@@ -397,7 +411,7 @@ pub struct FragmentV3 {
 ///
 /// # Safety
 /// `stream` must point to writable storage for 40 bytes.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_stream_init(id: i32, stream: *mut StreamV3) -> i32 {
     if stream.is_null() {
@@ -415,7 +429,7 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_init(id: i32, stream: *mut Strea
     0
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 unsafe fn stream_resume_v3(
     id: i32,
     prefix: *const u8,
@@ -460,7 +474,7 @@ unsafe fn stream_resume_v3(
 ///
 /// # Safety
 /// `prefix..prefix+prefix_len` must be readable and `out_stream` must point to writable 40-byte storage.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_stream_resume(
     id: i32,
@@ -477,7 +491,7 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_resume(
 ///
 /// # Safety
 /// Same as `tocolo_light_v3_stream_resume`, plus `prefix..prefix+prefix_len` must be valid UTF-8.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_stream_resume_valid_utf8(
     id: i32,
@@ -490,7 +504,7 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_resume_valid_utf8(
     unsafe { stream_resume_v3(id, prefix, prefix_len, known_tokens, out_stream, true) }
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 unsafe fn stream_push_v3(
     stream: *mut StreamV3,
     data: *const u8,
@@ -537,7 +551,7 @@ unsafe fn stream_push_v3(
 ///
 /// # Safety
 /// `stream` must point to an initialized `StreamV3`; `data..data+len` must be readable.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_stream_push(
     stream: *mut StreamV3,
@@ -553,7 +567,7 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_push(
 ///
 /// # Safety
 /// Same as `tocolo_light_v3_stream_push`, plus `data..data+len` must be valid UTF-8.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_stream_push_valid_utf8(
     stream: *mut StreamV3,
@@ -569,7 +583,7 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_push_valid_utf8(
 ///
 /// # Safety
 /// `stream` must point to an initialized `StreamV3` and `out_tokens` to writable `u64` storage.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_stream_tokens(
     stream: *const StreamV3,
@@ -587,7 +601,7 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_tokens(
     0
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 unsafe fn fragment_prepare_v3(
     id: i32,
     data: *const u8,
@@ -632,7 +646,7 @@ unsafe fn fragment_prepare_v3(
 ///
 /// # Safety
 /// `data..data+len` must be readable and `out` must point to writable 64-byte storage.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_fragment_prepare(
     id: i32,
@@ -648,7 +662,7 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_prepare(
 ///
 /// # Safety
 /// Same as `tocolo_light_v3_fragment_prepare`, plus input must be valid UTF-8.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_fragment_prepare_valid_utf8(
     id: i32,
@@ -664,7 +678,7 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_prepare_valid_utf8(
 ///
 /// # Safety
 /// `left` and `right` must be initialized `FragmentV3`; `out` must be writable 64-byte storage.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_fragment_join(
     left: *const FragmentV3,
@@ -698,7 +712,7 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_join(
 ///
 /// # Safety
 /// `fragment` must be initialized and `out_tokens` must be writable `u64` storage.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_fragment_tokens(
     fragment: *const FragmentV3,
@@ -721,7 +735,7 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_tokens(
 ///
 /// # Safety
 /// `fragment` must be initialized and `out_tokens` must be writable `u64` storage.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_fragment_averaged_tokens(
     fragment: *const FragmentV3,
@@ -838,7 +852,7 @@ pub struct ChatOverheadC {
 ///
 /// # Safety
 /// `out` must point to writable storage for a `ChatOverheadC`.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_chat_overhead(id: i32, out: *mut ChatOverheadC) -> i32 {
     if out.is_null() {

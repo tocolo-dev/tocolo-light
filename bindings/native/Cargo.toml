@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 [features]
 default = ["v3"]
 v3 = ["light/v3"]
+universal-only = ["light/universal-only"]
 
 [dependencies]
 light = { package = "tocolo-light", path = "../..", default-features = false }

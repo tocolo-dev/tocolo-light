@@ -5,7 +5,7 @@
 //! `reply_primer`). Excludes hidden provider system prompts, tool schemas,
 //! and multimodal attachments (see [`crate::media`] for media parts).
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 use crate::v3::{Estimator, Mode, Profile};
 
 /// Scoring method identifier for chat message list estimates.
@@ -153,7 +153,7 @@ impl<'a> Message<'a> {
 }
 
 /// Token estimate for a sequence of chat [`Message`] values.
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChatEstimate {
     /// Estimated total tokens (text + framing). Zero for an empty message list.
@@ -174,7 +174,7 @@ pub struct ChatEstimate {
     pub method: &'static str,
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 impl Profile {
     /// Return the approximate chat template framing overhead for this profile.
     pub const fn chat_overhead(self) -> ChatOverhead {
@@ -200,7 +200,7 @@ impl Profile {
     }
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 impl Estimator {
     /// Return the approximate chat template framing overhead for this estimator's profile.
     pub const fn chat_overhead(self) -> ChatOverhead {

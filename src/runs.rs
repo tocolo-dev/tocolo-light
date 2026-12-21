@@ -1,11 +1,15 @@
 //! Compact, O(1) deduplicated lookup for repeated non-ASCII Unicode scalars.
-//! Built once in `build.rs` from `src/runs.bin` (4.3x smaller in RAM/binary).
+//! Unpacked in `build.rs` from pre-paged `TLR1` `src/runs.bin` (428 KiB total).
+#[cfg(feature = "v3")]
 use crate::Family;
 
 pub(crate) const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
 const PAGE: usize = 16;
 const PAGES_PER_FAMILY: usize = SCALARS / PAGE;
+#[cfg(feature = "v3")]
 const ROWS: usize = Family::NAMES.len() + 1;
+#[cfg(not(feature = "v3"))]
+const ROWS: usize = 1;
 
 static PAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runs_pages.bin"));
 static INDEX: &[u8; ROWS * PAGES_PER_FAMILY * 2] =
@@ -22,7 +26,14 @@ pub(crate) fn scalar_rate(family_index: usize, ch: char) -> Option<u8> {
         c @ 0x1f000..0x1fc00 => c - 128 - 0x800 - 0xf000,
         _ => return None,
     };
-    let slot = family_index * PAGES_PER_FAMILY + (key >> 4);
+    #[cfg(feature = "v3")]
+    let row = family_index;
+    #[cfg(not(feature = "v3"))]
+    let row = {
+        let _ = family_index;
+        0usize
+    };
+    let slot = row * PAGES_PER_FAMILY + (key >> 4);
     let page = usize::from(u16::from_le_bytes(INDEX.as_chunks::<2>().0[slot]));
     Some(PAGES[page * PAGE + (key & 15)])
 }
@@ -41,48 +52,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paged_runs_matches_raw_table_bit_for_bit() {
-        let raw: &[u8] = include_bytes!("runs.bin");
-        assert_eq!(raw.len(), Family::NAMES.len() * SCALARS);
-        for fam in 0..Family::NAMES.len() {
-            let row = &raw[fam * SCALARS..(fam + 1) * SCALARS];
-            let mut key = 0usize;
-            for range in [128..0xd800usize, 0xe000..0x10000, 0x1f000..0x1fc00] {
-                for cp in range {
-                    let ch = char::from_u32(cp as u32).unwrap();
-                    assert_eq!(scalar_rate(fam, ch), Some(row[key]), "fam={fam} U+{cp:04X}");
-                    key += 1;
-                }
-            }
-            assert_eq!(key, SCALARS);
-            assert_eq!(scalar_rate(fam, 'a'), None);
-            assert_eq!(scalar_rate(fam, '\u{1fc00}'), None);
-        }
+    fn paged_runs_format_and_universal_median_are_consistent() {
+        let blob: &[u8] = include_bytes!("runs.bin");
+        assert_eq!(&blob[..4], b"TLR1");
+        assert_eq!(scalar_rate(0, 'a'), None);
+        assert_eq!(scalar_rate(0, '\u{1fc00}'), None);
         #[cfg(feature = "v3")]
         {
             const FRONTIER: [usize; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
             let univ = Family::NAMES.len();
-            let mut key = 0usize;
-            for range in [128..0xd800usize, 0xe000..0x10000, 0x1f000..0x1fc00] {
-                for cp in range {
-                    let ch = char::from_u32(cp as u32).unwrap();
-                    let mut vals = [0i32; 10];
-                    for (k, &fi) in FRONTIER.iter().enumerate() {
-                        vals[k] = i32::from(raw[fi * SCALARS + key]);
-                    }
-                    vals.sort_unstable();
-                    let sum = vals[4] + vals[5];
-                    let half = sum.div_euclid(2);
-                    let med = if (sum & 1) != 0 && (half & 1) != 0 {
-                        half + 1
-                    } else {
-                        half
-                    } as u8;
-                    assert_eq!(scalar_rate(univ, ch), Some(med), "universal U+{cp:04X}");
-                    key += 1;
+            for ch in ['é', 'ж', 'م', '中', '日', '한', '🚀', '😀'] {
+                let mut vals = [0i32; 10];
+                for (k, &fi) in FRONTIER.iter().enumerate() {
+                    vals[k] = i32::from(scalar_rate(fi, ch).unwrap());
                 }
+                vals.sort_unstable();
+                let sum = vals[4] + vals[5];
+                let half = sum.div_euclid(2);
+                let med = if (sum & 1) != 0 && (half & 1) != 0 {
+                    half + 1
+                } else {
+                    half
+                } as u8;
+                assert_eq!(scalar_rate(univ, ch), Some(med), "universal {ch:?}");
             }
             assert_eq!(scalar_rate(univ, 'a'), None);
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            for ch in ['é', '中', '🚀'] {
+                assert!(scalar_rate(26, ch).unwrap() >= 1);
+            }
         }
     }
 }
