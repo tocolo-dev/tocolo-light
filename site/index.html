@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Tocolo Light — Fast Offline Token Estimation</title>
-<meta name="description" content="Model-aware and universal offline token estimation: 2.2%–2.8% error, 20x–337x faster than BPE, zero runtime dependencies, 10 languages.">
+<meta name="description" content="Model-aware and universal offline token estimation: 1.2%–2.8% error, 19x–337x faster than BPE, zero runtime dependencies, 10 languages.">
 <style>
 :root {
   --bg:#f4f7f5; --surface:#ffffff; --soft:#ebf1ee; --ink:#10201a; --muted:#51635b;
@@ -14,12 +14,18 @@
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
 }
+:root[data-theme="dark"] {
+  --bg:#0b1310; --surface:#121f1a; --soft:#182a23; --ink:#e7f3ee; --muted:#97b0a5;
+  --line:#243d33; --accent:#2ec4a6; --accent-dark:#4adbc0; --accent-soft:#14362d;
+  --code-bg:#08110e; --code-fg:#e8f4ee; --code-muted:#86a699;
+}
 * { box-sizing:border-box }
 body { margin:0; font:16px/1.6 var(--sans); color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased }
 a { color:var(--accent); text-decoration:none }
 a:hover { text-decoration:underline }
 header {
-  position:sticky; top:0; z-index:10; background:rgba(255,255,255,.94);
+  position:sticky; top:0; z-index:10;
+  background:color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter:blur(10px); border-bottom:1px solid var(--line);
 }
 .nav {
@@ -28,28 +34,32 @@ header {
 }
 .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:19px; color:var(--ink); letter-spacing:-.02em }
 .brand em { font-style:normal; color:var(--accent) }
-.links { display:flex; align-items:center; gap:20px; font-size:14px; font-weight:500 }
+.links { display:flex; align-items:center; gap:18px; font-size:14px; font-weight:500 }
 .links a { color:var(--muted) }
 .links a:hover { color:var(--ink); text-decoration:none }
+.theme-btn {
+  padding:7px 11px; border-radius:8px; border:1px solid var(--line); background:var(--surface);
+  color:var(--ink); font:600 12.5px/1 var(--sans); cursor:pointer;
+}
 .cta-sm {
   padding:8px 14px; border-radius:9px; background:var(--accent); color:#fff !important; font-weight:600;
 }
 .cta-sm:hover { background:var(--accent-dark) }
 main { max-width:1120px; margin:0 auto; padding:0 24px 64px }
-.hero { padding:64px 0 42px; display:grid; gap:20px; max-width:860px }
+.hero { padding:60px 0 40px; display:grid; gap:20px; max-width:860px }
 .pill {
   display:inline-flex; align-items:center; gap:8px; width:fit-content;
   padding:6px 13px; border-radius:99px; background:var(--accent-soft);
   color:var(--accent-dark); font-size:13px; font-weight:600;
 }
 h1 { margin:0; font-size:clamp(34px,5vw,54px); line-height:1.08; letter-spacing:-.035em }
-.lead { margin:0; font-size:clamp(17px,2vw,20px); color:var(--muted); max-width:740px }
+.lead { margin:0; font-size:clamp(17px,2vw,20px); color:var(--muted); max-width:760px }
 .actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:8px }
 .btn {
   display:inline-flex; align-items:center; gap:8px; padding:12px 20px; border-radius:11px;
   font-weight:600; font-size:15px; border:1px solid var(--line); background:var(--surface); color:var(--ink);
 }
-.btn:hover { text-decoration:none; border-color:#b2c4bb }
+.btn:hover { text-decoration:none; border-color:var(--accent) }
 .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff }
 .btn.primary:hover { background:var(--accent-dark) }
 .stats {
@@ -58,11 +68,11 @@ h1 { margin:0; font-size:clamp(34px,5vw,54px); line-height:1.08; letter-spacing:
 .stat {
   background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:20px;
 }
-.stat strong { display:block; font-size:clamp(26px,3vw,32px); letter-spacing:-.03em; color:var(--accent-dark); font-variant-numeric:tabular-nums }
+.stat strong { display:block; font-size:clamp(25px,3vw,32px); letter-spacing:-.03em; color:var(--accent-dark); font-variant-numeric:tabular-nums }
 .stat span { display:block; font-size:13.5px; color:var(--muted); margin-top:4px }
 section { margin-top:52px }
 h2 { margin:0 0 12px; font-size:26px; letter-spacing:-.025em }
-.sub { margin:0 0 20px; color:var(--muted); max-width:720px }
+.sub { margin:0 0 20px; color:var(--muted); max-width:740px }
 .code-card {
   background:var(--code-bg); color:var(--code-fg); border-radius:16px; overflow:hidden;
   border:1px solid #1d352c;
@@ -71,7 +81,7 @@ h2 { margin:0 0 12px; font-size:26px; letter-spacing:-.025em }
   display:flex; flex-wrap:wrap; gap:4px; padding:10px 12px; background:#0b1512; border-bottom:1px solid #1c3129;
 }
 .tabs button {
-  background:transparent; border:0; color:var(--code-muted); padding:7px 12px; border-radius:8px;
+  background:transparent; border:0; color:var(--code-muted); padding:7px 11px; border-radius:8px;
   font:600 13px/1 var(--sans); cursor:pointer;
 }
 .tabs button[aria-selected="true"] { background:#18352c; color:#fff }
@@ -86,7 +96,7 @@ pre { margin:0; overflow-x:auto; font:13.5px/1.6 var(--mono); color:var(--code-f
 .table-wrap { overflow-x:auto; background:var(--surface); border:1px solid var(--line); border-radius:16px }
 table { width:100%; border-collapse:collapse; font-size:14px }
 th,td { padding:13px 16px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap }
-th { background:#f8fbf9; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted) }
+th { background:var(--soft); font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted) }
 tr:last-child td { border-bottom:0 }
 td.num { font-family:var(--mono); font-variant-numeric:tabular-nums }
 .cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px }
@@ -118,6 +128,7 @@ footer {
       <a href="#quickstart">Quickstart</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#capabilities">Capabilities</a>
+      <button class="theme-btn" id="themeToggle" type="button">Dark</button>
       <a class="cta-sm" href="./playground.html">Live Playground</a>
     </div>
   </nav>
@@ -126,22 +137,22 @@ footer {
   <div class="hero">
     <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
     <h1>Token estimation that beats <code>chars / 4</code> by 4×–15×, at nanosecond speed.</h1>
-    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 4.0 MiB Rust crate, 7.21 MiB synchronous Browser WASM, and bindings for 10 languages.</p>
+    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.8 MiB Rust crate, 5.5 MB npm package (7.21 MiB synchronous WASM), and bindings for 10 languages.</p>
     <div class="actions">
-      <a class="btn primary" href="./playground.html">Open Offline Playground</a>
+      <a class="btn primary" href="./playground.html">Open 4-Tab Offline Playground</a>
       <a class="btn" href="#quickstart">Get Started</a>
     </div>
   </div>
 
   <div class="stats">
     <div class="stat"><strong>2.18% – 2.76%</strong><span>Held-out WAPE across all 26 families (vs 34.2% for chars/4)</span></div>
-    <div class="stat"><strong>20× – 337×</strong><span>Faster than exact BPE (258 ns everyday, 2.36 µs longform)</span></div>
+    <div class="stat"><strong>19× – 337×</strong><span>Faster than exact BPE (258 ns everyday, 2.36 µs longform)</span></div>
     <div class="stat"><strong>1.7 ns / 25 ns</strong><span>O(1) Stream::resume and O(1) Fragment::join prompt splicing</span></div>
-    <div class="stat"><strong>4.0 MiB</strong><span>Compressed crate · 7.21 MiB full WASM · 10 languages</span></div>
+    <div class="stat"><strong>3.8 MiB</strong><span>Compressed crate · 5.5 MB npm · 10 languages</span></div>
   </div>
 
   <section id="quickstart">
-    <h2>Quickstart across 10 languages</h2>
+    <h2>Quickstart across all 10 languages</h2>
     <p class="sub">Zero-config <code>universal</code> drop-in replacement for <code>chars / 4</code>, model-aware estimation across 26 families, O(1) streaming resume, prompt splicing, chat messages, and metadata-only media accounting.</p>
     <div class="code-card">
       <div class="tabs" role="tablist" id="langTabs"></div>
@@ -162,7 +173,7 @@ footer {
         </thead>
         <tbody>
           <tr><td><strong>Everyday (13,169 texts, 19 exact)</strong></td><td class="num">2.76% (max 3.15%)</td><td class="num">284 ns</td><td class="num">258 ns</td><td class="num">19.4× – 21.1×</td></tr>
-          <tr><td><strong>Everyday — Universal (no model)</strong></td><td class="num">8.87% (chars/4: 34.2%)</td><td class="num">284 ns</td><td class="num">258 ns</td><td class="num">~20×</td></tr>
+          <tr><td><strong>Everyday — Universal (no model)</strong></td><td class="num">8.87% (chars/4: 34.2%)</td><td class="num">283 ns</td><td class="num">255 ns</td><td class="num">~20×</td></tr>
           <tr><td><strong>Longform (309 docs, 19 exact)</strong></td><td class="num">2.18% (Bal: 1.93%)</td><td class="num">2.69 µs</td><td class="num">2.36 µs</td><td class="num">286× – 337×</td></tr>
           <tr><td><strong>Longform — 7 closed-source proxies</strong></td><td class="num">0.83% – 2.38%</td><td class="num">2.69 µs</td><td class="num">2.36 µs</td><td class="num">286× – 337×</td></tr>
           <tr><td><strong>Agent coding / search transcripts</strong></td><td class="num">1.31% / 1.22%</td><td class="num">3.58 µs / 10.7 µs</td><td class="num">3.03 µs / 9.50 µs</td><td class="num">65× – 203×</td></tr>
@@ -177,7 +188,7 @@ footer {
     <div class="cards">
       <div class="card">
         <h3>Drop-in Universal + 26 Families</h3>
-        <p>Call <code>tokens(text)</code> with zero arguments for a 10-frontier median (8.87% error vs 34.2% for <code>chars / 4</code>), or pass any shorthand (<code>"gpt"</code>, <code>"claude"</code>, <code>"gemini"</code>) or full model ID for 2.2%–2.8% accuracy.</p>
+        <p>Call <code>tokens(text)</code> with zero arguments for a 10-frontier median (8.87% error vs 34.2% for <code>chars / 4</code>), or pass any shorthand (<code>"gpt"</code>, <code>"claude"</code>, <code>"gemini"</code>) or full model ID for 1.2%–2.8% accuracy.</p>
       </div>
       <div class="card">
         <h3>O(1) Streaming, Resume &amp; Splicing</h3>
@@ -267,11 +278,45 @@ uint64_t n = est.tokens("hello world");
 std::string_view prefix = est.truncate(text, 512);
 
 MediaEstimator media("gpt-6-astra");
-auto img = media.image(2048, 2048, Detail::high);`
+auto img = media.image(2048, 2048, Detail::high);`,
+  Swift: `import TocoloLight
+
+let est = try Estimator(model: "gpt-4o")
+let n = try est.tokens("hello world")
+let prefix = try est.truncate(document, maxTokens: 512)
+
+var stream = try est.resume("System prompt.\n", knownTokens: 3)
+let total = try stream.push("User question")`,
+  Ruby: `require "tocolo_light"
+
+est = TocoloLight::Estimator.new("claude")
+n = est.tokens("hello world")
+chat = est.chat_tokens([{ role: "user", content: "Hi!" }])
+
+media = TocoloLight::MediaEstimator.new("gpt-6-astra")
+img = media.image(2048, 2048, detail: :high) # => 3000`,
+  "Java / Kotlin": `import tocolo.light.Estimator;
+import java.util.List;
+
+var est = new Estimator("gpt-4o");
+long n = est.tokens("hello world");
+long chat = est.chatTokens(List.of(new Estimator.Message("user", "Hi!")));
+
+var media = new Estimator.Media("gpt-6-astra");
+long img = media.image(2048, 2048, Estimator.Detail.HIGH).total();`,
+  "C#": `using Tocolo.Light;
+
+var est = new Estimator("gpt-4o");
+ulong n = est.Tokens("hello world");
+ulong chat = est.ChatTokens(new[] { new Message("user", "Hi!") });
+
+var media = new MediaEstimator("gpt-6-astra");
+ulong img = media.Image(2048, 2048, Detail.High).Total;`
 };
 const tabs = document.getElementById("langTabs");
 const code = document.getElementById("codeBlock");
 const copy = document.getElementById("copyBtn");
+const themeToggle = document.getElementById("themeToggle");
 let active = "Rust";
 function select(lang) {
   active = lang;
@@ -292,6 +337,11 @@ copy.onclick = async () => {
     copy.textContent = "Copied!";
     setTimeout(() => copy.textContent = "Copy", 1200);
   } catch {}
+};
+themeToggle.onclick = () => {
+  const dark = document.documentElement.dataset.theme === "dark";
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  themeToggle.textContent = dark ? "Dark" : "Light";
 };
 select("Rust");
 </script>

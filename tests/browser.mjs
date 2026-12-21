@@ -93,11 +93,24 @@ try {
   await page.locator("#input").fill("123456789");
   await page.locator("#referenceRow").waitFor({state:"hidden"});
   assert.equal(await page.locator("#estimate").textContent(), "9");
+  await page.getByRole("tab", {name:"Compare Models"}).click();
+  assert.equal(await page.locator("#compareList .cmp-row").count(), 12);
+  await page.getByRole("tab", {name:"Chat Messages"}).click();
+  assert.ok(Number((await page.locator("#chatTotal").textContent()).replace(/,/g, "")) > 20);
+  await page.getByRole("tab", {name:"Media Calculator"}).click();
+  assert.ok(Number((await page.locator("#mediaTotal").textContent()).replace(/,/g, "")) > 0);
+  await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
   await page.getByRole("button", {name:"Clear"}).click();
   assert.equal(await page.locator("#estimate").textContent(), "0");
+  await page.goto(new URL("../site/index.html", import.meta.url).href);
+  await page.setViewportSize({width: 1340, height: 860});
+  assert.equal(await page.locator("#langTabs button").count(), 10);
+  await page.locator("#themeToggle").click();
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(failures, []);
   assert.deepEqual(requests, []);
-  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors + full v3 playground, offline");
+  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors + 4-tab v3 playground + 10-lang site, offline");
 } finally {
   await browser.close();
 }

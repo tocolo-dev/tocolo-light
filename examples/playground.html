@@ -3,24 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>Tocolo Light — Offline Token Estimator</title>
+<meta name="color-scheme" content="light dark">
+<title>Tocolo Light — Offline Token Playground</title>
 <style>
 :root {
   --bg:#f4f7f5; --surface:#fff; --soft:#edf2ef; --ink:#12201b; --muted:#56665f;
   --line:#d5e0da; --accent:#006c5d; --accent-strong:#005347; --accent-soft:#dff1ec;
-  --ref:#1f58b5; --rule:#76867f;
+  --ref:#1f58b5; --rule:#76867f; --warn:#b45309; --warn-soft:#fef3c7;
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+}
+:root[data-theme="dark"] {
+  --bg:#0c1411; --surface:#121f1a; --soft:#192b24; --ink:#e7f3ee; --muted:#97b0a5;
+  --line:#243d33; --accent:#2ec4a6; --accent-strong:#4adbc0; --accent-soft:#15362d;
+  --ref:#60a5fa; --rule:#7a9389; --warn:#fbbf24; --warn-soft:#3b290a;
 }
 * { box-sizing:border-box }
 body { margin:0; font:15px/1.55 var(--sans); color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased }
 header {
-  position:sticky; top:0; z-index:2; height:64px; padding:0 24px;
+  position:sticky; top:0; z-index:4; height:64px; padding:0 24px;
   display:flex; align-items:center; justify-content:space-between; gap:12px;
-  background:rgba(255,255,255,.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line);
+  background:color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line);
 }
-.brand { display:flex; align-items:center; gap:11px; font-weight:700; font-size:19px; letter-spacing:-.02em }
+.brand { display:flex; align-items:center; gap:11px; font-weight:700; font-size:19px; letter-spacing:-.02em; color:var(--ink); text-decoration:none }
 .brand svg { width:30px; height:30px; flex:none }
 .brand em { font-style:normal; color:var(--accent) }
 .badges { display:flex; align-items:center; gap:8px }
@@ -29,29 +35,51 @@ header {
   background:var(--accent-soft); color:var(--accent-strong); font-size:12px; font-weight:600;
 }
 .local::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent) }
+.theme-btn {
+  padding:6px 10px; border-radius:8px; border:1px solid var(--line); background:var(--surface);
+  color:var(--ink); font:600 12px/1 var(--sans); cursor:pointer;
+}
 main { max-width:1180px; margin:0 auto; padding:0 24px 48px }
 .intro {
-  display:flex; align-items:end; justify-content:space-between; gap:24px;
-  padding:28px 0 22px;
+  display:flex; align-items:end; justify-content:space-between; gap:20px;
+  padding:24px 0 18px;
 }
-h1 { margin:0; font-size:clamp(26px,3.2vw,34px); line-height:1.15; letter-spacing:-.03em }
+h1 { margin:0; font-size:clamp(25px,3.2vw,34px); line-height:1.15; letter-spacing:-.03em }
 .intro p { margin:6px 0 0; color:var(--muted); max-width:600px }
 .intro label { display:grid; gap:6px; font-size:12px; font-weight:600; color:var(--muted); min-width:250px }
+.lab-tabs {
+  display:flex; flex-wrap:wrap; gap:6px; margin-bottom:18px;
+  padding:5px; border-radius:12px; background:var(--soft); border:1px solid var(--line); width:fit-content; max-width:100%;
+}
+.lab-tabs button {
+  padding:8px 14px; border-radius:8px; background:transparent; border:0;
+  color:var(--muted); font:600 13.5px/1 var(--sans); cursor:pointer;
+}
+.lab-tabs button[aria-selected="true"] {
+  background:var(--surface); color:var(--accent-strong); box-shadow:0 1px 2px rgba(0,0,0,.08);
+}
+.tab-pane[hidden] { display:none }
+select, input[type="number"], input[type="text"] {
+  height:40px; padding:0 12px; border-radius:10px; border:1px solid var(--line);
+  background:var(--surface); color:var(--ink); font:500 14px/1 var(--sans);
+}
 select {
-  height:42px; padding:0 36px 0 13px; border-radius:10px; border:1px solid var(--line);
-  background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%2356665f' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 13px center;
-  color:var(--ink); font:500 14px/1 var(--sans); appearance:none; cursor:pointer;
+  padding-right:34px; appearance:none; cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%2356665f' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 12px center;
 }
 select:focus-visible,button:focus-visible,textarea:focus-visible,input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 .grid { display:grid; grid-template-columns:minmax(0,1.28fr) minmax(330px,.92fr); gap:20px; align-items:start }
-.panel { background:var(--surface); border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 1px 2px rgba(18,32,27,.04) }
+.panel { background:var(--surface); border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 1px 2px rgba(0,0,0,.04) }
 .editor { display:flex; flex-direction:column }
 .menu { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px 10px }
 .menu h2 { margin:0; font-size:15px; letter-spacing:-.01em }
 button { font:500 13px/1 var(--sans); color:var(--ink); background:var(--soft); border:1px solid transparent; border-radius:8px; padding:7px 11px; cursor:pointer; transition:background .15s,border-color .15s,color .15s }
-button:hover { background:#e2eae5 }
+button:hover { border-color:var(--line) }
+.primary-btn { background:var(--accent); color:#fff; font-weight:600 }
+.primary-btn:hover { background:var(--accent-strong); border-color:transparent }
 #clear { background:transparent; color:var(--muted); border-color:var(--line) }
-#clear:hover { color:var(--ink); border-color:#b6c6bd }
+#clear:hover { color:var(--ink) }
 #samples { display:flex; flex-wrap:wrap; gap:7px; padding:2px 20px 14px; border-bottom:1px solid var(--line) }
 #samples button[aria-pressed="true"] { background:var(--accent); color:#fff }
 textarea {
@@ -60,25 +88,25 @@ textarea {
 }
 .meta {
   display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px;
-  padding:12px 20px; border-top:1px solid var(--line); background:#fafcfb;
+  padding:12px 20px; border-top:1px solid var(--line); background:var(--soft);
   color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums;
 }
-.hero { padding:22px 24px 20px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#f7fbf9,#fff) }
+.hero { padding:22px 24px 20px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,var(--soft),var(--surface)) }
 .hero-top { display:flex; align-items:center; justify-content:space-between; gap:8px }
 .eyebrow { font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
-#timing { font-family:var(--mono); font-size:12px; color:var(--accent-strong); background:var(--accent-soft); padding:2px 8px; border-radius:99px }
-#estimate {
-  display:block; margin-top:6px; font-size:clamp(42px,5vw,58px); font-weight:700;
+#timing, .pill-mono { font-family:var(--mono); font-size:12px; color:var(--accent-strong); background:var(--accent-soft); padding:2px 8px; border-radius:99px }
+#estimate, .big-num {
+  display:block; margin-top:6px; font-size:clamp(40px,5vw,56px); font-weight:700;
   line-height:1.05; letter-spacing:-.04em; font-variant-numeric:tabular-nums;
 }
-#coverage { margin:8px 0 0; color:var(--muted); font-size:13px }
+#coverage, .sub-note { margin:8px 0 0; color:var(--muted); font-size:13px }
 .body { padding:20px 24px 24px }
 #modes {
   display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin-top:10px;
   padding:4px; border-radius:11px; background:var(--soft);
 }
 #modes button { padding:8px 4px; background:transparent; border-radius:8px; font-size:12.5px }
-#modes button[aria-pressed="true"] { background:var(--surface); color:var(--accent-strong); font-weight:600; box-shadow:0 1px 2px rgba(18,32,27,.1) }
+#modes button[aria-pressed="true"] { background:var(--surface); color:var(--accent-strong); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.1) }
 #desc { margin:12px 0 0; color:var(--muted); font-size:13.5px; min-height:40px }
 .comparison { display:grid; gap:13px; margin-top:18px; padding-top:18px; border-top:1px solid var(--line) }
 .line { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13.5px }
@@ -100,99 +128,282 @@ textarea {
   white-space:pre-wrap; word-break:break-word;
 }
 #truncateMeta { margin:6px 0 0; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums }
+.cmp-list { display:grid; gap:10px; padding:20px 24px 24px }
+.cmp-row { display:grid; gap:4px }
+.cmp-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13.5px }
+.cmp-name { font-weight:600 }
+.cmp-sub { color:var(--muted); font-size:12px; margin-left:6px }
+.cmp-val { font-family:var(--mono); font-weight:600; font-variant-numeric:tabular-nums }
+.cmp-bar { background:var(--accent) }
+.cmp-bar.rule { background:var(--rule) }
+.cmp-bar.univ { background:var(--ref) }
+.chat-list { display:grid; gap:12px; padding:16px 20px }
+.msg-card { border:1px solid var(--line); border-radius:12px; padding:12px; background:var(--soft); display:grid; gap:8px }
+.msg-top { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+.msg-top select { height:34px; font-size:13px }
+.msg-top input { height:34px; font-size:13px; flex:1; min-width:120px }
+.msg-card textarea { min-height:66px; border:1px solid var(--line); border-radius:8px; padding:9px 11px; font-size:13px }
+.media-form { display:grid; gap:16px; padding:20px 24px 24px }
+.form-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px }
+.field { display:grid; gap:5px; font-size:12.5px; font-weight:600; color:var(--muted) }
+.seg { display:flex; gap:6px; flex-wrap:wrap }
+.seg button[aria-pressed="true"] { background:var(--accent); color:#fff }
+.warn-box { margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--warn-soft); color:var(--warn); font-size:13px; font-weight:500 }
+.warn-box[hidden] { display:none }
+.kv-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px }
+.kv { padding:12px; border-radius:12px; background:var(--soft); border:1px solid var(--line) }
+.kv span { display:block; font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em }
+.kv strong { display:block; margin-top:4px; font:700 20px/1.1 var(--mono); font-variant-numeric:tabular-nums }
 footer {
   display:flex; justify-content:space-between; align-items:baseline; gap:16px;
-  margin-top:20px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:13px;
+  margin-top:24px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:13px;
 }
 footer p { margin:0 }
 footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
 @media(max-width:860px){
   .grid { grid-template-columns:minmax(0,1fr) }
-  .intro { align-items:start; flex-direction:column; padding:24px 0 18px; gap:14px }
-  .intro label,select { width:100% }
-  textarea { min-height:240px }
-  .meta { padding:12px 16px; gap:10px }
-  .body,.hero { padding:18px }
+  .intro { align-items:start; flex-direction:column; padding:20px 0 14px; gap:12px }
+  .intro label, .intro select { width:100% }
+  textarea { min-height:220px }
+  .kv-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
   footer { flex-direction:column; gap:8px }
 }
 @media(max-width:480px){
-  header { height:58px; padding:0 16px }
-  .brand { font-size:18px }
-  .local { font-size:11px; padding:4px 9px }
-  main { padding:0 16px 36px }
-  .menu { padding:14px 14px 10px }
-  #samples { padding:2px 14px 12px; gap:5px }
-  #samples button { font-size:12px; padding:6px 9px }
-  textarea { padding:14px 16px }
+  header { height:58px; padding:0 14px }
+  .brand { font-size:17px }
+  .local { font-size:11px; padding:4px 8px }
+  main { padding:0 14px 36px }
+  .lab-tabs { width:100% }
+  .lab-tabs button { flex:1 1 auto; text-align:center; padding:8px 8px; font-size:12px }
   #modes button { font-size:11px; padding:7px 2px }
-  .line { font-size:13px }
-  .body,.hero { padding:16px }
+  .body,.hero,.cmp-list,.media-form { padding:16px }
 }
 @media(prefers-reduced-motion:reduce){.track i{transition:none}}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">
+  <a class="brand" href="./">
     <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
       <rect width="32" height="32" rx="9" fill="#006c5d"/>
       <path d="M7 10H25M12 16H20M16 16V24" stroke="#edfff5" stroke-width="3.4" stroke-linecap="round"/>
     </svg>
     <span>Tocolo <em>Light</em></span>
-  </div>
+  </a>
   <div class="badges">
     <div class="local">100% offline WASM</div>
+    <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme">Dark</button>
   </div>
 </header>
 <main>
   <div class="intro">
-    <div><h1>Estimate tokens</h1>
-      <p>Try the unified all-26 (+ universal) engine right in your browser with zero network calls.</p></div>
+    <div>
+      <h1>Offline Token Playground</h1>
+      <p>Full all-26 (+ universal) engine, chat framing, and multimodal media accounting — running synchronously in WebAssembly.</p>
+    </div>
     <label for="family">Model profile<select id="family"></select></label>
   </div>
-  <div class="grid">
-    <section class="panel editor">
-      <div class="menu"><h2><label for="input" style="font:inherit;color:inherit">Input text</label></h2><button id="clear">Clear</button></div>
-      <div id="samples" role="group" aria-label="Example text"></div>
-      <textarea id="input" dir="auto" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste or type text here…"></textarea>
-      <div class="meta"><span id="characters"></span><span id="bytes"></span></div>
-    </section>
-    <section class="panel measure" aria-label="Token counts">
-      <div class="hero" aria-live="polite" aria-atomic="true">
-        <div class="hero-top">
-          <div class="eyebrow">Estimated tokens</div>
-          <span id="timing">—</span>
-        </div>
-        <output id="estimate" for="input family">—</output><p id="coverage"></p>
-      </div>
-      <div class="body">
-        <div class="eyebrow" id="modeHeading">Scoring mode</div>
-        <div id="modes" role="group" aria-labelledby="modeHeading"></div>
-        <p id="desc"></p>
-        <div class="comparison">
-          <div><div class="line"><span>Tocolo Light</span><strong id="count"></strong></div><div class="track"><i id="countBar"></i></div></div>
-          <div><div class="line"><span>Characters ÷ 4, rounded up</span><strong id="rule"></strong></div><div class="track"><i id="ruleBar"></i></div></div>
-          <div id="referenceRow"><div class="line"><span>Saved tokenizer count</span><strong id="ref"></strong></div><div class="track"><i id="refBar"></i></div></div>
-        </div>
-        <p id="referenceHint"></p>
-        <div class="budget-box">
-          <div class="budget-head">
-            <label class="eyebrow" for="budgetSlider">Live truncate budget</label>
-            <span id="budgetValue">64 tokens</span>
+
+  <div class="lab-tabs" role="tablist" aria-label="Playground workspaces" id="labTabs">
+    <button type="button" role="tab" data-tab="estimate" aria-selected="true">Estimate &amp; Truncate</button>
+    <button type="button" role="tab" data-tab="compare" aria-selected="false">Compare Models</button>
+    <button type="button" role="tab" data-tab="chat" aria-selected="false">Chat Messages</button>
+    <button type="button" role="tab" data-tab="media" aria-selected="false">Media Calculator</button>
+  </div>
+
+  <!-- Tab 1: Estimate & Truncate -->
+  <div id="pane-estimate" class="tab-pane">
+    <div class="grid">
+      <section class="panel editor">
+        <div class="menu"><h2><label for="input" style="font:inherit;color:inherit">Input text</label></h2><button id="clear" type="button">Clear</button></div>
+        <div id="samples" role="group" aria-label="Example text"></div>
+        <textarea id="input" dir="auto" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste or type text here…"></textarea>
+        <div class="meta"><span id="characters"></span><span id="bytes"></span></div>
+      </section>
+      <section class="panel measure" aria-label="Token counts">
+        <div class="hero" aria-live="polite" aria-atomic="true">
+          <div class="hero-top">
+            <div class="eyebrow">Estimated tokens</div>
+            <span id="timing">—</span>
           </div>
-          <input id="budgetSlider" type="range" min="1" max="256" value="64">
-          <div id="truncatePreview"></div>
-          <p id="truncateMeta"></p>
+          <output id="estimate" for="input family">—</output><p id="coverage"></p>
         </div>
+        <div class="body">
+          <div class="eyebrow" id="modeHeading">Scoring mode</div>
+          <div id="modes" role="group" aria-labelledby="modeHeading"></div>
+          <p id="desc"></p>
+          <div class="comparison">
+            <div><div class="line"><span>Tocolo Light</span><strong id="count"></strong></div><div class="track"><i id="countBar"></i></div></div>
+            <div><div class="line"><span>Characters ÷ 4, rounded up</span><strong id="rule"></strong></div><div class="track"><i id="ruleBar"></i></div></div>
+            <div id="referenceRow"><div class="line"><span>Saved tokenizer count</span><strong id="ref"></strong></div><div class="track"><i id="refBar"></i></div></div>
+          </div>
+          <p id="referenceHint"></p>
+          <div class="budget-box">
+            <div class="budget-head">
+              <label class="eyebrow" for="budgetSlider">Live truncate budget</label>
+              <span id="budgetValue">64 tokens</span>
+            </div>
+            <input id="budgetSlider" type="range" min="1" max="256" value="64">
+            <div id="truncatePreview"></div>
+            <p id="truncateMeta"></p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Tab 2: Compare Models -->
+  <div id="pane-compare" class="tab-pane" hidden>
+    <section class="panel">
+      <div class="hero">
+        <div class="hero-top">
+          <div class="eyebrow">Frontier Comparison (uses text from Estimate tab)</div>
+          <span class="pill-mono" id="compareTiming">—</span>
+        </div>
+        <p class="sub-note" id="compareSummary">Comparing 11 frontier profiles + chars ÷ 4 simultaneously.</p>
       </div>
+      <div class="cmp-list" id="compareList"></div>
     </section>
   </div>
-  <footer><p>All modes estimate raw text. Use the target tokenizer for strict limits. Chat framing and media are separate helpers.</p><span>tocolo-light-v3</span></footer>
+
+  <!-- Tab 3: Chat Messages -->
+  <div id="pane-chat" class="tab-pane" hidden>
+    <div class="grid">
+      <section class="panel">
+        <div class="menu">
+          <h2>Chat conversation</h2>
+          <button type="button" class="primary-btn" id="addMsg">+ Add message</button>
+        </div>
+        <div class="chat-list" id="chatList"></div>
+      </section>
+      <section class="panel">
+        <div class="hero">
+          <div class="hero-top">
+            <div class="eyebrow">Total chat tokens</div>
+            <span class="pill-mono" id="chatProfilePill">o200k</span>
+          </div>
+          <output class="big-num" id="chatTotal">—</output>
+          <p class="sub-note" id="chatBreakdown">—</p>
+        </div>
+        <div class="body">
+          <div class="field">
+            <label for="ctxWindow">Context window budget</label>
+            <select id="ctxWindow">
+              <option value="8192">8,192 tokens (8K)</option>
+              <option value="32768">32,768 tokens (32K)</option>
+              <option value="128000" selected>128,000 tokens (128K)</option>
+              <option value="200000">200,000 tokens (200K)</option>
+              <option value="1000000">1,000,000 tokens (1M)</option>
+            </select>
+          </div>
+          <div class="comparison">
+            <div><div class="line"><span>Context fill</span><strong id="chatFillPct">0%</strong></div><div class="track"><i id="chatFillBar" style="background:var(--accent)"></i></div></div>
+          </div>
+          <div class="kv-grid">
+            <div class="kv"><span>Messages</span><strong id="chatCount">0</strong></div>
+            <div class="kv"><span>Framing</span><strong id="chatFraming">0</strong></div>
+            <div class="kv"><span>UTF-8 bytes</span><strong id="chatBytes">0</strong></div>
+          </div>
+          <p class="sub-note" id="chatOverheadNote"></p>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Tab 4: Media Calculator -->
+  <div id="pane-media" class="tab-pane" hidden>
+    <div class="grid">
+      <section class="panel">
+        <div class="menu"><h2>Multimodal metadata</h2></div>
+        <div class="media-form">
+          <div class="field">
+            <label for="mediaModel">Target multimodal model (never a text family name)</label>
+            <select id="mediaModel">
+              <option value="gpt-6-astra">OpenAI GPT-6 Astra (gpt-6)</option>
+              <option value="gpt-5.5">OpenAI GPT-5.5 (gpt-5.5)</option>
+              <option value="gpt-5.4">OpenAI GPT-5.4 (gpt-5.4)</option>
+              <option value="claude-opus-4-7">Anthropic Claude Opus 4.7 / High (claude-high)</option>
+              <option value="claude-sonnet-4-6">Anthropic Claude Sonnet 4.6 (claude)</option>
+              <option value="google/gemini-3-flash-preview" selected>Google Gemini 3 / 4 (gemini)</option>
+              <option value="gemini-2.5-flash">Google Gemini 2.5 (gemini-2.5)</option>
+              <option value="gemma-4-31B-it">Google Gemma 4 31B (gemma-4)</option>
+              <option value="gemma-4-e2b-it">Google Gemma 4 E2B/E4B Conformer (gemma-conformer)</option>
+              <option value="gemma-4-12b-it">Google Gemma 4 12B Unified (gemma-unified)</option>
+              <option value="meta-llama/Llama-4-Scout-17B-16E-Instruct">Meta Llama 4 Scout/Maverick (llama-4)</option>
+              <option value="Qwen/Qwen3.5-9B">Alibaba Qwen 3.5 / 4 (qwen)</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>Modality</span>
+            <div class="seg" id="mediaKind">
+              <button type="button" data-kind="image" aria-pressed="true">Image</button>
+              <button type="button" data-kind="audio" aria-pressed="false">Audio</button>
+              <button type="button" data-kind="video" aria-pressed="false">Video</button>
+            </div>
+          </div>
+          <div id="mediaImageFields" class="form-row">
+            <label class="field">Width (px)<input id="imgW" type="number" min="1" max="16384" value="2048"></label>
+            <label class="field">Height (px)<input id="imgH" type="number" min="1" max="16384" value="2048"></label>
+            <label class="field">Detail
+              <select id="imgDetail">
+                <option value="auto">auto</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high" selected>high</option>
+                <option value="original">original</option>
+              </select>
+            </label>
+          </div>
+          <div id="mediaAudioFields" class="form-row" hidden>
+            <label class="field">Duration (seconds)<input id="audSec" type="number" min="1" max="7200" value="30"></label>
+            <label class="field">Sample rate (Hz)<input id="audRate" type="number" min="8000" max="96000" value="16000"></label>
+          </div>
+          <div id="mediaVideoFields" class="form-row" hidden>
+            <label class="field">Width (px)<input id="vidW" type="number" min="1" max="4096" value="320"></label>
+            <label class="field">Height (px)<input id="vidH" type="number" min="1" max="4096" value="176"></label>
+            <label class="field">Duration (ms)<input id="vidMs" type="number" min="100" max="3600000" value="10000"></label>
+            <label class="field">Detail
+              <select id="vidDetail">
+                <option value="auto" selected>auto</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+              </select>
+            </label>
+            <label class="field" style="align-content:center">
+              <span>Include soundtrack</span>
+              <input id="vidSound" type="checkbox" checked style="width:18px;height:18px">
+            </label>
+          </div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="hero">
+          <div class="hero-top">
+            <div class="eyebrow">Media token budget</div>
+            <span class="pill-mono" id="mediaProfilePill">gemini</span>
+          </div>
+          <output class="big-num" id="mediaTotal">—</output>
+          <p class="sub-note" id="mediaMethod">tocolo-light-media-v1 · pure integer metadata math</p>
+        </div>
+        <div class="body">
+          <div class="kv-grid">
+            <div class="kv"><span>Image</span><strong id="mediaImg">0</strong></div>
+            <div class="kv"><span>Audio</span><strong id="mediaAud">0</strong></div>
+            <div class="kv"><span>Video</span><strong id="mediaVid">0</strong></div>
+          </div>
+          <div class="warn-box" id="mediaWarn" hidden></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer><p>All counts run 100% locally in WebAssembly. Use the target tokenizer for strict hard limits or billing.</p><span>tocolo-light-v3</span></footer>
 </main>
 <script>
 const light = (() => {
   /* __ENGINE__ */
-  return {Estimator, families};
+  return {Estimator, MediaEstimator, families};
 })();
 const samples = /* __SAMPLES__ */ [];
 const modes = {
@@ -202,16 +413,45 @@ const modes = {
   balanced:"Higher-coverage stratified sampling (8–32 KiB) for heterogeneous long documents.",
   full:"Scores every byte (matches Stream and Fragment bit-for-bit)."
 };
+const compareProfiles = [
+  ["universal", "Zero-arg 10-frontier median"],
+  ["o200k", "GPT-4o / 5 / 6"],
+  ["claude-modern", "Claude 4.7 / 5.5"],
+  ["gemini4", "Gemini 4"],
+  ["gemma4", "Gemma 4 / Gemini 3.1+"],
+  ["llama4", "Llama 4 Scout / Maverick"],
+  ["qwen4", "Qwen 4"],
+  ["deepseek", "DeepSeek V3 / R1 / V4"],
+  ["mistral", "Mistral Small 4 / Medium"],
+  ["grok", "Grok 4.5 / 4.7"],
+  ["glm5", "GLM-5"]
+];
 const byId = id => document.getElementById(id);
 const input = byId("input");
 const family = byId("family");
 const slider = byId("budgetSlider");
 const format = n => n.toLocaleString("en-US");
 let mode = "selective";
+let activeTab = "estimate";
+let mediaKind = "image";
 let counter;
 let frame;
 
-function paint() {
+const compareEstimators = new Map();
+function getCompareEstimator(name) {
+  const key = `${name}:${mode}`;
+  let est = compareEstimators.get(key);
+  if (!est) { est = new light.Estimator(name, mode); compareEstimators.set(key, est); }
+  return est;
+}
+
+const chatMessages = [
+  { role: "system", name: "", content: "You are a concise, accurate systems engineering assistant." },
+  { role: "user", name: "alice", content: "Explain why L2-resident tables beat L3 misses for token estimation." },
+  { role: "assistant", name: "", content: "Keeping active tables under 192 KiB lets the scorer stay inside L2 cache on first-pass and cold requests instead of stalling on main memory." }
+];
+
+function paintEstimate() {
   const text = input.value;
   const t0 = performance.now();
   const result = counter.estimate(text);
@@ -275,11 +515,161 @@ function paint() {
     button.setAttribute("aria-pressed", String(button.textContent === (sample?.label ?? "")));
 }
 
+function paintCompare() {
+  const text = input.value;
+  const t0 = performance.now();
+  const rows = compareProfiles.map(([id, label]) => ({
+    id, label, tokens: getCompareEstimator(id).tokens(text), kind: id === "universal" ? "univ" : "model"
+  }));
+  const dtUs = (performance.now() - t0) * 1000;
+  const rule = Math.ceil(Array.from(text).length / 4);
+  rows.push({ id: "chars ÷ 4", label: "Naive character heuristic", tokens: rule, kind: "rule" });
+  const maxTok = Math.max(...rows.map(r => r.tokens), 1);
+  const modelCounts = rows.filter(r => r.kind === "model").map(r => r.tokens);
+  const lo = Math.min(...modelCounts), hi = Math.max(...modelCounts);
+
+  byId("compareTiming").textContent = `${dtUs < 1000 ? dtUs.toFixed(1) + " µs" : (dtUs / 1000).toFixed(2) + " ms"} total`;
+  byId("compareSummary").textContent = text
+    ? `Frontier spread (${mode} mode): ${format(lo)} – ${format(hi)} tokens across 10 families vs ${format(rule)} for chars ÷ 4.`
+    : "Enter text in the Estimate tab to compare across all frontier model families.";
+  const host = byId("compareList");
+  host.innerHTML = "";
+  for (const r of rows) {
+    const wrap = document.createElement("div");
+    wrap.className = "cmp-row";
+    const head = document.createElement("div");
+    head.className = "cmp-head";
+    const left = document.createElement("span");
+    left.innerHTML = `<span class="cmp-name">${r.id}</span><span class="cmp-sub">${r.label}</span>`;
+    const val = document.createElement("span");
+    val.className = "cmp-val";
+    val.textContent = format(r.tokens);
+    head.append(left, val);
+    const track = document.createElement("div");
+    track.className = "track";
+    const bar = document.createElement("i");
+    bar.className = `cmp-bar ${r.kind}`;
+    bar.style.width = `${r.tokens / maxTok * 100}%`;
+    track.append(bar);
+    wrap.append(head, track);
+    host.append(wrap);
+  }
+}
+
+function paintChat() {
+  const payload = chatMessages.map(m => m.name ? { role: m.role, content: m.content, name: m.name } : { role: m.role, content: m.content });
+  const est = counter.chatEstimate(payload);
+  const oh = counter.chatOverhead();
+  const win = Number(byId("ctxWindow").value);
+  const pct = Math.min(100, est.tokens / win * 100);
+  byId("chatProfilePill").textContent = est.family;
+  byId("chatTotal").textContent = format(est.tokens);
+  byId("chatBreakdown").textContent = `${format(est.tokens - est.framingTokens)} text tokens + ${format(est.framingTokens)} framing tokens`;
+  byId("chatCount").textContent = format(est.messageCount);
+  byId("chatFraming").textContent = format(est.framingTokens);
+  byId("chatBytes").textContent = format(est.totalBytes);
+  byId("chatFillPct").textContent = `${pct.toFixed(2)}% of ${format(win)}`;
+  byId("chatFillBar").style.width = `${Math.max(pct, est.tokens ? 1 : 0)}%`;
+  byId("chatOverheadNote").textContent = `Profile overhead (${est.family}): +${oh.perMessage}/message, +${oh.perName}/name, +${oh.replyPrimer} reply primer.`;
+}
+
+function renderChatList() {
+  const host = byId("chatList");
+  host.innerHTML = "";
+  chatMessages.forEach((msg, idx) => {
+    const card = document.createElement("div");
+    card.className = "msg-card";
+    const top = document.createElement("div");
+    top.className = "msg-top";
+    const roleSel = document.createElement("select");
+    for (const r of ["system", "user", "assistant", "tool"]) {
+      const opt = new Option(r, r, false, msg.role === r);
+      roleSel.add(opt);
+    }
+    roleSel.onchange = () => { msg.role = roleSel.value; paintChat(); };
+    const nameIn = document.createElement("input");
+    nameIn.type = "text";
+    nameIn.placeholder = "Optional name";
+    nameIn.value = msg.name;
+    nameIn.oninput = () => { msg.name = nameIn.value; paintChat(); };
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "Remove";
+    del.onclick = () => { chatMessages.splice(idx, 1); renderChatList(); paintChat(); };
+    top.append(roleSel, nameIn, del);
+    const ta = document.createElement("textarea");
+    ta.value = msg.content;
+    ta.placeholder = "Message content…";
+    ta.oninput = () => { msg.content = ta.value; paintChat(); };
+    card.append(top, ta);
+    host.append(card);
+  });
+}
+
+function paintMedia() {
+  const model = byId("mediaModel").value;
+  const warn = byId("mediaWarn");
+  warn.hidden = true;
+  try {
+    const m = new light.MediaEstimator(model);
+    byId("mediaProfilePill").textContent = m.profile;
+    let res;
+    if (mediaKind === "image") {
+      res = m.image(Math.max(1, Number(byId("imgW").value) | 0), Math.max(1, Number(byId("imgH").value) | 0), byId("imgDetail").value);
+    } else if (mediaKind === "audio") {
+      const sec = Math.max(1, Number(byId("audSec").value) | 0);
+      const rate = Math.max(1, Number(byId("audRate").value) | 0);
+      res = m.audio(sec * rate, rate);
+    } else {
+      res = m.video(
+        Math.max(1, Number(byId("vidW").value) | 0),
+        Math.max(1, Number(byId("vidH").value) | 0),
+        Math.max(1, Number(byId("vidMs").value) | 0),
+        byId("vidDetail").value,
+        byId("vidSound").checked
+      );
+    }
+    byId("mediaTotal").textContent = format(res.total);
+    byId("mediaImg").textContent = format(res.image);
+    byId("mediaAud").textContent = format(res.audio);
+    byId("mediaVid").textContent = format(res.video);
+    if (res.clippedAudio) {
+      warn.hidden = false;
+      warn.textContent = "Audio exceeded this model's documented maximum clip length and was clipped.";
+    }
+  } catch (err) {
+    byId("mediaTotal").textContent = "N/A";
+    byId("mediaImg").textContent = "0";
+    byId("mediaAud").textContent = "0";
+    byId("mediaVid").textContent = "0";
+    warn.hidden = false;
+    warn.textContent = `${model} does not support this modality/detail combination (${err.message}).`;
+  }
+}
+
+function paint() {
+  paintEstimate();
+  if (activeTab === "compare") paintCompare();
+  if (activeTab === "chat") paintChat();
+  if (activeTab === "media") paintMedia();
+}
+
 function rebuild() {
   counter = new light.Estimator(family.value, mode);
   byId("desc").textContent = modes[mode];
   for (const button of byId("modes").children)
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  paint();
+}
+
+function selectTab(tab) {
+  activeTab = tab;
+  for (const b of byId("labTabs").children) {
+    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  }
+  for (const id of ["estimate", "compare", "chat", "media"]) {
+    byId(`pane-${id}`).hidden = id !== tab;
+  }
   paint();
 }
 
@@ -302,11 +692,36 @@ for (const item of samples) {
   button.onclick = () => { input.value = item.text; paint(); };
   byId("samples").append(button);
 }
+for (const b of byId("labTabs").children) {
+  b.onclick = () => selectTab(b.dataset.tab);
+}
+for (const b of byId("mediaKind").children) {
+  b.onclick = () => {
+    mediaKind = b.dataset.kind;
+    for (const x of byId("mediaKind").children) x.setAttribute("aria-pressed", String(x.dataset.kind === mediaKind));
+    byId("mediaImageFields").hidden = mediaKind !== "image";
+    byId("mediaAudioFields").hidden = mediaKind !== "audio";
+    byId("mediaVideoFields").hidden = mediaKind !== "video";
+    paintMedia();
+  };
+}
+for (const id of ["mediaModel", "imgW", "imgH", "imgDetail", "audSec", "audRate", "vidW", "vidH", "vidMs", "vidDetail", "vidSound"]) {
+  byId(id).oninput = paintMedia;
+  byId(id).onchange = paintMedia;
+}
+byId("ctxWindow").onchange = paintChat;
+byId("addMsg").onclick = () => { chatMessages.push({ role: "user", name: "", content: "" }); renderChatList(); paintChat(); };
+byId("themeToggle").onclick = () => {
+  const dark = document.documentElement.dataset.theme === "dark";
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  byId("themeToggle").textContent = dark ? "Dark" : "Light";
+};
 family.onchange = rebuild;
 slider.oninput = paint;
 input.oninput = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(paint); };
 byId("clear").onclick = () => { input.value = ""; input.focus(); paint(); };
 input.value = samples[0]?.text ?? "";
+renderChatList();
 rebuild();
 </script>
 </body>
