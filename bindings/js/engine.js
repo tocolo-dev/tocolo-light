@@ -288,16 +288,19 @@ function readU64() {
 class Stream {
   #state;
   #family;
-  constructor(model = "universal", internalState, internalFamily) {
+  #pending;
+  constructor(model = "universal", internalState, internalFamily, internalPending) {
     if (model === INTERNAL) {
       this.#state = internalState;
       this.#family = internalFamily;
+      this.#pending = internalPending ? new Uint8Array(internalPending) : new Uint8Array(0);
       return;
     }
     const est = new Estimator(model, "full");
     const s = est.stream();
     this.#state = s.#state;
     this.#family = s.#family;
+    this.#pending = new Uint8Array(0);
   }
   static forModel(model) {
     return Estimator.forModel(model, "full").stream();
@@ -348,10 +351,11 @@ class Stream {
     return new Stream(INTERNAL, state, family);
   }
   get family() { return this.#family; }
+  get pendingBytes() { return this.#pending.byteLength; }
   copy() {
-    return new Stream(INTERNAL, new Uint8Array(this.#state), this.#family);
+    return new Stream(INTERNAL, new Uint8Array(this.#state), this.#family, this.#pending);
   }
-  push(chunk) {
+  #pushComplete(chunk) {
     const totalBytes = write(chunk);
     const stateOff = (totalBytes + 7) & ~7;
     reserve(stateOff + 48);
@@ -368,6 +372,44 @@ class Stream {
     } finally {
       bytes.fill(0, 0, stateOff + 40);
     }
+  }
+  push(chunk) {
+    if (this.#pending.byteLength > 0) {
+      throw new TypeError("Cannot call push() while incomplete UTF-8 bytes are pending; use pushBytes()");
+    }
+    return this.#pushComplete(chunk);
+  }
+  pushBytes(chunk) {
+    if (!(chunk instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
+    if (chunk.byteLength === 0) return this.tokens();
+    let combined;
+    if (this.#pending.byteLength > 0) {
+      combined = new Uint8Array(this.#pending.byteLength + chunk.byteLength);
+      combined.set(this.#pending, 0);
+      combined.set(chunk, this.#pending.byteLength);
+    } else {
+      combined = chunk;
+    }
+    const dec = new TextDecoder("utf-8", { fatal: true });
+    const decoded = dec.decode(combined, { stream: true });
+    let nextPending = new Uint8Array(0);
+    try {
+      dec.decode();
+    } catch {
+      let start = combined.byteLength - 1;
+      const floor = Math.max(0, combined.byteLength - 3);
+      while (start > floor && (combined[start] & 0xc0) === 0x80) start--;
+      nextPending = combined.slice(start);
+    }
+    const count = decoded.length > 0 ? this.#pushComplete(decoded) : this.tokens();
+    this.#pending = nextPending;
+    return count;
+  }
+  finish() {
+    if (this.#pending.byteLength > 0) {
+      throw new TypeError("Incomplete trailing UTF-8 sequence at end of stream");
+    }
+    return this.tokens();
   }
   tokens() {
     reserve(64);
@@ -490,6 +532,41 @@ function tokens(text, model = "universal", mode = "selective", options) {
     return getDefault().tokens(text);
   }
   return new Estimator(model, mode, options).tokens(text);
+}
+
+function tokensBatch(texts, model = "universal", mode = "selective", options) {
+  if (model === "universal" && mode === "selective" && options === undefined) {
+    return getDefault().tokensBatch(texts);
+  }
+  return new Estimator(model, mode, options).tokensBatch(texts);
+}
+
+function tokensRange(text, mode = "selective") {
+  const m = modes.indexOf(mode);
+  if (m < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
+  init();
+  if (typeof wasm.tocolo_light_v3_tokens_range !== "function") {
+    throw new Error("WebAssembly module was built without tokensRange support");
+  }
+  const totalBytes = write(text);
+  const outOff = (totalBytes + 7) & ~7;
+  reserve(outOff + 32);
+  const fn = typeof text === "string"
+    ? wasm.tocolo_light_v3_tokens_range_valid_utf8
+    : wasm.tocolo_light_v3_tokens_range;
+  try {
+    const code = fn(m, scratch + 16, totalBytes, scratch + 16 + outOff);
+    if (code === -2) throw new TypeError("Expected valid UTF-8");
+    if (code) throw new RangeError("Invalid Tocolo Light arguments");
+    const rView = new DataView(wasm.memory.buffer, scratch + 16 + outOff, 24);
+    return {
+      low: rView.getUint32(0, true) + rView.getUint32(4, true) * 4294967296,
+      median: rView.getUint32(8, true) + rView.getUint32(12, true) * 4294967296,
+      high: rView.getUint32(16, true) + rView.getUint32(20, true) * 4294967296,
+    };
+  } finally {
+    bytes.fill(0, 0, outOff + 24);
+  }
 }
 
 function mediaProfileName(id) {

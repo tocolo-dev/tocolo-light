@@ -137,6 +137,19 @@ typedef struct {
 int32_t tocolo_light_v3_chat_overhead(int32_t id,
                                       tocolo_light_chat_overhead *out);
 
+typedef struct {
+    uint64_t low;
+    uint64_t median;
+    uint64_t high;
+} tocolo_light_token_range;
+
+int32_t tocolo_light_v3_tokens_range(int32_t mode, const uint8_t *bytes,
+                                     size_t len, tocolo_light_token_range *out);
+int32_t tocolo_light_v3_tokens_range_valid_utf8(int32_t mode,
+                                                const uint8_t *bytes,
+                                                size_t len,
+                                                tocolo_light_token_range *out);
+
 /* Zero-allocation, metadata-only multimodal token accounting.
    Never resolves text family names (such as "o200k") — requires specific model IDs. */
 typedef struct {

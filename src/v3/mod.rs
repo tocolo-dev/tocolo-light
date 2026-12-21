@@ -48,6 +48,7 @@ pub const AVERAGED_METHOD: &str = "tocolo-light-v3-averaged";
 pub const UNIVERSAL_INDEX: u8 = Family::NAMES.len() as u8;
 
 const ROWS: usize = Family::NAMES.len() + 1;
+const FRONTIER_INDICES: [u8; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
 const PAIRS: usize = 1 << 16;
 const S4: usize = 1 << 16;
 const S3: usize = 1 << 15;
@@ -363,6 +364,12 @@ impl Estimator {
         Stream::from_profile(self.profile)
     }
 
+    /// Start a zero-allocation incremental [`ByteStream`] that accepts raw UTF-8
+    /// byte chunks split across multi-byte codepoint boundaries.
+    pub const fn byte_stream(self) -> ByteStream {
+        ByteStream::from_profile(self.profile)
+    }
+
     /// Resume a zero-allocation append-only stream in O(1) time from an externally
     /// known raw-text token count of `prefix` (reads only `prefix.len()` and its
     /// final 3 bytes).
@@ -498,6 +505,56 @@ pub fn tokens(text: &str) -> u64 {
 /// Convenience no-arg estimate using [`Profile::Universal`] and [`Mode::Selective`].
 pub fn estimate(text: &str) -> Estimate {
     Estimator::universal().estimate(text)
+}
+
+/// Cross-model token estimate range across the 10 frontier families.
+///
+/// Useful for model-agnostic rate limiters, routers, and budget guards that want
+/// both the median ([`Profile::Universal`]) and a conservative worst-case ceiling
+/// (`high`) without hardcoding a downstream provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenRange {
+    /// Minimum token estimate across the 10 frontier families (always `<= median`).
+    pub low: u64,
+    /// Median ([`Profile::Universal`]) token estimate.
+    pub median: u64,
+    /// Maximum (most conservative) token estimate across the 10 frontier families (`>= median`).
+    pub high: u64,
+}
+
+/// Estimate the `(low, median, high)` token range across the 10 frontier families
+/// using [`Mode::Selective`].
+pub fn tokens_range(text: &str) -> TokenRange {
+    tokens_range_with_mode(text, Mode::Selective)
+}
+
+/// Estimate the `(low, median, high)` token range across the 10 frontier families
+/// under an explicit scoring [`Mode`].
+pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
+    if text.is_empty() {
+        return TokenRange {
+            low: 0,
+            median: 0,
+            high: 0,
+        };
+    }
+    let median = Estimator::universal().with_mode(mode).tokens(text);
+    let mut low = median;
+    let mut high = median;
+    for &idx in &FRONTIER_INDICES {
+        if let Some(profile) = Profile::from_index(idx) {
+            let count = Estimator::from_profile(profile)
+                .with_mode(mode)
+                .tokens(text);
+            if count < low {
+                low = count;
+            }
+            if count > high {
+                high = count;
+            }
+        }
+    }
+    TokenRange { low, median, high }
 }
 
 // =========================================================================
@@ -1555,6 +1612,238 @@ impl Stream {
             pattern,
             seeded,
         })
+    }
+}
+
+/// Error returned by [`ByteStream`] when pushing invalid UTF-8 bytes,
+/// finishing with a truncated trailing UTF-8 sequence, or overflowing length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Utf8StreamError {
+    /// An invalid UTF-8 byte sequence was encountered.
+    InvalidUtf8,
+    /// Stream finished while a multi-byte UTF-8 sequence was still incomplete.
+    IncompleteUtf8,
+    /// Stream total byte length overflowed `usize`.
+    Overflow,
+}
+
+impl fmt::Display for Utf8StreamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidUtf8 => f.write_str("invalid UTF-8 byte sequence in stream"),
+            Self::IncompleteUtf8 => {
+                f.write_str("incomplete trailing UTF-8 sequence at end of stream")
+            }
+            Self::Overflow => f.write_str("stream byte length overflow"),
+        }
+    }
+}
+
+impl core::error::Error for Utf8StreamError {}
+
+/// Zero-allocation incremental estimator for arbitrary UTF-8 byte streams.
+///
+/// Wraps [`Stream`] with a 3-byte carry buffer so network, SSE, WebSocket, or
+/// `io::Read` byte slices split in the middle of a multi-byte UTF-8 codepoint
+/// can be pushed directly via [`ByteStream::push_bytes`]. On error, the stream
+/// state rolls back atomically to before the rejected chunk.
+#[derive(Clone, Copy, Debug)]
+pub struct ByteStream {
+    inner: Stream,
+    pending: [u8; 3],
+    pending_len: u8,
+}
+
+impl Default for ByteStream {
+    fn default() -> Self {
+        Self::universal()
+    }
+}
+
+impl ByteStream {
+    /// Start an empty model-agnostic byte stream using [`Profile::Universal`].
+    pub const fn universal() -> Self {
+        Self::from_profile(Profile::Universal)
+    }
+
+    /// Strictly resolve a model, shorthand, `"universal"`, or `"auto"` and start an empty byte stream.
+    pub fn new(model: &str) -> Result<Self, UnknownModel> {
+        Profile::resolve(model).map(Self::from_profile)
+    }
+
+    /// Flexibly resolve a model name (falling back to [`Profile::Universal`]) and start a byte stream.
+    pub fn for_model(model: &str) -> Self {
+        Self::from_profile(Profile::resolve_loose(model))
+    }
+
+    /// Start an empty byte stream for a resolved family.
+    pub const fn from_family(family: Family) -> Self {
+        Self::from_profile(Profile::Family(family))
+    }
+
+    /// Start an empty byte stream for a resolved [`Profile`].
+    pub const fn from_profile(profile: Profile) -> Self {
+        Self::from_stream(Stream::from_profile(profile))
+    }
+
+    /// Wrap an existing [`Stream`] (including one created via [`Stream::resume`]).
+    pub const fn from_stream(inner: Stream) -> Self {
+        Self {
+            inner,
+            pending: [0; 3],
+            pending_len: 0,
+        }
+    }
+
+    /// Resume a byte stream in O(1) time from a known raw-prefix token count.
+    pub fn resume(
+        model: &str,
+        prefix: &str,
+        known_tokens: u64,
+    ) -> Result<Option<Self>, UnknownModel> {
+        Stream::resume(model, prefix, known_tokens).map(|opt| opt.map(Self::from_stream))
+    }
+
+    /// Resume a model-agnostic byte stream in O(1) time from a known prefix token count.
+    pub fn resume_universal(prefix: &str, known_tokens: u64) -> Option<Self> {
+        Stream::resume_universal(prefix, known_tokens).map(Self::from_stream)
+    }
+
+    /// Flexibly resolve a model name and resume a byte stream in O(1) time.
+    pub fn resume_for_model(model: &str, prefix: &str, known_tokens: u64) -> Option<Self> {
+        Stream::resume_for_model(model, prefix, known_tokens).map(Self::from_stream)
+    }
+
+    /// Return the resolved target profile.
+    #[inline]
+    pub const fn profile(&self) -> Profile {
+        self.inner.profile
+    }
+
+    /// Return whether a partial multi-byte UTF-8 sequence is buffered awaiting more bytes.
+    #[inline]
+    pub const fn has_pending(&self) -> bool {
+        self.pending_len != 0
+    }
+
+    /// Return the number of buffered trailing UTF-8 bytes (`0..=3`).
+    #[inline]
+    pub const fn pending_bytes(&self) -> usize {
+        self.pending_len as usize
+    }
+
+    /// Append a raw UTF-8 byte slice (which may split multi-byte characters across chunks).
+    ///
+    /// Returns the token count of all complete UTF-8 bytes processed so far.
+    /// If an invalid UTF-8 sequence or length overflow occurs, the stream rolls back
+    /// atomically to its state prior to this call.
+    pub fn push_bytes(&mut self, mut chunk: &[u8]) -> Result<u64, Utf8StreamError> {
+        if chunk.is_empty() {
+            return Ok(self.inner.tokens());
+        }
+        let saved = *self;
+        if self.pending_len > 0 {
+            let plen = self.pending_len as usize;
+            let take = (4 - plen).min(chunk.len());
+            let mut buf = [0u8; 4];
+            buf[..plen].copy_from_slice(&self.pending[..plen]);
+            buf[plen..plen + take].copy_from_slice(&chunk[..take]);
+            let total = plen + take;
+            match core::str::from_utf8(&buf[..total]) {
+                Ok(s) => {
+                    if self.inner.push(s).is_none() {
+                        *self = saved;
+                        return Err(Utf8StreamError::Overflow);
+                    }
+                    self.pending_len = 0;
+                    chunk = &chunk[take..];
+                }
+                Err(e) => {
+                    let valid = e.valid_up_to();
+                    if valid > 0 {
+                        let s = core::str::from_utf8(&buf[..valid]).unwrap();
+                        if self.inner.push(s).is_none() {
+                            *self = saved;
+                            return Err(Utf8StreamError::Overflow);
+                        }
+                        self.pending_len = 0;
+                        chunk = &chunk[valid - plen..];
+                    } else if e.error_len().is_some() {
+                        *self = saved;
+                        return Err(Utf8StreamError::InvalidUtf8);
+                    } else {
+                        self.pending[..total].copy_from_slice(&buf[..total]);
+                        self.pending_len = total as u8;
+                        return Ok(self.inner.tokens());
+                    }
+                }
+            }
+        }
+        if !chunk.is_empty() {
+            match core::str::from_utf8(chunk) {
+                Ok(s) => {
+                    if self.inner.push(s).is_none() {
+                        *self = saved;
+                        return Err(Utf8StreamError::Overflow);
+                    }
+                }
+                Err(e) => {
+                    if e.error_len().is_some() {
+                        *self = saved;
+                        return Err(Utf8StreamError::InvalidUtf8);
+                    }
+                    let valid = e.valid_up_to();
+                    if valid > 0 {
+                        let s = core::str::from_utf8(&chunk[..valid]).unwrap();
+                        if self.inner.push(s).is_none() {
+                            *self = saved;
+                            return Err(Utf8StreamError::Overflow);
+                        }
+                    }
+                    let rem = &chunk[valid..];
+                    self.pending[..rem.len()].copy_from_slice(rem);
+                    self.pending_len = rem.len() as u8;
+                }
+            }
+        }
+        Ok(self.inner.tokens())
+    }
+
+    /// Append a valid UTF-8 string slice (fails with [`Utf8StreamError::InvalidUtf8`]
+    /// if a partial multi-byte sequence is currently pending).
+    #[inline]
+    pub fn push(&mut self, chunk: &str) -> Result<u64, Utf8StreamError> {
+        self.push_bytes(chunk.as_bytes())
+    }
+
+    /// Return the current token count for all completed UTF-8 bytes pushed so far.
+    #[inline]
+    pub fn tokens(&self) -> u64 {
+        self.inner.tokens()
+    }
+
+    /// Return the current full [`Estimate`] for all completed UTF-8 bytes pushed so far.
+    #[inline]
+    pub fn estimate(&self) -> Estimate {
+        self.inner.estimate()
+    }
+
+    /// Verify that no incomplete multi-byte UTF-8 sequence remains and return the final token count.
+    #[inline]
+    pub fn finish(self) -> Result<u64, Utf8StreamError> {
+        if self.pending_len != 0 {
+            return Err(Utf8StreamError::IncompleteUtf8);
+        }
+        Ok(self.inner.tokens())
+    }
+
+    /// Unwrap the underlying [`Stream`] after verifying no incomplete UTF-8 bytes remain.
+    #[inline]
+    pub fn into_stream(self) -> Result<Stream, Utf8StreamError> {
+        if self.pending_len != 0 {
+            return Err(Utf8StreamError::IncompleteUtf8);
+        }
+        Ok(self.inner)
     }
 }
 

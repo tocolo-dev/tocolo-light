@@ -110,6 +110,43 @@ assert v3_glm.tokens("1234567890" * 10) > 50
 batch_inputs = ["hello world", b"fn main() {}", "中文測試 🚀", ""]
 v3_o = light.Estimator("gpt-4o", "selective")
 assert v3_o.tokens_batch(batch_inputs) == [v3_o.tokens(x) for x in batch_inputs]
+assert light.tokens_batch(batch_inputs) == [light.tokens(x) for x in batch_inputs]
+rng = light.tokens_range("hello world 中文測試 🚀")
+assert 0 < rng.low <= rng.median <= rng.high and rng.median == light.tokens("hello world 中文測試 🚀")
+assert light.tokens_range("") == light.TokenRange(0, 0, 0)
+assert light.tokens_range(b"hello world") == light.tokens_range("hello world")
+# Exercise byte-by-byte UTF-8 push_bytes across 1-, 2-, 3-, and 4-byte codepoints!
+utf8_sample = "Hello мир 中文 🚀!"
+bs = light.Stream("gpt-4o")
+raw_sample = utf8_sample.encode("utf-8")
+for i in range(len(raw_sample)):
+    bs.push_bytes(raw_sample[i : i + 1])
+    if i == len(raw_sample) - 3:
+        bs_copy = bs.copy()
+        assert bs_copy.pending_bytes == bs.pending_bytes
+assert bs.pending_bytes == 0
+assert bs.finish() == light.Estimator("gpt-4o", "full").tokens(utf8_sample)
+for i in range(len(raw_sample) - 2, len(raw_sample)):
+    bs_copy.push_bytes(raw_sample[i : i + 1])
+assert bs_copy.finish() == light.Estimator("gpt-4o", "full").tokens(utf8_sample)
+trunc_bs = light.Stream("gpt-4o")
+trunc_bs.push_bytes("🚀".encode("utf-8")[:2])
+assert trunc_bs.pending_bytes == 2
+try:
+    trunc_bs.finish()
+    raise AssertionError("incomplete UTF-8 finish accepted")
+except ValueError:
+    pass
+try:
+    trunc_bs.push("a")
+    raise AssertionError("push during pending UTF-8 accepted")
+except ValueError:
+    pass
+try:
+    trunc_bs.push_bytes(b"\xff")
+    raise AssertionError("invalid UTF-8 push_bytes accepted")
+except ValueError:
+    assert trunc_bs.pending_bytes == 2
 assert v3_o.fits("hello world", 2) and not v3_o.fits("hello world", 1)
 doc_py = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n" * 40
 cut_py = v3_o.prefix_within_tokens(doc_py, 32)

@@ -1,6 +1,11 @@
 export type Mode = "balanced" | "fast" | "full" | "tiny" | "selective";
 export type V1Mode = "balanced" | "fast" | "full" | "tiny";
 export type Detail = "auto" | "low" | "medium" | "high" | "original";
+export interface TokenRange {
+  readonly low: number;
+  readonly median: number;
+  readonly high: number;
+}
 export interface ChatOverhead {
   readonly perMessage: number;
   readonly perName: number;
@@ -68,8 +73,11 @@ export declare class Stream {
   static resume(prefix: string | Uint8Array, knownTokens: number, model?: string, options?: EstimatorOptions): Stream;
   static resumeForModel(prefix: string | Uint8Array, knownTokens: number, model: string): Stream;
   readonly family: string;
+  readonly pendingBytes: number;
   copy(): Stream;
   push(chunk: string | Uint8Array): number;
+  pushBytes(chunk: Uint8Array): number;
+  finish(): number;
   tokens(): number;
 }
 export declare class Fragment {
@@ -97,5 +105,7 @@ export declare class MediaEstimator {
 }
 export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): Estimate;
 export declare function tokens(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): number;
+export declare function tokensBatch(texts: Iterable<string | Uint8Array>, model?: string, mode?: Mode, options?: EstimatorOptions): number[];
+export declare function tokensRange(text: string | Uint8Array, mode?: Mode): TokenRange;
 export declare function estimateV1(text: string | Uint8Array, model?: string, mode?: V1Mode): Estimate;
 export declare function families(): string[];

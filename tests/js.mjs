@@ -61,6 +61,34 @@ for (const lib of [cjs, esm, browser]) {
   const o = new lib.Estimator("gpt-4o", "selective");
   assert.deepEqual(o.tokensBatch(["hello world", Buffer.from("fn main() {}"), "中文🚀"]),
     [o.tokens("hello world"), o.tokens("fn main() {}"), o.tokens("中文🚀")]);
+  assert.deepEqual(lib.tokensBatch(["hello world", "中文🚀"]),
+    [lib.tokens("hello world"), lib.tokens("中文🚀")]);
+  const rng = lib.tokensRange("hello world 中文🚀");
+  assert.ok(rng.low > 0 && rng.low <= rng.median && rng.median <= rng.high);
+  assert.equal(rng.median, lib.tokens("hello world 中文🚀"));
+  assert.deepEqual(lib.tokensRange(""), { low: 0, median: 0, high: 0 });
+  const byteSample = "Hello мир 中文 🚀!";
+  const rawBytes = new TextEncoder().encode(byteSample);
+  const bs = new lib.Stream("gpt-4o");
+  let bsCopy;
+  for (let i = 0; i < rawBytes.length; i++) {
+    bs.pushBytes(rawBytes.subarray(i, i + 1));
+    if (i === rawBytes.length - 3) bsCopy = bs.copy();
+  }
+  assert.equal(bs.pendingBytes, 0);
+  const expectedByteTokens = new lib.Estimator("gpt-4o", "full").tokens(byteSample);
+  assert.equal(bs.finish(), expectedByteTokens);
+  for (let i = rawBytes.length - 2; i < rawBytes.length; i++) {
+    bsCopy.pushBytes(rawBytes.subarray(i, i + 1));
+  }
+  assert.equal(bsCopy.finish(), expectedByteTokens);
+  const badBs = new lib.Stream("gpt-4o");
+  badBs.pushBytes(new TextEncoder().encode("🚀").subarray(0, 2));
+  assert.equal(badBs.pendingBytes, 2);
+  assert.throws(() => badBs.finish(), TypeError);
+  assert.throws(() => badBs.push("a"), TypeError);
+  assert.throws(() => badBs.pushBytes(new Uint8Array([0xff])), TypeError);
+  assert.equal(badBs.pendingBytes, 2);
   assert.equal(o.fits("hello world", 2), true);
   assert.equal(o.fits("hello world", 1), false);
   assert.equal(o.fits("hello", 100), true);

@@ -185,4 +185,90 @@ fn default_unified_cli_modes_and_metadata() {
             .unwrap()
             .contains(r#""family":"universal""#)
     );
+    // --range and --compare
+    let range_out = run(&["--range", "--json", "hello world 中文🚀"], b"");
+    assert!(range_out.status.success());
+    let rs = String::from_utf8(range_out.stdout).unwrap();
+    assert!(rs.contains(r#""low":"#) && rs.contains(r#""median":"#) && rs.contains(r#""high":"#));
+    let cmp_out = run(&["--compare", "--json", "hello world 中文🚀"], b"");
+    assert!(cmp_out.status.success());
+    let cs = String::from_utf8(cmp_out.stdout).unwrap();
+    assert!(
+        cs.contains(r#""profiles":{"#)
+            && cs.contains(r#""o200k":"#)
+            && cs.contains(r#""claude-modern":"#)
+    );
+    let cmp_plain = run(&["--compare", "hello world"], b"");
+    assert!(cmp_plain.status.success());
+    assert!(
+        String::from_utf8(cmp_plain.stdout)
+            .unwrap()
+            .contains("Frontier spread:")
+    );
+    // --chat with array, wrapper object, null content, and JSON escapes/surrogate pairs
+    let chat_payload = br#"{"model":"gpt-4o","messages":[{"role":"system","content":"Be concise.\n\uD83D\uDE80"},{"role":"user","name":"alice","content":"hello \"world\""},{"role":"assistant","content":null}]}"#;
+    let chat_out = run(&["--chat", "-m", "gpt-4o", "--json"], chat_payload);
+    assert!(chat_out.status.success());
+    let chs = String::from_utf8(chat_out.stdout).unwrap();
+    assert!(chs.contains(r#""message_count":3"#));
+    assert!(chs.contains(r#""framing_tokens":13"#));
+    assert!(chs.contains(r#""method":"tocolo-light-chat-v1""#));
+    let chat_arr = run(
+        &[
+            "--chat",
+            "-m",
+            "claude",
+            r#"[{"role":"user","content":"hi"}]"#,
+        ],
+        b"",
+    );
+    assert!(chat_arr.status.success());
+    assert!(
+        String::from_utf8(chat_arr.stdout)
+            .unwrap()
+            .trim()
+            .parse::<u64>()
+            .unwrap()
+            >= 8
+    );
+    // --media image, audio (with seconds shorthand), video, and strict rejection of text families
+    let img_out = run(
+        &[
+            "-m",
+            "gpt-6-astra",
+            "--media",
+            "image:2048x2048:high",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(img_out.status.success());
+    let ims = String::from_utf8(img_out.stdout).unwrap();
+    assert!(ims.contains(r#""total":3000"#) && ims.contains(r#""profile":"gpt-6""#));
+    let aud_out = run(&["-m", "gemma-4-e2b-it", "--media", "audio:30s:16000"], b"");
+    assert!(aud_out.status.success());
+    assert_eq!(String::from_utf8(aud_out.stdout).unwrap().trim(), "750");
+    let vid_out = run(
+        &[
+            "-m",
+            "google/gemini-3-flash-preview",
+            "--media",
+            "video:320x176:10000:auto:sound",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(vid_out.status.success());
+    let vs = String::from_utf8(vid_out.stdout).unwrap();
+    assert!(
+        vs.contains(r#""video":660"#)
+            && vs.contains(r#""audio":250"#)
+            && vs.contains(r#""total":910"#)
+    );
+    assert_eq!(
+        run(&["-m", "o200k", "--media", "image:512x512"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
 }

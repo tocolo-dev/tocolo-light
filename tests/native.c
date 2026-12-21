@@ -90,4 +90,14 @@ int main(void) {
     assert(tocolo_light_v3_estimate(TOCOLO_LIGHT_UNIVERSAL, TOCOLO_LIGHT_SELECTIVE,
                                     (const uint8_t *)"hello world", 11, &v3) == 0);
     assert(v3.tokens >= 2 && v3.sampled_bytes == 11);
+
+    tocolo_light_token_range tr = {0, 0, 0};
+    assert(tocolo_light_v3_tokens_range(TOCOLO_LIGHT_SELECTIVE,
+                                        (const uint8_t *)"hello world", 11, &tr) == 0);
+    assert(tr.low > 0 && tr.low <= tr.median && tr.median <= tr.high);
+    assert(tr.median == v3.tokens);
+    assert(tocolo_light_v3_tokens_range_valid_utf8(TOCOLO_LIGHT_SELECTIVE,
+                                                   (const uint8_t *)"hello world", 11, &tr) == 0);
+    assert(tocolo_light_v3_tokens_range(TOCOLO_LIGHT_SELECTIVE,
+                                        (const uint8_t *)"\xff", 1, &tr) == TOCOLO_LIGHT_INVALID_UTF8);
 }

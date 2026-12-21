@@ -175,6 +175,7 @@ predated `tocolo`'s Dec 19 `grok.rs` CJK/code update.*
   - [docs/v3.md](docs/v3.md) — Unified engine architecture, tables, and Cargo features
   - [docs/models.md](docs/models.md) — All 26 calibrated profiles, shorthands, and routing
   - [docs/bindings.md](docs/bindings.md) — All 10 language bindings and build instructions
+  - [docs/integrations.md](docs/integrations.md) — Drop-in recipes for OpenAI, Anthropic, Vercel AI SDK, RAG, & CLI
   - [docs/media.md](docs/media.md) — Chat message framing and metadata-only multimodal accounting
   - [docs/benchmarks.md](docs/benchmarks.md) — Hardware timings, startup cost, and peer comparisons
   - [docs/releasing.md](docs/releasing.md) — Packaging, verification matrix, and release workflow

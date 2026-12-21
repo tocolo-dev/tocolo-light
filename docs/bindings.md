@@ -191,5 +191,10 @@ using Tocolo.Light;
 var est = new Estimator("gpt-4o", Mode.Selective);
 Console.WriteLine(est.Tokens("hello world"));
 Console.WriteLine(est.ChatTokens(new[] { new Message("user", "Hello!") }));
-Console.WriteLine(new MediaEstimator("gpt-6-astra").Image(2048, 2048, Detail.High).Total);
+var media = new MediaEstimator("gpt-6-astra");
+Console.WriteLine(media.Image(2048, 2048, Detail.High).Total);
 ```
+
+See [media.md](media.md) for multimodal and chat framing rules, and
+[integrations.md](integrations.md) for OpenAI, Anthropic, Vercel AI SDK, and
+RAG recipes.

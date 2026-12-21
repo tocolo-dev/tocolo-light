@@ -20,6 +20,7 @@ __all__ = [
     "MediaEstimator",
     "Mode",
     "Stream",
+    "TokenRange",
     "V1Estimator",
     "V1Mode",
     "__version__",
@@ -27,6 +28,8 @@ __all__ = [
     "estimate_v1",
     "families",
     "tokens",
+    "tokens_batch",
+    "tokens_range",
 ]
 
 Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
@@ -39,6 +42,14 @@ _DETAILS = ("auto", "low", "medium", "high", "original")
 
 class _Output(_c.Structure):
     _fields_ = [("tokens", _c.c_uint64), ("sampled_bytes", _c.c_uint64)]
+
+
+class _TokenRange(_c.Structure):
+    _fields_ = [
+        ("low", _c.c_uint64),
+        ("median", _c.c_uint64),
+        ("high", _c.c_uint64),
+    ]
 
 
 class _ChatOverhead(_c.Structure):
@@ -171,6 +182,20 @@ def _load():
         if fn is not None:
             fn.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
             fn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_tokens_range", None)
+    if fn is not None:
+        for name in (
+            "tocolo_light_v3_tokens_range",
+            "tocolo_light_v3_tokens_range_valid_utf8",
+        ):
+            rfn = getattr(lib, name)
+            rfn.argtypes = [
+                _c.c_int32,
+                _c.c_void_p,
+                _c.c_size_t,
+                _c.POINTER(_TokenRange),
+            ]
+            rfn.restype = _c.c_int32
     fn = getattr(lib, "tocolo_light_v3_chat_overhead", None)
     if fn is not None:
         fn.argtypes = [_c.c_int32, _c.POINTER(_ChatOverhead)]
@@ -210,9 +235,9 @@ def _load():
 
 
 _lib = _load()
-if (
-    "TOCOLO_LIGHT_LIBRARY" not in _os.environ
-    and _Path(__file__).with_name("_accelerator.abi3.so").is_file()
+if "TOCOLO_LIGHT_LIBRARY" not in _os.environ and (
+    _Path(__file__).with_name("_accelerator.abi3.so").is_file()
+    or _Path(__file__).with_name("_accelerator.pyd").is_file()
 ):
     from . import _accelerator
 else:
@@ -231,6 +256,15 @@ def families() -> tuple[str, ...]:
     while raw := _lib.tocolo_light_v1_family_name(len(names)):
         names.append(raw.decode("ascii"))
     return tuple(names)
+
+
+@dataclass(frozen=True, slots=True)
+class TokenRange:
+    """Cross-model (low, median, high) token estimate range across 10 frontier families."""
+
+    low: int
+    median: int
+    high: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -571,10 +605,11 @@ class Estimator:
 class Stream:
     """Append-only streaming counter (40-byte handle-free state, matches Full mode)."""
 
-    __slots__ = ("_buf", "_family")
+    __slots__ = ("_buf", "_family", "_pending")
 
     def __init__(self, model: str = "universal", *, strict: bool = True):
         est = Estimator(model, "full", strict=strict)
+        self._pending = b""
         if _accelerator is not None:
             self._buf = _accelerator.stream_init(est._id)
             self._family = est._family
@@ -627,6 +662,7 @@ class Stream:
             obj = cls.__new__(cls)
             obj._buf = _accelerator.stream_resume(fam_id, prefix, known_tokens)
             obj._family = family
+            obj._pending = b""
             return obj
         if not hasattr(_lib, "tocolo_light_v3_stream_resume"):
             raise RuntimeError(
@@ -635,6 +671,7 @@ class Stream:
         obj = cls.__new__(cls)
         obj._buf = (_c.c_uint8 * 40)()
         obj._family = family
+        obj._pending = b""
         if isinstance(prefix, str) and _utf8 is not None:
             length = _c.c_ssize_t()
             pointer = _utf8(prefix, _c.byref(length))
@@ -660,6 +697,7 @@ class Stream:
             obj = cls.__new__(cls)
             obj._buf = _accelerator.stream_init(fam_id)
             obj._family = family
+            obj._pending = b""
             return obj
         if not hasattr(_lib, "tocolo_light_v3_stream_init"):
             raise RuntimeError(
@@ -668,6 +706,7 @@ class Stream:
         obj = cls.__new__(cls)
         obj._buf = (_c.c_uint8 * 40)()
         obj._family = family
+        obj._pending = b""
         _lib.tocolo_light_v3_stream_init(fam_id, obj._buf)
         return obj
 
@@ -675,18 +714,23 @@ class Stream:
     def family(self) -> str:
         return self._family
 
+    @property
+    def pending_bytes(self) -> int:
+        """Number of incomplete trailing UTF-8 bytes currently buffered (0..=3)."""
+        return len(self._pending)
+
     def copy(self) -> Stream:
-        """Return an instant 40-byte checkpoint copy of this stream."""
+        """Return an instant checkpoint copy of this stream."""
         obj = Stream.__new__(Stream)
         if _accelerator is not None:
             obj._buf = bytearray(self._buf)
         else:
             obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
         obj._family = self._family
+        obj._pending = self._pending
         return obj
 
-    def push(self, chunk: str | bytes) -> int:
-        """Append a UTF-8 chunk and return the updated Full token estimate."""
+    def _push_complete(self, chunk: str | bytes) -> int:
         if _accelerator is not None:
             return _accelerator.stream_push(self._buf, chunk)
         out = _c.c_uint64()
@@ -706,6 +750,45 @@ class Stream:
         if status:
             raise ValueError("Expected valid UTF-8 bytes")
         return out.value
+
+    def push(self, chunk: str | bytes) -> int:
+        """Append a complete UTF-8 chunk and return the updated Full token estimate."""
+        if self._pending:
+            raise ValueError(
+                "Cannot call push() while incomplete UTF-8 bytes are pending; use push_bytes()"
+            )
+        return self._push_complete(chunk)
+
+    def push_bytes(self, chunk: bytes | bytearray | memoryview) -> int:
+        """Append raw UTF-8 bytes that may split multi-byte characters across chunks."""
+        if isinstance(chunk, (bytearray, memoryview)):
+            raw = bytes(chunk)
+        elif isinstance(chunk, bytes):
+            raw = chunk
+        else:
+            raise TypeError("expected bytes, bytearray, or memoryview")
+        if not raw:
+            return self.tokens()
+        data = self._pending + raw if self._pending else raw
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as err:
+            if err.reason == "unexpected end of data":
+                prefix = data[: err.start].decode("utf-8")
+                if prefix:
+                    self._push_complete(prefix)
+                self._pending = data[err.start :]
+                return self.tokens()
+            raise ValueError("Expected valid UTF-8 bytes") from None
+        tokens = self._push_complete(text)
+        self._pending = b""
+        return tokens
+
+    def finish(self) -> int:
+        """Verify no truncated UTF-8 sequence remains and return the final token count."""
+        if self._pending:
+            raise ValueError("Incomplete trailing UTF-8 sequence at end of stream")
+        return self.tokens()
 
     def tokens(self) -> int:
         """Return the current Full token estimate in O(1) time."""
@@ -913,6 +996,49 @@ def tokens(
     if model == "universal" and mode == "selective" and strict:
         return _default().tokens(text)
     return Estimator(model, mode, strict=strict).tokens(text)
+
+
+def tokens_batch(
+    texts: Iterable[str | bytes],
+    model: str = "universal",
+    mode: Mode = "selective",
+    *,
+    strict: bool = True,
+) -> list[int]:
+    """Estimate token counts for an iterable of texts in one call (defaults to universal)."""
+    if model == "universal" and mode == "selective" and strict:
+        return _default().tokens_batch(texts)
+    return Estimator(model, mode, strict=strict).tokens_batch(texts)
+
+
+def tokens_range(text: str | bytes, mode: Mode = "selective") -> TokenRange:
+    """Estimate the (low, median, high) token range across 10 frontier families."""
+    if mode not in _MODES:
+        raise ValueError("mode must be selective, balanced, fast, full or tiny")
+    mode_id = _MODES.index(mode)
+    if _accelerator is not None and hasattr(_accelerator, "tokens_range_v3"):
+        lo, med, hi = _accelerator.tokens_range_v3(mode_id, text)
+        return TokenRange(low=lo, median=med, high=hi)
+    fn = getattr(_lib, "tocolo_light_v3_tokens_range", None)
+    if fn is None:
+        raise RuntimeError("Loaded native library was built without tokens_range support")
+    out = _TokenRange()
+    if isinstance(text, str) and _utf8 is not None:
+        length = _c.c_ssize_t()
+        pointer = _utf8(text, _c.byref(length))
+        status = _lib.tocolo_light_v3_tokens_range_valid_utf8(
+            mode_id, pointer, length.value, _c.byref(out)
+        )
+    else:
+        raw = str.encode(text) if isinstance(text, str) else text
+        if not isinstance(raw, bytes):
+            raise TypeError("expected str or UTF-8 bytes")
+        status = fn(mode_id, raw, len(raw), _c.byref(out))
+    if status == -2:
+        raise ValueError("Expected valid UTF-8 bytes")
+    if status != 0:
+        raise ValueError(f"Invalid Tocolo Light arguments ({status})")
+    return TokenRange(low=out.low, median=out.median, high=out.high)
 
 
 def estimate_v1(

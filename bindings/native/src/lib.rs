@@ -739,6 +739,92 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_averaged_tokens(
     0
 }
 
+/// Caller-owned cross-model frontier token range (`low <= median <= high`).
+#[derive(Debug, Default)]
+#[repr(C)]
+pub struct TokenRangeC {
+    pub low: u64,
+    pub median: u64,
+    pub high: u64,
+}
+
+#[cfg(feature = "v3")]
+unsafe fn tokens_range_v3(
+    mode: i32,
+    data: *const u8,
+    len: usize,
+    out: *mut TokenRangeC,
+    trusted: bool,
+) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
+    let mode = match mode {
+        0 => light::v3::Mode::Balanced,
+        1 => light::v3::Mode::Fast,
+        2 => light::v3::Mode::Full,
+        3 => light::v3::Mode::Tiny,
+        4 => light::v3::Mode::Selective,
+        _ => return BAD_MODE,
+    };
+    // SAFETY: caller guarantees readable bytes[..len].
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: trusted entry point guarantees valid UTF-8.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(t) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        t
+    };
+    let r = light::v3::tokens_range_with_mode(text, mode);
+    // SAFETY: out points to caller-owned writable storage.
+    unsafe {
+        out.write_unaligned(TokenRangeC {
+            low: r.low,
+            median: r.median,
+            high: r.high,
+        });
+    }
+    0
+}
+
+/// Estimate the `(low, median, high)` frontier token range across 10 frontier families.
+///
+/// # Safety
+/// `bytes..bytes+len` must be readable and `out` must point to writable `TokenRangeC` storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tokens_range(
+    mode: i32,
+    bytes: *const u8,
+    len: usize,
+    out: *mut TokenRangeC,
+) -> i32 {
+    // SAFETY: inherited from caller; UTF-8 validated inside.
+    unsafe { tokens_range_v3(mode, bytes, len, out, false) }
+}
+
+/// Estimate the `(low, median, high)` frontier token range from pre-validated UTF-8.
+///
+/// # Safety
+/// Same as `tocolo_light_v3_tokens_range`, plus `bytes..bytes+len` must be valid UTF-8.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tokens_range_valid_utf8(
+    mode: i32,
+    bytes: *const u8,
+    len: usize,
+    out: *mut TokenRangeC,
+) -> i32 {
+    // SAFETY: inherited from caller.
+    unsafe { tokens_range_v3(mode, bytes, len, out, true) }
+}
+
 /// Caller-owned chat template framing overhead.
 #[derive(Debug, Default)]
 #[repr(C)]

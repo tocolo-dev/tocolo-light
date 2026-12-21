@@ -360,6 +360,38 @@ static PyObject *fragment_averaged_tokens(PyObject *module, PyObject *const *arg
     return fragment_count(args, nargs, 1);
 }
 
+static PyObject *tokens_range_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 2) return PyErr_Format(PyExc_TypeError, "Expected two arguments");
+    long mode = PyLong_AsLong(args[0]);
+    if (mode == -1 && PyErr_Occurred()) return NULL;
+    if (mode < 0 || mode > TOCOLO_LIGHT_SELECTIVE)
+        return PyErr_Format(PyExc_ValueError, "Invalid mode");
+    Py_ssize_t size;
+    const char *data;
+    int trusted;
+    if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
+    tocolo_light_token_range out;
+    int status;
+    if (size > 16384 && (!trusted || mode == TOCOLO_LIGHT_FULL)) {
+        Py_BEGIN_ALLOW_THREADS
+        status = trusted
+            ? tocolo_light_v3_tokens_range_valid_utf8((int32_t)mode, (const uint8_t *)data, (size_t)size, &out)
+            : tocolo_light_v3_tokens_range((int32_t)mode, (const uint8_t *)data, (size_t)size, &out);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = trusted
+            ? tocolo_light_v3_tokens_range_valid_utf8((int32_t)mode, (const uint8_t *)data, (size_t)size, &out)
+            : tocolo_light_v3_tokens_range((int32_t)mode, (const uint8_t *)data, (size_t)size, &out);
+    }
+    if (status == TOCOLO_LIGHT_INVALID_UTF8)
+        return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
+    if (status != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+    return Py_BuildValue("(KKK)", (unsigned long long)out.low,
+                         (unsigned long long)out.median, (unsigned long long)out.high);
+}
+
 static PyMethodDef methods[] = {
     // PyMethodDef stores every calling convention in its PyCFunction slot.
     {"count", (PyCFunction)(void (*)(void))count, METH_FASTCALL,
@@ -386,6 +418,8 @@ static PyMethodDef methods[] = {
      "Read exact Full token count from a 64-byte fragment state."},
     {"fragment_averaged_tokens", (PyCFunction)(void (*)(void))fragment_averaged_tokens, METH_FASTCALL,
      "Read parity-averaged token count from a 64-byte fragment state."},
+    {"tokens_range_v3", (PyCFunction)(void (*)(void))tokens_range_v3, METH_FASTCALL,
+     "Estimate (low, median, high) frontier token range from a str or UTF-8 bytes."},
     {NULL, NULL, 0, NULL}
 };
 

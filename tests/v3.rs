@@ -857,3 +857,164 @@ fn fragment_averaged_tokens_and_embedded_runs() {
     assert_eq!(Mode::Balanced.payload(100_000), 16_384);
     assert_eq!(Mode::Balanced.payload(131_072), 32_768);
 }
+
+#[test]
+fn byte_stream_handles_arbitrary_utf8_splits_and_atomic_errors() {
+    use tocolo_light::{ByteStream, Utf8StreamError};
+
+    let sample = "ASCII + 2B: café мир مرحبا + 3B: 中文日本語한국어 + 4B: 🚀🧪👨‍👩‍👧‍👦!\n";
+    let bytes = sample.as_bytes();
+    for model in ["universal", "o200k", "claude-modern", "qwen4"] {
+        let est = Estimator::new(model).unwrap().with_mode(Mode::Full);
+        let expected = est.tokens(sample);
+
+        // 1. Push strictly 1 byte at a time across every multi-byte boundary!
+        let mut s1 = est.byte_stream();
+        for &b in bytes {
+            s1.push_bytes(&[b]).unwrap();
+        }
+        assert!(!s1.has_pending());
+        assert_eq!(s1.finish().unwrap(), expected);
+
+        // 2. Push in varied awkward chunk sizes (2, 3, 5, 7 bytes) + resume check.
+        let mut s2 = ByteStream::new(model).unwrap();
+        let mut pos = 0;
+        let sizes = [2, 3, 5, 7, 1, 4, 11];
+        let mut k = 0;
+        while pos < bytes.len() {
+            let end = (pos + sizes[k % sizes.len()]).min(bytes.len());
+            s2.push_bytes(&bytes[pos..end]).unwrap();
+            pos = end;
+            k += 1;
+        }
+        assert_eq!(s2.finish().unwrap(), expected);
+
+        let prefix = "ASCII + 2B: ";
+        let ptok = est.tokens(prefix);
+        let mut resumed = ByteStream::resume(model, prefix, ptok).unwrap().unwrap();
+        for &b in &bytes[prefix.len()..] {
+            resumed.push_bytes(&[b]).unwrap();
+        }
+        assert!(resumed.finish().unwrap().abs_diff(expected) <= 1);
+    }
+
+    // 3. Atomic rollback on invalid UTF-8 and IncompleteUtf8 on finish().
+    let mut bs = ByteStream::universal();
+    bs.push_bytes("hello ".as_bytes()).unwrap();
+    let tok_before = bs.tokens();
+    let emoji = "🚀".as_bytes();
+    bs.push_bytes(&emoji[..2]).unwrap();
+    assert!(bs.has_pending() && bs.pending_bytes() == 2);
+    assert_eq!(bs.finish(), Err(Utf8StreamError::IncompleteUtf8));
+    // Invalid continuation byte must roll back atomically without corrupting pending!
+    assert_eq!(bs.push_bytes(&[0xFF]), Err(Utf8StreamError::InvalidUtf8));
+    assert_eq!(bs.pending_bytes(), 2);
+    assert_eq!(bs.tokens(), tok_before);
+    // Completing the valid emoji succeeds after rejected chunk!
+    bs.push_bytes(&emoji[2..]).unwrap();
+    assert_eq!(bs.pending_bytes(), 0);
+    assert_eq!(
+        bs.finish().unwrap(),
+        Estimator::universal()
+            .with_mode(Mode::Full)
+            .tokens("hello 🚀")
+    );
+    // Reject overlong / surrogate prefix immediately (even mid-chunk after valid prefix!).
+    let mut bs2 = ByteStream::universal();
+    bs2.push_bytes(b"ok").unwrap();
+    let before = bs2.tokens();
+    assert_eq!(
+        bs2.push_bytes(b"good\xED\xA0\x80"),
+        Err(Utf8StreamError::InvalidUtf8)
+    );
+    assert_eq!(bs2.tokens(), before);
+    assert_eq!(bs2.pending_bytes(), 0);
+}
+
+#[test]
+fn tokens_range_and_property_stress_invariants() {
+    use tocolo_light::{TokenRange, tokens_range, tokens_range_with_mode};
+
+    assert_eq!(
+        tokens_range(""),
+        TokenRange {
+            low: 0,
+            median: 0,
+            high: 0
+        }
+    );
+    let samples = [
+        "hello world",
+        "fn main() { println!(\"hello\"); }",
+        "中文日本語한국어 mixed with 1234567890 🚀",
+        &"The quick brown fox jumps over the lazy dog. ".repeat(200),
+    ];
+    for text in samples {
+        for mode in [
+            Mode::Tiny,
+            Mode::Fast,
+            Mode::Selective,
+            Mode::Balanced,
+            Mode::Full,
+        ] {
+            let r = tokens_range_with_mode(text, mode);
+            let univ = Estimator::universal().with_mode(mode).tokens(text);
+            assert!(r.low <= r.median && r.median <= r.high, "{mode:?} {r:?}");
+            assert_eq!(r.median, univ);
+        }
+        assert_eq!(
+            tokens_range(text),
+            tokens_range_with_mode(text, Mode::Selective)
+        );
+    }
+
+    // Deterministic PRNG property stress across 120 generated multi-script documents:
+    // checks Fragment associativity, ByteStream arbitrary byte splits, and truncate monotonicity.
+    let alphabet = [
+        "a", "b", " ", "\n", "fn ", "()", "{}", "0123", "中", "文", "日", "한", "🚀", "é", "мир",
+        "=====", "    ",
+    ];
+    let mut seed: u64 = 0x5EED_CAFE_1234_5678;
+    let next_u64 = |s: &mut u64| -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    };
+    let est_full = Estimator::new("gpt-4o").unwrap().with_mode(Mode::Full);
+    for _ in 0..120 {
+        let len_toks = (next_u64(&mut seed) % 40) as usize + 1;
+        let mut doc = String::new();
+        for _ in 0..len_toks {
+            doc.push_str(alphabet[(next_u64(&mut seed) as usize) % alphabet.len()]);
+        }
+        let full = est_full.tokens(&doc);
+        // 1. ByteStream random byte-level splits (mid-UTF-8!)
+        let raw = doc.as_bytes();
+        let mut bs = est_full.byte_stream();
+        let mut pos = 0;
+        while pos < raw.len() {
+            let step = ((next_u64(&mut seed) as usize) % 7) + 1;
+            let end = (pos + step).min(raw.len());
+            bs.push_bytes(&raw[pos..end]).unwrap();
+            pos = end;
+        }
+        assert_eq!(bs.finish().unwrap(), full);
+        // 2. Fragment 3-way associativity
+        let p1 = doc.floor_char_boundary((next_u64(&mut seed) as usize) % (doc.len() + 1));
+        let p2 = doc.floor_char_boundary((next_u64(&mut seed) as usize) % (doc.len() + 1));
+        let (a, b) = if p1 <= p2 { (p1, p2) } else { (p2, p1) };
+        let fa = est_full.prepare(&doc[..a]);
+        let fb = est_full.prepare(&doc[a..b]);
+        let fc = est_full.prepare(&doc[b..]);
+        let left = fa.join(fb).unwrap().join(fc).unwrap();
+        let right = fa.join(fb.join(fc).unwrap()).unwrap();
+        assert_eq!(left.tokens(), full);
+        assert_eq!(right.tokens(), full);
+        assert_eq!(left.averaged_tokens(), right.averaged_tokens());
+        // 3. Truncate monotonicity
+        let t4 = est_full.prefix_within_tokens(&doc, 4);
+        let t12 = est_full.prefix_within_tokens(&doc, 12);
+        assert!(t4 <= t12 && doc.is_char_boundary(t4) && doc.is_char_boundary(t12));
+    }
+}

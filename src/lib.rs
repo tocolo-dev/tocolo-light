@@ -50,8 +50,9 @@ pub use crate::chat::ChatEstimate;
 pub use crate::chat::{CHAT_METHOD, ChatOverhead, Message};
 #[cfg(feature = "v3")]
 pub use crate::v3::{
-    AVERAGED_METHOD, Chunks, Estimator, Fragment, JoinError, METHOD, Mode, Profile, Stream,
-    UNIVERSAL_INDEX, estimate, tokens,
+    AVERAGED_METHOD, ByteStream, Chunks, Estimator, Fragment, JoinError, METHOD, Mode, Profile,
+    Stream, TokenRange, UNIVERSAL_INDEX, Utf8StreamError, estimate, tokens, tokens_range,
+    tokens_range_with_mode,
 };
 
 use core::fmt;
