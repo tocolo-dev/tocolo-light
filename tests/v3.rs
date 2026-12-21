@@ -2,10 +2,7 @@
 //! and associative Fragment monoid checks for the unified all-26 v3 engine.
 #![cfg(feature = "v3")]
 
-use tocolo_light::{
-    Family,
-    v3::{self, Estimator, Fragment, JoinError, Mode, Profile, Stream},
-};
+use tocolo_light::{Estimator, Family, Fragment, JoinError, Mode, Profile, Stream, v3};
 
 const MODES: [Mode; 5] = [
     Mode::Tiny,
@@ -413,7 +410,7 @@ fn profiles_metadata_sampling_and_glm_digits() {
 }
 
 #[test]
-fn v3_beats_v2_and_chars_per_four_on_accuracy_regression() {
+fn v3_beats_v1_and_chars_per_four_on_accuracy_regression() {
     let mut lines = include_str!("accuracy.tsv").lines();
     let header = lines.next().unwrap().split('\t').collect::<Vec<_>>();
     let rows = lines
@@ -423,13 +420,11 @@ fn v3_beats_v2_and_chars_per_four_on_accuracy_regression() {
     assert_eq!((families.len(), rows.len()), (19, 80));
     let mut tot_v3_sel = 0u64;
     let mut tot_v3_bal = 0u64;
-    #[cfg(feature = "v2")]
-    let mut tot_v2_bal = 0u64;
+    let mut tot_v1_bal = 0u64;
     let mut tot_rule = 0u64;
     for (col, name) in families.iter().enumerate() {
         let c3 = Estimator::new(name).unwrap();
-        #[cfg(feature = "v2")]
-        let c2 = tocolo_light::v2::Estimator::new(name).unwrap();
+        let c1 = tocolo_light::v1::Estimator::new(name).unwrap();
         let mut err_sel = 0u64;
         let mut err_bal = 0u64;
         let mut err_rule = 0u64;
@@ -439,10 +434,7 @@ fn v3_beats_v2_and_chars_per_four_on_accuracy_regression() {
             err_rule += truth.abs_diff(text.chars().count().div_ceil(4) as u64);
             err_sel += truth.abs_diff(c3.with_mode(Mode::Selective).tokens(text));
             err_bal += truth.abs_diff(c3.with_mode(Mode::Balanced).tokens(text));
-            #[cfg(feature = "v2")]
-            {
-                tot_v2_bal += truth.abs_diff(c2.tokens(text));
-            }
+            tot_v1_bal += truth.abs_diff(c1.tokens(text));
         }
         assert!(err_sel < err_rule && err_bal < err_rule, "{name}");
         tot_v3_sel += err_sel;
@@ -450,10 +442,9 @@ fn v3_beats_v2_and_chars_per_four_on_accuracy_regression() {
         tot_rule += err_rule;
     }
     assert!(tot_v3_sel < tot_rule && tot_v3_bal < tot_rule);
-    #[cfg(feature = "v2")]
     assert!(
-        tot_v3_sel < tot_v2_bal && tot_v3_bal < tot_v2_bal,
-        "v3 ({tot_v3_sel}/{tot_v3_bal}) should beat v2 ({tot_v2_bal}) and chars/4 ({tot_rule})"
+        tot_v3_sel < tot_v1_bal && tot_v3_bal < tot_v1_bal,
+        "v3 ({tot_v3_sel}/{tot_v3_bal}) should beat v1 ({tot_v1_bal}) and chars/4 ({tot_rule})"
     );
 }
 

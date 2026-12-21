@@ -25,10 +25,10 @@ int main(int argc, char **argv) {
                 part.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
         }
         for (size_t i = 0; i < repeat; ++i) text += part;
-        const auto selected = mode == "fast" ? Mode::fast :
-                              mode == "full" ? Mode::full :
-                              mode == "tiny" ? Mode::tiny : Mode::balanced;
-        Estimator counter(model, selected);
+        const auto selected = mode == "fast" ? V1Mode::fast :
+                              mode == "full" ? V1Mode::full :
+                              mode == "tiny" ? V1Mode::tiny : V1Mode::balanced;
+        V1Estimator counter(model, selected);
         auto value = counter.estimate(text);
         assert(value.family == family && value.mode == selected);
         assert(value.quality == "estimate" && value.method == "tocolo-light-v1");
@@ -46,26 +46,31 @@ int main(int argc, char **argv) {
         ++rows;
     }
     assert(data.eof() && rows >= 64);
+    invalid([] { V1Estimator("unknown"); });
+    invalid([] { V1Estimator("o200k", static_cast<V1Mode>(4)); });
+    invalid([] { V1Estimator().tokens("\xff"); });
     invalid([] { Estimator("unknown"); });
-    invalid([] { Estimator("o200k", static_cast<Mode>(4)); });
+    invalid([] { Estimator("o200k", static_cast<Mode>(5)); });
     invalid([] { Estimator().tokens("\xff"); });
-    // Exercise C++ V3Estimator universal default, shorthands, and loose for_model.
-    V3Estimator univ;
-    assert(univ.family() == "universal" && univ.tokens("hello world") >= 2);
-    assert(V3Estimator("gpt").family() == "o200k");
-    assert(V3Estimator("claude").family() == "claude-modern");
-    assert(V3Estimator::for_model("gpt-6-2027").family() == "o200k");
-    assert(V3Estimator::for_model("future-unknown").family() == "universal");
-    V3Stream ust;
+    // Exercise default promoted Estimator universal default, shorthands, and loose for_model.
+    Estimator univ;
+    assert(univ.family() == "universal" && univ.mode() == Mode::selective);
+    assert(univ.estimate("hello world").method == "tocolo-light-v3");
+    assert(univ.tokens("hello world") >= 2);
+    assert(Estimator("gpt").family() == "o200k");
+    assert(Estimator("claude").family() == "claude-modern");
+    assert(Estimator::for_model("gpt-6-2027").family() == "o200k");
+    assert(Estimator::for_model("future-unknown").family() == "universal");
+    Stream ust;
     assert(ust.push("hello world") >= 2);
-    V3Stream rst = univ.resume("hello ", univ.prepare("hello ").tokens());
+    Stream rst = univ.resume("hello ", univ.prepare("hello ").tokens());
     uint64_t resumed = rst.push("world");
     assert(resumed + 1 >= ust.tokens() && ust.tokens() + 1 >= resumed);
     invalid([&] { univ.resume("hello", 0); });
-    V3Fragment ufa("universal", "hello ");
-    V3Fragment ufb("auto", "world");
+    Fragment ufa("universal", "hello ");
+    Fragment ufb("auto", "world");
     auto ujoined = ufa.join(ufb);
     assert(ujoined.tokens() == ust.tokens());
     assert(ujoined.averaged_tokens() >= 2 && ujoined.averaged_tokens() <= 11);
-    std::cout << "C and C++ OK · " << rows << " vectors\n";
+    std::cout << "C and C++ OK · " << rows << " v1 vectors + unified checks\n";
 }

@@ -10,9 +10,9 @@ import tocolo_light as light
 def check(row):
     model, mode, hexdata, n, family, tokens, scored, total = row.split("\t")
     text = (bytes.fromhex(hexdata) if hexdata != "-" else b"") * int(n)
-    counter = light.Estimator(model, mode)
+    counter = light.V1Estimator(model, mode)
     result = counter.estimate(text.decode())
-    assert result == counter.estimate(text) == light.estimate(text, model, mode)
+    assert result == counter.estimate(text) == light.estimate_v1(text, model, mode)
     assert result.tokens == int(tokens) == counter.tokens(text.decode())
     assert result.sampled_bytes == int(scored)
     assert result.total_bytes == int(total)
@@ -26,22 +26,22 @@ with ThreadPoolExecutor(max_workers=4) as pool:
     list(pool.map(check, rows * 5))
 
 for fn in [
-    lambda: light.Estimator("unknown"),
-    lambda: light.Estimator("o200k", "turbo"),
-    lambda: light.estimate(b"abc\xff"),
-    lambda: light.estimate("\ud800"),
-    lambda: light.estimate(None),
-    lambda: light.Estimator(mode="tiny").tokens(b"a" * 32768 + b"\xff"),
-    lambda: light.Estimator(mode="fast").tokens("a" * 32768 + "\udfff"),
-    lambda: light.Estimator().tokens(bytearray(b"abc")),
-    lambda: light.Estimator(None),
+    lambda: light.V1Estimator("unknown"),
+    lambda: light.V1Estimator("o200k", "turbo"),
+    lambda: light.estimate_v1(b"abc\xff"),
+    lambda: light.estimate_v1("\ud800"),
+    lambda: light.estimate_v1(None),
+    lambda: light.V1Estimator(mode="tiny").tokens(b"a" * 32768 + b"\xff"),
+    lambda: light.V1Estimator(mode="fast").tokens("a" * 32768 + "\udfff"),
+    lambda: light.V1Estimator().tokens(bytearray(b"abc")),
+    lambda: light.V1Estimator(None),
 ]:
     try:
         fn()
     except (ValueError, TypeError):
         pass
     else:
-        raise AssertionError("Invalid input accepted")
+        raise AssertionError("Invalid v1 input accepted")
 
 # This exercises the extension's long buffer and concurrent paths.
 large = "é🌎with spaces\0" * 2048
@@ -70,45 +70,57 @@ if light._accelerator is not None:
             raise AssertionError("Invalid native arguments accepted")
 
 assert len(light.families()) == 26
-assert light.estimate("hello world").tokens == 2
+assert light.estimate_v1("hello world").tokens == 2
 
-# Exercise unified all-26 (+ universal) v3 estimator, shorthands, and loose fallback.
-u_res = light.estimate_v3("hello world from universal!")
-assert u_res.family == "universal" and u_res.mode == "selective" and u_res.method == "tocolo-light-v3"
-assert u_res.tokens == light.tokens_v3("hello world from universal!") == light.V3Estimator().tokens("hello world from universal!")
-assert light.V3Estimator("auto").family == "universal"
-assert light.V3Estimator("gpt").family == "o200k"
-assert light.V3Estimator("gemini").family == "gemini4"
-assert light.V3Estimator.for_model("gpt-6-mini-2027").family == "o200k"
-assert light.V3Estimator.for_model("claude-6-opus").family == "claude-modern"
-assert light.V3Estimator.for_model("completely-unknown-2028").family == "universal"
-assert light.V3Estimator("future-model", strict=False).family == "universal"
-assert light.V3Stream().family == "universal"
-assert light.V3Fragment("hello").family == "universal"
+# Exercise default promoted unified Estimator, shorthands, and loose fallback.
+u_res = light.estimate("hello world from universal!")
+assert (
+    u_res.family == "universal"
+    and u_res.mode == "selective"
+    and u_res.method == "tocolo-light-v3"
+)
+assert (
+    u_res.tokens
+    == light.tokens("hello world from universal!")
+    == light.Estimator().tokens("hello world from universal!")
+)
+assert light.Estimator("auto").family == "universal"
+assert light.Estimator("gpt").family == "o200k"
+assert light.Estimator("gemini").family == "gemini4"
+assert light.Estimator.for_model("gpt-6-mini-2027").family == "o200k"
+assert light.Estimator.for_model("claude-6-opus").family == "claude-modern"
+assert light.Estimator.for_model("completely-unknown-2028").family == "universal"
+assert light.Estimator("future-model", strict=False).family == "universal"
+assert light.Stream().family == "universal"
+assert light.Fragment("hello").family == "universal"
 for mode in ("selective", "balanced", "fast", "full", "tiny"):
-    v3 = light.V3Estimator("claude-modern", mode)
+    v3 = light.Estimator("claude-modern", mode)
     r3 = v3.estimate("hello world from v3!")
-    assert r3 == light.estimate_v3("hello world from v3!", "claude-modern", mode)
-    assert r3.tokens == v3.tokens("hello world from v3!") == v3.tokens(b"hello world from v3!")
+    assert r3 == light.estimate("hello world from v3!", "claude-modern", mode)
+    assert (
+        r3.tokens
+        == v3.tokens("hello world from v3!")
+        == v3.tokens(b"hello world from v3!")
+    )
     assert r3.method == "tocolo-light-v3" and r3.quality == "estimate"
     assert r3.family == "claude-modern" and r3.mode == mode and not r3.sampled
-v3_glm = light.V3Estimator("glm5")
+v3_glm = light.Estimator("glm5")
 assert v3_glm.tokens("0" * 100) == 34 and v3_glm.tokens("7" * 100) == 67
 assert v3_glm.tokens("1234567890" * 10) > 50
 batch_inputs = ["hello world", b"fn main() {}", "中文測試 🚀", ""]
-v3_o = light.V3Estimator("gpt-4o", "selective")
+v3_o = light.Estimator("gpt-4o", "selective")
 assert v3_o.tokens_batch(batch_inputs) == [v3_o.tokens(x) for x in batch_inputs]
 assert v3_o.fits("hello world", 2) and not v3_o.fits("hello world", 1)
 doc_py = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n" * 40
 cut_py = v3_o.prefix_within_tokens(doc_py, 32)
 assert 0 < cut_py < len(doc_py.encode())
 trunc_py = v3_o.truncate(doc_py, 32)
-assert light.V3Estimator("gpt-4o", "full").tokens(trunc_py) <= 32
+assert light.Estimator("gpt-4o", "full").tokens(trunc_py) <= 32
 assert v3_o.truncate(doc_py.encode(), 32) == trunc_py.encode()
 pieces_py = list(v3_o.chunks(doc_py, 32))
 assert "".join(pieces_py) == doc_py and len(pieces_py) >= 4
-# Exercise handle-free V3Stream and associative V3Fragment monoid!
-v3_full = light.V3Estimator("claude-modern", "full")
+# Exercise handle-free Stream and associative Fragment monoid!
+v3_full = light.Estimator("claude-modern", "full")
 st = v3_full.stream()
 st.push("You are a helpful ")
 snap = st.copy()
@@ -117,8 +129,19 @@ assert st.tokens() == v3_full.tokens("You are a helpful assistant! 中文🚀")
 assert snap.tokens() == v3_full.tokens("You are a helpful ")
 rst = v3_full.resume("You are a helpful ", snap.tokens())
 assert abs(rst.push("assistant! 中文🚀") - st.tokens()) <= 1
-assert abs(light.V3Stream.resume("You are a helpful ", snap.tokens(), "claude-modern").push("assistant! 中文🚀") - st.tokens()) <= 1
-assert light.V3Stream.resume_for_model("hello ", 1, "unknown-future-model").family == "universal"
+assert (
+    abs(
+        light.Stream.resume(
+            "You are a helpful ", snap.tokens(), "claude-modern"
+        ).push("assistant! 中文🚀")
+        - st.tokens()
+    )
+    <= 1
+)
+assert (
+    light.Stream.resume_for_model("hello ", 1, "unknown-future-model").family
+    == "universal"
+)
 f_sys = v3_full.prepare("You are a helpful assistant.\n")
 f_suf = v3_full.prepare("\nBe concise.")
 assert f_sys.splice("Explain Rust.", f_suf) == v3_full.tokens(
@@ -130,9 +153,9 @@ assert f_joined.tokens() == v3_full.tokens(
 )
 assert abs(f_joined.averaged_tokens() - f_joined.tokens()) <= 2
 for bad in [
-    lambda: light.V3Estimator("unknown"),
-    lambda: light.V3Estimator("o200k", "turbo"),
-    lambda: light.estimate_v3(b"abc\xff"),
+    lambda: light.Estimator("unknown"),
+    lambda: light.Estimator("o200k", "turbo"),
+    lambda: light.estimate(b"abc\xff"),
     lambda: v3_o.tokens_batch(["ok", b"\xff"]),
     lambda: v3_o.prefix_within_tokens(b"\xff", 5),
     lambda: v3_o.fits("hello", -1),
@@ -146,7 +169,7 @@ for bad in [
     except (ValueError, TypeError):
         pass
     else:
-        raise AssertionError("Invalid v3 input accepted")
+        raise AssertionError("Invalid unified input accepted")
 
 backend = "abi3" if light._accelerator else "portable"
-print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + v3 checks")
+print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")

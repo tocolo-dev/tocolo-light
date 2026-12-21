@@ -18,13 +18,12 @@ def main():
         "bindings/js/README.md",
         "bindings/python/README.md",
         "lab/README.md",
-        "docs/v2.md",
         "docs/v3.md",
         "tests/accuracy.tsv",
         "tests/contract.tsv",
     ]
-    assert archive.stat().st_size < 10 * 1024 * 1024, (
-        f"{archive.name} ({archive.stat().st_size} B) exceeds crates.io 10 MiB limit"
+    assert archive.stat().st_size < 5 * 1024 * 1024, (
+        f"{archive.name} ({archive.stat().st_size} B) exceeds 5 MiB target budget"
     )
     # Cargo treats crates in target/package as standalone packages.
     with tempfile.TemporaryDirectory(dir=archive.parent) as temp:
@@ -70,31 +69,30 @@ publish = false
 tocolo-light = {{ path = "../{package}" }}
 """)
         (client / "src/main.rs").write_text(
-            """use tocolo_light::{Estimate, Estimator, v2, v3};
+            """use tocolo_light::{Estimate, Estimator, Mode, estimate, tokens, v1, v3};
 
 fn main() {
-    let old: Estimate = Estimator::new("gpt-4o").unwrap().estimate("hello world");
+    let old: v1::Estimate = v1::Estimator::new("gpt-4o").unwrap().estimate("hello world");
     assert_eq!(old.method, "tocolo-light-v1");
-    let c = v2::Estimator::new("gpt-4o").unwrap();
-    let new: v2::Estimate = c.estimate("hello world");
-    assert_eq!(new.method, "tocolo-light-v2");
-    assert_eq!(new.tokens, 2);
-    assert_eq!(new, v2::estimate("hello world"));
-    assert_eq!(c.with_mode(v2::Mode::Fast).tokens("123456"), 2);
-    let text = "Hello, 東京!".repeat(10000);
-    for mode in [v2::Mode::Tiny, v2::Mode::Fast, v2::Mode::Balanced, v2::Mode::Full] {
-        let result = c.with_mode(mode).estimate(&text);
-        assert_eq!(result.sampled(), mode != v2::Mode::Full);
-        assert_eq!(result.sampled_bytes, mode.payload(text.len()));
-    }
-    let c3 = v3::Estimator::new("claude-modern").unwrap();
-    let r3: v3::Estimate = c3.estimate("hello world");
+    assert_eq!(old.tokens, 2);
+
+    let quick = tokens("hello world");
+    assert!(quick >= 2);
+    let u: Estimate = estimate("hello world");
+    assert_eq!(u.method, "tocolo-light-v3");
+    assert_eq!(u.mode, Mode::Selective);
+    assert_eq!(u.family.name(), "universal");
+
+    let c3 = Estimator::new("claude-modern").unwrap();
+    let r3: Estimate = c3.estimate("hello world");
     assert_eq!(r3.method, "tocolo-light-v3");
-    assert_eq!(r3.mode, v3::Mode::Selective);
+    assert_eq!(r3.mode, Mode::Selective);
+    assert_eq!(r3, v3::Estimator::new("claude-modern").unwrap().estimate("hello world"));
+
     let mut s = c3.stream();
     let ptok = s.push("hello ").unwrap();
     s.push("world").unwrap();
-    assert_eq!(s.tokens(), c3.with_mode(v3::Mode::Full).tokens("hello world"));
+    assert_eq!(s.tokens(), c3.with_mode(Mode::Full).tokens("hello world"));
     let mut rs = c3.resume("hello ", ptok).unwrap();
     assert!(rs.push("world").unwrap().abs_diff(s.tokens()) <= 1);
     let f = c3.prepare("hello ").join(c3.prepare("world")).unwrap();

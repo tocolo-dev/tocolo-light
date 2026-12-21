@@ -11,7 +11,7 @@ use std::{
     fs,
     io::{self, BufRead, Write},
 };
-use tocolo_light::v3::Estimator;
+use tocolo_light::Estimator;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);

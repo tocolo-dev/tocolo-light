@@ -11,7 +11,3 @@ tocolo-light = { path = "../.." }
 [[bin]]
 name = "light-eval"
 path = "evaluate.rs"
-
-[[bin]]
-name = "light-eval-v2"
-path = "v2_evaluate.rs"

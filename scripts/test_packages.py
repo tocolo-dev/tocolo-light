@@ -63,25 +63,19 @@ def native(cwd):
     assert data == {
         "tokens": 2,
         "family": "o200k",
-        "mode": "balanced",
-        "method": "tocolo-light-v1",
+        "mode": "selective",
+        "method": "tocolo-light-v3",
         "quality": "estimate",
         "total_bytes": 11,
         "sampled_bytes": 11,
         "sampled": False,
     }
-    experimental = json.loads(
+    legacy = json.loads(
         subprocess.check_output(
-            [counter, "--v2", "--json", "-m", "gpt-4o", "hello world"], cwd=directory
+            [counter, "--v1", "--json", "-m", "gpt-4o", "hello world"], cwd=directory
         )
     )
-    assert experimental == {**data, "method": "tocolo-light-v2"}
-    unified = json.loads(
-        subprocess.check_output(
-            [counter, "--v3", "--json", "-m", "gpt-4o", "hello world"], cwd=directory
-        )
-    )
-    assert unified == {**data, "mode": "selective", "method": "tocolo-light-v3"}
+    assert legacy == {**data, "mode": "balanced", "method": "tocolo-light-v1"}
     if os.name == "posix":
         # Use only the extracted headers, shared library and fixtures.
         program = directory / "native_test"

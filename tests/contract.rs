@@ -1,4 +1,4 @@
-use tocolo_light::{Estimator, Mode};
+use tocolo_light::v1::{Estimator, Mode};
 
 #[test]
 fn stable_binding_results() {

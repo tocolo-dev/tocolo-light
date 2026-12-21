@@ -7,7 +7,7 @@
 //! An aggregate estimate cannot enforce a context window or predict a bill.
 #![forbid(unsafe_code)]
 use std::convert::Infallible;
-use tocolo_light::v3::Estimator;
+use tocolo_light::Estimator;
 
 #[derive(Default, Clone, Copy)]
 struct Bin {

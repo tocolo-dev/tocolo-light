@@ -8,7 +8,7 @@ final class EstimatorTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("../../../../tests/contract.tsv")
         let rows = try String(contentsOf: path, encoding: .utf8).split(separator: "\n")
         XCTAssertGreaterThanOrEqual(rows.count, 64)
-        let modes: [String: Mode] = ["balanced": .balanced, "fast": .fast, "full": .full, "tiny": .tiny]
+        let modes: [String: V1Mode] = ["balanced": .balanced, "fast": .fast, "full": .full, "tiny": .tiny]
         for row in rows {
             let f = row.split(separator: "\t").map(String.init)
             let hex = f[2] == "-" ? "" : f[2]
@@ -19,7 +19,7 @@ final class EstimatorTests: XCTestCase {
             }
             let text = String(repeating: String(decoding: part, as: UTF8.self), count: Int(f[3])!)
             let mode = try XCTUnwrap(modes[f[1]])
-            let e = try Estimator(model: f[0], mode: mode)
+            let e = try V1Estimator(model: f[0], mode: mode)
             let v = try e.estimate(text)
             XCTAssertEqual(v.family, f[4])
             XCTAssertEqual(v.mode, mode)
@@ -31,27 +31,27 @@ final class EstimatorTests: XCTestCase {
             XCTAssertEqual(v.quality, "estimate")
             XCTAssertEqual(v.method, "tocolo-light-v1")
         }
-        XCTAssertThrowsError(try Estimator(model: "unknown"))
+        XCTAssertThrowsError(try V1Estimator(model: "unknown"))
     }
 
-    func testV3() throws {
-        for mode in [V3Mode.selective, .balanced, .fast, .full, .tiny] {
-            let e = try V3Estimator(model: "claude-modern", mode: mode)
-            let v = try e.estimate("hello world from Swift v3!")
+    func testUnified() throws {
+        for mode in [Mode.selective, .balanced, .fast, .full, .tiny] {
+            let e = try Estimator(model: "claude-modern", mode: mode)
+            let v = try e.estimate("hello world from Swift!")
             XCTAssertEqual(v.family, "claude-modern")
             XCTAssertEqual(v.method, "tocolo-light-v3")
             XCTAssertEqual(v.mode, mode)
             XCTAssertGreaterThan(v.tokens, 0)
             XCTAssertFalse(v.sampled)
         }
-        let o = try V3Estimator(model: "gpt-4o")
+        let o = try Estimator(model: "gpt-4o")
         let doc = String(repeating: "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n", count: 20)
         let trunc = try o.truncate(doc, maxTokens: 32)
         XCTAssertGreaterThan(trunc.utf8.count, 0)
         XCTAssertLessThan(trunc.utf8.count, doc.utf8.count)
         XCTAssertTrue(try o.fits("hello world", maxTokens: 2))
         XCTAssertFalse(try o.fits("hello world", maxTokens: 1))
-        let fullCount = try V3Estimator(model: "gpt-4o", mode: .full).tokens(doc)
+        let fullCount = try Estimator(model: "gpt-4o", mode: .full).tokens(doc)
         let splitIdx = doc.index(doc.startIndex, offsetBy: 80)
         var st = o.stream()
         let prefixTok = try st.push(String(doc[..<splitIdx]))
@@ -68,14 +68,14 @@ final class EstimatorTests: XCTestCase {
         XCTAssertEqual(try joined.tokens(), fullCount)
         let avg = try joined.averagedTokens()
         XCTAssertLessThanOrEqual(abs(Int64(avg) - Int64(fullCount)), 2)
-        let other = try V3Fragment("hi", model: "claude-modern")
+        let other = try Fragment("hi", model: "claude-modern")
         XCTAssertThrowsError(try fa.join(other))
-        XCTAssertThrowsError(try V3Estimator(model: "unknown"))
-        let u = try V3Estimator()
+        XCTAssertThrowsError(try Estimator(model: "unknown"))
+        let u = try Estimator()
         XCTAssertEqual(u.family, "universal")
         XCTAssertGreaterThanOrEqual(try u.tokens("hello world"), 2)
-        XCTAssertEqual(try V3Estimator(model: "gpt").family, "o200k")
-        XCTAssertEqual(try V3Estimator.forModel("gpt-6-2027").family, "o200k")
-        XCTAssertEqual(try V3Estimator.forModel("future-unknown").family, "universal")
+        XCTAssertEqual(try Estimator(model: "gpt").family, "o200k")
+        XCTAssertEqual(try Estimator.forModel("gpt-6-2027").family, "o200k")
+        XCTAssertEqual(try Estimator.forModel("future-unknown").family, "universal")
     }
 }

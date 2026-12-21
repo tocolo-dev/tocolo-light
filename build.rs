@@ -38,7 +38,6 @@ fn median10(mut vals: [i32; 10]) -> i32 {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_V2");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_V3");
     for path in [
         "groups.rs",
@@ -48,7 +47,7 @@ fn main() {
         "corrections.bin",
         "density.bin",
         "tiers.bin",
-        "v2/runs.bin",
+        "runs.bin",
     ] {
         println!("cargo:rerun-if-changed=src/{path}");
     }
@@ -93,29 +92,20 @@ fn main() {
     }
     fs::write(out.join("density.bin"), dense).unwrap();
 
-    let has_v2 = env::var_os("CARGO_FEATURE_V2").is_some();
     let has_v3 = env::var_os("CARGO_FEATURE_V3").is_some();
 
-    // Losslessly expand MST-encoded v2 tables (bit-exact with original raw layout).
-    if has_v2 {
-        println!("cargo:rerun-if-changed=src/v2/fast.bin");
-        println!("cargo:rerun-if-changed=src/v2/context.bin");
-        expand_v2("src/v2/fast.bin", &out.join("v2_fast.bin"), profiles);
-        expand_v2("src/v2/context.bin", &out.join("v2_context.bin"), profiles);
-    }
-
     // Deduplicate the 1.69 MiB Unicode repeated-scalar table into 16-scalar
-    // pages (~392 KiB total, 4.3x smaller binary/RAM, O(1) runtime lookup).
-    // When v3 is enabled, also append row 26 = element-wise frontier median.
-    if has_v2 || has_v3 {
-        let runs = include_bytes!("src/v2/runs.bin");
+    // pages (~392 KiB total, 4.3x smaller binary/RAM, O(1) runtime lookup),
+    // appending row 26 = element-wise frontier median for Universal.
+    if has_v3 {
+        let runs = include_bytes!("src/runs.bin");
         const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
         const PAGE: usize = 16;
         assert_eq!(runs.len(), profiles * SCALARS);
         assert_eq!(SCALARS % PAGE, 0);
         let mut seen: HashMap<[u8; PAGE], u16> = HashMap::new();
         let mut pages = Vec::new();
-        let rows = profiles + usize::from(has_v3);
+        let rows = profiles + 1;
         let mut index = Vec::with_capacity((rows * SCALARS / PAGE) * 2);
         let mut push_block = |block: [u8; PAGE]| {
             let next = seen.len();
@@ -128,18 +118,16 @@ fn main() {
         for &block in runs.as_chunks::<PAGE>().0 {
             push_block(block);
         }
-        if has_v3 {
-            let mut univ_runs = vec![0u8; SCALARS];
-            for s in 0..SCALARS {
-                let mut vals = [0i32; 10];
-                for (k, &fi) in FRONTIER.iter().enumerate() {
-                    vals[k] = i32::from(runs[fi * SCALARS + s]);
-                }
-                univ_runs[s] = median10(vals) as u8;
+        let mut univ_runs = vec![0u8; SCALARS];
+        for s in 0..SCALARS {
+            let mut vals = [0i32; 10];
+            for (k, &fi) in FRONTIER.iter().enumerate() {
+                vals[k] = i32::from(runs[fi * SCALARS + s]);
             }
-            for &block in univ_runs.as_chunks::<PAGE>().0 {
-                push_block(block);
-            }
+            univ_runs[s] = median10(vals) as u8;
+        }
+        for &block in univ_runs.as_chunks::<PAGE>().0 {
+            push_block(block);
         }
         fs::write(out.join("runs_pages.bin"), &pages).unwrap();
         fs::write(out.join("runs_index.bin"), &index).unwrap();
@@ -169,75 +157,6 @@ fn main() {
         fs::write(out.join("v3_repeat.bin"), &repeat_all).unwrap();
         expand_v3(&out, profiles);
     }
-}
-
-fn expand_v2(src_path: &str, dst_path: &std::path::Path, profiles: usize) {
-    const PAIRS: usize = 1 << 16;
-    const BUCKETS: usize = 1 << 17;
-    let raw = fs::read(src_path).expect("missing v2 table");
-    assert_eq!(&raw[..4], b"TLV2");
-    assert_eq!(u32_le(&raw[4..8]), 1);
-    let mut pos = 8;
-    let op = &raw[pos..pos + profiles];
-    pos += profiles;
-    let pp = &raw[pos..pos + profiles];
-    pos += profiles;
-    let oc = &raw[pos..pos + profiles];
-    pos += profiles;
-    let pc = &raw[pos..pos + profiles];
-    pos += profiles;
-    let lo_bytes = &raw[pos..pos + profiles * PAIRS];
-    pos += profiles * PAIRS;
-    let hi_bytes = &raw[pos..pos + profiles * PAIRS];
-    pos += profiles * PAIRS;
-    let ctx_bytes = &raw[pos..pos + profiles * BUCKETS];
-    pos += profiles * BUCKETS;
-    assert_eq!(pos, raw.len());
-
-    let mut pairs = vec![vec![0i16; PAIRS]; profiles];
-    for (slot_i, &fam_u8) in op.iter().enumerate() {
-        let fam = usize::from(fam_u8);
-        let par = pp[fam];
-        let lo = &lo_bytes[slot_i * PAIRS..(slot_i + 1) * PAIRS];
-        let hi = &hi_bytes[slot_i * PAIRS..(slot_i + 1) * PAIRS];
-        if par == 255 {
-            for i in 0..PAIRS {
-                pairs[fam][i] = i16::from_le_bytes([lo[i], hi[i]]);
-            }
-        } else {
-            let prev = pairs[usize::from(par)].clone();
-            for i in 0..PAIRS {
-                let d = i16::from_le_bytes([lo[i], hi[i]]);
-                pairs[fam][i] = prev[i].wrapping_add(d);
-            }
-        }
-    }
-
-    let mut ctx = vec![vec![0u8; BUCKETS]; profiles];
-    for (slot_i, &fam_u8) in oc.iter().enumerate() {
-        let fam = usize::from(fam_u8);
-        let par = pc[fam];
-        let ch = &ctx_bytes[slot_i * BUCKETS..(slot_i + 1) * BUCKETS];
-        if par == 255 {
-            ctx[fam].copy_from_slice(ch);
-        } else {
-            let prev = ctx[usize::from(par)].clone();
-            for i in 0..BUCKETS {
-                ctx[fam][i] = prev[i].wrapping_add(ch[i]);
-            }
-        }
-    }
-
-    let mut out = Vec::with_capacity(profiles * (PAIRS * 2 + BUCKETS));
-    for row in &pairs {
-        for &v in row {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    for row in &ctx {
-        out.extend_from_slice(row);
-    }
-    fs::write(dst_path, &out).unwrap();
 }
 
 fn expand_v3(out: &std::path::Path, profiles: usize) {

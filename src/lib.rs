@@ -1,12 +1,24 @@
-//! Model-aware token estimates for UTF-8 text.
+//! Fast offline, `#![no_std]` token estimates for UTF-8 text.
+//!
+//! By default (`feature = "v3"`), the crate root exposes the unified all-26
+//! (+ model-agnostic [`Profile::Universal`]) estimator, streaming counters, and
+//! associative fragments. The legacy first-generation engine remains available
+//! under [`v1`] (and is the only engine compiled under `--no-default-features`).
 //!
 //! ```
-//! use tocolo_light::{Estimator, Mode};
+//! # #[cfg(feature = "v3")] {
+//! use tocolo_light::{Estimator, Mode, tokens};
+//!
+//! // Zero-argument model-agnostic drop-in replacement for chars / 4:
+//! assert!(tokens("hello world") >= 2);
+//!
+//! // Model-aware estimation (accepts full IDs or simple shorthands):
 //! let counter = Estimator::new("gpt-4o")?;
 //! let count = counter.estimate("hello world");
 //! assert_eq!(count.tokens, 2);
 //! assert_eq!(count.quality, "estimate");
 //! assert_eq!(counter.with_mode(Mode::Full).tokens(""), 0);
+//! # }
 //! # Ok::<(), tocolo_light::UnknownModel>(())
 //! ```
 //!
@@ -22,21 +34,22 @@ mod density;
 mod groups;
 #[cfg(target_arch = "wasm32")]
 mod pairs;
-#[cfg(any(feature = "v2", feature = "v3"))]
+#[cfg(feature = "v3")]
 mod runs;
 mod sample;
 mod scan;
-#[cfg(feature = "v2")]
-pub mod v2;
 #[cfg(feature = "v3")]
 pub mod v3;
 #[cfg(target_arch = "wasm32")]
 mod weights;
 
-use core::fmt;
+#[cfg(feature = "v3")]
+pub use crate::v3::{
+    AVERAGED_METHOD, Chunks, Estimator, Fragment, JoinError, METHOD, Mode, Profile, Stream,
+    UNIVERSAL_INDEX, estimate, tokens,
+};
 
-/// Version of the scoring method, independent of the crate version.
-pub const METHOD: &str = "tocolo-light-v1";
+use core::fmt;
 
 /// A model ID or family name was not in the finite routing table.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -124,47 +137,30 @@ impl Family {
     }
 }
 
-/// How much raw text to inspect. No mode loads a tokenizer.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum Mode {
-    /// Score up to 1,024 UTF-8 bytes, spread over 16 windows for long inputs.
-    #[default]
-    Balanced = 0,
-    /// Score up to 256 bytes, spread over 8 windows for long inputs.
-    Fast = 1,
-    /// Apply the same heuristic to every byte. Still an estimate.
-    Full = 2,
-    /// Score 32 raw bytes in four blocks with a separate, lower-precision rule.
-    /// At or below 32 bytes, use the full estimator.
-    Tiny = 3,
-}
-
-impl Mode {
-    /// Lowercase spelling used in the CLI and adapters.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Balanced => "balanced",
-            Self::Fast => "fast",
-            Self::Full => "full",
-            Self::Tiny => "tiny",
-        }
-    }
-
-    /// Maximum payload bytes scored, excluding boundary checks.
-    pub const fn budget(self) -> Option<usize> {
-        match self {
-            Self::Balanced => Some(1024),
-            Self::Fast => Some(256),
-            Self::Full => None,
-            Self::Tiny => Some(sample::TINY_BYTES),
-        }
-    }
+/// A raw-text estimate. This excludes all request framing, tools and media.
+#[cfg(feature = "v3")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Estimate<M = Mode, F = Profile> {
+    /// Estimated number of tokens. Zero for empty text.
+    pub tokens: u64,
+    /// Always `"estimate"`.
+    pub quality: &'static str,
+    /// Stable scoring method identifier.
+    pub method: &'static str,
+    /// Selected profile, after alias resolution.
+    pub family: F,
+    /// Selected work budget.
+    pub mode: M,
+    /// Number of bytes scored, excluding boundary checks and lookbehind.
+    pub sampled_bytes: usize,
+    /// Size of the input in UTF-8 bytes.
+    pub total_bytes: usize,
 }
 
 /// A raw-text estimate. This excludes all request framing, tools and media.
+#[cfg(not(feature = "v3"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Estimate<M = Mode, F = Family> {
+pub struct Estimate<M = v1::Mode, F = Family> {
     /// Estimated number of tokens. Zero for empty text.
     pub tokens: u64,
     /// Always `"estimate"`.
@@ -188,67 +184,117 @@ impl<M: Copy, F: Copy> Estimate<M, F> {
     }
 }
 
-/// Stateless, allocation-free and safe to share between threads.
-/// The default uses `o200k` and [`Mode::Balanced`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Estimator {
-    family: Family,
-    mode: Mode,
-}
+/// Legacy first-generation (`tocolo-light-v1`) estimator preserved for ABI v1
+/// compatibility and ultra-slim `--no-default-features` builds (`~348 KiB` WASM).
+pub mod v1 {
+    use crate::{Family, UnknownModel, sample};
 
-impl Estimator {
-    /// Resolve a family or model ID. Unrecognized names never fall back.
-    pub fn new(name: &str) -> Result<Self, UnknownModel> {
-        Family::resolve(name).map(Self::from_family)
+    /// Version of the first-generation scoring method, independent of the crate version.
+    pub const METHOD: &str = "tocolo-light-v1";
+
+    /// How much raw text to inspect. No mode loads a tokenizer.
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[repr(u8)]
+    pub enum Mode {
+        /// Score up to 1,024 UTF-8 bytes, spread over 16 windows for long inputs.
+        #[default]
+        Balanced = 0,
+        /// Score up to 256 bytes, spread over 8 windows for long inputs.
+        Fast = 1,
+        /// Apply the same heuristic to every byte. Still an estimate.
+        Full = 2,
+        /// Score 32 raw bytes in four blocks with a separate, lower-precision rule.
+        /// At or below 32 bytes, use the full estimator.
+        Tiny = 3,
     }
 
-    /// Construct an estimator from a previously resolved family.
-    pub const fn from_family(family: Family) -> Self {
-        Self {
-            family,
-            mode: Mode::Balanced,
+    impl Mode {
+        /// Lowercase spelling used in the CLI and adapters.
+        pub const fn name(self) -> &'static str {
+            match self {
+                Self::Balanced => "balanced",
+                Self::Fast => "fast",
+                Self::Full => "full",
+                Self::Tiny => "tiny",
+            }
+        }
+
+        /// Maximum payload bytes scored, excluding boundary checks.
+        pub const fn budget(self) -> Option<usize> {
+            match self {
+                Self::Balanced => Some(1024),
+                Self::Fast => Some(256),
+                Self::Full => None,
+                Self::Tiny => Some(sample::TINY_BYTES),
+            }
         }
     }
 
-    /// Return a copy with the specified sampling budget.
-    #[must_use]
-    pub const fn with_mode(self, mode: Mode) -> Self {
-        Self { mode, ..self }
+    /// A first-generation raw-text estimate.
+    pub type Estimate = crate::Estimate<Mode, Family>;
+
+    /// Stateless, allocation-free v1 estimator safe to share between threads.
+    /// The default uses `o200k` and [`Mode::Balanced`].
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct Estimator {
+        family: Family,
+        mode: Mode,
     }
 
-    /// The resolved family.
-    pub const fn family(self) -> Family {
-        self.family
-    }
+    impl Estimator {
+        /// Resolve a family or model ID. Unrecognized names never fall back.
+        pub fn new(name: &str) -> Result<Self, UnknownModel> {
+            Family::resolve(name).map(Self::from_family)
+        }
 
-    /// The current sampling mode.
-    pub const fn mode(self) -> Mode {
-        self.mode
-    }
+        /// Construct an estimator from a previously resolved family.
+        pub const fn from_family(family: Family) -> Self {
+            Self {
+                family,
+                mode: Mode::Balanced,
+            }
+        }
 
-    /// Estimate tokens and report sampling metadata.
-    pub fn estimate(self, text: &str) -> Estimate {
-        let (tokens, sampled_bytes) = sample::count(text, self.family, self.mode);
-        Estimate {
-            tokens,
-            sampled_bytes,
-            total_bytes: text.len(),
-            family: self.family,
-            mode: self.mode,
-            quality: "estimate",
-            method: METHOD,
+        /// Return a copy with the specified sampling budget.
+        #[must_use]
+        pub const fn with_mode(self, mode: Mode) -> Self {
+            Self { mode, ..self }
+        }
+
+        /// The resolved family.
+        pub const fn family(self) -> Family {
+            self.family
+        }
+
+        /// The current sampling mode.
+        pub const fn mode(self) -> Mode {
+            self.mode
+        }
+
+        /// Estimate tokens and report sampling metadata.
+        pub fn estimate(self, text: &str) -> Estimate {
+            let (tokens, sampled_bytes) = sample::count(text, self.family, self.mode);
+            Estimate {
+                tokens,
+                sampled_bytes,
+                total_bytes: text.len(),
+                family: self.family,
+                mode: self.mode,
+                quality: "estimate",
+                method: METHOD,
+            }
+        }
+
+        /// Estimate tokens without retaining metadata.
+        pub fn tokens(self, text: &str) -> u64 {
+            self.estimate(text).tokens
         }
     }
 
-    /// Estimate tokens without retaining metadata.
-    pub fn tokens(self, text: &str) -> u64 {
-        self.estimate(text).tokens
+    /// Estimate raw text with the default `o200k` profile and v1 balanced sampling.
+    pub fn estimate(text: &str) -> Estimate {
+        Estimator::default().estimate(text)
     }
-}
-
-/// Estimate raw text with the default `o200k` profile and balanced sampling.
-pub fn estimate(text: &str) -> Estimate {
-    Estimator::default().estimate(text)
 }
 
 #[inline]

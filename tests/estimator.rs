@@ -1,4 +1,7 @@
-use tocolo_light::{Estimator, Family, METHOD, Mode, estimate};
+use tocolo_light::{
+    Family,
+    v1::{Estimator, METHOD, Mode, estimate},
+};
 
 #[test]
 fn registry_is_explicit() {

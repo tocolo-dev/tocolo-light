@@ -1,6 +1,6 @@
 //! Separate from contract.tsv, which freezes Light's own outputs. These
 //! references are exact counts from the pinned, isolated Tocolo counters.
-use tocolo_light::{Estimator, Mode};
+use tocolo_light::v1::{Estimator, Mode};
 
 #[test]
 fn regression_set_beats_characters_divided_by_four() {

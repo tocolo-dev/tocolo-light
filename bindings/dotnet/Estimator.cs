@@ -3,17 +3,17 @@ using System.Text;
 
 namespace Tocolo.Light;
 
-public enum Mode { Balanced = 0, Fast = 1, Full = 2, Tiny = 3 }
+public enum Mode { Balanced = 0, Fast = 1, Full = 2, Tiny = 3, Selective = 4 }
 
 public readonly record struct Estimate(
     ulong Tokens, ulong SampledBytes, ulong TotalBytes, string Family, Mode Mode)
 {
-    public string Method => "tocolo-light-v1";
+    public string Method => "tocolo-light-v3";
     public string Quality => "estimate";
     public bool Sampled => SampledBytes < TotalBytes;
 }
 
-/// <summary>Reusable raw-text estimator. No request framing or media accounting.</summary>
+/// <summary>Unified all-26 (+ universal) raw-text estimator (defaults to universal and Selective).</summary>
 public sealed class Estimator
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -21,108 +21,42 @@ public sealed class Estimator
     public string Family { get; }
     public Mode Mode { get; }
 
-    public Estimator(string model = "o200k", Mode mode = Mode.Balanced)
+    private Estimator(int id, Mode mode)
+    {
+        _id = id;
+        Family = Marshal.PtrToStringUTF8(Native.ProfileName(id))
+            ?? throw new InvalidOperationException("Missing Tocolo Light profile");
+        Mode = mode;
+    }
+
+    public Estimator(string model = "universal", Mode mode = Mode.Selective)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] name = Utf8.GetBytes(model);
         _id = Native.Resolve(name, (nuint)name.Length);
         if (_id < 0) throw new ArgumentException("Unknown Tocolo Light model or family", nameof(model));
-        Family = Marshal.PtrToStringUTF8(Native.FamilyName(_id))
-            ?? throw new InvalidOperationException("Missing Tocolo Light family");
+        Family = Marshal.PtrToStringUTF8(Native.ProfileName(_id))
+            ?? throw new InvalidOperationException("Missing Tocolo Light profile");
         Mode = mode;
+    }
+
+    public static Estimator ForModel(string model, Mode mode = Mode.Selective)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
+        byte[] name = Utf8.GetBytes(model);
+        int id = Native.ResolveLoose(name, (nuint)name.Length);
+        if (id < 0) throw new ArgumentException("Invalid UTF-8 model name", nameof(model));
+        return new Estimator(id, mode);
     }
 
     public Estimate Estimate(string text)
     {
-        // Throw on unpaired UTF-16 surrogates before entering the trusted ABI.
         byte[] input = Utf8.GetBytes(text);
         int status = Native.Count(_id, Mode, input, (nuint)input.Length, out var result);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return new Estimate(result.Tokens, result.SampledBytes, (ulong)input.Length, Family, Mode);
-    }
-
-    public ulong Tokens(string text) => Estimate(text).Tokens;
-
-    private static class Native
-    {
-        private const string Lib = "tocolo_light";
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct Result
-        {
-            public ulong Tokens;
-            public ulong SampledBytes;
-        }
-
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
-        public static extern uint Version();
-
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
-        public static extern int Resolve(byte[] name, nuint length);
-
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr FamilyName(int id);
-
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
-        public static extern int Count(int id, Mode mode, byte[] text, nuint length, out Result result);
-    }
-}
-
-public enum V3Mode { Balanced = 0, Fast = 1, Full = 2, Tiny = 3, Selective = 4 }
-
-public readonly record struct V3Estimate(
-    ulong Tokens, ulong SampledBytes, ulong TotalBytes, string Family, V3Mode Mode)
-{
-    public string Method => "tocolo-light-v3";
-    public string Quality => "estimate";
-    public bool Sampled => SampledBytes < TotalBytes;
-}
-
-/// <summary>Unified all-26 (+ universal) v3 raw-text estimator (defaults to universal and Selective).</summary>
-public sealed class V3Estimator
-{
-    private static readonly UTF8Encoding Utf8 = new(false, true);
-    private readonly int _id;
-    public string Family { get; }
-    public V3Mode Mode { get; }
-
-    private V3Estimator(int id, V3Mode mode)
-    {
-        _id = id;
-        Family = Marshal.PtrToStringUTF8(NativeV3.ProfileName(id))
-            ?? throw new InvalidOperationException("Missing Tocolo Light profile");
-        Mode = mode;
-    }
-
-    public V3Estimator(string model = "universal", V3Mode mode = V3Mode.Selective)
-    {
-        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        if (NativeV3.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
-        byte[] name = Utf8.GetBytes(model);
-        _id = NativeV3.Resolve(name, (nuint)name.Length);
-        if (_id < 0) throw new ArgumentException("Unknown Tocolo Light model or family", nameof(model));
-        Family = Marshal.PtrToStringUTF8(NativeV3.ProfileName(_id))
-            ?? throw new InvalidOperationException("Missing Tocolo Light profile");
-        Mode = mode;
-    }
-
-    public static V3Estimator ForModel(string model, V3Mode mode = V3Mode.Selective)
-    {
-        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        if (NativeV3.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
-        byte[] name = Utf8.GetBytes(model);
-        int id = NativeV3.ResolveLoose(name, (nuint)name.Length);
-        if (id < 0) throw new ArgumentException("Invalid UTF-8 model name", nameof(model));
-        return new V3Estimator(id, mode);
-    }
-
-    public V3Estimate Estimate(string text)
-    {
-        byte[] input = Utf8.GetBytes(text);
-        int status = NativeV3.CountV3(_id, Mode, input, (nuint)input.Length, out var result);
-        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
-        return new V3Estimate(result.Tokens, result.SampledBytes, (ulong)input.Length, Family, Mode);
     }
 
     public ulong Tokens(string text) => Estimate(text).Tokens;
@@ -132,7 +66,7 @@ public sealed class V3Estimator
     public int PrefixWithinTokens(string text, ulong maxTokens)
     {
         byte[] input = Utf8.GetBytes(text);
-        int status = NativeV3.PrefixV3(_id, input, (nuint)input.Length, maxTokens, out ulong cut);
+        int status = Native.Prefix(_id, input, (nuint)input.Length, maxTokens, out ulong cut);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return checked((int)cut);
     }
@@ -140,16 +74,16 @@ public sealed class V3Estimator
     public string Truncate(string text, ulong maxTokens)
     {
         byte[] input = Utf8.GetBytes(text);
-        int status = NativeV3.PrefixV3(_id, input, (nuint)input.Length, maxTokens, out ulong cut);
+        int status = Native.Prefix(_id, input, (nuint)input.Length, maxTokens, out ulong cut);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return (int)cut >= input.Length ? text : Utf8.GetString(input, 0, (int)cut);
     }
 
-    public V3Stream Stream() => V3Stream.FromId(_id, Family);
-    public V3Stream Resume(string prefix, ulong knownTokens) => V3Stream.ResumeId(_id, Family, prefix, knownTokens);
-    public V3Fragment Prepare(string text) => V3Fragment.Prepare(_id, Family, text);
+    public Stream Stream() => Light.Stream.FromId(_id, Family);
+    public Stream Resume(string prefix, ulong knownTokens) => Light.Stream.ResumeId(_id, Family, prefix, knownTokens);
+    public Fragment Prepare(string text) => Fragment.Prepare(_id, Family, text);
 
-    internal static class NativeV3
+    internal static class Native
     {
         private const string Lib = "tocolo_light";
 
@@ -163,17 +97,20 @@ public sealed class V3Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
         public static extern uint Version();
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Resolve(byte[] name, nuint length);
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr FamilyName(int id);
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve_loose", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ResolveLoose(byte[] name, nuint length);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_profile_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr ProfileName(int id);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
-        public static extern int CountV3(int id, V3Mode mode, byte[] text, nuint length, out Result result);
+        public static extern int Count(int id, Mode mode, byte[] text, nuint length, out Result result);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
-        public static extern int PrefixV3(int id, byte[] text, nuint length, ulong maxTokens, out ulong outBytes);
+        public static extern int Prefix(int id, byte[] text, nuint length, ulong maxTokens, out ulong outBytes);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_init", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StreamInit(int id, byte[] state);
@@ -201,122 +138,187 @@ public sealed class V3Estimator
     }
 }
 
-/// <summary>Append-only streaming v3 counter (40-byte state, matches V3Mode.Full bit-for-bit).</summary>
-public sealed class V3Stream
+/// <summary>Append-only streaming counter (40-byte state, matches Mode.Full bit-for-bit).</summary>
+public sealed class Stream
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly byte[] _state;
     public string Family { get; }
 
-    private V3Stream(byte[] state, string family)
+    private Stream(byte[] state, string family)
     {
         _state = state;
         Family = family;
     }
 
-    internal static V3Stream FromId(int id, string family)
+    internal static Stream FromId(int id, string family)
     {
         byte[] state = new byte[40];
-        int status = V3Estimator.NativeV3.StreamInit(id, state);
+        int status = Estimator.Native.StreamInit(id, state);
         if (status != 0) throw new ArgumentException("Unknown Tocolo Light model or family");
-        return new V3Stream(state, family);
+        return new Stream(state, family);
     }
 
-    internal static V3Stream ResumeId(int id, string family, string prefix, ulong knownTokens)
+    internal static Stream ResumeId(int id, string family, string prefix, ulong knownTokens)
     {
         byte[] input = Utf8.GetBytes(prefix);
         byte[] state = new byte[40];
-        int status = V3Estimator.NativeV3.StreamResume(id, input, (nuint)input.Length, knownTokens, state);
+        int status = Estimator.Native.StreamResume(id, input, (nuint)input.Length, knownTokens, state);
         if (status != 0) throw new ArgumentException("Invalid prefix token count");
-        return new V3Stream(state, family);
+        return new Stream(state, family);
     }
 
-    public static V3Stream Resume(string prefix, ulong knownTokens, string model = "universal") =>
-        new V3Estimator(model, V3Mode.Full).Resume(prefix, knownTokens);
+    public static Stream Resume(string prefix, ulong knownTokens, string model = "universal") =>
+        new Estimator(model, Mode.Full).Resume(prefix, knownTokens);
 
-    public V3Stream(string model = "universal")
+    public Stream(string model = "universal")
     {
-        var est = new V3Estimator(model, V3Mode.Full);
+        var est = new Estimator(model, Mode.Full);
         var s = est.Stream();
         _state = s._state;
         Family = s.Family;
     }
 
-    public V3Stream Copy() => new((byte[])_state.Clone(), Family);
+    public Stream Copy() => new((byte[])_state.Clone(), Family);
 
     public ulong Push(string chunk)
     {
         byte[] input = Utf8.GetBytes(chunk);
-        int status = V3Estimator.NativeV3.StreamPush(_state, input, (nuint)input.Length, out ulong tokens);
+        int status = Estimator.Native.StreamPush(_state, input, (nuint)input.Length, out ulong tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
     }
 
     public ulong Tokens()
     {
-        int status = V3Estimator.NativeV3.StreamTokens(_state, out ulong tokens);
+        int status = Estimator.Native.StreamTokens(_state, out ulong tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
     }
 }
 
-/// <summary>Immutable O(1) associative v3 fragment monoid (64-byte state).</summary>
-public sealed class V3Fragment
+/// <summary>Immutable O(1) associative fragment monoid (64-byte state).</summary>
+public sealed class Fragment
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly byte[] _state;
     private readonly int _id;
     public string Family { get; }
 
-    private V3Fragment(byte[] state, int id, string family)
+    private Fragment(byte[] state, int id, string family)
     {
         _state = state;
         _id = id;
         Family = family;
     }
 
-    internal static V3Fragment Prepare(int id, string family, string text)
+    internal static Fragment Prepare(int id, string family, string text)
     {
         byte[] input = Utf8.GetBytes(text);
         byte[] state = new byte[64];
-        int status = V3Estimator.NativeV3.FragmentPrepare(id, input, (nuint)input.Length, state);
+        int status = Estimator.Native.FragmentPrepare(id, input, (nuint)input.Length, state);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
-        return new V3Fragment(state, id, family);
+        return new Fragment(state, id, family);
     }
 
-    public V3Fragment(string text, string model = "universal")
+    public Fragment(string text, string model = "universal")
     {
-        var est = new V3Estimator(model, V3Mode.Full);
+        var est = new Estimator(model, Mode.Full);
         var f = est.Prepare(text);
         _state = f._state;
         _id = f._id;
         Family = f.Family;
     }
 
-    public V3Fragment Join(V3Fragment other)
+    public Fragment Join(Fragment other)
     {
         ArgumentNullException.ThrowIfNull(other);
         byte[] outState = new byte[64];
-        int status = V3Estimator.NativeV3.FragmentJoin(_state, other._state, outState);
+        int status = Estimator.Native.FragmentJoin(_state, other._state, outState);
         if (status == -1) throw new ArgumentException("Cannot join fragments from different families");
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
-        return new V3Fragment(outState, _id, Family);
+        return new Fragment(outState, _id, Family);
     }
 
-    public ulong Splice(string insert, V3Fragment suffix) =>
+    public ulong Splice(string insert, Fragment suffix) =>
         Join(Prepare(_id, Family, insert)).Join(suffix).Tokens();
 
     public ulong Tokens()
     {
-        int status = V3Estimator.NativeV3.FragmentTokens(_state, out ulong tokens);
+        int status = Estimator.Native.FragmentTokens(_state, out ulong tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
     }
 
     public ulong AveragedTokens()
     {
-        int status = V3Estimator.NativeV3.FragmentAveragedTokens(_state, out ulong tokens);
+        int status = Estimator.Native.FragmentAveragedTokens(_state, out ulong tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
+    }
+}
+
+public enum V1Mode { Balanced = 0, Fast = 1, Full = 2, Tiny = 3 }
+
+public readonly record struct V1Estimate(
+    ulong Tokens, ulong SampledBytes, ulong TotalBytes, string Family, V1Mode Mode)
+{
+    public string Method => "tocolo-light-v1";
+    public string Quality => "estimate";
+    public bool Sampled => SampledBytes < TotalBytes;
+}
+
+/// <summary>Legacy first-generation (tocolo-light-v1) estimator.</summary>
+public sealed class V1Estimator
+{
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private readonly int _id;
+    public string Family { get; }
+    public V1Mode Mode { get; }
+
+    public V1Estimator(string model = "o200k", V1Mode mode = V1Mode.Balanced)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
+        byte[] name = Utf8.GetBytes(model);
+        _id = Native.Resolve(name, (nuint)name.Length);
+        if (_id < 0) throw new ArgumentException("Unknown Tocolo Light model or family", nameof(model));
+        Family = Marshal.PtrToStringUTF8(Native.FamilyName(_id))
+            ?? throw new InvalidOperationException("Missing Tocolo Light family");
+        Mode = mode;
+    }
+
+    public V1Estimate Estimate(string text)
+    {
+        byte[] input = Utf8.GetBytes(text);
+        int status = Native.Count(_id, Mode, input, (nuint)input.Length, out var result);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return new V1Estimate(result.Tokens, result.SampledBytes, (ulong)input.Length, Family, Mode);
+    }
+
+    public ulong Tokens(string text) => Estimate(text).Tokens;
+
+    private static class Native
+    {
+        private const string Lib = "tocolo_light";
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Result
+        {
+            public ulong Tokens;
+            public ulong SampledBytes;
+        }
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint Version();
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int Resolve(byte[] name, nuint length);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr FamilyName(int id);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int Count(int id, V1Mode mode, byte[] text, nuint length, out Result result);
     }
 }

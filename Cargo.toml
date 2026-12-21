@@ -15,8 +15,7 @@ include = [
 ]
 
 [features]
-default = ["v2", "v3"]
-v2 = []
+default = ["v3"]
 v3 = []
 
 [workspace]
@@ -35,6 +34,10 @@ opt-level = "s"
 codegen-units = 1
 panic = "abort"
 lto = true
+
+[[example]]
+name = "speed"
+required-features = ["v3"]
 
 [[example]]
 name = "corpus_total"

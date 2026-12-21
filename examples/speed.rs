@@ -11,7 +11,13 @@ fn main() {
         bench(kind, "chars/4", &docs, |s| {
             s.chars().count().div_ceil(4) as u64
         });
-        for mode in [Mode::Tiny, Mode::Fast, Mode::Balanced, Mode::Full] {
+        for mode in [
+            Mode::Tiny,
+            Mode::Fast,
+            Mode::Selective,
+            Mode::Balanced,
+            Mode::Full,
+        ] {
             let est = counter.with_mode(mode);
             bench(kind, mode.name(), &docs, |s| est.tokens(s));
         }

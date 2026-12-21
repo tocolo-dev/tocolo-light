@@ -1,6 +1,9 @@
 //! Emit a dense matrix from the released Rust path, not a reimplementation.
 use std::io::{self, Read, Write};
-use tocolo_light::{Estimator, Family, Mode};
+use tocolo_light::{
+    Family,
+    v1::{Estimator, Mode},
+};
 
 fn main() -> io::Result<()> {
     let mut input = io::stdin().lock();

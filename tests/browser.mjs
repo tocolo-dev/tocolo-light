@@ -18,24 +18,24 @@ try {
   assert.ok(rows.length >= 64);
   const result = await page.evaluate(async ({source, rows}) => {
     const url = URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
-    const { Estimator, V3Estimator, V3Stream, V3Fragment, families, estimate, estimateV3, tokensV3 } = await import(url);
+    const { Estimator, Stream, Fragment, V1Estimator, families, estimate, tokens, estimateV1 } = await import(url);
     URL.revokeObjectURL(url);
     if (families().length !== 26) throw new Error("Missing profile");
-    const v3u = estimateV3("hello world from browser v3!");
-    if (v3u.family !== "universal" || v3u.method !== "tocolo-light-v3" || v3u.tokens !== tokensV3("hello world from browser v3!")) {
-      throw new Error("Browser v3 universal failed");
+    const v3u = estimate("hello world from browser v3!");
+    if (v3u.family !== "universal" || v3u.method !== "tocolo-light-v3" || v3u.tokens !== tokens("hello world from browser v3!")) {
+      throw new Error("Browser unified universal failed");
     }
-    const v3o = new V3Estimator("gpt-4o", "full");
+    const v3o = new Estimator("gpt-4o", "full");
     const st = v3o.resume("hello ", v3o.tokens("hello "));
-    if (Math.abs(st.push("world") - v3o.tokens("hello world")) > 1) throw new Error("Browser v3 resume failed");
-    const f = new V3Fragment("hello ", "gpt-4o").join(new V3Fragment("world", "gpt-4o"));
-    if (f.tokens() !== v3o.tokens("hello world") || f.averagedTokens() < 2) throw new Error("Browser v3 fragment failed");
+    if (Math.abs(st.push("world") - v3o.tokens("hello world")) > 1) throw new Error("Browser unified resume failed");
+    const f = new Fragment("hello ", "gpt-4o").join(new Fragment("world", "gpt-4o"));
+    if (f.tokens() !== v3o.tokens("hello world") || f.averagedTokens() < 2) throw new Error("Browser unified fragment failed");
     const decoder = new TextDecoder("utf-8", {fatal: true});
     for (const line of rows) {
       const [model, mode, hex, repeat, family, tokens, sampled, total] = line.split("\t");
       const bytes = Uint8Array.from(hex.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
       const text = decoder.decode(bytes).repeat(+repeat);
-      const counter = new Estimator(model, mode);
+      const counter = new V1Estimator(model, mode);
       for (const input of [text, new TextEncoder().encode(text)]) {
         const v = counter.estimate(input);
         if (v.family !== family || v.mode !== mode || v.tokens !== +tokens ||
@@ -51,9 +51,9 @@ try {
       try { estimate(invalid); } catch (err) { rejected = err instanceof TypeError; }
       if (!rejected) throw new Error("Invalid UTF input accepted");
     }
-    if (estimate("123".repeat(100000)).tokens !== 100000)
+    if (estimateV1("123".repeat(100000)).tokens !== 100000)
       throw new Error("Memory growth failure");
-    return estimate("hello world").tokens;
+    return estimateV1("hello world").tokens;
   }, {source, rows});
   assert.equal(result, 2);
   const failures = [];

@@ -1,11 +1,11 @@
 //! Compact, O(1) deduplicated lookup for repeated non-ASCII Unicode scalars.
-//! Built once in `build.rs` from `src/v2/runs.bin` (4.3x smaller in RAM/binary).
+//! Built once in `build.rs` from `src/runs.bin` (4.3x smaller in RAM/binary).
 use crate::Family;
 
 pub(crate) const SCALARS: usize = 0x10000 - 0x800 - 128 + 0xc00;
 const PAGE: usize = 16;
 const PAGES_PER_FAMILY: usize = SCALARS / PAGE;
-const ROWS: usize = Family::NAMES.len() + if cfg!(feature = "v3") { 1 } else { 0 };
+const ROWS: usize = Family::NAMES.len() + 1;
 
 static PAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runs_pages.bin"));
 static INDEX: &[u8; ROWS * PAGES_PER_FAMILY * 2] =
@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn paged_runs_matches_raw_table_bit_for_bit() {
-        let raw: &[u8] = include_bytes!("v2/runs.bin");
+        let raw: &[u8] = include_bytes!("runs.bin");
         assert_eq!(raw.len(), Family::NAMES.len() * SCALARS);
         for fam in 0..Family::NAMES.len() {
             let row = &raw[fam * SCALARS..(fam + 1) * SCALARS];

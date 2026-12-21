@@ -1,8 +1,8 @@
 // Shared, synchronous estimator. Each distribution supplies moduleBytes().
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
-const v3Modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
+const v1Modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
+const modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
 let wasm, scratch, bytes, view;
 
 function init() {
@@ -70,13 +70,13 @@ function families() {
   }
 }
 
-class Estimator {
+class V1Estimator {
   #id;
   #mode;
   #family;
   constructor(model = "o200k", mode = "balanced") {
     if (typeof model !== "string") throw new TypeError("Expected a model or family name");
-    this.#mode = modes.indexOf(mode);
+    this.#mode = v1Modes.indexOf(mode);
     if (this.#mode < 0) throw new RangeError("Expected balanced, fast, full or tiny");
     init();
     const length = write(model);
@@ -86,21 +86,19 @@ class Estimator {
     this.#family = familyName(this.#id);
   }
   get family() { return this.#family; }
-  get mode() { return modes[this.#mode]; }
+  get mode() { return v1Modes[this.#mode]; }
   #count(text, details) {
     const totalBytes = write(text);
-    // TextEncoder guarantees UTF-8. Arbitrary bytes go through the checked API.
     const fn = typeof text === "string" ? wasm.tocolo_light_v1_estimate_valid_utf8
       : wasm.tocolo_light_v1_estimate;
     try {
       const code = fn(this.#id, this.#mode, scratch + 16, totalBytes, scratch);
       if (code) throw new TypeError("Expected valid UTF-8");
-      // Wasm32 buffers and estimates fit into the low 32 bits.
-      const tokens = view.getUint32(0, true);
-      if (!details) return tokens;
+      const count = view.getUint32(0, true);
+      if (!details) return count;
       const sampledBytes = view.getUint32(8, true);
-      return { tokens, quality: "estimate", method: "tocolo-light-v1",
-        family: this.#family, mode: modes[this.#mode], sampledBytes, totalBytes,
+      return { tokens: count, quality: "estimate", method: "tocolo-light-v1",
+        family: this.#family, mode: v1Modes[this.#mode], sampledBytes, totalBytes,
         sampled: sampledBytes < totalBytes };
     } finally {
       bytes.fill(0, 0, totalBytes);
@@ -110,17 +108,17 @@ class Estimator {
   tokens(text) { return this.#count(text, false); }
 }
 
-function estimate(text, model, mode) {
-  return new Estimator(model, mode).estimate(text);
+function estimateV1(text, model, mode) {
+  return new V1Estimator(model, mode).estimate(text);
 }
 
-class V3Estimator {
+class Estimator {
   #id;
   #mode;
   #family;
   constructor(model = "universal", mode = "selective", options) {
     if (typeof model !== "string") throw new TypeError("Expected a model or family name");
-    this.#mode = v3Modes.indexOf(mode);
+    this.#mode = modes.indexOf(mode);
     if (this.#mode < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
     const strict = options === undefined ? true : options.strict !== false;
     init();
@@ -141,10 +139,10 @@ class V3Estimator {
     this.#family = profileName(this.#id);
   }
   static forModel(model, mode = "selective") {
-    return new V3Estimator(model, mode, { strict: false });
+    return new Estimator(model, mode, { strict: false });
   }
   get family() { return this.#family; }
-  get mode() { return v3Modes[this.#mode]; }
+  get mode() { return modes[this.#mode]; }
   #count(text, details) {
     const totalBytes = write(text);
     const fn = typeof text === "string" ? wasm.tocolo_light_v3_estimate_valid_utf8
@@ -152,11 +150,11 @@ class V3Estimator {
     try {
       const code = fn(this.#id, this.#mode, scratch + 16, totalBytes, scratch);
       if (code) throw new TypeError("Expected valid UTF-8");
-      const tokens = view.getUint32(0, true);
-      if (!details) return tokens;
+      const count = view.getUint32(0, true);
+      if (!details) return count;
       const sampledBytes = view.getUint32(8, true);
-      return { tokens, quality: "estimate", method: "tocolo-light-v3",
-        family: this.#family, mode: v3Modes[this.#mode], sampledBytes, totalBytes,
+      return { tokens: count, quality: "estimate", method: "tocolo-light-v3",
+        family: this.#family, mode: modes[this.#mode], sampledBytes, totalBytes,
         sampled: sampledBytes < totalBytes };
     } finally {
       bytes.fill(0, 0, totalBytes);
@@ -218,13 +216,13 @@ class V3Estimator {
     }
   }
   stream() {
-    return V3Stream._fromId(this.#id, this.#family);
+    return Stream._fromId(this.#id, this.#family);
   }
   resume(prefix, knownTokens) {
-    return V3Stream._resumeId(this.#id, this.#family, prefix, knownTokens);
+    return Stream._resumeId(this.#id, this.#family, prefix, knownTokens);
   }
   prepare(text) {
-    return V3Fragment._prepare(this.#id, this.#family, text);
+    return Fragment._prepare(this.#id, this.#family, text);
   }
 }
 
@@ -234,7 +232,7 @@ function readU64() {
   return view.getUint32(0, true) + view.getUint32(4, true) * 4294967296;
 }
 
-class V3Stream {
+class Stream {
   #state;
   #family;
   constructor(model = "universal", internalState, internalFamily) {
@@ -243,19 +241,19 @@ class V3Stream {
       this.#family = internalFamily;
       return;
     }
-    const est = new V3Estimator(model, "full");
+    const est = new Estimator(model, "full");
     const s = est.stream();
     this.#state = s.#state;
     this.#family = s.#family;
   }
   static forModel(model) {
-    return V3Estimator.forModel(model, "full").stream();
+    return Estimator.forModel(model, "full").stream();
   }
   static resume(prefix, knownTokens, model = "universal", options) {
-    return new V3Estimator(model, "full", options).resume(prefix, knownTokens);
+    return new Estimator(model, "full", options).resume(prefix, knownTokens);
   }
   static resumeForModel(prefix, knownTokens, model) {
-    return V3Estimator.forModel(model, "full").resume(prefix, knownTokens);
+    return Estimator.forModel(model, "full").resume(prefix, knownTokens);
   }
   static _resumeId(id, family, prefix, knownTokens) {
     if (typeof wasm.tocolo_light_v3_stream_resume !== "function") {
@@ -279,7 +277,7 @@ class V3Stream {
     } finally {
       bytes.fill(0, 0, stateOff + 40);
     }
-    return new V3Stream(INTERNAL, state, family);
+    return new Stream(INTERNAL, state, family);
   }
   static _fromId(id, family) {
     if (typeof wasm.tocolo_light_v3_stream_init !== "function") {
@@ -294,11 +292,11 @@ class V3Stream {
     } finally {
       bytes.fill(0, 0, 40);
     }
-    return new V3Stream(INTERNAL, state, family);
+    return new Stream(INTERNAL, state, family);
   }
   get family() { return this.#family; }
   copy() {
-    return new V3Stream(INTERNAL, new Uint8Array(this.#state), this.#family);
+    return new Stream(INTERNAL, new Uint8Array(this.#state), this.#family);
   }
   push(chunk) {
     const totalBytes = write(chunk);
@@ -323,7 +321,7 @@ class V3Stream {
     bytes.set(this.#state, 0);
     try {
       const code = wasm.tocolo_light_v3_stream_tokens(scratch + 16, scratch);
-      if (code) throw new Error("Invalid v3 stream state");
+      if (code) throw new Error("Invalid stream state");
       return readU64();
     } finally {
       bytes.fill(0, 0, 40);
@@ -331,7 +329,7 @@ class V3Stream {
   }
 }
 
-class V3Fragment {
+class Fragment {
   #state;
   #id;
   #family;
@@ -342,14 +340,14 @@ class V3Fragment {
       this.#family = internalFamily;
       return;
     }
-    const est = new V3Estimator(model, "full");
+    const est = new Estimator(model, "full");
     const frag = est.prepare(text);
     this.#state = frag.#state;
     this.#id = frag.#id;
     this.#family = frag.#family;
   }
   static forModel(text, model) {
-    return V3Estimator.forModel(model, "full").prepare(text);
+    return Estimator.forModel(model, "full").prepare(text);
   }
   static _prepare(id, family, text) {
     if (typeof wasm.tocolo_light_v3_fragment_prepare !== "function") {
@@ -365,33 +363,33 @@ class V3Fragment {
     try {
       const code = fn(id, scratch + 16, totalBytes, scratch + 16 + stateOff);
       if (code === -2) throw new TypeError("Expected valid UTF-8");
-      if (code) throw new RangeError("Failed to prepare v3 fragment");
+      if (code) throw new RangeError("Failed to prepare fragment");
       state = new Uint8Array(bytes.subarray(stateOff, stateOff + 64));
     } finally {
       bytes.fill(0, 0, stateOff + 64);
     }
-    return new V3Fragment(INTERNAL, state, id, family);
+    return new Fragment(INTERNAL, state, id, family);
   }
   get family() { return this.#family; }
   join(other) {
-    if (!(other instanceof V3Fragment)) throw new TypeError("Expected a V3Fragment");
+    if (!(other instanceof Fragment)) throw new TypeError("Expected a Fragment");
     reserve(128);
     bytes.set(this.#state, 0);
     bytes.set(other.#state, 64);
     let state;
     try {
       const code = wasm.tocolo_light_v3_fragment_join(scratch + 16, scratch + 16 + 64, scratch + 16);
-      if (code === -1) throw new RangeError("Cannot join V3Fragments from different families");
-      if (code) throw new Error("Invalid v3 fragment state");
+      if (code === -1) throw new RangeError("Cannot join Fragments from different families");
+      if (code) throw new Error("Invalid fragment state");
       state = new Uint8Array(bytes.subarray(0, 64));
     } finally {
       bytes.fill(0, 0, 128);
     }
-    return new V3Fragment(INTERNAL, state, this.#id, this.#family);
+    return new Fragment(INTERNAL, state, this.#id, this.#family);
   }
   splice(insert, suffix) {
-    if (!(suffix instanceof V3Fragment)) throw new TypeError("Expected a V3Fragment");
-    const mid = V3Fragment._prepare(this.#id, this.#family, insert);
+    if (!(suffix instanceof Fragment)) throw new TypeError("Expected a Fragment");
+    const mid = Fragment._prepare(this.#id, this.#family, insert);
     return this.join(mid).join(suffix).tokens();
   }
   tokens() {
@@ -399,7 +397,7 @@ class V3Fragment {
     bytes.set(this.#state, 0);
     try {
       const code = wasm.tocolo_light_v3_fragment_tokens(scratch + 16, scratch);
-      if (code) throw new Error("Invalid v3 fragment state");
+      if (code) throw new Error("Invalid fragment state");
       return readU64();
     } finally {
       bytes.fill(0, 0, 64);
@@ -407,13 +405,13 @@ class V3Fragment {
   }
   averagedTokens() {
     if (typeof wasm.tocolo_light_v3_fragment_averaged_tokens !== "function") {
-      throw new Error("WebAssembly module was built without v3 averagedTokens support");
+      throw new Error("WebAssembly module was built without averagedTokens support");
     }
     reserve(64);
     bytes.set(this.#state, 0);
     try {
       const code = wasm.tocolo_light_v3_fragment_averaged_tokens(scratch + 16, scratch);
-      if (code) throw new Error("Invalid v3 fragment state");
+      if (code) throw new Error("Invalid fragment state");
       return readU64();
     } finally {
       bytes.fill(0, 0, 64);
@@ -421,22 +419,22 @@ class V3Fragment {
   }
 }
 
-let defaultV3;
-function getDefaultV3() {
-  if (!defaultV3) defaultV3 = new V3Estimator("universal", "selective");
-  return defaultV3;
+let defaultEstimator;
+function getDefault() {
+  if (!defaultEstimator) defaultEstimator = new Estimator("universal", "selective");
+  return defaultEstimator;
 }
 
-function estimateV3(text, model = "universal", mode = "selective", options) {
+function estimate(text, model = "universal", mode = "selective", options) {
   if (model === "universal" && mode === "selective" && options === undefined) {
-    return getDefaultV3().estimate(text);
+    return getDefault().estimate(text);
   }
-  return new V3Estimator(model, mode, options).estimate(text);
+  return new Estimator(model, mode, options).estimate(text);
 }
 
-function tokensV3(text, model = "universal", mode = "selective", options) {
+function tokens(text, model = "universal", mode = "selective", options) {
   if (model === "universal" && mode === "selective" && options === undefined) {
-    return getDefaultV3().tokens(text);
+    return getDefault().tokens(text);
   }
-  return new V3Estimator(model, mode, options).tokens(text);
+  return new Estimator(model, mode, options).tokens(text);
 }

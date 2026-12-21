@@ -5,8 +5,8 @@ require "fiddle"
 # Offline raw-text token estimates. This adapter accepts UTF-8 or binary strings.
 module TocoloLight
   VERSION = "0.1.0"
-  MODES = %i[balanced fast full tiny].freeze
-  V3_MODES = %i[balanced fast full tiny selective].freeze
+  MODES = %i[balanced fast full tiny selective].freeze
+  V1_MODES = %i[balanced fast full tiny].freeze
 
   module Native
     extend self
@@ -118,7 +118,7 @@ module TocoloLight
     end
 
     def method
-      "tocolo-light-v1"
+      "tocolo-light-v3"
     end
 
     def sampled?
@@ -129,57 +129,14 @@ module TocoloLight
   class Estimator
     attr_reader :family, :mode
 
-    def initialize(model = "o200k", mode: :balanced)
+    def initialize(model = "universal", mode: :selective, strict: true)
+      raise LoadError, "Loaded library was built without v3 support" unless Native::COUNT_V3
       @mode = mode
       @index = MODES.index(mode)
       raise ArgumentError, "Invalid Tocolo Light mode" unless @index
       bytes = Native.buffer(model)
-      @id = Native::RESOLVE.call(bytes, bytes.bytesize)
-      raise ArgumentError, "Unknown Tocolo Light model or family" if @id.negative?
-      @family = Native::FAMILY.call(@id).to_s.freeze
-      freeze
-    end
-
-    def estimate(text)
-      bytes = Native.buffer(text)
-      output = Fiddle::Pointer.malloc(16, Fiddle::RUBY_FREE)
-      status = Native::COUNT.call(@id, @index, bytes, bytes.bytesize, output)
-      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
-      tokens, sampled = output[0, 16].unpack("Q2")
-      Estimate.new(tokens: tokens, sampled_bytes: sampled, total_bytes: bytes.bytesize,
-                   family: @family, mode: @mode).freeze
-    end
-
-    def tokens(text)
-      estimate(text).tokens
-    end
-  end
-
-  V3Estimate = Struct.new(:tokens, :sampled_bytes, :total_bytes, :family, :mode, keyword_init: true) do
-    def quality
-      "estimate"
-    end
-
-    def method
-      "tocolo-light-v3"
-    end
-
-    def sampled?
-      sampled_bytes < total_bytes
-    end
-  end
-
-  class V3Estimator
-    attr_reader :family, :mode
-
-    def initialize(model = "universal", mode: :selective, strict: true)
-      raise LoadError, "Loaded library was built without v3 support" unless Native::COUNT_V3
-      @mode = mode
-      @index = V3_MODES.index(mode)
-      raise ArgumentError, "Invalid Tocolo Light v3 mode" unless @index
-      bytes = Native.buffer(model)
       resolver = strict ? Native::RESOLVE_V3 : Native::RESOLVE_LOOSE_V3
-      raise LoadError, "Loaded library was built without loose v3 resolution" unless resolver
+      raise LoadError, "Loaded library was built without loose resolution" unless resolver
       @id = resolver.call(bytes, bytes.bytesize)
       raise ArgumentError, "Unknown Tocolo Light model or family" if @id.negative?
       @family = Native::PROFILE_NAME_V3.call(@id).to_s.freeze
@@ -196,8 +153,8 @@ module TocoloLight
       status = Native::COUNT_V3.call(@id, @index, bytes, bytes.bytesize, output)
       raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
       tokens, sampled = output[0, 16].unpack("Q2")
-      V3Estimate.new(tokens: tokens, sampled_bytes: sampled, total_bytes: bytes.bytesize,
-                     family: @family, mode: @mode).freeze
+      Estimate.new(tokens: tokens, sampled_bytes: sampled, total_bytes: bytes.bytesize,
+                   family: @family, mode: @mode).freeze
     end
 
     def tokens(text)
@@ -225,23 +182,23 @@ module TocoloLight
     end
 
     def stream
-      V3Stream.from_id(@id, @family)
+      Stream.from_id(@id, @family)
     end
 
     def resume(prefix, known_tokens)
-      V3Stream.resume_id(@id, @family, prefix, known_tokens)
+      Stream.resume_id(@id, @family, prefix, known_tokens)
     end
 
     def prepare(text)
-      V3Fragment.prepare_id(@id, @family, text)
+      Fragment.prepare_id(@id, @family, text)
     end
   end
 
-  class V3Stream
+  class Stream
     attr_reader :family
 
     def self.from_id(id, family)
-      raise LoadError, "Loaded library was built without v3 stream support" unless Native::STREAM_INIT_V3
+      raise LoadError, "Loaded library was built without stream support" unless Native::STREAM_INIT_V3
       buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
       status = Native::STREAM_INIT_V3.call(id, buf)
       raise ArgumentError, "Unknown Tocolo Light model or family" unless status.zero?
@@ -252,7 +209,7 @@ module TocoloLight
     end
 
     def self.resume_id(id, family, prefix, known_tokens)
-      raise LoadError, "Loaded library was built without v3 resume support" unless Native::STREAM_RESUME_V3
+      raise LoadError, "Loaded library was built without resume support" unless Native::STREAM_RESUME_V3
       raise ArgumentError, "known_tokens must be non-negative" unless known_tokens.is_a?(Integer) && known_tokens >= 0
       bytes = Native.buffer(prefix)
       buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
@@ -266,12 +223,12 @@ module TocoloLight
     end
 
     def self.resume(prefix, known_tokens, model = "universal", strict: true)
-      est = V3Estimator.new(model, mode: :full, strict: strict)
+      est = Estimator.new(model, mode: :full, strict: strict)
       resume_id(est.instance_variable_get(:@id), est.family, prefix, known_tokens)
     end
 
     def initialize(model = "universal", strict: true)
-      est = V3Estimator.new(model, mode: :full, strict: strict)
+      est = Estimator.new(model, mode: :full, strict: strict)
       s = est.stream
       @buf = s.instance_variable_get(:@buf)
       @family = s.family
@@ -297,16 +254,16 @@ module TocoloLight
     def tokens
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
       status = Native::STREAM_TOKENS_V3.call(@buf, out)
-      raise RuntimeError, "Corrupt v3 stream state" unless status.zero?
+      raise RuntimeError, "Corrupt stream state" unless status.zero?
       out[0, 8].unpack1("Q")
     end
   end
 
-  class V3Fragment
+  class Fragment
     attr_reader :family
 
     def self.prepare_id(id, family, text)
-      raise LoadError, "Loaded library was built without v3 fragment support" unless Native::FRAG_PREPARE_V3
+      raise LoadError, "Loaded library was built without fragment support" unless Native::FRAG_PREPARE_V3
       bytes = Native.buffer(text)
       buf = Fiddle::Pointer.malloc(64, Fiddle::RUBY_FREE)
       status = Native::FRAG_PREPARE_V3.call(id, bytes, bytes.bytesize, buf)
@@ -319,7 +276,7 @@ module TocoloLight
     end
 
     def initialize(text, model = "universal", strict: true)
-      est = V3Estimator.new(model, mode: :full, strict: strict)
+      est = Estimator.new(model, mode: :full, strict: strict)
       f = est.prepare(text)
       @buf = f.instance_variable_get(:@buf)
       @id = f.instance_variable_get(:@id)
@@ -328,11 +285,11 @@ module TocoloLight
     end
 
     def join(other)
-      raise TypeError, "Expected V3Fragment" unless other.is_a?(V3Fragment)
+      raise TypeError, "Expected Fragment" unless other.is_a?(Fragment)
       buf = Fiddle::Pointer.malloc(64, Fiddle::RUBY_FREE)
       status = Native::FRAG_JOIN_V3.call(@buf, other.instance_variable_get(:@buf), buf)
-      raise ArgumentError, "Cannot join V3Fragments from different families" if status == -1
-      raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
+      raise ArgumentError, "Cannot join Fragments from different families" if status == -1
+      raise RuntimeError, "Corrupt fragment state" unless status.zero?
       obj = self.class.allocate
       obj.instance_variable_set(:@buf, buf)
       obj.instance_variable_set(:@id, @id)
@@ -348,7 +305,7 @@ module TocoloLight
     def tokens
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
       status = Native::FRAG_TOKENS_V3.call(@buf, out)
-      raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
+      raise RuntimeError, "Corrupt fragment state" unless status.zero?
       out[0, 8].unpack1("Q")
     end
 
@@ -356,8 +313,51 @@ module TocoloLight
       raise LoadError, "Loaded library was built without averaged_tokens support" unless Native::FRAG_AVERAGED_TOKENS_V3
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
       status = Native::FRAG_AVERAGED_TOKENS_V3.call(@buf, out)
-      raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
+      raise RuntimeError, "Corrupt fragment state" unless status.zero?
       out[0, 8].unpack1("Q")
+    end
+  end
+
+  V1Estimate = Struct.new(:tokens, :sampled_bytes, :total_bytes, :family, :mode, keyword_init: true) do
+    def quality
+      "estimate"
+    end
+
+    def method
+      "tocolo-light-v1"
+    end
+
+    def sampled?
+      sampled_bytes < total_bytes
+    end
+  end
+
+  class V1Estimator
+    attr_reader :family, :mode
+
+    def initialize(model = "o200k", mode: :balanced)
+      @mode = mode
+      @index = V1_MODES.index(mode)
+      raise ArgumentError, "Invalid Tocolo Light v1 mode" unless @index
+      bytes = Native.buffer(model)
+      @id = Native::RESOLVE.call(bytes, bytes.bytesize)
+      raise ArgumentError, "Unknown Tocolo Light model or family" if @id.negative?
+      @family = Native::FAMILY.call(@id).to_s.freeze
+      freeze
+    end
+
+    def estimate(text)
+      bytes = Native.buffer(text)
+      output = Fiddle::Pointer.malloc(16, Fiddle::RUBY_FREE)
+      status = Native::COUNT.call(@id, @index, bytes, bytes.bytesize, output)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      tokens, sampled = output[0, 16].unpack("Q2")
+      V1Estimate.new(tokens: tokens, sampled_bytes: sampled, total_bytes: bytes.bytesize,
+                     family: @family, mode: @mode).freeze
+    end
+
+    def tokens(text)
+      estimate(text).tokens
     end
   end
 end

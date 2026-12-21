@@ -5,6 +5,7 @@ public enum Mode: Int32, Sendable {
     case fast = 1
     case full = 2
     case tiny = 3
+    case selective = 4
 }
 
 public enum LightError: Error {
@@ -21,73 +22,17 @@ public struct Estimate: Sendable {
     public let family: String
     public let mode: Mode
     public let quality = "estimate"
-    public let method = "tocolo-light-v1"
+    public let method = "tocolo-light-v3"
     public var sampled: Bool { sampledBytes < totalBytes }
 }
 
-/// Reusable estimator for raw text. All modes are approximate.
+/// Unified all-26 (+ universal) raw-text estimator (defaults to universal and .selective).
 public struct Estimator: Sendable {
     private let id: Int32
     public let family: String
     public let mode: Mode
 
-    public init(model: String = "o200k", mode: Mode = .balanced) throws {
-        guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
-        var model = model
-        let resolved = model.withUTF8 { tocolo_light_v1_resolve($0.baseAddress, $0.count) }
-        guard resolved >= 0, let name = tocolo_light_v1_family_name(resolved) else {
-            throw LightError.unknownModel
-        }
-        id = resolved
-        self.mode = mode
-        family = String(cString: name)
-    }
-
-    public func estimate(_ text: String) throws -> Estimate {
-        var text = text
-        return try text.withUTF8 { bytes in
-            var result = tocolo_light_result()
-            // String.withUTF8 guarantees validity and keeps the buffer alive.
-            let status = tocolo_light_v1_estimate_valid_utf8(
-                id, mode.rawValue, bytes.baseAddress, bytes.count, &result)
-            guard status == 0 else { throw LightError.incompatibleLibrary }
-            return Estimate(
-                tokens: result.tokens, sampledBytes: Int(result.sampled_bytes),
-                totalBytes: bytes.count, family: family, mode: mode)
-        }
-    }
-
-    public func tokens(_ text: String) throws -> UInt64 {
-        try estimate(text).tokens
-    }
-}
-
-public enum V3Mode: Int32, Sendable {
-    case balanced = 0
-    case fast = 1
-    case full = 2
-    case tiny = 3
-    case selective = 4
-}
-
-public struct V3Estimate: Sendable {
-    public let tokens: UInt64
-    public let sampledBytes: Int
-    public let totalBytes: Int
-    public let family: String
-    public let mode: V3Mode
-    public let quality = "estimate"
-    public let method = "tocolo-light-v3"
-    public var sampled: Bool { sampledBytes < totalBytes }
-}
-
-/// Unified all-26 (+ universal) v3 estimator (defaults to universal and .selective).
-public struct V3Estimator: Sendable {
-    private let id: Int32
-    public let family: String
-    public let mode: V3Mode
-
-    public init(model: String = "universal", mode: V3Mode = .selective, strict: Bool = true) throws {
+    public init(model: String = "universal", mode: Mode = .selective, strict: Bool = true) throws {
         guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
         var model = model
         let resolved = model.withUTF8 { bytes in
@@ -102,18 +47,18 @@ public struct V3Estimator: Sendable {
         family = String(cString: name)
     }
 
-    public static func forModel(_ model: String, mode: V3Mode = .selective) throws -> V3Estimator {
-        try V3Estimator(model: model, mode: mode, strict: false)
+    public static func forModel(_ model: String, mode: Mode = .selective) throws -> Estimator {
+        try Estimator(model: model, mode: mode, strict: false)
     }
 
-    public func estimate(_ text: String) throws -> V3Estimate {
+    public func estimate(_ text: String) throws -> Estimate {
         var text = text
         return try text.withUTF8 { bytes in
             var result = tocolo_light_result()
             let status = tocolo_light_v3_estimate_valid_utf8(
                 id, mode.rawValue, bytes.baseAddress, bytes.count, &result)
             guard status == 0 else { throw LightError.incompatibleLibrary }
-            return V3Estimate(
+            return Estimate(
                 tokens: result.tokens, sampledBytes: Int(result.sampled_bytes),
                 totalBytes: bytes.count, family: family, mode: mode)
         }
@@ -146,22 +91,22 @@ public struct V3Estimator: Sendable {
         return String(text[..<idx])
     }
 
-    public func stream() -> V3Stream {
-        V3Stream(id: id, family: family)
+    public func stream() -> Stream {
+        Stream(id: id, family: family)
     }
 
-    public func resume(_ prefix: String, knownTokens: UInt64) throws -> V3Stream {
-        try V3Stream(id: id, family: family, prefix: prefix, knownTokens: knownTokens)
+    public func resume(_ prefix: String, knownTokens: UInt64) throws -> Stream {
+        try Stream(id: id, family: family, prefix: prefix, knownTokens: knownTokens)
     }
 
-    public func prepare(_ text: String) throws -> V3Fragment {
-        try V3Fragment(id: id, family: family, text: text)
+    public func prepare(_ text: String) throws -> Fragment {
+        try Fragment(id: id, family: family, text: text)
     }
 }
 
-/// 40-byte stack-allocated streaming v3 counter matching `.full` bit-for-bit.
+/// 40-byte stack-allocated streaming counter matching `.full` bit-for-bit.
 /// Value copy gives an instant checkpoint.
-public struct V3Stream: Sendable {
+public struct Stream: Sendable {
     private var state = tocolo_light_v3_stream()
     public let family: String
 
@@ -181,14 +126,14 @@ public struct V3Stream: Sendable {
     }
 
     public init(model: String = "universal", strict: Bool = true) throws {
-        let est = try V3Estimator(model: model, mode: .full, strict: strict)
+        let est = try Estimator(model: model, mode: .full, strict: strict)
         self = est.stream()
     }
 
     public static func resume(
         _ prefix: String, knownTokens: UInt64, model: String = "universal", strict: Bool = true
-    ) throws -> V3Stream {
-        let est = try V3Estimator(model: model, mode: .full, strict: strict)
+    ) throws -> Stream {
+        let est = try Estimator(model: model, mode: .full, strict: strict)
         return try est.resume(prefix, knownTokens: knownTokens)
     }
 
@@ -214,8 +159,8 @@ public struct V3Stream: Sendable {
     }
 }
 
-/// 64-byte stack-allocated associative v3 fragment monoid for O(1) prompt splicing.
-public struct V3Fragment: Sendable {
+/// 64-byte stack-allocated associative fragment monoid for O(1) prompt splicing.
+public struct Fragment: Sendable {
     private var state = tocolo_light_v3_fragment()
     private let id: Int32
     public let family: String
@@ -238,22 +183,22 @@ public struct V3Fragment: Sendable {
     }
 
     public init(_ text: String, model: String = "universal", strict: Bool = true) throws {
-        let est = try V3Estimator(model: model, mode: .full, strict: strict)
+        let est = try Estimator(model: model, mode: .full, strict: strict)
         self = try est.prepare(text)
     }
 
-    public func join(_ other: V3Fragment) throws -> V3Fragment {
+    public func join(_ other: Fragment) throws -> Fragment {
         var left = state
         var right = other.state
         var out = tocolo_light_v3_fragment()
         let status = tocolo_light_v3_fragment_join(&left, &right, &out)
         if status == -1 { throw LightError.familyMismatch }
         guard status == 0 else { throw LightError.incompatibleLibrary }
-        return V3Fragment(id: id, family: family, state: out)
+        return Fragment(id: id, family: family, state: out)
     }
 
-    public func splice(_ insert: String, suffix: V3Fragment) throws -> UInt64 {
-        let mid = try V3Fragment(id: id, family: family, text: insert)
+    public func splice(_ insert: String, suffix: Fragment) throws -> UInt64 {
+        let mid = try Fragment(id: id, family: family, text: insert)
         return try join(mid).join(suffix).tokens()
     }
 
@@ -273,5 +218,59 @@ public struct V3Fragment: Sendable {
             throw LightError.incompatibleLibrary
         }
         return out
+    }
+}
+
+public enum V1Mode: Int32, Sendable {
+    case balanced = 0
+    case fast = 1
+    case full = 2
+    case tiny = 3
+}
+
+public struct V1Estimate: Sendable {
+    public let tokens: UInt64
+    public let sampledBytes: Int
+    public let totalBytes: Int
+    public let family: String
+    public let mode: V1Mode
+    public let quality = "estimate"
+    public let method = "tocolo-light-v1"
+    public var sampled: Bool { sampledBytes < totalBytes }
+}
+
+/// Legacy first-generation (tocolo-light-v1) estimator.
+public struct V1Estimator: Sendable {
+    private let id: Int32
+    public let family: String
+    public let mode: V1Mode
+
+    public init(model: String = "o200k", mode: V1Mode = .balanced) throws {
+        guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
+        var model = model
+        let resolved = model.withUTF8 { tocolo_light_v1_resolve($0.baseAddress, $0.count) }
+        guard resolved >= 0, let name = tocolo_light_v1_family_name(resolved) else {
+            throw LightError.unknownModel
+        }
+        id = resolved
+        self.mode = mode
+        family = String(cString: name)
+    }
+
+    public func estimate(_ text: String) throws -> V1Estimate {
+        var text = text
+        return try text.withUTF8 { bytes in
+            var result = tocolo_light_result()
+            let status = tocolo_light_v1_estimate_valid_utf8(
+                id, mode.rawValue, bytes.baseAddress, bytes.count, &result)
+            guard status == 0 else { throw LightError.incompatibleLibrary }
+            return V1Estimate(
+                tokens: result.tokens, sampledBytes: Int(result.sampled_bytes),
+                totalBytes: bytes.count, family: family, mode: mode)
+        }
+    }
+
+    public func tokens(_ text: String) throws -> UInt64 {
+        try estimate(text).tokens
     }
 }

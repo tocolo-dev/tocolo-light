@@ -13,22 +13,22 @@ __version__ = "0.1.0"
 __all__ = [
     "Estimate",
     "Estimator",
+    "Fragment",
     "Mode",
-    "V3Estimator",
-    "V3Fragment",
-    "V3Mode",
-    "V3Stream",
+    "Stream",
+    "V1Estimator",
+    "V1Mode",
     "__version__",
     "estimate",
-    "estimate_v3",
+    "estimate_v1",
     "families",
-    "tokens_v3",
+    "tokens",
 ]
 
-Mode = Literal["balanced", "fast", "full", "tiny"]
-V3Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
-_MODES = ("balanced", "fast", "full", "tiny")
-_V3_MODES = ("balanced", "fast", "full", "tiny", "selective")
+Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
+V1Mode = Literal["balanced", "fast", "full", "tiny"]
+_V1_MODES = ("balanced", "fast", "full", "tiny")
+_MODES = ("balanced", "fast", "full", "tiny", "selective")
 
 
 class _Output(_c.Structure):
@@ -108,11 +108,22 @@ def _load():
                     _c.c_void_p,
                 ]
                 fn.restype = _c.c_int32
-        for name in ("tocolo_light_v3_stream_push", "tocolo_light_v3_stream_push_valid_utf8"):
+        for name in (
+            "tocolo_light_v3_stream_push",
+            "tocolo_light_v3_stream_push_valid_utf8",
+        ):
             fn = getattr(lib, name)
-            fn.argtypes = [_c.c_void_p, _c.c_void_p, _c.c_size_t, _c.POINTER(_c.c_uint64)]
+            fn.argtypes = [
+                _c.c_void_p,
+                _c.c_void_p,
+                _c.c_size_t,
+                _c.POINTER(_c.c_uint64),
+            ]
             fn.restype = _c.c_int32
-        lib.tocolo_light_v3_stream_tokens.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
+        lib.tocolo_light_v3_stream_tokens.argtypes = [
+            _c.c_void_p,
+            _c.POINTER(_c.c_uint64),
+        ]
         lib.tocolo_light_v3_stream_tokens.restype = _c.c_int32
         for name in (
             "tocolo_light_v3_fragment_prepare",
@@ -121,9 +132,16 @@ def _load():
             fn = getattr(lib, name)
             fn.argtypes = [_c.c_int32, _c.c_void_p, _c.c_size_t, _c.c_void_p]
             fn.restype = _c.c_int32
-        lib.tocolo_light_v3_fragment_join.argtypes = [_c.c_void_p, _c.c_void_p, _c.c_void_p]
+        lib.tocolo_light_v3_fragment_join.argtypes = [
+            _c.c_void_p,
+            _c.c_void_p,
+            _c.c_void_p,
+        ]
         lib.tocolo_light_v3_fragment_join.restype = _c.c_int32
-        lib.tocolo_light_v3_fragment_tokens.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
+        lib.tocolo_light_v3_fragment_tokens.argtypes = [
+            _c.c_void_p,
+            _c.POINTER(_c.c_uint64),
+        ]
         lib.tocolo_light_v3_fragment_tokens.restype = _c.c_int32
         fn = getattr(lib, "tocolo_light_v3_fragment_averaged_tokens", None)
         if fn is not None:
@@ -166,7 +184,7 @@ class Estimate:
     sampled_bytes: int
     total_bytes: int
     quality: Literal["estimate"] = "estimate"
-    method: Literal["tocolo-light-v1", "tocolo-light-v3"] = "tocolo-light-v1"
+    method: Literal["tocolo-light-v1", "tocolo-light-v3"] = "tocolo-light-v3"
 
     @property
     def sampled(self) -> bool:
@@ -195,21 +213,49 @@ def _ctypes_count(
 
 
 class Estimator:
-    """Reuse this object for repeated calls. Unrecognized models raise ValueError."""
+    """Unified all-26 (+ universal) estimator (defaults to universal and selective mode)."""
 
     __slots__ = ("_id", "_mode", "_family")
 
-    def __init__(self, model: str = "o200k", mode: Mode = "balanced"):
+    def __init__(
+        self,
+        model: str = "universal",
+        mode: Mode = "selective",
+        *,
+        strict: bool = True,
+    ):
         if not isinstance(model, str):
             raise TypeError("model must be a string")
+        if not isinstance(strict, bool):
+            raise TypeError("strict must be a bool")
         if mode not in _MODES:
-            raise ValueError("mode must be balanced, fast, full or tiny")
+            raise ValueError("mode must be selective, balanced, fast, full or tiny")
+        if _accelerator is None and not hasattr(_lib, "tocolo_light_v3_estimate"):
+            raise RuntimeError("Loaded native library was built without v3 support")
         name = str.encode(model)
-        self._id = _lib.tocolo_light_v1_resolve(name, len(name))
+        if strict:
+            resolver = getattr(
+                _lib, "tocolo_light_v3_resolve", _lib.tocolo_light_v1_resolve
+            )
+        else:
+            resolver = getattr(_lib, "tocolo_light_v3_resolve_loose", None)
+            if resolver is None:
+                raise RuntimeError(
+                    "Loaded native library was built without loose v3 resolution"
+                )
+        self._id = resolver(name, len(name))
         if self._id < 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
         self._mode = _MODES.index(mode)
-        self._family = _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
+        namer = getattr(
+            _lib, "tocolo_light_v3_profile_name", _lib.tocolo_light_v1_family_name
+        )
+        self._family = namer(self._id).decode("ascii")
+
+    @classmethod
+    def for_model(cls, model: str, mode: Mode = "selective") -> Estimator:
+        """Resolve any model name flexibly (prefix match + fallback to universal)."""
+        return cls(model, mode, strict=False)
 
     @property
     def family(self) -> str:
@@ -221,79 +267,6 @@ class Estimator:
 
     def _count(self, text: str | bytes) -> tuple[_Output, int]:
         return _ctypes_count(
-            _lib.tocolo_light_v1_estimate,
-            _lib.tocolo_light_v1_estimate_valid_utf8,
-            self._id,
-            self._mode,
-            text,
-        )
-
-    def tokens(self, text: str | bytes) -> int:
-        """Estimate tokens, omitting metadata."""
-        if _accelerator is not None:
-            return _accelerator.count(self._id, self._mode, text, False)
-        return self._count(text)[0].tokens
-
-    def estimate(self, text: str | bytes) -> Estimate:
-        """Estimate tokens and include the actual sampling budget used."""
-        if _accelerator is not None:
-            tokens, scored, size = _accelerator.count(self._id, self._mode, text, True)
-            return Estimate(tokens, self._family, _MODES[self._mode], scored, size)
-        result, size = self._count(text)
-        return Estimate(
-            result.tokens, self._family, _MODES[self._mode], result.sampled_bytes, size
-        )
-
-
-class V3Estimator:
-    """Unified all-26 (+ universal) v3 estimator (defaults to universal and selective mode)."""
-
-    __slots__ = ("_id", "_mode", "_family")
-
-    def __init__(
-        self,
-        model: str = "universal",
-        mode: V3Mode = "selective",
-        *,
-        strict: bool = True,
-    ):
-        if not isinstance(model, str):
-            raise TypeError("model must be a string")
-        if not isinstance(strict, bool):
-            raise TypeError("strict must be a bool")
-        if mode not in _V3_MODES:
-            raise ValueError("mode must be selective, balanced, fast, full or tiny")
-        if _accelerator is None and not hasattr(_lib, "tocolo_light_v3_estimate"):
-            raise RuntimeError("Loaded native library was built without v3 support")
-        name = str.encode(model)
-        if strict:
-            resolver = getattr(_lib, "tocolo_light_v3_resolve", _lib.tocolo_light_v1_resolve)
-        else:
-            resolver = getattr(_lib, "tocolo_light_v3_resolve_loose", None)
-            if resolver is None:
-                raise RuntimeError("Loaded native library was built without loose v3 resolution")
-        self._id = resolver(name, len(name))
-        if self._id < 0:
-            raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
-        self._mode = _V3_MODES.index(mode)
-        namer = getattr(_lib, "tocolo_light_v3_profile_name", _lib.tocolo_light_v1_family_name)
-        self._family = namer(self._id).decode("ascii")
-
-    @classmethod
-    def for_model(cls, model: str, mode: V3Mode = "selective") -> V3Estimator:
-        """Resolve any model name flexibly (prefix match + fallback to universal)."""
-        return cls(model, mode, strict=False)
-
-    @property
-    def family(self) -> str:
-        return self._family
-
-    @property
-    def mode(self) -> V3Mode:
-        return _V3_MODES[self._mode]
-
-    def _count(self, text: str | bytes) -> tuple[_Output, int]:
-        return _ctypes_count(
             _lib.tocolo_light_v3_estimate,
             _lib.tocolo_light_v3_estimate_valid_utf8,
             self._id,
@@ -302,21 +275,21 @@ class V3Estimator:
         )
 
     def tokens(self, text: str | bytes) -> int:
-        """Estimate tokens with v3, omitting metadata."""
+        """Estimate tokens, omitting metadata."""
         if _accelerator is not None:
             return _accelerator.count_v3(self._id, self._mode, text, False)
         return self._count(text)[0].tokens
 
     def estimate(self, text: str | bytes) -> Estimate:
-        """Estimate tokens with v3 and include sampling metadata."""
+        """Estimate tokens and include sampling metadata."""
         if _accelerator is not None:
-            tokens, scored, size = _accelerator.count_v3(
+            count, scored, size = _accelerator.count_v3(
                 self._id, self._mode, text, True
             )
             return Estimate(
-                tokens,
+                count,
                 self._family,
-                _V3_MODES[self._mode],
+                _MODES[self._mode],
                 scored,
                 size,
                 method="tocolo-light-v3",
@@ -325,7 +298,7 @@ class V3Estimator:
         return Estimate(
             result.tokens,
             self._family,
-            _V3_MODES[self._mode],
+            _MODES[self._mode],
             result.sampled_bytes,
             size,
             method="tocolo-light-v3",
@@ -339,7 +312,11 @@ class V3Estimator:
 
     def fits(self, text: str | bytes, max_tokens: int) -> bool:
         """Return True when the estimated token count does not exceed max_tokens."""
-        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < 0
+        ):
             raise ValueError("max_tokens must be a non-negative integer")
         if isinstance(text, str):
             if text.isascii() and len(text) <= max_tokens:
@@ -352,8 +329,12 @@ class V3Estimator:
         return self.tokens(text) <= max_tokens
 
     def prefix_within_tokens(self, text: str | bytes, max_tokens: int) -> int:
-        """Return the UTF-8 byte offset of the longest v3 Full prefix fitting within max_tokens."""
-        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+        """Return the UTF-8 byte offset of the longest Full prefix fitting within max_tokens."""
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < 0
+        ):
             raise ValueError("max_tokens must be a non-negative integer")
         if _accelerator is not None:
             return _accelerator.prefix_v3(self._id, text, max_tokens)
@@ -396,7 +377,11 @@ class V3Estimator:
         """Yield non-overlapping UTF-8 slices of text each fitting within max_tokens."""
         if not isinstance(text, str):
             raise TypeError("chunks expects a str")
-        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < 0
+        ):
             raise ValueError("max_tokens must be a non-negative integer")
         if max_tokens == 0 or not text:
             return
@@ -407,41 +392,46 @@ class V3Estimator:
             view = raw[pos:]
             cut = self.prefix_within_tokens(view, max_tokens)
             if cut == 0:
-                # Single scalar exceeds max_tokens; advance by one UTF-8 scalar.
                 lead = raw[pos]
-                cut = 1 if lead < 0x80 else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
+                cut = (
+                    1
+                    if lead < 0x80
+                    else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
+                )
             yield raw[pos : pos + cut].decode("utf-8")
             pos += cut
 
-    def stream(self) -> V3Stream:
-        """Start an append-only streaming counter matching v3 Full bit-for-bit."""
-        return V3Stream._from_id(self._id, self._family)
+    def stream(self) -> Stream:
+        """Start an append-only streaming counter matching Full mode bit-for-bit."""
+        return Stream._from_id(self._id, self._family)
 
-    def resume(self, prefix: str | bytes, known_tokens: int) -> V3Stream:
+    def resume(self, prefix: str | bytes, known_tokens: int) -> Stream:
         """Resume a stream in O(1) time from a known raw-prefix token count."""
-        return V3Stream._resume_id(self._id, self._family, prefix, known_tokens)
+        return Stream._resume_id(self._id, self._family, prefix, known_tokens)
 
-    def prepare(self, text: str | bytes) -> V3Fragment:
+    def prepare(self, text: str | bytes) -> Fragment:
         """Pre-score a static fragment once for O(1) associative join and splicing."""
-        return V3Fragment._prepare(self._id, self._family, text)
+        return Fragment._prepare(self._id, self._family, text)
 
 
-class V3Stream:
-    """Append-only streaming v3 counter (40-byte handle-free state, matches v3 Full)."""
+class Stream:
+    """Append-only streaming counter (40-byte handle-free state, matches Full mode)."""
 
     __slots__ = ("_buf", "_family")
 
     def __init__(self, model: str = "universal", *, strict: bool = True):
-        est = V3Estimator(model, "full", strict=strict)
+        est = Estimator(model, "full", strict=strict)
         if not hasattr(_lib, "tocolo_light_v3_stream_init"):
-            raise RuntimeError("Loaded native library was built without v3 stream support")
+            raise RuntimeError(
+                "Loaded native library was built without v3 stream support"
+            )
         self._buf = (_c.c_uint8 * 40)()
         self._family = est._family
         if _lib.tocolo_light_v3_stream_init(est._id, self._buf) != 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
 
     @classmethod
-    def for_model(cls, model: str) -> V3Stream:
+    def for_model(cls, model: str) -> Stream:
         """Start a stream by resolving any model name flexibly (fallback to universal)."""
         return cls(model, strict=False)
 
@@ -453,25 +443,31 @@ class V3Stream:
         model: str = "universal",
         *,
         strict: bool = True,
-    ) -> V3Stream:
+    ) -> Stream:
         """Resume a stream in O(1) time from a known raw-prefix token count."""
-        est = V3Estimator(model, "full", strict=strict)
+        est = Estimator(model, "full", strict=strict)
         return cls._resume_id(est._id, est._family, prefix, known_tokens)
 
     @classmethod
     def resume_for_model(
         cls, prefix: str | bytes, known_tokens: int, model: str
-    ) -> V3Stream:
+    ) -> Stream:
         """Flexibly resolve model (fallback to universal) and resume in O(1) time."""
         return cls.resume(prefix, known_tokens, model, strict=False)
 
     @classmethod
     def _resume_id(
         cls, fam_id: int, family: str, prefix: str | bytes, known_tokens: int
-    ) -> V3Stream:
+    ) -> Stream:
         if not hasattr(_lib, "tocolo_light_v3_stream_resume"):
-            raise RuntimeError("Loaded native library was built without v3 resume support")
-        if isinstance(known_tokens, bool) or not isinstance(known_tokens, int) or known_tokens < 0:
+            raise RuntimeError(
+                "Loaded native library was built without v3 resume support"
+            )
+        if (
+            isinstance(known_tokens, bool)
+            or not isinstance(known_tokens, int)
+            or known_tokens < 0
+        ):
             raise ValueError("known_tokens must be a non-negative integer")
         obj = cls.__new__(cls)
         obj._buf = (_c.c_uint8 * 40)()
@@ -496,9 +492,11 @@ class V3Stream:
         return obj
 
     @classmethod
-    def _from_id(cls, fam_id: int, family: str) -> V3Stream:
+    def _from_id(cls, fam_id: int, family: str) -> Stream:
         if not hasattr(_lib, "tocolo_light_v3_stream_init"):
-            raise RuntimeError("Loaded native library was built without v3 stream support")
+            raise RuntimeError(
+                "Loaded native library was built without v3 stream support"
+            )
         obj = cls.__new__(cls)
         obj._buf = (_c.c_uint8 * 40)()
         obj._family = family
@@ -509,15 +507,15 @@ class V3Stream:
     def family(self) -> str:
         return self._family
 
-    def copy(self) -> V3Stream:
+    def copy(self) -> Stream:
         """Return an instant 40-byte checkpoint copy of this stream."""
-        obj = V3Stream.__new__(V3Stream)
+        obj = Stream.__new__(Stream)
         obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
         obj._family = self._family
         return obj
 
     def push(self, chunk: str | bytes) -> int:
-        """Append a UTF-8 chunk and return the updated v3 Full token estimate."""
+        """Append a UTF-8 chunk and return the updated Full token estimate."""
         out = _c.c_uint64()
         if isinstance(chunk, str) and _utf8 is not None:
             length = _c.c_ssize_t()
@@ -537,34 +535,38 @@ class V3Stream:
         return out.value
 
     def tokens(self) -> int:
-        """Return the current v3 Full token estimate in O(1) time."""
+        """Return the current Full token estimate in O(1) time."""
         out = _c.c_uint64()
         if _lib.tocolo_light_v3_stream_tokens(self._buf, _c.byref(out)) != 0:
-            raise RuntimeError("Corrupt v3 stream state")
+            raise RuntimeError("Corrupt stream state")
         return out.value
 
 
-class V3Fragment:
-    """Reusable O(1) associative v3 fragment monoid (64-byte handle-free state)."""
+class Fragment:
+    """Reusable O(1) associative fragment monoid (64-byte handle-free state)."""
 
     __slots__ = ("_buf", "_id", "_family")
 
-    def __init__(self, text: str | bytes, model: str = "universal", *, strict: bool = True):
-        est = V3Estimator(model, "full", strict=strict)
-        frag = V3Fragment._prepare(est._id, est._family, text)
+    def __init__(
+        self, text: str | bytes, model: str = "universal", *, strict: bool = True
+    ):
+        est = Estimator(model, "full", strict=strict)
+        frag = Fragment._prepare(est._id, est._family, text)
         self._buf = frag._buf
         self._id = frag._id
         self._family = frag._family
 
     @classmethod
-    def for_model(cls, text: str | bytes, model: str) -> V3Fragment:
+    def for_model(cls, text: str | bytes, model: str) -> Fragment:
         """Prepare a fragment by resolving any model name flexibly (fallback to universal)."""
         return cls(text, model, strict=False)
 
     @classmethod
-    def _prepare(cls, fam_id: int, family: str, text: str | bytes) -> V3Fragment:
+    def _prepare(cls, fam_id: int, family: str, text: str | bytes) -> Fragment:
         if not hasattr(_lib, "tocolo_light_v3_fragment_prepare"):
-            raise RuntimeError("Loaded native library was built without v3 fragment support")
+            raise RuntimeError(
+                "Loaded native library was built without v3 fragment support"
+            )
         obj = cls.__new__(cls)
         obj._buf = (_c.c_uint8 * 64)()
         obj._id = fam_id
@@ -590,78 +592,143 @@ class V3Fragment:
     def family(self) -> str:
         return self._family
 
-    def join(self, other: V3Fragment) -> V3Fragment:
+    def join(self, other: Fragment) -> Fragment:
         """Combine two fragments in O(1) time (must share the same family)."""
-        if not isinstance(other, V3Fragment):
-            raise TypeError("expected a V3Fragment")
-        out = V3Fragment.__new__(V3Fragment)
+        if not isinstance(other, Fragment):
+            raise TypeError("expected a Fragment")
+        out = Fragment.__new__(Fragment)
         out._buf = (_c.c_uint8 * 64)()
         out._id = self._id
         out._family = self._family
         if _lib.tocolo_light_v3_fragment_join(self._buf, other._buf, out._buf) != 0:
-            raise ValueError("cannot join V3Fragments from different families")
+            raise ValueError("cannot join Fragments from different families")
         return out
 
-    def splice(self, insert: str | bytes, suffix: V3Fragment) -> int:
+    def splice(self, insert: str | bytes, suffix: Fragment) -> int:
         """Count self + insert + suffix in O(len(insert)) time."""
-        mid = V3Fragment._prepare(self._id, self._family, insert)
+        mid = Fragment._prepare(self._id, self._family, insert)
         return self.join(mid).join(suffix).tokens()
 
     def tokens(self) -> int:
-        """Return the exact v3 Full token count in O(1) time."""
+        """Return the exact Full token count in O(1) time."""
         out = _c.c_uint64()
         if _lib.tocolo_light_v3_fragment_tokens(self._buf, _c.byref(out)) != 0:
-            raise RuntimeError("Corrupt v3 fragment state")
+            raise RuntimeError("Corrupt fragment state")
         return out.value
 
     def averaged_tokens(self) -> int:
         """Return the O(1) parity-averaged token count (eliminates odd-byte edit flicker)."""
         if not hasattr(_lib, "tocolo_light_v3_fragment_averaged_tokens"):
-            raise RuntimeError("Loaded native library was built without averaged_tokens support")
+            raise RuntimeError(
+                "Loaded native library was built without averaged_tokens support"
+            )
         out = _c.c_uint64()
         if _lib.tocolo_light_v3_fragment_averaged_tokens(self._buf, _c.byref(out)) != 0:
-            raise RuntimeError("Corrupt v3 fragment state")
+            raise RuntimeError("Corrupt fragment state")
         return out.value
 
 
-_UNIVERSAL_V3: V3Estimator | None = None
+class V1Estimator:
+    """Legacy first-generation (tocolo-light-v1) estimator."""
+
+    __slots__ = ("_id", "_mode", "_family")
+
+    def __init__(self, model: str = "o200k", mode: V1Mode = "balanced"):
+        if not isinstance(model, str):
+            raise TypeError("model must be a string")
+        if mode not in _V1_MODES:
+            raise ValueError("mode must be balanced, fast, full or tiny")
+        name = str.encode(model)
+        self._id = _lib.tocolo_light_v1_resolve(name, len(name))
+        if self._id < 0:
+            raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
+        self._mode = _V1_MODES.index(mode)
+        self._family = _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
+
+    @property
+    def family(self) -> str:
+        return self._family
+
+    @property
+    def mode(self) -> V1Mode:
+        return _V1_MODES[self._mode]
+
+    def _count(self, text: str | bytes) -> tuple[_Output, int]:
+        return _ctypes_count(
+            _lib.tocolo_light_v1_estimate,
+            _lib.tocolo_light_v1_estimate_valid_utf8,
+            self._id,
+            self._mode,
+            text,
+        )
+
+    def tokens(self, text: str | bytes) -> int:
+        """Estimate tokens with v1, omitting metadata."""
+        if _accelerator is not None:
+            return _accelerator.count(self._id, self._mode, text, False)
+        return self._count(text)[0].tokens
+
+    def estimate(self, text: str | bytes) -> Estimate:
+        """Estimate tokens with v1 and include sampling metadata."""
+        if _accelerator is not None:
+            count, scored, size = _accelerator.count(self._id, self._mode, text, True)
+            return Estimate(
+                count,
+                self._family,
+                _V1_MODES[self._mode],
+                scored,
+                size,
+                method="tocolo-light-v1",
+            )
+        result, size = self._count(text)
+        return Estimate(
+            result.tokens,
+            self._family,
+            _V1_MODES[self._mode],
+            result.sampled_bytes,
+            size,
+            method="tocolo-light-v1",
+        )
 
 
-def _default_v3() -> V3Estimator:
-    global _UNIVERSAL_V3
-    if _UNIVERSAL_V3 is None:
-        _UNIVERSAL_V3 = V3Estimator("universal", "selective")
-    return _UNIVERSAL_V3
+_UNIVERSAL: Estimator | None = None
+
+
+def _default() -> Estimator:
+    global _UNIVERSAL
+    if _UNIVERSAL is None:
+        _UNIVERSAL = Estimator("universal", "selective")
+    return _UNIVERSAL
 
 
 def estimate(
-    text: str | bytes, model: str = "o200k", mode: Mode = "balanced"
-) -> Estimate:
-    """Convenience entry point for a single v1 estimate."""
-    return Estimator(model, mode).estimate(text)
-
-
-def estimate_v3(
     text: str | bytes,
     model: str = "universal",
-    mode: V3Mode = "selective",
+    mode: Mode = "selective",
     *,
     strict: bool = True,
 ) -> Estimate:
-    """Convenience entry point for a single unified v3 estimate (defaults to universal)."""
-    if model == "universal" and mode == "selective":
-        return _default_v3().estimate(text)
-    return V3Estimator(model, mode, strict=strict).estimate(text)
+    """Convenience entry point for a single unified estimate (defaults to universal)."""
+    if model == "universal" and mode == "selective" and strict:
+        return _default().estimate(text)
+    return Estimator(model, mode, strict=strict).estimate(text)
 
 
-def tokens_v3(
+def tokens(
     text: str | bytes,
     model: str = "universal",
-    mode: V3Mode = "selective",
+    mode: Mode = "selective",
     *,
     strict: bool = True,
 ) -> int:
-    """Drop-in token count using v3 (defaults to the model-agnostic universal profile)."""
-    if model == "universal" and mode == "selective":
-        return _default_v3().tokens(text)
-    return V3Estimator(model, mode, strict=strict).tokens(text)
+    """Drop-in token count (defaults to the model-agnostic universal profile)."""
+    if model == "universal" and mode == "selective" and strict:
+        return _default().tokens(text)
+    return Estimator(model, mode, strict=strict).tokens(text)
+
+
+def estimate_v1(
+    text: str | bytes, model: str = "o200k", mode: V1Mode = "balanced"
+) -> Estimate:
+    """Convenience entry point for a single legacy v1 estimate."""
+    return V1Estimator(model, mode).estimate(text)

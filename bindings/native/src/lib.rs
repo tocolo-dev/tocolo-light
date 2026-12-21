@@ -2,7 +2,7 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 use core::{ffi::c_char, ptr, slice, str};
-use light::{Estimator, Family, Mode};
+use light::{Family, v1};
 
 #[cfg(target_arch = "wasm32")]
 #[panic_handler]
@@ -95,10 +95,10 @@ unsafe fn evaluate(
         return BAD_FAMILY;
     };
     let mode = match mode {
-        0 => Mode::Balanced,
-        1 => Mode::Fast,
-        2 => Mode::Full,
-        3 => Mode::Tiny,
+        0 => v1::Mode::Balanced,
+        1 => v1::Mode::Fast,
+        2 => v1::Mode::Full,
+        3 => v1::Mode::Tiny,
         _ => return BAD_MODE,
     };
     // SAFETY: both entry points require a readable input.
@@ -115,7 +115,7 @@ unsafe fn evaluate(
         };
         text
     };
-    let result = Estimator::from_family(family)
+    let result = v1::Estimator::from_family(family)
         .with_mode(mode)
         .estimate(text);
     // SAFETY: out points to caller-owned, writable storage, separate from data.

@@ -1,33 +1,35 @@
 import {
   Estimator,
-  V3Estimator,
-  V3Fragment,
-  V3Stream,
+  Fragment,
+  Stream,
+  V1Estimator,
   estimate,
-  estimateV3,
+  estimateV1,
   families,
+  tokens,
   type Estimate,
   type Mode,
-  type V3Mode,
+  type V1Mode,
 } from "tocolo-light";
-const mode: Mode = "balanced";
-const counter = new Estimator("gpt-4o", mode);
-const result: Estimate = counter.estimate(new TextEncoder().encode("hello world"));
-if (result.tokens !== 2 || estimate("hi").quality !== "estimate" || families().length !== 26)
-  throw new Error("Invalid TypeScript result");
-const v3Mode: V3Mode = "selective";
-const v3 = new V3Estimator("claude-modern", v3Mode);
-const v3Res: Estimate = estimateV3("hello world", "claude-modern", v3Mode);
-const st: V3Stream = v3.stream();
+const v1Mode: V1Mode = "balanced";
+const legacy = new V1Estimator("gpt-4o", v1Mode);
+const v1Res: Estimate = legacy.estimate(new TextEncoder().encode("hello world"));
+if (v1Res.tokens !== 2 || estimateV1("hi").quality !== "estimate" || families().length !== 26)
+  throw new Error("Invalid TypeScript v1 result");
+const mode: Mode = "selective";
+const counter = new Estimator("claude-modern", mode);
+const res: Estimate = estimate("hello world", "claude-modern", mode);
+const quick: number = tokens("hello world");
+const st: Stream = counter.stream();
 const ptok: number = st.push("hello ");
-const cp: V3Stream = st.copy();
-const rst: V3Stream = v3.resume("hello ", ptok);
-const frag: V3Fragment = v3.prepare("hello ").join(v3.prepare("world"));
+const cp: Stream = st.copy();
+const rst: Stream = counter.resume("hello ", ptok);
+const frag: Fragment = counter.prepare("hello ").join(counter.prepare("world"));
 const avg: number = frag.averagedTokens();
-if (v3Res.method !== "tocolo-light-v3" || cp.push("world") !== frag.tokens() || Math.abs(rst.push("world") - frag.tokens()) > 1 || avg < 2)
-  throw new Error("Invalid TypeScript v3 result");
+if (res.method !== "tocolo-light-v3" || quick < 2 || cp.push("world") !== frag.tokens() || Math.abs(rst.push("world") - frag.tokens()) > 1 || avg < 2)
+  throw new Error("Invalid TypeScript unified result");
+// @ts-expect-error Unknown modes are not supported.
+if (false) new V1Estimator("gpt-4o", "exact");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new Estimator("gpt-4o", "exact");
-// @ts-expect-error Unknown v3 modes are not supported.
-if (false) new V3Estimator("gpt-4o", "exact");
 console.log("TypeScript OK");

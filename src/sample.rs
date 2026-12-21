@@ -1,6 +1,6 @@
 //! A window uses the preceding two bytes to distinguish continuation
 //! from a new word. The real start and end are charged just once.
-use crate::{Family, Mode, scan};
+use crate::{Family, scan, v1::Mode};
 
 #[cfg(not(target_arch = "wasm32"))]
 type Table = &'static [[u8; 2]; scan::EXPANDED];
@@ -126,11 +126,6 @@ impl Run {
             Self::Byte(b) => bytes.iter().all(|&c| c == b),
         }
     }
-    #[cfg(feature = "v2")]
-    pub(crate) fn for_family(self, family: Family, len: usize) -> u64 {
-        self.tokens(table_for(family), len)
-    }
-
     #[cfg(feature = "v3")]
     pub(crate) fn for_rate(rate: i16, len: usize) -> u64 {
         let numerator = (i64::from(rate) * 768 + SCALE / 2) / SCALE;
