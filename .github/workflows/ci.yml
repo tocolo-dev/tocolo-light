@@ -27,10 +27,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Format and header sync checks
+      - name: Format, header sync, and docs link checks
         run: |
           cargo fmt --all --check
           python scripts/headers.py --check
+          python scripts/check_links.py
       - name: Clippy and rustdoc
         env:
           RUSTDOCFLAGS: -D warnings

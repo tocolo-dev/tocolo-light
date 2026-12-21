@@ -1,6 +1,6 @@
 # Tocolo Light
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
 UTF-8 テキスト、チャットメッセージ列、マルチモーダルメタデータのための高速・オフライン・依存関係ゼロのトークン数推定ライブラリです。Rust コアは `#![no_std]`・`#![forbid(unsafe_code)]` で実装され、計測時のヒープ確保はゼロ、トークナイザファイルやネットワーク接続も不要です。
 
@@ -10,7 +10,7 @@ UTF-8 テキスト、チャットメッセージ列、マルチモーダルメ�
 
 - **`chars / 4` のドロップイン代替**：引数なしの `tokens(text)` で主要 10 フロンティアモデルの中央値プロファイル `Universal` を利用できます。
 - **全 26 モデルファミリー対応＋短縮名ルーティング**：正式モデル ID、短縮名（`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"` 等）、未知のスナップショット名を安全に `universal` へフォールバックする `for_model` / `--loose` に対応。
-- **コンパクトな配布サイズ**：Rust クレートは圧縮時 **`4.0 MiB`**、全 26 ファミリー＋`Universal` 搭載のブラウザ WASM は **`7.21 MiB`**（V8 の 8 MiB 同期コンパイル制限未満のため、Node・ブラウザ両方で非同期初期化不要）。
+- **コンパクトな配布サイズ**：Rust クレートは圧縮時 **`3.8 MiB`**、全 26 ファミリー＋`Universal` 搭載のブラウザ WASM は **`7.21 MiB`**（V8 の 8 MiB 同期コンパイル制限未満のため、Node・ブラウザ両方で非同期初期化不要）。
 - **エージェント向け O(1) プリミティブ**：
   - `Stream`（40 B）と O(1) **`Stream::resume`**（53 KiB プレフィックスを **1.7 ns** で再開、Python `abi3` では **70.5 ns/push**・`ctypes` 比 **12.4× 高速**）。
   - `Fragment`（64 B 結合モノイド）：O(1) `join`（**25.0 ns**）、偶奇ゆらぎを抑える `averaged_tokens`（**26.8 ns**）、プロンプト差し替え `splice`（**64.1 ns**）。

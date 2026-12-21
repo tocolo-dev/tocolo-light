@@ -1,6 +1,6 @@
 # Tocolo Light
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
 快速、离线、零运行时依赖的 UTF-8 文本、对话消息与多模态元数据 Token 估算库。Rust 核心采用 `#![no_std]` 与 `#![forbid(unsafe_code)]`，估算路径零堆内存分配，无需下载词表、模型权重或联网。
 
@@ -10,7 +10,7 @@ Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平
 
 - **零参数替代 `chars / 4`**：直接调用 `tokens(text)` 使用跨 10 大前沿模型中位数构造的 `Universal` 配置，对中文、日文、代码和混合文本同样准确。
 - **全 26 模型家族 + 简写路由**：支持完整模型 ID、单词简写（`"gpt"`、`"claude"`、`"gemini"`、`"qwen"`、`"deepseek"`、`"glm"`、`"kimi"` 等），以及自动回退到 `universal` 的宽松匹配（`for_model` / `--loose`）。
-- **极致体积与零延迟浏览器 WASM**：压缩后 Rust crate 仅 **`4.0 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.21 MiB`**（低于 V8 主线程 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）。
+- **极致体积与零延迟浏览器 WASM**：压缩后 Rust crate 仅 **`3.8 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.21 MiB`**（低于 V8 主线程 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）。
 - **面向 Agent 的 O(1) 增量能力**：
   - `Stream`（40 字节状态）与 O(1) **`Stream::resume`**（53 KiB 前缀仅 **1.7 ns** 恢复；Python `abi3` 仅 **70.5 ns/push**，较 `ctypes` 快 **12.4×**）。
   - `Fragment`（64 字节可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 中间替换 `splice`（**64.1 ns**）。

@@ -1,18 +1,39 @@
-# Model routing
+# Model Routing
 
-These 26 profiles cover 415 IDs in Tocolo's pinned model catalog at
-`aeb5862095ad4af98f802563f786329bfdb76568`. The lookup table contains 593 spellings including family names,
-shortcuts and selected provider prefixes. Matching ignores ASCII case. It requires
-the entire name. No network lookup, date guessing or prefix fallback occurs.
+Tocolo Light ships **26 calibrated model families** plus the model-agnostic
+**`universal`** frontier median (`Profile::Universal`). The exact lookup table
+covers 415 IDs in Tocolo's pinned model catalog
+(`aeb5862095ad4af98f802563f786329bfdb76568`) via 593 exact spellings (family
+names, 1-word provider shorthands, and provider prefixes).
 
-Every result is an estimate of **raw text**. The reference column describes
-the counter used during calibration for one representative per family. Even an
-exact local representative can differ from another member or a hosted service.
-The Claude, Gemini and Grok profiles follow Tocolo's reconstructions or proxies.
-Use a specific ID when possible. The shortcut `claude` selects `claude-modern`.
+## Resolution Modes
+
+1. **Zero-argument `universal` default**: calling `tokens(text)` or
+   `estimate(text)` (or passing `"universal"` / `"auto"`) scores against the
+   build-time median of 10 frontier families — **8.87% WAPE** on untouched
+   `policy19/everyday` (versus 34.20% for `chars / 4`).
+2. **Strict resolution (`Estimator::new`)**: case-insensitive exact match on
+   any full model ID, family name, `"universal"`/`"auto"`, or 1-word shorthand
+   (`"gpt"`, `"openai"`, `"claude"`, `"anthropic"`, `"gemini"`, `"google"`,
+   `"gemma"`, `"llama"`, `"meta"`, `"qwen"`, `"deepseek"`, `"mistral"`,
+   `"grok"`, `"xai"`, `"glm"`, `"kimi"`, `"moonshot"`, `"minimax"`,
+   `"cohere"`, `"command"`). Rejects unknown strings.
+3. **Flexible resolution (`Estimator::for_model` / CLI `--loose`)**: tries
+   strict match first, then strips provider prefixes and matches family prefixes
+   for unreleased snapshots (e.g., `"gpt-6-mini-2027"` -> `o200k`,
+   `"claude-sonnet-6"` -> `claude-modern`), falling back cleanly to `universal`
+   for completely unknown names so callers never crash.
+
+Every text result is an estimate of **raw text** (use `chat_tokens` for chat
+framing and `media::Profile` / `MediaEstimator` for multimodal attachments; see
+[media.md](media.md)). The reference column below describes the counter used
+during calibration for one representative per family. Even an exact local
+representative can differ from another member or a hosted service. The Claude,
+Gemini, and Grok profiles follow Tocolo's reconstructions or proxies.
 
 | Family | Calibration representative | Local reference |
 | --- | --- | --- |
+| `universal` | 10-frontier median (`auto` / no-arg default) | derived |
 | `o200k` | `gpt-4o` | exact |
 | `cl100k` | `gpt-4` | exact |
 | `claude-legacy` | `claude-sonnet-4-6` | estimate |

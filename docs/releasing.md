@@ -15,18 +15,24 @@ export CARGO_NET_OFFLINE=true
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 cargo test --workspace --locked --offline
+cargo test --no-default-features --locked --offline
+cargo test --examples --locked --offline
 cargo test --workspace --locked --offline --release
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-light
 cargo check --target wasm32-unknown-unknown --lib --locked --offline
 python3 scripts/headers.py --check
+python3 scripts/check_links.py
 cargo package --locked --offline -p tocolo-light
 python3 scripts/test_crate.py
 ```
 
-The crate check compares runtime files, reference cases, credits and
-documentation with the checkout. It runs the packaged Rust tests and
-builds a separate consumer of the v1 and v2 APIs. The private runner
-lives in `lab/runner` so that Cargo can include `lab/README.md`.
+The crate check compares runtime files, reference cases, credits, and
+documentation with the checkout, enforces the `< 5 MiB` compressed `.crate`
+budget (currently ~3.8 MiB), runs the packaged Rust tests, and builds a
+separate consumer exercising the unified default API (`tokens`, `estimate`,
+`Estimator`, `Stream::resume`, `Fragment::averaged_tokens`) and legacy `v1`
+API. The private runner lives in `lab/runner` so that Cargo can include
+`lab/README.md`.
 
 Repeat the tests with the minimum supported Rust version. Also verify the
 CLI with stdin and a file, and a fresh checkout without `target/` or `dist/`.
@@ -77,6 +83,16 @@ The JVM defaults use `target/tools/jna-jpms-5.19.1.jar` and
 Chromium. The browser test blocks external networking, verifies the packaged
 module, exercises the standalone playground and captures desktop and mobile
 widths under `target/check/`.
+
+## GitHub Actions CI & Release Workflows
+
+- [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs Rust checks,
+  header sync, markdown link verification, packaging, bindings, and the offline
+  Playwright Chromium WASM + playground suite across Linux, macOS, and Windows.
+- [.github/workflows/release.yml](../.github/workflows/release.yml) builds
+  multi-platform native archives, Python wheels, npm tarball, standalone
+  `.crate`, and deploys the GitHub Pages site ([site/index.html](../site/index.html)
+  + `playground.html`).
 
 ## Release review
 

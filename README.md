@@ -1,6 +1,6 @@
 # Tocolo Light
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
 Fast offline token estimation for UTF-8 text, chat message lists, and multimodal
 metadata. The Rust core has **zero runtime dependencies**, runs with
@@ -29,7 +29,7 @@ WAPE** across all 26 model families (and **8.87%** with zero arguments via
   (`Pair2 + Tagged Four64`), compact short-text precision (`Words128K` +
   `ShortTri32` for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `mix24`
   (`24 KiB`) sampling above `128 KiB`, and embedded uniform-run protection.
-- **Compact distribution footprints**: **`4.0 MiB`** compressed `.crate`
+- **Compact distribution footprints**: **`3.8 MiB`** compressed `.crate`
   (well under crates.io's 10 MiB cap); **`7.21 MiB`** full all-26 + `Universal`
   WASM binary (cleanly under V8's 8 MiB main-thread sync-compile cap so **both
   Node and browsers run full estimation synchronously**); **`~348 KiB`**
