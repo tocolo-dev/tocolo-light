@@ -58,8 +58,14 @@ int main(int argc, char **argv) {
     assert(V3Estimator::for_model("future-unknown").family() == "universal");
     V3Stream ust;
     assert(ust.push("hello world") >= 2);
+    V3Stream rst = univ.resume("hello ", univ.prepare("hello ").tokens());
+    uint64_t resumed = rst.push("world");
+    assert(resumed + 1 >= ust.tokens() && ust.tokens() + 1 >= resumed);
+    invalid([&] { univ.resume("hello", 0); });
     V3Fragment ufa("universal", "hello ");
     V3Fragment ufb("auto", "world");
-    assert(ufa.join(ufb).tokens() == ust.tokens());
+    auto ujoined = ufa.join(ufb);
+    assert(ujoined.tokens() == ust.tokens());
+    assert(ujoined.averaged_tokens() >= 2 && ujoined.averaged_tokens() <= 11);
     std::cout << "C and C++ OK · " << rows << " vectors\n";
 }

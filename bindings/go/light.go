@@ -240,6 +240,21 @@ func (e V3Estimator) Stream() V3Stream {
 	return s
 }
 
+// Resume seeds a streaming counter in O(1) time from a known raw-prefix token count.
+func (e V3Estimator) Resume(prefix string, knownTokens uint64) (V3Stream, error) {
+	var s V3Stream
+	status := C.tocolo_light_v3_stream_resume(e.id, pointer(prefix), C.size_t(len(prefix)),
+		C.uint64_t(knownTokens), &s.state)
+	runtime.KeepAlive(prefix)
+	if status == C.TOCOLO_LIGHT_INVALID_UTF8 {
+		return V3Stream{}, errors.New("tocolo-light: invalid UTF-8 prefix")
+	}
+	if status < 0 {
+		return V3Stream{}, errors.New("tocolo-light: invalid prefix token count")
+	}
+	return s, nil
+}
+
 // Push appends a UTF-8 chunk to the stream and returns the updated token count.
 func (s *V3Stream) Push(chunk string) (uint64, error) {
 	var out C.uint64_t
@@ -293,6 +308,15 @@ func (f V3Fragment) Join(other V3Fragment) (V3Fragment, error) {
 func (f V3Fragment) Tokens() (uint64, error) {
 	var out C.uint64_t
 	if C.tocolo_light_v3_fragment_tokens(&f.state, &out) < 0 {
+		return 0, errors.New("tocolo-light: uninitialized or corrupt fragment state")
+	}
+	return uint64(out), nil
+}
+
+// AveragedTokens returns the O(1) parity-averaged token count (eliminates odd-byte edit flicker).
+func (f V3Fragment) AveragedTokens() (uint64, error) {
+	var out C.uint64_t
+	if C.tocolo_light_v3_fragment_averaged_tokens(&f.state, &out) < 0 {
 		return 0, errors.New("tocolo-light: uninitialized or corrupt fragment state")
 	}
 	return uint64(out), nil

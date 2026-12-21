@@ -64,6 +64,15 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    STREAM_RESUME_V3 = begin
+      Fiddle::Function.new(
+        LIB["tocolo_light_v3_stream_resume"],
+        [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, PTR],
+        INT
+      )
+    rescue Fiddle::DLError
+      nil
+    end
     STREAM_PUSH_V3 = begin
       Fiddle::Function.new(LIB["tocolo_light_v3_stream_push"], [PTR, PTR, LEN, PTR], INT)
     rescue Fiddle::DLError
@@ -86,6 +95,11 @@ module TocoloLight
     end
     FRAG_TOKENS_V3 = begin
       Fiddle::Function.new(LIB["tocolo_light_v3_fragment_tokens"], [PTR, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    FRAG_AVERAGED_TOKENS_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_fragment_averaged_tokens"], [PTR, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
@@ -214,6 +228,10 @@ module TocoloLight
       V3Stream.from_id(@id, @family)
     end
 
+    def resume(prefix, known_tokens)
+      V3Stream.resume_id(@id, @family, prefix, known_tokens)
+    end
+
     def prepare(text)
       V3Fragment.prepare_id(@id, @family, text)
     end
@@ -231,6 +249,25 @@ module TocoloLight
       obj.instance_variable_set(:@buf, buf)
       obj.instance_variable_set(:@family, family)
       obj
+    end
+
+    def self.resume_id(id, family, prefix, known_tokens)
+      raise LoadError, "Loaded library was built without v3 resume support" unless Native::STREAM_RESUME_V3
+      raise ArgumentError, "known_tokens must be non-negative" unless known_tokens.is_a?(Integer) && known_tokens >= 0
+      bytes = Native.buffer(prefix)
+      buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
+      status = Native::STREAM_RESUME_V3.call(id, bytes, bytes.bytesize, known_tokens, buf)
+      raise ArgumentError, "Invalid UTF-8 prefix" if status == -2
+      raise ArgumentError, "Invalid prefix token count" unless status.zero?
+      obj = allocate
+      obj.instance_variable_set(:@buf, buf)
+      obj.instance_variable_set(:@family, family)
+      obj
+    end
+
+    def self.resume(prefix, known_tokens, model = "universal", strict: true)
+      est = V3Estimator.new(model, mode: :full, strict: strict)
+      resume_id(est.instance_variable_get(:@id), est.family, prefix, known_tokens)
     end
 
     def initialize(model = "universal", strict: true)
@@ -311,6 +348,14 @@ module TocoloLight
     def tokens
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
       status = Native::FRAG_TOKENS_V3.call(@buf, out)
+      raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
+      out[0, 8].unpack1("Q")
+    end
+
+    def averaged_tokens
+      raise LoadError, "Loaded library was built without averaged_tokens support" unless Native::FRAG_AVERAGED_TOKENS_V3
+      out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+      status = Native::FRAG_AVERAGED_TOKENS_V3.call(@buf, out)
       raise RuntimeError, "Corrupt v3 fragment state" unless status.zero?
       out[0, 8].unpack1("Q")
     end

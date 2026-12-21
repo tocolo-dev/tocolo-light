@@ -30,7 +30,7 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(lib.estimate("123".repeat(1000000)).tokens, 1000000);
   assert.equal(lib.estimate("abc").totalBytes,3);
 }
-for (const lib of [cjs, esm]) {
+for (const lib of [cjs, esm, browser]) {
   const uRes = lib.estimateV3("hello world from universal!");
   assert.equal(uRes.family, "universal");
   assert.equal(uRes.mode, "selective");
@@ -77,15 +77,23 @@ for (const lib of [cjs, esm]) {
   const st = o.stream();
   assert.equal(st.family, "o200k");
   assert.equal(st.tokens(), 0);
-  st.push(doc.slice(0, 120));
+  const prefixTokens = st.push(doc.slice(0, 120));
   const cp = st.copy();
   st.push(Buffer.from(doc.slice(120)));
   assert.equal(st.tokens(), fullTokens);
   assert.equal(cp.push(doc.slice(120)), fullTokens);
+  const rst = o.resume(doc.slice(0, 120), prefixTokens);
+  assert.ok(Math.abs(rst.push(doc.slice(120)) - fullTokens) <= 1);
+  assert.equal(lib.V3Stream.resumeForModel("hello ", 1, "unknown-future").family, "universal");
+  assert.throws(() => o.resume("hello", 0), RangeError);
+  assert.throws(() => o.resume("", 1), RangeError);
+  assert.throws(() => o.resume(new Uint8Array([255]), 1), TypeError);
   const fa = o.prepare(doc.slice(0, 102));
   const fb = o.prepare(doc.slice(102, 306));
   const fc = new lib.V3Fragment(doc.slice(306), "gpt-4o");
-  assert.equal(fa.join(fb).join(fc).tokens(), fullTokens);
+  const joined = fa.join(fb).join(fc);
+  assert.equal(joined.tokens(), fullTokens);
+  assert.ok(Math.abs(joined.averagedTokens() - fullTokens) <= 2);
   assert.equal(fa.join(fb.join(fc)).tokens(), fullTokens);
   assert.equal(fa.splice(doc.slice(102, 306), fc), fullTokens);
   assert.throws(() => fa.join(new lib.V3Fragment("hi", "claude-modern")), RangeError);
@@ -95,5 +103,4 @@ for (const lib of [cjs, esm]) {
   assert.throws(() => new lib.V3Estimator("o200k", "turbo"), RangeError);
   assert.throws(() => lib.estimateV3(new Uint8Array([255])), TypeError);
 }
-assert.throws(() => new browser.V3Estimator("o200k"), /without v3 support/);
-console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "v1 vectors + v3 checks");
+console.log("Node ESM, CommonJS and browser import OK ·", rows.length, "v1 vectors + full v3 checks");

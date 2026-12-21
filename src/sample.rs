@@ -2,13 +2,60 @@
 //! from a new word. The real start and end are charged just once.
 use crate::{Family, Mode, scan};
 
-type Table = [[u8; 2]; scan::EXPANDED];
+#[cfg(not(target_arch = "wasm32"))]
+type Table = &'static [[u8; 2]; scan::EXPANDED];
+#[cfg(not(target_arch = "wasm32"))]
 const RATES: &[u8; Family::NAMES.len() * scan::EXPANDED * 2] =
     include_bytes!(concat!(env!("OUT_DIR"), "/rates.bin"));
 
+#[cfg(target_arch = "wasm32")]
+type Table = usize;
+#[cfg(target_arch = "wasm32")]
+const CORRECTIONS: &[u8] = include_bytes!("corrections.bin");
+
 #[inline(always)]
-fn weight(row: &Table, id: usize) -> i16 {
-    i16::from_le_bytes(row[id])
+fn table_for(family: Family) -> Table {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        &RATES.as_chunks::<2>().0.as_chunks::<{ scan::EXPANDED }>().0[family.index() as usize]
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        family.index() as usize
+    }
+}
+
+#[inline(always)]
+fn weight(row: Table, id: usize) -> i16 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        i16::from_le_bytes(row[id])
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let base = crate::weights::WEIGHTS[row][crate::groups::coarse(id)];
+        if id < scan::FEATURES {
+            return base;
+        }
+        const STRIDE: usize = 2 + Family::NAMES.len() * 2;
+        let mut lo = 0usize;
+        let mut hi = CORRECTIONS.len() / STRIDE;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let off = mid * STRIDE;
+            let key = u16::from_le_bytes([CORRECTIONS[off], CORRECTIONS[off + 1]]) as usize;
+            if key < id {
+                lo = mid + 1;
+            } else if key > id {
+                hi = mid;
+            } else {
+                let cell = off + 2 + row * 2;
+                let delta = i16::from_le_bytes([CORRECTIONS[cell], CORRECTIONS[cell + 1]]);
+                return base.wrapping_add(delta);
+            }
+        }
+        base
+    }
 }
 const SCALE: i64 = 4096;
 
@@ -16,7 +63,7 @@ pub(crate) fn count(text: &str, family: Family, mode: Mode) -> (u64, usize) {
     if text.is_empty() {
         return (0, 0);
     }
-    let w = &RATES.as_chunks::<2>().0.as_chunks::<{ scan::EXPANDED }>().0[family.index() as usize];
+    let w = table_for(family);
     let len = text.len();
     let run = Run::candidate(text.as_bytes());
     if mode == Mode::Tiny && len > TINY_BYTES {
@@ -81,9 +128,7 @@ impl Run {
     }
     #[cfg(feature = "v2")]
     pub(crate) fn for_family(self, family: Family, len: usize) -> u64 {
-        let w =
-            &RATES.as_chunks::<2>().0.as_chunks::<{ scan::EXPANDED }>().0[family.index() as usize];
-        self.tokens(w, len)
+        self.tokens(table_for(family), len)
     }
 
     #[cfg(feature = "v3")]
@@ -94,7 +139,7 @@ impl Run {
             .clamp(1, len as u128) as u64
     }
 
-    fn tokens(self, w: &Table, len: usize) -> u64 {
+    fn tokens(self, w: Table, len: usize) -> u64 {
         let b = match self {
             Self::Digit => b'0',
             Self::Byte(b) => b,
@@ -118,7 +163,7 @@ fn position(stratum: usize, slack: usize) -> usize {
 
 fn sampled(
     text: &str,
-    w: &Table,
+    w: Table,
     budget: usize,
     windows: usize,
     mut run: Option<Run>,
@@ -160,15 +205,17 @@ fn sampled(
 // observations. These are opaque byte values. Splitting a UTF-8 code point
 // between windows is safe and is part of the training distribution.
 pub(crate) const TINY_BYTES: usize = crate::density::POSITIONS.len() * crate::density::WIDTH;
+#[cfg(not(target_arch = "wasm32"))]
 const DENSITY: &[u8; Family::NAMES.len() * 65536] =
     include_bytes!(concat!(env!("OUT_DIR"), "/density.bin"));
+#[cfg(target_arch = "wasm32")]
+const RAW_DENSITY: &[u8] = include_bytes!("density.bin");
 
 #[inline]
-fn tiny(bytes: &[u8], family: Family, w: &Table, run: Option<Run>) -> u64 {
+fn tiny(bytes: &[u8], family: Family, w: Table, run: Option<Run>) -> u64 {
     use crate::density::{OFFSETS, POSITIONS, WIDTH};
     let len = bytes.len();
     let i = family.index() as usize;
-    let rates = &DENSITY.as_chunks::<65536>().0[i];
     let locations = core::array::from_fn::<_, { POSITIONS.len() }, _>(|j| {
         // Multiplying in u128 also handles strings near the address limit.
         let offset = (((len - TINY_BYTES) as u128 * POSITIONS[j] as u128) >> 8) as usize;
@@ -179,10 +226,27 @@ fn tiny(bytes: &[u8], family: Family, w: &Table, run: Option<Run>) -> u64 {
         return run.tokens(w, len);
     }
     let mut sum = 0u32;
-    for window in windows {
-        for k in 0..WIDTH - 1 {
-            let key = u16::from_le_bytes([window[k], window[k + 1]]);
-            sum += u32::from(rates[key as usize]);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let rates = &DENSITY.as_chunks::<65536>().0[i];
+        for window in windows {
+            for k in 0..WIDTH - 1 {
+                let key = u16::from_le_bytes([window[k], window[k + 1]]);
+                sum += u32::from(rates[key as usize]);
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (keys, table) = RAW_DENSITY.split_at(65536 * 2);
+        let stride = table.len() / Family::NAMES.len();
+        let row = &table[i * stride..(i + 1) * stride];
+        for window in windows {
+            for k in 0..WIDTH - 1 {
+                let key = usize::from(u16::from_le_bytes([window[k], window[k + 1]]));
+                let idx = usize::from(u16::from_le_bytes([keys[key * 2], keys[key * 2 + 1]]));
+                sum += u32::from(row[idx]);
+            }
         }
     }
     let score = (sum as u128 * len as u128 + u128::from(OFFSETS[i]) + 2048) >> 12;

@@ -94,6 +94,20 @@ def _load():
     if hasattr(lib, "tocolo_light_v3_stream_init"):
         lib.tocolo_light_v3_stream_init.argtypes = [_c.c_int32, _c.c_void_p]
         lib.tocolo_light_v3_stream_init.restype = _c.c_int32
+        for name in (
+            "tocolo_light_v3_stream_resume",
+            "tocolo_light_v3_stream_resume_valid_utf8",
+        ):
+            fn = getattr(lib, name, None)
+            if fn is not None:
+                fn.argtypes = [
+                    _c.c_int32,
+                    _c.c_void_p,
+                    _c.c_size_t,
+                    _c.c_uint64,
+                    _c.c_void_p,
+                ]
+                fn.restype = _c.c_int32
         for name in ("tocolo_light_v3_stream_push", "tocolo_light_v3_stream_push_valid_utf8"):
             fn = getattr(lib, name)
             fn.argtypes = [_c.c_void_p, _c.c_void_p, _c.c_size_t, _c.POINTER(_c.c_uint64)]
@@ -111,6 +125,10 @@ def _load():
         lib.tocolo_light_v3_fragment_join.restype = _c.c_int32
         lib.tocolo_light_v3_fragment_tokens.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
         lib.tocolo_light_v3_fragment_tokens.restype = _c.c_int32
+        fn = getattr(lib, "tocolo_light_v3_fragment_averaged_tokens", None)
+        if fn is not None:
+            fn.argtypes = [_c.c_void_p, _c.POINTER(_c.c_uint64)]
+            fn.restype = _c.c_int32
     return lib
 
 
@@ -399,6 +417,10 @@ class V3Estimator:
         """Start an append-only streaming counter matching v3 Full bit-for-bit."""
         return V3Stream._from_id(self._id, self._family)
 
+    def resume(self, prefix: str | bytes, known_tokens: int) -> V3Stream:
+        """Resume a stream in O(1) time from a known raw-prefix token count."""
+        return V3Stream._resume_id(self._id, self._family, prefix, known_tokens)
+
     def prepare(self, text: str | bytes) -> V3Fragment:
         """Pre-score a static fragment once for O(1) associative join and splicing."""
         return V3Fragment._prepare(self._id, self._family, text)
@@ -422,6 +444,56 @@ class V3Stream:
     def for_model(cls, model: str) -> V3Stream:
         """Start a stream by resolving any model name flexibly (fallback to universal)."""
         return cls(model, strict=False)
+
+    @classmethod
+    def resume(
+        cls,
+        prefix: str | bytes,
+        known_tokens: int,
+        model: str = "universal",
+        *,
+        strict: bool = True,
+    ) -> V3Stream:
+        """Resume a stream in O(1) time from a known raw-prefix token count."""
+        est = V3Estimator(model, "full", strict=strict)
+        return cls._resume_id(est._id, est._family, prefix, known_tokens)
+
+    @classmethod
+    def resume_for_model(
+        cls, prefix: str | bytes, known_tokens: int, model: str
+    ) -> V3Stream:
+        """Flexibly resolve model (fallback to universal) and resume in O(1) time."""
+        return cls.resume(prefix, known_tokens, model, strict=False)
+
+    @classmethod
+    def _resume_id(
+        cls, fam_id: int, family: str, prefix: str | bytes, known_tokens: int
+    ) -> V3Stream:
+        if not hasattr(_lib, "tocolo_light_v3_stream_resume"):
+            raise RuntimeError("Loaded native library was built without v3 resume support")
+        if isinstance(known_tokens, bool) or not isinstance(known_tokens, int) or known_tokens < 0:
+            raise ValueError("known_tokens must be a non-negative integer")
+        obj = cls.__new__(cls)
+        obj._buf = (_c.c_uint8 * 40)()
+        obj._family = family
+        if isinstance(prefix, str) and _utf8 is not None:
+            length = _c.c_ssize_t()
+            pointer = _utf8(prefix, _c.byref(length))
+            status = _lib.tocolo_light_v3_stream_resume_valid_utf8(
+                fam_id, pointer, length.value, known_tokens, obj._buf
+            )
+        else:
+            raw = str.encode(prefix) if isinstance(prefix, str) else prefix
+            if not isinstance(raw, bytes):
+                raise TypeError("expected str or UTF-8 bytes")
+            status = _lib.tocolo_light_v3_stream_resume(
+                fam_id, raw, len(raw), known_tokens, obj._buf
+            )
+        if status == -2:
+            raise ValueError("Expected valid UTF-8 bytes")
+        if status != 0:
+            raise ValueError("Invalid prefix token count")
+        return obj
 
     @classmethod
     def _from_id(cls, fam_id: int, family: str) -> V3Stream:
@@ -539,6 +611,15 @@ class V3Fragment:
         """Return the exact v3 Full token count in O(1) time."""
         out = _c.c_uint64()
         if _lib.tocolo_light_v3_fragment_tokens(self._buf, _c.byref(out)) != 0:
+            raise RuntimeError("Corrupt v3 fragment state")
+        return out.value
+
+    def averaged_tokens(self) -> int:
+        """Return the O(1) parity-averaged token count (eliminates odd-byte edit flicker)."""
+        if not hasattr(_lib, "tocolo_light_v3_fragment_averaged_tokens"):
+            raise RuntimeError("Loaded native library was built without averaged_tokens support")
+        out = _c.c_uint64()
+        if _lib.tocolo_light_v3_fragment_averaged_tokens(self._buf, _c.byref(out)) != 0:
             raise RuntimeError("Corrupt v3 fragment state")
         return out.value
 

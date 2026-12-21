@@ -10,6 +10,7 @@ extern "C" {
 /* Every result is a raw text estimate. No framing, media or strict bounds. */
 #define TOCOLO_LIGHT_METHOD "tocolo-light-v1"
 #define TOCOLO_LIGHT_V3_METHOD "tocolo-light-v3"
+#define TOCOLO_LIGHT_V3_AVERAGED_METHOD "tocolo-light-v3-averaged"
 enum { TOCOLO_LIGHT_BALANCED = 0, TOCOLO_LIGHT_FAST = 1, TOCOLO_LIGHT_FULL = 2,
        TOCOLO_LIGHT_TINY = 3, TOCOLO_LIGHT_SELECTIVE = 4 };
 enum { TOCOLO_LIGHT_UNIVERSAL = 26 };
@@ -86,6 +87,15 @@ typedef struct {
 } tocolo_light_v3_fragment;
 
 int32_t tocolo_light_v3_stream_init(int32_t id, tocolo_light_v3_stream *stream);
+/* Resume a stream in O(1) from a known raw-prefix token count (reads only
+   prefix_len and at most the final three bytes). Returns INVALID_BUFFER if
+   emptiness disagrees with known_tokens == 0 or known_tokens > prefix_len. */
+int32_t tocolo_light_v3_stream_resume(int32_t id, const uint8_t *prefix,
+                                      size_t prefix_len, uint64_t known_tokens,
+                                      tocolo_light_v3_stream *out_stream);
+int32_t tocolo_light_v3_stream_resume_valid_utf8(
+    int32_t id, const uint8_t *prefix, size_t prefix_len, uint64_t known_tokens,
+    tocolo_light_v3_stream *out_stream);
 int32_t tocolo_light_v3_stream_push(tocolo_light_v3_stream *stream,
                                     const uint8_t *data, size_t len,
                                     uint64_t *out_tokens);
@@ -107,6 +117,9 @@ int32_t tocolo_light_v3_fragment_join(const tocolo_light_v3_fragment *left,
                                       tocolo_light_v3_fragment *out);
 int32_t tocolo_light_v3_fragment_tokens(const tocolo_light_v3_fragment *fragment,
                                         uint64_t *out_tokens);
+/* O(1) parity-averaged token count (eliminates odd-byte edit flicker). */
+int32_t tocolo_light_v3_fragment_averaged_tokens(
+    const tocolo_light_v3_fragment *fragment, uint64_t *out_tokens);
 #ifdef __cplusplus
 }
 #endif

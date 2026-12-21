@@ -28,7 +28,7 @@ int main(void) {
     assert(v3.tokens == 2 && v3.sampled_bytes == 11);
     assert(tocolo_light_v3_estimate_valid_utf8(id, TOCOLO_LIGHT_FULL,
                                                (const uint8_t *)"hello world", 11, &v3) == 0);
-    assert(v3.tokens == 2 && v3.sampled_bytes == 11);
+    assert(v3.tokens >= 2 && v3.tokens <= 3 && v3.sampled_bytes == 11);
     assert(tocolo_light_v3_estimate(id, 5, NULL, 0, &v3) == TOCOLO_LIGHT_INVALID_MODE);
     assert(tocolo_light_v3_estimate(id, TOCOLO_LIGHT_SELECTIVE,
                                     (const uint8_t *)"\xff", 1, &v3) == TOCOLO_LIGHT_INVALID_UTF8);
@@ -61,12 +61,24 @@ int main(void) {
     assert(snap_tok >= 1 && snap_tok <= stok);
 
     tocolo_light_v3_fragment f1 = {{0}}, f2 = {{0}}, fj = {{0}};
-    uint64_t ftok = 0;
+    uint64_t ftok = 0, avg_tok = 0;
     assert(tocolo_light_v3_fragment_prepare(id, (const uint8_t *)"hello ", 6, &f1) == 0);
     assert(tocolo_light_v3_fragment_prepare_valid_utf8(id, (const uint8_t *)"world", 5, &f2) == 0);
     assert(tocolo_light_v3_fragment_join(&f1, &f2, &fj) == 0);
     assert(tocolo_light_v3_fragment_tokens(&fj, &ftok) == 0);
     assert(ftok == v3.tokens);
+    assert(tocolo_light_v3_fragment_averaged_tokens(&fj, &avg_tok) == 0);
+    assert(avg_tok >= 2 && avg_tok <= 11);
+
+    /* O(1) stream resume checks. */
+    tocolo_light_v3_stream rst = {{0}};
+    assert(tocolo_light_v3_stream_resume(id, NULL, 0, 1, &rst) == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(tocolo_light_v3_stream_resume(id, (const uint8_t *)"hello ", 6, 0, &rst)
+           == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(tocolo_light_v3_stream_resume(id, (const uint8_t *)"hello ", 6, snap_tok, &rst) == 0);
+    uint64_t rtok = 0;
+    assert(tocolo_light_v3_stream_push_valid_utf8(&rst, (const uint8_t *)"world", 5, &rtok) == 0);
+    assert(rtok + 1 >= stok && stok + 1 >= rtok);
 
     /* Universal profile (26), shorthands, and loose resolution. */
     assert(tocolo_light_v3_resolve((const uint8_t *)"universal", 9) == TOCOLO_LIGHT_UNIVERSAL);

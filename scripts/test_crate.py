@@ -19,12 +19,13 @@ def main():
         "bindings/python/README.md",
         "lab/README.md",
         "docs/v2.md",
-        "docs/v2.json",
-        "docs/v2-peers.json",
         "docs/v3.md",
         "tests/accuracy.tsv",
         "tests/contract.tsv",
     ]
+    assert archive.stat().st_size < 10 * 1024 * 1024, (
+        f"{archive.name} ({archive.stat().st_size} B) exceeds crates.io 10 MiB limit"
+    )
     # Cargo treats crates in target/package as standalone packages.
     with tempfile.TemporaryDirectory(dir=archive.parent) as temp:
         work = Path(temp)
@@ -91,11 +92,14 @@ fn main() {
     assert_eq!(r3.method, "tocolo-light-v3");
     assert_eq!(r3.mode, v3::Mode::Selective);
     let mut s = c3.stream();
-    s.push("hello ");
-    s.push("world");
+    let ptok = s.push("hello ").unwrap();
+    s.push("world").unwrap();
     assert_eq!(s.tokens(), c3.with_mode(v3::Mode::Full).tokens("hello world"));
+    let mut rs = c3.resume("hello ", ptok).unwrap();
+    assert!(rs.push("world").unwrap().abs_diff(s.tokens()) <= 1);
     let f = c3.prepare("hello ").join(c3.prepare("world")).unwrap();
     assert_eq!(f.tokens(), s.tokens());
+    assert!(f.averaged_tokens().abs_diff(s.tokens()) <= 2);
 }
 """
         )

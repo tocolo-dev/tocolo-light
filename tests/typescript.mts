@@ -19,10 +19,12 @@ const v3Mode: V3Mode = "selective";
 const v3 = new V3Estimator("claude-modern", v3Mode);
 const v3Res: Estimate = estimateV3("hello world", "claude-modern", v3Mode);
 const st: V3Stream = v3.stream();
-st.push("hello ");
+const ptok: number = st.push("hello ");
 const cp: V3Stream = st.copy();
+const rst: V3Stream = v3.resume("hello ", ptok);
 const frag: V3Fragment = v3.prepare("hello ").join(v3.prepare("world"));
-if (v3Res.method !== "tocolo-light-v3" || cp.push("world") !== frag.tokens())
+const avg: number = frag.averagedTokens();
+if (v3Res.method !== "tocolo-light-v3" || cp.push("world") !== frag.tokens() || Math.abs(rst.push("world") - frag.tokens()) > 1 || avg < 2)
   throw new Error("Invalid TypeScript v3 result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new Estimator("gpt-4o", "exact");

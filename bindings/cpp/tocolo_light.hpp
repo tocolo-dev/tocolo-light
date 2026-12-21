@@ -53,6 +53,9 @@ struct V3Estimate {
     bool sampled() const noexcept { return sampled_bytes < total_bytes; }
 };
 
+class V3Stream;
+class V3Fragment;
+
 class V3Estimator {
     int32_t id_;
     V3Mode mode_;
@@ -96,11 +99,15 @@ public:
     std::string_view truncate(std::string_view text, uint64_t max_tokens) const {
         return text.substr(0, prefix_within_tokens(text, max_tokens));
     }
+    V3Stream stream() const;
+    V3Stream resume(std::string_view prefix, uint64_t known_tokens) const;
+    V3Fragment prepare(std::string_view text) const;
 };
 
 class V3Stream {
     tocolo_light_v3_stream raw_{};
     explicit V3Stream(tocolo_light_v3_stream raw) : raw_(raw) {}
+    friend class V3Estimator;
 public:
     explicit V3Stream(std::string_view model = "universal") {
         int32_t id = tocolo_light_v3_resolve(
@@ -114,6 +121,36 @@ public:
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
         if (id < 0 || tocolo_light_v3_stream_init(id, &raw) != 0)
             throw std::invalid_argument("Invalid UTF-8 model name");
+        return V3Stream(raw);
+    }
+    static V3Stream resume(std::string_view model, std::string_view prefix,
+                           uint64_t known_tokens) {
+        tocolo_light_v3_stream raw{};
+        int32_t id = tocolo_light_v3_resolve(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
+        int32_t status = tocolo_light_v3_stream_resume(
+            id, reinterpret_cast<const uint8_t *>(prefix.data()), prefix.size(),
+            known_tokens, &raw);
+        if (status == TOCOLO_LIGHT_INVALID_UTF8)
+            throw std::invalid_argument("Invalid UTF-8 prefix");
+        if (status != 0)
+            throw std::invalid_argument("Invalid prefix token count");
+        return V3Stream(raw);
+    }
+    static V3Stream resume_for_model(std::string_view model, std::string_view prefix,
+                                     uint64_t known_tokens) {
+        tocolo_light_v3_stream raw{};
+        int32_t id = tocolo_light_v3_resolve_loose(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        if (id < 0) throw std::invalid_argument("Invalid UTF-8 model name");
+        int32_t status = tocolo_light_v3_stream_resume(
+            id, reinterpret_cast<const uint8_t *>(prefix.data()), prefix.size(),
+            known_tokens, &raw);
+        if (status == TOCOLO_LIGHT_INVALID_UTF8)
+            throw std::invalid_argument("Invalid UTF-8 prefix");
+        if (status != 0)
+            throw std::invalid_argument("Invalid prefix token count");
         return V3Stream(raw);
     }
     uint64_t push(std::string_view chunk) {
@@ -134,6 +171,7 @@ public:
 class V3Fragment {
     tocolo_light_v3_fragment raw_{};
     explicit V3Fragment(tocolo_light_v3_fragment raw) : raw_(raw) {}
+    friend class V3Estimator;
 public:
     V3Fragment(std::string_view model, std::string_view text) {
         int32_t id = tocolo_light_v3_resolve(
@@ -165,5 +203,37 @@ public:
             throw std::invalid_argument("Invalid fragment state");
         return tok;
     }
+    uint64_t averaged_tokens() const {
+        uint64_t tok = 0;
+        if (tocolo_light_v3_fragment_averaged_tokens(&raw_, &tok) != 0)
+            throw std::invalid_argument("Invalid fragment state");
+        return tok;
+    }
 };
+
+inline V3Stream V3Estimator::stream() const {
+    tocolo_light_v3_stream raw{};
+    if (tocolo_light_v3_stream_init(id_, &raw) != 0)
+        throw std::invalid_argument("Invalid Tocolo Light model or family");
+    return V3Stream(raw);
+}
+
+inline V3Stream V3Estimator::resume(std::string_view prefix, uint64_t known_tokens) const {
+    tocolo_light_v3_stream raw{};
+    int32_t status = tocolo_light_v3_stream_resume(
+        id_, reinterpret_cast<const uint8_t *>(prefix.data()), prefix.size(), known_tokens, &raw);
+    if (status == TOCOLO_LIGHT_INVALID_UTF8)
+        throw std::invalid_argument("Invalid UTF-8 prefix");
+    if (status != 0)
+        throw std::invalid_argument("Invalid prefix token count");
+    return V3Stream(raw);
+}
+
+inline V3Fragment V3Estimator::prepare(std::string_view text) const {
+    tocolo_light_v3_fragment raw{};
+    if (tocolo_light_v3_fragment_prepare(id_, reinterpret_cast<const uint8_t *>(text.data()),
+                                         text.size(), &raw) != 0)
+        throw std::invalid_argument("Invalid UTF-8 text");
+    return V3Fragment(raw);
+}
 } // namespace tocolo_light

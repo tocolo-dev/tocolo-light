@@ -58,14 +58,11 @@ public sealed class Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
         public static extern uint Version();
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Resolve(byte[] name, nuint length);
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve_loose", CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ResolveLoose(byte[] name, nuint length);
-
-        [DllImport(Lib, EntryPoint = "tocolo_light_v3_profile_name", CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr ProfileName(int id);
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr FamilyName(int id);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Count(int id, Mode mode, byte[] text, nuint length, out Result result);
@@ -149,6 +146,7 @@ public sealed class V3Estimator
     }
 
     public V3Stream Stream() => V3Stream.FromId(_id, Family);
+    public V3Stream Resume(string prefix, ulong knownTokens) => V3Stream.ResumeId(_id, Family, prefix, knownTokens);
     public V3Fragment Prepare(string text) => V3Fragment.Prepare(_id, Family, text);
 
     internal static class NativeV3
@@ -165,14 +163,11 @@ public sealed class V3Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v1_abi_version", CallingConvention = CallingConvention.Cdecl)]
         public static extern uint Version();
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_resolve", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Resolve(byte[] name, nuint length);
 
-        [DllImport(Lib, EntryPoint = "tocolo_light_v3_resolve_loose", CallingConvention = CallingConvention.Cdecl)]
-        public static extern int ResolveLoose(byte[] name, nuint length);
-
-        [DllImport(Lib, EntryPoint = "tocolo_light_v3_profile_name", CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr ProfileName(int id);
+        [DllImport(Lib, EntryPoint = "tocolo_light_v1_family_name", CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr FamilyName(int id);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int CountV3(int id, V3Mode mode, byte[] text, nuint length, out Result result);
@@ -182,6 +177,9 @@ public sealed class V3Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_init", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StreamInit(int id, byte[] state);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_resume_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int StreamResume(int id, byte[] prefix, nuint length, ulong knownTokens, byte[] outState);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_push_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StreamPush(byte[] state, byte[] text, nuint length, out ulong outTokens);
@@ -197,6 +195,9 @@ public sealed class V3Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_fragment_tokens", CallingConvention = CallingConvention.Cdecl)]
         public static extern int FragmentTokens(byte[] state, out ulong outTokens);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_fragment_averaged_tokens", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int FragmentAveragedTokens(byte[] state, out ulong outTokens);
     }
 }
 
@@ -220,6 +221,18 @@ public sealed class V3Stream
         if (status != 0) throw new ArgumentException("Unknown Tocolo Light model or family");
         return new V3Stream(state, family);
     }
+
+    internal static V3Stream ResumeId(int id, string family, string prefix, ulong knownTokens)
+    {
+        byte[] input = Utf8.GetBytes(prefix);
+        byte[] state = new byte[40];
+        int status = V3Estimator.NativeV3.StreamResume(id, input, (nuint)input.Length, knownTokens, state);
+        if (status != 0) throw new ArgumentException("Invalid prefix token count");
+        return new V3Stream(state, family);
+    }
+
+    public static V3Stream Resume(string prefix, ulong knownTokens, string model = "universal") =>
+        new V3Estimator(model, V3Mode.Full).Resume(prefix, knownTokens);
 
     public V3Stream(string model = "universal")
     {
@@ -296,6 +309,13 @@ public sealed class V3Fragment
     public ulong Tokens()
     {
         int status = V3Estimator.NativeV3.FragmentTokens(_state, out ulong tokens);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return tokens;
+    }
+
+    public ulong AveragedTokens()
+    {
+        int status = V3Estimator.NativeV3.FragmentAveragedTokens(_state, out ulong tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
     }

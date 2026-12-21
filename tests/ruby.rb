@@ -41,13 +41,19 @@ raise "truncate failed" unless trunc.bytesize > 0 && trunc.bytesize < doc.bytesi
 raise "fits failed" unless o.fits?("hello world", 2) && !o.fits?("hello world", 1)
 full_tokens = TocoloLight::V3Estimator.new("gpt-4o", mode: :full).tokens(doc)
 st = o.stream
-st.push(doc[0, 100])
+prefix_tok = st.push(doc[0, 100])
 cp = st.copy
 raise "stream failed" unless st.push(doc[100..]) == full_tokens && cp.push(doc[100..]) == full_tokens
+rst = o.resume(doc[0, 100], prefix_tok)
+raise "resume failed" unless (rst.push(doc[100..]) - full_tokens).abs <= 1
+invalid { o.resume("hello", 0) }
+invalid { o.resume("", 1) }
 fa = o.prepare(doc[0, 100])
 fb = o.prepare(doc[100, 200])
 fc = TocoloLight::V3Fragment.new(doc[300..], "gpt-4o")
-raise "fragment failed" unless fa.join(fb).join(fc).tokens == full_tokens && fa.splice(doc[100, 200], fc) == full_tokens
+joined = fa.join(fb).join(fc)
+raise "fragment failed" unless joined.tokens == full_tokens && fa.splice(doc[100, 200], fc) == full_tokens
+raise "averaged failed" unless (joined.averaged_tokens - full_tokens).abs <= 2
 invalid { fa.join(TocoloLight::V3Fragment.new("hi", "claude-modern")) }
 invalid { st.push("\xff") }
 invalid { TocoloLight::V3Estimator.new("unknown") }

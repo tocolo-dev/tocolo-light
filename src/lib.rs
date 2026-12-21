@@ -18,6 +18,10 @@
 
 mod catalog;
 mod density;
+#[cfg(target_arch = "wasm32")]
+mod groups;
+#[cfg(target_arch = "wasm32")]
+mod pairs;
 #[cfg(any(feature = "v2", feature = "v3"))]
 mod runs;
 mod sample;
@@ -26,6 +30,8 @@ mod scan;
 pub mod v2;
 #[cfg(feature = "v3")]
 pub mod v3;
+#[cfg(target_arch = "wasm32")]
+mod weights;
 
 use core::fmt;
 

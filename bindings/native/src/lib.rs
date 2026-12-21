@@ -413,6 +413,81 @@ pub unsafe extern "C" fn tocolo_light_v3_stream_init(id: i32, stream: *mut Strea
 }
 
 #[cfg(feature = "v3")]
+unsafe fn stream_resume_v3(
+    id: i32,
+    prefix: *const u8,
+    prefix_len: usize,
+    known_tokens: u64,
+    out_stream: *mut StreamV3,
+    trusted: bool,
+) -> i32 {
+    if out_stream.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(profile) = u8::try_from(id)
+        .ok()
+        .and_then(light::v3::Profile::from_index)
+    else {
+        return BAD_FAMILY;
+    };
+    // SAFETY: caller guarantees readable buffer of `prefix_len` bytes.
+    let raw = match unsafe { bytes(prefix, prefix_len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: trusted entry point guarantees valid UTF-8.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(t) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        t
+    };
+    let Some(st) = light::v3::Stream::resume_from_profile(profile, text, known_tokens) else {
+        return BAD_BUFFER;
+    };
+    // SAFETY: out_stream is non-null and caller-owned.
+    unsafe { out_stream.write_unaligned(StreamV3 { bytes: st.to_raw() }) };
+    0
+}
+
+/// Resume a `StreamV3` in O(1) time from an externally known prefix token count
+/// (inspecting only `prefix_len` and at most the final three bytes).
+///
+/// # Safety
+/// `prefix..prefix+prefix_len` must be readable and `out_stream` must point to writable 40-byte storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_stream_resume(
+    id: i32,
+    prefix: *const u8,
+    prefix_len: usize,
+    known_tokens: u64,
+    out_stream: *mut StreamV3,
+) -> i32 {
+    // SAFETY: inherited from caller; UTF-8 validated inside.
+    unsafe { stream_resume_v3(id, prefix, prefix_len, known_tokens, out_stream, false) }
+}
+
+/// Trusted-UTF-8 variant of `tocolo_light_v3_stream_resume`.
+///
+/// # Safety
+/// Same as `tocolo_light_v3_stream_resume`, plus `prefix..prefix+prefix_len` must be valid UTF-8.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_stream_resume_valid_utf8(
+    id: i32,
+    prefix: *const u8,
+    prefix_len: usize,
+    known_tokens: u64,
+    out_stream: *mut StreamV3,
+) -> i32 {
+    // SAFETY: inherited from caller.
+    unsafe { stream_resume_v3(id, prefix, prefix_len, known_tokens, out_stream, true) }
+}
+
+#[cfg(feature = "v3")]
 unsafe fn stream_push_v3(
     stream: *mut StreamV3,
     data: *const u8,
@@ -635,6 +710,29 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_tokens(
         return BAD_BUFFER;
     };
     unsafe { out_tokens.write_unaligned(frag.tokens()) };
+    0
+}
+
+/// Read the O(1) alignment-averaged token count from a `FragmentV3` (eliminates
+/// odd-byte edit flicker by averaging even and odd byte alignments).
+///
+/// # Safety
+/// `fragment` must be initialized and `out_tokens` must be writable `u64` storage.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_fragment_averaged_tokens(
+    fragment: *const FragmentV3,
+    out_tokens: *mut u64,
+) -> i32 {
+    if fragment.is_null() || out_tokens.is_null() {
+        return BAD_BUFFER;
+    }
+    // SAFETY: caller provides valid readable FragmentV3 and writable out_tokens.
+    let raw = unsafe { fragment.read_unaligned() }.bytes;
+    let Some(frag) = light::v3::Fragment::from_raw(raw) else {
+        return BAD_BUFFER;
+    };
+    unsafe { out_tokens.write_unaligned(frag.averaged_tokens()) };
     0
 }
 
@@ -906,6 +1004,57 @@ mod tests {
             assert_eq!(
                 tocolo_light_v3_fragment_join(&f1, &ufr, &mut f12),
                 BAD_FAMILY
+            );
+
+            // Stream::resume and Fragment::averaged_tokens C ABI checks.
+            let mut rst = StreamV3 { bytes: [0; 40] };
+            let prefix_tok = light::v3::Estimator::from_family(Family::from_index(0).unwrap())
+                .with_mode(light::v3::Mode::Full)
+                .tokens(a);
+            assert_eq!(
+                tocolo_light_v3_stream_resume(0, ptr::null(), 0, 1, &mut rst),
+                BAD_BUFFER
+            );
+            assert_eq!(
+                tocolo_light_v3_stream_resume(0, a.as_ptr(), a.len(), 0, &mut rst),
+                BAD_BUFFER
+            );
+            assert_eq!(
+                tocolo_light_v3_stream_resume(0, b"\xff".as_ptr(), 1, 1, &mut rst),
+                BAD_UTF8
+            );
+            assert_eq!(
+                tocolo_light_v3_stream_resume(0, a.as_ptr(), a.len(), prefix_tok, &mut rst),
+                0
+            );
+            let mut rst_trusted = StreamV3 { bytes: [0; 40] };
+            assert_eq!(
+                tocolo_light_v3_stream_resume_valid_utf8(
+                    0,
+                    a.as_ptr(),
+                    a.len(),
+                    prefix_tok,
+                    &mut rst_trusted
+                ),
+                0
+            );
+            assert_eq!(rst.bytes, rst_trusted.bytes);
+            assert_eq!(
+                tocolo_light_v3_stream_push(&mut rst, b.as_ptr(), b.len(), &mut out),
+                0
+            );
+            assert!(out.abs_diff(expected) <= 1);
+            let mut avg = 0u64;
+            assert_eq!(tocolo_light_v3_fragment_averaged_tokens(&f12, &mut avg), 0);
+            assert_eq!(
+                avg,
+                light::v3::Estimator::from_family(Family::from_index(0).unwrap())
+                    .prepare(full)
+                    .averaged_tokens()
+            );
+            assert_eq!(
+                tocolo_light_v3_fragment_averaged_tokens(&bad_frag, &mut avg),
+                BAD_BUFFER
             );
         }
     }

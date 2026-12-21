@@ -106,7 +106,8 @@ func TestV3(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := e.Stream()
-	if _, err := st.Push(doc[:100]); err != nil {
+	prefixTok, err := st.Push(doc[:100])
+	if err != nil {
 		t.Fatal(err)
 	}
 	cp := st
@@ -116,6 +117,16 @@ func TestV3(t *testing.T) {
 	}
 	if got2, err := cp.Push(doc[100:]); err != nil || got2 != want {
 		t.Fatalf("checkpoint mismatch: got=%d want=%d err=%v", got2, want, err)
+	}
+	rst, err := e.Resume(doc[:100], prefixTok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rgot, err := rst.Push(doc[100:]); err != nil || rgot+1 < want || want+1 < rgot {
+		t.Fatalf("resume mismatch: got=%d want=%d err=%v", rgot, want, err)
+	}
+	if _, err := e.Resume("hello", 0); err == nil {
+		t.Fatal("expected invalid prefix count error")
 	}
 	fa, err := e.Prepare(doc[:120])
 	if err != nil {
@@ -131,6 +142,9 @@ func TestV3(t *testing.T) {
 	}
 	if jt, err := joined.Tokens(); err != nil || jt != want {
 		t.Fatalf("fragment mismatch: got=%d want=%d err=%v", jt, want, err)
+	}
+	if avg, err := joined.AveragedTokens(); err != nil || avg+2 < want || want+2 < avg {
+		t.Fatalf("fragment averaged mismatch: got=%d want=%d err=%v", avg, want, err)
 	}
 	otherEst, _ := NewV3("claude-modern", V3Full)
 	otherFrag, _ := otherEst.Prepare("hi")

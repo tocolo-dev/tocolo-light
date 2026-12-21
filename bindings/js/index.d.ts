@@ -34,11 +34,14 @@ export declare class V3Estimator {
   truncate(text: Uint8Array, maxTokens: number): Uint8Array;
   chunks(text: string, maxTokens: number): IterableIterator<string>;
   stream(): V3Stream;
+  resume(prefix: string | Uint8Array, knownTokens: number): V3Stream;
   prepare(text: string | Uint8Array): V3Fragment;
 }
 export declare class V3Stream {
   constructor(model?: string);
   static forModel(model: string): V3Stream;
+  static resume(prefix: string | Uint8Array, knownTokens: number, model?: string, options?: V3Options): V3Stream;
+  static resumeForModel(prefix: string | Uint8Array, knownTokens: number, model: string): V3Stream;
   readonly family: string;
   copy(): V3Stream;
   push(chunk: string | Uint8Array): number;
@@ -51,6 +54,7 @@ export declare class V3Fragment {
   join(other: V3Fragment): V3Fragment;
   splice(insert: string | Uint8Array, suffix: V3Fragment): number;
   tokens(): number;
+  averagedTokens(): number;
 }
 export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode): Estimate;
 export declare function estimateV3(text: string | Uint8Array, model?: string, mode?: V3Mode, options?: V3Options): Estimate;

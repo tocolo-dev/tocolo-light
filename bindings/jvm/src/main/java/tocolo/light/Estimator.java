@@ -43,11 +43,13 @@ public final class Estimator {
         int tocolo_light_v3_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
         int tocolo_light_v3_stream_init(int id, byte[] state);
+        int tocolo_light_v3_stream_resume_valid_utf8(int id, byte[] prefix, SizeT length, long knownTokens, byte[] outState);
         int tocolo_light_v3_stream_push_valid_utf8(byte[] state, byte[] text, SizeT length, long[] outTokens);
         int tocolo_light_v3_stream_tokens(byte[] state, long[] outTokens);
         int tocolo_light_v3_fragment_prepare_valid_utf8(int id, byte[] text, SizeT length, byte[] outState);
         int tocolo_light_v3_fragment_join(byte[] left, byte[] right, byte[] outState);
         int tocolo_light_v3_fragment_tokens(byte[] state, long[] outTokens);
+        int tocolo_light_v3_fragment_averaged_tokens(byte[] state, long[] outTokens);
     }
 
     private static final Abi LIBRARY = Native.load("tocolo_light", Abi.class);
@@ -184,6 +186,7 @@ public final class Estimator {
         }
 
         public V3Stream stream() { return V3Stream.fromId(id, family); }
+        public V3Stream resume(String prefix, long knownTokens) { return V3Stream.resumeId(id, family, prefix, knownTokens); }
         public V3Fragment prepare(String text) { return V3Fragment.prepare(id, family, text); }
     }
 
@@ -202,6 +205,24 @@ public final class Estimator {
             int status = LIBRARY.tocolo_light_v3_stream_init(id, state);
             if (status != 0) throw new IllegalArgumentException("Unknown Tocolo Light model or family");
             return new V3Stream(state, family);
+        }
+
+        static V3Stream resumeId(int id, String family, String prefix, long knownTokens) {
+            if (knownTokens < 0) throw new IllegalArgumentException("knownTokens must be non-negative");
+            Utf8 input = encode(prefix);
+            byte[] state = new byte[40];
+            int status = LIBRARY.tocolo_light_v3_stream_resume_valid_utf8(
+                id, input.data(), new SizeT(input.length()), knownTokens, state);
+            if (status != 0) throw new IllegalArgumentException("Invalid prefix token count");
+            return new V3Stream(state, family);
+        }
+
+        public static V3Stream resume(String prefix, long knownTokens) {
+            return resume(prefix, knownTokens, "universal");
+        }
+
+        public static V3Stream resume(String prefix, long knownTokens, String model) {
+            return new V3(model, V3Mode.FULL).resume(prefix, knownTokens);
         }
 
         public V3Stream() { this("universal"); }
@@ -280,6 +301,13 @@ public final class Estimator {
         public long tokens() {
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_fragment_tokens(state, out);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            return out[0];
+        }
+
+        public long averagedTokens() {
+            long[] out = new long[1];
+            int status = LIBRARY.tocolo_light_v3_fragment_averaged_tokens(state, out);
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
             return out[0];
         }

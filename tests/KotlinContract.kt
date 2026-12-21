@@ -23,8 +23,11 @@ fun main(args: Array<String>) {
     val v3 = Estimator.V3("gpt-4o", Estimator.V3Mode.SELECTIVE)
     val full = Estimator.V3("gpt-4o", Estimator.V3Mode.FULL).tokens("hello world from Kotlin!")
     val st = v3.stream()
-    st.push("hello ")
+    val prefixTok = st.push("hello ")
     check(st.push("world from Kotlin!") == full)
-    check(v3.prepare("hello ").join(v3.prepare("world from Kotlin!")).tokens() == full)
+    val rst = v3.resume("hello ", prefixTok)
+    check(kotlin.math.abs(rst.push("world from Kotlin!") - full) <= 1)
+    val frag = v3.prepare("hello ").join(v3.prepare("world from Kotlin!"))
+    check(frag.tokens() == full && frag.averagedTokens() >= 2)
     println("Kotlin OK · " + rows.size + " v1 vectors + v3 checks")
 }

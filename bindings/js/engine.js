@@ -220,6 +220,9 @@ class V3Estimator {
   stream() {
     return V3Stream._fromId(this.#id, this.#family);
   }
+  resume(prefix, knownTokens) {
+    return V3Stream._resumeId(this.#id, this.#family, prefix, knownTokens);
+  }
   prepare(text) {
     return V3Fragment._prepare(this.#id, this.#family, text);
   }
@@ -247,6 +250,36 @@ class V3Stream {
   }
   static forModel(model) {
     return V3Estimator.forModel(model, "full").stream();
+  }
+  static resume(prefix, knownTokens, model = "universal", options) {
+    return new V3Estimator(model, "full", options).resume(prefix, knownTokens);
+  }
+  static resumeForModel(prefix, knownTokens, model) {
+    return V3Estimator.forModel(model, "full").resume(prefix, knownTokens);
+  }
+  static _resumeId(id, family, prefix, knownTokens) {
+    if (typeof wasm.tocolo_light_v3_stream_resume !== "function") {
+      throw new Error("WebAssembly module was built without v3 resume support");
+    }
+    if (!Number.isInteger(knownTokens) || knownTokens < 0) {
+      throw new RangeError("Expected a non-negative integer knownTokens");
+    }
+    const totalBytes = write(prefix);
+    const stateOff = (totalBytes + 7) & ~7;
+    reserve(stateOff + 48);
+    const fn = typeof prefix === "string"
+      ? wasm.tocolo_light_v3_stream_resume_valid_utf8
+      : wasm.tocolo_light_v3_stream_resume;
+    let state;
+    try {
+      const code = fn(id, scratch + 16, totalBytes, BigInt(knownTokens), scratch + 16 + stateOff);
+      if (code === -2) throw new TypeError("Expected valid UTF-8");
+      if (code) throw new RangeError("Invalid prefix token count");
+      state = new Uint8Array(bytes.subarray(stateOff, stateOff + 40));
+    } finally {
+      bytes.fill(0, 0, stateOff + 40);
+    }
+    return new V3Stream(INTERNAL, state, family);
   }
   static _fromId(id, family) {
     if (typeof wasm.tocolo_light_v3_stream_init !== "function") {
@@ -366,6 +399,20 @@ class V3Fragment {
     bytes.set(this.#state, 0);
     try {
       const code = wasm.tocolo_light_v3_fragment_tokens(scratch + 16, scratch);
+      if (code) throw new Error("Invalid v3 fragment state");
+      return readU64();
+    } finally {
+      bytes.fill(0, 0, 64);
+    }
+  }
+  averagedTokens() {
+    if (typeof wasm.tocolo_light_v3_fragment_averaged_tokens !== "function") {
+      throw new Error("WebAssembly module was built without v3 averagedTokens support");
+    }
+    reserve(64);
+    bytes.set(this.#state, 0);
+    try {
+      const code = wasm.tocolo_light_v3_fragment_averaged_tokens(scratch + 16, scratch);
       if (code) throw new Error("Invalid v3 fragment state");
       return readU64();
     } finally {

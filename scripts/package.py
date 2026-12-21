@@ -175,8 +175,7 @@ def native():
 
 def javascript():
     flags = os.environ.get("RUSTFLAGS", "") + " -C link-arg=--export=__heap_base"
-    # Build the slim v1-only WASM for inlined browser bundles and the single-file
-    # HTML playground (stays ~400 KiB, well under V8's 8 MiB main-thread sync cap).
+    # Build the ultra-slim v1-only WASM (~350 KiB) for the single-file HTML playground.
     cargo(
         "--profile",
         "wasm",
@@ -188,8 +187,9 @@ def javascript():
         env={"RUSTFLAGS": flags.strip()},
     )
     wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
-    browser_binary = wasm.read_bytes()
-    # Build the full v1+v3 WASM for Node (loaded from core.wasm) and standalone use.
+    playground_binary = wasm.read_bytes()
+    # Build the full v1+v3 WASM (~7.2 MiB, cleanly under V8's 8 MiB sync-compile cap)
+    # so BOTH Node (core.wasm) and browser bundles (index.js) ship full all-26 + Universal v3!
     cargo(
         "--profile",
         "wasm",
@@ -200,14 +200,19 @@ def javascript():
         env={"RUSTFLAGS": flags.strip()},
     )
     binary = wasm.read_bytes()
+    assert len(binary) < 8 * 1024 * 1024, f"v1+v3 WASM ({len(binary)} B) exceeds V8 8 MiB sync cap"
     shutil.copyfile(wasm, DIST / f"tocolo-light-{VERSION}.wasm")
     src = ROOT / "bindings/js"
-    payload = base64.b64encode(browser_binary).decode()
     js = (src / "engine.js").read_text()
-    browser = (src / "browser.js").read_text().replace("__TOCOLO_LIGHT_WASM__", payload)
+    browser = (src / "browser.js").read_text().replace(
+        "__TOCOLO_LIGHT_WASM__", base64.b64encode(binary).decode()
+    )
+    playground_browser = (src / "browser.js").read_text().replace(
+        "__TOCOLO_LIGHT_WASM__", base64.b64encode(playground_binary).decode()
+    )
     template = (ROOT / "examples/playground.html").read_text()
     examples = (ROOT / "examples/samples.json").read_text().replace("<", r"\u003c")
-    html = template.replace("/* __ENGINE__ */", browser + js).replace(
+    html = template.replace("/* __ENGINE__ */", playground_browser + js).replace(
         "/* __SAMPLES__ */ []", examples
     )
     (DIST / "tocolo-light.html").write_text(html)

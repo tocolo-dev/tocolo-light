@@ -11,6 +11,7 @@ public enum LightError: Error {
     case unknownModel
     case incompatibleLibrary
     case familyMismatch
+    case invalidPrefixCount
 }
 
 public struct Estimate: Sendable {
@@ -149,6 +150,10 @@ public struct V3Estimator: Sendable {
         V3Stream(id: id, family: family)
     }
 
+    public func resume(_ prefix: String, knownTokens: UInt64) throws -> V3Stream {
+        try V3Stream(id: id, family: family, prefix: prefix, knownTokens: knownTokens)
+    }
+
     public func prepare(_ text: String) throws -> V3Fragment {
         try V3Fragment(id: id, family: family, text: text)
     }
@@ -165,9 +170,26 @@ public struct V3Stream: Sendable {
         _ = tocolo_light_v3_stream_init(id, &state)
     }
 
+    fileprivate init(id: Int32, family: String, prefix: String, knownTokens: UInt64) throws {
+        self.family = family
+        var prefix = prefix
+        try prefix.withUTF8 { bytes in
+            let status = tocolo_light_v3_stream_resume_valid_utf8(
+                id, bytes.baseAddress, bytes.count, knownTokens, &state)
+            guard status == 0 else { throw LightError.invalidPrefixCount }
+        }
+    }
+
     public init(model: String = "universal", strict: Bool = true) throws {
         let est = try V3Estimator(model: model, mode: .full, strict: strict)
         self = est.stream()
+    }
+
+    public static func resume(
+        _ prefix: String, knownTokens: UInt64, model: String = "universal", strict: Bool = true
+    ) throws -> V3Stream {
+        let est = try V3Estimator(model: model, mode: .full, strict: strict)
+        return try est.resume(prefix, knownTokens: knownTokens)
     }
 
     @discardableResult
@@ -239,6 +261,15 @@ public struct V3Fragment: Sendable {
         var copy = state
         var out: UInt64 = 0
         guard tocolo_light_v3_fragment_tokens(&copy, &out) == 0 else {
+            throw LightError.incompatibleLibrary
+        }
+        return out
+    }
+
+    public func averagedTokens() throws -> UInt64 {
+        var copy = state
+        var out: UInt64 = 0
+        guard tocolo_light_v3_fragment_averaged_tokens(&copy, &out) == 0 else {
             throw LightError.incompatibleLibrary
         }
         return out
