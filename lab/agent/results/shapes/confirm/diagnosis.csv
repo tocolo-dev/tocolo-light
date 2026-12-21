@@ -1,0 +1,7 @@
+panel,group,n,issues,below128k,records,profiles,absolute,full_scan_absolute,closer,within5,over10
+code,over5,491,97,338,219,19,1247480,993614,417,311,20
+code,over10,22,2,14,3,15,173041,164068,17,0,19
+search,over5,24,6,9,6,13,79815,58562,22,14,0
+search,over10,0,0,0,0,0,0,0,0,0,0
+multibyte,over5,94,14,58,43,19,342864,186002,82,79,0
+multibyte,over10,0,0,0,0,0,0,0,0,0,0

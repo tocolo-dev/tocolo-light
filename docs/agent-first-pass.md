@@ -20,6 +20,12 @@ on coding. With a known prefix and a small new message, use the
 [running counter](agent-counting.md). None of this changes a default,
 a language binding or a published package.
 
+The [latest follow-up](agent-extremes.md#check-on-928-more-histories)
+tested a four-byte step plus new weights. It reached 1.44% weighted
+error on a different set of 928 histories, compared with 1.53% for
+mix24 on those same inputs. Its largest percentage error was higher.
+This is a candidate for further testing on coding workloads.
+
 * [How to read the numbers](#how-to-read-the-numbers)
 * [Which changes preserve counts](#faster-with-identical-counts)
 * [Errors on 1,573 held-back histories](#results-on-held-back-requests)

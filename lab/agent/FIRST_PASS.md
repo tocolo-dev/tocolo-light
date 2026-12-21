@@ -223,7 +223,11 @@ python3 lab/agent/shape_select.py --jobs 8
 python3 lab/agent/shape_confirm.py run --jobs "$jobs"
 python3 lab/agent/shape_cost.py prepare
 python3 lab/agent/shape_cost.py measure
+python3 lab/agent/shape_review.py --jobs "$jobs"
 ```
+
+The review checks earlier texts, known prefixes and hypothetical
+budgets after freezing the choice. It does not affect selection.
 
 ### Changes with identical estimates
 
@@ -232,6 +236,9 @@ The [one-buffer study](ONE_BUFFER.md) compares the grouped library
 loop from `479f0eb` with a candidate in a private copy. The original
 estimator, grouped loop, and compiled workers are separate. Each
 comparison verifies its own original outputs before timing.
+Both parity checks are complete. At this checkpoint the first
+screen paused at five of 96 rotations and the second has no timings.
+After a reboot use a fresh trial directory and new observer log.
 
 ```sh
 python3 lab/agent/fill.py build
@@ -242,3 +249,27 @@ python3 lab/agent/fill.py measure --stage confirm
 python3 lab/agent/one_buffer.py prepare --jobs 4
 python3 lab/agent/one_buffer.py measure
 ```
+
+## Try the local Rust workers
+
+These commands use ignored lab products built above. From a fresh
+checkout, first reproduce the corresponding worker and fit. The
+default Rust package never loads these files. To try a few requests,
+save a nonempty JSON array of UTF-8 strings as `requests.json`.
+For example, `["Explain this error.", "Check the build."]` works,
+although these short prompts are outside the intended test range.
+
+```sh
+cache=target/climb/cache
+printf 'chosen 0\n' | "$cache/final-worker/target/release/cascade" chosen:gpt-5.5 requests.json
+printf 'all0 0\n' | "$cache/shapes-worker/target/release/cascade" all0:gpt-5.5 requests.json
+printf 'all256 0\n' | "$cache/shapes-worker/target/release/cascade" all256:gpt-5.5 requests.json
+printf 'regular 0\n' | "$cache/request-worker/target/release/cascade" regular:gpt-5.5 requests.json
+```
+
+Each process prints the batch size and then the token counts.
+Zero repetitions requests counts from the worker. `chosen` runs mix24. `all0` adds the
+four-byte step. `all256` adds the structural calibration as well.
+`regular` runs pinned Tocolo on the same raw text. The measurements
+use timers inside the Rust processes. Shell timings include startup
+and file I/O and will give very different results.

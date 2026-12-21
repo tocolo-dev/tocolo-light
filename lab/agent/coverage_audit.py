@@ -234,8 +234,63 @@ def pooled(rows, sizes, k):
         assert int(rows[p, k]["n"]) == n * 38
 
 
+def calibration():
+    keys = ("all0", read("shape_choice.json")["winner"])
+    sizes = {"code": 512, "search": 160, "multibyte": 256}
+    confirmation = index("shapes/confirm/accuracy", "panel", "method")
+    pairs = index("shapes/confirm/paired", "panel", "metric")
+    methods = ("regular", "sampled", "before", "chosen", *keys)
+    assert set(confirmation) == set(product((*sizes, "pool"), methods))
+    assert set(pairs) == set(
+        product((*sizes, "pool"), ("wape", "outside5", "outside10", "under512"))
+    )
+    for k in methods:
+        pooled(confirmation, sizes, k)
+    for (p, k), r in confirmation.items():
+        errors(r)
+        assert (r["absolute"] == "0") == (k == "regular")
+        assert r["tokens"] == confirmation[p, "regular"]["tokens"]
+        for n in (5, 10):
+            issues = int(r["issues_over" + str(n)])
+            assert issues <= misses(r, n) <= 38 * issues
+    for (p, f), r in pairs.items():
+        a, b = [confirmation[p, k] for k in keys]
+        assert int(a["n"]) == int(r["n"]) == int(r["issues"]) * 38
+        if f == "wape":
+            change = (int(b["absolute"]) - int(a["absolute"])) / int(a["tokens"])
+        else:
+            if f == "under512":
+                count = int(b[f]) - int(a[f])
+            else:
+                n = int(f.removeprefix("outside"))
+                count = misses(b, n) - misses(a, n)
+            assert count == int(r["worsened"]) - int(r["improved"])
+            change = count / int(a["n"])
+        for prefix, limit in (("issues_", "issues"), ("", "n")):
+            assert (
+                0
+                <= int(r[prefix + "improved"]) + int(r[prefix + "worsened"])
+                <= int(r[limit])
+            )
+        near(r["difference"], 100 * change)
+        assert float(r["low"]) <= float(r["difference"]) <= float(r["high"])
+    times = trial("shapes/confirm", sizes, (*keys, "regular", "sampled"), 8)
+    for (p, i, k), r in times.items():
+        for f in ("first_ns", "first_energy_nj", "pressure_ns", "reuse_ns"):
+            near(
+                r["base_" + f + "_ratio"], float(r[f]) / float(times[p, i, keys[0]][f])
+            )
+        assert 0 <= int(r["outside5"]) <= 32 and float(r["wape"]) >= 0
+    new = [r for (g, i, k), r in times.items() if k == keys[1]]
+    t = median(float(r["base_first_ns_ratio"]) for r in new)
+    print(
+        f"Structural check on {sum(sizes.values()) * 38:,} comparisons, new tables cost {t:.3f} times prior"
+    )
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable checks")
     medium()
     shapes()
+    calibration()
