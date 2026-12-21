@@ -1,36 +1,46 @@
-//! Minimal dependency-free command line for UTF-8 text, chat JSON, and media metadata.
+//! Minimal dependency-free command line for UTF-8 text, codebases, JSONL, chat/tools, and media.
 use std::{
     env, fs,
     io::{self, Read, Write},
+    path::PathBuf,
     process::ExitCode,
 };
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+use std::{
+    io::{BufRead, BufReader},
+    path::Path,
+};
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+use tocolo_light::{ChunkOptions, Message, SplitBoundary, Tool, v3};
 use tocolo_light::{Family, media, v1};
-#[cfg(feature = "v3")]
-use tocolo_light::{Message, v3};
 
-const HELP: &str = "Estimate text, chat message, and media tokens locally.
+const HELP: &str = "Estimate text, codebase, JSONL, chat/tool, and media tokens locally.
 
 Usage: tocolo-light [--model ID] [--mode tiny|fast|selective|balanced|full] [--loose] [--json] [TEXT]
        tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --fits TOKENS [TEXT | --file PATH]
-       tocolo-light [--model ID] [--loose] --truncate TOKENS [TEXT | --file PATH]
+       tocolo-light [--model ID] [--loose] --truncate TOKENS [--split BOUNDARY] [TEXT | --file PATH]
+       tocolo-light [--model ID] [--loose] --chunks TOKENS [--overlap N] [--split BOUNDARY] [--json] [TEXT | --file PATH]
+       tocolo-light [--model ID] [--mode MODE] [--loose] [--json] [--top N] --dir PATH [--dir PATH ...]
+       tocolo-light [--model ID] [--mode MODE] [--loose] [--json] [--top N] --file PATH [--file PATH ...]
+       tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --lines [--file PATH]
+       tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --jsonl [--file PATH]
        tocolo-light [--mode MODE] [--json] --compare [TEXT | --file PATH]
        tocolo-light [--mode MODE] [--json] --range [TEXT | --file PATH]
        tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --chat [JSON | --file PATH]
        tocolo-light --model ID [--json] --media SPEC
        tocolo-light --v1 [--model ID] [--mode tiny|fast|balanced|full] [--json] [TEXT | --file PATH]
-       tocolo-light [OPTIONS] --file PATH
        tocolo-light --families
 
+Split boundaries (--split): char (default), word, line, paragraph.
 Media SPEC formats:
   image:WxH[:auto|low|medium|high|original]
   audio:FRAMES:RATE  or  audio:SECs:RATE   (e.g. audio:30s:16000)
   video:WxH:MILLIS[:auto|low|medium|high|original][:sound|nosound]
 
-Chat JSON accepts either [{\"role\":\"user\",\"content\":\"...\"}] or {\"messages\":[...]}.
-Without TEXT or --file, reads all stdin including any trailing newline.
+Chat JSON accepts [{\"role\":\"user\",\"content\":\"...\"}] or {\"messages\":[...],\"tools\":[...]}.
+--dir recursively walks UTF-8 files (skipping .git, target, node_modules, dist, .venv, __pycache__).
+Without TEXT, --file, or --dir, reads all stdin including any trailing newline.
 Use -- before a literal beginning with '-'. Defaults to profile universal and mode selective.
-Use --loose to match future model snapshots by prefix and fall back to universal.
-Use --v1 for the legacy first-generation scorer (defaults to o200k and balanced).
 --fits exits 0 when the estimate is within TOKENS, 1 when over budget, 2 on error.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +73,17 @@ const COMPARE_PROFILES: [(&str, &str); 11] = [
     ("glm5", "GLM-5"),
 ];
 
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+const SKIP_DIRS: [&str; 7] = [
+    ".git",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".venv",
+    "__pycache__",
+];
+
 fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     let mut model: Option<String> = None;
     let mut loose = false;
@@ -71,12 +92,19 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     let mut compare = false;
     let mut range = false;
     let mut chat = false;
+    let mut lines_mode = false;
+    let mut jsonl_mode = false;
+    let mut top_n: Option<usize> = None;
+    let mut chunks_budget: Option<u64> = None;
+    let mut overlap_tokens: u64 = 0;
+    let mut split_raw: Option<String> = None;
     let mut media_spec: Option<String> = None;
     let mut fits_budget: Option<u64> = None;
     let mut truncate_budget: Option<u64> = None;
     let mut explicit_engine: Option<Engine> = None;
     let mut text = None;
-    let mut file = None;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| "arguments must be UTF-8")?;
@@ -98,6 +126,48 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             "--compare" => compare = true,
             "--range" => range = true,
             "--chat" => chat = true,
+            "--lines" => lines_mode = true,
+            "--jsonl" => jsonl_mode = true,
+            "--top" => {
+                let raw = args
+                    .next()
+                    .ok_or("missing count after --top")?
+                    .into_string()
+                    .map_err(|_| "invalid --top count")?;
+                top_n = Some(
+                    raw.parse::<usize>()
+                        .map_err(|_| "expected non-negative integer after --top")?,
+                );
+            }
+            "--chunks" => {
+                let raw = args
+                    .next()
+                    .ok_or("missing token budget after --chunks")?
+                    .into_string()
+                    .map_err(|_| "invalid --chunks budget")?;
+                chunks_budget = Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| "expected non-negative integer after --chunks")?,
+                );
+            }
+            "--overlap" => {
+                let raw = args
+                    .next()
+                    .ok_or("missing token count after --overlap")?
+                    .into_string()
+                    .map_err(|_| "invalid --overlap count")?;
+                overlap_tokens = raw
+                    .parse::<u64>()
+                    .map_err(|_| "expected non-negative integer after --overlap")?;
+            }
+            "--split" => {
+                split_raw = Some(
+                    args.next()
+                        .ok_or("missing boundary after --split")?
+                        .into_string()
+                        .map_err(|_| "invalid --split boundary")?,
+                );
+            }
             "--media" => {
                 media_spec = Some(
                     args.next()
@@ -164,7 +234,16 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                     },
                 );
             }
-            "--file" if file.is_none() => file = Some(args.next().ok_or("missing file path")?),
+            "--file" => {
+                files.push(PathBuf::from(
+                    args.next().ok_or("missing file path after --file")?,
+                ));
+            }
+            "--dir" => {
+                dirs.push(PathBuf::from(
+                    args.next().ok_or("missing directory path after --dir")?,
+                ));
+            }
             "--" if text.is_none() => {
                 text = Some(
                     args.next()
@@ -184,12 +263,18 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     }
 
     if let Some(spec) = media_spec {
-        if compare || range || chat || truncate_budget.is_some() || text.is_some() || file.is_some()
+        if compare
+            || range
+            || chat
+            || lines_mode
+            || jsonl_mode
+            || chunks_budget.is_some()
+            || truncate_budget.is_some()
+            || text.is_some()
+            || !files.is_empty()
+            || !dirs.is_empty()
         {
-            return Err(
-                "--media cannot be combined with text, --file, --chat, --compare, --range, or --truncate"
-                    .into(),
-            );
+            return Err("--media cannot be combined with text, files, dirs, chat, compare, range, lines, jsonl, chunks, or truncate".into());
         }
         let model_id = model
             .as_deref()
@@ -216,7 +301,12 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         return Ok(fits_budget.is_none_or(|budget| total <= budget));
     }
 
-    let default_engine = if cfg!(feature = "v3") {
+    let multi_file = !dirs.is_empty() || files.len() > 1 || top_n.is_some();
+    if text.is_some() && (!files.is_empty() || !dirs.is_empty()) {
+        return Err("supply either TEXT or --file/--dir".into());
+    }
+
+    let default_engine = if cfg!(any(feature = "v3", feature = "universal-only")) {
         Engine::V3
     } else {
         Engine::V1
@@ -226,29 +316,36 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     let special_count = usize::from(compare)
         + usize::from(range)
         + usize::from(chat)
+        + usize::from(lines_mode)
+        + usize::from(jsonl_mode)
+        + usize::from(chunks_budget.is_some())
         + usize::from(truncate_budget.is_some());
     if special_count > 1 {
         return Err(
-            "cannot combine --compare, --range, --chat, and --truncate with each other".into(),
+            "cannot combine --compare, --range, --chat, --lines, --jsonl, --chunks, and --truncate"
+                .into(),
         );
     }
+    if multi_file && special_count > 0 {
+        return Err("cannot combine --dir / multi---file / --top with single-input modes".into());
+    }
 
-    // Validate option compatibility before reading stdin/file.
     if engine == Engine::V1 {
         if matches!(cli_mode, Some(CliMode::Selective)) {
             return Err("--mode selective is not supported with --v1".into());
         }
-        if loose {
-            return Err("--loose is not supported with --v1".into());
-        }
-        if fits_budget.is_some() {
-            return Err("--fits is not supported with --v1".into());
-        }
-        if truncate_budget.is_some() {
-            return Err("--truncate is not supported with --v1".into());
-        }
-        if compare || range || chat {
-            return Err("--compare, --range, and --chat are not supported with --v1".into());
+        if loose
+            || fits_budget.is_some()
+            || truncate_budget.is_some()
+            || chunks_budget.is_some()
+            || compare
+            || range
+            || chat
+            || lines_mode
+            || jsonl_mode
+            || multi_file
+        {
+            return Err("requested flag is not supported with --v1".into());
         }
     } else if truncate_budget.is_some() {
         if fits_budget.is_some() {
@@ -262,12 +359,12 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             "--compare and --range cannot be combined with --model, --loose, or --fits".into(),
         );
     }
-    #[cfg(not(feature = "v3"))]
+
+    #[cfg(not(any(feature = "v3", feature = "universal-only")))]
     if engine == Engine::V3 {
-        return Err("binary was built without the v3 feature".into());
+        return Err("binary was built without v3 or universal-only feature".into());
     }
 
-    // Resolve model/profile before reading stdin/file.
     let v1_family = if engine == Engine::V1 {
         Some(match model.as_deref() {
             Some(m) => Family::resolve(m)?,
@@ -276,7 +373,8 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     } else {
         None
     };
-    #[cfg(feature = "v3")]
+
+    #[cfg(any(feature = "v3", feature = "universal-only"))]
     let v3_profile = if engine == Engine::V3 {
         Some(match model.as_deref() {
             Some(m) if loose => v3::Profile::resolve_loose(m),
@@ -287,7 +385,141 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         None
     };
 
-    let input = match (text, file) {
+    #[cfg(any(feature = "v3", feature = "universal-only"))]
+    let boundary = match split_raw.as_deref() {
+        None | Some("char") => SplitBoundary::Char,
+        Some("word") => SplitBoundary::Word,
+        Some("line") => SplitBoundary::Line,
+        Some("paragraph") => SplitBoundary::Paragraph,
+        Some(other) => {
+            return Err(format!(
+                "invalid --split {other:?} (expected char, word, line, or paragraph)"
+            )
+            .into());
+        }
+    };
+    #[cfg(not(any(feature = "v3", feature = "universal-only")))]
+    let _ = (split_raw, overlap_tokens);
+
+    // Multi-file / directory profiler mode
+    #[cfg(any(feature = "v3", feature = "universal-only"))]
+    if multi_file {
+        let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
+        let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
+        let mut all_paths = files;
+        for d in &dirs {
+            collect_dir_files(d, &mut all_paths)?;
+        }
+        all_paths.sort();
+        all_paths.dedup();
+        let mut rows: Vec<(String, u64, usize)> = Vec::new();
+        let mut skipped = 0usize;
+        let mut total_tokens = 0u64;
+        for path in all_paths {
+            match fs::read_to_string(&path) {
+                Ok(content) => {
+                    let tok = c.tokens(&content);
+                    total_tokens = total_tokens.saturating_add(tok);
+                    rows.push((path.to_string_lossy().into_owned(), tok, content.len()));
+                }
+                Err(_) => skipped += 1,
+            }
+        }
+        if top_n.is_some() {
+            rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        }
+        let counted = rows.len();
+        if let Some(limit) = top_n {
+            rows.truncate(limit);
+        }
+        if json {
+            write!(
+                out,
+                r#"{{"total":{},"files_counted":{},"files_skipped":{},"family":"{}","mode":"{}","files":["#,
+                total_tokens,
+                counted,
+                skipped,
+                c.profile().name(),
+                mode.name()
+            )?;
+            for (i, (path, tok, bytes)) in rows.iter().enumerate() {
+                if i > 0 {
+                    write!(out, ",")?;
+                }
+                write!(
+                    out,
+                    r#"{{"path":{},"tokens":{},"bytes":{}}}"#,
+                    json_escape(path),
+                    tok,
+                    bytes
+                )?;
+            }
+            writeln!(out, "]}}")?;
+        } else {
+            writeln!(out, "{:>10}  {:>6}  Path", "Tokens", "Share")?;
+            let denom = total_tokens.max(1) as f64;
+            for (path, tok, _) in &rows {
+                let pct = (*tok as f64) * 100.0 / denom;
+                writeln!(out, "{tok:>10}  {pct:>5.1}%  {path}")?;
+            }
+            writeln!(
+                out,
+                "{total_tokens:>10}  100.0%  total ({counted} files, {skipped} skipped)"
+            )?;
+        }
+        return Ok(fits_budget.is_none_or(|budget| total_tokens <= budget));
+    }
+
+    // Streaming --lines and --jsonl modes
+    #[cfg(any(feature = "v3", feature = "universal-only"))]
+    if lines_mode || jsonl_mode {
+        let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
+        let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
+        let reader: Box<dyn BufRead> = match files.first() {
+            Some(path) => Box::new(BufReader::new(fs::File::open(path)?)),
+            None => Box::new(BufReader::new(io::stdin().lock())),
+        };
+        let mut count = 0usize;
+        let mut total = 0u64;
+        let mut min_v = u64::MAX;
+        let mut max_v = 0u64;
+        for line in reader.lines() {
+            let line = line?;
+            let tok = if jsonl_mode {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                score_jsonl_line(c, &line)?
+            } else {
+                c.tokens(&line)
+            };
+            count += 1;
+            total = total.saturating_add(tok);
+            min_v = min_v.min(tok);
+            max_v = max_v.max(tok);
+            if !json {
+                writeln!(out, "{tok}")?;
+            }
+        }
+        if json {
+            let min_out = if count == 0 { 0 } else { min_v };
+            let key = if jsonl_mode { "records" } else { "lines" };
+            writeln!(
+                out,
+                r#"{{"{}":{},"total":{},"min":{},"max":{},"family":"{}","mode":"{}"}}"#,
+                key,
+                count,
+                total,
+                min_out,
+                max_v,
+                c.profile().name(),
+                mode.name()
+            )?;
+        }
+        return Ok(fits_budget.is_none_or(|budget| total <= budget));
+    }
+
+    let input = match (text, files.into_iter().next()) {
         (Some(text), None) => text,
         (None, Some(path)) => fs::read_to_string(path)?,
         (None, None) => {
@@ -312,15 +544,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             print_count(out, json, r, r.family.name(), mode.name())?;
             Ok(true)
         }
-        #[cfg(feature = "v3")]
+        #[cfg(any(feature = "v3", feature = "universal-only"))]
         Engine::V3 => {
-            let mode = match cli_mode.unwrap_or(CliMode::Selective) {
-                CliMode::Tiny => v3::Mode::Tiny,
-                CliMode::Fast => v3::Mode::Fast,
-                CliMode::Selective => v3::Mode::Selective,
-                CliMode::Balanced => v3::Mode::Balanced,
-                CliMode::Full => v3::Mode::Full,
-            };
+            let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
             if range {
                 let r = v3::tokens_range_with_mode(&input, mode);
                 if json {
@@ -339,52 +565,58 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 return Ok(true);
             }
             if compare {
-                let r = v3::tokens_range_with_mode(&input, mode);
-                let chars_div_4 = (input.chars().count() as u64).div_ceil(4);
-                if json {
-                    write!(
-                        out,
-                        r#"{{"mode":"{}","method":"{}","low":{},"median":{},"high":{},"chars_div_4":{},"profiles":{{"#,
-                        mode.name(),
-                        v3::METHOD,
-                        r.low,
-                        r.median,
-                        r.high,
-                        chars_div_4
-                    )?;
-                    for (i, (name, _)) in COMPARE_PROFILES.iter().enumerate() {
-                        let p = v3::Profile::resolve(name).unwrap();
-                        let n = v3::Estimator::from_profile(p)
-                            .with_mode(mode)
-                            .tokens(&input);
-                        if i > 0 {
-                            write!(out, ",")?;
+                #[cfg(not(feature = "v3"))]
+                return Err("--compare requires the full v3 feature".into());
+                #[cfg(feature = "v3")]
+                {
+                    let r = v3::tokens_range_with_mode(&input, mode);
+                    let chars_div_4 = (input.chars().count() as u64).div_ceil(4);
+                    if json {
+                        write!(
+                            out,
+                            r#"{{"mode":"{}","method":"{}","low":{},"median":{},"high":{},"chars_div_4":{},"profiles":{{"#,
+                            mode.name(),
+                            v3::METHOD,
+                            r.low,
+                            r.median,
+                            r.high,
+                            chars_div_4
+                        )?;
+                        for (i, (name, _)) in COMPARE_PROFILES.iter().enumerate() {
+                            let p = v3::Profile::resolve(name).unwrap();
+                            let n = v3::Estimator::from_profile(p)
+                                .with_mode(mode)
+                                .tokens(&input);
+                            if i > 0 {
+                                write!(out, ",")?;
+                            }
+                            write!(out, r#""{name}":{n}"#)?;
                         }
-                        write!(out, r#""{name}":{n}"#)?;
+                        writeln!(out, "}}}}")?;
+                    } else {
+                        writeln!(out, "{:<15} {:>10}  Notes", "Profile", "Tokens")?;
+                        for (name, note) in COMPARE_PROFILES {
+                            let p = v3::Profile::resolve(name).unwrap();
+                            let n = v3::Estimator::from_profile(p)
+                                .with_mode(mode)
+                                .tokens(&input);
+                            writeln!(out, "{name:<15} {n:>10}  {note}")?;
+                        }
+                        writeln!(out, "{:<15} {:>10}  Naive baseline", "chars/4", chars_div_4)?;
+                        writeln!(
+                            out,
+                            "\nFrontier spread: {} - {} (median {})",
+                            r.low, r.high, r.median
+                        )?;
                     }
-                    writeln!(out, "}}}}")?;
-                } else {
-                    writeln!(out, "{:<15} {:>10}  Notes", "Profile", "Tokens")?;
-                    for (name, note) in COMPARE_PROFILES {
-                        let p = v3::Profile::resolve(name).unwrap();
-                        let n = v3::Estimator::from_profile(p)
-                            .with_mode(mode)
-                            .tokens(&input);
-                        writeln!(out, "{name:<15} {n:>10}  {note}")?;
-                    }
-                    writeln!(out, "{:<15} {:>10}  Naive baseline", "chars/4", chars_div_4)?;
-                    writeln!(
-                        out,
-                        "\nFrontier spread: {} - {} (median {})",
-                        r.low, r.high, r.median
-                    )?;
+                    return Ok(true);
                 }
-                return Ok(true);
             }
             let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
             if chat {
-                let owned = parse_chat_json(&input)?;
-                let borrowed: Vec<Message<'_>> = owned
+                let parsed = parse_chat_payload(&input)?;
+                let borrowed_msgs: Vec<Message<'_>> = parsed
+                    .messages
                     .iter()
                     .map(|m| Message {
                         role: &m.role,
@@ -392,27 +624,90 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                         name: m.name.as_deref(),
                     })
                     .collect();
-                let est = c.chat_estimate(borrowed);
+                let borrowed_tools: Vec<Tool<'_>> = parsed
+                    .tools
+                    .iter()
+                    .map(|t| Tool {
+                        name: &t.name,
+                        description: &t.description,
+                        parameters_json: &t.parameters_json,
+                    })
+                    .collect();
+                let est = c.chat_estimate(borrowed_msgs);
+                let tool_tokens = c.tools_tokens(borrowed_tools);
+                let grand_total = est.tokens.saturating_add(tool_tokens);
                 if json {
-                    writeln!(
-                        out,
-                        r#"{{"tokens":{},"message_count":{},"framing_tokens":{},"total_bytes":{},"family":"{}","mode":"{}","quality":"{}","method":"{}"}}"#,
-                        est.tokens,
-                        est.message_count,
-                        est.framing_tokens,
-                        est.total_bytes,
-                        est.family.name(),
-                        mode.name(),
-                        est.quality,
-                        est.method
-                    )?;
+                    if parsed.tools.is_empty() {
+                        writeln!(
+                            out,
+                            r#"{{"tokens":{},"message_count":{},"framing_tokens":{},"total_bytes":{},"family":"{}","mode":"{}","quality":"{}","method":"{}"}}"#,
+                            est.tokens,
+                            est.message_count,
+                            est.framing_tokens,
+                            est.total_bytes,
+                            est.family.name(),
+                            mode.name(),
+                            est.quality,
+                            est.method
+                        )?;
+                    } else {
+                        writeln!(
+                            out,
+                            r#"{{"tokens":{},"chat_tokens":{},"tool_tokens":{},"tool_count":{},"message_count":{},"framing_tokens":{},"total_bytes":{},"family":"{}","mode":"{}","quality":"{}","method":"{}"}}"#,
+                            grand_total,
+                            est.tokens,
+                            tool_tokens,
+                            parsed.tools.len(),
+                            est.message_count,
+                            est.framing_tokens,
+                            est.total_bytes,
+                            est.family.name(),
+                            mode.name(),
+                            est.quality,
+                            est.method
+                        )?;
+                    }
                 } else {
-                    writeln!(out, "{}", est.tokens)?;
+                    writeln!(out, "{grand_total}")?;
                 }
-                return Ok(fits_budget.is_none_or(|budget| est.tokens <= budget));
+                return Ok(fits_budget.is_none_or(|budget| grand_total <= budget));
+            }
+            if let Some(max_tok) = chunks_budget {
+                let opts = ChunkOptions::new(max_tok)
+                    .with_overlap(overlap_tokens)
+                    .with_boundary(boundary);
+                let parts: Vec<&str> = c.chunks_with(&input, opts).collect();
+                if json {
+                    write!(
+                        out,
+                        r#"{{"count":{},"max_tokens":{},"overlap_tokens":{},"boundary":"{}","family":"{}","chunks":["#,
+                        parts.len(),
+                        max_tok,
+                        overlap_tokens,
+                        boundary.name(),
+                        c.profile().name()
+                    )?;
+                    for (i, ch) in parts.iter().enumerate() {
+                        if i > 0 {
+                            write!(out, ",")?;
+                        }
+                        write!(out, "{}", json_escape(ch))?;
+                    }
+                    writeln!(out, "]}}")?;
+                } else {
+                    let full = c.with_mode(v3::Mode::Full);
+                    for (i, ch) in parts.iter().enumerate() {
+                        writeln!(out, "--- chunk {} ({} tokens) ---", i + 1, full.tokens(ch))?;
+                        out.write_all(ch.as_bytes())?;
+                        if !ch.ends_with('\n') {
+                            writeln!(out)?;
+                        }
+                    }
+                }
+                return Ok(true);
             }
             if let Some(budget) = truncate_budget {
-                let prefix = c.truncate(&input, budget);
+                let prefix = c.truncate_at(&input, budget, boundary);
                 out.write_all(prefix.as_bytes())?;
                 Ok(true)
             } else {
@@ -421,9 +716,65 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 Ok(fits_budget.is_none_or(|budget| result.tokens <= budget))
             }
         }
-        #[cfg(not(feature = "v3"))]
+        #[cfg(not(any(feature = "v3", feature = "universal-only")))]
         Engine::V3 => unreachable!(),
     }
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn cli_mode_to_v3(m: CliMode) -> v3::Mode {
+    match m {
+        CliMode::Tiny => v3::Mode::Tiny,
+        CliMode::Fast => v3::Mode::Fast,
+        CliMode::Selective => v3::Mode::Selective,
+        CliMode::Balanced => v3::Mode::Balanced,
+        CliMode::Full => v3::Mode::Full,
+    }
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && SKIP_DIRS.contains(&name)
+            {
+                continue;
+            }
+            collect_dir_files(&path, out)?;
+        } else if file_type.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn parse_detail(raw: &str) -> Result<media::Detail, Box<dyn std::error::Error>> {
@@ -495,7 +846,9 @@ fn parse_media_spec(spec: &str) -> Result<media::Part, Box<dyn std::error::Error
                 None | Some("nosound") | Some("false") | Some("0") => false,
                 Some("sound") | Some("soundtrack") | Some("true") | Some("1") => true,
                 Some(other) => {
-                    return Err(format!("invalid soundtrack flag {other:?} (use sound/nosound)").into());
+                    return Err(
+                        format!("invalid soundtrack flag {other:?} (use sound/nosound)").into(),
+                    );
                 }
             };
             Ok(media::Part::Video {
@@ -513,23 +866,38 @@ fn parse_media_spec(spec: &str) -> Result<media::Part, Box<dyn std::error::Error
     }
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 struct OwnedMessage {
     role: String,
     content: String,
     name: Option<String>,
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+struct OwnedTool {
+    name: String,
+    description: String,
+    parameters_json: String,
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+struct ChatPayload {
+    messages: Vec<OwnedMessage>,
+    tools: Vec<OwnedTool>,
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 struct JsonParser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
 }
 
-#[cfg(feature = "v3")]
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 impl<'a> JsonParser<'a> {
     fn new(src: &'a str) -> Self {
         Self {
+            src,
             bytes: src.as_bytes(),
             pos: 0,
         }
@@ -631,6 +999,13 @@ impl<'a> JsonParser<'a> {
             }
         }
         Err("unterminated JSON string")
+    }
+
+    fn capture_raw_value(&mut self) -> Result<&'a str, &'static str> {
+        self.skip_ws();
+        let start = self.pos;
+        self.skip_value()?;
+        Ok(&self.src[start..self.pos])
     }
 
     fn skip_value(&mut self) -> Result<(), &'static str> {
@@ -776,12 +1151,84 @@ impl<'a> JsonParser<'a> {
             }
         }
     }
+
+    fn parse_tool_object(&mut self) -> Result<OwnedTool, &'static str> {
+        self.expect(b'{')?;
+        let mut name = String::new();
+        let mut description = String::new();
+        let mut parameters_json = String::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(OwnedTool {
+                name,
+                description,
+                parameters_json,
+            });
+        }
+        loop {
+            let key = self.parse_string()?;
+            self.expect(b':')?;
+            match key.as_str() {
+                "function" => {
+                    let inner = self.parse_tool_object()?;
+                    if !inner.name.is_empty() {
+                        name = inner.name;
+                    }
+                    if !inner.description.is_empty() {
+                        description = inner.description;
+                    }
+                    if !inner.parameters_json.is_empty() {
+                        parameters_json = inner.parameters_json;
+                    }
+                }
+                "name" => name = self.parse_opt_string()?.unwrap_or_default(),
+                "description" => description = self.parse_opt_string()?.unwrap_or_default(),
+                "parameters" | "input_schema" => {
+                    parameters_json = self.capture_raw_value()?.to_owned();
+                }
+                _ => self.skip_value()?,
+            }
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(OwnedTool {
+                        name,
+                        description,
+                        parameters_json,
+                    });
+                }
+                _ => return Err("expected ',' or '}' in tool object"),
+            }
+        }
+    }
+
+    fn parse_tools_array(&mut self) -> Result<Vec<OwnedTool>, &'static str> {
+        self.expect(b'[')?;
+        let mut out = Vec::new();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(out);
+        }
+        loop {
+            out.push(self.parse_tool_object()?);
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                _ => return Err("expected ',' or ']' in tools array"),
+            }
+        }
+    }
 }
 
-#[cfg(feature = "v3")]
-fn parse_chat_json(src: &str) -> Result<Vec<OwnedMessage>, Box<dyn std::error::Error>> {
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn parse_chat_payload(src: &str) -> Result<ChatPayload, Box<dyn std::error::Error>> {
     let mut p = JsonParser::new(src);
-    let msgs = match p.peek() {
+    let mut tools = Vec::new();
+    let messages = match p.peek() {
         Some(b'[') => p.parse_messages_array()?,
         Some(b'{') => {
             p.expect(b'{')?;
@@ -792,6 +1239,8 @@ fn parse_chat_json(src: &str) -> Result<Vec<OwnedMessage>, Box<dyn std::error::E
                     p.expect(b':')?;
                     if key == "messages" {
                         found = Some(p.parse_messages_array()?);
+                    } else if key == "tools" {
+                        tools = p.parse_tools_array()?;
                     } else {
                         p.skip_value()?;
                     }
@@ -814,7 +1263,73 @@ fn parse_chat_json(src: &str) -> Result<Vec<OwnedMessage>, Box<dyn std::error::E
     if p.peek().is_some() {
         return Err("trailing tokens after chat JSON".into());
     }
-    Ok(msgs)
+    Ok(ChatPayload { messages, tools })
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn score_jsonl_line(c: v3::Estimator, line: &str) -> Result<u64, Box<dyn std::error::Error>> {
+    let mut p = JsonParser::new(line);
+    if p.peek() == Some(b'"') {
+        let s = p.parse_string()?;
+        if p.peek().is_some() {
+            return Err("trailing tokens in JSONL line".into());
+        }
+        return Ok(c.tokens(&s));
+    }
+    p.expect(b'{')?;
+    let mut text_field: Option<String> = None;
+    let mut content_field: Option<String> = None;
+    let mut messages: Option<Vec<OwnedMessage>> = None;
+    let mut tools: Vec<OwnedTool> = Vec::new();
+    if p.peek() != Some(b'}') {
+        loop {
+            let key = p.parse_string()?;
+            p.expect(b':')?;
+            match key.as_str() {
+                "text" => text_field = p.parse_opt_string()?,
+                "content" => content_field = p.parse_opt_string()?,
+                "messages" => messages = Some(p.parse_messages_array()?),
+                "tools" => tools = p.parse_tools_array()?,
+                _ => p.skip_value()?,
+            }
+            match p.peek() {
+                Some(b',') => p.pos += 1,
+                Some(b'}') => {
+                    p.pos += 1;
+                    break;
+                }
+                _ => return Err("expected ',' or '}' in JSONL object".into()),
+            }
+        }
+    } else {
+        p.pos += 1;
+    }
+    if p.peek().is_some() {
+        return Err("trailing tokens in JSONL line".into());
+    }
+    if let Some(msgs) = messages {
+        let bm: Vec<Message<'_>> = msgs
+            .iter()
+            .map(|m| Message {
+                role: &m.role,
+                content: &m.content,
+                name: m.name.as_deref(),
+            })
+            .collect();
+        let bt: Vec<Tool<'_>> = tools
+            .iter()
+            .map(|t| Tool {
+                name: &t.name,
+                description: &t.description,
+                parameters_json: &t.parameters_json,
+            })
+            .collect();
+        return Ok(c.chat_tokens(bm).saturating_add(c.tools_tokens(bt)));
+    }
+    if let Some(s) = text_field.or(content_field) {
+        return Ok(c.tokens(&s));
+    }
+    Err("JSONL record must contain 'text', 'content', or 'messages'".into())
 }
 
 fn print_count<M: Copy, F: Copy>(

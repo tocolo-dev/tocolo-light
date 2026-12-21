@@ -271,4 +271,49 @@ fn default_unified_cli_modes_and_metadata() {
             .code(),
         Some(2)
     );
+    // --chat with OpenAI/Anthropic tools array
+    let chat_tools = br#"{"messages":[{"role":"user","content":"weather in Paris?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}"#;
+    let ct_out = run(&["--chat", "-m", "gpt-4o", "--json"], chat_tools);
+    assert!(ct_out.status.success());
+    let cts = String::from_utf8(ct_out.stdout).unwrap();
+    assert!(cts.contains(r#""tool_count":1"#) && cts.contains(r#""tool_tokens":"#));
+    // --chunks with --overlap and --split
+    let ch_out = run(
+        &[
+            "-m",
+            "gpt-4o",
+            "--chunks",
+            "8",
+            "--overlap",
+            "2",
+            "--split",
+            "word",
+            "--json",
+            "First sentence here has plenty of words to split cleanly across multiple chunks.",
+        ],
+        b"",
+    );
+    assert!(ch_out.status.success());
+    let chs_out = String::from_utf8(ch_out.stdout).unwrap();
+    assert!(chs_out.contains(r#""boundary":"word""#) && chs_out.contains(r#""chunks":["#));
+    // --lines and --jsonl streaming modes
+    let ln_out = run(&["--lines", "--json"], b"hello world\nsecond line here\n");
+    assert!(ln_out.status.success());
+    let lns = String::from_utf8(ln_out.stdout).unwrap();
+    assert!(lns.contains(r#""lines":2"#) && lns.contains(r#""total":"#));
+    let jl_out = run(
+        &["--jsonl", "-m", "claude", "--json"],
+        b"{\"text\":\"hello world\"}\n{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\n",
+    );
+    assert!(jl_out.status.success());
+    let jls = String::from_utf8(jl_out.stdout).unwrap();
+    assert!(jls.contains(r#""records":2"#));
+    // --dir and --top codebase profiler mode
+    let dir_out = run(
+        &["--dir", "docs", "--top", "3", "--json", "-m", "gpt-4o"],
+        b"",
+    );
+    assert!(dir_out.status.success());
+    let ds = String::from_utf8(dir_out.stdout).unwrap();
+    assert!(ds.contains(r#""files_counted":"#) && ds.contains(r#""files":["#));
 }
