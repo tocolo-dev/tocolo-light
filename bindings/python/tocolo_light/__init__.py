@@ -575,6 +575,10 @@ class Stream:
 
     def __init__(self, model: str = "universal", *, strict: bool = True):
         est = Estimator(model, "full", strict=strict)
+        if _accelerator is not None:
+            self._buf = _accelerator.stream_init(est._id)
+            self._family = est._family
+            return
         if not hasattr(_lib, "tocolo_light_v3_stream_init"):
             raise RuntimeError(
                 "Loaded native library was built without v3 stream support"
@@ -613,16 +617,21 @@ class Stream:
     def _resume_id(
         cls, fam_id: int, family: str, prefix: str | bytes, known_tokens: int
     ) -> Stream:
-        if not hasattr(_lib, "tocolo_light_v3_stream_resume"):
-            raise RuntimeError(
-                "Loaded native library was built without v3 resume support"
-            )
         if (
             isinstance(known_tokens, bool)
             or not isinstance(known_tokens, int)
             or known_tokens < 0
         ):
             raise ValueError("known_tokens must be a non-negative integer")
+        if _accelerator is not None:
+            obj = cls.__new__(cls)
+            obj._buf = _accelerator.stream_resume(fam_id, prefix, known_tokens)
+            obj._family = family
+            return obj
+        if not hasattr(_lib, "tocolo_light_v3_stream_resume"):
+            raise RuntimeError(
+                "Loaded native library was built without v3 resume support"
+            )
         obj = cls.__new__(cls)
         obj._buf = (_c.c_uint8 * 40)()
         obj._family = family
@@ -647,6 +656,11 @@ class Stream:
 
     @classmethod
     def _from_id(cls, fam_id: int, family: str) -> Stream:
+        if _accelerator is not None:
+            obj = cls.__new__(cls)
+            obj._buf = _accelerator.stream_init(fam_id)
+            obj._family = family
+            return obj
         if not hasattr(_lib, "tocolo_light_v3_stream_init"):
             raise RuntimeError(
                 "Loaded native library was built without v3 stream support"
@@ -664,12 +678,17 @@ class Stream:
     def copy(self) -> Stream:
         """Return an instant 40-byte checkpoint copy of this stream."""
         obj = Stream.__new__(Stream)
-        obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
+        if _accelerator is not None:
+            obj._buf = bytearray(self._buf)
+        else:
+            obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
         obj._family = self._family
         return obj
 
     def push(self, chunk: str | bytes) -> int:
         """Append a UTF-8 chunk and return the updated Full token estimate."""
+        if _accelerator is not None:
+            return _accelerator.stream_push(self._buf, chunk)
         out = _c.c_uint64()
         if isinstance(chunk, str) and _utf8 is not None:
             length = _c.c_ssize_t()
@@ -690,6 +709,8 @@ class Stream:
 
     def tokens(self) -> int:
         """Return the current Full token estimate in O(1) time."""
+        if _accelerator is not None:
+            return _accelerator.stream_tokens(self._buf)
         out = _c.c_uint64()
         if _lib.tocolo_light_v3_stream_tokens(self._buf, _c.byref(out)) != 0:
             raise RuntimeError("Corrupt stream state")
@@ -717,6 +738,12 @@ class Fragment:
 
     @classmethod
     def _prepare(cls, fam_id: int, family: str, text: str | bytes) -> Fragment:
+        if _accelerator is not None:
+            obj = cls.__new__(cls)
+            obj._buf = _accelerator.fragment_prepare(fam_id, text)
+            obj._id = fam_id
+            obj._family = family
+            return obj
         if not hasattr(_lib, "tocolo_light_v3_fragment_prepare"):
             raise RuntimeError(
                 "Loaded native library was built without v3 fragment support"
@@ -751,9 +778,12 @@ class Fragment:
         if not isinstance(other, Fragment):
             raise TypeError("expected a Fragment")
         out = Fragment.__new__(Fragment)
-        out._buf = (_c.c_uint8 * 64)()
         out._id = self._id
         out._family = self._family
+        if _accelerator is not None:
+            out._buf = _accelerator.fragment_join(self._buf, other._buf)
+            return out
+        out._buf = (_c.c_uint8 * 64)()
         if _lib.tocolo_light_v3_fragment_join(self._buf, other._buf, out._buf) != 0:
             raise ValueError("cannot join Fragments from different families")
         return out
@@ -765,6 +795,8 @@ class Fragment:
 
     def tokens(self) -> int:
         """Return the exact Full token count in O(1) time."""
+        if _accelerator is not None:
+            return _accelerator.fragment_tokens(self._buf)
         out = _c.c_uint64()
         if _lib.tocolo_light_v3_fragment_tokens(self._buf, _c.byref(out)) != 0:
             raise RuntimeError("Corrupt fragment state")
@@ -772,6 +804,8 @@ class Fragment:
 
     def averaged_tokens(self) -> int:
         """Return the O(1) parity-averaged token count (eliminates odd-byte edit flicker)."""
+        if _accelerator is not None:
+            return _accelerator.fragment_averaged_tokens(self._buf)
         if not hasattr(_lib, "tocolo_light_v3_fragment_averaged_tokens"):
             raise RuntimeError(
                 "Loaded native library was built without averaged_tokens support"

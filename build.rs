@@ -179,7 +179,11 @@ fn expand_v3(out: &std::path::Path, profiles: usize) {
     assert_eq!(pos, shared.len());
     fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
     fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
-    fs::write(out.join("v3_word_tags.bin"), word_tags).unwrap();
+    // Append one trailing pad byte so runtime can load 24-bit tags with a single u32 read.
+    let mut padded_word_tags = Vec::with_capacity(word_tags.len() + 1);
+    padded_word_tags.extend_from_slice(word_tags);
+    padded_word_tags.push(0);
+    fs::write(out.join("v3_word_tags.bin"), &padded_word_tags).unwrap();
 
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");

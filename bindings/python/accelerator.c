@@ -6,6 +6,24 @@
 
 typedef int32_t (*estimate_fn)(int32_t, int32_t, const uint8_t *, size_t, tocolo_light_result *);
 
+static int extract_utf8(PyObject *value, const char **data, Py_ssize_t *size, int *trusted) {
+    if (PyUnicode_Check(value)) {
+        *data = PyUnicode_AsUTF8AndSize(value, size);
+        if (*data == NULL) return -1;
+        *trusted = 1;
+        return 0;
+    }
+    if (PyBytes_Check(value)) {
+        char *buffer;
+        if (PyBytes_AsStringAndSize(value, &buffer, size) < 0) return -1;
+        *data = buffer;
+        *trusted = 0;
+        return 0;
+    }
+    PyErr_Format(PyExc_TypeError, "expected str or UTF-8 bytes");
+    return -1;
+}
+
 static PyObject *run_count(PyObject *const *args, Py_ssize_t nargs, long max_mode,
                            estimate_fn checked, estimate_fn unchecked) {
     if (nargs != 4) return PyErr_Format(PyExc_TypeError, "Expected four arguments");
@@ -15,24 +33,14 @@ static PyObject *run_count(PyObject *const *args, Py_ssize_t nargs, long max_mod
     if (mode == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX || mode < 0 || mode > max_mode)
         return PyErr_Format(PyExc_ValueError, "Invalid profile or mode");
-    PyObject *value = args[2];
     if (args[3] != Py_True && args[3] != Py_False)
         return PyErr_Format(PyExc_TypeError, "Expected boolean details flag");
     int details = args[3] == Py_True;
 
     Py_ssize_t size;
     const char *data;
-    int trusted = PyUnicode_Check(value);
-    if (trusted) {
-        data = PyUnicode_AsUTF8AndSize(value, &size);
-        if (data == NULL) return NULL;
-    } else if (PyBytes_Check(value)) {
-        char *buffer;
-        if (PyBytes_AsStringAndSize(value, &buffer, &size) < 0) return NULL;
-        data = buffer;
-    } else {
-        return PyErr_Format(PyExc_TypeError, "expected str or UTF-8 bytes");
-    }
+    int trusted;
+    if (extract_utf8(args[2], &data, &size, &trusted) < 0) return NULL;
 
     // The caller pins the immutable object for the call. Only the
     // Unicode view has a UTF-8 guarantee. Check arbitrary bytes in full.
@@ -41,10 +49,10 @@ static PyObject *run_count(PyObject *const *args, Py_ssize_t nargs, long max_mod
     estimate_fn estimate = trusted ? unchecked : checked;
     if (size > 16384 && (!trusted || mode == TOCOLO_LIGHT_FULL)) {
         Py_BEGIN_ALLOW_THREADS
-        status = estimate(family, mode, (const uint8_t *)data, (size_t)size, &output);
+        status = estimate((int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &output);
         Py_END_ALLOW_THREADS
     } else {
-        status = estimate(family, mode, (const uint8_t *)data, (size_t)size, &output);
+        status = estimate((int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &output);
     }
     if (status == TOCOLO_LIGHT_INVALID_UTF8)
         return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
@@ -87,29 +95,12 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
     while ((item = PyIter_Next(iter)) != NULL) {
         Py_ssize_t size;
         const char *data;
-        int trusted = PyUnicode_Check(item);
-        if (trusted) {
-            data = PyUnicode_AsUTF8AndSize(item, &size);
-            if (data == NULL) {
-                Py_DECREF(item);
-                Py_DECREF(out);
-                Py_DECREF(iter);
-                return NULL;
-            }
-        } else if (PyBytes_Check(item)) {
-            char *buffer;
-            if (PyBytes_AsStringAndSize(item, &buffer, &size) < 0) {
-                Py_DECREF(item);
-                Py_DECREF(out);
-                Py_DECREF(iter);
-                return NULL;
-            }
-            data = buffer;
-        } else {
+        int trusted;
+        if (extract_utf8(item, &data, &size, &trusted) < 0) {
             Py_DECREF(item);
             Py_DECREF(out);
             Py_DECREF(iter);
-            return PyErr_Format(PyExc_TypeError, "expected str or UTF-8 bytes");
+            return NULL;
         }
         tocolo_light_result res;
         estimate_fn fn = trusted ? tocolo_light_v3_estimate_valid_utf8 : tocolo_light_v3_estimate;
@@ -156,23 +147,13 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     if (family == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX)
         return PyErr_Format(PyExc_ValueError, "Invalid profile");
-    PyObject *value = args[1];
     unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[2]);
     if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
 
     Py_ssize_t size;
     const char *data;
-    int trusted = PyUnicode_Check(value);
-    if (trusted) {
-        data = PyUnicode_AsUTF8AndSize(value, &size);
-        if (data == NULL) return NULL;
-    } else if (PyBytes_Check(value)) {
-        char *buffer;
-        if (PyBytes_AsStringAndSize(value, &buffer, &size) < 0) return NULL;
-        data = buffer;
-    } else {
-        return PyErr_Format(PyExc_TypeError, "expected str or UTF-8 bytes");
-    }
+    int trusted;
+    if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
 
     uint64_t cut = 0;
     int status;
@@ -204,6 +185,181 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     return PyLong_FromUnsignedLongLong(cut);
 }
 
+static PyObject *stream_init(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 1) return PyErr_Format(PyExc_TypeError, "Expected one argument");
+    long family = PyLong_AsLong(args[0]);
+    if (family == -1 && PyErr_Occurred()) return NULL;
+    if (family < 0 || family > UINT8_MAX)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    tocolo_light_v3_stream raw;
+    if (tocolo_light_v3_stream_init((int32_t)family, &raw) != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    return PyByteArray_FromStringAndSize((const char *)raw.bytes, sizeof(raw.bytes));
+}
+
+static PyObject *stream_resume(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 3) return PyErr_Format(PyExc_TypeError, "Expected three arguments");
+    long family = PyLong_AsLong(args[0]);
+    if (family == -1 && PyErr_Occurred()) return NULL;
+    if (family < 0 || family > UINT8_MAX)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    unsigned long long known = PyLong_AsUnsignedLongLong(args[2]);
+    if (known == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+
+    Py_ssize_t size;
+    const char *data;
+    int trusted;
+    if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
+
+    tocolo_light_v3_stream raw;
+    int status = trusted
+        ? tocolo_light_v3_stream_resume_valid_utf8(
+              (int32_t)family, (const uint8_t *)data, (size_t)size, (uint64_t)known, &raw)
+        : tocolo_light_v3_stream_resume(
+              (int32_t)family, (const uint8_t *)data, (size_t)size, (uint64_t)known, &raw);
+    if (status == TOCOLO_LIGHT_INVALID_UTF8)
+        return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
+    if (status != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_ValueError, "Invalid prefix token count");
+    return PyByteArray_FromStringAndSize((const char *)raw.bytes, sizeof(raw.bytes));
+}
+
+static PyObject *stream_push(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 2) return PyErr_Format(PyExc_TypeError, "Expected two arguments");
+    if (!PyByteArray_Check(args[0]) || PyByteArray_Size(args[0]) != (Py_ssize_t)sizeof(tocolo_light_v3_stream))
+        return PyErr_Format(PyExc_TypeError, "Expected 40-byte stream state");
+    Py_ssize_t size;
+    const char *data;
+    int trusted;
+    if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
+
+    tocolo_light_v3_stream raw;
+    char *state_buf = PyByteArray_AsString(args[0]);
+    memcpy(raw.bytes, state_buf, sizeof(raw.bytes));
+
+    uint64_t tokens = 0;
+    int status;
+    if (size > 16384) {
+        Py_BEGIN_ALLOW_THREADS
+        status = trusted
+            ? tocolo_light_v3_stream_push_valid_utf8(&raw, (const uint8_t *)data, (size_t)size, &tokens)
+            : tocolo_light_v3_stream_push(&raw, (const uint8_t *)data, (size_t)size, &tokens);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = trusted
+            ? tocolo_light_v3_stream_push_valid_utf8(&raw, (const uint8_t *)data, (size_t)size, &tokens)
+            : tocolo_light_v3_stream_push(&raw, (const uint8_t *)data, (size_t)size, &tokens);
+    }
+    if (status == TOCOLO_LIGHT_INVALID_UTF8)
+        return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
+    if (status != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_ValueError, "Stream overflow or corrupt state");
+    memcpy(PyByteArray_AsString(args[0]), raw.bytes, sizeof(raw.bytes));
+    return PyLong_FromUnsignedLongLong(tokens);
+}
+
+static PyObject *stream_tokens(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 1) return PyErr_Format(PyExc_TypeError, "Expected one argument");
+    if (!PyByteArray_Check(args[0]) || PyByteArray_Size(args[0]) != (Py_ssize_t)sizeof(tocolo_light_v3_stream))
+        return PyErr_Format(PyExc_TypeError, "Expected 40-byte stream state");
+    tocolo_light_v3_stream raw;
+    memcpy(raw.bytes, PyByteArray_AsString(args[0]), sizeof(raw.bytes));
+    uint64_t tokens = 0;
+    if (tocolo_light_v3_stream_tokens(&raw, &tokens) != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_RuntimeError, "Corrupt stream state");
+    return PyLong_FromUnsignedLongLong(tokens);
+}
+
+static PyObject *fragment_prepare(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 2) return PyErr_Format(PyExc_TypeError, "Expected two arguments");
+    long family = PyLong_AsLong(args[0]);
+    if (family == -1 && PyErr_Occurred()) return NULL;
+    if (family < 0 || family > UINT8_MAX)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    Py_ssize_t size;
+    const char *data;
+    int trusted;
+    if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
+
+    tocolo_light_v3_fragment raw;
+    int status;
+    if (size > 16384) {
+        Py_BEGIN_ALLOW_THREADS
+        status = trusted
+            ? tocolo_light_v3_fragment_prepare_valid_utf8((int32_t)family, (const uint8_t *)data, (size_t)size, &raw)
+            : tocolo_light_v3_fragment_prepare((int32_t)family, (const uint8_t *)data, (size_t)size, &raw);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = trusted
+            ? tocolo_light_v3_fragment_prepare_valid_utf8((int32_t)family, (const uint8_t *)data, (size_t)size, &raw)
+            : tocolo_light_v3_fragment_prepare((int32_t)family, (const uint8_t *)data, (size_t)size, &raw);
+    }
+    if (status == TOCOLO_LIGHT_INVALID_UTF8)
+        return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
+    if (status != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_ValueError, "Failed to prepare fragment");
+    return PyBytes_FromStringAndSize((const char *)raw.bytes, sizeof(raw.bytes));
+}
+
+static PyObject *fragment_join(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 2) return PyErr_Format(PyExc_TypeError, "Expected two arguments");
+    char *lbuf, *rbuf;
+    Py_ssize_t lsize, rsize;
+    if (!PyBytes_Check(args[0]) || !PyBytes_Check(args[1]))
+        return PyErr_Format(PyExc_TypeError, "Expected 64-byte fragment state");
+    if (PyBytes_AsStringAndSize(args[0], &lbuf, &lsize) < 0 ||
+        PyBytes_AsStringAndSize(args[1], &rbuf, &rsize) < 0)
+        return NULL;
+    if (lsize != (Py_ssize_t)sizeof(tocolo_light_v3_fragment) ||
+        rsize != (Py_ssize_t)sizeof(tocolo_light_v3_fragment))
+        return PyErr_Format(PyExc_ValueError, "Invalid fragment state size");
+    tocolo_light_v3_fragment left, right, out;
+    memcpy(left.bytes, lbuf, sizeof(left.bytes));
+    memcpy(right.bytes, rbuf, sizeof(right.bytes));
+    int status = tocolo_light_v3_fragment_join(&left, &right, &out);
+    if (status == TOCOLO_LIGHT_UNKNOWN_FAMILY)
+        return PyErr_Format(PyExc_ValueError, "cannot join Fragments from different families");
+    if (status != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_RuntimeError, "Corrupt fragment state");
+    return PyBytes_FromStringAndSize((const char *)out.bytes, sizeof(out.bytes));
+}
+
+static PyObject *fragment_count(PyObject *const *args, Py_ssize_t nargs, int averaged) {
+    if (nargs != 1) return PyErr_Format(PyExc_TypeError, "Expected one argument");
+    char *buf;
+    Py_ssize_t size;
+    if (!PyBytes_Check(args[0]))
+        return PyErr_Format(PyExc_TypeError, "Expected 64-byte fragment state");
+    if (PyBytes_AsStringAndSize(args[0], &buf, &size) < 0) return NULL;
+    if (size != (Py_ssize_t)sizeof(tocolo_light_v3_fragment))
+        return PyErr_Format(PyExc_ValueError, "Invalid fragment state size");
+    tocolo_light_v3_fragment raw;
+    memcpy(raw.bytes, buf, sizeof(raw.bytes));
+    uint64_t tokens = 0;
+    int status = averaged
+        ? tocolo_light_v3_fragment_averaged_tokens(&raw, &tokens)
+        : tocolo_light_v3_fragment_tokens(&raw, &tokens);
+    if (status != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_RuntimeError, "Corrupt fragment state");
+    return PyLong_FromUnsignedLongLong(tokens);
+}
+
+static PyObject *fragment_tokens(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    return fragment_count(args, nargs, 0);
+}
+
+static PyObject *fragment_averaged_tokens(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    return fragment_count(args, nargs, 1);
+}
+
 static PyMethodDef methods[] = {
     // PyMethodDef stores every calling convention in its PyCFunction slot.
     {"count", (PyCFunction)(void (*)(void))count, METH_FASTCALL,
@@ -214,6 +370,22 @@ static PyMethodDef methods[] = {
      "Estimate tokens (v3) across an iterable of str or UTF-8 bytes."},
     {"prefix_v3", (PyCFunction)(void (*)(void))prefix_v3, METH_FASTCALL,
      "Find the UTF-8 byte length of the longest v3 prefix within max_tokens."},
+    {"stream_init", (PyCFunction)(void (*)(void))stream_init, METH_FASTCALL,
+     "Initialize a 40-byte stream state buffer."},
+    {"stream_resume", (PyCFunction)(void (*)(void))stream_resume, METH_FASTCALL,
+     "Resume a 40-byte stream state in O(1) from a known prefix token count."},
+    {"stream_push", (PyCFunction)(void (*)(void))stream_push, METH_FASTCALL,
+     "Append a UTF-8 chunk to a 40-byte stream state and return updated tokens."},
+    {"stream_tokens", (PyCFunction)(void (*)(void))stream_tokens, METH_FASTCALL,
+     "Read current Full token count from a 40-byte stream state."},
+    {"fragment_prepare", (PyCFunction)(void (*)(void))fragment_prepare, METH_FASTCALL,
+     "Prepare an immutable 64-byte fragment state from UTF-8 text."},
+    {"fragment_join", (PyCFunction)(void (*)(void))fragment_join, METH_FASTCALL,
+     "Combine two 64-byte fragment states in O(1) time."},
+    {"fragment_tokens", (PyCFunction)(void (*)(void))fragment_tokens, METH_FASTCALL,
+     "Read exact Full token count from a 64-byte fragment state."},
+    {"fragment_averaged_tokens", (PyCFunction)(void (*)(void))fragment_averaged_tokens, METH_FASTCALL,
+     "Read parity-averaged token count from a 64-byte fragment state."},
     {NULL, NULL, 0, NULL}
 };
 

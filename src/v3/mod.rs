@@ -75,7 +75,7 @@ static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_tri_tags.bin"
 )));
-static WORD_TAGS: Aligned<{ SW * 3 }> = Aligned(*include_bytes!(concat!(
+static WORD_TAGS: Aligned<{ SW * 3 + 1 }> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_word_tags.bin"
 )));
@@ -557,31 +557,37 @@ impl<'a> FamTables<'a> {
         self.pf_raw_64(x) - 128
     }
 
-    /// Stage-1 + Stage-2 `ShortTri32` residual in 1/64 token units (for `<=512 B`).
+    /// Stage-1 + Stage-2 `ShortTri32` residual in 1/64 token units WITHOUT `-128` pair bias.
     #[inline(always)]
-    fn pft_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
+    fn pft_raw_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
         let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
         let s3 = (h3 >> 49) as usize;
         let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        self.pf_64(x) + (m3 & i64::from(tri[s3] as i8))
+        self.pf_raw_64(x) + (m3 & i64::from(tri[s3] as i8))
+    }
+
+    /// Four64 + ShortTri32 residuals only (without `Pair2` or `-128`), for deduplicated stride-1 fallback.
+    #[inline(always)]
+    fn ft_res_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
+        let h4 = u64::from(x).wrapping_mul(MULT64);
+        let s4 = (h4 >> 48) as usize;
+        let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+        let s3 = (h3 >> 49) as usize;
+        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+        (m4 & i64::from(self.four[s4] as i8)) + (m3 & i64::from(tri[s3] as i8))
     }
 
     /// Look up a `<=16`-byte space-delimited segment in `Words128K` (exact 24-bit tag).
     #[inline(always)]
-    fn known_word(&self, h: u64, words: &[u8; WORD_STRIDE]) -> Option<u8> {
-        let slot = (h >> 47) as usize;
-        let tag = ((h >> 20) & 0xff_ffff) as u32;
+    fn known_word_slot(slot: usize, tag: u32, words: &[u8; WORD_STRIDE]) -> u8 {
         let o = slot * 3;
-        let stored = u32::from(WORD_TAGS.0[o])
-            | (u32::from(WORD_TAGS.0[o + 1]) << 8)
-            | (u32::from(WORD_TAGS.0[o + 2]) << 16);
+        let stored = u32::from_le_bytes(WORD_TAGS.0[o..o + 4].try_into().unwrap()) & 0xff_ffff;
         if stored == tag {
-            let nib = (words[slot >> 1] >> (4 * (slot & 1))) & 0xf;
-            if nib != 0 {
-                return Some(nib);
-            }
+            (words[slot >> 1] >> (4 * (slot & 1))) & 0xf
+        } else {
+            0
         }
-        None
     }
 }
 
@@ -747,6 +753,63 @@ fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
     sum - 128 * pairs
 }
 
+#[inline(always)]
+fn score_short_fallback(
+    pad: &[u8],
+    s: usize,
+    e: usize,
+    n: usize,
+    f: &FamTables<'_>,
+    tri: &[u8; S3],
+) -> i64 {
+    let len = e - s;
+    let win = &pad[s + 7..e + 10];
+    // Deduplicate overlapping Pair2 lookups across stride-1 positions:
+    // pair[0..2] once, each interior pair[1..len] twice, pair[len..len+2] once.
+    let mut acc = i64::from(f.pair[u16::from_le_bytes([win[0], win[1]]) as usize])
+        + i64::from(f.pair[u16::from_le_bytes([win[len], win[len + 1]]) as usize])
+        - 128 * (len as i64)
+        + 64 * i64::from(e == n);
+    let mut interior_pair = 0i64;
+    for w in win[..len + 2].windows(4) {
+        let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        acc += f.ft_res_64(x, tri);
+        interior_pair += i64::from(f.pair[((x >> 8) & 0xffff) as usize]);
+    }
+    let last = &win[len - 1..len + 3];
+    let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
+    acc += f.ft_res_64(x_last, tri);
+    acc + (interior_pair << 1)
+}
+
+#[inline(always)]
+fn score_short_segment(
+    pad: &[u8],
+    s: usize,
+    e: usize,
+    n: usize,
+    f: &FamTables<'_>,
+    tri: &[u8; S3],
+    words: &[u8; WORD_STRIDE],
+) -> i64 {
+    let len = e - s;
+    if len <= 16 {
+        let shift = 8 * 8usize.saturating_sub(len);
+        let head = load_u64(pad, s + 8) & (u64::MAX >> shift);
+        let tail = load_u64(pad, e) >> shift;
+        let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        let h = x.wrapping_mul(MULT64);
+        let h = h ^ (h >> 31);
+        let slot = (h >> 47) as usize;
+        let tag = ((h >> 20) & 0xff_ffff) as u32;
+        let nib = FamTables::known_word_slot(slot, tag, words);
+        if nib != 0 {
+            return i64::from(nib) * 128;
+        }
+    }
+    score_short_fallback(pad, s, e, n, f, tri)
+}
+
 /// Score `<=128`-byte strings using `Words128K` space-delimited lookup with
 /// dual-alignment `Pair2 + Four64 + ShortTri32` fallback.
 #[inline]
@@ -758,42 +821,42 @@ fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
     let words = f.words();
     let mut start = 0usize;
     let mut sum = 0i64;
-    let score_seg = |s: usize, e: usize| -> i64 {
-        let len = e - s;
-        if len <= 16 {
-            let shift = 8 * 8usize.saturating_sub(len);
-            let head = load_u64(&pad, s + 8) & (u64::MAX >> shift);
-            let tail = load_u64(&pad, e) >> shift;
-            let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
-            let h = x.wrapping_mul(MULT64);
-            let h = h ^ (h >> 31);
-            if let Some(known) = f.known_word(h, words) {
-                return i64::from(known) * 128;
-            }
+    let mut mask0 = (spaces(load_u64(&pad, 8))
+        | (spaces(load_u64(&pad, 16)) << 8)
+        | (spaces(load_u64(&pad, 24)) << 16)
+        | (spaces(load_u64(&pad, 32)) << 24))
+        & !1;
+    if n > 32 {
+        mask0 |= (spaces(load_u64(&pad, 40)) << 32)
+            | (spaces(load_u64(&pad, 48)) << 40)
+            | (spaces(load_u64(&pad, 56)) << 48)
+            | (spaces(load_u64(&pad, 64)) << 56);
+    }
+    while mask0 != 0 {
+        let end = mask0.trailing_zeros() as usize;
+        mask0 &= mask0 - 1;
+        sum += score_short_segment(&pad, start, end, n, f, tri, words);
+        start = end;
+    }
+    if n > 64 {
+        let mut mask1 = spaces(load_u64(&pad, 72))
+            | (spaces(load_u64(&pad, 80)) << 8)
+            | (spaces(load_u64(&pad, 88)) << 16)
+            | (spaces(load_u64(&pad, 96)) << 24);
+        if n > 96 {
+            mask1 |= (spaces(load_u64(&pad, 104)) << 32)
+                | (spaces(load_u64(&pad, 112)) << 40)
+                | (spaces(load_u64(&pad, 120)) << 48)
+                | (spaces(load_u64(&pad, 128)) << 56);
         }
-        let mut acc = 0i64;
-        for i in s..e {
-            let x = u32::from_le_bytes(pad[i + 7..i + 11].try_into().unwrap());
-            acc += f.pft_64(x, tri);
-        }
-        acc + 64 * i64::from(e == n)
-    };
-    for offset in (0..n).step_by(64) {
-        let mut mask = 0u64;
-        for j in 0..8 {
-            mask |= spaces(load_u64(&pad, 8 + offset + 8 * j)) << (8 * j);
-        }
-        if offset == 0 {
-            mask &= !1;
-        }
-        while mask != 0 {
-            let end = offset + mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            sum += score_seg(start, end);
+        while mask1 != 0 {
+            let end = 64 + mask1.trailing_zeros() as usize;
+            mask1 &= mask1 - 1;
+            sum += score_short_segment(&pad, start, end, n, f, tri, words);
             start = end;
         }
     }
-    sum += score_seg(start, n);
+    sum += score_short_segment(&pad, start, n, n, f, tri, words);
     ((sum + 64) >> 7).clamp(1, n as i64) as u64
 }
 
@@ -803,19 +866,32 @@ fn score_medium_pft(b: &[u8], f: &FamTables<'_>) -> u64 {
     let n = b.len();
     let tri = f.tri();
     let at = |i: usize| b.get(i).copied().unwrap_or(255);
-    let mut sum = f.pft_64(u32::from_le_bytes([255, b[0], at(1), at(2)]), tri);
-    let mut i = 2usize;
-    while i + 2 < n {
-        let x = u32::from_le_bytes(b[i - 1..i + 3].try_into().unwrap());
-        sum += f.pft_64(x, tri);
-        i += 2;
+    let mut sum = f.pft_raw_64(u32::from_le_bytes([255, b[0], at(1), at(2)]), tri);
+    let mut count = 1i64;
+    let mut s = &b[1..];
+    while s.len() >= 12 {
+        let w0 = load_u64(s, 0);
+        let w1 = load_u64(s, 4);
+        sum += f.pft_raw_64(w0 as u32, tri)
+            + f.pft_raw_64((w0 >> 16) as u32, tri)
+            + f.pft_raw_64(w1 as u32, tri)
+            + f.pft_raw_64((w1 >> 16) as u32, tri);
+        count += 4;
+        s = &s[8..];
     }
+    while let Some(w) = s.first_chunk::<4>() {
+        sum += f.pft_raw_64(u32::from_le_bytes(*w), tri);
+        count += 1;
+        s = &s[2..];
+    }
+    let mut i = (count as usize) * 2;
     while i < n {
         let x = u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]);
-        sum += f.pft_64(x, tri);
+        sum += f.pft_raw_64(x, tri);
+        count += 1;
         i += 2;
     }
-    finish64(sum, n)
+    finish64(sum - 128 * count, n)
 }
 
 #[inline(always)]
