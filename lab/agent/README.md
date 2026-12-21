@@ -748,3 +748,18 @@ and process energy are per request except for setup. The quiet subset
 requires three or more complete pairs with background CPU use of at
 most 10%. The portable audit checks the decisions against the fixed
 criteria and the [observer limits](results/staging/guard.csv).
+
+### Repeat with scaled sample positions
+
+Use the same commands at `8995699` to test the
+[revised key and offset layout](SCALED.md). The command names
+stay the same. Each revision uses a different working folder and
+output directory so the original reports are preserved. At this
+revision `check` runs both counting paths in the same binary again and
+compares all metadata and counts. Use the current version of
+`audit.py` after the timing files have been regenerated. It applies
+both studies' criteria. Compare these [paired costs](results/scaled/times.csv)
+to each other. Compare the ratio of instructions per call to the one
+from the historical test on the same size controls. The
+[order split](results/scaled/order.csv) uses eight rotations with
+the original first and eight with the candidate first.

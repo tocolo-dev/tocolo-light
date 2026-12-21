@@ -1715,11 +1715,11 @@ def arrival():
     return choice
 
 
-def staging():
-    """Audit the linked library comparison and apply STAGED.md as written."""
+def staging(study, rotations):
+    """Apply the linked-library test rules from STAGED.md and SCALED.md."""
     from statistics import median
 
-    root = RESULTS / "staging"
+    root = RESULTS / study
     parity = index(rows(root, "parity"), "profile")
     exact = set(metadata("family_labels.json")["profiles"])
     assert set(parity) == {(p,) for p in exact} and len(exact) == 19
@@ -1728,13 +1728,14 @@ def staging():
         assert int(row["controls"]) == 1268 and int(row["equal"]) == 1469
         assert len(bytes.fromhex(row["counts"])) == 32
     print(
-        "Linked comparisons across 19 profiles",
+        study,
+        "linked comparisons across 19 profiles",
         sum(int(r["equal"]) for r in parity.values()),
     )
 
     (guard,) = rows(root, "guard")
-    assert guard["stage"] == "agentlab/staging/first"
-    assert int(guard["accepted"]) == 672 and int(guard["discarded"]) >= 0
+    assert guard["stage"] == f"agentlab/{study}/first"
+    assert int(guard["accepted"]) == 56 * rotations and int(guard["discarded"]) >= 0
     assert int(guard["builders_peak"]) == int(guard["other_tests_peak"]) == 0
     assert float(guard["pre_peak"]) <= 0.15 and float(guard["background_peak"]) <= 0.18
     assert float(guard["max_gap_s"]) <= 0.60
@@ -1753,7 +1754,9 @@ def staging():
     assert set(costs) == set(product(groups, profiles)) and len(costs) == 56
     for (group, _), row in costs.items():
         assert int(row["n"]) == sizes.get(group, 12 if group.startswith("k") else 32)
-        assert int(row["rotations"]) == 12 and 0 <= int(row["quiet"]) <= 12
+        assert (
+            int(row["rotations"]) == rotations and 0 <= int(row["quiet"]) <= rotations
+        )
         for method in ("before", "after"):
             quiet = row[f"{method}_quiet_ns"]
             assert bool(quiet) == (int(row["quiet"]) >= 3)
@@ -1768,12 +1771,22 @@ def staging():
             for field in ("setup_ns", "second_ns", "third_ns"):
                 assert float(row[f"{method}_{field}"]) > 0
 
-    def ratios(panel, field):
+    def ratios(panel, field, data=costs):
         return [
-            float(costs[g, p]["after_" + field]) / float(costs[g, p]["before_" + field])
+            float(data[g, p]["after_" + field]) / float(data[g, p]["before_" + field])
             for g, p in product(panels[panel], profiles)
-            if costs[g, p]["before_" + field]
+            if data[g, p]["before_" + field]
         ]
+
+    def meets_cost_rule(panel, time, energy):
+        wins = sum(x < 1 for x in time)
+        if panel in ("wide", "search"):
+            return (
+                median(time) <= 0.85
+                and wins >= 0.75 * len(time)
+                and median(energy) <= 1.0
+            )
+        return max(median(time), median(energy)) <= 1.05
 
     passed = True
     for panel in panels:
@@ -1781,14 +1794,7 @@ def staging():
         energy = ratios(panel, "first_energy_nj")
         quiet = ratios(panel, "quiet_ns")
         wins = sum(x < 1 for x in time)
-        if panel in ("wide", "search"):
-            ok = (
-                median(time) <= 0.85
-                and wins >= 0.75 * len(time)
-                and median(energy) <= 1.0
-            )
-        else:
-            ok = max(median(time), median(energy)) <= 1.05
+        ok = meets_cost_rule(panel, time, energy)
         passed &= ok
         saved = f"{1 - median(quiet):.1%}" if quiet else "unknown"
         print(
@@ -1798,6 +1804,42 @@ def staging():
             f"{1 - median(energy):.1%} energy saved, "
             f"{saved} time saved on {len(quiet)} quiet pairs",
         )
+    if study == "scaled":
+
+        def instruction_ratio(data):
+            values = ratios("close", "first_instructions", data) + ratios(
+                "wide", "first_instructions", data
+            )
+            assert len(values) == 36
+            return median(values)
+
+        prior = index(rows(RESULTS / "staging", "times"), "group", "profile")
+        current, previous = [instruction_ratio(d) for d in (costs, prior)]
+        passed &= current < previous
+        print(
+            f"Median instruction ratios, original copy {previous:.4f}, new {current:.4f}"
+        )
+        orders = rows(root, "order")
+        assert len(orders) == 2 * len(costs)
+        for first in ("before", "after"):
+            half = index([r for r in orders if r["first"] == first], "group", "profile")
+            assert set(half) == set(costs)
+            for r in half.values():
+                assert int(r["rotations"]) * 2 == rotations
+                for method, metric in product(("before", "after"), ("ns", "energy_nj")):
+                    x = float(r[f"{method}_{metric}"])
+                    assert math.isfinite(x) and x > 0
+            for panel in panels:
+                time = ratios(panel, "ns", half)
+                energy = ratios(panel, "energy_nj", half)
+                ok = meets_cost_rule(panel, time, energy)
+                print(
+                    first,
+                    "first",
+                    panel,
+                    "pass" if ok else "fail",
+                    f"{1 - median(time):.1%} time saved, {1 - median(energy):.1%} energy saved",
+                )
     print("Keep grouped reads" if passed else "Keep the previous implementation")
     return passed
 
@@ -1940,5 +1982,6 @@ if __name__ == "__main__":
             timing(folder)
         matched()
         arrival()
-        staging()
+        staging("staging", 12)
+        staging("scaled", 16)
     print("portable checks passed")

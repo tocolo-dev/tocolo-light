@@ -1071,6 +1071,68 @@ We retained the balanced decision rule.
 [Paired measurements](../lab/agent/results/staging/times.csv) ·
 [Reproduction and candidate revision](../lab/agent/README.md#test-the-read-order-in-the-rust-library)
 
+### Can we reduce the cost of fetching the samples?
+
+We [tested a different implementation](../lab/agent/SCALED.md).
+The original sample location is the whole part of a fractional
+position times the unused length. The denominator is a power of two.
+Represent the fraction in 64 bits, multiply once and take the upper
+64 bits. This removes the variable shift of the full product while
+keeping the original location. We also start each copied block one
+byte later, where the first lookup begins. Eight overlapping reads
+cover all 16 scores in 36 bytes. A group of 16 uses **576 bytes**
+on the stack, down from 608.
+
+[All 27,911 comparisons](../lab/agent/results/scaled/parity.csv)
+agreed with the previous Rust counter across 19 profiles. The unit
+tests compare the two position calculations all the way up to the
+largest representable input to the calculation. They also check
+the complete scorer against a separate scalar implementation.
+We retained the earlier size controls and used different final
+requests from 32 coding, 32 JSON search and 32 literal search
+histories. Some search histories contributed to earlier length cuts.
+
+The extra instructions on the 36 fixed-size sampled comparisons
+fell from **10.9% to 3.3%**. We met both the first-pass time and
+energy goals for the closely spaced samples. We **kept the
+original scorer** because the unsampled controls exceeded the
+allowed 5% increase in estimated process energy.
+
+| Panel | First-pass wins | Time saved | Energy saved | Time saved at ≤10% background CPU |
+|---|---:|---:|---:|---:|
+| 256 bytes and 4 KiB, unsampled | 5/8 | 6.0% | −6.4% | 6.3% |
+| 16, 48, 56 and 64 KiB | 16/16 | 7.7% | −4.5% | 9.2% |
+| 72, 88, 104, 224 and 288 KiB | 19/20 | 52.6% | 17.8% | 53.0% |
+| Coding JSON | 4/4 | 12.5% | −1.3% | 10.6% |
+| Search JSON and literal | 8/8 | 53.1% | 21.9% | 52.2% |
+
+On search JSON, the median across four profiles went from **9.12
+to 4.68 µs**. On search with literal messages it went from **13.17
+to 5.57 µs**. The coding panel had shorter requests than in the
+earlier comparison. Its median went from 2.89 to 2.52 µs. All
+14 panels had positive median first-pass time savings. Four
+individual comparisons were slower. The two at 256 bytes took
+1.1% and 0.4% more time, one at 4 KiB took 10.7% more and one
+at 72 KiB took 8.3% more. After unrelated reads, 72 KiB was
+31.9% slower, even though that size saved 6.2% on first pass.
+
+**Interpret the energy result cautiously.** Unsampled inputs never
+execute the new loop. There we saw 0.14% more instructions and
+0.18% fewer cycles. With the original launched first, the candidate
+took 10.9% longer and used 11.6% less energy. Launched first itself,
+it took 10.3% less time and used 12.4% more energy. The closely
+spaced and coding comparisons also exceeded the energy allowance
+in the latter order. The wide and search benefits survived either
+order. On search alone, time savings were 52–56% and estimated
+energy savings were 8–33%. All 56 comparisons qualified for the
+stricter background check. We rejected 22 attempts in addition to
+the 896 accepted rotations.
+
+[Paired results](../lab/agent/results/scaled/times.csv) ·
+[Launch order](../lab/agent/results/scaled/order.csv) ·
+[CPU log summary](../lab/agent/results/scaled/guard.csv) ·
+[Reproduction](../lab/agent/README.md#repeat-with-scaled-sample-positions)
+
 ## How did we control for other work on the Mac?
 
 Every timing accepted in the cache study had a 30-second lead-in with **no observed
