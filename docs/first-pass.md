@@ -1,5 +1,13 @@
 # What does a first count cost?
 
+> **Status update.** The L2-resident 4-byte architecture, single-buffer grouped
+> reads, compact short-text lookup, and O(1) `Stream::resume` /
+> `Fragment::averaged_tokens` discovered in this study have been consolidated
+> into the stable unified all-26 (+ `Universal`) [`v3` engine](v3.md). The
+> temporary `experimental` feature and separate external-pack modules
+> (`Pair128`, `Compact`, `Segmented`, `Specialized`, `Editable`) have been
+> retired; the historical measurements below are preserved for provenance.
+
 For long agent requests, see the [later grouped reads and accuracy
 study](agent-first-pass.md). It revisits the earlier timing result
 below with balanced launch order and separate tests of individual calls.

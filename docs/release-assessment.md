@@ -1,5 +1,12 @@
 # When is Tocolo Light worth using?
 
+> **Status update.** See [docs/v3.md](v3.md) for the consolidated all-26 (+
+> `Universal`) L2-resident `v3` architecture (`6.39 MiB` compiled tables,
+> `9.23 MiB` `.crate`, `7.21 MiB` full-`v3` Browser WASM, promoted
+> `Stream::resume` & `Fragment::averaged_tokens`, and balanced first-pass / cold
+> / warm benchmarks). The earlier four-draw study below is preserved for
+> provenance.
+
 > **Follow-up.** The [current recommendation](first-pass.md#would-i-release-light)
 > covers the 128 KiB Pair128 scorer, [growing requests](agent-counting.md)
 > and the cost of checking estimates with an exact tokenizer. The four

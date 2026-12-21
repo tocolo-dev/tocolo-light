@@ -1,96 +1,75 @@
 # Tocolo Light
 
-**Research branch.** Use full Tocolo with a supported exact tokenizer for
-one final prompt or a hard context limit. Light can save work when screening
-many candidates or previewing long contexts. The Rust-only
-[Pair128 experiment](examples/pair128.rs) borrows 128 KiB of coefficients
-for one tokenizer family. Packs stay local. Existing defaults and bindings
-are unchanged.
-
-[When Light is worth using](docs/first-pass.md#would-i-release-light) ·
-[Try a growing request in Rust](docs/agent-counting.md#try-a-growing-request-locally) ·
-[Compare the same inputs](docs/agent-counting.md#how-to-compare-the-timings)
-
-For [growing agent requests](docs/agent-counting.md), keep a checkpoint
-and count just the new text. Across [19 tokenizer profiles](docs/agent-counting.md#does-one-training-recipe-work-for-19-profiles)
-on 128 held-out coding issues, weighted error on new tokens was 1.28%
-in compact JSON and 1.40% on the same updates as literal text. Adding
-bytes divided by four gave 19.90% and 17.72% error. For [128 search
-histories](docs/agent-counting.md#would-this-work-for-a-search-agent)
-the same rolling estimator had 2.79% and 3.28% error. These are
-averages. Use the full exact stream to enforce a hard limit.
-
-On [32 of the longer coding histories](docs/agent-counting.md#how-fast-are-the-new-scores-on-held-out-issues),
-updates took **408–489 ns** with 1.02–1.51% error, compared with
-10.3–11.7 µs for full Tocolo's exact stream. Across five profiles,
-sampling the history once and reading every new byte gave **23–29×**
-speed over the exact stream for a complete eight-turn session.
-Obtaining an exact initial count first reduced that advantage to
-**1.38–1.58×**. These measurements exclude loading the counter.
-
-On [96 complete agent requests](docs/agent-counting.md#what-does-one-long-request-cost-in-rust)
-across four profiles, Pair128's first pass was **63–199× faster**
-than exact Tocolo and 19–81× faster than its default sampler on
-an Apple M5 Max with the counters already loaded. Weighted error
-was 2.68%, compared with 1.24% for the
-sampler and 20.53% for byte length divided by four. **46 of 384**
-individual estimates missed by over 5%. Even after 32 MiB of
-[unrelated memory reads](docs/agent-counting.md#what-if-the-caller-only-has-one-request),
-Light retained a 10× advantage over exact counting on every request
-and profile in this test.
-
-For [a yes or no budget decision](docs/agent-counting.md#do-fewer-budget-checks-actually-save-time),
-the cost of checking flagged requests with full Tocolo often erased
-Light's advantage over keeping an exact stream. Use the timing for the
-task your application actually performs.
-
-On an Apple M5 Max, [Pair128 in Rust](docs/first-pass.md#how-fast-is-the-integrated-rust-counter)
-averaged 181 ns per post on the first pass over 768 forum posts for GPT-5.5.
-The older 36 MiB estimator took 828 ns and exact counting took 4,389 ns.
-Their respective weighted absolute errors were 2.23%, 1.27% and 0%.
-These times exclude construction. Across four longer workloads and 19
-tokenizer profiles the new counter averaged 2.62% weighted error. A
-single request can miss by much more. [Short questions](docs/first-pass.md#where-the-small-scorer-makes-mistakes)
-are a weak spot. See the [cache, energy and sampling results](docs/first-pass.md),
-[lab instructions](lab/cache/README.md) and [earlier release assessment](docs/release-assessment.md).
-
 Estimate raw-text tokens locally with a reusable, model-aware counter. The
-default Rust core scores patterns in the input. It has zero third-party
-dependencies, runs without `std`, allocates nothing per count and needs no
-tokenizer files, model weights, network access or credentials.
+Rust core has zero third-party dependencies, runs with `#![no_std]` and
+`#![forbid(unsafe_code)]`, allocates nothing per count, and needs no tokenizer
+files, model weights, network access, or credentials.
+
+Use full Tocolo with a supported exact tokenizer for one final prompt or a hard
+context limit. Light saves 19×–337× on first-pass and warm throughput when
+screening candidates, previewing long contexts, tracking growing agent turns
+with `Stream::resume`, or splicing cached prompt fragments with `Fragment`.
 
 ## Unified v3 estimator
 
-**`tocolo_light::v3` is the new unified all-26 (+ `Universal`) frontier engine**
-(default mode `Mode::Selective`, 13.09 MiB compiled RAM across all 26 model
-families plus a zero-disk-cost model-agnostic `Universal` frontier median —
-2.27 MiB smaller than `v2`, powered by shared-tag full-rank `Pair + Tri + Four`
-with scale-invariant relative Huber-IRLS and a hoisted-multiply single-load
-bit-packed Rank-5 `Six` basis).
+**`tocolo_light::v3` is the unified all-26 (+ `Universal`) engine** (default
+mode `Mode::Selective`). Every mode, streaming session, and fragment shares one
+L2-resident architecture across all 26 model families (19 exact + 7 frontier
+proxies) plus a zero-disk-cost model-agnostic `Profile::Universal` frontier
+median:
 
+- **192 KiB active long-text working set** (`64 KiB Pair2 + 64 KiB Four64 +
+  64 KiB` shared `FOUR_TAGS`), **`6.39 MiB`** total compiled `v3` tables across
+  all 27 profiles (down from `13.09 MiB`), single-buffer `GROUP=64` grouped
+  reads, `mix24` (`24 KiB`) sampling above `128 KiB`, and 0-ns-overhead
+  embedded uniform-run protection.
+- **Compact short-text precision (`<= 512 B`)**: `Words128K` space-delimited
+  segment lookup (`<= 128 B`) + `ShortTri32` residual tier (`<= 512 B`) keep
+  short prompts accurate without bloating the long-text hot path.
+- **Standalone `< 10 MiB` crate & `< 8 MiB` full-`v3` Browser WASM**: lossless
+  MST compression (`TLV3` v3 + `TLV2` v1) keeps the standalone `.crate`
+  (`v1 + v2 + v3`) at **9.23 MiB** (under crates.io's 10 MiB cap), and compact
+  `v1` tables on `wasm32` bring the full `v1 + v3` WASM binary to **7.21 MiB**
+  — cleanly under V8's 8 MiB main-thread sync-compile limit so **both Node and
+  browsers ship full all-26 + `Universal` `v3` synchronously**.
 - **No-arg drop-in replacement for `chars / 4`**: `v3::tokens(text)` /
-  `tokens_v3(text)` / `tokensV3(text)` / `tocolo-light --v3` runs in **456 ns**
-  and achieves **8.03% / 8.25% WAPE** on held-out `policy19/everyday` (vs
-  **34.05% / 33.39%** for `chars / 4` — **4× more accurate**, within **0.7%** of
-  the theoretical cross-model Oracle floor) and **15.51% / 13.43%** on
-  `longform` (vs **62.10% / 60.86%** for `chars / 4`).
-- **Model-aware precision (~2% WAPE in < 450 ns)**: Pass any exact model ID or
-  1-word provider shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`,
-  `"qwen"`, `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`),
-  or use never-crash prefix resolution (`Estimator::for_model` / `strict=False`
-  / `--loose`) for future model snapshots. On held-out `policy19`, `v3` hits
-  **19/19 exact families ≤ 5% WAPE** on both everyday (**2.19%** `Selective` @
-  **446 ns** / **1.99%** `Balanced` @ **554 ns**) and longform (**1.96%**
-  `Selective` @ **5.35 µs** / **1.93%** `Balanced`, **all 19/19 ≤ 3.97%**,
-  `Full` **1.52%** / 93.8% within-5%), **2.09% / 1.30%** on the 7 proxy
-  families, **2.72%** on `read18`, and **3.10%** on `challenge10` (down from
-  14.14% in `v2` and 56.44% for `chars / 4`).
-- **Asymmetric developer APIs across all 10 languages**: handle-free
-  zero-allocation `v3::Stream` (40 B) and O(1) associative `v3::Fragment` (64 B,
-  **40.0 ns** join, **132 ns** 53 KB prompt splice), single-pass O(budget)
-  `truncate` (**2.25 µs** on 53 KB → 512 tokens) and `chunks`, plus full
-  additive `v3` parity across CLI (`--v3`, `--loose`, `--fits`, `--truncate`)
-  and all 9 language bindings.
+  `tokens_v3(text)` / `tokensV3(text)` / `tocolo-light --v3` runs in **283 ns
+  first-pass / 255 ns warm** (`19.5×–21.4×` faster than full Tocolo) and scores
+  **8.87% / 9.66% WAPE** on untouched held-out `policy19/everyday` (vs
+  **34.20% / 33.55%** for `chars / 4`, within **0.8%** of the omniscient
+  cross-model Oracle floor) and **16.86% / 14.26%** on `longform` (vs
+  **63.42% / 61.91%** for `chars / 4`).
+- **Model-aware precision (`1.2%–2.8%` WAPE) & first-pass speed**: Pass any
+  model ID, 1-word provider shorthand (`"gpt"`, `"claude"`, `"gemini"`,
+  `"llama"`, `"qwen"`, `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`,
+  `"cohere"`), or `Estimator::for_model` / `--loose` for future snapshots.
+  On untouched held-out `policy19` (`o200k` balanced fresh-process medians vs
+  full Tocolo 2.1.0):
+  - **`everyday` (13,169 texts)**: **2.76%** Exact19 (`19/19 <= 5%`, max 3.15%)
+    & **2.71%** Proxy7 (`7/7 <= 5%`) in **284 ns first-pass / 269 ns cold
+    (+32 MiB) / 258 ns warm** (**19.4×–21.1×** faster than full Tocolo
+    `5.52 µs`). `Mode::Fast` runs in **180 ns first-pass / 166 ns warm**
+    (**30.7×–32.9×**) with `19/19` & `7/7 <= 5%`.
+  - **`longform` (309 docs)**: **2.18%** `Selective` (`19/19 <= 5%`, max 3.10%,
+    92.4% within-5%) / **1.93%** `Balanced` (`96.0%` within-5%) in **2.69 µs
+    first-pass / 2.61 µs cold / 2.36 µs warm** (**285×–337×** faster than full
+    Tocolo `769 µs`). Proxy7 averages **2.28%** (`6/7 <= 5%`, with `grok` at
+    `6.15%` / `-6.11%` bias on Chinese longform).
+  - **Agent workloads (19 exact families)**: `coding/rec` **1.31%** `Selective`
+    (**0 `> 5%`**, **3.58 µs first-pass / 3.03 µs warm**, **65×–72×** vs full
+    Tocolo) and **0.44%** `Full` (`max 2.8%`); `search/rec` **1.22%** (`0 > 10%`,
+    **10.67 µs first-pass / 9.50 µs warm**, **157×–203×** vs exact Tocolo and
+    **40×–43×** vs Tocolo's sampler); `code/plain` **1.78%** (**4.97 µs
+    first-pass / 4.65 µs warm**, **75×–80×** vs exact Tocolo).
+- **Asymmetric APIs across Rust, C ABI, and all 9 bindings**:
+  - `Stream` (40 B) + O(1) **`Stream::resume`** (**1.7 ns** seed on 53 KiB
+    prefix; **555 ns** per 2 KiB agent update vs `2.81 µs` exact; try
+    `examples/append.rs`).
+  - `Fragment` (64 B) O(1) associative monoid: **25.0 ns** 3-way `join`,
+    **26.8 ns** parity-invariant **`Fragment::averaged_tokens`**, **64.1 ns**
+    53 KiB prompt `splice`.
+  - Single-pass O(budget) `truncate` (**1.09 µs** on 53 KiB -> 512 tokens) and
+    `chunks` (**23.2 µs**).
   [See the v3 architecture, benchmarks, and Cargo features.](docs/v3.md)
 
 ```rust
@@ -104,10 +83,20 @@ let counter = Estimator::new("claude").unwrap();
 let result = counter.estimate("hello world");
 assert_eq!(result.method, "tocolo-light-v3");
 let prefix = counter.truncate("The quick brown fox jumps over the lazy dog.", 4);
+
+// Zero-alloc streaming + O(1) resume from a known raw-prefix token count:
 let mut stream = counter.stream();
 stream.push("hello ");
 stream.push("world");
 assert_eq!(stream.tokens(), counter.with_mode(Mode::Full).tokens("hello world"));
+let mut resumed = counter.resume("hello ", 1).unwrap();
+resumed.push("world");
+
+// O(1) associative Fragment monoid + parity-invariant averaged_tokens:
+let f = counter.prepare("hello ").join(counter.prepare("world")).unwrap();
+assert_eq!(f.tokens(), stream.tokens());
+let stable = f.averaged_tokens();
+assert!(stable >= 2);
 ```
 
 ```sh
@@ -115,7 +104,13 @@ cargo run --release --locked --offline -- --v3 'hello world'
 cargo run --release --locked --offline -- --v3 --model claude --json 'hello world'
 cargo run --release --locked --offline -- --v3 --loose --model gpt-6-mini-2027 'hello world'
 cargo run --release --locked --offline -- --v3 --model claude --truncate 512 --file doc.txt
+printf '%s\n' '{"role":"user","content":"Show the diff."}' | cargo run --release --locked --offline --example append -- claude
 ```
+
+Historical cache, first-pass, and growing-agent studies that led to this unified
+architecture remain documented in [docs/first-pass.md](docs/first-pass.md),
+[docs/agent-counting.md](docs/agent-counting.md), and
+[docs/release-assessment.md](docs/release-assessment.md).
 
 ## Rust v2 estimator
 

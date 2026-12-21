@@ -1,5 +1,12 @@
 # Counting a growing agent request
 
+> **Status update.** O(1) `Stream::resume`, the L2-resident `Pair2 + Four64`
+> core, `mix24` sampling, and embedded-run protection have been promoted into
+> the stable unified [`v3` engine](v3.md) across Rust, the C ABI, and all nine
+> language bindings (`examples/append.rs` now uses stable `v3::Estimator::resume`
+> directly with no external `.tlp` packs or `experimental` feature). The
+> historical study below is preserved for provenance.
+
 For a new history or an edit that invalidates the prefix, see
 [the first count of a long request](agent-first-pass.md).
 
