@@ -1,5 +1,6 @@
 """Test the native ZIP, wheel and npm tarball in fresh, isolated environments."""
 
+import argparse
 import json
 import os
 import shutil
@@ -54,6 +55,10 @@ def native(cwd):
             archive.read("tests/contract.tsv")
             == (ROOT / "tests/contract.tsv").read_bytes()
         )
+        pc_text = archive.read("lib/pkgconfig/tocolo-light.pc").decode("utf-8")
+        assert f"Version: {VERSION}" in pc_text and "@VERSION@" not in pc_text
+        cmake_text = archive.read("lib/cmake/TocoloLight/TocoloLightConfig.cmake").decode("utf-8")
+        assert "TocoloLight::tocolo_light" in cmake_text and LIB in cmake_text
         archive.extractall(directory)
     counter = directory / "bin" / CLI
     if os.name == "posix":
@@ -101,92 +106,102 @@ def native(cwd):
 def main():
     import gzip
 
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only", choices=["all", "native", "python", "js"], default="all"
+    )
+    args = parser.parse_args()
+
     os.environ.pop("TOCOLO_LIGHT_LIBRARY", None)
-    full_wasm = DIST / f"tocolo-light-{VERSION}.wasm"
-    if full_wasm.exists():
-        raw_full = full_wasm.read_bytes()
-        assert len(raw_full) < 8 * 1024 * 1024, (
-            f"full WASM raw {len(raw_full)} >= 8 MiB V8 sync-compile limit"
-        )
-    u_wasm = DIST / f"tocolo-light-universal-{VERSION}.wasm"
-    if u_wasm.exists():
-        raw = u_wasm.read_bytes()
-        gz = gzip.compress(raw, 9)
-        assert len(raw) < 1024 * 1024, f"universal WASM raw {len(raw)} >= 1 MiB"
-        assert len(gz) < 1024 * 1024, f"universal WASM gz {len(gz)} >= 1 MiB"
+    if args.only in ("all", "js"):
+        full_wasm = DIST / f"tocolo-light-{VERSION}.wasm"
+        if full_wasm.exists():
+            raw_full = full_wasm.read_bytes()
+            assert len(raw_full) < 8 * 1024 * 1024, (
+                f"full WASM raw {len(raw_full)} >= 8 MiB V8 sync-compile limit"
+            )
+        u_wasm = DIST / f"tocolo-light-universal-{VERSION}.wasm"
+        if u_wasm.exists():
+            raw = u_wasm.read_bytes()
+            gz = gzip.compress(raw, 9)
+            assert len(raw) < 1024 * 1024, f"universal WASM raw {len(raw)} >= 1 MiB"
+            assert len(gz) < 1024 * 1024, f"universal WASM gz {len(gz)} >= 1 MiB"
     wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{host_tag()}.whl"
     tarball = DIST / f"tocolo-light-{VERSION}.tgz"
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         cwd = Path(directory)
-        native(cwd)
-        run(sys.executable, "-m", "venv", "venv", cwd=cwd)
-        python = (
-            cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        )
-        wheels = [(wheel, "portable")]
-        fast = DIST / f"tocolo_light-{VERSION}-cp310-abi3-{host_tag()}.whl"
-        if (
-            fast.exists()
-            and sys.implementation.name == "cpython"
-            and not sysconfig.get_config_var("Py_GIL_DISABLED")
-        ):
-            wheels.append((fast, "abi3"))
-        for path, backend in wheels:
-            # Install the portable archive directly, then let pip choose the
-            # best compatible candidate through the documented local command.
-            source = (
-                [path]
-                if backend == "portable"
-                else [f"--find-links={DIST}", f"tocolo-light=={VERSION}"]
+        if args.only in ("all", "native"):
+            native(cwd)
+        if args.only in ("all", "python"):
+            run(sys.executable, "-m", "venv", "venv", cwd=cwd)
+            python = (
+                cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             )
+            wheels = [(wheel, "portable")]
+            fast = DIST / f"tocolo_light-{VERSION}-cp310-abi3-{host_tag()}.whl"
+            if (
+                fast.exists()
+                and sys.implementation.name == "cpython"
+                and not sysconfig.get_config_var("Py_GIL_DISABLED")
+            ):
+                wheels.append((fast, "abi3"))
+            for path, backend in wheels:
+                # Install the portable archive directly, then let pip choose the
+                # best compatible candidate through the documented local command.
+                source = (
+                    [path]
+                    if backend == "portable"
+                    else [f"--find-links={DIST}", f"tocolo-light=={VERSION}"]
+                )
+                run(
+                    python,
+                    "-I",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-index",
+                    "--no-deps",
+                    "--force-reinstall",
+                    *source,
+                    cwd=cwd,
+                )
+                run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
+        if args.only in ("all", "js"):
+            (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
+            npm = "npm.cmd" if os.name == "nt" else "npm"
+            deps = [tarball]
+            if ts_tgz := os.environ.get("TYPESCRIPT_TGZ"):
+                deps.append(Path(ts_tgz).resolve())
             run(
-                python,
-                "-I",
-                "-m",
-                "pip",
+                npm,
                 "install",
-                "--no-index",
-                "--no-deps",
-                "--force-reinstall",
-                *source,
+                "--prefix",
+                cwd,
+                "--ignore-scripts",
+                "--offline",
+                "--no-audit",
+                "--no-fund",
+                *deps,
                 cwd=cwd,
             )
-            run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
-        (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
-        npm = "npm.cmd" if os.name == "nt" else "npm"
-        deps = [tarball]
-        if ts_tgz := os.environ.get("TYPESCRIPT_TGZ"):
-            deps.append(Path(ts_tgz).resolve())
-        run(
-            npm,
-            "install",
-            "--prefix",
-            cwd,
-            "--ignore-scripts",
-            "--offline",
-            "--no-audit",
-            "--no-fund",
-            *deps,
-            cwd=cwd,
-        )
-        for name in ["js.mjs", "typescript.mts"]:
-            shutil.copyfile(ROOT / "tests" / name, cwd / name)
-        run("node", "js.mjs", ROOT / "tests/contract.tsv", cwd=cwd)
-        if len(deps) > 1:
-            run(
-                "node",
-                "node_modules/typescript/bin/tsc",
-                "--strict",
-                "--target",
-                "es2022",
-                "--module",
-                "nodenext",
-                "typescript.mts",
-                cwd=cwd,
-            )
-            run("node", "typescript.mjs", cwd=cwd)
-        else:
-            print("Skipped tsc (supply TYPESCRIPT_TGZ)")
+            for name in ["js.mjs", "typescript.mts"]:
+                shutil.copyfile(ROOT / "tests" / name, cwd / name)
+            run("node", "js.mjs", ROOT / "tests/contract.tsv", cwd=cwd)
+            if len(deps) > 1:
+                run(
+                    "node",
+                    "node_modules/typescript/bin/tsc",
+                    "--strict",
+                    "--target",
+                    "es2022",
+                    "--module",
+                    "nodenext",
+                    "typescript.mts",
+                    cwd=cwd,
+                )
+                run("node", "typescript.mjs", cwd=cwd)
+            else:
+                print("Skipped tsc (supply TYPESCRIPT_TGZ)")
 
 
 if __name__ == "__main__":

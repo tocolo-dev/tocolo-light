@@ -30,4 +30,4 @@ jobs:
           path: target/reference
       - name: Run catalog and media drift check
         if: steps.checkout_ref.outcome == 'success'
-        run: python scripts/sync_check.py
+        run: python scripts/sync_check.py --strict

@@ -175,7 +175,10 @@ Description-Content-Type: text/markdown
     path = DIST / f"{name}-{VERSION}-{tag}.whl"
     with zipfile.ZipFile(path, "w") as z:
         for file, body in files.items():
-            z.writestr(zipfile.ZipInfo(file), body, compress_type=zipfile.ZIP_DEFLATED)
+            info_entry = zipfile.ZipInfo(file)
+            mode = 0o755 if file.endswith((".so", ".dylib")) else 0o644
+            info_entry.external_attr = (0o100000 | mode) << 16
+            z.writestr(info_entry, body, compress_type=zipfile.ZIP_DEFLATED)
     return path
 
 
@@ -259,7 +262,14 @@ def javascript():
         "__TOCOLO_LIGHT_WASM__", base64.b64encode(u_binary).decode()
     )
     template = (ROOT / "examples/playground.html").read_text()
-    examples = (ROOT / "examples/samples.json").read_text().replace("<", r"\u003c")
+    examples = (
+        (ROOT / "examples/samples.json")
+        .read_text()
+        .replace("<", r"\u003c")
+        .replace(">", r"\u003e")
+        .replace("\u2028", r"\u2028")
+        .replace("\u2029", r"\u2029")
+    )
     html = template.replace("/* __ENGINE__ */", browser + js).replace(
         "/* __SAMPLES__ */ []", examples
     )

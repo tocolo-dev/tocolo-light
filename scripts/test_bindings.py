@@ -35,6 +35,7 @@ def c():
             f"-std={std}",
             "-Wall",
             "-Wextra",
+            "-Wpedantic",
             "-Werror",
             "-Ibindings/include",
             "-Ibindings/cpp",
