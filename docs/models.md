@@ -10,7 +10,7 @@ names, 1-word provider shorthands, and provider prefixes).
 
 1. **Zero-argument `universal` default**: calling `tokens(text)` or
    `estimate(text)` (or passing `"universal"` / `"auto"`) scores against the
-   build-time median of 10 frontier families — **8.87% WAPE** on untouched
+   build-time median of 10 frontier families — **8.85% WAPE** on untouched
    `policy19/everyday` (versus 34.20% for `chars / 4`).
 2. **Strict resolution (`Estimator::new`)**: case-insensitive exact match on
    any full model ID, family name, `"universal"`/`"auto"`, or 1-word shorthand

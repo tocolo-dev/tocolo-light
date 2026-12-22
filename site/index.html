@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Tocolo Light — Fast Offline Token Estimation</title>
-<meta name="description" content="Model-aware and universal offline token estimation: 1.2%–2.8% error, 19x–337x faster than BPE, zero runtime dependencies, 10 languages.">
+<meta name="description" content="Model-aware and universal offline token estimation: 1.2%–2.7% error, 19x–337x faster than BPE, zero runtime dependencies, 10 languages.">
 <style>
 :root {
   --bg:#f4f7f5; --surface:#ffffff; --soft:#ebf1ee; --ink:#10201a; --muted:#51635b;
@@ -137,7 +137,7 @@ footer {
   <div class="hero">
     <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
     <h1>Token estimation that beats <code>chars / 4</code> by 4×–15×, at nanosecond speed.</h1>
-    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.6 MiB Rust crate, 624 KiB edge WASM (<code>493 KiB</code> gz for Cloudflare Workers), 7.06 MiB full synchronous WASM, and bindings for 10 languages.</p>
+    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.6 MiB Rust crate, 642 KiB edge WASM (<code>495 KiB</code> gz for Cloudflare Workers), 7.12 MiB full synchronous WASM, and bindings for 10 languages.</p>
     <div class="actions">
       <a class="btn primary" href="./playground.html">Open 5-Tab Offline Playground</a>
       <a class="btn" href="#quickstart">Get Started</a>
@@ -145,10 +145,10 @@ footer {
   </div>
 
   <div class="stats">
-    <div class="stat"><strong>2.18% – 2.76%</strong><span>Held-out WAPE across all 26 families (vs 34.2% for chars/4)</span></div>
+    <div class="stat"><strong>1.93% – 2.66%</strong><span>Held-out WAPE across all 26 families (vs 34.2% for chars/4)</span></div>
     <div class="stat"><strong>19× – 337×</strong><span>Faster than exact BPE (258 ns everyday, 2.36 µs longform)</span></div>
     <div class="stat"><strong>1.7 ns / 25 ns</strong><span>O(1) Stream::resume and O(1) Fragment::join prompt splicing</span></div>
-    <div class="stat"><strong>624 KiB</strong><span>Sub-500 KiB gz edge WASM (493 KiB gz, 512 KiB L2) · 3.6 MiB crate</span></div>
+    <div class="stat"><strong>642 KiB</strong><span>Sub-500 KiB gz edge WASM (495 KiB gz, 512 KiB L2) · 3.6 MiB crate</span></div>
   </div>
 
   <section id="quickstart">
@@ -172,11 +172,11 @@ footer {
           <tr><th>Benchmark</th><th>Error (WAPE)</th><th>First-Pass</th><th>Warm</th><th>Speedup vs Exact</th></tr>
         </thead>
         <tbody>
-          <tr><td><strong>Everyday (13,169 texts, 19 exact)</strong></td><td class="num">2.76% (max 3.15%)</td><td class="num">284 ns</td><td class="num">258 ns</td><td class="num">19.4× – 21.1×</td></tr>
-          <tr><td><strong>Everyday — Universal (no model)</strong></td><td class="num">8.87% (chars/4: 34.2%)</td><td class="num">283 ns</td><td class="num">255 ns</td><td class="num">~20×</td></tr>
-          <tr><td><strong>Longform (309 docs, 19 exact)</strong></td><td class="num">2.18% (Bal: 1.93%)</td><td class="num">2.69 µs</td><td class="num">2.36 µs</td><td class="num">286× – 337×</td></tr>
+          <tr><td><strong>Everyday (13,169 texts, 19 exact)</strong></td><td class="num">2.66% (max 3.07%)</td><td class="num">284 ns</td><td class="num">258 ns</td><td class="num">19.4× – 21.1×</td></tr>
+          <tr><td><strong>Everyday — Universal (no model)</strong></td><td class="num">8.85% (chars/4: 34.2%)</td><td class="num">283 ns</td><td class="num">255 ns</td><td class="num">~20×</td></tr>
+          <tr><td><strong>Longform (309 docs, 19 exact)</strong></td><td class="num">1.93% (Bal: 1.69%)</td><td class="num">2.69 µs</td><td class="num">2.36 µs</td><td class="num">286× – 337×</td></tr>
           <tr><td><strong>Longform — 7 closed-source proxies</strong></td><td class="num">0.83% – 2.38%</td><td class="num">2.69 µs</td><td class="num">2.36 µs</td><td class="num">286× – 337×</td></tr>
-          <tr><td><strong>Agent coding / search transcripts</strong></td><td class="num">1.31% / 1.22%</td><td class="num">3.58 µs / 10.7 µs</td><td class="num">3.03 µs / 9.50 µs</td><td class="num">65× – 203×</td></tr>
+          <tr><td><strong>Agent coding / search transcripts</strong></td><td class="num">1.27% / 1.21%</td><td class="num">3.58 µs / 10.7 µs</td><td class="num">3.03 µs / 9.50 µs</td><td class="num">65× – 203×</td></tr>
           <tr><td><strong>Stream::resume / 3-way Fragment::join</strong></td><td class="num">bit-exact w/ Full</td><td class="num">—</td><td class="num">1.7 ns / 25.0 ns</td><td class="num">O(1) constant</td></tr>
         </tbody>
       </table>
@@ -188,7 +188,7 @@ footer {
     <div class="cards">
       <div class="card">
         <h3>Drop-in Universal + 26 Families</h3>
-        <p>Call <code>tokens(text)</code> with zero arguments for a 10-frontier median (8.87% error vs 34.2% for <code>chars / 4</code>), or pass any shorthand (<code>"gpt"</code>, <code>"claude"</code>, <code>"gemini"</code>) or full model ID for 1.2%–2.8% accuracy.</p>
+        <p>Call <code>tokens(text)</code> with zero arguments for a 10-frontier median (8.85% error vs 34.2% for <code>chars / 4</code>), or pass any shorthand (<code>"gpt"</code>, <code>"claude"</code>, <code>"gemini"</code>) or full model ID for 1.2%–2.7% accuracy.</p>
       </div>
       <div class="card">
         <h3>O(1) Streaming, Resume &amp; Splicing</h3>
@@ -240,7 +240,7 @@ img = tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")
 assert img.total == 3000`,
   "JS / TS": `import { Estimator, MediaEstimator, tokens } from "tocolo-light";
 
-// Synchronous in Node AND browsers (7.06 MiB WASM, zero async init):
+// Synchronous in Node AND browsers (7.12 MiB WASM, zero async init):
 const quick = tokens("hello world");
 
 const est = new Estimator("claude");

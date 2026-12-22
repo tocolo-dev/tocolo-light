@@ -74,9 +74,9 @@ raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.to
 invalid { TocoloLight::MediaEstimator.new("o200k") }
 tr = TocoloLight.tokens_range("hello world 中文🚀")
 raise "tokens_range failed" unless tr.low > 0 && tr.low <= tr.median && tr.median <= tr.high
-cks = o.chunks("one two three four five six seven eight", 4, boundary: :word)
-raise "chunks failed" unless cks.length >= 2 && cks.join == "one two three four five six seven eight"
-ov_cks = o.chunks("one two three four five six seven eight", 4, overlap_tokens: 2, boundary: :word)
+cks = o.chunks("one two three four five six seven eight nine ten", 4, boundary: :word)
+raise "chunks failed" unless cks.length >= 2 && cks.join == "one two three four five six seven eight nine ten"
+ov_cks = o.chunks("one two three four five six seven eight nine ten", 4, overlap_tokens: 2, boundary: :word)
 raise "overlap chunks failed" unless ov_cks.length > cks.length
 raise "empty batch failed" unless o.tokens_batch([]).empty?
 raise "batch failed" unless o.tokens_batch(["hello world", "fn main() {}", ""]) == [2, o.tokens("fn main() {}"), 0]

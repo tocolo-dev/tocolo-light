@@ -134,6 +134,11 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    OVERLAP_START_VALID_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_overlap_start_valid_utf8"], [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
     TOKENS_RANGE_V3 = begin
       Fiddle::Function.new(LIB["tocolo_light_v3_tokens_range"], [INT, PTR, LEN, PTR], INT)
     rescue Fiddle::DLError
@@ -344,7 +349,11 @@ module TocoloLight
           break if pos + cut >= total
           step = cut
           if eff_overlap.positive?
-            st2 = Native::PREFIX_AT_VALID_V3.call(@id, base + pos, cut, max_tokens - eff_overlap, b_idx, output)
+            st2 = if Native::OVERLAP_START_VALID_V3
+                    Native::OVERLAP_START_VALID_V3.call(@id, base + pos, cut, eff_overlap, b_idx, output)
+                  else
+                    Native::PREFIX_AT_VALID_V3.call(@id, base + pos, cut, max_tokens - eff_overlap, b_idx, output)
+                  end
             raise ArgumentError, "Invalid UTF-8 text" unless st2.zero?
             step = output[0, 8].unpack1("Q")
             if step.zero?
@@ -405,6 +414,8 @@ module TocoloLight
 
     def chat_tokens(messages)
       per_msg, per_name, primer = chat_overhead
+      role_cache = {}
+      parts = []
       total = 0
       count = 0
       messages.each do |msg|
@@ -412,10 +423,21 @@ module TocoloLight
         content = msg[:content] || msg["content"] || ""
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         count += 1
-        total += per_msg + tokens(role) + tokens(content)
-        total += per_name + tokens(name) unless name.nil?
+        rt = role_cache[role]
+        if rt.nil?
+          rt = tokens(role)
+          role_cache[role] = rt
+        end
+        total += per_msg + rt
+        parts << content
+        unless name.nil?
+          total += per_name
+          parts << name
+        end
       end
-      total += primer if count.positive?
+      return 0 if count.zero?
+      total += primer
+      tokens_batch(parts).each { |c| total += c }
       total
     end
   end

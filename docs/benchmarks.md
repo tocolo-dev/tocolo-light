@@ -63,8 +63,8 @@ payload (`Selective` mode):
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tocolo-light` (all 26 + universal + v1 + media) | `7.11 MiB` / `4.50 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`651 KiB` / `496.6 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.12 MiB` / `4.52 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`641.6 KiB` / `495.4 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
@@ -75,13 +75,15 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | Python Operation | Portable `ctypes` | `cp310-abi3` C Accelerator | Speedup |
 | --- | ---: | ---: | ---: |
 | `est.tokens(224 B)` | 941 ns | **234 ns** | **4.0×** |
+| `est.tokens_batch(1,000 × short)` | 392.5 ns/item (`2.16×` vs loop) | **86.1 ns/item** | **4.6×** |
 | `est.tokens_batch(1,000 × 224 B)` | 0.91 ms | **0.13 ms** (7.7M/s) | **7.0×** |
 | `tokens_range(224 B)` (11 profiles) | 2.44 µs | **1.74 µs** | **1.4×** |
 | `stream.push(2 KiB)` | 1,269 ns | **633 ns** | **2.0×** |
 | `stream.push(short)` | 876.5 ns | **70.5 ns** | **12.4×** |
 | `frag.join(b).averaged_tokens()` | 759.3 ns | **181.6 ns** | **4.2×** |
-| `chunks(56 KiB, max=512, overlap=64, word)` | — | **63.4 µs** | Zero-copy C `overlap_v3` (`2.24×–4.46×` vs `raw[pos:]`) |
-| `chat_tokens(50 messages)` | — | **19.3 µs** | Role-cached + `tokens_batch` (`3.74×` faster) |
+| `chunks(256 KiB, max=512, overlap=64, word)` | — | **148.4 µs** | Single-pass C `overlap_start` (`7.05×` vs `raw[pos:]`) |
+| `chat_tokens(50 messages)` | **32.6 µs** (`1.94×` batched) | **12.5 µs** | Role-cached + `dict` fast-path + `tokens_batch` (`6.3×`) |
+| `fit_messages(50 messages, all / bud=500)` | **40.1 µs** / **21.9 µs** | **14.9 µs** / **6.0 µs** | Exponential `8→16→32` chunk-batch (`ctypes`); direct role cache (`abi3`) |
 
 ### Multi-Language `tokens_batch` Throughput (2,000 Short Prompts, Apple Silicon)
 
@@ -99,10 +101,10 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 
 | Binding | `short<=128B` Single → Batch | Speedup | `mixed/lines 1k` Single → Batch | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| **Rust** | `761 → 441 ns/item` (`40 ns/model`) | **1.73×** | `2,384 → 1,808 ns/item` | **1.32×** |
+| **Rust** | `523 → 380 ns/item` (`35 ns/model`) | **1.38×** | `2,952 → 2,480 ns/item` | **1.19×** |
 | **Swift (C ABI)** | `528 → 365 ns/item` (`33 ns/model`) | **1.44×** | `2,167 → 1,856 ns/item` | **1.17×** |
 | **Go (cgo)** | `615 → 376 ns/item` (`34 ns/model`) | **1.64×** | `2,266 → 1,920 ns/item` | **1.18×** |
-| **Node v22 (WASM)** | `963 → 537 ns/item` (`49 ns/model`) | **1.79×** | `3,195 → 3,171 ns/item` | **1.01×** |
+| **Node v22 (WASM)** | `909 → 537 ns/item` (`49 ns/model`) | **1.69×** | `3,237 → 2,641 ns/item` | **1.23×** |
 | **Browser Chrome 159 (WASM)** | `952 → 641 ns/item` (`58 ns/model`) | **1.49×** | `3,233 → 3,300 ns/item` | **0.98×** |
 | **Python `abi3`** | `903 → 642 ns/item` (`58 ns/model`) | **1.41×** | `2,580 → 2,163 ns/item` | **1.19×** |
 | **JVM (Java/Kotlin JNA)** | `3,094 → 709 ns/item` (`64 ns/model`) | **4.37×** | `5,859 → 3,090 ns/item` | **1.90×** |
@@ -113,23 +115,24 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 
 | Binding | `chunks` (`ov=0`) | `chunks` (`ov=64`, Word) | Notes |
 | --- | ---: | ---: | --- |
-| **Python `abi3`** | **94.8 µs** (`6.05×` faster) | **234.7 µs** (`4.46×` faster) | Offset `prefix_v3` + C `overlap_v3`; `chat_tokens(50)` **19.3 µs** (`3.74×`) |
-| **Go (cgo)** | **103.3 µs** (`2.97×` faster) | **200.0 µs** (`2.24×` faster) | Single `utf8.ValidString` + zero-copy `valid_utf8` slices |
-| **Swift (C ABI)** | **120.4 µs** (`3.20×` faster) | **225.5 µs** (`2.33×` faster) | Single `withUTF8` pointer arithmetic |
-| **Node v22 (WASM)** | **157.9 µs** (`7.42×` faster) | **397.5 µs** (`24.3×` faster) | Windowed WASM slices + in-WASM overlap; `truncate(56 KiB)` **1.5 µs** (`6.3×`); `chatTokens(50)` **7.0 µs** (`1.94×`) |
-| **Ruby (Fiddle)** | **164.1 µs** (`3.02×` faster) | **347.0 µs** (`2.39×` faster) | Single UTF-8 check + `Fiddle::Pointer + pos` |
-| **Browser Chrome 159 (WASM)** | **280.0 µs** | **510.0 µs** | Same windowed zero-copy WASM engine (`63.3 µs` on 56 KiB) |
-| **JVM (Java/Kotlin JNA)** | **864.3 µs** (`4.20×` faster) | **1.27 ms** (`2.71×` faster) | Single JNA `Memory` buffer + `mem.share(pos, rem)` |
+| **Go (cgo)** | **103.3 µs** (`2.97×` faster) | **133.5 µs** (`3.36×` faster) | Single `utf8.ValidString` + C ABI `overlap_start` |
+| **Swift (C ABI)** | **120.4 µs** (`3.20×` faster) | **137.6 µs** (`3.82×` faster) | Single `withUTF8` pointer arithmetic + `overlap_start` |
+| **Python `abi3`** | **94.8 µs** (`6.05×` faster) | **148.4 µs** (`7.05×` faster) | Offset `prefix_v3` + C `overlap_start`; `chat_tokens(50)` **12.5 µs** (`6.3×`) |
+| **Node v22 (WASM)** | **157.9 µs** (`7.42×` faster) | **247.4 µs** (`39.1×` faster) | Windowed WASM slices + in-WASM `overlap_start`; `truncate(56 KiB)` **1.5 µs**; `chatTokens(50)` **7.0 µs**; `fitMessages(50)` **12.1 µs** |
+| **Ruby (Fiddle)** | **164.1 µs** (`3.02×` faster) | **~240 µs** (exact `overlap_start`) | Single UTF-8 check + `Fiddle::Pointer + pos`; `chat_tokens(50)` **32.1 µs** (`3.72×`) |
+| **Browser Chrome 159 (WASM)** | **280.0 µs** | **~340 µs** (exact `overlap_start`) | Same windowed zero-copy WASM engine (`63.3 µs` on 56 KiB) |
+| **JVM (Java/Kotlin JNA)** | **864.3 µs** (`4.20×` faster) | **~950 µs** (exact `overlap_start`) | Single JNA `Memory` buffer + `mem.share`; `chatTokens(50)` **36.0 µs** (`7.01×`) |
+| **C++17** | — | Single-pass `overlap_start` | Stack role-cached + 256-slot tiled `chat_tokens(50)` **4.72 µs** (`1.15×`) |
 
 ## Distribution Footprints
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 peel-deduplicated 4-way SWAR `Words128K` + `Four64 Res32K+Shrink(100)` + `ShortTri32 Shrink(200)` + pre-paged `TLR1` `src/runs.bin`) |
+| Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 peel-deduplicated 4-way SWAR `Words128K` + `Four64 Res32K+Shrink(100)` + post-peel co-adapted `ShortTri32` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
-| Full `v1 + v3` Browser/Node WASM | **7.11 MiB** (`4.50 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **651 KiB** (`496.6 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Full `v1 + v3` Browser/Node WASM | **7.12 MiB** (`4.52 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **641.6 KiB** (`495.4 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
 | Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`320.3 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 

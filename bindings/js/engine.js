@@ -418,6 +418,7 @@ class Estimator {
     const isAscii = totalBytes === text.length;
     const effOverlap = Math.min(overlapTokens, Math.max(0, maxTokens - 1));
     const hasAt = typeof wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8 === "function";
+    const hasOverlap = typeof wasm.tocolo_light_v3_overlap_start_valid_utf8 === "function";
     const isAsciiWs = (c) => c === 32 || (c >= 9 && c <= 13);
     let pos = 0;
     while (pos < totalBytes) {
@@ -458,6 +459,11 @@ class Estimator {
               nextPos = totalBytes;
             } else if (effOverlap === 0) {
               nextPos = pos + cut;
+            } else if (hasOverlap) {
+              const oCode = wasm.tocolo_light_v3_overlap_start_valid_utf8(
+                this.#id, scratch + 16, cut, BigInt(effOverlap), bCode, scratch);
+              if (oCode) throw new TypeError("Expected valid UTF-8");
+              nextPos = pos + view.getUint32(0, true);
             } else {
               const lead0 = bytes[0];
               const minStep = lead0 < 0x80 ? 1 : lead0 < 0xe0 ? 2 : lead0 < 0xf0 ? 3 : 4;
@@ -677,9 +683,21 @@ class Estimator {
       return { keptLeading: 0, dropStart: 0, dropEnd: 0, droppedCount: 0, keptCount: 0, totalTokens: 0 };
     }
     const oh = this.chatOverhead();
+    const roleCache = new Map();
+    const roleCost = (role) => {
+      if (typeof role === "string") {
+        let rt = roleCache.get(role);
+        if (rt === undefined) {
+          rt = this.#count(role, false);
+          roleCache.set(role, rt);
+        }
+        return rt;
+      }
+      return this.#count(role, false);
+    };
     const costOf = (m) => {
       if (!m || typeof m !== "object") throw new TypeError("Expected message object");
-      let c = oh.perMessage + this.#count(m.role ?? "", false) + this.#count(m.content ?? "", false);
+      let c = oh.perMessage + roleCost(m.role ?? "") + this.#count(m.content ?? "", false);
       if (m.name !== undefined && m.name !== null) c += oh.perName + this.#count(m.name, false);
       return c;
     };
@@ -694,12 +712,53 @@ class Estimator {
     }
     let dropEnd = n;
     if (keptLeading === pinned) {
-      for (let i = n - 1; i >= pinned; i--) {
-        const c = costOf(list[i]);
-        const nxt = total === 0 ? oh.replyPrimer + c : total + c;
-        if (nxt > maxTokens) break;
-        total = nxt;
-        dropEnd = i;
+      let chunk = 8;
+      let hi = n;
+      let stopped = false;
+      while (hi > pinned && !stopped) {
+        const lo = Math.max(pinned, hi - chunk);
+        const parts = [];
+        const baseCosts = [];
+        const hasName = [];
+        let invalidAt = -1;
+        for (let i = hi - 1; i >= lo; i--) {
+          const m = list[i];
+          if (!m || typeof m !== "object") {
+            invalidAt = i;
+            break;
+          }
+          const role = m.role ?? "";
+          const content = m.content ?? "";
+          const name = m.name;
+          let base = oh.perMessage + roleCost(role);
+          parts.push(content);
+          if (name !== undefined && name !== null) {
+            base += oh.perName;
+            parts.push(name);
+            hasName.push(true);
+          } else {
+            hasName.push(false);
+          }
+          baseCosts.push(base);
+        }
+        const counts = parts.length > 0 ? this.tokensBatch(parts) : [];
+        let pi = 0;
+        for (let k = 0; k < baseCosts.length; k++) {
+          let c = baseCosts[k] + counts[pi++];
+          if (hasName[k]) c += counts[pi++];
+          const nxt = total === 0 ? oh.replyPrimer + c : total + c;
+          if (nxt > maxTokens) {
+            stopped = true;
+            break;
+          }
+          total = nxt;
+          dropEnd = hi - 1 - k;
+        }
+        if (!stopped && invalidAt >= 0) {
+          throw new TypeError("Expected message object");
+        }
+        hi = lo;
+        if (chunk < 32) chunk <<= 1;
       }
     }
     const droppedCount = Math.max(0, dropEnd - keptLeading);
@@ -1003,7 +1062,8 @@ function tokensRange(text, mode = "selective") {
     throw new Error("WebAssembly module was built without tokensRange support");
   }
   const totalBytes = write(text);
-  const outOff = (totalBytes + 7) & ~7;
+  const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+  const outOff = ((totalBytes + 7) & ~7) + baseOff;
   reserve(outOff + 32);
   const fn = typeof text === "string"
     ? wasm.tocolo_light_v3_tokens_range_valid_utf8
@@ -1012,11 +1072,11 @@ function tokensRange(text, mode = "selective") {
     const code = fn(m, scratch + 16, totalBytes, scratch + 16 + outOff);
     if (code === -2) throw new TypeError("Expected valid UTF-8");
     if (code) throw new RangeError("Invalid Tocolo Light arguments");
-    const rView = new DataView(wasm.memory.buffer, scratch + 16 + outOff, 24);
+    const i = (outOff - baseOff) >>> 2;
     return {
-      low: rView.getUint32(0, true) + rView.getUint32(4, true) * 4294967296,
-      median: rView.getUint32(8, true) + rView.getUint32(12, true) * 4294967296,
-      high: rView.getUint32(16, true) + rView.getUint32(20, true) * 4294967296,
+      low: u32[i] + u32[i + 1] * 4294967296,
+      median: u32[i + 2] + u32[i + 3] * 4294967296,
+      high: u32[i + 4] + u32[i + 5] * 4294967296,
     };
   } finally {
     bytes.fill(0, 0, outOff + 24);
@@ -1105,14 +1165,13 @@ function mediaProfileName(id) {
   return decoder.decode(data.subarray(0, data.indexOf(0)));
 }
 
-function readMediaCounts(code) {
+function readMediaCounts(code, baseOff) {
   if (code === -7) throw new RangeError("Media token count overflow");
   if (code !== 0) throw new RangeError("Unsupported or invalid media request");
-  const mView = new DataView(wasm.memory.buffer, scratch + 16, 32);
-  const image = mView.getUint32(0, true) + mView.getUint32(4, true) * 4294967296;
-  const audio = mView.getUint32(8, true) + mView.getUint32(12, true) * 4294967296;
-  const video = mView.getUint32(16, true) + mView.getUint32(20, true) * 4294967296;
-  const clippedAudio = mView.getUint8(24) !== 0;
+  const image = u32[0] + u32[1] * 4294967296;
+  const audio = u32[2] + u32[3] * 4294967296;
+  const video = u32[4] + u32[5] * 4294967296;
+  const clippedAudio = bytes[baseOff + 24] !== 0;
   return {
     image,
     audio,
@@ -1145,22 +1204,24 @@ class MediaEstimator {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0 || width > 0xffffffff || height > 0xffffffff) {
       throw new RangeError("width and height must be u32 integers");
     }
-    reserve(32);
+    const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+    reserve(baseOff + 32);
     try {
-      return readMediaCounts(wasm.tocolo_light_media_image(this.#id, width, height, d, scratch + 16));
+      return readMediaCounts(wasm.tocolo_light_media_image(this.#id, width, height, d, scratch + 16 + baseOff), baseOff);
     } finally {
-      bytes.fill(0, 0, 32);
+      bytes.fill(0, baseOff, baseOff + 32);
     }
   }
   audio(frames, rate) {
     if (!Number.isInteger(frames) || !Number.isInteger(rate) || frames < 0 || rate < 0 || rate > 0xffffffff) {
       throw new RangeError("frames and rate must be non-negative integers");
     }
-    reserve(32);
+    const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+    reserve(baseOff + 32);
     try {
-      return readMediaCounts(wasm.tocolo_light_media_audio(this.#id, BigInt(frames), rate, scratch + 16));
+      return readMediaCounts(wasm.tocolo_light_media_audio(this.#id, BigInt(frames), rate, scratch + 16 + baseOff), baseOff);
     } finally {
-      bytes.fill(0, 0, 32);
+      bytes.fill(0, baseOff, baseOff + 32);
     }
   }
   video(width, height, millis, detail = "auto", soundtrack = false) {
@@ -1169,13 +1230,15 @@ class MediaEstimator {
     if (!Number.isInteger(width) || !Number.isInteger(height) || !Number.isInteger(millis) || width < 0 || height < 0 || millis < 0 || width > 0xffffffff || height > 0xffffffff) {
       throw new RangeError("width, height, and millis must be non-negative integers");
     }
-    reserve(32);
+    const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+    reserve(baseOff + 32);
     try {
       return readMediaCounts(
-        wasm.tocolo_light_media_video(this.#id, width, height, d, BigInt(millis), soundtrack ? 1 : 0, scratch + 16)
+        wasm.tocolo_light_media_video(this.#id, width, height, d, BigInt(millis), soundtrack ? 1 : 0, scratch + 16 + baseOff),
+        baseOff
       );
     } finally {
-      bytes.fill(0, 0, 32);
+      bytes.fill(0, baseOff, baseOff + 32);
     }
   }
 }

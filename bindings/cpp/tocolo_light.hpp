@@ -144,24 +144,32 @@ public:
         std::vector<std::string_view> out;
         if (max_tokens == 0 || text.empty()) return out;
         uint64_t eff_overlap = overlap_tokens < max_tokens ? overlap_tokens : max_tokens - 1;
+        const int32_t bcode = static_cast<int32_t>(boundary);
+        const uint8_t *base = reinterpret_cast<const uint8_t *>(text.data());
         size_t pos = 0;
         while (pos < text.size()) {
-            std::string_view rem = text.substr(pos);
-            size_t cut = truncate(rem, max_tokens, boundary).size();
-            auto char_len = [](std::string_view s) -> size_t {
-                uint8_t lead = static_cast<uint8_t>(s[0]);
+            size_t rem_len = text.size() - pos;
+            uint64_t raw_cut = 0;
+            // First chunk validates the entire buffer once; subsequent chunks stay O(N).
+            int32_t status = pos == 0
+                ? tocolo_light_v3_prefix_within_tokens_at(id_, base, rem_len, max_tokens, bcode, &raw_cut)
+                : tocolo_light_v3_prefix_within_tokens_at_valid_utf8(id_, base + pos, rem_len, max_tokens, bcode, &raw_cut);
+            if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
+            size_t cut = static_cast<size_t>(raw_cut);
+            if (cut == 0) {
+                uint8_t lead = base[pos];
                 size_t w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
-                return w > s.size() ? s.size() : w;
-            };
-            if (cut == 0) cut = char_len(rem);
-            std::string_view piece = rem.substr(0, cut);
-            out.push_back(piece);
+                cut = w > rem_len ? rem_len : w;
+            }
+            out.push_back(text.substr(pos, cut));
             if (pos + cut >= text.size()) break;
             size_t step = cut;
             if (eff_overlap > 0) {
-                step = truncate(piece, max_tokens - eff_overlap, boundary).size();
-                if (step == 0) step = char_len(piece);
-                if (step > cut) step = cut;
+                uint64_t adv = 0;
+                int32_t st2 = tocolo_light_v3_overlap_start_valid_utf8(
+                    id_, base + pos, cut, eff_overlap, bcode, &adv);
+                if (st2 < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
+                step = static_cast<size_t>(adv);
             }
             pos += step;
         }
@@ -209,11 +217,57 @@ public:
         ChatOverhead oh = chat_overhead();
         uint64_t total = 0;
         size_t count = 0;
+        // Small stack role cache (zero heap allocs) + L2-tiled batch for contents/names.
+        std::string_view cache_roles[8];
+        uint64_t cache_toks[8];
+        size_t cache_len = 0;
+        auto role_tokens = [&](std::string_view r) -> uint64_t {
+            for (size_t i = 0; i < cache_len; ++i) {
+                if (cache_roles[i] == r) return cache_toks[i];
+            }
+            uint64_t t = tokens(r);
+            if (cache_len < 8) {
+                cache_roles[cache_len] = r;
+                cache_toks[cache_len] = t;
+                ++cache_len;
+            }
+            return t;
+        };
+        constexpr size_t kTile = 256;
+        const uint8_t *ptrs[kTile];
+        size_t lens[kTile];
+        uint64_t counts[kTile];
+        size_t n = 0;
+        auto flush = [&]() {
+            if (n == 0) return;
+            int32_t status = tocolo_light_v3_tokens_batch(
+                id_, static_cast<int32_t>(mode_), ptrs, lens, n, counts);
+            if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+            for (size_t i = 0; i < n; ++i) total += counts[i];
+            n = 0;
+        };
+        auto push_part = [&](std::string_view sv) {
+            ptrs[n] = reinterpret_cast<const uint8_t *>(sv.data());
+            lens[n] = sv.size();
+            if (++n == kTile) flush();
+        };
         for (const auto &msg : messages) {
             ++count;
-            total += oh.per_message + tokens(msg.role) + tokens(msg.content);
-            if (!msg.name.empty()) total += oh.per_name + tokens(msg.name);
+            using Ref = decltype(*std::begin(messages));
+            if constexpr (!std::is_lvalue_reference_v<Ref>) {
+                flush();
+                total += oh.per_message + tokens(msg.role) + tokens(msg.content);
+                if (!msg.name.empty()) total += oh.per_name + tokens(msg.name);
+            } else {
+                total += oh.per_message + role_tokens(msg.role);
+                push_part(msg.content);
+                if (!msg.name.empty()) {
+                    total += oh.per_name;
+                    push_part(msg.name);
+                }
+            }
         }
+        flush();
         if (count > 0) total += oh.reply_primer;
         return total;
     }

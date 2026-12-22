@@ -370,8 +370,8 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 		}
 		step := cut
 		if effOverlap > 0 {
-			status = C.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(e.id, pointer(piece),
-				C.size_t(len(piece)), C.uint64_t(maxTokens-effOverlap), C.int32_t(boundary), &rawCut)
+			status = C.tocolo_light_v3_overlap_start_valid_utf8(e.id, pointer(piece),
+				C.size_t(len(piece)), C.uint64_t(effOverlap), C.int32_t(boundary), &rawCut)
 			if status < 0 {
 				runtime.KeepAlive(text)
 				return nil, errors.New("tocolo-light: invalid split boundary")
@@ -557,26 +557,33 @@ func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
 		return 0, nil
 	}
 	oh := e.ChatOverhead()
-	var total uint64
+	roleCache := make(map[string]uint64, 4)
+	parts := make([]string, 0, len(messages))
+	var total uint64 = uint64(oh.ReplyPrimer)
 	for _, m := range messages {
-		rt, err := e.Tokens(m.Role)
-		if err != nil {
-			return 0, err
-		}
-		ct, err := e.Tokens(m.Content)
-		if err != nil {
-			return 0, err
-		}
-		total += uint64(oh.PerMessage) + rt + ct
-		if m.Name != "" {
-			nt, err := e.Tokens(m.Name)
+		rt, ok := roleCache[m.Role]
+		if !ok {
+			var err error
+			rt, err = e.Tokens(m.Role)
 			if err != nil {
 				return 0, err
 			}
-			total += uint64(oh.PerName) + nt
+			roleCache[m.Role] = rt
+		}
+		total += uint64(oh.PerMessage) + rt
+		parts = append(parts, m.Content)
+		if m.Name != "" {
+			total += uint64(oh.PerName)
+			parts = append(parts, m.Name)
 		}
 	}
-	total += uint64(oh.ReplyPrimer)
+	counts, err := e.TokensBatch(parts)
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range counts {
+		total += c
+	}
 	return total, nil
 }
 

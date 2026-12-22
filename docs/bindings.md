@@ -32,10 +32,11 @@ the full verification matrix.
 
 Python 3.10+ with an embedded native library. Pass `--abi3` on macOS or Linux
 (with a C compiler and Python headers) to build the CPython 3.10+ stable-ABI
-accelerator wheel alongside the portable `ctypes` wheel. The `abi3` extension
-accelerates `tokens`, `tokens_batch`, `tokens_range_batch`,
-`prefix_within_tokens`, `Stream`, and `Fragment` directly via `METH_FASTCALL`
-(**70.5 ns/push** on `Stream.push`, **12.4× faster** than `ctypes`):
+accelerator wheel alongside the portable `ctypes` wheel. The `abi3` extension accelerates `tokens`, `tokens_batch`, `tokens_range_batch`,
+`prefix_within_tokens`, `overlap_start`, `Stream`, and `Fragment` directly via
+`METH_FASTCALL` (**70.5 ns/push** on `Stream.push`, **12.4× faster** than
+`ctypes`), while the portable `ctypes` fallback also batches `tokens_batch`
+through `tocolo_light_v3_tokens_batch` (`2.16×` faster than per-item calls):
 
 ```sh
 python3 scripts/package.py --only python --abi3
@@ -64,12 +65,12 @@ See [bindings/python/README.md](../bindings/python/README.md).
 Synchronous, zero-network WebAssembly for Node 18+, browsers, and edge runtimes.
 Two entrypoints ship inside the single `tocolo-light` npm package:
 
-- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.11 MiB`**
-  raw / `4.50 MiB` gz9 — cleanly under V8's 8 MiB main-thread synchronous
+- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.12 MiB`**
+  raw / `4.52 MiB` gz9 — cleanly under V8's 8 MiB main-thread synchronous
   compilation cap, so **both Node and browsers run full unified estimation
   without async init**).
 - `tocolo-light/universal`: sub-500 KiB gzipped edge-optimized `universal`-only
-  WASM (**`651 KiB` raw / `496.6 KiB` gz9** — single-`u64` inline 4-way SWAR
+  WASM (**`641.6 KiB` raw / `495.4 KiB` gz9** — single-`u64` inline 4-way SWAR
   word lookup, fits Cloudflare Workers Free Tier's `1 MiB` compressed limit with
   >50% headroom).
 
@@ -130,8 +131,9 @@ int main() {
 ```
 
 The C ABI preserves every `tocolo_light_v1_*` symbol untouched alongside
-`tocolo_light_v3_*` (estimation, `prefix_within_tokens`, `stream_*`,
-`fragment_*`, `chat_overhead`) and `tocolo_light_media_*`.
+`tocolo_light_v3_*` (estimation, `tokens_batch`, `tokens_range[_batch]`,
+`prefix_within_tokens`, `overlap_start`, `stream_*`, `fragment_*`,
+`chat_overhead`) and `tocolo_light_media_*`.
 
 ## Go
 

@@ -252,8 +252,8 @@ public struct Estimator: Sendable {
                 var step = cut
                 if effOverlap > 0 {
                     var rawStep: UInt64 = 0
-                    let st2 = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                        id, base + pos, cut, maxTokens - effOverlap, boundary.rawValue, &rawStep)
+                    let st2 = tocolo_light_v3_overlap_start_valid_utf8(
+                        id, base + pos, cut, effOverlap, boundary.rawValue, &rawStep)
                     guard st2 == 0 else { throw LightError.incompatibleLibrary }
                     step = Int(rawStep)
                     if step == 0 {
@@ -289,14 +289,30 @@ public struct Estimator: Sendable {
     public func chatTokens(_ messages: [Message]) throws -> UInt64 {
         if messages.isEmpty { return 0 }
         let oh = chatOverhead()
-        var total: UInt64 = 0
+        var roleCache: [String: UInt64] = [:]
+        roleCache.reserveCapacity(4)
+        var parts: [String] = []
+        parts.reserveCapacity(messages.count)
+        var total: UInt64 = UInt64(oh.replyPrimer)
         for msg in messages {
-            total += UInt64(oh.perMessage) + (try tokens(msg.role)) + (try tokens(msg.content))
+            let rt: UInt64
+            if let cached = roleCache[msg.role] {
+                rt = cached
+            } else {
+                rt = try tokens(msg.role)
+                roleCache[msg.role] = rt
+            }
+            total += UInt64(oh.perMessage) + rt
+            parts.append(msg.content)
             if let name = msg.name {
-                total += UInt64(oh.perName) + (try tokens(name))
+                total += UInt64(oh.perName)
+                parts.append(name)
             }
         }
-        return total + UInt64(oh.replyPrimer)
+        for c in try tokensBatch(parts) {
+            total += c
+        }
+        return total
     }
 }
 

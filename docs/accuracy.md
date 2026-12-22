@@ -17,15 +17,15 @@ both `policy19/everyday` and `policy19/longform`:
 
 | Panel / Workload | Texts | Mode | Exact 19 WAPE | Proxy 7 WAPE | `chars / 4` WAPE |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `policy19/everyday` | 13,169 | **`Selective`** (default) | **2.76%** (max 3.15%) | **2.71%** (7/7 ≤5%) | 34.20% |
-| `policy19/everyday` | 13,169 | `Fast` | **3.07%** (19/19 ≤5%) | **3.02%** (7/7 ≤5%) | 34.20% |
-| `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **8.87%** | **9.66%** | 34.20% |
-| `policy19/longform` | 309 | **`Selective`** (default) | **2.18%** (max 3.10%) | **1.66%** (7/7 ≤5%*) | 63.42% |
-| `policy19/longform` | 309 | `Balanced` | **1.93%** (96.0% w5) | **1.54%** (7/7 ≤5%*) | 63.42% |
-| `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.86%** | — | 63.42% |
-| Agent `coding/rec` | 192 | `Selective` / `Full` | **1.31%** / **0.44%** | — | — |
-| Agent `search/rec` | 192 | `Selective` | **1.22%** (0 >10%) | — | — |
-| Agent `code/plain` | 192 | `Selective` | **1.78%** | — | — |
+| `policy19/everyday` | 13,169 | **`Selective`** (default) | **2.66%** (max 3.07%, 70.9% w5) | **2.56%** (7/7 ≤5%) | 34.20% |
+| `policy19/everyday` | 13,169 | `Fast` | **3.01%** (19/19 ≤5%) | **2.95%** (7/7 ≤5%) | 34.20% |
+| `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **8.85%** | **9.64%** | 34.20% |
+| `policy19/longform` | 309 | **`Selective`** (default) | **1.93%** (max 2.95%, 93.6% w5) | **1.98%** (7/7 ≤5%*) | 63.42% |
+| `policy19/longform` | 309 | `Balanced` | **1.69%** (96.7% w5) | **1.78%** (7/7 ≤5%*) | 63.42% |
+| `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.66%** | — | 63.42% |
+| Agent `coding/rec` | 192 | `Selective` / `Full` | **1.27%** / **0.44%** | — | — |
+| Agent `search/rec` | 192 | `Selective` | **1.21%** (0 >10%) | — | — |
+| Agent `code/plain` | 192 | `Selective` | **1.68%** | — | — |
 
 *\*`grok` (`grok-4.7`) scores **2.38% WAPE (`+0.46%` bias)** on
 `policy19/longform` and **3.50%** on `policy19/everyday` against live
@@ -37,8 +37,8 @@ When no model is supplied (`tokens(text)`), Tocolo Light uses the build-time
 median of 10 frontier families (`Profile::Universal`). Because real tokenizers
 such as `cl100k`, `o200k`, `gemma4`, and `qwen3` inherently disagree by 20–40%
 on CJK, emoji, and code, the theoretical single-number cross-model Oracle floor
-on `policy19/everyday` is ~8.1%. `Universal` achieves **8.87% WAPE** (within
-0.8% of the Oracle floor and nearly **4× more accurate** than `chars / 4`).
+on `policy19/everyday` is ~8.0%. `Universal` achieves **8.85% WAPE** (within
+0.85% of the Oracle floor and nearly **4× more accurate** than `chars / 4`).
 
 ## Individual-Text Risk & Hard Limits
 

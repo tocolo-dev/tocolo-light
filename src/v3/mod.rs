@@ -373,17 +373,36 @@ impl Estimator {
 
     /// Estimate raw-text tokens without allocating or constructing token IDs.
     pub fn tokens(self, text: &str) -> u64 {
-        let b = text.as_bytes();
-        if b.is_empty() {
+        let n = text.len();
+        if n == 0 {
             return 0;
         }
-        let f = FamTables::for_profile(self.profile);
         match self.mode {
-            Mode::Tiny => score_fast(text, self.profile, &f, 512),
-            Mode::Fast => score_fast(text, self.profile, &f, 2048),
-            Mode::Selective => score_main(text, self.profile, &f, false),
-            Mode::Balanced => score_main(text, self.profile, &f, true),
-            Mode::Full => score_full(text, self.profile, &f),
+            Mode::Selective => {
+                if n <= SHORT {
+                    score_main_short(text, self.profile)
+                } else if n <= SHORT_SELECTIVE {
+                    score_main_short_256(text, self.profile)
+                } else if n <= MEDIUM_TRI {
+                    score_main_medium(text, self.profile)
+                } else {
+                    score_main_long(text, self.profile, false)
+                }
+            }
+            Mode::Balanced => {
+                if n <= SHORT {
+                    score_main_short(text, self.profile)
+                } else if n <= SHORT_BALANCED {
+                    score_main_short_256(text, self.profile)
+                } else if n <= MEDIUM_TRI {
+                    score_main_medium(text, self.profile)
+                } else {
+                    score_main_long(text, self.profile, true)
+                }
+            }
+            Mode::Tiny => score_fast(text, self.profile, 512),
+            Mode::Fast => score_fast(text, self.profile, 2048),
+            Mode::Full => score_full(text, self.profile),
         }
     }
 
@@ -400,7 +419,6 @@ impl Estimator {
         if count == 0 {
             return 0;
         }
-        let f = FamTables::for_profile(self.profile);
         let texts = &texts[..count];
         let out = &mut out[..count];
         match self.mode {
@@ -423,8 +441,10 @@ impl Estimator {
                         let n = s.len();
                         if n == 0 {
                             *dst = 0;
+                        } else if n <= SHORT {
+                            *dst = score_main_short(s, self.profile);
                         } else if n <= short_cap {
-                            *dst = score_main_short(s, self.profile, &f, balanced);
+                            *dst = score_main_short_256(s, self.profile);
                         }
                     }
                     // Pass 2: medium (`short_cap < n <= 512`), keeping TRIS + Pair2 + Four64 hot.
@@ -432,14 +452,14 @@ impl Estimator {
                         let s = item.as_ref();
                         let n = s.len();
                         if n > short_cap && n <= MEDIUM_TRI {
-                            *dst = score_main_medium(s, self.profile, &f);
+                            *dst = score_main_medium(s, self.profile);
                         }
                     }
                     // Pass 3: long (`n > 512`), keeping only the 192 KiB core hot in L1D/L2.
                     for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
                         let s = item.as_ref();
                         if s.len() > MEDIUM_TRI {
-                            *dst = score_main_long(s, self.profile, &f, balanced);
+                            *dst = score_main_long(s, self.profile, balanced);
                         }
                     }
                     off = end;
@@ -451,7 +471,7 @@ impl Estimator {
                     *dst = if s.is_empty() {
                         0
                     } else {
-                        score_fast(s, self.profile, &f, 512)
+                        score_fast(s, self.profile, 512)
                     };
                 }
             }
@@ -461,7 +481,7 @@ impl Estimator {
                     *dst = if s.is_empty() {
                         0
                     } else {
-                        score_fast(s, self.profile, &f, 2048)
+                        score_fast(s, self.profile, 2048)
                     };
                 }
             }
@@ -471,7 +491,7 @@ impl Estimator {
                     *dst = if s.is_empty() {
                         0
                     } else {
-                        score_main(s, self.profile, &f, false)
+                        score_main(s, self.profile, false)
                     };
                 }
             }
@@ -481,7 +501,7 @@ impl Estimator {
                     *dst = if s.is_empty() {
                         0
                     } else {
-                        score_main(s, self.profile, &f, true)
+                        score_main(s, self.profile, true)
                     };
                 }
             }
@@ -491,7 +511,7 @@ impl Estimator {
                     *dst = if s.is_empty() {
                         0
                     } else {
-                        score_full(s, self.profile, &f)
+                        score_full(s, self.profile)
                     };
                 }
             }
@@ -756,6 +776,80 @@ impl Estimator {
         raw
     }
 
+    /// Compute the UTF-8 byte advance within `chunk` (`[first_char_len, chunk.len()]`)
+    /// so the trailing overlap `&chunk[advance..]` fits within `overlap_tokens`
+    /// ([`Mode::Full`]), snapping forward to a clean word start when `boundary != Char`.
+    ///
+    /// Runs in a single O(overlap_bytes) reverse parity-split pass with zero allocations.
+    pub fn chunk_overlap_advance(
+        self,
+        chunk: &str,
+        overlap_tokens: u64,
+        boundary: SplitBoundary,
+    ) -> usize {
+        let cut = chunk.len();
+        if cut == 0 || overlap_tokens == 0 {
+            return cut;
+        }
+        let min_step = chunk.chars().next().map_or(1, char::len_utf8);
+        if min_step >= cut {
+            return cut;
+        }
+        let mut next_start = overlap_start(chunk, self.profile, min_step, overlap_tokens);
+        if next_start < cut && boundary != SplitBoundary::Char {
+            let b = chunk.as_bytes();
+            let prev_ws = if b[next_start - 1] < 0x80 {
+                b[next_start - 1].is_ascii_whitespace()
+            } else {
+                chunk[..next_start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace)
+            };
+            if !prev_ws {
+                let mut ws = next_start;
+                while ws < cut {
+                    let c = b[ws];
+                    if c < 0x80 {
+                        if c.is_ascii_whitespace() {
+                            while ws < cut && b[ws] < 0x80 && b[ws].is_ascii_whitespace() {
+                                ws += 1;
+                            }
+                            if ws < cut {
+                                if b[ws] >= 0x80 {
+                                    if let Some((off, _)) = chunk[ws..]
+                                        .char_indices()
+                                        .find(|(_, ch)| !ch.is_whitespace())
+                                    {
+                                        next_start = ws + off;
+                                    }
+                                } else {
+                                    next_start = ws;
+                                }
+                            }
+                            break;
+                        }
+                        ws += 1;
+                    } else {
+                        if let Some((off, ch)) =
+                            chunk[ws..].char_indices().find(|(_, c)| c.is_whitespace())
+                        {
+                            let after_ws = ws + off + ch.len_utf8();
+                            if let Some((off2, _)) = chunk[after_ws..]
+                                .char_indices()
+                                .find(|(_, c)| !c.is_whitespace())
+                            {
+                                next_start = after_ws + off2;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        next_start.max(min_step)
+    }
+
     /// Return the longest UTF-8 prefix of `text` whose [`Mode::Full`] token
     /// estimate does not exceed `max_tokens`, in a single O(result) pass.
     #[inline]
@@ -1005,46 +1099,9 @@ impl<'a> Iterator for ChunksWith<'a> {
             self.rest = &rem[cut..];
             return Some(chunk);
         }
-        let min_step = chunk.chars().next().map_or(1, char::len_utf8);
-        let mut next_start = overlap_start(chunk, self.estimator.profile, min_step, eff_overlap);
-        if next_start < cut && self.options.boundary != SplitBoundary::Char {
-            let b = chunk.as_bytes();
-            let prev_ws = if b[next_start - 1] < 0x80 {
-                b[next_start - 1].is_ascii_whitespace()
-            } else {
-                chunk[..next_start]
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_whitespace)
-            };
-            if !prev_ws {
-                let mut ws = next_start;
-                while ws < cut {
-                    let c = b[ws];
-                    if c < 0x80 {
-                        if c.is_ascii_whitespace() {
-                            let after = ws + 1;
-                            if after < cut {
-                                next_start = after;
-                            }
-                            break;
-                        }
-                        ws += 1;
-                    } else {
-                        if let Some((off, ch)) =
-                            chunk[ws..].char_indices().find(|(_, c)| c.is_whitespace())
-                        {
-                            let after = ws + off + ch.len_utf8();
-                            if after < cut {
-                                next_start = after;
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        let advance = next_start.max(min_step);
+        let advance =
+            self.estimator
+                .chunk_overlap_advance(chunk, eff_overlap, self.options.boundary);
         self.rest = &rem[advance..];
         Some(chunk)
     }
@@ -1102,7 +1159,7 @@ fn overlap_start_bracketed(
 /// Find the earliest UTF-8 byte offset in `[min_step, chunk.len()]` whose trailing
 /// slice fits within `eff_overlap` [`Mode::Full`] tokens, in a single O(overlap_bytes)
 /// reverse parity-split pass (avoiding ~11 redundant binary-search re-scans).
-#[inline]
+#[inline(never)]
 fn overlap_start(chunk: &str, profile: Profile, min_step: usize, eff_overlap: u64) -> usize {
     let b = chunk.as_bytes();
     let cut = b.len();
@@ -1136,34 +1193,13 @@ fn overlap_start(chunk: &str, profile: Profile, min_step: usize, eff_overlap: u6
     let mut best = cut;
     let mut mid = cut;
 
-    // Exact run-aware peel across the short trailing run (`<= 32 B`, typically 1 ASCII byte).
-    while mid > run_start {
+    // Exact run-aware peel across the short trailing run (`<= 32 B`) and at least
+    // 3 tail bytes so `mid + 3 <= cut` for unrolled 8-byte reverse loads.
+    let peel_to = run_start.min(cut.saturating_sub(3)).max(min_step);
+    while mid > peel_to {
         mid -= 1;
         if (b[mid] & 0xc0) != 0x80 {
             if est_full.tokens(&chunk[mid..]) <= eff_overlap {
-                best = mid;
-            } else {
-                return best;
-            }
-        }
-        if mid > min_step {
-            let x = u32::from_le_bytes([b[mid - 1], b[mid], at(mid + 1), at(mid + 2)]);
-            let v = f.pf_64(x);
-            if (mid & 1) == 0 {
-                even_sum += v;
-            } else {
-                odd_sum += v;
-            }
-        }
-    }
-
-    // Peel at most 2 bytes so `mid + 3 <= cut` for unrolled 8-byte reverse loads.
-    while mid > min_step && mid + 3 > cut {
-        mid -= 1;
-        if (b[mid] & 0xc0) != 0x80 {
-            let head = f.pf_64(u32::from_le_bytes([255, b[mid], at(mid + 1), at(mid + 2)]));
-            let tail = if (mid & 1) == 0 { even_sum } else { odd_sum };
-            if finish64(head + tail, cut - mid) <= eff_overlap {
                 best = mid;
             } else {
                 return best;
@@ -1377,7 +1413,7 @@ struct FamTables<'a> {
     pair: &'a [u8; PAIRS],
     four: &'a [u8; S4],
     #[cfg(feature = "v3")]
-    idx: usize,
+    profile: Profile,
 }
 
 impl<'a> FamTables<'a> {
@@ -1391,7 +1427,7 @@ impl<'a> FamTables<'a> {
             Self {
                 pair: pair_s.try_into().unwrap(),
                 four: four_s.try_into().unwrap(),
-                idx,
+                profile,
             }
         }
         #[cfg(not(feature = "v3"))]
@@ -1409,7 +1445,7 @@ impl<'a> FamTables<'a> {
     fn tri(&self) -> TriTable<'static> {
         #[cfg(feature = "v3")]
         {
-            &TRIS.0.as_chunks::<S3>().0[self.idx]
+            &TRIS.0.as_chunks::<S3>().0[usize::from(self.profile.index())]
         }
         #[cfg(all(not(feature = "v3"), not(feature = "universal-slim")))]
         {
@@ -1421,16 +1457,10 @@ impl<'a> FamTables<'a> {
         }
     }
 
-    #[cfg(feature = "v3")]
-    #[inline(always)]
-    fn words(&self) -> Option<&'static [u8; WORD_STRIDE]> {
-        WORDS.0.as_chunks::<WORD_STRIDE>().0.get(self.idx)
-    }
-
     #[inline(always)]
     fn repeat_rate(&self, b: u8) -> i16 {
         #[cfg(feature = "v3")]
-        let row = &REPEAT.0.as_chunks::<512>().0[self.idx];
+        let row = &REPEAT.0.as_chunks::<512>().0[usize::from(self.profile.index())];
         #[cfg(not(feature = "v3"))]
         let row = &REPEAT.0;
         let o = usize::from(b) * 2;
@@ -1510,13 +1540,15 @@ impl<'a> FamTables<'a> {
     /// Returns `(bucket, lane, universal_count)` on tag match.
     #[inline(always)]
     fn probe_word_quad(h: u64) -> Option<(usize, usize, u8)> {
+        const ONES: u64 = 0x0001_0001_0001_0001;
         let bucket = (h >> WORD_BUCKET_SHIFT) as usize;
         let t = ((h >> 17) & 0xfff8).max(8);
         let q = u64::from_le_bytes(WORD_QUADS.0.as_chunks::<8>().0[bucket]);
-        let diff = (q & 0xfff8_fff8_fff8_fff8) ^ t.wrapping_mul(0x0001_0001_0001_0001);
-        let z = !(((diff & 0x7fff_7fff_7fff_7fff) + 0x7fff_7fff_7fff_7fff)
-            | diff
-            | 0x7fff_7fff_7fff_7fff);
+        let diff = (q & 0xfff8_fff8_fff8_fff8) ^ t.wrapping_mul(ONES);
+        // Every 16-bit lane of `diff` is a multiple of 8 (0 or >= 8), so subtracting
+        // 1 per lane (plus at most 1 borrow from the prior lane) sets bit 15 in `!diff`
+        // if and only if that lane is zero.
+        let z = diff.wrapping_sub(ONES) & !diff & 0x8000_8000_8000_8000;
         if z != 0 {
             let tz = z.trailing_zeros() as usize;
             Some((bucket, tz >> 4, ((q >> (tz & !15)) & 0x7) as u8))
@@ -1567,14 +1599,14 @@ const BAL32_FRACTIONS: [u64; BAL32_WINDOWS] = {
 #[inline(always)]
 fn paired_offset(slack: usize, i: usize, count: usize) -> usize {
     debug_assert!(i < count && count.is_power_of_two() && count <= PHASES.len());
-    let position = ((i as u64) << 16) + u64::from(PHASES[i]);
+    let position = ((i as u64) << 16) + u64::from(PHASES[i & (PHASES.len() - 1)]);
     let fraction = position << (48 - count.trailing_zeros());
-    ((u128::from(fraction) * slack as u128) >> 64) as usize
+    ((u128::from(fraction) * u128::from(slack as u64)) >> 64) as usize
 }
 
 #[inline(always)]
 fn frac_even_byte(fraction: u64, slack: usize) -> usize {
-    ((u128::from(fraction) * (2 * slack as u128)) >> 64) as usize & !1
+    ((u128::from(fraction) * u128::from((slack * 2) as u64)) >> 64) as usize & !1
 }
 
 #[inline(always)]
@@ -1602,7 +1634,8 @@ fn run_candidate(bytes: &[u8], profile: Profile) -> Option<Run> {
     }
 }
 
-#[inline]
+#[cold]
+#[inline(never)]
 fn unicode_run(text: &str, profile: Profile, full_check: bool) -> Option<u64> {
     let first = text.chars().next()?;
     let w = first.len_utf8();
@@ -1693,23 +1726,21 @@ fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
     s0 + s1 - 128 * pairs
 }
 
+#[cold]
 #[inline(never)]
-fn score_short_fallback(
-    pad: &[u8],
-    s: usize,
-    e: usize,
-    n: usize,
-    f: &FamTables<'_>,
-    tri: TriTable<'_>,
-) -> i64 {
-    let len = e - s;
-    let win = &pad[s + 7..e + 10];
+fn score_short_fallback(win: &[u8], at_end: bool, profile: Profile) -> i64 {
+    if win.len() < 4 {
+        return 0;
+    }
+    let len = win.len() - 3;
+    let f = FamTables::for_profile(profile);
+    let tri = f.tri();
     // Deduplicate overlapping Pair2 lookups across stride-1 positions with ILP2 unrolling:
     // pair[0..2] once, each interior pair[1..len] twice, pair[len..len+2] once.
     let mut a0 = i64::from(f.pair[u16::from_le_bytes([win[0], win[1]]) as usize])
         + i64::from(f.pair[u16::from_le_bytes([win[len], win[len + 1]]) as usize])
         - 128 * (len as i64)
-        + 64 * i64::from(e == n);
+        + 64 * i64::from(at_end);
     let mut a1 = 0i64;
     let mut ip0 = 0i64;
     let mut ip1 = 0i64;
@@ -1729,8 +1760,7 @@ fn score_short_fallback(
         a0 += f.ft_res_64(x, tri);
         ip0 += i64::from(f.pair[((x >> 8) & 0xffff) as usize]);
     }
-    let last = &win[len - 1..len + 3];
-    let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
+    let x_last = u32::from_le_bytes(*win.last_chunk::<4>().unwrap());
     a0 += f.ft_res_64(x_last, tri);
     a0 + a1 + ((ip0 + ip1) << 1)
 }
@@ -1756,122 +1786,81 @@ const fn is_peel_prev(b: u8) -> bool {
     b >= 0x80 || b.is_ascii_alphanumeric()
 }
 
-#[cfg(feature = "v3")]
-#[inline(always)]
-fn score_short_miss(
-    pad: &[u8],
-    s: usize,
-    e: usize,
-    n: usize,
-    f: &FamTables<'_>,
-    tri: &[u8; S3],
-    words: Option<&[u8; WORD_STRIDE]>,
-) -> i64 {
-    let len = e - s;
-    if (2..=17).contains(&len)
-        && is_trail_punct(pad[8 + e - 1])
-        && is_peel_prev(pad[8 + e - 2])
-        && let Some((bucket, lane, u_cnt)) =
-            FamTables::probe_word_quad(FamTables::word_hash(pad, s, e - 1))
-    {
-        let nib = match words {
-            Some(w) => {
-                let packed = u16::from_le_bytes(w.as_chunks::<2>().0[bucket]);
-                ((packed >> (lane * 4)) & 0xf) as u8
-            }
-            None => u_cnt,
-        };
-        if nib != 0 {
-            return i64::from(nib + 1) * 128;
-        }
-    }
-    score_short_fallback(pad, s, e, n, f, tri)
+trait WordLookup: Copy {
+    fn score_seg(self, pad: &[u8], s: usize, e: usize, n: usize, profile: Profile) -> i64;
 }
 
 #[cfg(feature = "v3")]
-#[inline(always)]
-fn score_short_segment(
-    pad: &[u8],
-    s: usize,
-    e: usize,
-    n: usize,
-    f: &FamTables<'_>,
-    tri: &[u8; S3],
-    words: Option<&[u8; WORD_STRIDE]>,
-) -> i64 {
-    if e - s <= 16
-        && let Some((bucket, lane, u_cnt)) =
-            FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
-    {
-        let nib = match words {
-            Some(w) => {
-                let packed = u16::from_le_bytes(w.as_chunks::<2>().0[bucket]);
-                ((packed >> (lane * 4)) & 0xf) as u8
+#[derive(Clone, Copy)]
+struct FamLookup(&'static [u8; WORD_STRIDE]);
+
+#[cfg(feature = "v3")]
+impl WordLookup for FamLookup {
+    #[inline(always)]
+    fn score_seg(self, pad: &[u8], s: usize, e: usize, n: usize, profile: Profile) -> i64 {
+        let len = e - s;
+        if len <= 16
+            && let Some((bucket, lane, _)) =
+                FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
+        {
+            let packed = u16::from_le_bytes(self.0.as_chunks::<2>().0[bucket]);
+            let nib = ((packed >> (lane * 4)) & 0xf) as u8;
+            if nib != 0 {
+                return i64::from(nib) * 128;
             }
-            None => u_cnt,
-        };
-        if nib != 0 {
-            return i64::from(nib) * 128;
+            return score_short_fallback(&pad[s + 7..e + 10], e == n, profile);
         }
-        return score_short_fallback(pad, s, e, n, f, tri);
-    }
-    score_short_miss(pad, s, e, n, f, tri, words)
-}
-
-#[cfg(not(feature = "v3"))]
-#[inline(always)]
-fn score_short_miss(
-    pad: &[u8],
-    s: usize,
-    e: usize,
-    n: usize,
-    f: &FamTables<'_>,
-    tri: TriTable<'_>,
-) -> i64 {
-    let len = e - s;
-    if (2..=17).contains(&len)
-        && is_trail_punct(pad[8 + e - 1])
-        && is_peel_prev(pad[8 + e - 2])
-        && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e - 1))
-        && u_cnt != 0
-    {
-        return i64::from(u_cnt + 1) * 128;
-    }
-    score_short_fallback(pad, s, e, n, f, tri)
-}
-
-#[cfg(not(feature = "v3"))]
-#[inline(always)]
-fn score_short_segment(
-    pad: &[u8],
-    s: usize,
-    e: usize,
-    n: usize,
-    f: &FamTables<'_>,
-    tri: TriTable<'_>,
-) -> i64 {
-    if e - s <= 16
-        && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
-    {
-        if u_cnt != 0 {
-            return i64::from(u_cnt) * 128;
+        if (2..=17).contains(&len)
+            && is_trail_punct(pad[8 + e - 1])
+            && is_peel_prev(pad[8 + e - 2])
+            && let Some((bucket, lane, _)) =
+                FamTables::probe_word_quad(FamTables::word_hash(pad, s, e - 1))
+        {
+            let packed = u16::from_le_bytes(self.0.as_chunks::<2>().0[bucket]);
+            let nib = ((packed >> (lane * 4)) & 0xf) as u8;
+            if nib != 0 {
+                return i64::from(nib + 1) * 128;
+            }
         }
-        return score_short_fallback(pad, s, e, n, f, tri);
+        score_short_fallback(&pad[s + 7..e + 10], e == n, profile)
     }
-    score_short_miss(pad, s, e, n, f, tri)
 }
 
-/// Score `<=128`-byte strings using 4-way SWAR `Words128K` space-delimited lookup
-/// (with inline single-`u64` Universal counts) and dual-alignment `Pair2 + Four64 + ShortTri32`
-/// fallback. Kept lean (`[255u8; 144]` stack frame) for peak short-text latency.
-#[inline]
-fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
-    let n = b.len();
+#[derive(Clone, Copy)]
+struct UnivLookup;
+
+impl WordLookup for UnivLookup {
+    #[inline(always)]
+    fn score_seg(self, pad: &[u8], s: usize, e: usize, n: usize, profile: Profile) -> i64 {
+        let len = e - s;
+        if len <= 16
+            && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
+        {
+            if u_cnt != 0 {
+                return i64::from(u_cnt) * 128;
+            }
+            return score_short_fallback(&pad[s + 7..e + 10], e == n, profile);
+        }
+        if (2..=17).contains(&len)
+            && is_trail_punct(pad[8 + e - 1])
+            && is_peel_prev(pad[8 + e - 2])
+            && let Some((_, _, u_cnt)) =
+                FamTables::probe_word_quad(FamTables::word_hash(pad, s, e - 1))
+            && u_cnt != 0
+        {
+            return i64::from(u_cnt + 1) * 128;
+        }
+        score_short_fallback(&pad[s + 7..e + 10], e == n, profile)
+    }
+}
+
+/// Fast `<= 128 B` word scanner: unrolled 64-byte mask blocks with end-bit folded into
+/// the mask on `n < 64` (zero outer-loop overhead on the hottest `<= 64 B` strings).
+#[inline(always)]
+fn score_words_128<W: WordLookup>(b: &[u8], profile: Profile, lookup: W) -> u64 {
+    let n = b.len().min(SHORT);
     let mut pad = [255u8; SHORT + 16];
-    pad[8..8 + n].copy_from_slice(b);
-    let tri = f.tri();
-    #[cfg(feature = "v3")]
-    let words = f.words();
+    pad[8..8 + n].copy_from_slice(&b[..n]);
     let mut start = 0usize;
     let mut sum = 0i64;
     let mut mask0 = spaces(load_u64(&pad, 8))
@@ -1885,105 +1874,81 @@ fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
             | (spaces(load_u64(&pad, 64)) << 56);
     }
     mask0 &= !1;
+    if n < 64 {
+        mask0 |= 1u64 << n;
+    }
     while mask0 != 0 {
         let end = mask0.trailing_zeros() as usize;
         mask0 &= mask0 - 1;
-        #[cfg(feature = "v3")]
-        {
-            sum += score_short_segment(&pad, start, end, n, f, tri, words);
-        }
-        #[cfg(not(feature = "v3"))]
-        {
-            sum += score_short_segment(&pad, start, end, n, f, tri);
-        }
+        sum += lookup.score_seg(&pad, start, end, n, profile);
         start = end;
     }
-    if n > 64 {
-        let mut mask1 = spaces(load_u64(&pad, 72))
-            | (spaces(load_u64(&pad, 80)) << 8)
-            | (spaces(load_u64(&pad, 88)) << 16)
-            | (spaces(load_u64(&pad, 96)) << 24);
-        if n > 96 {
-            mask1 |= (spaces(load_u64(&pad, 104)) << 32)
-                | (spaces(load_u64(&pad, 112)) << 40)
-                | (spaces(load_u64(&pad, 120)) << 48)
-                | (spaces(load_u64(&pad, 128)) << 56);
-        }
-        while mask1 != 0 {
-            let end = 64 + mask1.trailing_zeros() as usize;
-            mask1 &= mask1 - 1;
-            #[cfg(feature = "v3")]
-            {
-                sum += score_short_segment(&pad, start, end, n, f, tri, words);
+    if n >= 64 {
+        if n > 64 {
+            let mut mask1 = spaces(load_u64(&pad, 72))
+                | (spaces(load_u64(&pad, 80)) << 8)
+                | (spaces(load_u64(&pad, 88)) << 16)
+                | (spaces(load_u64(&pad, 96)) << 24);
+            if n > 96 {
+                mask1 |= (spaces(load_u64(&pad, 104)) << 32)
+                    | (spaces(load_u64(&pad, 112)) << 40)
+                    | (spaces(load_u64(&pad, 120)) << 48)
+                    | (spaces(load_u64(&pad, 128)) << 56);
             }
-            #[cfg(not(feature = "v3"))]
-            {
-                sum += score_short_segment(&pad, start, end, n, f, tri);
+            if n < 128 {
+                mask1 |= 1u64 << (n - 64);
             }
-            start = end;
+            while mask1 != 0 {
+                let end = 64 + mask1.trailing_zeros() as usize;
+                mask1 &= mask1 - 1;
+                sum += lookup.score_seg(&pad, start, end, n, profile);
+                start = end;
+            }
         }
-    }
-    #[cfg(feature = "v3")]
-    {
-        sum += score_short_segment(&pad, start, n, n, f, tri, words);
-    }
-    #[cfg(not(feature = "v3"))]
-    {
-        sum += score_short_segment(&pad, start, n, n, f, tri);
+        if start < n {
+            sum += lookup.score_seg(&pad, start, n, n, profile);
+        }
     }
     ((sum + 64) >> 7).clamp(1, n as i64) as u64
 }
 
-/// Out-of-line word-tier extension (`129..=192 B` in `Mode::Selective`, `129..=256 B`
-/// in `Mode::Balanced`) so the `<= 128 B` hot path keeps a compact stack frame with
-/// zero extra branch or I-cache overhead.
-#[inline(never)]
-fn score_words_256(b: &[u8], f: &FamTables<'_>) -> u64 {
-    let n = b.len();
+/// Compact single-loop word scanner for `129..=256 B` (`score_main_short_256`).
+#[inline(always)]
+fn score_words_loop_256<W: WordLookup>(b: &[u8], profile: Profile, lookup: W) -> u64 {
+    let n = b.len().min(SHORT_BALANCED);
     let mut pad = [255u8; SHORT_BALANCED + 16];
-    pad[8..8 + n].copy_from_slice(b);
-    let tri = f.tri();
-    #[cfg(feature = "v3")]
-    let words = f.words();
+    pad[8..8 + n].copy_from_slice(&b[..n]);
     let mut start = 0usize;
     let mut sum = 0i64;
     let mut off = 0usize;
     while off < n {
-        let mut mask = spaces(load_u64(&pad, 8 + off))
-            | (spaces(load_u64(&pad, 16 + off)) << 8)
-            | (spaces(load_u64(&pad, 24 + off)) << 16)
-            | (spaces(load_u64(&pad, 32 + off)) << 24);
+        let base = off & 192;
+        let mut mask = spaces(load_u64(&pad, 8 + base))
+            | (spaces(load_u64(&pad, 16 + base)) << 8)
+            | (spaces(load_u64(&pad, 24 + base)) << 16)
+            | (spaces(load_u64(&pad, 32 + base)) << 24);
         if n > off + 32 {
-            mask |= (spaces(load_u64(&pad, 40 + off)) << 32)
-                | (spaces(load_u64(&pad, 48 + off)) << 40)
-                | (spaces(load_u64(&pad, 56 + off)) << 48)
-                | (spaces(load_u64(&pad, 64 + off)) << 56);
+            mask |= (spaces(load_u64(&pad, 40 + base)) << 32)
+                | (spaces(load_u64(&pad, 48 + base)) << 40)
+                | (spaces(load_u64(&pad, 56 + base)) << 48)
+                | (spaces(load_u64(&pad, 64 + base)) << 56);
         }
         if off == 0 {
             mask &= !1;
         }
+        if n - off < 64 {
+            mask |= 1u64 << (n - off);
+        }
         while mask != 0 {
             let end = off + mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            #[cfg(feature = "v3")]
-            {
-                sum += score_short_segment(&pad, start, end, n, f, tri, words);
-            }
-            #[cfg(not(feature = "v3"))]
-            {
-                sum += score_short_segment(&pad, start, end, n, f, tri);
-            }
+            sum += lookup.score_seg(&pad, start, end, n, profile);
             start = end;
         }
         off += 64;
     }
-    #[cfg(feature = "v3")]
-    {
-        sum += score_short_segment(&pad, start, n, n, f, tri, words);
-    }
-    #[cfg(not(feature = "v3"))]
-    {
-        sum += score_short_segment(&pad, start, n, n, f, tri);
+    if start < n {
+        sum += lookup.score_seg(&pad, start, n, n, profile);
     }
     ((sum + 64) >> 7).clamp(1, n as i64) as u64
 }
@@ -2041,8 +2006,9 @@ fn ends_pf(b: &[u8], body: usize, f: &FamTables<'_>) -> i64 {
 }
 
 /// Exact unsampled Stage-1 `Pair2 + Four64` across every byte (matches `Stream` & `Fragment`).
-#[inline]
-fn score_full(text: &str, profile: Profile, f: &FamTables<'_>) -> u64 {
+#[inline(never)]
+fn score_full(text: &str, profile: Profile) -> u64 {
+    let f = &FamTables::for_profile(profile);
     let b = text.as_bytes();
     let n = b.len();
     if !b[0].is_ascii()
@@ -2079,15 +2045,16 @@ fn score_full(text: &str, profile: Profile, f: &FamTables<'_>) -> u64 {
 }
 
 /// Fast/Tiny mode (`512 B` or `2,048 B` cap) using grouped single-buffer reads + block runs.
-#[inline]
-fn score_fast(text: &str, profile: Profile, f: &FamTables<'_>, cap: usize) -> u64 {
+#[inline(never)]
+fn score_fast(text: &str, profile: Profile, cap: usize) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(3) / 2;
     let take = cap / 2;
     if body <= take {
-        return score_full(text, profile, f);
+        return score_full(text, profile);
     }
+    let f = &FamTables::for_profile(profile);
     if !b[0].is_ascii()
         && let Some(v) = unicode_run(text, profile, false)
     {
@@ -2154,7 +2121,7 @@ fn score_fast(text: &str, profile: Profile, f: &FamTables<'_>, cap: usize) -> u6
 }
 
 /// Grouped 64-block staged sampling for 32-byte strata (`4 KiB`, `8 KiB`, `16 KiB`).
-#[inline]
+#[inline(never)]
 fn sample_blocks32(
     b: &[u8],
     slack: usize,
@@ -2165,6 +2132,9 @@ fn sample_blocks32(
     const BLOCK: usize = 32;
     const GROUP: usize = 64;
     debug_assert!(count.is_multiple_of(GROUP));
+    let Some(lim) = b.len().checked_sub(BLOCK + 4) else {
+        return 0;
+    };
     let var_dig = variable_digits(profile);
     let mut s0 = 0i64;
     let mut s1 = 0i64;
@@ -2174,8 +2144,8 @@ fn sample_blocks32(
     for start in (0..count).step_by(GROUP) {
         for (j, row) in keys.iter_mut().enumerate() {
             let i = start + j;
-            let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
-            *row = *b[at..].first_chunk().unwrap();
+            let at = (BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1).min(lim);
+            *row = *b[at..at + (BLOCK + 4)].first_chunk().unwrap();
         }
         for row in &keys {
             let b0 = row[0];
@@ -2202,7 +2172,7 @@ fn sample_blocks32(
 }
 
 /// Grouped 64-block staged sampling for 16-byte strata (`mix24` 24 KiB or `Balanced` 32 KiB >= 128 KiB).
-#[inline]
+#[inline(never)]
 fn sample_blocks16<const WINDOWS: usize>(
     b: &[u8],
     slack: usize,
@@ -2215,6 +2185,9 @@ fn sample_blocks16<const WINDOWS: usize>(
     const {
         assert!(WINDOWS.is_multiple_of(GROUP));
     }
+    let Some(lim) = b.len().checked_sub(WIDTH + 4) else {
+        return 0;
+    };
     let var_dig = variable_digits(profile);
     let mut s0 = 0i64;
     let mut s1 = 0i64;
@@ -2223,11 +2196,11 @@ fn sample_blocks16<const WINDOWS: usize>(
     let mut rows = [[0u8; WIDTH + 4]; GROUP];
     let (groups, _) = fractions.as_chunks::<GROUP>();
     for (block, fracs) in groups.iter().enumerate() {
-        for j in 0..GROUP {
+        for (j, row) in rows.iter_mut().enumerate() {
             let i = block * GROUP + j;
             let extra = frac_even_byte(fracs[j], slack);
-            let at = 1 + WIDTH * i + extra;
-            rows[j] = *b[at..].first_chunk().unwrap();
+            let at = (1 + WIDTH * i + extra).min(lim);
+            *row = *b[at..at + (WIDTH + 4)].first_chunk().unwrap();
         }
         for row in &rows {
             let b0 = row[0];
@@ -2255,29 +2228,31 @@ fn sample_blocks16<const WINDOWS: usize>(
     (sum64 << 6) + sum4096
 }
 
-/// Main `Mode::Selective` and `Mode::Balanced` scorer (delegates to the three
-/// cache-tier helpers shared with L2-tiled `tokens_batch_into` to avoid code duplication).
+/// Main `Mode::Selective` and `Mode::Balanced` scorer (thin tail-call dispatcher
+/// to the cache-tier helpers so `Estimator::tokens` keeps a zero-spill frame).
 #[inline]
-fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
+fn score_main(text: &str, profile: Profile, balanced: bool) -> u64 {
     let n = text.len();
     let short_cap = if balanced {
         SHORT_BALANCED
     } else {
         SHORT_SELECTIVE
     };
-    if n <= short_cap {
-        score_main_short(text, profile, f, balanced)
+    if n <= SHORT {
+        score_main_short(text, profile)
+    } else if n <= short_cap {
+        score_main_short_256(text, profile)
     } else if n <= MEDIUM_TRI {
-        score_main_medium(text, profile, f)
+        score_main_medium(text, profile)
     } else {
-        score_main_long(text, profile, f, balanced)
+        score_main_long(text, profile, balanced)
     }
 }
 
-/// Specialized `score_main` path for short strings (`1..=short_cap`), used by
-/// L2-tiled `tokens_batch_into` Pass 1 (100% bit-exact with `score_main`).
-#[inline]
-fn score_main_short(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
+/// Specialized `score_main` path for short strings (`1..=128 B`), used by
+/// `Estimator::tokens` and L2-tiled `tokens_batch_into` Pass 1.
+#[inline(never)]
+fn score_main_short(text: &str, profile: Profile) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     if !b[0].is_ascii()
@@ -2286,21 +2261,64 @@ fn score_main_short(text: &str, profile: Profile, f: &FamTables<'_>, balanced: b
         return v;
     }
     if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
-        return run_for_profile(r, profile, f, n);
+        let f = FamTables::for_profile(profile);
+        return run_for_profile(r, profile, &f, n);
     }
-    if n <= SHORT {
-        score_short_words(b, f)
-    } else {
-        debug_assert!(n <= SHORT_BALANCED);
-        let _ = balanced;
-        score_words_256(b, f)
+    #[cfg(feature = "v3")]
+    {
+        match WORDS
+            .0
+            .as_chunks::<WORD_STRIDE>()
+            .0
+            .get(usize::from(profile.index()))
+        {
+            Some(w) => score_words_128(b, profile, FamLookup(w)),
+            None => score_words_128(b, profile, UnivLookup),
+        }
+    }
+    #[cfg(not(feature = "v3"))]
+    {
+        score_words_128(b, profile, UnivLookup)
+    }
+}
+
+/// Specialized `score_main` path for extended word-tier strings (`129..=short_cap`).
+#[inline(never)]
+fn score_main_short_256(text: &str, profile: Profile) -> u64 {
+    let b = text.as_bytes();
+    let n = b.len();
+    if !b[0].is_ascii()
+        && let Some(v) = unicode_run(text, profile, true)
+    {
+        return v;
+    }
+    if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
+        let f = FamTables::for_profile(profile);
+        return run_for_profile(r, profile, &f, n);
+    }
+    #[cfg(feature = "v3")]
+    {
+        match WORDS
+            .0
+            .as_chunks::<WORD_STRIDE>()
+            .0
+            .get(usize::from(profile.index()))
+        {
+            Some(w) => score_words_loop_256(b, profile, FamLookup(w)),
+            None => score_words_loop_256(b, profile, UnivLookup),
+        }
+    }
+    #[cfg(not(feature = "v3"))]
+    {
+        score_words_loop_256(b, profile, UnivLookup)
     }
 }
 
 /// Specialized `score_main` path for medium strings (`short_cap < n <= 512`), used by
-/// L2-tiled `tokens_batch_into` Pass 2 (100% bit-exact with `score_main`).
-#[inline]
-fn score_main_medium(text: &str, profile: Profile, f: &FamTables<'_>) -> u64 {
+/// `Estimator::tokens` and L2-tiled `tokens_batch_into` Pass 2.
+#[inline(never)]
+fn score_main_medium(text: &str, profile: Profile) -> u64 {
+    let f = &FamTables::for_profile(profile);
     let b = text.as_bytes();
     let n = b.len();
     if !b[0].is_ascii()
@@ -2314,10 +2332,11 @@ fn score_main_medium(text: &str, profile: Profile, f: &FamTables<'_>) -> u64 {
     score_medium_pft(b, f)
 }
 
-/// Specialized `score_main` path for long strings (`n > 512`), used by L2-tiled
-/// `tokens_batch_into` Pass 3 (100% bit-exact with `score_main`).
-#[inline]
-fn score_main_long(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
+/// Specialized `score_main` path for long strings (`n > 512`), used by
+/// `Estimator::tokens` and L2-tiled `tokens_batch_into` Pass 3.
+#[inline(never)]
+fn score_main_long(text: &str, profile: Profile, balanced: bool) -> u64 {
+    let f = &FamTables::for_profile(profile);
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(6) / 2;
@@ -3166,7 +3185,7 @@ mod range_kernel {
         })
     }
 
-    #[inline]
+    #[inline(never)]
     fn range_sample_blocks32(
         b: &[u8],
         slack: usize,
@@ -3175,6 +3194,9 @@ mod range_kernel {
     ) -> [i64; RANGE_LANES] {
         const BLOCK: usize = 32;
         const GROUP: usize = 64;
+        let Some(lim) = b.len().checked_sub(BLOCK + 4) else {
+            return [0; RANGE_LANES];
+        };
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
         let mut batch = PfBatch::new();
@@ -3182,8 +3204,8 @@ mod range_kernel {
         for start in (0..count).step_by(GROUP) {
             for (j, row) in keys.iter_mut().enumerate() {
                 let i = start + j;
-                let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
-                *row = *b[at..].first_chunk().unwrap();
+                let at = (BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1).min(lim);
+                *row = *b[at..at + (BLOCK + 4)].first_chunk().unwrap();
             }
             for row in &keys {
                 let b0 = row[0];
@@ -3211,7 +3233,7 @@ mod range_kernel {
         core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
     }
 
-    #[inline]
+    #[inline(never)]
     fn range_sample_blocks16<const WINDOWS: usize>(
         b: &[u8],
         slack: usize,
@@ -3220,17 +3242,20 @@ mod range_kernel {
     ) -> [i64; RANGE_LANES] {
         const WIDTH: usize = 16;
         const GROUP: usize = 64;
+        let Some(lim) = b.len().checked_sub(WIDTH + 4) else {
+            return [0; RANGE_LANES];
+        };
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
         let mut batch = PfBatch::new();
         let mut rows = [[0u8; WIDTH + 4]; GROUP];
         let (groups, _) = fractions.as_chunks::<GROUP>();
         for (block, fracs) in groups.iter().enumerate() {
-            for j in 0..GROUP {
+            for (j, row) in rows.iter_mut().enumerate() {
                 let i = block * GROUP + j;
                 let extra = frac_even_byte(fracs[j], slack);
-                let at = 1 + WIDTH * i + extra;
-                rows[j] = *b[at..].first_chunk().unwrap();
+                let at = (1 + WIDTH * i + extra).min(lim);
+                *row = *b[at..at + (WIDTH + 4)].first_chunk().unwrap();
             }
             for row in &rows {
                 let b0 = row[0];
@@ -3959,6 +3984,208 @@ mod range_kernel {
         mb.flush(rt, tris, o_tile);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    const CB_MAX_ITEMS: usize = 16;
+    #[cfg(target_arch = "wasm32")]
+    const CB_MAX_PAIRS: usize = 4128;
+    #[cfg(target_arch = "wasm32")]
+    const CB_MAX_HITS: usize = 2064;
+
+    #[cfg(target_arch = "wasm32")]
+    struct ContRangeBatch {
+        out_idx: [u16; CB_MAX_ITEMS],
+        lens: [u16; CB_MAX_ITEMS],
+        steps: [u16; CB_MAX_ITEMS],
+        p_end: [u16; CB_MAX_ITEMS],
+        f_end: [u16; CB_MAX_ITEMS],
+        pairs: [u16; CB_MAX_PAIRS],
+        fours: [u16; CB_MAX_HITS],
+        n_items: usize,
+        np: usize,
+        nf: usize,
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    impl ContRangeBatch {
+        #[inline]
+        fn new() -> Self {
+            Self {
+                out_idx: [0; CB_MAX_ITEMS],
+                lens: [0; CB_MAX_ITEMS],
+                steps: [0; CB_MAX_ITEMS],
+                p_end: [0; CB_MAX_ITEMS],
+                f_end: [0; CB_MAX_ITEMS],
+                pairs: [0; CB_MAX_PAIRS],
+                fours: [0; CB_MAX_HITS],
+                n_items: 0,
+                np: 0,
+                nf: 0,
+            }
+        }
+
+        #[inline(always)]
+        fn needs_flush(&self, n: usize) -> bool {
+            let max_steps = (n >> 1) + 2;
+            self.n_items >= CB_MAX_ITEMS
+                || self.np + (max_steps << 1) > CB_MAX_PAIRS
+                || self.nf + max_steps + 1 > CB_MAX_HITS
+        }
+
+        #[inline]
+        fn push_cont(&mut self, b: &[u8], out_slot: usize) {
+            let n = b.len();
+            let at = |i: usize| b.get(i).copied().unwrap_or(255);
+            let mut push = |x: u32| {
+                self.pairs[self.np] = (x & 0xffff) as u16;
+                self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
+                self.np += 2;
+                let h4 = u64::from(x).wrapping_mul(MULT64);
+                let s4 = (h4 >> 48) as usize;
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                self.fours[self.nf] = s4 as u16;
+                self.nf += hit4;
+            };
+            push(u32::from_le_bytes([255, b[0], at(1), at(2)]));
+            let mut steps = 1usize;
+            let mut s = &b[1..];
+            while s.len() >= 12 {
+                let w0 = load_u64(s, 0);
+                let w1 = load_u64(s, 4);
+                push(w0 as u32);
+                push((w0 >> 16) as u32);
+                push(w1 as u32);
+                push((w1 >> 16) as u32);
+                steps += 4;
+                s = &s[8..];
+            }
+            while let Some(w) = s.first_chunk::<4>() {
+                push(u32::from_le_bytes(*w));
+                steps += 1;
+                s = &s[2..];
+            }
+            let mut i = steps * 2;
+            while i < n {
+                push(u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]));
+                steps += 1;
+                i += 2;
+            }
+            let m = self.n_items;
+            self.out_idx[m] = out_slot as u16;
+            self.lens[m] = n as u16;
+            self.steps[m] = steps as u16;
+            self.p_end[m] = self.np as u16;
+            self.f_end[m] = self.nf as u16;
+            self.n_items = m + 1;
+        }
+
+        #[inline(never)]
+        fn flush(&mut self, rt: &RangeTables<'_>, out: &mut [TokenRange]) {
+            let count = self.n_items;
+            if count == 0 {
+                return;
+            }
+            let mut lows = [0u64; CB_MAX_ITEMS];
+            let mut meds = [0u64; CB_MAX_ITEMS];
+            let mut highs = [0u64; CB_MAX_ITEMS];
+
+            for k in 0..RANGE_LANES {
+                let ptab = rt.pairs[k];
+                let ftab = rt.fours[k];
+                let (mut p0, mut f0) = (0usize, 0usize);
+                for m in 0..count {
+                    let p1 = self.p_end[m] as usize;
+                    let f1 = self.f_end[m] as usize;
+                    let mut a0 = -128 * i64::from(self.steps[m]);
+                    let mut a1 = 0i64;
+                    let mut a2 = 0i64;
+                    let mut a3 = 0i64;
+                    let (pc, pr) = self.pairs[p0..p1].as_chunks::<4>();
+                    for &[x0, x1, x2, x3] in pc {
+                        a0 += i64::from(ptab[x0 as usize]);
+                        a1 += i64::from(ptab[x1 as usize]);
+                        a2 += i64::from(ptab[x2 as usize]);
+                        a3 += i64::from(ptab[x3 as usize]);
+                    }
+                    for &x in pr {
+                        a0 += i64::from(ptab[x as usize]);
+                    }
+                    let (fc, fr) = self.fours[f0..f1].as_chunks::<4>();
+                    for &[x0, x1, x2, x3] in fc {
+                        a0 += i64::from(ftab[x0 as usize] as i8);
+                        a1 += i64::from(ftab[x1 as usize] as i8);
+                        a2 += i64::from(ftab[x2 as usize] as i8);
+                        a3 += i64::from(ftab[x3 as usize] as i8);
+                    }
+                    for &slot in fr {
+                        a0 += i64::from(ftab[slot as usize] as i8);
+                    }
+                    let v = finish64(a0 + a1 + a2 + a3, self.lens[m] as usize);
+                    if k == 0 {
+                        lows[m] = v;
+                        meds[m] = v;
+                        highs[m] = v;
+                    } else {
+                        if v < lows[m] {
+                            lows[m] = v;
+                        }
+                        if v > highs[m] {
+                            highs[m] = v;
+                        }
+                    }
+                    p0 = p1;
+                    f0 = f1;
+                }
+            }
+
+            for m in 0..count {
+                out[self.out_idx[m] as usize] = TokenRange {
+                    low: lows[m],
+                    median: meds[m],
+                    high: highs[m],
+                };
+            }
+            self.n_items = 0;
+            self.np = 0;
+            self.nf = 0;
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline(never)]
+    fn range_batch_cont_pass<S: AsRef<str>>(
+        t_tile: &[S],
+        o_tile: &mut [TokenRange],
+        long_idx: &[u16],
+        mode: Mode,
+        rt: &RangeTables<'_>,
+    ) {
+        let mut cb = ContRangeBatch::new();
+        for &idx in long_idx {
+            let j = idx as usize;
+            let s = t_tile[j].as_ref();
+            let b = s.as_bytes();
+            let n = b.len();
+            if n <= 4096 {
+                if !b[0].is_ascii()
+                    && let Some(v) = range_unicode_run(s, true)
+                {
+                    o_tile[j] = fold_range(v);
+                } else if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
+                    o_tile[j] = fold_range(range_run_all(r, n));
+                } else {
+                    if cb.needs_flush(n) {
+                        cb.flush(rt, o_tile);
+                    }
+                    cb.push_cont(b, j);
+                }
+            } else {
+                // Sampled / >=4 KiB items already fill >=1 full PfBatch flush with 1x tag hashing.
+                o_tile[j] = fold_range(score_range_with_tables(s, mode, rt));
+            }
+        }
+        cb.flush(rt, o_tile);
+    }
+
     pub(super) fn score_range_batch_into<S: AsRef<str>>(
         texts: &[S],
         mode: Mode,
@@ -4016,28 +4243,57 @@ mod range_kernel {
                     let j = long_idx[0] as usize;
                     o_tile[j] = fold_range(score_range_with_tables(t_tile[j].as_ref(), mode, &rt));
                 } else if nl > 1 {
-                    let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
-                    let f0 = FamTables::for_profile(p0);
-                    for &idx in &long_idx[..nl] {
-                        let j = idx as usize;
-                        let v = score_main_long(t_tile[j].as_ref(), p0, &f0, balanced);
-                        o_tile[j] = TokenRange {
-                            low: v,
-                            median: v,
-                            high: v,
-                        };
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        range_batch_cont_pass(t_tile, o_tile, &long_idx[..nl], mode, &rt);
                     }
-                    for &pidx in &RANGE_IDX[1..] {
-                        let pk = Profile::from_index(pidx as u8).unwrap();
-                        let fk = FamTables::for_profile(pk);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        // On native CPUs, sweeping `< 32 KiB` items profile-major keeps one
+                        // 192 KiB core hot across the whole tile; `>= 32 KiB` items already
+                        // amortize `PfBatch` with 1x tag hashing and avoid re-evicting large inputs.
+                        let mut mid_long = [0u16; TILE];
+                        let mut nm = 0usize;
                         for &idx in &long_idx[..nl] {
                             let j = idx as usize;
-                            let v = score_main_long(t_tile[j].as_ref(), pk, &fk, balanced);
-                            if v < o_tile[j].low {
-                                o_tile[j].low = v;
+                            if t_tile[j].as_ref().len() < 32_768 {
+                                mid_long[nm] = idx;
+                                nm += 1;
+                            } else {
+                                o_tile[j] = fold_range(score_range_with_tables(
+                                    t_tile[j].as_ref(),
+                                    mode,
+                                    &rt,
+                                ));
                             }
-                            if v > o_tile[j].high {
-                                o_tile[j].high = v;
+                        }
+                        if nm == 1 {
+                            let j = mid_long[0] as usize;
+                            o_tile[j] =
+                                fold_range(score_range_with_tables(t_tile[j].as_ref(), mode, &rt));
+                        } else if nm > 1 {
+                            let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
+                            for &idx in &mid_long[..nm] {
+                                let j = idx as usize;
+                                let v = score_main_long(t_tile[j].as_ref(), p0, balanced);
+                                o_tile[j] = TokenRange {
+                                    low: v,
+                                    median: v,
+                                    high: v,
+                                };
+                            }
+                            for &pidx in &RANGE_IDX[1..] {
+                                let pk = Profile::from_index(pidx as u8).unwrap();
+                                for &idx in &mid_long[..nm] {
+                                    let j = idx as usize;
+                                    let v = score_main_long(t_tile[j].as_ref(), pk, balanced);
+                                    if v < o_tile[j].low {
+                                        o_tile[j].low = v;
+                                    }
+                                    if v > o_tile[j].high {
+                                        o_tile[j].high = v;
+                                    }
+                                }
                             }
                         }
                     }

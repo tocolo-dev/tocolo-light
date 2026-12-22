@@ -126,6 +126,21 @@ def _load():
         if fn is not None:
             _configure_estimate_fn(fn)
     for name in (
+        "tocolo_light_v3_tokens_batch",
+        "tocolo_light_v3_tokens_batch_valid_utf8",
+    ):
+        fn = getattr(lib, name, None)
+        if fn is not None:
+            fn.argtypes = [
+                _c.c_int32,
+                _c.c_int32,
+                _c.POINTER(_c.c_void_p),
+                _c.POINTER(_c.c_size_t),
+                _c.c_size_t,
+                _c.POINTER(_c.c_uint64),
+            ]
+            fn.restype = _c.c_int32
+    for name in (
         "tocolo_light_v3_prefix_within_tokens",
         "tocolo_light_v3_prefix_within_tokens_valid_utf8",
     ):
@@ -240,6 +255,22 @@ def _load():
                 _c.POINTER(_c.c_uint64),
             ]
             pfn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_overlap_start", None)
+    if fn is not None:
+        for name in (
+            "tocolo_light_v3_overlap_start",
+            "tocolo_light_v3_overlap_start_valid_utf8",
+        ):
+            ofn = getattr(lib, name)
+            ofn.argtypes = [
+                _c.c_int32,
+                _c.c_void_p,
+                _c.c_size_t,
+                _c.c_uint64,
+                _c.c_int32,
+                _c.POINTER(_c.c_uint64),
+            ]
+            ofn.restype = _c.c_int32
     fn = getattr(lib, "tocolo_light_v3_tool_overhead", None)
     if fn is not None:
         fn.argtypes = [_c.c_int32, _c.POINTER(_ToolOverhead)]
@@ -500,7 +531,61 @@ class Estimator:
         """Estimate tokens for an iterable of str or UTF-8 bytes in one native batch."""
         if _accelerator is not None:
             return _accelerator.count_v3_batch(self._id, self._mode, texts)
-        return [self._count(t)[0].tokens for t in texts]
+        fn_batch = getattr(_lib, "tocolo_light_v3_tokens_batch", None)
+        fn_valid = getattr(_lib, "tocolo_light_v3_tokens_batch_valid_utf8", None)
+        if fn_batch is None or fn_valid is None:
+            return [self._count(t)[0].tokens for t in texts]
+        out: list[int] = []
+        tile = 256
+        buf_ptrs = (_c.c_void_p * tile)()
+        buf_lens = (_c.c_size_t * tile)()
+        buf_out = (_c.c_uint64 * tile)()
+        keep: list[object] = []
+        n = 0
+        all_trusted = True
+
+        def flush() -> None:
+            nonlocal n, all_trusted
+            if n == 0:
+                return
+            fn = fn_valid if all_trusted else fn_batch
+            status = fn(self._id, self._mode, buf_ptrs, buf_lens, n, buf_out)
+            keep.clear()
+            count = n
+            n = 0
+            all_trusted = True
+            if status == -2:
+                raise ValueError("Expected valid UTF-8 bytes")
+            if status != 0:
+                raise ValueError(f"Invalid Tocolo Light arguments ({status})")
+            for i in range(count):
+                out.append(buf_out[i])
+
+        length = _c.c_ssize_t()
+        for item in texts:
+            if isinstance(item, str):
+                if _utf8 is not None:
+                    ptr = _utf8(item, _c.byref(length))
+                    buf_ptrs[n] = ptr
+                    buf_lens[n] = length.value
+                    keep.append(item)
+                else:
+                    raw = str.encode(item)
+                    buf_ptrs[n] = _c.cast(raw, _c.c_void_p).value
+                    buf_lens[n] = len(raw)
+                    keep.append(raw)
+            elif isinstance(item, bytes):
+                buf_ptrs[n] = _c.cast(item, _c.c_void_p).value
+                buf_lens[n] = len(item)
+                keep.append(item)
+                all_trusted = False
+            else:
+                raise TypeError("expected str or UTF-8 bytes")
+            n += 1
+            if n == tile:
+                flush()
+        flush()
+        return out
 
     def fits(self, text: str | bytes, max_tokens: int) -> bool:
         """Return True when the estimated token count does not exceed max_tokens."""
@@ -658,24 +743,6 @@ class Estimator:
                 step = _accelerator.overlap_v3(
                     self._id, text, pos, cut, eff_overlap, b_id
                 )
-                if step < 0:
-                    # Non-ASCII whitespace boundary snap: finish in Unicode.
-                    hi_bytes = -step - 1
-                    prefix_str = (
-                        chunk_str[:hi_bytes]
-                        if is_ascii
-                        else raw[pos : pos + hi_bytes].decode("utf-8")
-                    )
-                    next_char = len(prefix_str)
-                    if next_char < len(chunk_str) and not chunk_str[next_char - 1].isspace():
-                        ws = next_char
-                        while ws < len(chunk_str) and not chunk_str[ws].isspace():
-                            ws += 1
-                        while ws < len(chunk_str) and chunk_str[ws].isspace():
-                            ws += 1
-                        if ws < len(chunk_str):
-                            next_char = ws
-                    step = len(chunk_str[: max(1, next_char)].encode("utf-8"))
                 pos += step
             return
 
@@ -686,6 +753,7 @@ class Estimator:
         cut_out = _c.c_uint64()
         fn_at = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", None)
         fn_plain = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_valid_utf8", None)
+        fn_ov = getattr(_lib, "tocolo_light_v3_overlap_start_valid_utf8", None)
         est_valid = getattr(_lib, "tocolo_light_v3_estimate_valid_utf8", None)
         if _utf8 is not None and (fn_at is not None or fn_plain is not None):
             length = _c.c_ssize_t()
@@ -725,6 +793,14 @@ class Estimator:
                     break
                 if eff_overlap == 0:
                     pos += cut
+                    continue
+                if fn_ov is not None:
+                    st_ov = fn_ov(
+                        self._id, base_ptr + pos, cut, eff_overlap, b_id, _c.byref(cut_out)
+                    )
+                    if st_ov:
+                        raise ValueError("Expected valid UTF-8 bytes")
+                    pos += cut_out.value
                     continue
                 # Backward exponential bracketing directly on base_ptr + pos.
                 if is_ascii and est_valid is not None:
@@ -857,7 +933,11 @@ class Estimator:
         total_bytes = 0
         count = 0
         for msg in messages:
-            if isinstance(msg, Mapping):
+            if isinstance(msg, dict):
+                role = msg.get("role", "")
+                content = msg.get("content", "")
+                name = msg.get("name")
+            elif isinstance(msg, Mapping):
                 role = msg.get("role", "")
                 content = msg.get("content", "")
                 name = msg.get("name")
@@ -936,10 +1016,14 @@ class Estimator:
         parts: list[str] = []
         count = 0
         for item in tools:
-            if not isinstance(item, Mapping):
+            if not (isinstance(item, dict) or isinstance(item, Mapping)):
                 raise TypeError("Each tool must be a mapping")
             fn_obj = item.get("function")
-            src = fn_obj if isinstance(fn_obj, Mapping) else item
+            src = (
+                fn_obj
+                if (isinstance(fn_obj, dict) or isinstance(fn_obj, Mapping))
+                else item
+            )
             name = src.get("name", "")
             desc = src.get("description", "")
             params = src.get("parameters", src.get("input_schema", ""))
@@ -984,9 +1068,15 @@ class Estimator:
         if n == 0:
             return FitPlan(0, 0, 0, 0, 0, 0)
         per_msg, per_name, primer = self.chat_overhead()
+        role_cache: dict[str | bytes, int] = {}
+        tok = self.tokens
 
         def msg_cost(m) -> int:
-            if isinstance(m, Mapping):
+            if isinstance(m, dict):
+                role = m.get("role") or ""
+                content = m.get("content") or ""
+                name = m.get("name")
+            elif isinstance(m, Mapping):
                 role = m.get("role", "") or ""
                 content = m.get("content", "") or ""
                 name = m.get("name")
@@ -995,9 +1085,13 @@ class Estimator:
                 name = m[2] if len(m) == 3 else None
             else:
                 raise TypeError("Each message must be a mapping or (role, content) tuple")
-            c = per_msg + self.tokens(role) + self.tokens(content)
+            rt = role_cache.get(role)
+            if rt is None:
+                rt = tok(role)
+                role_cache[role] = rt
+            c = per_msg + rt + tok(content)
             if name is not None:
-                c += per_name + self.tokens(name)
+                c += per_name + tok(name)
             return c
 
         pinned = min(keep_leading, n)
@@ -1012,13 +1106,77 @@ class Estimator:
             kept_leading += 1
         drop_end = n
         if kept_leading == pinned:
-            for i in range(n - 1, pinned - 1, -1):
-                cost = msg_cost(messages[i])
-                nxt = (primer + cost) if total == 0 else (total + cost)
-                if nxt > max_tokens:
-                    break
-                total = nxt
-                drop_end = i
+            if _accelerator is not None:
+                for i in range(n - 1, pinned - 1, -1):
+                    cost = msg_cost(messages[i])
+                    nxt = (primer + cost) if total == 0 else (total + cost)
+                    if nxt > max_tokens:
+                        break
+                    total = nxt
+                    drop_end = i
+            else:
+                chunk = 8
+                hi = n
+                stopped = False
+                while hi > pinned and not stopped:
+                    lo = max(pinned, hi - chunk)
+                    parts: list[str | bytes] = []
+                    base_costs: list[int] = []
+                    has_name: list[bool] = []
+                    invalid_err: Exception | None = None
+                    for i in range(hi - 1, lo - 1, -1):
+                        m = messages[i]
+                        try:
+                            if isinstance(m, dict):
+                                role = m.get("role") or ""
+                                content = m.get("content") or ""
+                                name = m.get("name")
+                            elif isinstance(m, Mapping):
+                                role = m.get("role", "") or ""
+                                content = m.get("content", "") or ""
+                                name = m.get("name")
+                            elif isinstance(m, tuple) and len(m) in (2, 3):
+                                role, content = m[0], m[1]
+                                name = m[2] if len(m) == 3 else None
+                            else:
+                                raise TypeError(
+                                    "Each message must be a mapping or (role, content) tuple"
+                                )
+                            rt = role_cache.get(role)
+                            if rt is None:
+                                rt = tok(role)
+                                role_cache[role] = rt
+                            base = per_msg + rt
+                        except Exception as exc:
+                            invalid_err = exc
+                            break
+                        parts.append(content)
+                        if name is not None:
+                            base += per_name
+                            parts.append(name)
+                            has_name.append(True)
+                        else:
+                            has_name.append(False)
+                        base_costs.append(base)
+                    counts = self.tokens_batch(parts) if parts else []
+                    pi = 0
+                    for k, base in enumerate(base_costs):
+                        cost = base + counts[pi]
+                        pi += 1
+                        if has_name[k]:
+                            cost += counts[pi]
+                            pi += 1
+                        nxt = (primer + cost) if total == 0 else (total + cost)
+                        if nxt > max_tokens:
+                            stopped = True
+                            break
+                        total = nxt
+                        drop_end = hi - 1 - k
+                    if not stopped and invalid_err is not None:
+                        raise invalid_err
+                    hi = lo
+                    if chunk < 32:
+                        chunk <<= 1
         dropped = max(0, drop_end - kept_leading)
         return FitPlan(
             kept_leading=kept_leading,

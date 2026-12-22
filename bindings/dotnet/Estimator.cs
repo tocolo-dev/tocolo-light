@@ -253,7 +253,7 @@ public sealed class Estimator
                 int step = n;
                 if (effOverlap > 0)
                 {
-                    status = Native.PrefixAtPtr(_id, ptr, (nuint)n, maxTokens - effOverlap, (int)boundary, out ulong adv);
+                    status = Native.OverlapStartPtr(_id, ptr, (nuint)n, effOverlap, (int)boundary, out ulong adv);
                     if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
                     step = checked((int)adv);
                     if (step == 0)
@@ -288,15 +288,29 @@ public sealed class Estimator
     {
         ArgumentNullException.ThrowIfNull(messages);
         var oh = ChatOverhead();
+        var roleCache = new Dictionary<string, ulong>(4);
+        var parts = new List<string>();
         ulong total = 0;
         ulong count = 0;
         foreach (var msg in messages)
         {
             count++;
-            total += oh.PerMessage + Tokens(msg.Role) + Tokens(msg.Content);
-            if (msg.Name is not null) total += oh.PerName + Tokens(msg.Name);
+            if (!roleCache.TryGetValue(msg.Role, out ulong rt))
+            {
+                rt = Tokens(msg.Role);
+                roleCache[msg.Role] = rt;
+            }
+            total += oh.PerMessage + rt;
+            parts.Add(msg.Content);
+            if (msg.Name is not null)
+            {
+                total += oh.PerName;
+                parts.Add(msg.Name);
+            }
         }
-        if (count > 0) total += oh.ReplyPrimer;
+        if (count == 0) return 0;
+        total += oh.ReplyPrimer;
+        foreach (ulong c in TokensBatch(parts)) total += c;
         return total;
     }
 
@@ -337,6 +351,9 @@ public sealed class Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int PrefixAtPtr(int id, IntPtr text, nuint length, ulong maxTokens, int boundary, out ulong outBytes);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_overlap_start_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int OverlapStartPtr(int id, IntPtr text, nuint length, ulong overlapTokens, int boundary, out ulong outBytes);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct TokenRangeRaw

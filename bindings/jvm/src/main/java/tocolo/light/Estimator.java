@@ -48,6 +48,7 @@ public final class Estimator {
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
         int tocolo_light_v3_prefix_within_tokens_at_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, int boundary, long[] outBytes);
         int tocolo_light_v3_prefix_within_tokens_at_valid_utf8(int id, Pointer text, SizeT length, long maxTokens, int boundary, long[] outBytes);
+        int tocolo_light_v3_overlap_start_valid_utf8(int id, Pointer text, SizeT length, long overlapTokens, int boundary, long[] outBytes);
         int tocolo_light_v3_tokens_range_valid_utf8(int mode, byte[] text, SizeT length, long[] outRange);
         int tocolo_light_v3_tokens_range_batch_valid_utf8(int mode, Pointer data, Pointer lens, SizeT count, long[] outRanges);
         int tocolo_light_v3_stream_init(int id, byte[] state);
@@ -379,8 +380,8 @@ public final class Estimator {
                 int step = n;
                 if (effOverlap > 0) {
                     Pointer piecePtr = mem.share(pos, n);
-                    status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                        id, piecePtr, new SizeT(n), maxTokens - effOverlap, boundary.code, cut);
+                    status = LIBRARY.tocolo_light_v3_overlap_start_valid_utf8(
+                        id, piecePtr, new SizeT(n), effOverlap, boundary.code, cut);
                     if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
                     step = Math.toIntExact(cut[0]);
                     if (step == 0) {
@@ -414,15 +415,29 @@ public final class Estimator {
 
     public long chatTokens(Iterable<Message> messages) {
         ChatOverhead oh = chatOverhead();
+        java.util.HashMap<String, Long> roleCache = new java.util.HashMap<>(4);
+        List<String> parts = new ArrayList<>();
         long total = 0;
         long count = 0;
         for (Message msg : messages) {
             Objects.requireNonNull(msg);
             count++;
-            total += oh.perMessage() + tokens(msg.role()) + tokens(msg.content());
-            if (msg.name() != null) total += oh.perName() + tokens(msg.name());
+            String role = msg.role();
+            Long rt = roleCache.get(role);
+            if (rt == null) {
+                rt = tokens(role);
+                roleCache.put(role, rt);
+            }
+            total += oh.perMessage() + rt;
+            parts.add(msg.content());
+            if (msg.name() != null) {
+                total += oh.perName();
+                parts.add(msg.name());
+            }
         }
-        if (count > 0) total += oh.replyPrimer();
+        if (count == 0) return 0;
+        total += oh.replyPrimer();
+        for (long c : tokensBatch(parts)) total += c;
         return total;
     }
 

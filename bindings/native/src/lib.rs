@@ -541,6 +541,85 @@ pub unsafe extern "C" fn tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
     unsafe { prefix_at_v3(id, data, len, max_tokens, boundary, out_bytes, true) }
 }
 
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+unsafe fn overlap_start_v3(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    overlap_tokens: u64,
+    boundary: i32,
+    out_bytes: *mut u64,
+    trusted: bool,
+) -> i32 {
+    use light::v3;
+    if out_bytes.is_null() {
+        return BAD_BUFFER;
+    }
+    let Some(profile) = u8::try_from(id).ok().and_then(v3::Profile::from_index) else {
+        return BAD_FAMILY;
+    };
+    let Some(split) = v3::SplitBoundary::from_code(boundary) else {
+        return BAD_MODE;
+    };
+    // SAFETY: caller guarantees a readable input buffer for the call.
+    let raw = match unsafe { bytes(data, len) } {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let text = if trusted {
+        // SAFETY: only the prevalidated entry point sets trusted = true.
+        unsafe { str::from_utf8_unchecked(raw) }
+    } else {
+        let Ok(text) = str::from_utf8(raw) else {
+            return BAD_UTF8;
+        };
+        text
+    };
+    let adv =
+        v3::Estimator::from_profile(profile).chunk_overlap_advance(text, overlap_tokens, split);
+    // SAFETY: out_bytes points to caller-owned writable storage separate from data.
+    unsafe { out_bytes.write_unaligned(adv as u64) };
+    0
+}
+
+/// Compute the UTF-8 byte advance within a chunk so the trailing suffix fits within
+/// `overlap_tokens` (`Mode::Full`), snapping to a word start when `boundary != 0`.
+/// Runs in a single O(overlap_bytes) reverse parity-split pass.
+///
+/// # Safety
+/// Non-empty input must be readable and immutable; `out_bytes` must be writable.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_overlap_start(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    overlap_tokens: u64,
+    boundary: i32,
+    out_bytes: *mut u64,
+) -> i32 {
+    // SAFETY: caller supplies valid pointers; input is validated as UTF-8.
+    unsafe { overlap_start_v3(id, data, len, overlap_tokens, boundary, out_bytes, false) }
+}
+
+/// Trusted-UTF-8 variant of `tocolo_light_v3_overlap_start`.
+///
+/// # Safety
+/// All input bytes must already be valid UTF-8.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_overlap_start_valid_utf8(
+    id: i32,
+    data: *const u8,
+    len: usize,
+    overlap_tokens: u64,
+    boundary: i32,
+    out_bytes: *mut u64,
+) -> i32 {
+    // SAFETY: by the stronger UTF-8 precondition above.
+    unsafe { overlap_start_v3(id, data, len, overlap_tokens, boundary, out_bytes, true) }
+}
+
 /// Find the UTF-8 byte offset of the longest prefix fitting within `max_tokens`
 /// under `v3::Mode::Full` in a single O(result) pass.
 ///

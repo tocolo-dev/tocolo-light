@@ -10,7 +10,7 @@ common LLM stacks using Tocolo Light's zero-dependency offline engine.
 ```python
 import tocolo_light as tl
 
-# Zero-arg model-agnostic drop-in (8.87% WAPE vs 34.2% for len(text) // 4):
+# Zero-arg model-agnostic drop-in (8.85% WAPE vs 34.2% for len(text) // 4):
 n = tl.tokens(text)
 
 # Model-agnostic conservative rate-limiter (worst-case ceiling across 10 frontier models):
@@ -34,8 +34,8 @@ const counts = tokensBatch(chunks, "claude");
 ```
 
 For size-constrained edge runtimes (Cloudflare Workers Free Tier `1 MiB`
-compressed cap, Deno Deploy, Vercel Edge), import the **`623.6 KiB` raw /
-`493.2 KiB` gz9** universal-only subpath:
+compressed cap, Deno Deploy, Vercel Edge), import the **`641.6 KiB` raw /
+`495.4 KiB` gz9** universal-only subpath:
 
 ```ts
 import { Estimator, tokens } from "tocolo-light/universal";

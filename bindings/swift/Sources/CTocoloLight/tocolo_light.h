@@ -168,6 +168,16 @@ int32_t tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
     int32_t id, const uint8_t *data, size_t len, uint64_t max_tokens,
     int32_t boundary, uint64_t *out_bytes);
 
+/* Compute the UTF-8 byte advance within a chunk [first_char_len, len] so that
+   the trailing overlap fits within overlap_tokens (Mode::Full), snapping to a
+   word start when boundary != TOCOLO_LIGHT_SPLIT_CHAR. Single O(overlap_bytes) pass. */
+int32_t tocolo_light_v3_overlap_start(int32_t id, const uint8_t *data,
+                                      size_t len, uint64_t overlap_tokens,
+                                      int32_t boundary, uint64_t *out_bytes);
+int32_t tocolo_light_v3_overlap_start_valid_utf8(
+    int32_t id, const uint8_t *data, size_t len, uint64_t overlap_tokens,
+    int32_t boundary, uint64_t *out_bytes);
+
 typedef struct {
     uint32_t base;
     uint32_t per_tool;
