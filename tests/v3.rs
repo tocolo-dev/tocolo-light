@@ -1798,4 +1798,46 @@ fn wave10_crlf_paragraph_chunks_raw_invariants_and_extreme_budgets() {
     assert_eq!(plan.kept_leading, 2);
     assert_eq!(plan.dropped_count, 0);
     assert_eq!(plan.total_tokens, est.chat_tokens(msgs));
+
+    // 6. Wave 14 loose-routing coverage for voxtral, muse, embeddinggemma, and c4ai-aya.
+    assert_eq!(
+        Estimator::for_model("mistralai/Voxtral-4B-TTS-2603")
+            .profile()
+            .name(),
+        "mistral"
+    );
+    assert_eq!(
+        Estimator::for_model("voxtral-small-latest")
+            .profile()
+            .name(),
+        "mistral"
+    );
+    assert_eq!(
+        Estimator::for_model("meta-models/Muse-Glimmer-30B")
+            .profile()
+            .name(),
+        "llama4"
+    );
+    assert_eq!(
+        Estimator::for_model("google/embeddinggemma-2")
+            .profile()
+            .name(),
+        "gemma4"
+    );
+    assert_eq!(
+        Estimator::for_model("c4ai-aya-vision-32b").profile().name(),
+        "command-a"
+    );
+    assert_eq!(
+        Estimator::for_model("CohereLabs/c4ai-aya-vision-32b")
+            .profile()
+            .name(),
+        "command-a"
+    );
+    assert_eq!(
+        Estimator::for_model("CohereLabs/c4ai-command-a-03-2025")
+            .profile()
+            .name(),
+        "command-a"
+    );
 }

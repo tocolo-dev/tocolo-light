@@ -347,7 +347,10 @@ fn provider_group(provider: &str) -> Option<u8> {
         Some(1)
     } else if provider.eq_ignore_ascii_case("google") {
         Some(2)
-    } else if provider.eq_ignore_ascii_case("meta") || provider.eq_ignore_ascii_case("meta-llama") {
+    } else if provider.eq_ignore_ascii_case("meta")
+        || provider.eq_ignore_ascii_case("meta-llama")
+        || provider.eq_ignore_ascii_case("meta-models")
+    {
         Some(3)
     } else if provider.eq_ignore_ascii_case("qwen") {
         Some(4)
@@ -374,6 +377,7 @@ fn provider_group(provider: &str) -> Option<u8> {
         Some(10)
     } else if provider.eq_ignore_ascii_case("cohere")
         || provider.eq_ignore_ascii_case("cohereforai")
+        || provider.eq_ignore_ascii_case("coherelabs")
     {
         Some(11)
     } else {
@@ -438,11 +442,11 @@ fn match_stem_loose(stem: &str) -> Option<(Family, u8)> {
         (24, 2) // gemma2
     } else if starts_with_ci(stem, "gemma-3") || starts_with_ci(stem, "gemma3") {
         (4, 2) // gemma3
-    } else if starts_with_ci(stem, "gemma") {
+    } else if starts_with_ci(stem, "gemma") || starts_with_ci(stem, "embeddinggemma") {
         (5, 2) // gemma4
     } else if starts_with_ci(stem, "llama-3") || starts_with_ci(stem, "llama3") {
         (7, 3) // llama3
-    } else if starts_with_ci(stem, "llama") {
+    } else if starts_with_ci(stem, "llama") || starts_with_ci(stem, "muse-") {
         (8, 3) // llama4
     } else if starts_with_ci(stem, "qwen3.5")
         || starts_with_ci(stem, "qwen-3.5")
@@ -477,6 +481,7 @@ fn match_stem_loose(stem: &str) -> Option<(Family, u8)> {
         || starts_with_ci(stem, "devstral")
         || starts_with_ci(stem, "pixtral")
         || starts_with_ci(stem, "magistral")
+        || starts_with_ci(stem, "voxtral")
     {
         (14, 6) // mistral
     } else if starts_with_ci(stem, "kimi") || starts_with_ci(stem, "moonshot") {
@@ -498,9 +503,15 @@ fn match_stem_loose(stem: &str) -> Option<(Family, u8)> {
         (17, 9) // grok
     } else if starts_with_ci(stem, "minimax") {
         (18, 10) // minimax
-    } else if starts_with_ci(stem, "command-a-plus") {
+    } else if starts_with_ci(stem, "command-a-plus") || starts_with_ci(stem, "c4ai-command-a-plus")
+    {
         (20, 11) // command-a-plus
-    } else if starts_with_ci(stem, "command-a") || starts_with_ci(stem, "command-r") {
+    } else if starts_with_ci(stem, "command-a")
+        || starts_with_ci(stem, "command-r")
+        || starts_with_ci(stem, "c4ai-command-a")
+        || starts_with_ci(stem, "c4ai-command-r")
+        || starts_with_ci(stem, "c4ai-aya")
+    {
         (19, 11) // command-a
     } else if starts_with_ci(stem, "command") {
         (20, 11) // command-a-plus

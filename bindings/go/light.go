@@ -513,9 +513,10 @@ func (s *Stream) Tokens() (uint64, error) {
 	return uint64(out), nil
 }
 
-// Fragment is a 64-byte stack-allocated O(1) associative fragment monoid.
+// Fragment is a stack-allocated O(1) associative fragment monoid.
 type Fragment struct {
 	state C.tocolo_light_v3_fragment
+	id    C.int32_t
 }
 
 // Prepare pre-scores a static text fragment once for O(1) associative Join.
@@ -526,6 +527,7 @@ func (e Estimator) Prepare(text string) (Fragment, error) {
 	if status < 0 {
 		return Fragment{}, errors.New("tocolo-light: invalid UTF-8 text")
 	}
+	f.id = e.id
 	return f, nil
 }
 
@@ -743,7 +745,31 @@ func (f Fragment) Join(other Fragment) (Fragment, error) {
 	if status < 0 {
 		return Fragment{}, errors.New("tocolo-light: uninitialized or corrupt fragment state")
 	}
+	out.id = f.id
 	return out, nil
+}
+
+// Splice scores insert between this fragment and suffix in O(len(insert)) time.
+func (f Fragment) Splice(insert string, suffix Fragment) (uint64, error) {
+	if _, err := f.Tokens(); err != nil {
+		return 0, err
+	}
+	var mid Fragment
+	status := C.tocolo_light_v3_fragment_prepare(f.id, pointer(insert), C.size_t(len(insert)), &mid.state)
+	runtime.KeepAlive(insert)
+	if status < 0 {
+		return 0, errors.New("tocolo-light: invalid UTF-8 text")
+	}
+	mid.id = f.id
+	left, err := f.Join(mid)
+	if err != nil {
+		return 0, err
+	}
+	joined, err := left.Join(suffix)
+	if err != nil {
+		return 0, err
+	}
+	return joined.Tokens()
 }
 
 // Tokens returns the exact Full token count for this fragment in O(1) time.

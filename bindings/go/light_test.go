@@ -330,6 +330,18 @@ func TestUnified(t *testing.T) {
 	if n, err := zeroFrag.Tokens(); err != nil || n != 0 {
 		t.Fatalf("zero Fragment.Tokens: %d %v", n, err)
 	}
+	if n, err := zeroFrag.Splice("hello world", zeroFrag); err != nil || n != 2 {
+		t.Fatalf("zero Fragment.Splice: %d %v", n, err)
+	}
+	if n, err := fa.Splice("", fb); err != nil || n != want {
+		t.Fatalf("Fragment.Splice empty insert: %d vs %d (%v)", n, want, err)
+	}
+	if _, err := fa.Splice("\xff", fb); err == nil {
+		t.Fatal("expected invalid UTF-8 error for Fragment.Splice")
+	}
+	if _, err := fa.Splice("mid", otherFrag); err == nil {
+		t.Fatal("expected cross-family error for Fragment.Splice")
+	}
 	done := make(chan error, 8)
 	big := strings.Repeat("The quick brown fox jumps over 123 lazy dogs! 中文🚀\n", 100)
 	wantBig, _ := e.Tokens(big)
