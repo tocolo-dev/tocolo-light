@@ -147,5 +147,16 @@ int main(int argc, char **argv) {
         assert(false && "expected overflow_error");
     } catch (const std::overflow_error &) {
     }
+    // Wave 22: Fragment::join overflow throws overflow_error; cross-family splice throws invalid_argument
+    try {
+        Fragment big = Estimator("gpt-4o").prepare("a ");
+        for (int i = 0; i < 70; ++i) big = big.join(big);
+        assert(false && "expected Fragment::join overflow_error");
+    } catch (const std::overflow_error &) {
+    }
+    invalid([&] {
+        Fragment other = Estimator("claude-modern").prepare("hi");
+        (void)fp_a.splice("mid", other);
+    });
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

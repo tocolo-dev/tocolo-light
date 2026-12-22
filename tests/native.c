@@ -135,4 +135,11 @@ int main(void) {
     assert(tocolo_light_v3_tokens_batch(id, TOCOLO_LIGHT_SELECTIVE, bad_ptrs, bad_lens, 2,
                                         bad_out) == TOCOLO_LIGHT_INVALID_UTF8);
     assert(bad_out[0] == 1234 && bad_out[1] == 5678);
+
+    /* Wave 22: null-output precedence on media C ABI and negative media profile name lookup. */
+    assert(tocolo_light_media_profile_name(-1) == NULL);
+    assert(tocolo_light_media_profile_name(999) == NULL);
+    assert(tocolo_light_media_image(-1, 100, 100, 0, NULL) == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(tocolo_light_media_audio(-1, 16000, 16000, NULL) == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(tocolo_light_media_video(-1, 100, 100, 0, 1000, 0, NULL) == TOCOLO_LIGHT_INVALID_BUFFER);
 }

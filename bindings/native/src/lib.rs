@@ -52,8 +52,9 @@ static NAMES: [[u8; 32]; Family::NAMES.len()] = {
 #[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 #[unsafe(no_mangle)]
 pub extern "C" fn tocolo_light_v1_family_name(id: i32) -> *const c_char {
-    NAMES
-        .get(id as usize)
+    usize::try_from(id)
+        .ok()
+        .and_then(|i| NAMES.get(i))
         .map_or(ptr::null(), |n| n.as_ptr().cast())
 }
 
@@ -1337,8 +1338,9 @@ pub unsafe extern "C" fn tocolo_light_media_resolve(data: *const u8, len: usize)
 /// Return the canonical media profile name for `id` (`0..17`), or NULL if invalid.
 #[unsafe(no_mangle)]
 pub extern "C" fn tocolo_light_media_profile_name(id: i32) -> *const c_char {
-    MEDIA_NAMES
-        .get(id as usize)
+    usize::try_from(id)
+        .ok()
+        .and_then(|i| MEDIA_NAMES.get(i))
         .map_or(ptr::null(), |n| n.as_ptr().cast())
 }
 
@@ -1379,6 +1381,9 @@ pub unsafe extern "C" fn tocolo_light_media_image(
     detail: i32,
     out: *mut MediaCountsC,
 ) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
     let Some(profile) = u8::try_from(id)
         .ok()
         .and_then(light::media::Profile::from_index)
@@ -1388,7 +1393,7 @@ pub unsafe extern "C" fn tocolo_light_media_image(
     let Some(detail) = light::media::Detail::from_code(detail) else {
         return BAD_MODE;
     };
-    // SAFETY: out validity checked in write_media.
+    // SAFETY: out validity checked above.
     unsafe {
         write_media(
             profile,
@@ -1413,13 +1418,16 @@ pub unsafe extern "C" fn tocolo_light_media_audio(
     rate: u32,
     out: *mut MediaCountsC,
 ) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
     let Some(profile) = u8::try_from(id)
         .ok()
         .and_then(light::media::Profile::from_index)
     else {
         return BAD_FAMILY;
     };
-    // SAFETY: out validity checked in write_media.
+    // SAFETY: out validity checked above.
     unsafe { write_media(profile, light::media::Part::Audio { frames, rate }, out) }
 }
 
@@ -1437,6 +1445,9 @@ pub unsafe extern "C" fn tocolo_light_media_video(
     soundtrack: u8,
     out: *mut MediaCountsC,
 ) -> i32 {
+    if out.is_null() {
+        return BAD_BUFFER;
+    }
     let Some(profile) = u8::try_from(id)
         .ok()
         .and_then(light::media::Profile::from_index)
@@ -1446,7 +1457,7 @@ pub unsafe extern "C" fn tocolo_light_media_video(
     let Some(detail) = light::media::Detail::from_code(detail) else {
         return BAD_MODE;
     };
-    // SAFETY: out validity checked in write_media.
+    // SAFETY: out validity checked above.
     unsafe {
         write_media(
             profile,

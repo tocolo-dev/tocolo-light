@@ -13,6 +13,14 @@ inline uint64_t sat_add(uint64_t a, uint64_t b) noexcept {
     constexpr uint64_t kMax = (std::numeric_limits<uint64_t>::max)();
     return b > kMax - a ? kMax : a + b;
 }
+inline void check_abi() {
+    static const bool kAbiChecked = []() {
+        if (tocolo_light_v1_abi_version() != 1)
+            throw std::runtime_error("Incompatible Tocolo Light ABI");
+        return true;
+    }();
+    (void)kAbiChecked;
+}
 } // namespace detail
 enum class Mode { balanced = 0, fast = 1, full = 2, tiny = 3, selective = 4 };
 
@@ -25,6 +33,7 @@ struct TokenRange {
 };
 
 inline TokenRange tokens_range(std::string_view text, Mode mode = Mode::selective) {
+    detail::check_abi();
     tocolo_light_token_range out{};
     int32_t status = tocolo_light_v3_tokens_range(
         static_cast<int32_t>(mode), reinterpret_cast<const uint8_t *>(text.data()), text.size(), &out);
@@ -35,6 +44,7 @@ inline TokenRange tokens_range(std::string_view text, Mode mode = Mode::selectiv
 template<typename Texts>
 inline std::vector<TokenRange> tokens_range_batch(
     const Texts &texts, Mode mode = Mode::selective) {
+    detail::check_abi();
     if (mode < Mode::balanced || mode > Mode::selective)
         throw std::invalid_argument("Invalid Tocolo Light mode");
     std::vector<TokenRange> out;
@@ -53,7 +63,8 @@ inline std::vector<TokenRange> tokens_range_batch(
         n = 0;
     };
     for (const auto &t : texts) {
-        using Ref = decltype(*std::begin(texts));
+        using std::begin;
+        using Ref = decltype(*begin(texts));
         if constexpr (!std::is_lvalue_reference_v<Ref>) {
             flush();
             out.push_back(tokens_range(std::string_view(t), mode));
@@ -120,13 +131,14 @@ class Estimator {
     Estimator(int32_t id, Mode mode) : id_(id), mode_(mode) {}
 public:
     explicit Estimator(std::string_view model = "universal", Mode mode = Mode::selective)
-        : id_(tocolo_light_v3_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())),
+        : id_((detail::check_abi(), tocolo_light_v3_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size()))),
           mode_(mode) {
         if (id_ < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
         if (mode < Mode::balanced || mode > Mode::selective)
             throw std::invalid_argument("Invalid Tocolo Light mode");
     }
     static Estimator for_model(std::string_view model, Mode mode = Mode::selective) {
+        detail::check_abi();
         if (mode < Mode::balanced || mode > Mode::selective)
             throw std::invalid_argument("Invalid Tocolo Light mode");
         int32_t id = tocolo_light_v3_resolve_loose(
@@ -232,7 +244,8 @@ public:
             n = 0;
         };
         for (const auto &t : texts) {
-            using Ref = decltype(*std::begin(texts));
+            using std::begin;
+            using Ref = decltype(*begin(texts));
             if constexpr (!std::is_lvalue_reference_v<Ref>) {
                 flush();
                 out.push_back(tokens(std::string_view(t)));
@@ -293,7 +306,8 @@ public:
         };
         for (const auto &msg : messages) {
             ++count;
-            using Ref = decltype(*std::begin(messages));
+            using std::begin;
+            using Ref = decltype(*begin(messages));
             if constexpr (!std::is_lvalue_reference_v<Ref>) {
                 flush();
                 total = detail::sat_add(total, detail::sat_add(oh.per_message, detail::sat_add(tokens(msg.role), tokens(msg.content))));
@@ -344,7 +358,8 @@ public:
         for (const auto &t : tools) {
             ++count;
             total = detail::sat_add(total, oh.per_tool);
-            using Ref = decltype(*std::begin(tools));
+            using std::begin;
+            using Ref = decltype(*begin(tools));
             if constexpr (!std::is_lvalue_reference_v<Ref>) {
                 flush();
                 total = detail::sat_add(total, detail::sat_add(tokens(t.name), detail::sat_add(tokens(t.description), tokens(t.parameters_json))));
@@ -418,12 +433,14 @@ class Stream {
     friend class Estimator;
 public:
     explicit Stream(std::string_view model = "universal") {
+        detail::check_abi();
         int32_t id = tocolo_light_v3_resolve(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
         if (id < 0 || tocolo_light_v3_stream_init(id, &raw_) != 0)
             throw std::invalid_argument("Invalid Tocolo Light model or family");
     }
     static Stream for_model(std::string_view model) {
+        detail::check_abi();
         tocolo_light_v3_stream raw{};
         int32_t id = tocolo_light_v3_resolve_loose(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
@@ -433,6 +450,7 @@ public:
     }
     static Stream resume(std::string_view model, std::string_view prefix,
                          uint64_t known_tokens) {
+        detail::check_abi();
         tocolo_light_v3_stream raw{};
         int32_t id = tocolo_light_v3_resolve(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
@@ -448,6 +466,7 @@ public:
     }
     static Stream resume_for_model(std::string_view model, std::string_view prefix,
                                    uint64_t known_tokens) {
+        detail::check_abi();
         tocolo_light_v3_stream raw{};
         int32_t id = tocolo_light_v3_resolve_loose(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
@@ -463,9 +482,12 @@ public:
     }
     uint64_t push(std::string_view chunk) {
         uint64_t tok = 0;
-        if (tocolo_light_v3_stream_push(&raw_, reinterpret_cast<const uint8_t *>(chunk.data()),
-                                        chunk.size(), &tok) != 0)
+        int32_t status = tocolo_light_v3_stream_push(
+            &raw_, reinterpret_cast<const uint8_t *>(chunk.data()), chunk.size(), &tok);
+        if (status == TOCOLO_LIGHT_INVALID_UTF8)
             throw std::invalid_argument("Invalid UTF-8 chunk");
+        if (status != 0)
+            throw std::overflow_error("Stream overflow or invalid state");
         return tok;
     }
     uint64_t tokens() const {
@@ -483,6 +505,7 @@ class Fragment {
     friend class Estimator;
 public:
     Fragment(std::string_view model, std::string_view text) {
+        detail::check_abi();
         int32_t id = tocolo_light_v3_resolve(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
         if (id < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
@@ -492,6 +515,7 @@ public:
         id_ = id;
     }
     static Fragment for_model(std::string_view model, std::string_view text) {
+        detail::check_abi();
         tocolo_light_v3_fragment raw{};
         int32_t id = tocolo_light_v3_resolve_loose(
             reinterpret_cast<const uint8_t *>(model.data()), model.size());
@@ -503,11 +527,16 @@ public:
     }
     Fragment join(const Fragment &other) const {
         tocolo_light_v3_fragment out{};
-        if (tocolo_light_v3_fragment_join(&raw_, &other.raw_, &out) != 0)
+        int32_t status = tocolo_light_v3_fragment_join(&raw_, &other.raw_, &out);
+        if (status == TOCOLO_LIGHT_UNKNOWN_FAMILY)
             throw std::invalid_argument("Cannot join fragments from different families");
+        if (status != 0)
+            throw std::overflow_error("Fragment length overflow or invalid state");
         return Fragment(out, id_);
     }
     uint64_t splice(std::string_view insert, const Fragment &suffix) const {
+        if (id_ != suffix.id_)
+            throw std::invalid_argument("Cannot join fragments from different families");
         tocolo_light_v3_fragment mid{};
         if (tocolo_light_v3_fragment_prepare(id_, reinterpret_cast<const uint8_t *>(insert.data()),
                                              insert.size(), &mid) != 0)
@@ -573,7 +602,7 @@ class V1Estimator {
     V1Mode mode_;
 public:
     explicit V1Estimator(std::string_view model = "o200k", V1Mode mode = V1Mode::balanced)
-        : id_(tocolo_light_v1_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())),
+        : id_((detail::check_abi(), tocolo_light_v1_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size()))),
           mode_(mode) {
         if (id_ < 0) throw std::invalid_argument("Invalid Tocolo Light model or family");
         if (mode < V1Mode::balanced || mode > V1Mode::tiny)
@@ -612,7 +641,7 @@ class MediaEstimator {
     }
 public:
     explicit MediaEstimator(std::string_view model)
-        : id_(tocolo_light_media_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size())) {
+        : id_((detail::check_abi(), tocolo_light_media_resolve(reinterpret_cast<const uint8_t *>(model.data()), model.size()))) {
         if (id_ < 0) throw std::invalid_argument("Unsupported media model");
     }
     std::string_view profile() const noexcept { return tocolo_light_media_profile_name(id_); }
