@@ -437,4 +437,77 @@ fn default_unified_cli_modes_and_metadata() {
     );
     assert!(mm_out.status.success() && plain_out.status.success());
     assert_eq!(mm_out.stdout, plain_out.stdout);
+
+    // Wave 5 regressions:
+    // 1. --chat tool with parameters:null matches parameters:"" and string parameters unquote cleanly.
+    let tool_null = run(
+        &["--chat", "--json"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"ping","description":"","parameters":null}]}"#,
+    );
+    let tool_empty = run(
+        &["--chat", "--json"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"ping","description":"","parameters":""}]}"#,
+    );
+    assert!(tool_null.status.success() && tool_empty.status.success());
+    assert_eq!(tool_null.stdout, tool_empty.stdout);
+    let tool_str = run(
+        &["--chat", "--json"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"ping","description":"","parameters":"{\"type\":\"object\"}"}]}"#,
+    );
+    let tool_obj = run(
+        &["--chat", "--json"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"ping","description":"","parameters":{"type":"object"}}]}"#,
+    );
+    assert!(tool_str.status.success() && tool_obj.status.success());
+    assert_eq!(tool_str.stdout, tool_obj.stdout);
+
+    // 2. --jsonl accepts {"text": null}, {"content": null}, and multimodal content arrays.
+    let jl_edge = run(
+        &["--jsonl"],
+        b"{\"text\":null}\n{\"content\":null}\n{\"content\":[{\"type\":\"text\",\"text\":\"hello world\"}]}\n",
+    );
+    assert!(jl_edge.status.success());
+    let jl_lines: Vec<&str> = std::str::from_utf8(&jl_edge.stdout)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(jl_lines.len(), 3);
+    assert_eq!(jl_lines[0], "0");
+    assert_eq!(jl_lines[1], "0");
+    assert_eq!(jl_lines[2], tocolo_light::tokens("hello world").to_string());
+
+    // 3. --range --jsonl handles null text & multimodal content arrays.
+    let rjl_edge = run(
+        &["--range", "--jsonl"],
+        b"{\"text\":null}\n{\"content\":[{\"type\":\"input_text\",\"text\":\"hello world\"}]}\n",
+    );
+    assert!(rjl_edge.status.success());
+    let rjl_lines: Vec<&str> = std::str::from_utf8(&rjl_edge.stdout)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(rjl_lines[0], "0 0 0");
+
+    // 4. Reject invalid flag combinations & malformed JSON numbers.
+    for bad_args in [
+        &["--top", "5"][..],
+        &["--overlap", "5", "hello world"][..],
+        &["--split", "word", "hello world"][..],
+        &["--v1", "-m", "gpt-4o", "--media", "image:512x512"][..],
+        &["--loose", "-m", "gpt-4o", "--media", "image:512x512"][..],
+        &["--mode", "fast", "-m", "gpt-4o", "--media", "image:512x512"][..],
+    ] {
+        assert_eq!(run(bad_args, b"").status.code(), Some(2), "{bad_args:?}");
+    }
+    assert_eq!(
+        run(&["--jsonl"], b"{\"text\":\"hi\",\"n\":1..2}\n")
+            .status
+            .code(),
+        Some(2)
+    );
+    // 5. Case-insensitive audio seconds suffix (30S == 30s).
+    let a_lo = run(&["-m", "gemma-4-e2b-it", "--media", "audio:30s:16000"], b"");
+    let a_hi = run(&["-m", "gemma-4-e2b-it", "--media", "audio:30S:16000"], b"");
+    assert!(a_lo.status.success() && a_hi.status.success());
+    assert_eq!(a_lo.stdout, a_hi.stdout);
 }

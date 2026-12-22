@@ -97,7 +97,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     let mut jsonl_mode = false;
     let mut top_n: Option<usize> = None;
     let mut chunks_budget: Option<u64> = None;
-    let mut overlap_tokens: u64 = 0;
+    let mut overlap_tokens: Option<u64> = None;
     let mut split_raw: Option<String> = None;
     let mut media_spec: Option<String> = None;
     let mut fits_budget: Option<u64> = None;
@@ -157,9 +157,10 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                     .ok_or("missing token count after --overlap")?
                     .into_string()
                     .map_err(|_| "invalid --overlap count")?;
-                overlap_tokens = raw
-                    .parse::<u64>()
-                    .map_err(|_| "expected non-negative integer after --overlap")?;
+                overlap_tokens = Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| "expected non-negative integer after --overlap")?,
+                );
             }
             "--split" => {
                 split_raw = Some(
@@ -274,8 +275,14 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             || text.is_some()
             || !files.is_empty()
             || !dirs.is_empty()
+            || explicit_engine == Some(Engine::V1)
+            || cli_mode.is_some()
+            || loose
+            || top_n.is_some()
+            || split_raw.is_some()
+            || overlap_tokens.is_some()
         {
-            return Err("--media cannot be combined with text, files, dirs, chat, compare, range, lines, jsonl, chunks, or truncate".into());
+            return Err("--media cannot be combined with text, files, dirs, --v1, --mode, --loose, --top, --split, --overlap, chat, compare, range, lines, jsonl, chunks, or truncate".into());
         }
         let model_id = model
             .as_deref()
@@ -300,6 +307,16 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             writeln!(out, "{total}")?;
         }
         return Ok(fits_budget.is_none_or(|budget| total <= budget));
+    }
+
+    if top_n.is_some() && dirs.is_empty() && files.is_empty() {
+        return Err("--top requires --dir or --file".into());
+    }
+    if overlap_tokens.is_some() && chunks_budget.is_none() {
+        return Err("--overlap requires --chunks".into());
+    }
+    if split_raw.is_some() && chunks_budget.is_none() && truncate_budget.is_none() {
+        return Err("--split requires --chunks or --truncate".into());
     }
 
     let multi_file = !dirs.is_empty() || files.len() > 1 || top_n.is_some();
@@ -949,8 +966,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 return Ok(fits_budget.is_none_or(|budget| grand_total <= budget));
             }
             if let Some(max_tok) = chunks_budget {
+                let ov = overlap_tokens.unwrap_or(0);
                 let opts = ChunkOptions::new(max_tok)
-                    .with_overlap(overlap_tokens)
+                    .with_overlap(ov)
                     .with_boundary(boundary);
                 let parts: Vec<&str> = c.chunks_with(&input, opts).collect();
                 if json {
@@ -959,7 +977,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                         r#"{{"count":{},"max_tokens":{},"overlap_tokens":{},"boundary":"{}","family":"{}","chunks":["#,
                         parts.len(),
                         max_tok,
-                        overlap_tokens,
+                        ov,
                         boundary.name(),
                         c.profile().name()
                     )?;
@@ -1009,13 +1027,36 @@ fn cli_mode_to_v3(m: CliMode) -> v3::Mode {
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
+fn read_utf8_file(path: &Path) -> io::Result<String> {
+    let mut f = fs::File::open(path)?;
+    let meta_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if meta_len > 65_536 {
+        let mut head = [0u8; 8192];
+        let n = f.read(&mut head)?;
+        if let Err(err) = std::str::from_utf8(&head[..n])
+            && err.error_len().is_some()
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"));
+        }
+        let mut buf = Vec::with_capacity((meta_len as usize).min(16 * 1024 * 1024));
+        buf.extend_from_slice(&head[..n]);
+        f.read_to_end(&mut buf)?;
+        return String::from_utf8(buf)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"));
+    }
+    let mut s = String::new();
+    f.read_to_string(&mut s)?;
+    Ok(s)
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 fn score_paths(c: v3::Estimator, paths: &[PathBuf]) -> (Vec<(String, u64, usize)>, usize, u64) {
     let score_slice = |slice: &[PathBuf]| -> (Vec<(String, u64, usize)>, usize, u64) {
         let mut rows = Vec::with_capacity(slice.len());
         let mut skipped = 0usize;
         let mut total = 0u64;
         for path in slice {
-            match fs::read_to_string(path) {
+            match read_utf8_file(path) {
                 Ok(content) => {
                     let tok = c.tokens(&content);
                     total = total.saturating_add(tok);
@@ -1164,7 +1205,7 @@ fn parse_media_spec(spec: &str) -> Result<media::Part, Box<dyn std::error::Error
             let rate = parts[2]
                 .parse::<u32>()
                 .map_err(|_| "invalid audio sample rate")?;
-            let frames = if let Some(sec_str) = parts[1].strip_suffix('s') {
+            let frames = if let Some(sec_str) = parts[1].strip_suffix(['s', 'S']) {
                 let secs = sec_str
                     .parse::<u64>()
                     .map_err(|_| "invalid audio duration in seconds")?;
@@ -1466,17 +1507,37 @@ impl<'a> JsonParser<'a> {
                 if self.bytes[self.pos] == b'-' {
                     self.pos += 1;
                 }
-                let start = self.pos;
-                while self.pos < self.bytes.len()
-                    && matches!(
-                        self.bytes[self.pos],
-                        b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
-                    )
-                {
-                    self.pos += 1;
+                match self.bytes.get(self.pos).copied() {
+                    Some(b'0') => self.pos += 1,
+                    Some(b'1'..=b'9') => {
+                        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                            self.pos += 1;
+                        }
+                    }
+                    _ => return Err("invalid JSON number"),
                 }
-                if self.pos == start {
-                    return Err("invalid JSON number");
+                if self.bytes.get(self.pos) == Some(&b'.') {
+                    self.pos += 1;
+                    let frac_start = self.pos;
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                    if self.pos == frac_start {
+                        return Err("invalid JSON number fraction");
+                    }
+                }
+                if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+                    self.pos += 1;
+                    if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
+                        self.pos += 1;
+                    }
+                    let exp_start = self.pos;
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                    if self.pos == exp_start {
+                        return Err("invalid JSON number exponent");
+                    }
                 }
                 Ok(())
             }
@@ -1674,7 +1735,14 @@ impl<'a> JsonParser<'a> {
                     description = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed(""))
                 }
                 "parameters" | "input_schema" => {
-                    parameters_json = Cow::Borrowed(self.capture_raw_value()?);
+                    parameters_json = match self.peek() {
+                        Some(b'n') => {
+                            self.consume_literal(b"null")?;
+                            Cow::Borrowed("")
+                        }
+                        Some(b'"') => self.parse_string_cow()?,
+                        _ => Cow::Borrowed(self.capture_raw_value()?),
+                    };
                 }
                 _ => self.skip_value()?,
             }
@@ -1787,6 +1855,8 @@ fn parse_jsonl_record(
     p.expect(b'{')?;
     let mut text_field: Option<JsonStringSpan> = None;
     let mut content_field: Option<JsonStringSpan> = None;
+    let mut saw_text = false;
+    let mut saw_content = false;
     let mut messages: Option<Vec<ParsedMessage<'_>>> = None;
     let mut tools: Vec<ParsedTool<'_>> = Vec::new();
     if p.peek() != Some(b'}') {
@@ -1794,8 +1864,19 @@ fn parse_jsonl_record(
             let key = p.parse_string_cow()?;
             p.expect(b':')?;
             match key.as_ref() {
-                "text" => text_field = p.parse_opt_string_span()?,
-                "content" => content_field = p.parse_opt_string_span()?,
+                "text" => {
+                    saw_text = true;
+                    text_field = p.parse_opt_string_span()?;
+                }
+                "content" => {
+                    saw_content = true;
+                    if p.peek() == Some(b'[') {
+                        content_field =
+                            Some(JsonStringSpan::Owned(p.parse_content_parts()?.into_owned()));
+                    } else {
+                        content_field = p.parse_opt_string_span()?;
+                    }
+                }
                 "messages" => messages = Some(p.parse_messages_array()?),
                 "tools" => {
                     if p.peek() == Some(b'n') {
@@ -1848,6 +1929,9 @@ fn parse_jsonl_record(
             JsonStringSpan::Owned(s) => JsonlRecord::Owned(s),
         });
     }
+    if saw_text || saw_content {
+        return Ok(JsonlRecord::Counted(0));
+    }
     Err("JSONL record must contain 'text', 'content', or 'messages'".into())
 }
 
@@ -1877,6 +1961,8 @@ fn parse_jsonl_range_record(
     p.expect(b'{')?;
     let mut text_field: Option<JsonStringSpan> = None;
     let mut content_field: Option<JsonStringSpan> = None;
+    let mut saw_text = false;
+    let mut saw_content = false;
     let mut messages: Option<Vec<ParsedMessage<'_>>> = None;
     let mut tools: Vec<ParsedTool<'_>> = Vec::new();
     if p.peek() != Some(b'}') {
@@ -1884,8 +1970,19 @@ fn parse_jsonl_range_record(
             let key = p.parse_string_cow()?;
             p.expect(b':')?;
             match key.as_ref() {
-                "text" => text_field = p.parse_opt_string_span()?,
-                "content" => content_field = p.parse_opt_string_span()?,
+                "text" => {
+                    saw_text = true;
+                    text_field = p.parse_opt_string_span()?;
+                }
+                "content" => {
+                    saw_content = true;
+                    if p.peek() == Some(b'[') {
+                        content_field =
+                            Some(JsonStringSpan::Owned(p.parse_content_parts()?.into_owned()));
+                    } else {
+                        content_field = p.parse_opt_string_span()?;
+                    }
+                }
                 "messages" => messages = Some(p.parse_messages_array()?),
                 "tools" => {
                     if p.peek() == Some(b'n') {
@@ -1958,6 +2055,13 @@ fn parse_jsonl_range_record(
             JsonStringSpan::Span(s, e) => JsonlRangeRecord::Span(s, e),
             JsonStringSpan::Owned(s) => JsonlRangeRecord::Owned(s),
         });
+    }
+    if saw_text || saw_content {
+        return Ok(JsonlRangeRecord::Counted(v3::TokenRange {
+            low: 0,
+            median: 0,
+            high: 0,
+        }));
     }
     Err("JSONL record must contain 'text', 'content', or 'messages'".into())
 }
