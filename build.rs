@@ -184,10 +184,8 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
     let word_tags13 = &shared[pos..pos + sw * 2];
     pos += sw * 2;
     assert_eq!(pos, shared.len());
-    if all_families {
-        fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
-        fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
-    }
+    fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
+    fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
 
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
@@ -302,22 +300,14 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
         tris_all.extend_from_slice(&u_tris);
         fs::write(out.join("v3_tris.bin"), &tris_all).unwrap();
     } else {
-        // Under `universal-only`, interleave `(tag8, val_i8)` as little-endian u16 pairs
-        // for BOTH Four64 (128 KiB) and ShortTri32 (64 KiB): zero extra bytes, 100% bit-exact,
-        // and halves random cache-line fetches across every scoring path!
-        fs::write(out.join("v3_u_pair.bin"), &u_pairs).unwrap();
-        let mut u_four_inter = Vec::with_capacity(s4 * 2);
-        for (&tg, &val) in four_tags.iter().zip(&u_fours) {
-            u_four_inter.push(tg);
-            u_four_inter.push(val);
-        }
-        fs::write(out.join("v3_u_four.bin"), &u_four_inter).unwrap();
-        let mut u_tri_inter = Vec::with_capacity(s3 * 2);
-        for (&tg, &val) in tri_tags.iter().zip(&u_tris) {
-            u_tri_inter.push(tg);
-            u_tri_inter.push(val);
-        }
-        fs::write(out.join("v3_u_tri.bin"), &u_tri_inter).unwrap();
+        // Keep the exact same split layout (`FOUR_TAGS` + `TRI_TAGS` + contiguous `[Pair2 | Four64]`
+        // + `ShortTri32`) under `universal-only`: faster L1D/L2 locality and ~9 KiB smaller gzip
+        // than interleaved `(tag, val)` pairs, while remaining 100% bit-exact with `v3`.
+        let mut fams = Vec::with_capacity(PAIRS + s4);
+        fams.extend_from_slice(&u_pairs);
+        fams.extend_from_slice(&u_fours);
+        fs::write(out.join("v3_fams.bin"), &fams).unwrap();
+        fs::write(out.join("v3_tris.bin"), &u_tris).unwrap();
     }
 
     // Build 4-way SWAR single-u64 inline word table (256 KiB): each 16-bit lane packs
