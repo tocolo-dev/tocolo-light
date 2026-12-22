@@ -21,7 +21,6 @@ include = [
 default = ["v3"]
 v3 = []
 universal-only = []
-universal-slim = ["universal-only"]
 
 [workspace]
 members = ["bindings/native", "lab/runner"]

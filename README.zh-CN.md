@@ -4,7 +4,7 @@
 
 快速、离线、零运行时依赖的 UTF-8 文本、对话消息与多模态元数据 Token 估算库。Rust 核心采用 `#![no_std]` 与 `#![forbid(unsafe_code)]`，估算路径零堆内存分配，无需下载词表、模型权重或联网。
 
-Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平衡点：比精确分词器快 **19×–337×**，在全部 26 个主流模型家族（覆盖 GPT、Claude、Gemini/Gemma、Qwen 3/3.5/4、DeepSeek、GLM-4/5、Kimi、Llama、Mistral、Grok、MiniMax、Command A）上的加权绝对误差仅 **1.3%–2.6%**；无需指定模型时，`Universal` 默认模式误差仅 **7.51%**（19 精确家族）/ **8.84%**（全 26 家族，对比 `字符数 / 4` 的 **34.20%**，对中文与多语言文本提升尤为显著）。
+Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平衡点：比精确分词器快 **19×–337×**，在全部 26 个主流模型家族（覆盖 GPT、Claude、Gemini/Gemma、Qwen 3/3.5/4、DeepSeek、GLM-4/5、Kimi、Llama、Mistral、Grok、MiniMax、Command A）上的加权绝对误差仅 **1.3%–2.6%**；无需指定模型时，`Universal` 默认模式误差仅 **7.56%**（19 精确家族）/ **8.89%**（全 26 家族，对比 `字符数 / 4` 的 **34.20%**，对中文与多语言文本提升尤为显著）。
 
 ## 核心特性
 
@@ -74,7 +74,7 @@ tocolo-light --chat -m deepseek --json --file req.json # 对话 + tools JSON
 | 测试集 | 19 精确家族 WAPE | 7 闭源代理 WAPE | 首次耗时 | 预热耗时 | 相对精确分词加速 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `policy19/everyday`（13,169 条，`Selective`） | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday`（无参数 `Universal`） | **7.51%**（全 26: **8.84%**） | **12.24%** | 283 ns | 255 ns | **~20×** |
+| `policy19/everyday`（无参数 `Universal`） | **7.56%**（全 26: **8.89%**） | **12.27%** | ~220 ns | ~221 ns | **~25×** |
 | `policy19/longform`（309 篇长文，`Selective`） | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
 | Agent 盲测 `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | ~5–8.0 µs | ~5–8.0 µs | **45×+** |
 

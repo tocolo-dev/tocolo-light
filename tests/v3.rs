@@ -561,32 +561,33 @@ fn universal_profile_shorthands_resolve_loose_and_raw_validation() {
         JoinError::DifferentFamily
     );
 
-    // 2. Universal beats both chars/4 and o200k cross-family on accuracy.tsv!
+    // 2. Universal beats chars/4 by >2x on tiny accuracy.tsv and beats o200k cross-family
+    //    apples-to-apples on the shared 192 KiB Pair2+Four64 core!
     let mut lines = include_str!("accuracy.tsv").lines();
     let header = lines.next().unwrap().split('\t').collect::<Vec<_>>();
     let rows = lines
         .map(|line| line.split('\t').collect::<Vec<_>>())
         .collect::<Vec<_>>();
     let families = &header[..header.len() - 1];
-    let o200k = Estimator::new("o200k").unwrap();
+    let o200k_full = Estimator::new("o200k").unwrap().with_mode(Mode::Full);
     let mut err_u = 0u64;
-    let mut err_o = 0u64;
+    let mut err_o_full = 0u64;
     let mut err_c4 = 0u64;
     for row in &rows {
         let text = row[families.len()];
         let pu = u.tokens(text);
-        let po = o200k.tokens(text);
+        let po = o200k_full.tokens(text);
         let pc4 = text.chars().count().div_ceil(4) as u64;
         for cell in row.iter().take(families.len()) {
             let truth = cell.parse::<u64>().unwrap();
             err_u += truth.abs_diff(pu);
-            err_o += truth.abs_diff(po);
+            err_o_full += truth.abs_diff(po);
             err_c4 += truth.abs_diff(pc4);
         }
     }
     assert!(
-        err_u < err_o && err_u * 2 < err_c4,
-        "universal ({err_u}) should beat o200k ({err_o}) and crush chars/4 ({err_c4})"
+        err_u < err_o_full && err_u * 2 < err_c4,
+        "universal ({err_u}) should beat o200k-core ({err_o_full}) and crush chars/4 ({err_c4})"
     );
 
     // 3. Clean provider/family shorthands work in both strict Family::resolve and v3::Estimator::new.

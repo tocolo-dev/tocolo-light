@@ -10,17 +10,17 @@ requires no tokenizer files, model weights, network access, or credentials.
 Use full Tocolo with a supported exact tokenizer for hard context limits or
 billing. Tocolo Light hits the sweet spot between full BPE tokenizers and
 `chars / 4` — **19×–337× faster** than exact tokenization with **1.3%–2.6%
-WAPE** across all 26 model families (and **7.51%** Exact-19 / **8.84%** All-26
+WAPE** across all 26 model families (and **7.56%** Exact-19 / **8.89%** All-26
 with zero arguments via `Universal`, versus **34.2%** for `chars / 4`).
 
 ## Why Tocolo Light
 
 - **Drop-in replacement for `chars / 4`**: Call `tokens(text)` with zero
   arguments to score against the model-agnostic `Universal` 10-frontier median
-  (**7.51%** Exact-19 / **8.84%** All-26 WAPE on held-out `policy19/everyday`
-  vs **34.20%** for `chars / 4`, within ~0.84% of the cross-model Oracle floor;
-  **16.70%** Exact-19 / **16.75%** All-26 on longform vs **63.42%** for
-  `chars / 4`).
+  (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out `policy19/everyday`
+  vs **34.20%** for `chars / 4`, within ~0.89% of the cross-model Oracle floor;
+  **16.67%** Exact-19 / **16.76%** All-26 on longform vs **63.42%** for
+  `chars / 4`, running on a single **`192 KiB`** L2 core).
 - **Model-aware precision across all 26 families**: Pass any full model ID,
   1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`,
   `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`), or
@@ -36,11 +36,11 @@ with zero arguments via `Universal`, versus **34.2%** for `chars / 4`).
   (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
   crates.io's 10 MiB cap); **`7.1 MiB`** full all-26 + `Universal` WASM binary
   (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
-  browsers run full estimation synchronously**); **`640 KiB` raw / `< 500 KiB`
+  browsers run full estimation synchronously**); **`310.5 KiB` raw / `190.8 KiB`
   gz9** edge WASM via `tocolo-light/universal` / `--features universal-only`
-  (`512 KiB` exact short-text L2 working set, single 8-byte `u64` inline word
-  lookup — fits Cloudflare Workers Free Tier's 1 MiB cap with >50% headroom);
-  **`~348 KiB`** `v1`-only slim WASM via `--no-default-features`.
+  (`192 KiB` L2 working set across every length, 100% bit-exact with full
+  `Profile::Universal` — fits Cloudflare Workers Free Tier's 1 MiB cap with >80%
+  headroom); **`~348 KiB`** `v1`-only slim WASM via `--no-default-features`.
 - **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
     (**1.7 ns** seed on a 53 KiB prefix; **555 ns** per 2 KiB update; **70.5 ns/push**
@@ -166,7 +166,7 @@ v2.1.0` on Apple Silicon). Error is token-weighted absolute percentage error
 | Panel / Workload | WAPE (Exact19) | WAPE (Proxy7) | First-Pass | Cold (+32 MiB) | Warm | Speedup vs Exact |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `policy19/everyday` (`13,169` texts, `Selective`) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday` (`Universal` no-arg) | **7.51%** (All26: **8.84%**, `chars/4`: 34.2%) | **12.24%** | 283 ns | 268 ns | 255 ns | **~20×** |
+| `policy19/everyday` (`Universal` no-arg) | **7.56%** (All26: **8.89%**, `chars/4`: 34.2%) | **12.27%** | ~220 ns | ~220 ns | ~221 ns | **~25×** |
 | `policy19/longform` (`309` docs, `Selective`) | **1.90%** (max 3.10%, 19/19 ≤5%) | **1.96%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
 | Blind agent `fresh` (`138` histories, `Selective` / `Full`) | **1.38%** (`0 >10%`, `0 FF@5%`) / **1.00%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
 | Agent `shapes` (`928` histories, `Selective` / `Full`) | **1.33%** (`0 FF@5%`) / **1.05%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |

@@ -20,7 +20,7 @@ WAPE** on `policy19/longform`:
 | Panel / Workload | Texts | Mode | Exact 19 WAPE | Proxy 7 WAPE | All 26 WAPE | `chars / 4` WAPE |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
 | `policy19/everyday` | 13,169 | **`Selective`** (default) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (max 3.66%, 7/7 ≤5%) | **2.57%** | 34.20% |
-| `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **7.51%** | **12.24%** | **8.84%** | 34.20% |
+| `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **7.56%** | **12.27%** | **8.89%** | 34.20% |
 | `policy19/longform` | 309 | **`Selective`** (default) | **1.90%** (max 3.10%, 19/19 ≤5%) | **1.96%**\* | **1.91%** | 63.42% |
 | `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.67%** | — | **16.76%** | 63.42% |
 | `challenge10` (hard multilingual/code) | 24,275 | **`Selective`** (default) | **2.87%** (max **4.97%**, **19/19 ≤5%**) | **3.88%** (max 5.26%) | — | 54.61% |
@@ -61,9 +61,10 @@ median of 10 frontier families (`Profile::Universal`). Because real tokenizers
 such as `cl100k`, `o200k`, `gemma4`, and `qwen3` inherently disagree by 20–40%
 on CJK, emoji, and code, the theoretical single-number cross-model Oracle floor
 on `policy19/everyday` is ~8.0% across all 26 families. `Universal` achieves
-**7.51% WAPE** on the 19 exact families (**8.84%** across all 26 families —
-within ~0.84% of the Oracle floor and nearly **4× more accurate** than
-`chars / 4`).
+**7.56% WAPE** on the 19 exact families (**8.89%** across all 26 families —
+within ~0.89% of the Oracle floor and nearly **4× more accurate** than
+`chars / 4`), while running on a single `192 KiB` L2 core (`310.5 KiB` raw /
+`190.8 KiB` gz9 edge WASM).
 
 ## Budget Decisions, `tokens_range`, & Hard Limits
 

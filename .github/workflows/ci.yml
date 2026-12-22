@@ -39,14 +39,12 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --no-default-features --all-targets --locked -- -D warnings
           cargo clippy --lib --no-default-features --features universal-only --locked -- -D warnings
-          cargo clippy --lib --no-default-features --features universal-slim --locked -- -D warnings
           cargo doc --no-deps --locked -p tocolo-light
-      - name: Test default, slim (--no-default-features), universal-only, universal-slim, and examples
+      - name: Test default, slim (--no-default-features), universal-only, and examples
         run: |
           cargo test --workspace --locked
           cargo test --no-default-features --locked
           cargo test --lib --no-default-features --features universal-only --locked
-          cargo test --lib --no-default-features --features universal-slim --locked
           cargo test --examples --locked
       - name: Package and verify standalone .crate
         run: |

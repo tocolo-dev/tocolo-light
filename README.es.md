@@ -4,7 +4,7 @@
 
 Estimación rápida y sin conexión de tokens para texto UTF-8, listas de mensajes de chat y metadatos multimodales. El núcleo en Rust tiene **cero dependencias en tiempo de ejecución**, compila con `#![no_std]` y `#![forbid(unsafe_code)]`, no realiza asignaciones en el heap por conteo y no requiere archivos de tokenizador ni acceso a red.
 
-Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **19×–337× más rápido** que la tokenización exacta con **1.3%–2.6% de error (WAPE)** en las 26 familias de modelos, y **7.51%** (19 exactas) / **8.84% WAPE** (todas las 26) sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
+Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **19×–337× más rápido** que la tokenización exacta con **1.3%–2.6% de error (WAPE)** en las 26 familias de modelos, y **7.56%** (19 exactas) / **8.89% WAPE** (todas las 26) sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
 
 ## Características principales
 
@@ -74,7 +74,7 @@ Medidos en Apple Silicon frente a `tocolo v2.1.0` (las 26 familias mantienen WAP
 | Conjunto | WAPE (19 exactas) | WAPE (7 proxy) | Primera pasada | Caliente | Aceleración vs exacto |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `policy19/everyday` (13,169 textos, `Selective`) | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday` (`Universal` sin argumentos) | **7.51%** (26 fam.: **8.84%**) | **12.24%** | 283 ns | 255 ns | **~20×** |
+| `policy19/everyday` (`Universal` sin argumentos) | **7.56%** (26 fam.: **8.89%**) | **12.27%** | ~220 ns | ~221 ns | **~25×** |
 | `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
 | Agente ciego `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | ~5–8.0 µs | ~5–8.0 µs | **45×+** |
 
