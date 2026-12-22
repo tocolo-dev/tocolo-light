@@ -9,36 +9,38 @@ requires no tokenizer files, model weights, network access, or credentials.
 
 Use full Tocolo with a supported exact tokenizer for hard context limits or
 billing. Tocolo Light hits the sweet spot between full BPE tokenizers and
-`chars / 4` — **19×–337× faster** than exact tokenization with **1.2%–2.7%
-WAPE** across all 26 model families (and **8.85%** with zero arguments via
-`Universal`, versus **34.2%** for `chars / 4`).
+`chars / 4` — **19×–337× faster** than exact tokenization with **1.3%–2.6%
+WAPE** across all 26 model families (and **7.51%** Exact-19 / **8.84%** All-26
+with zero arguments via `Universal`, versus **34.2%** for `chars / 4`).
 
 ## Why Tocolo Light
 
 - **Drop-in replacement for `chars / 4`**: Call `tokens(text)` with zero
   arguments to score against the model-agnostic `Universal` 10-frontier median
-  (**8.85%** WAPE on untouched held-out `policy19/everyday` vs **34.20%** for
-  `chars / 4`, within 0.85% of the cross-model Oracle floor; **16.66%** on
-  longform vs **63.42%** for `chars / 4`).
+  (**7.51%** Exact-19 / **8.84%** All-26 WAPE on held-out `policy19/everyday`
+  vs **34.20%** for `chars / 4`, within ~0.84% of the cross-model Oracle floor;
+  **16.70%** Exact-19 / **16.75%** All-26 on longform vs **63.42%** for
+  `chars / 4`).
 - **Model-aware precision across all 26 families**: Pass any full model ID,
   1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`,
   `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`), or
   `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
-- **L2-resident unified architecture**: 192 KiB active long-text working set
-  (`Pair2 + Tagged Four64`), compact short-text precision (`Words128K` +
-  `ShortTri32` for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `mix24`
-  (`24 KiB`) sampling above `128 KiB`, and embedded uniform-run protection.
-- **Compact distribution footprints**: **`3.6 MiB`** compressed `.crate`
+- **L2-resident unified architecture (`TLV3` v5)**: 192 KiB active long-text
+  working set (`Pair2 + Tagged Four64` with collision-free 32-bit Fibonacci
+  hashing), compact short-text precision (`Words128K` + co-adapted `ShortTri32`
+  for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `16 KiB` mid-band +
+  `mix24` (`24 KiB`) sampling above `128 KiB`, and inline SWAR uniform-run
+  protection.
+- **Compact distribution footprints**: **`3.5 MiB`** compressed `.crate`
   (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
-  crates.io's 10 MiB cap); **`7.12 MiB`** full all-26 + `Universal` WASM binary
+  crates.io's 10 MiB cap); **`7.1 MiB`** full all-26 + `Universal` WASM binary
   (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
-  browsers run full estimation synchronously**); **`641.6 KiB` raw / `495.4 KiB`
-  gz9** sub-500 KiB compressed edge WASM via `tocolo-light/universal` /
-  `--features universal-only` (`512 KiB` exact short-text L2 working set, single
-  8-byte `u64` inline word lookup — fits Cloudflare Workers Free Tier's 1 MiB
-  cap with >50% headroom); **`~348 KiB`** `v1`-only slim WASM via
-  `--no-default-features`.
+  browsers run full estimation synchronously**); **`640 KiB` raw / `< 500 KiB`
+  gz9** edge WASM via `tocolo-light/universal` / `--features universal-only`
+  (`512 KiB` exact short-text L2 working set, single 8-byte `u64` inline word
+  lookup — fits Cloudflare Workers Free Tier's 1 MiB cap with >50% headroom);
+  **`~348 KiB`** `v1`-only slim WASM via `--no-default-features`.
 - **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
     (**1.7 ns** seed on a 53 KiB prefix; **555 ns** per 2 KiB update; **70.5 ns/push**
@@ -163,26 +165,24 @@ v2.1.0` on Apple Silicon). Error is token-weighted absolute percentage error
 
 | Panel / Workload | WAPE (Exact19) | WAPE (Proxy7) | First-Pass | Cold (+32 MiB) | Warm | Speedup vs Exact |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `policy19/everyday` (`13,169` texts, `Selective`) | **2.66%** (max 3.07%, 70.9% w5) | **2.56%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday` (`Fast` mode) | **3.01%** (19/19 ≤5%) | **2.95%** (7/7 ≤5%) | 180 ns | 175 ns | 166 ns | **30.7× – 32.9×** |
-| `policy19/everyday` (`Universal` no-arg) | **8.85%** (`chars/4`: 34.2%) | **9.64%** | 283 ns | 268 ns | 255 ns | **~20×** |
-| `policy19/longform` (`309` docs, `Selective`) | **1.93%** (max 2.95%, 93.6% w5) | **1.98%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
-| `policy19/longform` (`Balanced` mode) | **1.69%** (96.7% w5) | **1.78%** (7/7 ≤5%*) | 3.74 µs | 3.63 µs | 3.31 µs | **206× – 232×** |
-| Agent `coding/rec` (19 exact, `Selective` / `Full`) | **1.27%** / **0.44%** | — | 3.58 µs | 3.41 µs | 3.03 µs | **65× – 72×** |
-| Agent `search/rec` (19 exact, `Selective`) | **1.21%** (0 >10%) | — | 10.67 µs | 10.22 µs | 9.50 µs | **157× – 203×** |
-| Agent `code/plain` (19 exact, `Selective`) | **1.68%** | — | 4.97 µs | 4.78 µs | 4.65 µs | **75× – 80×** |
+| `policy19/everyday` (`13,169` texts, `Selective`) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
+| `policy19/everyday` (`Universal` no-arg) | **7.51%** (All26: **8.84%**, `chars/4`: 34.2%) | **12.24%** | 283 ns | 268 ns | 255 ns | **~20×** |
+| `policy19/longform` (`309` docs, `Selective`) | **1.90%** (max 3.12%, 19/19 ≤5%) | **1.94%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
+| Blind agent `fresh` (`138` histories, `Selective` / `Full`) | **1.41%** (`0 >10%`, `0 FF@5%`) / **1.04%** | — | ~5–8.4 µs | — | ~5–8.4 µs | **45×+** |
+| Agent `shapes` (`928` histories, `Selective` / `Full`) | **1.36%** (`0 FF@5%`) / **1.09%** | — | ~5–8.4 µs | — | ~5–8.4 µs | **45×+** |
+| Agent `confirm` (`1,536` histories, `Selective` / `Full`) | **1.33%** (`-0.05%` bias, `0 FF@5%`) / **1.04%** | — | ~5–8.4 µs | — | ~5–8.4 µs | **45×+** |
 
 *\*`grok` (`grok-4.7`) scores **2.38% WAPE (`+0.46%` bias)** on `policy19/longform`
 and **3.50%** on `policy19/everyday` against live `tocolo v2.1.0` (`grok.rs`).
-An earlier report saw `6.15%` solely because the older Dec 16 `labels.tsv`
-predated `tocolo`'s Dec 19 `grok.rs` CJK/code update.*
+See [docs/accuracy.md](docs/accuracy.md) for full exact-19 vs proxy-7 tables and
+empirical budget-margin guidance.*
 
 ### Modes
 
 | Mode | Scored Payload | Best For |
 | --- | --- | --- |
-| **`Selective`** (default) | Short words/tris `<= 512 B`, exact `<= 4 KiB`, `4 / 8 / 24 KiB` | Default general, chat, and agent workloads |
-| `Balanced` | Short words/tris `<= 512 B`, exact `<= 8 KiB`, `8 / 16 / 32 KiB` | Extra stability on heterogeneous mega-documents |
+| **`Selective`** (default) | Short words/tris `<= 512 B`, exact `<= 4 KiB`, `4 / 16 / 24 KiB` | Default general, chat, and agent workloads |
+| `Balanced` | Short words/tris `<= 512 B`, exact `<= 8 KiB`, `8 / 24 / 32 KiB` | Extra stability on heterogeneous mega-documents |
 | `Fast` | `Pair2 + Four64`, up to `2 KiB` | Ultra-fast high-volume screening (`166 ns` warm) |
 | `Tiny` | `Pair2 + Four64`, up to `512 B` | Minimal-cost rough previews |
 | `Full` | Every byte (`Pair2 + Four64`) | Matches `Stream` and `Fragment` bit-for-bit |

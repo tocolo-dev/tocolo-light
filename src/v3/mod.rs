@@ -568,9 +568,13 @@ impl Estimator {
         (text.len() as u64) <= max_tokens || self.tokens(text) <= max_tokens
     }
 
-    /// Find the UTF-8 byte length of the longest prefix whose [`Mode::Full`]
-    /// token estimate stays within `max_tokens`, in a single O(result) pass
-    /// with zero allocations (never scanning beyond the budget).
+    /// Find the UTF-8 byte length of a prefix whose [`Mode::Full`] token estimate
+    /// stays within `max_tokens`, in a single O(result) pass with zero allocations
+    /// (never scanning beyond the budget plus a 16-byte non-monotone lookahead).
+    ///
+    /// Always satisfies `self.with_mode(Mode::Full).tokens(&text[..cut]) <= max_tokens`
+    /// and resolves brief right-edge sentinel dips (where adding 1–2 characters lowers
+    /// the rounded count back within budget).
     pub fn prefix_within_tokens(self, text: &str, max_tokens: u64) -> usize {
         self.prefix_within_tokens_inner(text, max_tokens).0
     }
@@ -703,15 +707,37 @@ impl Estimator {
                     cap_step = ((next - pos) / 2).max(MIN_STEP);
                     continue;
                 }
+                // Bounded fine scan with a 16-byte non-monotone lookahead: brief
+                // right-edge sentinel/4-gram dips can bump `tokens` by +1..+2 before
+                // a slightly longer prefix fits again.
+                const LOOKAHEAD: usize = 16;
                 let mut best = pos;
                 let mut best_units = stream.units;
-                for (rel, ch) in text[pos..next].char_indices() {
+                let mut best_stream = stream;
+                let mut best_tok = cur_tokens;
+                let max_probe = max_tokens.saturating_add(2);
+                let scan_end = text.ceil_char_boundary(next.saturating_add(LOOKAHEAD).min(n));
+                for (rel, ch) in text[pos..scan_end].char_indices() {
                     let end = pos + rel + ch.len_utf8();
-                    if stream.push(&text[pos + rel..end]).unwrap_or(u64::MAX) > max_tokens {
-                        return (best, best_units, starts_run);
+                    let cur = stream.push(&text[pos + rel..end]).unwrap_or(u64::MAX);
+                    if cur <= max_tokens {
+                        best = end;
+                        best_units = stream.units;
+                        best_stream = stream;
+                        best_tok = cur;
+                    } else if cur > max_probe || end.saturating_sub(best) >= LOOKAHEAD {
+                        break;
                     }
-                    best = end;
-                    best_units = stream.units;
+                }
+                if best >= next {
+                    // Passed through a transient non-monotone spike at `next`; resume
+                    // outer scan from `best`.
+                    stream = best_stream;
+                    pos = best;
+                    cur_tokens = best_tok;
+                    upper = n;
+                    cap_step = MAX_STEP;
+                    continue;
                 }
                 return (best, best_units, starts_run);
             }
@@ -726,9 +752,10 @@ impl Estimator {
         (n, stream.units, starts_run)
     }
 
-    /// Find the UTF-8 byte length of the longest prefix whose [`Mode::Full`] token
-    /// estimate does not exceed `max_tokens`, optionally snapping backwards to a
-    /// clean [`SplitBoundary`] (`Char`, `Word`, `Line`, or `Paragraph`).
+    /// Find the UTF-8 byte length of a prefix whose [`Mode::Full`] token estimate
+    /// stays within `max_tokens` (see [`Estimator::prefix_within_tokens`]),
+    /// optionally snapping backwards to a clean [`SplitBoundary`] (`Char`, `Word`,
+    /// `Line`, or `Paragraph`).
     #[inline]
     pub fn prefix_within_tokens_at(
         self,
@@ -795,7 +822,8 @@ impl Estimator {
         if min_step >= cut {
             return cut;
         }
-        let mut next_start = overlap_start(chunk, self.profile, min_step, overlap_tokens);
+        let raw_start = overlap_start(chunk, self.profile, min_step, overlap_tokens);
+        let mut next_start = raw_start;
         if next_start < cut && boundary != SplitBoundary::Char {
             let b = chunk.as_bytes();
             let prev_ws = if b[next_start - 1] < 0x80 {
@@ -845,6 +873,14 @@ impl Estimator {
                         break;
                     }
                 }
+            }
+            // Rare +1 left-edge sentinel bump when snapping forward onto a new word start:
+            // fall back to `raw_start` (which `overlap_start` guarantees <= overlap_tokens).
+            if next_start > raw_start
+                && next_start < cut
+                && self.with_mode(Mode::Full).tokens(&chunk[next_start..]) > overlap_tokens
+            {
+                next_start = raw_start;
             }
         }
         next_start.max(min_step)
@@ -1294,30 +1330,38 @@ pub fn estimate(text: &str) -> Estimate {
     Estimator::universal().estimate(text)
 }
 
-/// Cross-model token estimate range across the 10 frontier families.
+/// Cross-model token estimate spread across [`Profile::Universal`] and the 10
+/// frontier families.
 ///
 /// Useful for model-agnostic rate limiters, routers, and budget guards that want
-/// both the median ([`Profile::Universal`]) and a conservative worst-case ceiling
-/// (`high`) without hardcoding a downstream provider.
+/// both the `Universal` central estimate (`median`, identical to [`tokens`]) and
+/// the spread (`low..=high`) across modern frontier tokenizers without hardcoding
+/// a downstream provider.
+///
+/// Note: `median` is the [`Profile::Universal`] estimate (built from the
+/// elementwise median tables of the 10 frontier families, rather than the literal
+/// median of the 10 individual output counts), and `high` is the largest model
+/// estimate in the panel rather than a hard mathematical upper bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TokenRange {
-    /// Minimum token estimate across the 10 frontier families (always `<= median`).
+    /// Minimum estimate across `Universal` and the 10 frontier families (always `<= median`).
     pub low: u64,
-    /// Median ([`Profile::Universal`]) token estimate.
+    /// Central [`Profile::Universal`] token estimate (identical to [`tokens`]).
     pub median: u64,
-    /// Maximum (most conservative) token estimate across the 10 frontier families (`>= median`).
+    /// Maximum estimate across `Universal` and the 10 frontier families (always `>= median`).
     pub high: u64,
 }
 
-/// Estimate the `(low, median, high)` token range across the 10 frontier families
-/// using [`Mode::Selective`].
+/// Estimate the `(low, median, high)` spread across [`Profile::Universal`] and
+/// the 10 frontier families using [`Mode::Selective`].
 pub fn tokens_range(text: &str) -> TokenRange {
     tokens_range_with_mode(text, Mode::Selective)
 }
 
-/// Estimate the `(low, median, high)` token range across the 10 frontier families
-/// under an explicit scoring [`Mode`] using a single-pass shared-hash kernel
-/// (bit-exact with scoring all 11 profiles individually).
+/// Estimate the `(low, median, high)` spread across [`Profile::Universal`] and
+/// the 10 frontier families under an explicit scoring [`Mode`] using a
+/// single-pass shared-hash kernel (bit-exact with scoring all 11 profiles
+/// individually).
 pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
     if text.is_empty() {
         return TokenRange {
@@ -2510,84 +2554,34 @@ mod range_kernel {
         }
     }
 
-    const BATCH_STEPS: usize = 2048;
-
-    /// L2-friendly hit-list accumulator: probes `FOUR_TAGS` once, stores only
-    /// actual 4-gram hits (branchless), then sweeps each profile's `Pair2 + Four64`
-    /// linearly so all 11 lanes stay cache-hot with zero missed-tag loads.
-    struct PfBatch {
-        pairs: [u16; BATCH_STEPS * 2],
-        fours: [u16; BATCH_STEPS + 1],
-        np: usize,
-        nf: usize,
-        steps: i64,
-    }
-
-    impl PfBatch {
-        #[inline]
-        fn new() -> Self {
-            Self {
-                pairs: [0; BATCH_STEPS * 2],
-                fours: [0; BATCH_STEPS + 1],
-                np: 0,
-                nf: 0,
-                steps: 0,
-            }
+    /// 8-way unrolled sum over two independent 4-gram hit streams (`f_even` and `f_odd`).
+    #[inline(always)]
+    fn sum_fours_8(ftab: &[u8; S4], f_even: &[u16], f_odd: &[u16]) -> i64 {
+        let mut f0 = 0i32;
+        let mut f1 = 0i32;
+        let mut f2 = 0i32;
+        let mut f3 = 0i32;
+        let (fec, fer) = f_even.as_chunks::<8>();
+        for &[s0, s1, s2, s3, s4, s5, s6, s7] in fec {
+            f0 += i32::from(ftab[s0 as usize] as i8) + i32::from(ftab[s4 as usize] as i8);
+            f1 += i32::from(ftab[s1 as usize] as i8) + i32::from(ftab[s5 as usize] as i8);
+            f2 += i32::from(ftab[s2 as usize] as i8) + i32::from(ftab[s6 as usize] as i8);
+            f3 += i32::from(ftab[s3 as usize] as i8) + i32::from(ftab[s7 as usize] as i8);
         }
-
-        #[inline(always)]
-        fn push(&mut self, x: u32) {
-            self.pairs[self.np] = (x & 0xffff) as u16;
-            self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
-            self.np += 2;
-            let (slot, tag) = four_slot_tag(x);
-            let hit = usize::from(FOUR_TAGS.0[slot] == tag);
-            self.fours[self.nf] = slot as u16;
-            self.nf += hit;
-            self.steps += 1;
+        for &slot in fer {
+            f0 += i32::from(ftab[slot as usize] as i8);
         }
-
-        #[inline(never)]
-        fn flush(&mut self, rt: &RangeTables<'_>, sums: &mut [i64; RANGE_LANES]) {
-            if self.steps == 0 {
-                return;
-            }
-            let pairs = &self.pairs[..self.np];
-            let fours = &self.fours[..self.nf];
-            let bias = 128 * self.steps;
-            let (pc, pr) = pairs.as_chunks::<4>();
-            let (fc, fr) = fours.as_chunks::<4>();
-            for k in 0..RANGE_LANES {
-                let ptab = rt.pairs[k];
-                let ftab = rt.fours[k];
-                let mut a0 = sums[k] - bias;
-                let mut a1 = 0i64;
-                let mut a2 = 0i64;
-                let mut a3 = 0i64;
-                for &[p0, p1, p2, p3] in pc {
-                    a0 += i64::from(ptab[p0 as usize]);
-                    a1 += i64::from(ptab[p1 as usize]);
-                    a2 += i64::from(ptab[p2 as usize]);
-                    a3 += i64::from(ptab[p3 as usize]);
-                }
-                for &p in pr {
-                    a0 += i64::from(ptab[p as usize]);
-                }
-                for &[f0, f1, f2, f3] in fc {
-                    a0 += i64::from(ftab[f0 as usize] as i8);
-                    a1 += i64::from(ftab[f1 as usize] as i8);
-                    a2 += i64::from(ftab[f2 as usize] as i8);
-                    a3 += i64::from(ftab[f3 as usize] as i8);
-                }
-                for &slot in fr {
-                    a0 += i64::from(ftab[slot as usize] as i8);
-                }
-                sums[k] = a0 + a1 + a2 + a3;
-            }
-            self.np = 0;
-            self.nf = 0;
-            self.steps = 0;
+        let (foc, for_) = f_odd.as_chunks::<8>();
+        for &[s0, s1, s2, s3, s4, s5, s6, s7] in foc {
+            f0 += i32::from(ftab[s0 as usize] as i8) + i32::from(ftab[s4 as usize] as i8);
+            f1 += i32::from(ftab[s1 as usize] as i8) + i32::from(ftab[s5 as usize] as i8);
+            f2 += i32::from(ftab[s2 as usize] as i8) + i32::from(ftab[s6 as usize] as i8);
+            f3 += i32::from(ftab[s3 as usize] as i8) + i32::from(ftab[s7 as usize] as i8);
         }
+        for &slot in for_ {
+            f0 += i32::from(ftab[slot as usize] as i8);
+        }
+        i64::from(f0 + f1 + f2 + f3)
     }
 
     #[inline]
@@ -2614,27 +2608,76 @@ mod range_kernel {
 
     #[inline]
     fn range_contiguous_pf(mut b: &[u8], rt: &RangeTables<'_>) -> [i64; RANGE_LANES] {
+        const CHUNK_BLKS: usize = 512; // 512 * 16 B = 8,192 B (4,096 steps per sweep)
         let mut sums = [0i64; RANGE_LANES];
-        let mut batch = PfBatch::new();
+        let mut f_even = [0u16; CHUNK_BLKS * 4 + 1];
+        let mut f_odd = [0u16; CHUNK_BLKS * 4 + 1];
         while b.len() >= 20 {
-            if batch.steps as usize + 8 > BATCH_STEPS {
-                batch.flush(rt, &mut sums);
+            let n16 = ((b.len() - 4) / 16).min(CHUNK_BLKS);
+            let mut nfe = 0usize;
+            let mut nfo = 0usize;
+            for blk in 0..n16 {
+                let off = blk * 16;
+                for sub in [0usize, 4, 8, 12] {
+                    let w = load_u64(b, off + sub);
+                    let (s0, t0) = four_slot_tag(w as u32);
+                    let h0 = usize::from(FOUR_TAGS.0[s0] == t0);
+                    f_even[nfe] = s0 as u16;
+                    nfe += h0;
+                    let (s1, t1) = four_slot_tag((w >> 16) as u32);
+                    let h1 = usize::from(FOUR_TAGS.0[s1] == t1);
+                    f_odd[nfo] = s1 as u16;
+                    nfo += h1;
+                }
             }
-            for j in 0..4 {
-                let w = load_u64(b, j * 4);
-                batch.push(w as u32);
-                batch.push((w >> 16) as u32);
+            let fe = &f_even[..nfe];
+            let fo = &f_odd[..nfo];
+            let bias = 128 * 8 * (n16 as i64);
+            for k in 0..RANGE_LANES {
+                let ptab = rt.pairs[k];
+                let mut p0 = 0u32;
+                let mut p1 = 0u32;
+                let mut p2 = 0u32;
+                let mut p3 = 0u32;
+                for blk in 0..n16 {
+                    let off = blk * 16;
+                    let w0 = load_u64(b, off);
+                    let w1 = load_u64(b, off + 4);
+                    let w2 = load_u64(b, off + 8);
+                    let w3 = load_u64(b, off + 12);
+                    p0 += u32::from(ptab[(w0 & 0xffff) as usize])
+                        + u32::from(ptab[(w1 & 0xffff) as usize])
+                        + u32::from(ptab[(w2 & 0xffff) as usize])
+                        + u32::from(ptab[(w3 & 0xffff) as usize]);
+                    p1 += u32::from(ptab[((w0 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 8) & 0xffff) as usize]);
+                    p2 += u32::from(ptab[((w0 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 16) & 0xffff) as usize]);
+                    p3 += u32::from(ptab[((w0 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 24) & 0xffff) as usize]);
+                }
+                sums[k] += i64::from(p0 + p1 + p2 + p3) + sum_fours_8(rt.fours[k], fe, fo) - bias;
             }
-            b = &b[16..];
+            b = &b[n16 * 16..];
         }
+        let mut tail_steps = 0i64;
         while let Some(w) = b.first_chunk::<4>() {
-            if batch.steps as usize >= BATCH_STEPS {
-                batch.flush(rt, &mut sums);
-            }
-            batch.push(u32::from_le_bytes(*w));
+            rt.add_pf_raw(u32::from_le_bytes(*w), &mut sums);
+            tail_steps += 1;
             b = &b[2..];
         }
-        batch.flush(rt, &mut sums);
+        if tail_steps != 0 {
+            let bias = 128 * tail_steps;
+            for s in &mut sums {
+                *s -= bias;
+            }
+        }
         sums
     }
 
@@ -3138,11 +3181,13 @@ mod range_kernel {
         }) {
             return range_run_all(r, n);
         }
-        const GROUP: usize = 16;
+        const MAX_ROWS: usize = 64;
+        debug_assert!(count <= MAX_ROWS);
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
-        let mut batch = PfBatch::new();
-        let mut rows = [[0u8; 36]; GROUP];
+        let mut rows = [[0u8; 36]; MAX_ROWS];
+        let mut f_even = [0u16; MAX_ROWS * 8 + 1];
+        let mut f_odd = [0u16; MAX_ROWS * 8 + 1];
         let at = |i: usize| b.get(i).copied().unwrap_or(255);
         let mut ends = [0i64; RANGE_LANES];
         rt.add_pf_raw(u32::from_le_bytes([255, b[0], at(1), at(2)]), &mut ends);
@@ -3154,38 +3199,76 @@ mod range_kernel {
         for e in &mut ends {
             *e -= 256;
         }
-        for base in (0..count).step_by(GROUP) {
-            for (lane, row) in rows.iter_mut().enumerate() {
-                let i = base + lane;
-                let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
-                if start + 36 <= n {
-                    *row = *b[start..].first_chunk().unwrap();
-                } else {
-                    row[..34].copy_from_slice(&b[start..start + 34]);
-                    row[34] = 255;
-                    row[35] = 255;
-                }
+        let mut nr = 0usize;
+        let mut nfe = 0usize;
+        let mut nfo = 0usize;
+        for i in 0..count {
+            let start = 1 + 32 * i + (paired_offset(2 * slack, i, count) & !1);
+            let mut row = [0u8; 36];
+            if start + 36 <= n {
+                row = *b[start..].first_chunk().unwrap();
+            } else {
+                row[..34].copy_from_slice(&b[start..start + 34]);
+                row[34] = 255;
+                row[35] = 255;
             }
-            for row in &rows {
-                let b0 = row[0];
-                if b0 < 128 && row[16] == b0 && row[32] == b0 && row[..34].iter().all(|&c| c == b0)
-                {
-                    for (k, s) in sum4096.iter_mut().enumerate() {
-                        *s += 32 * i64::from(RangeTables::repeat_rate(k, b0));
-                    }
-                } else {
-                    if batch.steps as usize + 16 > BATCH_STEPS {
-                        batch.flush(rt, &mut sum64);
-                    }
-                    for k in 0..8 {
-                        let w = load_u64(row, k * 4);
-                        batch.push(w as u32);
-                        batch.push((w >> 16) as u32);
-                    }
+            let b0 = row[0];
+            if b0 < 128 && row[16] == b0 && row[32] == b0 && row[..34].iter().all(|&c| c == b0) {
+                for (k, s) in sum4096.iter_mut().enumerate() {
+                    *s += 32 * i64::from(RangeTables::repeat_rate(k, b0));
                 }
+                continue;
+            }
+            rows[nr] = row;
+            nr += 1;
+            for off in [0usize, 4, 8, 12, 16, 20, 24, 28] {
+                let w = load_u64(&row, off);
+                let (s0, t0) = four_slot_tag(w as u32);
+                let h0 = usize::from(FOUR_TAGS.0[s0] == t0);
+                f_even[nfe] = s0 as u16;
+                nfe += h0;
+                let (s1, t1) = four_slot_tag((w >> 16) as u32);
+                let h1 = usize::from(FOUR_TAGS.0[s1] == t1);
+                f_odd[nfo] = s1 as u16;
+                nfo += h1;
             }
         }
-        batch.flush(rt, &mut sum64);
+        let active_rows = &rows[..nr];
+        let fe = &f_even[..nfe];
+        let fo = &f_odd[..nfo];
+        let bias = 128 * 16 * (nr as i64);
+        for k in 0..RANGE_LANES {
+            let ptab = rt.pairs[k];
+            let mut p0 = 0u32;
+            let mut p1 = 0u32;
+            let mut p2 = 0u32;
+            let mut p3 = 0u32;
+            for row in active_rows {
+                for half in [0usize, 16] {
+                    let w0 = load_u64(row, half);
+                    let w1 = load_u64(row, half + 4);
+                    let w2 = load_u64(row, half + 8);
+                    let w3 = load_u64(row, half + 12);
+                    p0 += u32::from(ptab[(w0 & 0xffff) as usize])
+                        + u32::from(ptab[(w1 & 0xffff) as usize])
+                        + u32::from(ptab[(w2 & 0xffff) as usize])
+                        + u32::from(ptab[(w3 & 0xffff) as usize]);
+                    p1 += u32::from(ptab[((w0 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 8) & 0xffff) as usize]);
+                    p2 += u32::from(ptab[((w0 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 16) & 0xffff) as usize]);
+                    p3 += u32::from(ptab[((w0 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 24) & 0xffff) as usize]);
+                }
+            }
+            sum64[k] = i64::from(p0 + p1 + p2 + p3) + sum_fours_8(rt.fours[k], fe, fo) - bias;
+        }
         core::array::from_fn(|k| {
             let sample4096 = (sum64[k] << 6) + sum4096[k];
             let total =
@@ -3202,28 +3285,31 @@ mod range_kernel {
         rt: &RangeTables<'_>,
     ) -> [i64; RANGE_LANES] {
         const BLOCK: usize = 32;
-        const GROUP: usize = 64;
+        const CHUNK_WIN: usize = 256; // 9.2 KiB rows + 8.2 KiB hit lists = ~17.4 KiB stack
         debug_assert!(BLOCK * count + 2 * slack + 6 <= b.len());
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
-        let mut batch = PfBatch::new();
-        let mut keys = [[0u8; BLOCK + 4]; GROUP];
-        for start in (0..count).step_by(GROUP) {
-            for (j, row) in keys.iter_mut().enumerate() {
-                let i = start + j;
+        let mut rows = [[0u8; BLOCK + 4]; CHUNK_WIN];
+        let mut f_even = [0u16; CHUNK_WIN * 8 + 1];
+        let mut f_odd = [0u16; CHUNK_WIN * 8 + 1];
+        for chunk_start in (0..count).step_by(CHUNK_WIN) {
+            let chunk_len = (count - chunk_start).min(CHUNK_WIN);
+            let mut nr = 0usize;
+            let mut nfe = 0usize;
+            let mut nfo = 0usize;
+            for j in 0..chunk_len {
+                let i = chunk_start + j;
                 let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
-                *row = *b[at..].first_chunk::<36>().unwrap();
-            }
-            for row in &keys {
-                let w0 = load_u64(row, 0);
-                let w4 = load_u64(row, 16);
+                let row = *b[at..].first_chunk::<36>().unwrap();
+                let w0 = load_u64(&row, 0);
+                let w4 = load_u64(&row, 16);
                 if w0 == w4 {
                     let b0 = w0 as u8;
                     let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
                     if b0 < 128
                         && w0 == splat
-                        && load_u64(row, 8) == splat
-                        && load_u64(row, 24) == splat
+                        && load_u64(&row, 8) == splat
+                        && load_u64(&row, 24) == splat
                         && u16::from_le_bytes([row[32], row[33]]) == splat as u16
                     {
                         for (k, s) in sum4096.iter_mut().enumerate() {
@@ -3232,17 +3318,57 @@ mod range_kernel {
                         continue;
                     }
                 }
-                if batch.steps as usize + (BLOCK / 2) > BATCH_STEPS {
-                    batch.flush(rt, &mut sum64);
-                }
-                for lane in 0..BLOCK / 4 {
-                    let w = load_u64(row, lane * 4);
-                    batch.push(w as u32);
-                    batch.push((w >> 16) as u32);
+                rows[nr] = row;
+                nr += 1;
+                for off in [0usize, 4, 8, 12, 16, 20, 24, 28] {
+                    let w = load_u64(&row, off);
+                    let (s0, t0) = four_slot_tag(w as u32);
+                    let h0 = usize::from(FOUR_TAGS.0[s0] == t0);
+                    f_even[nfe] = s0 as u16;
+                    nfe += h0;
+                    let (s1, t1) = four_slot_tag((w >> 16) as u32);
+                    let h1 = usize::from(FOUR_TAGS.0[s1] == t1);
+                    f_odd[nfo] = s1 as u16;
+                    nfo += h1;
                 }
             }
+            let active_rows = &rows[..nr];
+            let fe = &f_even[..nfe];
+            let fo = &f_odd[..nfo];
+            let bias = 128 * (BLOCK as i64 / 2) * (nr as i64);
+            for k in 0..RANGE_LANES {
+                let ptab = rt.pairs[k];
+                let mut p0 = 0u32;
+                let mut p1 = 0u32;
+                let mut p2 = 0u32;
+                let mut p3 = 0u32;
+                for row in active_rows {
+                    for half in [0usize, 16] {
+                        let w0 = load_u64(row, half);
+                        let w1 = load_u64(row, half + 4);
+                        let w2 = load_u64(row, half + 8);
+                        let w3 = load_u64(row, half + 12);
+                        p0 += u32::from(ptab[(w0 & 0xffff) as usize])
+                            + u32::from(ptab[(w1 & 0xffff) as usize])
+                            + u32::from(ptab[(w2 & 0xffff) as usize])
+                            + u32::from(ptab[(w3 & 0xffff) as usize]);
+                        p1 += u32::from(ptab[((w0 >> 8) & 0xffff) as usize])
+                            + u32::from(ptab[((w1 >> 8) & 0xffff) as usize])
+                            + u32::from(ptab[((w2 >> 8) & 0xffff) as usize])
+                            + u32::from(ptab[((w3 >> 8) & 0xffff) as usize]);
+                        p2 += u32::from(ptab[((w0 >> 16) & 0xffff) as usize])
+                            + u32::from(ptab[((w1 >> 16) & 0xffff) as usize])
+                            + u32::from(ptab[((w2 >> 16) & 0xffff) as usize])
+                            + u32::from(ptab[((w3 >> 16) & 0xffff) as usize]);
+                        p3 += u32::from(ptab[((w0 >> 24) & 0xffff) as usize])
+                            + u32::from(ptab[((w1 >> 24) & 0xffff) as usize])
+                            + u32::from(ptab[((w2 >> 24) & 0xffff) as usize])
+                            + u32::from(ptab[((w3 >> 24) & 0xffff) as usize]);
+                    }
+                }
+                sum64[k] += i64::from(p0 + p1 + p2 + p3) + sum_fours_8(rt.fours[k], fe, fo) - bias;
+            }
         }
-        batch.flush(rt, &mut sum64);
         core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
     }
 
@@ -3254,23 +3380,28 @@ mod range_kernel {
         rt: &RangeTables<'_>,
     ) -> [i64; RANGE_LANES] {
         const WIDTH: usize = 16;
-        const GROUP: usize = 64;
+        const CHUNK_WIN: usize = 512; // 10.2 KiB rows + 8.2 KiB hit lists = ~18.4 KiB stack
+        const {
+            assert!(WINDOWS.is_multiple_of(CHUNK_WIN));
+        }
         debug_assert!(WIDTH * WINDOWS + 2 * slack + 6 <= b.len());
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
-        let mut batch = PfBatch::new();
-        let mut rows = [[0u8; WIDTH + 4]; GROUP];
-        let (groups, _) = fractions.as_chunks::<GROUP>();
-        for (block, fracs) in groups.iter().enumerate() {
-            let base_off = 1 + block * (GROUP * WIDTH);
-            for (j, row) in rows.iter_mut().enumerate() {
-                let at = base_off + WIDTH * j + frac_even_byte(fracs[j], slack);
-                *row = *b[at..].first_chunk::<20>().unwrap();
-            }
-            for row in &rows {
-                let w0 = load_u64(row, 0);
-                let w2 = load_u64(row, 8);
-                let w3 = load_u64(row, 12);
+        let mut rows = [[0u8; WIDTH + 4]; CHUNK_WIN];
+        let mut f_even = [0u16; CHUNK_WIN * 4 + 1];
+        let mut f_odd = [0u16; CHUNK_WIN * 4 + 1];
+        let (chunks, _) = fractions.as_chunks::<CHUNK_WIN>();
+        for (chunk_idx, fracs) in chunks.iter().enumerate() {
+            let base_off = 1 + chunk_idx * (CHUNK_WIN * WIDTH);
+            let mut nr = 0usize;
+            let mut nfe = 0usize;
+            let mut nfo = 0usize;
+            for (j, &frac) in fracs.iter().enumerate() {
+                let at = base_off + WIDTH * j + frac_even_byte(frac, slack);
+                let row = *b[at..].first_chunk::<20>().unwrap();
+                let w0 = load_u64(&row, 0);
+                let w2 = load_u64(&row, 8);
+                let w3 = load_u64(&row, 12);
                 if w0 == w2 {
                     let b0 = w0 as u8;
                     let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
@@ -3281,21 +3412,55 @@ mod range_kernel {
                         continue;
                     }
                 }
-                if batch.steps as usize + (WIDTH / 2) > BATCH_STEPS {
-                    batch.flush(rt, &mut sum64);
+                rows[nr] = row;
+                nr += 1;
+                let w1 = load_u64(&row, 4);
+                for w in [w0, w1, w2, w3] {
+                    let (s0, t0) = four_slot_tag(w as u32);
+                    let h0 = usize::from(FOUR_TAGS.0[s0] == t0);
+                    f_even[nfe] = s0 as u16;
+                    nfe += h0;
+                    let (s1, t1) = four_slot_tag((w >> 16) as u32);
+                    let h1 = usize::from(FOUR_TAGS.0[s1] == t1);
+                    f_odd[nfo] = s1 as u16;
+                    nfo += h1;
                 }
-                let w1 = load_u64(row, 4);
-                batch.push(w0 as u32);
-                batch.push((w0 >> 16) as u32);
-                batch.push(w1 as u32);
-                batch.push((w1 >> 16) as u32);
-                batch.push(w2 as u32);
-                batch.push((w2 >> 16) as u32);
-                batch.push(w3 as u32);
-                batch.push((w3 >> 16) as u32);
+            }
+            let active_rows = &rows[..nr];
+            let fe = &f_even[..nfe];
+            let fo = &f_odd[..nfo];
+            let bias = 128 * (WIDTH as i64 / 2) * (nr as i64);
+            for k in 0..RANGE_LANES {
+                let ptab = rt.pairs[k];
+                let mut p0 = 0u32;
+                let mut p1 = 0u32;
+                let mut p2 = 0u32;
+                let mut p3 = 0u32;
+                for row in active_rows {
+                    let w0 = load_u64(row, 0);
+                    let w1 = load_u64(row, 4);
+                    let w2 = load_u64(row, 8);
+                    let w3 = load_u64(row, 12);
+                    p0 += u32::from(ptab[(w0 & 0xffff) as usize])
+                        + u32::from(ptab[(w1 & 0xffff) as usize])
+                        + u32::from(ptab[(w2 & 0xffff) as usize])
+                        + u32::from(ptab[(w3 & 0xffff) as usize]);
+                    p1 += u32::from(ptab[((w0 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 8) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 8) & 0xffff) as usize]);
+                    p2 += u32::from(ptab[((w0 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 16) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 16) & 0xffff) as usize]);
+                    p3 += u32::from(ptab[((w0 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w1 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w2 >> 24) & 0xffff) as usize])
+                        + u32::from(ptab[((w3 >> 24) & 0xffff) as usize]);
+                }
+                sum64[k] += i64::from(p0 + p1 + p2 + p3) + sum_fours_8(rt.fours[k], fe, fo) - bias;
             }
         }
-        batch.flush(rt, &mut sum64);
         core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
     }
 

@@ -4,13 +4,13 @@
 
 Estimación rápida y sin conexión de tokens para texto UTF-8, listas de mensajes de chat y metadatos multimodales. El núcleo en Rust tiene **cero dependencias en tiempo de ejecución**, compila con `#![no_std]` y `#![forbid(unsafe_code)]`, no realiza asignaciones en el heap por conteo y no requiere archivos de tokenizador ni acceso a red.
 
-Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **19×–337× más rápido** que la tokenización exacta con **1.2%–2.7% de error (WAPE)** en las 26 familias de modelos, y **8.85% WAPE** sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
+Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **19×–337× más rápido** que la tokenización exacta con **1.3%–2.6% de error (WAPE)** en las 26 familias de modelos, y **7.51%** (19 exactas) / **8.84% WAPE** (todas las 26) sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
 
 ## Características principales
 
 - **Reemplazo directo de `chars / 4`**: llama a `tokens(text)` sin argumentos para estimar contra la mediana de 10 modelos frontera (`Universal`).
 - **26 familias de modelos + alias cortos**: acepta IDs completos, alias de una palabra (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"`, `"cohere"`) y resolución flexible con respaldo automático a `universal` (`for_model` / `--loose`).
-- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.6 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.12 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`641.6 KiB` (`495.4 KiB` gz)** apto para el nivel gratuito de Cloudflare Workers (1 MiB) con >50% de margen.
+- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.5 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.1 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`640 KiB` (`< 500 KiB` gz)** apto para el nivel gratuito de Cloudflare Workers (1 MiB) con >50% de margen.
 - **Primitivas O(1) para agentes y RAG**:
   - `Stream` (40 B), `ByteStream` y **`Stream::resume`** en O(1) (**1.7 ns** sobre 53 KiB; Python `abi3`: **234 ns** por `tokens`, **0.13 ms** por lote de 1,000).
   - `Fragment` (monoide asociativo de 64 B): `join` en **25.0 ns**, `averaged_tokens` en **26.8 ns** y `splice` de 53 KiB en **64.1 ns**.
@@ -73,10 +73,10 @@ Medidos en Apple Silicon frente a `tocolo v2.1.0` (las 26 familias mantienen WAP
 
 | Conjunto | WAPE (19 exactas) | WAPE (7 proxy) | Primera pasada | Caliente | Aceleración vs exacto |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `policy19/everyday` (13,169 textos, `Selective`) | **2.66%** | **2.56%** | 284 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday` (`Universal` sin argumentos) | **8.85%** (`chars/4`: 34.2%) | **9.64%** | 283 ns | 255 ns | **~20×** |
-| `policy19/longform` (309 docs, `Selective`) | **1.93%** | **1.98%** | 2.69 µs | 2.36 µs | **286× – 337×** |
-| Agente `coding/rec` / `search/rec` | **1.27%** / **1.21%** | — | 3.58 / 10.7 µs | 3.03 / 9.50 µs | **65× – 203×** |
+| `policy19/everyday` (13,169 textos, `Selective`) | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
+| `policy19/everyday` (`Universal` sin argumentos) | **7.51%** (26 fam.: **8.84%**) | **12.24%** | 283 ns | 255 ns | **~20×** |
+| `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
+| Agente ciego `fresh` / `shapes` / `confirm` | **1.41%** / **1.36%** / **1.33%** | — | ~5–8.4 µs | ~5–8.4 µs | **45×+** |
 
 > Nota: todos los conteos son estimaciones sin conexión. Para límites estrictos de contexto o facturación, utiliza el tokenizador exacto del modelo objetivo.
 

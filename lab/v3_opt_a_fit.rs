@@ -1,3 +1,7 @@
+//! ARCHIVED PROTOTYPE (TLV3 v3, 24-bit word tags, historical reference only).
+//!
+//! Superseded by `lab/train_v3.rs`, which is the active reproducible `TLV3 v5`
+//! table trainer verified with `--check` against `src/v3/{shared,families}.bin`.
 #![forbid(unsafe_code)]
 use std::{
     collections::HashMap,

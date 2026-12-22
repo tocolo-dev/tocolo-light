@@ -1472,4 +1472,18 @@ fn prefix_within_tokens_and_overlap_parity_stress() {
             }
         }
     }
+
+    // Regression: non-monotone right-edge sentinel dip (e.g. "hello world today"
+    // on o200k where len 9 -> 2, len 10 -> 3, len 11 -> 2) resolves to len 11.
+    let o200k = Estimator::new("o200k").unwrap();
+    let sample = "hello world today";
+    let cut = o200k.prefix_within_tokens(sample, 2);
+    assert!(o200k.with_mode(Mode::Full).tokens(&sample[..cut]) <= 2);
+    let true_max = sample
+        .char_indices()
+        .map(|(i, c)| i + c.len_utf8())
+        .filter(|&e| o200k.with_mode(Mode::Full).tokens(&sample[..e]) <= 2)
+        .max()
+        .unwrap_or(0);
+    assert_eq!(cut, true_max);
 }

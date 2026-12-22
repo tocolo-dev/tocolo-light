@@ -43,10 +43,11 @@ Three cache states are reported because table footprint matters in production:
 
 `tokens_range` computes `(low, median, high)` across `Universal` plus 10
 frontier tokenizers (`o200k`, `claude-modern`, `gemma4`, `gemini4`, `llama4`,
-`qwen4`, `deepseek`, `mistral`, `grok`, `mistral-large`) using an L2-friendly
-hit-list batch (`PfBatch`) that hashes and probes shared `FOUR_TAGS` /
-`TRI_TAGS` / `WORD_TAGS` once and sweeps each lane sequentially — 100%
-bit-exact with calling all 11 estimators individually:
+`qwen4`, `deepseek`, `mistral`, `grok`, `mistral-large`) using a chunked
+raw-window + 2-stream hit-list kernel (`~18 KiB` stack, zero extra ROM) that
+hashes and probes shared `FOUR_TAGS` / `TRI_TAGS` / `WORD_QUADS` once and
+sweeps each lane sequentially — 100% bit-exact with calling all 11 estimators
+individually:
 
 | Payload Size | 11× Individual Calls | Single-Pass `tokens_range` | Speedup |
 | --- | ---: | ---: | ---: |
@@ -54,7 +55,21 @@ bit-exact with calling all 11 estimators individually:
 | `224 B` | 1,592 ns | **1,484 ns** | **1.07×** |
 | `4 KiB` | 12.33 µs | **11.20 µs** | **1.10×** |
 | `20 KiB` | 15.85 µs | **11.18 µs** | **1.42×** |
-| `200 KiB` | 91.66 µs | **68.81 µs** | **1.33×** |
+| `>= 128 KiB` (agent histories, `24 KiB` sample) | ~92.0 µs | **56.2 µs** warm / **57.7 µs** pressure | **~1.6×** (`1.52×` vs prior `PfBatch` `85.5 µs`) |
+
+### `TLV3` v5 (`Mul32` + ARM64 Kernel) Paired A/B Latency (`o200k`, Apple Silicon)
+
+Interleaved warm and 64 MiB cache-pressure medians comparing `TLV3` v5 against
+`TLV3` v4 (`6ddcd2a`):
+
+| Workload | `TLV3` v4 Warm / Pressure | **`TLV3` v5** Warm / Pressure | Notes |
+| --- | ---: | ---: | --- |
+| Short `<= 128 B` (`Selective`) | `0.07` / `0.23 µs` | **`0.07`** / **`0.17 µs`** | Parity / faster under pressure |
+| Medium `193–512 B` (`Selective`) | `0.17` / `0.22 µs` | **`0.17`** / **`0.22 µs`** | Rebalanced `ShortTri32` (`Mul32`) |
+| `32–128 KiB` (`Selective`) | `2.51` / `2.86 µs` *(8 KiB)* | **`4.95`** / **`5.18 µs`** *(16 KiB)* | `512 × 32 B` (`2×` sample): `-54%` to `-67%` fewer `>5%` errors |
+| `>= 128 KiB` (`o200k Selective 24K`) | `9.24` / `9.66 µs` | **`8.36`** / **`8.59 µs`** | **~10–11% faster** via `Mul32` + branchless `csel` + SWAR run check |
+| `>= 128 KiB` (`Universal Selective 24K`) | `9.25` / `9.43 µs` | **`8.33`** / **`8.53 µs`** | **~10% faster** |
+| `>= 128 KiB` (`tokens_range`, 11 profiles) | `85.54` / `86.43 µs` | **`56.24`** / **`57.66 µs`** | **1.50×–1.52× faster** (`~5.1 µs/profile`, bit-exact) |
 
 ### Node.js / Edge WASM: Full vs Sub-1 MiB `tocolo-light/universal`
 
@@ -128,11 +143,11 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 peel-deduplicated 4-way SWAR `Words128K` + `Four64 Res32K+Shrink(100)` + post-peel co-adapted `ShortTri32` + pre-paged `TLR1` `src/runs.bin`) |
+| Rust standalone `.crate` | **3.5 MiB** | Compressed (`7.6 MiB` unpacked; `TLV3` v5 `Mul32` All-26 `Four64` + co-adapted `ShortTri32` + 4-way SWAR `Words128K` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
-| Full `v1 + v3` Browser/Node WASM | **7.12 MiB** (`4.52 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **641.6 KiB** (`495.4 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Full `v1 + v3` Browser/Node WASM | **7.1 MiB** | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **640 KiB** (`< 500 KiB` gz9) | 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
 | Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`320.3 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 

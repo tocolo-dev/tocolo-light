@@ -4,13 +4,13 @@
 
 快速、离线、零运行时依赖的 UTF-8 文本、对话消息与多模态元数据 Token 估算库。Rust 核心采用 `#![no_std]` 与 `#![forbid(unsafe_code)]`，估算路径零堆内存分配，无需下载词表、模型权重或联网。
 
-Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平衡点：比精确分词器快 **19×–337×**，在全部 26 个主流模型家族（覆盖 GPT、Claude、Gemini/Gemma、Qwen 3/3.5/4、DeepSeek、GLM-4/5、Kimi、Llama、Mistral、Grok、MiniMax、Command A）上的加权绝对误差仅 **1.2%–2.7%**；无需指定模型时，`Universal` 默认模式误差仅 **8.85%**（对比 `字符数 / 4` 的 **34.20%**，对中文与多语言文本提升尤为显著）。
+Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平衡点：比精确分词器快 **19×–337×**，在全部 26 个主流模型家族（覆盖 GPT、Claude、Gemini/Gemma、Qwen 3/3.5/4、DeepSeek、GLM-4/5、Kimi、Llama、Mistral、Grok、MiniMax、Command A）上的加权绝对误差仅 **1.3%–2.6%**；无需指定模型时，`Universal` 默认模式误差仅 **7.51%**（19 精确家族）/ **8.84%**（全 26 家族，对比 `字符数 / 4` 的 **34.20%**，对中文与多语言文本提升尤为显著）。
 
 ## 核心特性
 
 - **零参数替代 `chars / 4`**：直接调用 `tokens(text)` 使用跨 10 大前沿模型中位数构造的 `Universal` 配置，对中文、日文、代码和混合文本同样准确。
 - **全 26 模型家族 + 简写路由**：支持完整模型 ID、单词简写（`"gpt"`、`"claude"`、`"gemini"`、`"qwen"`、`"deepseek"`、`"glm"`、`"kimi"` 等），以及自动回退到 `universal` 的宽松匹配（`for_model` / `--loose`）。
-- **极致体积与同步边缘 WASM**：压缩后 Rust crate 仅 **`3.6 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.12 MiB`**（低于 V8 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）；边缘专用 **`tocolo-light/universal`** 仅 **`641.6 KiB`（gzip 后 `495.4 KiB`）**，低于 500 KiB 即可直接部署到 Cloudflare Workers 免费版（1 MiB 上限，余量超过 50%）。
+- **极致体积与同步边缘 WASM**：压缩后 Rust crate 仅 **`3.5 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.1 MiB`**（低于 V8 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）；边缘专用 **`tocolo-light/universal`** 仅 **`640 KiB`（gzip 后 `< 500 KiB`）**，可直接部署到 Cloudflare Workers 免费版（1 MiB 上限，余量超过 50%）。
 - **面向 Agent 与 RAG 的 O(1) 增量能力**：
   - `Stream`（40 B）+ `ByteStream`（任意 UTF-8 字节流）+ O(1) **`Stream::resume`**（53 KiB 前缀 **1.7 ns** 恢复；Python `abi3` 单次 `tokens` 仅 **234 ns**，批量 1,000 条仅 **0.13 ms**）。
   - `Fragment`（64 B 可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 替换 `splice`（**64.1 ns**）。
@@ -73,10 +73,10 @@ tocolo-light --chat -m deepseek --json --file req.json # 对话 + tools JSON
 
 | 测试集 | 19 精确家族 WAPE | 7 闭源代理 WAPE | 首次耗时 | 预热耗时 | 相对精确分词加速 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `policy19/everyday`（13,169 条，`Selective`） | **2.66%** | **2.56%** | 284 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday`（无参数 `Universal`） | **8.85%**（`chars/4`: 34.2%） | **9.64%** | 283 ns | 255 ns | **~20×** |
-| `policy19/longform`（309 篇长文，`Selective`） | **1.93%** | **1.98%** | 2.69 µs | 2.36 µs | **286× – 337×** |
-| Agent `coding/rec` / `search/rec` | **1.27%** / **1.21%** | — | 3.58 / 10.7 µs | 3.03 / 9.50 µs | **65× – 203×** |
+| `policy19/everyday`（13,169 条，`Selective`） | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
+| `policy19/everyday`（无参数 `Universal`） | **7.51%**（全 26: **8.84%**） | **12.24%** | 283 ns | 255 ns | **~20×** |
+| `policy19/longform`（309 篇长文，`Selective`） | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
+| Agent 盲测 `fresh` / `shapes` / `confirm` | **1.41%** / **1.36%** / **1.33%** | — | ~5–8.4 µs | ~5–8.4 µs | **45×+** |
 
 > 注意：所有结果均为离线估算值；严格上下文硬上限或计费核算请使用目标模型的精确分词器。
 

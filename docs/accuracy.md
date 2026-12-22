@@ -5,31 +5,53 @@ sum of absolute token count errors divided by the sum of reference tokens across
 all evaluated text/profile pairs. Overcounts and undercounts do not cancel.
 
 All headline measurements below evaluate the **unified default engine
-(`tocolo-light-v3`)** on untouched held-out `policy19` and agent-transcript
-panels against pinned local `tocolo v2.1.0` references. Neither `policy19` nor
-the blind agent panels were used during calibration or weight tuning.
+(`tocolo-light-v3`, `TLV3` v5)** against pinned local `tocolo v2.1.0`
+references. Exact local tokenizers (**19 families**) and closed-source
+API-calibrated proxies (**7 families**, evaluated against the frozen `v2`
+reference labels) are reported in separate columns, and all `policy19`,
+`shapes`, `confirm`, and blind `fresh` panels were excluded from calibration.
 
-## Unified Engine (`tocolo-light-v3`, Default)
+## Unified Engine (`tocolo-light-v3`, `TLV3` v5 Default)
 
-All **26/26 families** (19 exact local BPE/SPM tokenizers + 7 closed-source
-API-calibrated proxies against live `tocolo v2.1.0`) stay below **5% WAPE** on
-both `policy19/everyday` and `policy19/longform`:
+All **26/26 families** stay below **5% WAPE** on `policy19/everyday` (`19/19`
+exact + `7/7` proxies), and all **19/19** exact families stay below **3.15%
+WAPE** on `policy19/longform`:
 
-| Panel / Workload | Texts | Mode | Exact 19 WAPE | Proxy 7 WAPE | `chars / 4` WAPE |
-| --- | ---: | --- | ---: | ---: | ---: |
-| `policy19/everyday` | 13,169 | **`Selective`** (default) | **2.66%** (max 3.07%, 70.9% w5) | **2.56%** (7/7 ≤5%) | 34.20% |
-| `policy19/everyday` | 13,169 | `Fast` | **3.01%** (19/19 ≤5%) | **2.95%** (7/7 ≤5%) | 34.20% |
-| `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **8.85%** | **9.64%** | 34.20% |
-| `policy19/longform` | 309 | **`Selective`** (default) | **1.93%** (max 2.95%, 93.6% w5) | **1.98%** (7/7 ≤5%*) | 63.42% |
-| `policy19/longform` | 309 | `Balanced` | **1.69%** (96.7% w5) | **1.78%** (7/7 ≤5%*) | 63.42% |
-| `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.66%** | — | 63.42% |
-| Agent `coding/rec` | 192 | `Selective` / `Full` | **1.27%** / **0.44%** | — | — |
-| Agent `search/rec` | 192 | `Selective` | **1.21%** (0 >10%) | — | — |
-| Agent `code/plain` | 192 | `Selective` | **1.68%** | — | — |
+| Panel / Workload | Texts | Mode | Exact 19 WAPE | Proxy 7 WAPE | All 26 WAPE | `chars / 4` WAPE |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| `policy19/everyday` | 13,169 | **`Selective`** (default) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (max 3.66%, 7/7 ≤5%) | **2.57%** | 34.20% |
+| `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **7.51%** | **12.24%** | **8.84%** | 34.20% |
+| `policy19/longform` | 309 | **`Selective`** (default) | **1.90%** (max 3.12%, 19/19 ≤5%) | **1.94%**\* | **1.91%** | 63.42% |
+| `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.70%** | — | **16.75%** | 63.42% |
+| `challenge10` (hard multilingual/code) | 24,275 | **`Selective`** (default) | **2.88%** (max **4.97%**, **19/19 ≤5%**) | **3.89%** (max 5.27%) | — | 54.61% |
+| `documents17` | 832 | **`Selective`** (default) | **2.22%** (max 2.63%, 19/19 ≤5%) | **2.18%** (max 4.42%, 7/7 ≤5%) | — | 34.43% |
+| `field14` | 42,343 | **`Selective`** (default) | **2.76%** (max 3.01%, 19/19 ≤5%) | **2.74%** (max 3.38%, 7/7 ≤5%) | — | — |
+| `read18` | 6,866 | **`Selective`** (default) | **2.00%** (max 3.36%, 19/19 ≤5%) | **2.34%** | — | 66.87% |
+| `confirm16` | 2,601 | **`Selective`** (default) | **3.30%** (max 3.81%, 19/19 ≤5%) | **3.53%** | — | — |
+| `separators20` (delimiter stress) | 4,388 | **`Selective`** (default) | **8.05%** (max 14.16%) | **6.31%** | — | — |
 
-*\*`grok` (`grok-4.7`) scores **2.38% WAPE (`+0.46%` bias)** on
-`policy19/longform` and **3.50%** on `policy19/everyday` against live
-`tocolo v2.1.0` (`grok.rs`).*
+*\*Proxy 7 rows in the table above use the frozen `v2` `labels.tsv` reference
+snapshot (`grok` is `6.22%` against the Dec 16 snapshot, and `2.38%` / `7/7 ≤5%`
+against live `tocolo v2.1.0` after its Dec 19 `grok.rs` CJK/code update).*
+
+### Long-Context Agent Transcripts (Exact 19 Families)
+
+| Agent Suite | Mode | WAPE | Bias | `>5%` Misses (`u5`) | `>10%` Misses (`u10`) | `FF@5%` (`ovf5`) | `FR@0%` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Blind `fresh`** (`138` histories, `2,622` obs) | **`Selective`** | **1.413%** | `+0.678%` | **33** (`7`) | **0** (`0`) | **0** (`0`) | **59** |
+| **Blind `fresh`** (`138` histories, `2,622` obs) | `Balanced` | **1.189%** | `+0.560%` | **35** (`7`) | **0** (`0`) | **0** (`0`) | **86** |
+| **Blind `fresh`** (`138` histories, `2,622` obs) | `Full` | **1.043%** | `+0.554%` | **6** (`1`) | **0** (`0`) | **0** (`0`) | **64** |
+| `shapes` (`928` histories, `17,632` obs) | **`Selective`** | **1.362%** | `+0.482%` | **360** (`103`) | **14** (`3`) | **0** (`0`) | **431** |
+| `shapes` (`928` histories, `17,632` obs) | `Full` | **1.088%** | `+0.470%` | **248** (`65`) | **6** (`2`) | **0** (`0`) | **356** |
+| `confirm` (`1,536` histories, `29,184` obs) | **`Selective`** | **1.332%** | `-0.050%` | **502** (`188`) | **3** (`0`) | **0** (`0`) | **647** |
+| `confirm` (`1,536` histories, `29,184` obs) | `Balanced` | **1.255%** | `-0.082%` | **420** (`164`) | **0** (`0`) | **0** (`0`) | **643** |
+| `confirm` (`1,536` histories, `29,184` obs) | `Full` | **1.036%** | `-0.095%` | **287** (`121`) | **1** (`0`) | **0** (`0`) | **530** |
+
+The blind `fresh` suite was evaluated once after freezing `TLV3` v5 (`f0ada11`).
+Upgrading from `TLV3` v4 (`6ddcd2a`) cut `>5%` misses by **60.2%** on `fresh`,
+**54.0%** on `shapes`, and **66.9%** on `confirm` (`>10%` misses down **92.1%**
+on `confirm`), while driving 5%-margin false fits (`FF@5%`) to **0** across all
+three `Selective` and `Full` suites.
 
 ### Why `Universal` sits near the cross-model floor
 
@@ -37,15 +59,30 @@ When no model is supplied (`tokens(text)`), Tocolo Light uses the build-time
 median of 10 frontier families (`Profile::Universal`). Because real tokenizers
 such as `cl100k`, `o200k`, `gemma4`, and `qwen3` inherently disagree by 20–40%
 on CJK, emoji, and code, the theoretical single-number cross-model Oracle floor
-on `policy19/everyday` is ~8.0%. `Universal` achieves **8.85% WAPE** (within
-0.85% of the Oracle floor and nearly **4× more accurate** than `chars / 4`).
+on `policy19/everyday` is ~8.0% across all 26 families. `Universal` achieves
+**7.51% WAPE** on the 19 exact families (**8.84%** across all 26 families —
+within ~0.84% of the Oracle floor and nearly **4× more accurate** than
+`chars / 4`).
 
-## Individual-Text Risk & Hard Limits
+## Budget Decisions, `tokens_range`, & Hard Limits
 
 Aggregate WAPE does not bound every single prompt. Adversarial strings, unusual
-delimiters, or short mixed-script inputs can miss by a larger relative margin.
-For strict billing or hard context-limit enforcement, use full Tocolo with an
-exact tokenizer (or reserve a safety margin / use `tokens_range`).
+delimiters (`separators20`), or short mixed-script inputs can miss by a larger
+relative margin:
+
+- **Hard limits & billing**: Use full Tocolo with a supported exact tokenizer
+  whenever an over-budget request has a material consequence.
+- **Empirical safety-margin gating**: Across seven simulated context caps
+  (`8K..512K`) on `fresh`, `shapes`, and `confirm` (`49,438` exact-19
+  evaluations), rechecking `Selective` estimates that fall within **5%** of the
+  cap left **0 false fits** (`FF@5% = 0`, `ovf5 = 0`). Treat this as an
+  empirical operating point, not a mathematical guarantee.
+- **What `tokens_range` returns**: `TokenRange.median` is the
+  `Profile::Universal` central estimate (identical to `tokens(text)`, computed
+  from the elementwise median tables rather than the literal median of the 10
+  output counts). `low` and `high` are the minimum and maximum across
+  `Universal` and the 10 frontier families; `high` is the largest model-family
+  estimate, not a strict upper bound.
 
 ## Chat & Multimodal Accounting
 
