@@ -137,7 +137,7 @@ footer {
   <div class="hero">
     <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
     <h1>Token estimation that beats <code>chars / 4</code> by 4×–15×, at nanosecond speed.</h1>
-    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.8 MiB Rust crate, 813 KiB edge WASM (<code>672 KiB</code> gz for Cloudflare Workers), 7.21 MiB full synchronous WASM, and bindings for 10 languages.</p>
+    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.6 MiB Rust crate, 624 KiB edge WASM (<code>493 KiB</code> gz for Cloudflare Workers), 7.06 MiB full synchronous WASM, and bindings for 10 languages.</p>
     <div class="actions">
       <a class="btn primary" href="./playground.html">Open 5-Tab Offline Playground</a>
       <a class="btn" href="#quickstart">Get Started</a>
@@ -148,7 +148,7 @@ footer {
     <div class="stat"><strong>2.18% – 2.76%</strong><span>Held-out WAPE across all 26 families (vs 34.2% for chars/4)</span></div>
     <div class="stat"><strong>19× – 337×</strong><span>Faster than exact BPE (258 ns everyday, 2.36 µs longform)</span></div>
     <div class="stat"><strong>1.7 ns / 25 ns</strong><span>O(1) Stream::resume and O(1) Fragment::join prompt splicing</span></div>
-    <div class="stat"><strong>813 KiB</strong><span>Sub-1 MiB edge WASM (672 KiB gz, 7.7 ms cold) · 3.8 MiB crate</span></div>
+    <div class="stat"><strong>624 KiB</strong><span>Sub-500 KiB gz edge WASM (493 KiB gz, 512 KiB L2) · 3.6 MiB crate</span></div>
   </div>
 
   <section id="quickstart">
@@ -240,7 +240,7 @@ img = tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")
 assert img.total == 3000`,
   "JS / TS": `import { Estimator, MediaEstimator, tokens } from "tocolo-light";
 
-// Synchronous in Node AND browsers (7.21 MiB WASM, zero async init):
+// Synchronous in Node AND browsers (7.06 MiB WASM, zero async init):
 const quick = tokens("hello world");
 
 const est = new Estimator("claude");

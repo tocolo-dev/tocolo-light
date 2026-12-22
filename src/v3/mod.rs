@@ -57,6 +57,8 @@ const PAIRS: usize = 1 << 16;
 const S4: usize = 1 << 16;
 const S3: usize = 1 << 15;
 const SW: usize = 1 << 17;
+const WORD_BUCKETS: usize = SW / 4;
+#[cfg(feature = "v3")]
 const WORD_STRIDE: usize = SW / 2;
 const FAM_STRIDE: usize = PAIRS + S4;
 const MULT64: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -80,15 +82,16 @@ static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_tri_tags.bin"
 )));
-static WORD_TAGS: Aligned<{ SW * 3 + 1 }> = Aligned(*include_bytes!(concat!(
+static WORD_QUADS: Aligned<{ WORD_BUCKETS * 8 }> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
-    "/v3_word_tags.bin"
+    "/v3_word_quads.bin"
 )));
 static FAMS: Aligned<{ ROWS * FAM_STRIDE }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin")));
 static TRIS: Aligned<{ ROWS * S3 }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_tris.bin")));
-static WORDS: Aligned<{ ROWS * WORD_STRIDE }> =
+#[cfg(feature = "v3")]
+static WORDS: Aligned<{ Family::NAMES.len() * WORD_STRIDE }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_words.bin")));
 static REPEAT: Aligned<{ ROWS * 256 * 2 }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_repeat.bin")));
@@ -855,9 +858,10 @@ impl<'a> FamTables<'a> {
         &TRIS.0.as_chunks::<S3>().0[self.idx]
     }
 
+    #[cfg(feature = "v3")]
     #[inline(always)]
-    fn words(&self) -> &'static [u8; WORD_STRIDE] {
-        &WORDS.0.as_chunks::<WORD_STRIDE>().0[self.idx]
+    fn words(&self) -> Option<&'static [u8; WORD_STRIDE]> {
+        WORDS.0.as_chunks::<WORD_STRIDE>().0.get(self.idx)
     }
 
     #[inline(always)]
@@ -905,15 +909,34 @@ impl<'a> FamTables<'a> {
         (m4 & i64::from(self.four[s4] as i8)) + (m3 & i64::from(tri[s3] as i8))
     }
 
-    /// Look up a `<=16`-byte space-delimited segment in `Words128K` (exact 24-bit tag).
+    /// Hash a `<=16`-byte space-delimited segment for 4-way SWAR lookup.
     #[inline(always)]
-    fn known_word_slot(slot: usize, tag: u32, words: &[u8; WORD_STRIDE]) -> u8 {
-        let o = slot * 3;
-        let stored = u32::from_le_bytes(WORD_TAGS.0[o..o + 4].try_into().unwrap()) & 0xff_ffff;
-        if stored == tag {
-            (words[slot >> 1] >> (4 * (slot & 1))) & 0xf
+    fn word_hash(pad: &[u8], s: usize, e: usize) -> u64 {
+        let len = e - s;
+        let shift = 8 * 8usize.saturating_sub(len);
+        let head = load_u64(pad, s + 8) & (u64::MAX >> shift);
+        let tail = load_u64(pad, e) >> shift;
+        let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        let h = x.wrapping_mul(MULT64);
+        h ^ (h >> 31)
+    }
+
+    /// Probe the 4-way SWAR single-`u64` inline table (`(tag13 << 3) | u_cnt`).
+    /// Returns `(bucket, lane, universal_count)` on tag match.
+    #[inline(always)]
+    fn probe_word_quad(h: u64) -> Option<(usize, usize, u8)> {
+        let bucket = (h >> 49) as usize;
+        let t = ((h >> 17) & 0xfff8).max(8);
+        let q = u64::from_le_bytes(WORD_QUADS.0.as_chunks::<8>().0[bucket]);
+        let diff = (q & 0xfff8_fff8_fff8_fff8) ^ t.wrapping_mul(0x0001_0001_0001_0001);
+        let z = !(((diff & 0x7fff_7fff_7fff_7fff) + 0x7fff_7fff_7fff_7fff)
+            | diff
+            | 0x7fff_7fff_7fff_7fff);
+        if z != 0 {
+            let tz = z.trailing_zeros() as usize;
+            Some((bucket, tz >> 4, ((q >> (tz & !15)) & 0x7) as u8))
         } else {
-            0
+            None
         }
     }
 }
@@ -1109,6 +1132,7 @@ fn score_short_fallback(
     acc + (interior_pair << 1)
 }
 
+#[cfg(feature = "v3")]
 #[inline(always)]
 fn score_short_segment(
     pad: &[u8],
@@ -1117,19 +1141,19 @@ fn score_short_segment(
     n: usize,
     f: &FamTables<'_>,
     tri: &[u8; S3],
-    words: &[u8; WORD_STRIDE],
+    words: Option<&[u8; WORD_STRIDE]>,
 ) -> i64 {
-    let len = e - s;
-    if len <= 16 {
-        let shift = 8 * 8usize.saturating_sub(len);
-        let head = load_u64(pad, s + 8) & (u64::MAX >> shift);
-        let tail = load_u64(pad, e) >> shift;
-        let x = head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
-        let h = x.wrapping_mul(MULT64);
-        let h = h ^ (h >> 31);
-        let slot = (h >> 47) as usize;
-        let tag = ((h >> 20) & 0xff_ffff) as u32;
-        let nib = FamTables::known_word_slot(slot, tag, words);
+    if e - s <= 16
+        && let Some((bucket, lane, u_cnt)) =
+            FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
+    {
+        let nib = match words {
+            Some(w) => {
+                let packed = u16::from_le_bytes(w.as_chunks::<2>().0[bucket]);
+                ((packed >> (lane * 4)) & 0xf) as u8
+            }
+            None => u_cnt,
+        };
         if nib != 0 {
             return i64::from(nib) * 128;
         }
@@ -1137,14 +1161,34 @@ fn score_short_segment(
     score_short_fallback(pad, s, e, n, f, tri)
 }
 
-/// Score `<=128`-byte strings using `Words128K` space-delimited lookup with
-/// dual-alignment `Pair2 + Four64 + ShortTri32` fallback.
+#[cfg(not(feature = "v3"))]
+#[inline(always)]
+fn score_short_segment(
+    pad: &[u8],
+    s: usize,
+    e: usize,
+    n: usize,
+    f: &FamTables<'_>,
+    tri: &[u8; S3],
+) -> i64 {
+    if e - s <= 16
+        && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
+        && u_cnt != 0
+    {
+        return i64::from(u_cnt) * 128;
+    }
+    score_short_fallback(pad, s, e, n, f, tri)
+}
+
+/// Score `<=128`-byte strings using 4-way SWAR `Words128K` space-delimited lookup
+/// (with inline single-`u64` Universal counts) and dual-alignment `Pair2 + Four64 + ShortTri32` fallback.
 #[inline]
 fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
     let n = b.len();
     let mut pad = [255u8; SHORT + 16];
     pad[8..8 + n].copy_from_slice(b);
     let tri = f.tri();
+    #[cfg(feature = "v3")]
     let words = f.words();
     let mut start = 0usize;
     let mut sum = 0i64;
@@ -1162,7 +1206,14 @@ fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
     while mask0 != 0 {
         let end = mask0.trailing_zeros() as usize;
         mask0 &= mask0 - 1;
-        sum += score_short_segment(&pad, start, end, n, f, tri, words);
+        #[cfg(feature = "v3")]
+        {
+            sum += score_short_segment(&pad, start, end, n, f, tri, words);
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            sum += score_short_segment(&pad, start, end, n, f, tri);
+        }
         start = end;
     }
     if n > 64 {
@@ -1179,11 +1230,25 @@ fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
         while mask1 != 0 {
             let end = 64 + mask1.trailing_zeros() as usize;
             mask1 &= mask1 - 1;
-            sum += score_short_segment(&pad, start, end, n, f, tri, words);
+            #[cfg(feature = "v3")]
+            {
+                sum += score_short_segment(&pad, start, end, n, f, tri, words);
+            }
+            #[cfg(not(feature = "v3"))]
+            {
+                sum += score_short_segment(&pad, start, end, n, f, tri);
+            }
             start = end;
         }
     }
-    sum += score_short_segment(&pad, start, n, n, f, tri, words);
+    #[cfg(feature = "v3")]
+    {
+        sum += score_short_segment(&pad, start, n, n, f, tri, words);
+    }
+    #[cfg(not(feature = "v3"))]
+    {
+        sum += score_short_segment(&pad, start, n, n, f, tri);
+    }
     ((sum + 64) >> 7).clamp(1, n as i64) as u64
 }
 
@@ -1726,35 +1791,28 @@ mod range_kernel {
         let tri_rows = TRIS.0.as_chunks::<S3>().0;
         let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
         let word_rows = WORDS.0.as_chunks::<WORD_STRIDE>().0;
-        let words: [&[u8; WORD_STRIDE]; RANGE_LANES] =
-            core::array::from_fn(|k| &word_rows[RANGE_IDX[k]]);
+        let words: [&[u8; WORD_STRIDE]; RANGE_LANES - 1] =
+            core::array::from_fn(|k| &word_rows[RANGE_IDX[k + 1]]);
 
         let mut sums = [0i64; RANGE_LANES];
         let mut seg = |s: usize, e: usize| {
             let len = e - s;
             let mut hit_mask = 0u16;
-            if len <= 16 {
-                let shift = 8 * 8usize.saturating_sub(len);
-                let head = load_u64(&pad, s + 8) & (u64::MAX >> shift);
-                let tail = load_u64(&pad, e) >> shift;
-                let x =
-                    head ^ tail.rotate_left(23) ^ (len as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
-                let h = x.wrapping_mul(MULT64);
-                let h = h ^ (h >> 31);
-                let slot = (h >> 47) as usize;
-                let tag = ((h >> 20) & 0xff_ffff) as u32;
-                let o = slot * 3;
-                let stored =
-                    u32::from_le_bytes(WORD_TAGS.0[o..o + 4].try_into().unwrap()) & 0xff_ffff;
-                if stored == tag {
-                    let byte_i = slot >> 1;
-                    let nib_shift = 4 * (slot & 1);
-                    for k in 0..RANGE_LANES {
-                        let nib = (words[k][byte_i] >> nib_shift) & 0xf;
-                        if nib != 0 {
-                            sums[k] += i64::from(nib) * 128;
-                            hit_mask |= 1 << k;
-                        }
+            if len <= 16
+                && let Some((bucket, lane, u_cnt)) =
+                    FamTables::probe_word_quad(FamTables::word_hash(&pad, s, e))
+            {
+                if u_cnt != 0 {
+                    sums[0] += i64::from(u_cnt) * 128;
+                    hit_mask |= 1;
+                }
+                let nib_shift = lane * 4;
+                for k in 1..RANGE_LANES {
+                    let packed = u16::from_le_bytes(words[k - 1].as_chunks::<2>().0[bucket]);
+                    let nib = (packed >> nib_shift) & 0xf;
+                    if nib != 0 {
+                        sums[k] += i64::from(nib) * 128;
+                        hit_mask |= 1 << k;
                     }
                 }
             }

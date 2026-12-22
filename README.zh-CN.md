@@ -10,7 +10,7 @@ Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平
 
 - **零参数替代 `chars / 4`**：直接调用 `tokens(text)` 使用跨 10 大前沿模型中位数构造的 `Universal` 配置，对中文、日文、代码和混合文本同样准确。
 - **全 26 模型家族 + 简写路由**：支持完整模型 ID、单词简写（`"gpt"`、`"claude"`、`"gemini"`、`"qwen"`、`"deepseek"`、`"glm"`、`"kimi"` 等），以及自动回退到 `universal` 的宽松匹配（`for_model` / `--loose`）。
-- **极致体积与同步边缘 WASM**：压缩后 Rust crate 仅 **`3.8 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.21 MiB`**（低于 V8 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）；边缘专用 **`tocolo-light/universal`** 仅 **`813.5 KiB`（gzip 后 `671.8 KiB`，冷启动 `7.73 ms`）**，可直接部署到 Cloudflare Workers 免费版（1 MiB 上限）。
+- **极致体积与同步边缘 WASM**：压缩后 Rust crate 仅 **`3.6 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.06 MiB`**（低于 V8 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）；边缘专用 **`tocolo-light/universal`** 仅 **`623.6 KiB`（gzip 后 `493.2 KiB`）**，低于 500 KiB 即可直接部署到 Cloudflare Workers 免费版（1 MiB 上限，余量超过 50%）。
 - **面向 Agent 与 RAG 的 O(1) 增量能力**：
   - `Stream`（40 B）+ `ByteStream`（任意 UTF-8 字节流）+ O(1) **`Stream::resume`**（53 KiB 前缀 **1.7 ns** 恢复；Python `abi3` 单次 `tokens` 仅 **234 ns**，批量 1,000 条仅 **0.13 ms**）。
   - `Fragment`（64 B 可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 替换 `splice`（**64.1 ns**）。

@@ -8,9 +8,9 @@
 - **When to use full Tocolo instead**: Hard context limits, strict billing, exact token IDs/spans, or provider-specific structured request/pricing rules.
 - **Zero runtime heap allocations on counting paths**; zero network access; zero tokenizer files; zero credentials; zero third-party Rust dependencies.
 - **Distribution footprints**:
-  - Rust `.crate`: `3.8 MiB` compressed (`7.6 MiB` unpacked).
-  - Full npm/browser WASM (`tocolo-light`): `7.21 MiB` (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
-  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `813.5 KiB` raw / `671.8 KiB` gz9 (`7.73 ms` Node cold start; fits Cloudflare Workers Free Tier's `1 MiB` compressed cap).
+  - Rust `.crate`: `3.6 MiB` compressed (`7.5 MiB` unpacked).
+  - Full npm/browser WASM (`tocolo-light`): `7.06 MiB` raw / `4.51 MiB` gz9 (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
+  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `623.6 KiB` raw / `493.2 KiB` gz9 (single-cache-line 4-way SWAR `u64` inline word table; `512 KiB` exact short-text L2 working set; fits Cloudflare Workers Free Tier's `1 MiB` compressed cap with >50% headroom).
   - Slim `v1`-only WASM (`--no-default-features`): `~348 KiB`.
 
 ## Rust API (`tocolo_light`)

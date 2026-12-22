@@ -170,31 +170,26 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
     const PAIRS: usize = 1 << 16;
     let shared = fs::read("src/v3/shared.bin").expect("missing src/v3/shared.bin");
     assert_eq!(&shared[..4], b"TLV3");
-    assert_eq!(u32_le(&shared[4..8]), 3);
+    assert_eq!(u32_le(&shared[4..8]), 4);
     let s4 = u32_le(&shared[8..12]) as usize;
     let s3 = u32_le(&shared[12..16]) as usize;
     let sw = u32_le(&shared[16..20]) as usize;
-    assert_eq!(u32_le(&shared[20..24]), 0);
+    assert_eq!(u32_le(&shared[20..24]), 4);
     assert_eq!((s4, s3, sw), (1 << 16, 1 << 15, 1 << 17));
     let mut pos = 24;
     let four_tags = &shared[pos..pos + s4];
     pos += s4;
     let tri_tags = &shared[pos..pos + s3];
     pos += s3;
-    let word_tags = &shared[pos..pos + sw * 3];
-    pos += sw * 3;
+    let word_tags13 = &shared[pos..pos + sw * 2];
+    pos += sw * 2;
     assert_eq!(pos, shared.len());
     fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
     fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
-    // Append one trailing pad byte so runtime can load 24-bit tags with a single u32 read.
-    let mut padded_word_tags = Vec::with_capacity(word_tags.len() + 1);
-    padded_word_tags.extend_from_slice(word_tags);
-    padded_word_tags.push(0);
-    fs::write(out.join("v3_word_tags.bin"), &padded_word_tags).unwrap();
 
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
-    assert_eq!(u32_le(&fam_raw[4..8]), 3);
+    assert_eq!(u32_le(&fam_raw[4..8]), 4);
     assert_eq!(u32_le(&fam_raw[8..12]) as usize, profiles);
     assert_eq!(u32_le(&fam_raw[12..16]) as usize, s4);
     assert_eq!(u32_le(&fam_raw[16..20]) as usize, s3);
@@ -314,34 +309,49 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
     tris_all.extend_from_slice(&u_tris);
     fs::write(out.join("v3_tris.bin"), &tris_all).unwrap();
 
-    // Lay out Words128K (64 KiB/fam) + Universal row 26 (populated when >= 8/10 frontier agree).
-    let mut words_all = Vec::with_capacity(if all_families {
-        (profiles + 1) * w_stride
-    } else {
-        w_stride
-    });
+    // Build 4-way SWAR single-u64 inline word table (256 KiB): each 16-bit lane packs
+    // `(tag13 << 3) | u_cnt`, where `u_cnt` is the 3-bit Universal frontier median
+    // (`1..=7` when >= 8/10 frontier families agree, else `0` to fall back).
+    // Both full `Profile::Universal` and `universal-only` edge builds resolve short words
+    // in a single 8-byte aligned cache-line read with zero extra array lookups.
+    let mut word_quads = Vec::with_capacity(sw * 2);
+    let tag_pairs = word_tags13.as_chunks::<2>().0;
+    for slot in 0..sw {
+        let tag13 = word(&tag_pairs[slot]);
+        assert!(tag13 <= 0x1fff, "13-bit word tag overflow");
+        let lane = if tag13 == 0 {
+            0u16
+        } else {
+            let mut active = [0u8; 10];
+            let mut nz = 0usize;
+            for &fi in &FRONTIER {
+                let v = (words[fi][slot >> 1] >> (4 * (slot & 1))) & 0xf;
+                if v != 0 {
+                    active[nz] = v;
+                    nz += 1;
+                }
+            }
+            let u_cnt = if nz >= 8 {
+                active[..nz].sort_unstable();
+                let med = active[nz / 2];
+                if med <= 7 { u16::from(med) } else { 0 }
+            } else {
+                0
+            };
+            (tag13 << 3) | u_cnt
+        };
+        word_quads.extend_from_slice(&lane.to_le_bytes());
+    }
+    fs::write(out.join("v3_word_quads.bin"), &word_quads).unwrap();
+
+    // Emit per-family 4-bit nibble rows for the 26 specific families only (Universal
+    // lives inline inside `v3_word_quads.bin`, saving 64 KiB in full builds and
+    // eliminating `v3_words.bin` entirely in `universal-only` edge builds).
     if all_families {
+        let mut words_all = Vec::with_capacity(profiles * w_stride);
         for row in &words {
             words_all.extend_from_slice(row);
         }
+        fs::write(out.join("v3_words.bin"), &words_all).unwrap();
     }
-    let mut u_words = vec![0u8; w_stride];
-    for slot in 0..sw {
-        let mut active = [0u8; 10];
-        let mut nz = 0usize;
-        for &fi in &FRONTIER {
-            let v = (words[fi][slot >> 1] >> (4 * (slot & 1))) & 0xf;
-            if v != 0 {
-                active[nz] = v;
-                nz += 1;
-            }
-        }
-        if nz >= 8 {
-            active[..nz].sort_unstable();
-            let med = active[nz / 2];
-            u_words[slot >> 1] |= med << (4 * (slot & 1));
-        }
-    }
-    words_all.extend_from_slice(&u_words);
-    fs::write(out.join("v3_words.bin"), &words_all).unwrap();
 }

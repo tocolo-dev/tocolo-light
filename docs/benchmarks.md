@@ -60,8 +60,8 @@ payload (`Selective` mode):
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tocolo-light` (all 26 + universal + v1 + media) | `7.21 MiB` / `4.9 MiB` | 48.81 ms | **0.49 µs** | **0.38 ms** (2.6M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`813.5 KiB` / `671.8 KiB`** | **7.73 ms** (**6.3× faster**) | **0.48 µs** | **0.37 ms** (2.7M/s) | — |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.06 MiB` / `4.51 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`623.6 KiB` / `493.2 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
@@ -83,10 +83,11 @@ Limited API (Apple Silicon arm64, Python 3.12):
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **3.8 MiB** | Compressed (`7.6 MiB` unpacked; pre-paged `TLR1` `src/runs.bin` = `418 KiB`) |
+| Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 4-way SWAR + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
-| Full `v1 + v3` Browser/Node WASM | **7.21 MiB** | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **813.5 KiB** (`671.8 KiB` gz9) | Cleanly under Cloudflare Workers Free Tier's `1 MiB` compressed cap |
+| Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
+| Full `v1 + v3` Browser/Node WASM | **7.06 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **623.6 KiB** (`493.2 KiB` gz9) | Under 500 KiB compressed — fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

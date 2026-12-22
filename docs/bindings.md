@@ -64,12 +64,14 @@ See [bindings/python/README.md](../bindings/python/README.md).
 Synchronous, zero-network WebAssembly for Node 18+, browsers, and edge runtimes.
 Two entrypoints ship inside the single `tocolo-light` npm package:
 
-- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.21 MiB`**
-  — cleanly under V8's 8 MiB main-thread synchronous compilation cap, so **both
-  Node and browsers run full unified estimation without async init**).
-- `tocolo-light/universal`: sub-1 MiB edge-optimized `universal`-only WASM
-  (**`813.5 KiB` raw / `671.8 KiB` gz9**, **`7.73 ms`** cold import — fits
-  Cloudflare Workers Free Tier's `1 MiB` compressed limit).
+- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.06 MiB`**
+  raw / `4.51 MiB` gz9 — cleanly under V8's 8 MiB main-thread synchronous
+  compilation cap, so **both Node and browsers run full unified estimation
+  without async init**).
+- `tocolo-light/universal`: sub-500 KiB gzipped edge-optimized `universal`-only
+  WASM (**`623.6 KiB` raw / `493.2 KiB` gz9** — single-`u64` inline 4-way SWAR
+  word lookup, fits Cloudflare Workers Free Tier's `1 MiB` compressed limit with
+  >50% headroom).
 
 ```sh
 npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz

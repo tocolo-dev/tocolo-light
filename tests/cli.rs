@@ -308,7 +308,7 @@ fn default_unified_cli_modes_and_metadata() {
     assert!(jl_out.status.success());
     let jls = String::from_utf8(jl_out.stdout).unwrap();
     assert!(jls.contains(r#""records":2"#));
-    // --dir and --top codebase profiler mode
+    // --dir and --top codebase profiler mode (also exercises >=32-file parallel worker path)
     let dir_out = run(
         &["--dir", "docs", "--top", "3", "--json", "-m", "gpt-4o"],
         b"",
@@ -316,4 +316,18 @@ fn default_unified_cli_modes_and_metadata() {
     assert!(dir_out.status.success());
     let ds = String::from_utf8(dir_out.stdout).unwrap();
     assert!(ds.contains(r#""files_counted":"#) && ds.contains(r#""files":["#));
+    let par1 = run(
+        &[
+            "--dir", "src", "--dir", "docs", "--dir", "tests", "--dir", "bindings", "--json",
+        ],
+        b"",
+    );
+    let par2 = run(
+        &[
+            "--dir", "src", "--dir", "docs", "--dir", "tests", "--dir", "bindings", "--json",
+        ],
+        b"",
+    );
+    assert!(par1.status.success() && par2.status.success());
+    assert_eq!(par1.stdout, par2.stdout);
 }

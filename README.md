@@ -29,14 +29,16 @@ WAPE** across all 26 model families (and **8.87%** with zero arguments via
   (`Pair2 + Tagged Four64`), compact short-text precision (`Words128K` +
   `ShortTri32` for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `mix24`
   (`24 KiB`) sampling above `128 KiB`, and embedded uniform-run protection.
-- **Compact distribution footprints**: **`3.8 MiB`** compressed `.crate`
-  (with pre-paged `418 KiB` `src/runs.bin`, well under crates.io's 10 MiB cap);
-  **`7.21 MiB`** full all-26 + `Universal` WASM binary (cleanly under V8's 8 MiB
-  main-thread sync-compile cap so **both Node and browsers run full estimation
-  synchronously**); **`813.5 KiB` raw / `671.8 KiB` gz9** sub-1 MiB edge WASM
-  via `tocolo-light/universal` / `--features universal-only` (**`7.73 ms`**
-  Node cold start — fits Cloudflare Workers Free Tier's 1 MiB cap);
-  **`~348 KiB`** `v1`-only slim WASM via `--no-default-features`.
+- **Compact distribution footprints**: **`3.6 MiB`** compressed `.crate`
+  (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
+  crates.io's 10 MiB cap); **`7.06 MiB`** full all-26 + `Universal` WASM binary
+  (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
+  browsers run full estimation synchronously**); **`623.6 KiB` raw / `493.2 KiB`
+  gz9** sub-500 KiB compressed edge WASM via `tocolo-light/universal` /
+  `--features universal-only` (`512 KiB` exact short-text L2 working set, single
+  8-byte `u64` inline word lookup — fits Cloudflare Workers Free Tier's 1 MiB
+  cap with >50% headroom); **`~348 KiB`** `v1`-only slim WASM via
+  `--no-default-features`.
 - **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
     (**1.7 ns** seed on a 53 KiB prefix; **555 ns** per 2 KiB update; **70.5 ns/push**

@@ -13,7 +13,7 @@ const MODES: [Mode; 5] = [
 ];
 
 /// Independent, un-optimized byte-at-a-time reference oracle for `Mode::Full`
-/// and `Fragment::averaged_tokens`, directly decoding `TLV3` v3 `src/v3/shared.bin`
+/// and `Fragment::averaged_tokens`, directly decoding `TLV3` v4 `src/v3/shared.bin`
 /// and `src/v3/families.bin` (including Universal row 26)!
 struct Oracle {
     four_tags: Vec<u8>,
@@ -26,17 +26,17 @@ impl Oracle {
         let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
         let sh = include_bytes!("../src/v3/shared.bin");
         assert_eq!(&sh[..4], b"TLV3");
-        assert_eq!(u32_le(&sh[4..8]), 3);
+        assert_eq!(u32_le(&sh[4..8]), 4);
         let s4 = u32_le(&sh[8..12]);
         let s3 = u32_le(&sh[12..16]);
         let sw = u32_le(&sh[16..20]);
-        assert_eq!(u32_le(&sh[20..24]), 0);
+        assert_eq!(u32_le(&sh[20..24]), 4);
         assert_eq!((s4, s3, sw), (1 << 16, 1 << 15, 1 << 17));
         let four_tags = sh[24..24 + s4].to_vec();
 
         let fb = include_bytes!("../src/v3/families.bin");
         assert_eq!(&fb[..4], b"TLV3");
-        assert_eq!(u32_le(&fb[4..8]), 3);
+        assert_eq!(u32_le(&fb[4..8]), 4);
         let rows = u32_le(&fb[8..12]);
         assert_eq!(u32_le(&fb[12..16]), s4);
         assert_eq!(u32_le(&fb[16..20]), s3);
@@ -1201,4 +1201,42 @@ fn smart_chunking_boundaries_overlap_tools_fit_and_fmt_write() {
     };
     let req = est.request_tokens(msgs, tools, Some(mp), [img]).unwrap();
     assert_eq!(req, full_chat + t_tok + 3000);
+}
+
+#[test]
+fn tlv3_v4_fourway_swar_table_invariants() {
+    let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+    let sh = include_bytes!("../src/v3/shared.bin");
+    assert_eq!(&sh[..4], b"TLV3");
+    assert_eq!(u32_le(&sh[4..8]), 4);
+    let s4 = u32_le(&sh[8..12]);
+    let s3 = u32_le(&sh[12..16]);
+    let sw = u32_le(&sh[16..20]);
+    assert_eq!(u32_le(&sh[20..24]), 4);
+    assert_eq!(sh.len(), 24 + s4 + s3 + sw * 2);
+    let tag_bytes = &sh[24 + s4 + s3..];
+    let mut filled = 0usize;
+    for bucket in tag_bytes.as_chunks::<8>().0 {
+        let mut tags = [0u16; 4];
+        let mut seen_zero = false;
+        for (way, chunk) in bucket.as_chunks::<2>().0.iter().enumerate() {
+            let tag = u16::from_le_bytes(*chunk);
+            assert!(tag <= 0x1fff, "13-bit tag out of range: {tag}");
+            if tag == 0 {
+                seen_zero = true;
+            } else {
+                assert!(!seen_zero, "non-zero tag after empty lane in bucket");
+                assert!(
+                    !tags[..way].contains(&tag),
+                    "duplicate 13-bit tag {tag} inside 4-way bucket"
+                );
+                filled += 1;
+            }
+            tags[way] = tag;
+        }
+    }
+    assert!(
+        filled > 120_000,
+        "expected >120K filled 4-way slots, got {filled}"
+    );
 }

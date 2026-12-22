@@ -5,12 +5,13 @@ edge runtimes with zero network requests and zero runtime dependencies.
 
 Two entrypoints ship inside the single package:
 
-- `tocolo-light` (`7.21 MiB` WASM, under V8's 8 MiB sync-compile cap): all 26
-  model families, `universal`, `tokensRange`, `MediaEstimator`, and legacy `v1`.
-- `tocolo-light/universal` (**`813.5 KiB` raw / `671.8 KiB` gz9**, `7.73 ms`
-  cold import): edge-optimized `universal` text + chat + tools + smart chunking +
-  streaming + `MediaEstimator`, cleanly under Cloudflare Workers Free Tier's
-  `1 MiB` compressed limit.
+- `tocolo-light` (`7.06 MiB` raw / `4.51 MiB` gz9 WASM, under V8's 8 MiB
+  sync-compile cap): all 26 model families, `universal`, `tokensRange`,
+  `MediaEstimator`, and legacy `v1`.
+- `tocolo-light/universal` (**`623.6 KiB` raw / `493.2 KiB` gz9**):
+  edge-optimized `universal` text + chat + tools + smart chunking + streaming +
+  `MediaEstimator` (single-`u64` inline 4-way SWAR word table, cleanly under
+  Cloudflare Workers Free Tier's `1 MiB` compressed limit with >50% headroom).
 
 ```js
 import { Estimator, MediaEstimator, V1Estimator, estimate, families, tokens, tokensBatch, tokensRange } from "tocolo-light";

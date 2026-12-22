@@ -412,19 +412,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         }
         all_paths.sort();
         all_paths.dedup();
-        let mut rows: Vec<(String, u64, usize)> = Vec::new();
-        let mut skipped = 0usize;
-        let mut total_tokens = 0u64;
-        for path in all_paths {
-            match fs::read_to_string(&path) {
-                Ok(content) => {
-                    let tok = c.tokens(&content);
-                    total_tokens = total_tokens.saturating_add(tok);
-                    rows.push((path.to_string_lossy().into_owned(), tok, content.len()));
-                }
-                Err(_) => skipped += 1,
-            }
-        }
+        let (mut rows, skipped, total_tokens) = score_paths(c, &all_paths);
         if top_n.is_some() {
             rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         }
@@ -730,6 +718,55 @@ fn cli_mode_to_v3(m: CliMode) -> v3::Mode {
         CliMode::Balanced => v3::Mode::Balanced,
         CliMode::Full => v3::Mode::Full,
     }
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn score_paths(c: v3::Estimator, paths: &[PathBuf]) -> (Vec<(String, u64, usize)>, usize, u64) {
+    let score_slice = |slice: &[PathBuf]| -> (Vec<(String, u64, usize)>, usize, u64) {
+        let mut rows = Vec::with_capacity(slice.len());
+        let mut skipped = 0usize;
+        let mut total = 0u64;
+        for path in slice {
+            match fs::read_to_string(path) {
+                Ok(content) => {
+                    let tok = c.tokens(&content);
+                    total = total.saturating_add(tok);
+                    rows.push((path.to_string_lossy().into_owned(), tok, content.len()));
+                }
+                Err(_) => skipped += 1,
+            }
+        }
+        (rows, skipped, total)
+    };
+    let workers = if paths.len() >= 32 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(paths.len() / 16)
+            .max(1)
+    } else {
+        1
+    };
+    if workers <= 1 {
+        return score_slice(paths);
+    }
+    let chunk_len = paths.len().div_ceil(workers);
+    let parts: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = paths
+            .chunks(chunk_len)
+            .map(|chunk| scope.spawn(move || score_slice(chunk)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut rows = Vec::with_capacity(paths.len());
+    let mut skipped = 0usize;
+    let mut total = 0u64;
+    for (part_rows, part_skipped, part_total) in parts {
+        rows.extend(part_rows);
+        skipped += part_skipped;
+        total = total.saturating_add(part_total);
+    }
+    (rows, skipped, total)
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]

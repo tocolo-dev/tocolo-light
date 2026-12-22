@@ -10,7 +10,7 @@ UTF-8 텍스트, 채팅 메시지 목록, 멀티모달 메타데이터를 위한
 
 - **`chars / 4`의 드롭인 대체**: 인자 없이 `tokens(text)`를 호출하면 주요 10개 프론티어 모델의 중앙값 프로파일 `Universal`을 바로 사용합니다.
 - **26개 모델 패밀리 + 단축명 라우팅**: 전체 모델 ID, 1단어 단축명(`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"` 등), 미등록 스냅샷을 안전하게 `universal`로 폴백하는 `for_model` / `--loose`를 지원합니다.
-- **작은 배포 크기와 초경량 엣지 WASM**: 압축 Rust 크레이트 **`3.8 MiB`**, 전체 26개 패밀리 + `Universal` 브라우저 WASM **`7.21 MiB`**(V8 8 MiB 동기 컴파일 상한 미만). 엣지 전용 **`tocolo-light/universal`** 은 **`813.5 KiB` (gzip `671.8 KiB`, 콜드 스타트 `7.73 ms`)** 로 Cloudflare Workers 무료 티어(1 MiB)에 바로 들어갑니다.
+- **작은 배포 크기와 초경량 엣지 WASM**: 압축 Rust 크레이트 **`3.6 MiB`**, 전체 26개 패밀리 + `Universal` 브라우저 WASM **`7.06 MiB`**(V8 8 MiB 동기 컴파일 상한 미만). 엣지 전용 **`tocolo-light/universal`** 은 **`623.6 KiB` (gzip `493.2 KiB`)** 로 Cloudflare Workers 무료 티어(1 MiB)에 50% 이상 여유를 두고 들어갑니다.
 - **에이전트·RAG 프리미티브**:
   - `Stream`(40 B) + `ByteStream` + O(1) **`Stream::resume`**(53 KiB 프리픽스 **1.7 ns** 재개; Python `abi3`에서 `tokens` **234 ns**, 1,000건 배치 **0.13 ms**).
   - `Fragment`(64 B 결합 모노이드): O(1) `join`(**25.0 ns**), `averaged_tokens`(**26.8 ns**), `splice`(**64.1 ns**).

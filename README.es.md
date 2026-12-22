@@ -10,7 +10,7 @@ Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `c
 
 - **Reemplazo directo de `chars / 4`**: llama a `tokens(text)` sin argumentos para estimar contra la mediana de 10 modelos frontera (`Universal`).
 - **26 familias de modelos + alias cortos**: acepta IDs completos, alias de una palabra (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"`, `"cohere"`) y resolución flexible con respaldo automático a `universal` (`for_model` / `--loose`).
-- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.8 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.21 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`813.5 KiB` (`671.8 KiB` gz, arranque en frío de `7.73 ms`)** apto para el nivel gratuito de Cloudflare Workers (1 MiB).
+- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.6 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.06 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`623.6 KiB` (`493.2 KiB` gz)** apto para el nivel gratuito de Cloudflare Workers (1 MiB) con >50% de margen.
 - **Primitivas O(1) para agentes y RAG**:
   - `Stream` (40 B), `ByteStream` y **`Stream::resume`** en O(1) (**1.7 ns** sobre 53 KiB; Python `abi3`: **234 ns** por `tokens`, **0.13 ms** por lote de 1,000).
   - `Fragment` (monoide asociativo de 64 B): `join` en **25.0 ns**, `averaged_tokens` en **26.8 ns** y `splice` de 53 KiB en **64.1 ns**.
