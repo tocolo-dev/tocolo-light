@@ -477,6 +477,8 @@ const compareProfiles = [
   ["glm5", "GLM-5"]
 ];
 const byId = id => document.getElementById(id);
+const utf8Enc = new TextEncoder();
+const safeText = s => (typeof s.toWellFormed === "function" ? s.toWellFormed() : s);
 const input = byId("input");
 const family = byId("family");
 const slider = byId("budgetSlider");
@@ -489,10 +491,10 @@ let counter;
 let frame;
 
 const compareEstimators = new Map();
-function getCompareEstimator(name) {
-  const key = `${name}:${mode}`;
+function getCompareEstimator(name, estMode = mode) {
+  const key = `${name}:${estMode}`;
   let est = compareEstimators.get(key);
-  if (!est) { est = new light.Estimator(name, mode); compareEstimators.set(key, est); }
+  if (!est) { est = new light.Estimator(name, estMode); compareEstimators.set(key, est); }
   return est;
 }
 
@@ -503,7 +505,7 @@ const chatMessages = [
 ];
 
 function paintEstimate() {
-  const text = input.value;
+  const text = safeText(input.value);
   const t0 = performance.now();
   const result = counter.estimate(text);
   const dtUs = (performance.now() - t0) * 1000;
@@ -554,7 +556,7 @@ function paintEstimate() {
     byId("truncateMeta").textContent = "Enter text to preview O(budget) UTF-8 truncation.";
   } else {
     const prefix = counter.truncate(text, budget);
-    const cut = prefix.length === text.length ? result.totalBytes : new TextEncoder().encode(prefix).byteLength;
+    const cut = prefix.length === text.length ? result.totalBytes : utf8Enc.encode(prefix).byteLength;
     const suffix = cut < result.totalBytes ? "…" : "";
     const previewChars = prefix.length > 420 ? Array.from(prefix) : null;
     const preview = previewChars && previewChars.length > 420
@@ -571,7 +573,7 @@ function paintEstimate() {
 }
 
 function paintCompare() {
-  const text = input.value;
+  const text = safeText(input.value);
   const t0 = performance.now();
   const rows = compareProfiles.map(([id, label]) => ({
     id, label, tokens: getCompareEstimator(id).tokens(text), kind: id === "universal" ? "univ" : "model"
@@ -618,7 +620,9 @@ function paintCompare() {
 }
 
 function paintChat() {
-  const payload = chatMessages.map(m => m.name ? { role: m.role, content: m.content, name: m.name } : { role: m.role, content: m.content });
+  const payload = chatMessages.map(m => m.name
+    ? { role: safeText(m.role), content: safeText(m.content), name: safeText(m.name) }
+    : { role: safeText(m.role), content: safeText(m.content) });
   const est = counter.chatEstimate(payload);
   const oh = counter.chatOverhead();
   const win = Number(byId("ctxWindow").value);
@@ -682,8 +686,9 @@ function paintMedia() {
     if (mediaKind === "image") {
       res = m.image(posInt("imgW"), posInt("imgH"), byId("imgDetail").value);
     } else if (mediaKind === "audio") {
-      const sec = posInt("audSec", 100_000_000);
       const rate = posInt("audRate");
+      const maxSec = Math.max(1, Math.floor(Number.MAX_SAFE_INTEGER / rate));
+      const sec = posInt("audSec", maxSec);
       res = m.audio(sec * rate, rate);
     } else {
       res = m.video(
@@ -723,7 +728,7 @@ function findOverlapLen(prev, curr) {
 }
 
 function paintChunks() {
-  const text = input.value;
+  const text = safeText(input.value);
   const maxTok = Math.max(8, Number(byId("chunkMax").value) | 0);
   const ovInput = byId("chunkOverlap");
   const maxOv = Math.max(0, maxTok - 1);
@@ -742,8 +747,7 @@ function paintChunks() {
   const t0 = performance.now();
   const pieces = [...counter.chunks(text, maxTok, { overlapTokens: ovTok, boundary: chunkBound })];
   const dtUs = (performance.now() - t0) * 1000;
-  const enc = new TextEncoder();
-  const fullEst = new light.Estimator(family.value, "full");
+  const fullEst = getCompareEstimator(family.value, "full");
   let sumTok = 0;
   const counts = pieces.map(p => { const n = fullEst.tokens(p); sumTok += n; return n; });
   const avgTok = pieces.length ? (sumTok / pieces.length).toFixed(1) : "0";
@@ -762,7 +766,7 @@ function paintChunks() {
     const meta = document.createElement("div");
     meta.className = "chunk-meta";
     const tokSpan = document.createElement("span");
-    tokSpan.textContent = `${format(counts[i])} tokens · ${format(enc.encode(piece).byteLength)} B`;
+    tokSpan.textContent = `${format(counts[i])} tokens · ${format(utf8Enc.encode(piece).byteLength)} B`;
     meta.append(tokSpan);
     if (ovChars > 0) {
       const pill = document.createElement("span");
@@ -870,6 +874,7 @@ byId("themeToggle").onclick = () => {
   const dark = document.documentElement.dataset.theme === "dark";
   document.documentElement.dataset.theme = dark ? "light" : "dark";
   byId("themeToggle").textContent = dark ? "Dark" : "Light";
+  byId("themeToggle").setAttribute("aria-pressed", String(!dark));
 };
 family.onchange = rebuild;
 slider.oninput = paint;

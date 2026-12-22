@@ -110,8 +110,16 @@ try {
   assert.equal(await page.locator("#chatTotal").textContent(), "0");
   await page.getByRole("tab", {name:"Media Calculator"}).click();
   assert.ok(Number((await page.locator("#mediaTotal").textContent()).replace(/,/g, "")) > 0);
-  // Adversarial XSS payload & emoji overlap in Estimate + Chunking Lab
+  // Wave 27: huge audio duration + sample rate must clamp safely without crashing
+  await page.locator('#mediaKind button[data-kind="audio"]').click();
+  await page.locator("#audSec").fill("999999999");
+  await page.locator("#audRate").fill("999999999");
+  assert.ok((await page.locator("#mediaTotal").textContent()).length > 0);
+  // Adversarial XSS payload, lone surrogate & emoji overlap in Estimate + Chunking Lab
   await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
+  await page.locator("#input").evaluate(el => { el.value = "surrogate \uD800 test"; el.dispatchEvent(new Event("input")); });
+  await page.waitForTimeout(50);
+  assert.ok(Number((await page.locator("#estimate").textContent()).replace(/,/g, "")) > 0);
   await page.locator("#input").fill('<img src=x onerror="window.__xss=1"><script>window.__xss=2</script> ' + "🚀😀🎉 中文 ".repeat(30));
   await page.getByRole("tab", {name:"Chunking Lab"}).click();
   assert.ok(await page.locator("#chunkList .chunk-card").count() >= 2);

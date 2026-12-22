@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Tocolo Light — Fast Offline Token Estimation</title>
-<meta name="description" content="Model-aware and universal offline token estimation: 1.2%–2.7% error, 19x–337x faster than BPE, zero runtime dependencies, 10 languages.">
+<meta name="description" content="Model-aware and universal offline token estimation: 1.3%–2.6% error, 19x–337x faster than BPE, zero runtime dependencies, 10 languages.">
 <style>
 :root {
   --bg:#f4f7f5; --surface:#ffffff; --soft:#ebf1ee; --ink:#10201a; --muted:#51635b;
@@ -245,13 +245,10 @@ let img = media::Profile::new("gpt-6-astra")?
 assert_eq!(img.image, 3000);`,
   Python: `import tocolo_light as tl
 
-# Model-aware (~1.3%–2.6% WAPE):
-est = tl.Estimator("claude")
-n = est.tokens("hello world")
 # Model-agnostic chars / 4 drop-in (~8.9% WAPE):
 quick = tl.tokens("hello world")
 
-# Model-aware + CPython abi3 accelerated streaming (70 ns/push):
+# Model-aware (~1.3%–2.6% WAPE) + CPython abi3 accelerated streaming (70 ns/push):
 est = tl.Estimator("gpt-4o")
 stream = est.resume("You are helpful.\n", known_tokens=4)
 total = stream.push("Explain Rust lifetimes.")
@@ -262,7 +259,7 @@ img = tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")
 assert img.total == 3000`,
   "JS / TS": `import { Estimator, MediaEstimator, tokens } from "tocolo-light";
 
-// Synchronous in Node AND browsers (7.08 MiB WASM, zero async init):
+// Synchronous in Node AND browsers (~7.1 MiB full / 191 KiB gz9 universal WASM):
 const quick = tokens("hello world");
 
 const est = new Estimator("claude");
@@ -364,6 +361,7 @@ themeToggle.onclick = () => {
   const dark = document.documentElement.dataset.theme === "dark";
   document.documentElement.dataset.theme = dark ? "light" : "dark";
   themeToggle.textContent = dark ? "Dark" : "Light";
+  themeToggle.setAttribute("aria-pressed", String(!dark));
 };
 select("Rust");
 </script>

@@ -11,7 +11,14 @@ LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
 def main() -> int:
     extras = [
         ROOT / name
-        for name in ("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "llms.txt", "lab/README.md")
+        for name in (
+            "AGENTS.md",
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "CHANGELOG.md",
+            "llms.txt",
+            "lab/README.md",
+        )
         if (ROOT / name).is_file()
     ]
     files = sorted(

@@ -11,7 +11,7 @@ use std::{
     fs,
     io::{self, BufRead, Write},
 };
-use tocolo_light::Estimator;
+use tocolo_light::{Estimator, Mode};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let initial = match args.next() {
             // The supplied count must cover exactly these raw bytes and profile.
             Some(n) => n.to_str().ok_or("Expected an integer")?.parse::<u64>()?,
-            None => estimator.tokens(&prefix),
+            None => estimator.with_mode(Mode::Full).tokens(&prefix),
         };
         estimator
             .resume(&prefix, initial)
