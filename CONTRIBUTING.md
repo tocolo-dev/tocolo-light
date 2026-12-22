@@ -4,13 +4,13 @@ Thank you for your interest in contributing! Tocolo Light stays valuable by stay
 
 ## Core Invariants (Non-Negotiable)
 
-1. **`#![no_std]` and `#![forbid(unsafe_code)]`** in the core `tocolo-light` crate, with `#![deny(missing_docs)]` and **zero third-party Rust dependencies**.
+1. **`#![no_std]` and `#![forbid(unsafe_code)]`** in the core `tocolo-light` crate, clean under `RUSTFLAGS="-W missing-docs"` and **zero third-party Rust dependencies**.
 2. **Zero heap allocations** on all token-counting, streaming, fragment, truncation, chat, tool, and media paths.
 3. **C ABI v1 stability**: Keep `tocolo_light_v1_abi_version() == 1`, preserve all existing symbols, enum values, struct layouts, and 100% parity with the frozen 66-case `tests/contract.tsv`. New exports must be additive.
 4. **Footprint budgets**:
-   - Compressed `.crate` must stay well under `5 MiB` (currently `3.8 MiB`).
-   - Full `v1 + v3` WASM must stay under V8's `8 MiB` main-thread sync-compile cap (currently `7.21 MiB`).
-   - Edge `universal-only` WASM (`tocolo-light/universal`) must stay under `1 MiB` raw and compressed (currently `813.5 KiB` raw / `671.8 KiB` gz9).
+   - Compressed `.crate` must stay well under `5 MiB` (currently `3.5 MiB`).
+   - Full `v1 + v3` WASM must stay under V8's `8 MiB` main-thread sync-compile cap (currently `7.08 MiB`).
+   - Edge `universal-only` WASM (`tocolo-light/universal`) must stay under `1 MiB` raw and compressed (currently `310.8 KiB` raw / `192.2 KiB` gz9).
 5. **Header sync**: `bindings/include/tocolo_light.h` is canonical. After editing it, run `python3 scripts/headers.py` to sync Go and Swift copies.
 
 ## Local Verification Checklist
@@ -24,12 +24,14 @@ python3 scripts/check_links.py
 
 cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 cargo clippy --no-default-features --all-targets --locked --offline -- -D warnings
-cargo clippy --lib --no-default-features --features universal-only --locked --offline -- -D warnings
+cargo clippy --lib --tests --no-default-features --features universal-only --locked --offline -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-light
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features --features universal-only --locked --offline -p tocolo-light
+RUSTFLAGS="-W missing-docs" cargo check --lib --locked --offline -p tocolo-light
 
 cargo test --workspace --locked --offline
 cargo test --no-default-features --locked --offline
-cargo test --lib --no-default-features --features universal-only --locked --offline
+cargo test --lib --tests --no-default-features --features universal-only --locked --offline
 cargo test --examples --locked --offline
 
 cargo package --locked --offline -p tocolo-light

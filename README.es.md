@@ -10,10 +10,10 @@ Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `c
 
 | Enfoque | WAPE cotidiano | WAPE largo | Latencia (largo) | Modelos cerrados frontera |
 | --- | ---: | ---: | ---: | --- |
-| `chars / 4` | ~34.2% | ~31.0% | ~10 ns | Solo heurística aproximada |
-| **`tocolo-light` (`Universal` sin argumentos)** | **~8.9%** | **~8.2%** | **2.3 µs** | Mediana de 10 frontera (`190.8 KiB` gz edge WASM) |
+| `chars / 4` | 34.2% | 63.4% | ~2 µs | Solo heurística aproximada |
+| **`tocolo-light` (`Universal` sin argumentos)** | **8.89%** (19 exactas: 7.56%) | **16.76%** | **0.86–4.2 µs** | Mediana de 10 frontera (`192 KiB` gz edge WASM) |
 | **`tocolo-light` (por modelo, ej. `"claude"`)** | **2.59%** | **1.90%** | **2.36 µs** | **Las 26 familias (incl. 7 proxy cerrados)** |
-| BPE exacto (ej. `tiktoken` / `tocolo`) | 0.0% (vocabs públicas) | 0.0% (vocabs públicas) | ~675 µs | Solo vocabularios públicos |
+| BPE exacto (ej. `tiktoken` / `tocolo`) | 0.0% (vocabs públicas) | 0.0% (vocabs públicas) | ~770 µs | Solo vocabularios públicos |
 
 ## Características principales
 
@@ -84,7 +84,7 @@ Medidos en Apple Silicon frente a `tocolo v2.1.0` (las 26 familias mantienen WAP
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `policy19/everyday` (13,169 textos, `Selective`) | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
 | `policy19/everyday` (`Universal` sin argumentos) | **7.56%** (26 fam.: **8.89%**) | **12.27%** | ~220 ns | ~221 ns | **~25×** |
-| `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
+| `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.96%** | 2.69 µs | 2.36 µs | **286× – 337×** |
 | Agente ciego `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | ~5–8.0 µs | ~5–8.0 µs | **45×+** |
 
 > Nota: todos los conteos son estimaciones sin conexión. Para límites estrictos de contexto o facturación, utiliza el tokenizador exacto del modelo objetivo.

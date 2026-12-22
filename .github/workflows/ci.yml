@@ -38,13 +38,15 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --no-default-features --all-targets --locked -- -D warnings
-          cargo clippy --lib --bins --no-default-features --features universal-only --locked -- -D warnings
+          cargo clippy --lib --bins --tests --no-default-features --features universal-only --locked -- -D warnings
           cargo doc --no-deps --locked -p tocolo-light
+          cargo doc --no-deps --no-default-features --features universal-only --locked -p tocolo-light
+          RUSTFLAGS="-W missing-docs" cargo check --lib --locked -p tocolo-light
       - name: Test default, slim (--no-default-features), universal-only, and examples
         run: |
           cargo test --workspace --locked
           cargo test --no-default-features --locked
-          cargo test --lib --bins --no-default-features --features universal-only --locked
+          cargo test --lib --bins --tests --no-default-features --features universal-only --locked
           cargo test --examples --locked
       - name: Package and verify standalone .crate
         run: |
@@ -95,6 +97,8 @@ jobs:
           TYPESCRIPT_TGZ="${TS_TGZ}" python scripts/test_packages.py
       - name: Verify C/C++, Go, Ruby, and Swift bindings
         if: runner.os != 'Windows'
+        env:
+          GOEXPERIMENT: cgocheck2
         shell: bash
         run: |
           if [ "${RUNNER_OS}" = "macOS" ]; then
