@@ -70,6 +70,12 @@ for (const lib of [cjs, esm, browser]) {
     i % 3 === 0 ? `short #${i}` : i % 3 === 1 ? `中文🚀 item ${i} `.repeat(12) : "word ".repeat(140) + i
   );
   assert.deepEqual(o.tokensBatch(manyBatch), manyBatch.map((s) => o.tokens(s)));
+  const shortNul = ["a", "b\0c", "中文🚀", "", "e", "f"];
+  assert.deepEqual(o.tokensBatch(shortNul), shortNul.map((s) => o.tokens(s)));
+  const shortAsc = ["one", "two", "three", "four", "five", ""];
+  assert.deepEqual(o.tokensBatch(shortAsc), shortAsc.map((s) => o.tokens(s)));
+  const shortUni = ["中文", "🚀✨", "café", "日本語", "ok", ""];
+  assert.deepEqual(o.tokensBatch(shortUni), shortUni.map((s) => o.tokens(s)));
   assert.throws(() => o.tokensBatch(["ok", "\ud800"]), TypeError);
   assert.throws(() => o.tokensBatch(["ok", new Uint8Array([255])]), TypeError);
   assert.throws(() => o.tokensBatch(["ok", 42]), TypeError);

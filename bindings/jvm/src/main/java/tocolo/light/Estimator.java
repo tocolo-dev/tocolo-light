@@ -2,6 +2,7 @@ package tocolo.light;
 
 import com.sun.jna.IntegerType;
 import com.sun.jna.Library;
+import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import java.nio.ByteBuffer;
@@ -43,6 +44,7 @@ public final class Estimator {
         int tocolo_light_v3_resolve_loose(byte[] name, SizeT length);
         Pointer tocolo_light_v3_profile_name(int id);
         int tocolo_light_v3_estimate_valid_utf8(int id, int mode, byte[] text, SizeT length, long[] out);
+        int tocolo_light_v3_tokens_batch_valid_utf8(int id, int mode, Pointer data, Pointer lens, SizeT count, long[] out);
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
         int tocolo_light_v3_prefix_within_tokens_at_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, int boundary, long[] outBytes);
         int tocolo_light_v3_tokens_range_valid_utf8(int mode, byte[] text, SizeT length, long[] outRange);
@@ -163,9 +165,79 @@ public final class Estimator {
     }
 
     public long[] tokensBatch(List<String> texts) {
-        long[] out = new long[texts.size()];
-        for (int i = 0; i < texts.size(); i++) out[i] = tokens(texts.get(i));
+        Objects.requireNonNull(texts);
+        int total = texts.size();
+        long[] out = new long[total];
+        if (total == 0) return out;
+        final int tileCap = 256;
+        final int maxPayload = 1 << 20;
+        final int ptrSize = Native.POINTER_SIZE;
+        final int lenSize = Native.SIZE_T_SIZE;
+        Utf8[] tile = new Utf8[tileCap];
+        int tileStart = 0;
+        int tileCount = 0;
+        int tileBytes = 0;
+        for (int i = 0; i < total; i++) {
+            Utf8 u = encode(texts.get(i));
+            if (u.length() > maxPayload) {
+                if (tileCount > 0) {
+                    flushBatchTile(tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
+                    tileCount = 0;
+                    tileBytes = 0;
+                }
+                long[] single = new long[2];
+                int st = LIBRARY.tocolo_light_v3_estimate_valid_utf8(
+                    id, mode.code, u.data(), new SizeT(u.length()), single);
+                if (st != 0) throw new IllegalStateException("Tocolo Light returned " + st);
+                out[i] = single[0];
+                tileStart = i + 1;
+                continue;
+            }
+            if (tileCount == tileCap || (tileCount > 0 && tileBytes + u.length() > maxPayload)) {
+                flushBatchTile(tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
+                tileCount = 0;
+                tileBytes = 0;
+                tileStart = i;
+            }
+            if (tileCount == 0) tileStart = i;
+            tile[tileCount++] = u;
+            tileBytes += u.length();
+        }
+        if (tileCount > 0) {
+            flushBatchTile(tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
+        }
         return out;
+    }
+
+    private void flushBatchTile(
+            Utf8[] tile, int count, int payloadBytes, int ptrSize, int lenSize, long[] out, int outOffset) {
+        long ptrsBytes = (long) count * ptrSize;
+        long lensBytes = (long) count * lenSize;
+        long dataOff = ptrsBytes + lensBytes;
+        try (Memory mem = new Memory(Math.max(1L, dataOff + payloadBytes))) {
+            long pos = dataOff;
+            for (int i = 0; i < count; i++) {
+                Utf8 u = tile[i];
+                int len = u.length();
+                if (len > 0) {
+                    mem.write(pos, u.data(), 0, len);
+                    mem.setPointer((long) i * ptrSize, mem.share(pos, len));
+                    pos += len;
+                } else {
+                    mem.setPointer((long) i * ptrSize, Pointer.NULL);
+                }
+                if (lenSize == 8) {
+                    mem.setLong(ptrsBytes + (long) i * 8, len);
+                } else {
+                    mem.setInt(ptrsBytes + (long) i * 4, len);
+                }
+            }
+            long[] tileOut = new long[count];
+            int status = LIBRARY.tocolo_light_v3_tokens_batch_valid_utf8(
+                id, mode.code, mem, mem.share(ptrsBytes, lensBytes), new SizeT(count), tileOut);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            System.arraycopy(tileOut, 0, out, outOffset, count);
+        }
     }
 
     public String truncate(String text, long maxTokens) {

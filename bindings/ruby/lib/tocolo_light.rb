@@ -51,6 +51,11 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    TOKENS_BATCH_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_tokens_batch"], [INT, INT, PTR, PTR, LEN, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
     PREFIX_V3 = begin
       Fiddle::Function.new(
         LIB["tocolo_light_v3_prefix_within_tokens"],
@@ -227,7 +232,26 @@ module TocoloLight
     end
 
     def tokens_batch(texts)
-      texts.map { |t| tokens(t) }
+      list = texts.to_a
+      return [] if list.empty?
+      return list.map { |t| tokens(t) } unless Native::TOKENS_BATCH_V3
+
+      out = []
+      tile_cap = 256
+      idx = 0
+      while idx < list.length
+        slice = list[idx, tile_cap]
+        idx += slice.length
+        snaps = slice.map { |t| Native.buffer(t) }
+        n = snaps.length
+        ptrs = snaps.map { |s| Fiddle::Pointer[s].to_i }.pack("J*")
+        lens = snaps.map(&:bytesize).pack("J*")
+        output = Fiddle::Pointer.malloc(n * 8, Fiddle::RUBY_FREE)
+        status = Native::TOKENS_BATCH_V3.call(@id, @index, ptrs, lens, n, output)
+        raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+        out.concat(output[0, n * 8].unpack("Q*"))
+      end
+      out
     end
 
     def prefix_within_tokens(text, max_tokens, boundary: :char)

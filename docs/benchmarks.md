@@ -79,16 +79,26 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | `frag.join(b).averaged_tokens()` | 759.3 ns | **181.6 ns** | **4.2×** |
 | `chunks(20 KiB, max=256, overlap=32, word)` | 326.0 µs | **128.5 µs** | **2.5×** |
 
+### Multi-Language `tokens_batch` Throughput (2,000 Short Prompts, Apple Silicon)
+
+| Binding | Per-Item Loop | Optimized `tokens_batch` | Speedup | Strategy |
+| --- | ---: | ---: | ---: | --- |
+| **Swift** | 89 ns/item | **58 ns/item** | **1.53×** | Zero-copy `withUTF8` + zero-ARC `tokens` |
+| **Browser Chrome Blink** (WASM, 1k ASCII) | 206 ns/item | **85–106 ns/item** | **1.94×–2.41×** | Joined-NUL single `TextEncoder.encodeInto` per short tile |
+| **JVM (Java/Kotlin JNA)** | 2,690 ns/item | **301 ns/item** | **8.95×** | 256-item / 1 MiB single JNA `Memory` arena |
+| **Ruby (Fiddle)** | 1,899 ns/item | **364 ns/item** | **5.22×** | 256-item zero-copy `Fiddle::Pointer` tile |
+| **Go (cgo)** | 150 ns/item | **106 ns/item** | **1.42×** | Contiguous cgo-safe tile (`GOEXPERIMENT=cgocheck2` clean) |
+
 ## Distribution Footprints
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **3.4 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 4-way SWAR + `Res32K+Shrink(100)` L2-regularized MST + pre-paged `TLR1` `src/runs.bin`) |
+| Rust standalone `.crate` | **3.4 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 4-way SWAR `Res16K+Err` + `Four64 Res32K+Shrink(100)` + `ShortTri32 Shrink(200)` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
-| Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.40 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **656.9 KiB** (`494.3 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
-| Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`319.9 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
+| Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.41 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **656.9 KiB** (`494.4 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`320.0 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

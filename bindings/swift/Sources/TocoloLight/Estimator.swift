@@ -110,7 +110,14 @@ public struct Estimator: Sendable {
     }
 
     public func tokens(_ text: String) throws -> UInt64 {
-        try estimate(text).tokens
+        var text = text
+        return try text.withUTF8 { bytes in
+            var result = tocolo_light_result()
+            let status = tocolo_light_v3_estimate_valid_utf8(
+                id, mode.rawValue, bytes.baseAddress, bytes.count, &result)
+            guard status == 0 else { throw LightError.incompatibleLibrary }
+            return result.tokens
+        }
     }
 
     public func fits(_ text: String, maxTokens: UInt64) throws -> Bool {
@@ -119,7 +126,20 @@ public struct Estimator: Sendable {
     }
 
     public func tokensBatch(_ texts: [String]) throws -> [UInt64] {
-        try texts.map { try tokens($0) }
+        if texts.isEmpty { return [] }
+        var out: [UInt64] = []
+        out.reserveCapacity(texts.count)
+        var result = tocolo_light_result()
+        for text in texts {
+            var s = text
+            let status: Int32 = s.withUTF8 { bytes in
+                tocolo_light_v3_estimate_valid_utf8(
+                    id, mode.rawValue, bytes.baseAddress, bytes.count, &result)
+            }
+            guard status == 0 else { throw LightError.incompatibleLibrary }
+            out.append(result.tokens)
+        }
+        return out
     }
 
     public func prefixWithinTokens(

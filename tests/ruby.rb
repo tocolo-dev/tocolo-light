@@ -78,5 +78,9 @@ cks = o.chunks("one two three four five six seven eight", 4, boundary: :word)
 raise "chunks failed" unless cks.length >= 2 && cks.join == "one two three four five six seven eight"
 ov_cks = o.chunks("one two three four five six seven eight", 4, overlap_tokens: 2, boundary: :word)
 raise "overlap chunks failed" unless ov_cks.length > cks.length
-raise "batch failed" unless o.tokens_batch(["hello world", "fn main() {}"])[0] == 2
+raise "empty batch failed" unless o.tokens_batch([]).empty?
+raise "batch failed" unless o.tokens_batch(["hello world", "fn main() {}", ""]) == [2, o.tokens("fn main() {}"), 0]
+many = Array.new(300) { |i| (i % 3).zero? ? "short ##{i}" : (i % 3 == 1 ? "中文🚀 #{i} " * 10 : "word " * 140 + i.to_s) }
+raise "multi-tile batch failed" unless o.tokens_batch(many) == many.map { |s| o.tokens(s) }
+invalid { o.tokens_batch(["ok", "\xff"]) }
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

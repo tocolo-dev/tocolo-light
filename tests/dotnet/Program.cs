@@ -75,6 +75,13 @@ Check(est.Truncate("alpha beta gamma delta epsilon", 3, SplitBoundary.Word).Leng
 var cks = est.Chunks("one two three four five six seven eight nine ten", 4, SplitBoundary.Word);
 Check(cks.Count >= 2);
 Check(est.Chunks("one two three four five six seven eight nine ten", 4, SplitBoundary.Word, 2).Count > cks.Count);
-var batch = est.TokensBatch(new[] { "hello", "world" });
-Check(batch.Length == 2 && batch[0] > 0 && batch[1] > 0);
+Check(est.TokensBatch(Array.Empty<string>()).Length == 0);
+var batch = est.TokensBatch(new[] { "hello", "world", "" });
+Check(batch.Length == 3 && batch[0] > 0 && batch[1] > 0 && batch[2] == 0);
+var many = Enumerable.Range(0, 300).Select(i =>
+    i % 3 == 0 ? $"short #{i}" : i % 3 == 1 ? string.Concat(Enumerable.Repeat("中文🚀 ", 12)) + i : string.Concat(Enumerable.Repeat("word ", 140)) + i).ToArray();
+var manyOut = est.TokensBatch(many);
+Check(manyOut.Length == many.Length);
+for (int i = 0; i < many.Length; i++) Check(manyOut[i] == est.Tokens(many[i]));
+Invalid(() => est.TokensBatch(new[] { "ok", "\ud800" }));
 Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media/chunk checks");

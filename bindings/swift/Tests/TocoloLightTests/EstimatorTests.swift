@@ -100,8 +100,20 @@ final class EstimatorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(cks.count, 2)
         let ovCks = try o.chunks("one two three four five six seven eight nine ten", maxTokens: 4, overlapTokens: 2, boundary: .word)
         XCTAssertGreaterThan(ovCks.count, cks.count)
-        let batch = try o.tokensBatch(["hello", "world"])
-        XCTAssertEqual(batch.count, 2)
+        XCTAssertEqual(try o.tokensBatch([]), [])
+        let batch = try o.tokensBatch(["hello", "world", ""])
+        XCTAssertEqual(batch.count, 3)
         XCTAssertGreaterThan(batch[0], 0)
+        XCTAssertEqual(batch[2], 0)
+        let many = (0..<300).map { i -> String in
+            if i % 3 == 0 { return "short #\(i)" }
+            if i % 3 == 1 { return String(repeating: "中文🚀 ", count: 12) + "\(i)" }
+            return String(repeating: "word ", count: 140) + "\(i)"
+        }
+        let manyOut = try o.tokensBatch(many)
+        XCTAssertEqual(manyOut.count, many.count)
+        for (i, s) in many.enumerated() {
+            XCTAssertEqual(manyOut[i], try o.tokens(s))
+        }
     }
 }

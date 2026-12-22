@@ -75,7 +75,65 @@ public sealed class Estimator
     {
         ArgumentNullException.ThrowIfNull(texts);
         var outList = new List<ulong>();
-        foreach (var t in texts) outList.Add(Tokens(t));
+        const int tileCap = 256;
+        const int maxBytes = 1 << 20;
+        var buf = new byte[8192];
+        var offsets = new int[tileCap];
+        var lens = new nuint[tileCap];
+        var ptrs = new IntPtr[tileCap];
+        var counts = new ulong[tileCap];
+        int tileCount = 0;
+        int bufPos = 0;
+
+        void Flush()
+        {
+            if (tileCount == 0) return;
+            GCHandle handle = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            try
+            {
+                IntPtr basePtr = handle.AddrOfPinnedObject();
+                for (int i = 0; i < tileCount; i++)
+                    ptrs[i] = lens[i] == 0 ? IntPtr.Zero : IntPtr.Add(basePtr, offsets[i]);
+                int status = Native.CountBatch(_id, Mode, ptrs, lens, (nuint)tileCount, counts);
+                if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+            }
+            finally
+            {
+                handle.Free();
+            }
+            for (int i = 0; i < tileCount; i++) outList.Add(counts[i]);
+            tileCount = 0;
+            bufPos = 0;
+        }
+
+        foreach (var t in texts)
+        {
+            ArgumentNullException.ThrowIfNull(t);
+            int byteCount = Utf8.GetByteCount(t);
+            if (byteCount > maxBytes)
+            {
+                Flush();
+                outList.Add(Tokens(t));
+                continue;
+            }
+            if (tileCount == tileCap || (tileCount > 0 && bufPos + byteCount > maxBytes))
+                Flush();
+            if (bufPos + byteCount > buf.Length)
+            {
+                int nextCap = buf.Length;
+                while (nextCap < bufPos + byteCount) nextCap *= 2;
+                Array.Resize(ref buf, nextCap);
+            }
+            offsets[tileCount] = bufPos;
+            lens[tileCount] = (nuint)byteCount;
+            if (byteCount > 0)
+            {
+                Utf8.GetBytes(t, 0, t.Length, buf, bufPos);
+                bufPos += byteCount;
+            }
+            tileCount++;
+        }
+        Flush();
         return outList.ToArray();
     }
 
@@ -188,6 +246,9 @@ public sealed class Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_estimate_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Count(int id, Mode mode, byte[] text, nuint length, out Result result);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_tokens_batch_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int CountBatch(int id, Mode mode, [In] IntPtr[] data, [In] nuint[] lens, nuint count, [Out] ulong[] outTokens);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int Prefix(int id, byte[] text, nuint length, ulong maxTokens, out ulong outBytes);

@@ -196,21 +196,65 @@ class Estimator {
       const ptrsIdx = n * 2;
       const lensIdx = n * 3;
       const dataOff = baseOff + n * 16;
-      reserve(dataOff + tileMaxBytes);
+      reserve(dataOff + tileMaxBytes + n);
       let pos = dataOff;
       try {
-        for (let i = 0; i < n; i++) {
-          const item = tile[i];
-          u32[ptrsIdx + i] = scratch + 16 + pos;
-          let written;
-          if (typeof item === "string") {
-            written = encodeStringInto(item, pos);
-          } else {
-            bytes.set(item, pos);
-            written = item.byteLength;
+        let usedJoined = false;
+        if (!wasmBuf && allStrings && n >= 4 && tileMaxBytes <= 49152) {
+          let hasNul = false;
+          for (let i = 0; i < n; i++) {
+            if (tile[i].indexOf("\0") >= 0) {
+              hasNul = true;
+              break;
+            }
           }
-          u32[lensIdx + i] = written;
-          pos += written;
+          if (!hasNul) {
+            const joined = tile.join("\0");
+            if (!isWellFormedString(joined)) throw new TypeError("Unpaired UTF-16 surrogate");
+            const written = encoder.encodeInto(joined, bytes.subarray(dataOff)).written;
+            if (written === joined.length) {
+              let p = dataOff;
+              for (let i = 0; i < n; i++) {
+                const len = tile[i].length;
+                u32[ptrsIdx + i] = scratch + 16 + p;
+                u32[lensIdx + i] = len;
+                p += len + 1;
+              }
+            } else {
+              let p = dataOff;
+              let start = dataOff;
+              let idx = 0;
+              const lim = dataOff + written;
+              while (p < lim) {
+                if (bytes[p] === 0) {
+                  u32[ptrsIdx + idx] = scratch + 16 + start;
+                  u32[lensIdx + idx] = p - start;
+                  idx++;
+                  start = p + 1;
+                }
+                p++;
+              }
+              u32[ptrsIdx + idx] = scratch + 16 + start;
+              u32[lensIdx + idx] = lim - start;
+            }
+            pos = dataOff + written;
+            usedJoined = true;
+          }
+        }
+        if (!usedJoined) {
+          for (let i = 0; i < n; i++) {
+            const item = tile[i];
+            u32[ptrsIdx + i] = scratch + 16 + pos;
+            let written;
+            if (typeof item === "string") {
+              written = encodeStringInto(item, pos);
+            } else {
+              bytes.set(item, pos);
+              written = item.byteLength;
+            }
+            u32[lensIdx + i] = written;
+            pos += written;
+          }
         }
         const fn = allStrings ? batchValid : batchChecked;
         const code = fn(

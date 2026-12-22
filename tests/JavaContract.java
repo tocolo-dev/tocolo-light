@@ -84,8 +84,17 @@ public final class JavaContract {
         check(cks.size() >= 2 && String.join("", cks).equals("one two three four five six seven eight"));
         var ovCks = est.chunks("one two three four five six seven eight", 4, 2, Estimator.SplitBoundary.WORD);
         check(ovCks.size() > cks.size());
-        long[] b = est.tokensBatch(java.util.List.of("hello world", "fn main() {}"));
-        check(b.length == 2 && b[0] == 2);
+        check(est.tokensBatch(java.util.List.of()).length == 0);
+        long[] b = est.tokensBatch(java.util.List.of("hello world", "fn main() {}", ""));
+        check(b.length == 3 && b[0] == 2 && b[2] == 0);
+        var many = new java.util.ArrayList<String>(300);
+        for (int i = 0; i < 300; i++) {
+            many.add(i % 3 == 0 ? "short #" + i : (i % 3 == 1 ? "中文🚀 ".repeat(12) + i : "word ".repeat(140) + i));
+        }
+        long[] manyOut = est.tokensBatch(many);
+        check(manyOut.length == many.size());
+        for (int i = 0; i < many.size(); i++) check(manyOut[i] == est.tokens(many.get(i)));
+        invalid(() -> est.tokensBatch(java.util.List.of("ok", "\ud800")));
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }
