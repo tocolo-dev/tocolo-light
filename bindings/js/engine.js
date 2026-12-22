@@ -268,7 +268,10 @@ class Estimator {
     if (typeof model !== "string") throw new TypeError("Expected a model or family name");
     this.#mode = modes.indexOf(mode);
     if (this.#mode < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
-    const strict = options === undefined ? true : options.strict !== false;
+    if (options !== undefined && options !== null && typeof options !== "object") {
+      throw new TypeError("Expected an options object");
+    }
+    const strict = options == null ? true : options.strict !== false;
     init();
     if (typeof wasm.tocolo_light_v3_estimate !== "function") {
       throw new Error("WebAssembly module was built without v3 support");
@@ -803,7 +806,8 @@ class Estimator {
     let count = 0;
     for (const item of tools) {
       if (!item || typeof item !== "object") throw new TypeError("Expected tool object");
-      const src = item.function && typeof item.function === "object" ? item.function : item;
+      const src = item.function && typeof item.function === "object" && !Array.isArray(item.function)
+        ? item.function : item;
       const name = src.name ?? "";
       const desc = src.description ?? "";
       if (typeof name !== "string" || typeof desc !== "string") {
@@ -1344,12 +1348,19 @@ function readMediaCounts(code, baseOff) {
   const image = u32[0] + u32[1] * 4294967296;
   const audio = u32[2] + u32[3] * 4294967296;
   const video = u32[4] + u32[5] * 4294967296;
+  const total = image + audio + video;
+  if (
+    u32[1] >= 0x200000 || u32[3] >= 0x200000 || u32[5] >= 0x200000 ||
+    !Number.isSafeInteger(total)
+  ) {
+    throw new RangeError("Media token count overflow");
+  }
   const clippedAudio = bytes[baseOff + 24] !== 0;
   return {
     image,
     audio,
     video,
-    total: image + audio + video,
+    total,
     clippedAudio,
     method: "tocolo-light-media-v1",
   };

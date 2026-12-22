@@ -753,12 +753,34 @@ static int mapping_get_owned(PyObject *obj, PyObject *key, PyObject **out) {
     return 0;
 }
 
+static int is_mapping_obj(PyObject *obj) {
+    if (PyDict_Check(obj)) return 1;
+    // CPython's PyMapping_Check returns true for sequences implementing mp_subscript
+    // (tuple, list, str, bytes, bytearray). Reject them explicitly before probing .get.
+    if (PyTuple_Check(obj) || PyList_Check(obj) || PyUnicode_Check(obj) ||
+        PyBytes_Check(obj) || PyByteArray_Check(obj)) {
+        return 0;
+    }
+    return PyMapping_Check(obj) && PyObject_HasAttr(obj, k_get);
+}
+
 static int extract_msg_fields(PyObject *msg, PyObject **role_out,
                               PyObject **content_out, PyObject **name_out) {
     *role_out = NULL;
     *content_out = NULL;
     *name_out = NULL;
-    if (PyDict_CheckExact(msg) || PyMapping_Check(msg)) {
+    if (PyTuple_Check(msg)) {
+        Py_ssize_t n = PyTuple_Size(msg);
+        if (n == 2 || n == 3) {
+            PyObject *r = PyTuple_GetItem(msg, 0);
+            PyObject *c = PyTuple_GetItem(msg, 1);
+            PyObject *nm = n == 3 ? PyTuple_GetItem(msg, 2) : Py_None;
+            if (r != Py_None) { Py_INCREF(r); *role_out = r; }
+            if (c != Py_None) { Py_INCREF(c); *content_out = c; }
+            if (nm != Py_None) { Py_INCREF(nm); *name_out = nm; }
+            return 0;
+        }
+    } else if (is_mapping_obj(msg)) {
         if (mapping_get_owned(msg, k_role, role_out) < 0) return -1;
         if (mapping_get_owned(msg, k_content, content_out) < 0) {
             Py_XDECREF(*role_out);
@@ -773,18 +795,6 @@ static int extract_msg_fields(PyObject *msg, PyObject **role_out,
             return -1;
         }
         return 0;
-    }
-    if (PyTuple_Check(msg)) {
-        Py_ssize_t n = PyTuple_Size(msg);
-        if (n == 2 || n == 3) {
-            PyObject *r = PyTuple_GetItem(msg, 0);
-            PyObject *c = PyTuple_GetItem(msg, 1);
-            PyObject *nm = n == 3 ? PyTuple_GetItem(msg, 2) : Py_None;
-            if (r != Py_None) { Py_INCREF(r); *role_out = r; }
-            if (c != Py_None) { Py_INCREF(c); *content_out = c; }
-            if (nm != Py_None) { Py_INCREF(nm); *name_out = nm; }
-            return 0;
-        }
     }
     PyErr_SetString(
         PyExc_TypeError,
@@ -823,8 +833,10 @@ static int role_cache_count(RoleCache *rc, long family, long mode, PyObject *rol
     const char *data = NULL;
     int trusted = 0;
     if (extract_utf8(role, &data, &size, &trusted) < 0) {
-        PyErr_Clear();
-        PyErr_SetString(PyExc_TypeError, "message role and content must be str or bytes");
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            PyErr_SetString(PyExc_TypeError, "message role and content must be str or bytes");
+        }
         return -1;
     }
     *bytes_out = (size_t)size;
@@ -959,7 +971,7 @@ static int sum_tile_push_content(SumTile *st, long family, long mode, PyObject *
             PyObject *part = is_list ? PyList_GetItem(content, i) : PyTuple_GetItem(content, i);
             if (part == NULL) return -1;
             Py_INCREF(part);
-            if (!PyDict_CheckExact(part) && !PyMapping_Check(part)) {
+            if (!is_mapping_obj(part)) {
                 Py_DECREF(part);
                 PyErr_SetString(PyExc_TypeError, "Expected content block mapping");
                 return -1;

@@ -342,5 +342,105 @@ if light._accelerator is not None:
         else:
             raise AssertionError("Direct accelerator accepted negative fit_messages argument")
 
+# Wave 7 regressions: tuple messages in abi3, non-mapping rejections, surrogate role,
+# tools_tokens parameters=None fallback to input_schema, str/bytes subclasses, & multithreading.
+import threading
+
+tup_msgs = [("system", "Be concise."), ("user", "Hello!", "alice")]
+dict_msgs = [
+    {"role": "system", "content": "Be concise."},
+    {"role": "user", "content": "Hello!", "name": "alice"},
+]
+assert v3_o.chat_tokens(tup_msgs) == v3_o.chat_tokens(dict_msgs)
+assert v3_o.chat_estimate(tup_msgs) == v3_o.chat_estimate(dict_msgs)
+assert v3_o.fit_messages(tup_msgs, 500) == v3_o.fit_messages(dict_msgs, 500)
+for bad_msg_call in [
+    lambda: v3_o.chat_tokens([["user", "hi"]]),
+    lambda: v3_o.chat_tokens(["hello"]),
+    lambda: v3_o.chat_tokens([{"role": "user", "content": [["text", "hi"]]}]),
+    lambda: v3_o.chat_tokens([{"role": "user", "content": ["hi"]}]),
+    lambda: v3_o.fit_messages([["user", "hi"]], 100),
+    lambda: v3_o.fit_messages(["hello"], 100),
+    lambda: v3_o.fit_messages([{"role": ["user"], "content": "hi"}], 100),
+]:
+    try:
+        bad_msg_call()
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("Non-mapping message or content block accepted")
+for sur_call in [
+    lambda: v3_o.chat_tokens([{"role": "\ud800", "content": "hi"}]),
+    lambda: v3_o.fit_messages([{"role": "\ud800", "content": "hi"}], 100),
+]:
+    try:
+        sur_call()
+    except UnicodeEncodeError:
+        pass
+    else:
+        raise AssertionError("Surrogate role did not raise UnicodeEncodeError")
+
+schema_dict = {"type": "object", "properties": {"q": {"type": "string"}}}
+assert v3_o.tools_tokens(
+    [{"name": "search", "parameters": None, "input_schema": schema_dict}]
+) == v3_o.tools_tokens([{"name": "search", "input_schema": schema_dict}])
+
+
+class _FakeStr(str):
+    def encode(self, *a, **k):
+        return b"HACKED"
+
+    def __len__(self):
+        return 0
+
+    def isascii(self):
+        return True
+
+
+class _FakeBytes(bytes):
+    def __len__(self):
+        return 0
+
+
+_fs = _FakeStr("hello world 中文🚀")
+_fb = _FakeBytes(b"hello world")
+assert v3_o.tokens(_fs) == v3_o.tokens("hello world 中文🚀")
+assert v3_o.fits(_fs, 1) is False
+assert v3_o.tokens(_fb) == v3_o.tokens(b"hello world")
+assert v3_o.tokens_batch([_fb]) == v3_o.tokens_batch([b"hello world"])
+assert light.tokens_range_batch([_fb]) == light.tokens_range_batch([b"hello world"])
+
+_big = "The quick brown fox jumps over 123 lazy dogs! 中文🚀\n" * 400
+_big_b = _big.encode("utf-8")
+_exp_full = light.Estimator("gpt-4o", "full").tokens(_big)
+_exp_rng = light.tokens_range(_big)
+_exp_chat = v3_o.chat_tokens([{"role": "user", "content": _big}])
+_thread_errs: list[Exception] = []
+
+
+def _mt_worker() -> None:
+    try:
+        ef = light.Estimator("gpt-4o", "full")
+        for _ in range(12):
+            assert ef.tokens(_big) == _exp_full
+            assert ef.tokens(_big_b) == _exp_full
+            assert ef.tokens_batch([_big, _big_b]) == [_exp_full, _exp_full]
+            assert light.tokens_range(_big) == _exp_rng
+            assert light.tokens_range_batch([_big, _big_b]) == [_exp_rng, _exp_rng]
+            assert v3_o.chat_tokens([{"role": "user", "content": _big}]) == _exp_chat
+            st = ef.stream()
+            assert st.push(_big) == _exp_full
+            assert ef.prepare(_big).tokens() == _exp_full
+    except Exception as exc:
+        _thread_errs.append(exc)
+
+
+_threads = [threading.Thread(target=_mt_worker) for _ in range(4)]
+for _t in _threads:
+    _t.start()
+for _t in _threads:
+    _t.join()
+assert not _thread_errs, f"Multithreaded worker errors: {_thread_errs}"
+
 backend = "abi3" if light._accelerator else "portable"
 print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")

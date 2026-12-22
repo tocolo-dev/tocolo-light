@@ -607,7 +607,7 @@ class Estimator:
                     keep.append(raw)
             elif isinstance(item, bytes):
                 buf_ptrs[n] = _c.cast(item, _c.c_void_p).value
-                buf_lens[n] = len(item)
+                buf_lens[n] = bytes.__len__(item)
                 keep.append(item)
                 all_trusted = False
             else:
@@ -627,7 +627,7 @@ class Estimator:
         ):
             raise ValueError("max_tokens must be a non-negative integer")
         if isinstance(text, str):
-            if text.isascii() and len(text) <= max_tokens:
+            if str.isascii(text) and str.__len__(text) <= max_tokens:
                 return True
         elif isinstance(text, bytes):
             # Validate UTF-8 even if short, matching tokens() contract.
@@ -1074,7 +1074,9 @@ class Estimator:
             raw_desc = src.get("description")
             name = "" if raw_name is None else raw_name
             desc = "" if raw_desc is None else raw_desc
-            params = src.get("parameters", src.get("input_schema", ""))
+            params = src.get("parameters")
+            if params is None:
+                params = src.get("input_schema", "")
             if not isinstance(name, str) or not isinstance(desc, str):
                 raise TypeError("tool name and description must be strings")
             params_str = (
@@ -1148,6 +1150,8 @@ class Estimator:
                 raise TypeError("Each message must be a mapping or (role, content) tuple")
             if role is None:
                 role = ""
+            if not isinstance(role, (str, bytes)):
+                raise TypeError("message role and content must be str or bytes")
             rt = role_cache.get(role)
             if rt is None:
                 rt = tok(role)
@@ -1787,13 +1791,12 @@ def tokens_range_batch(
             buf_ptrs[n] = ptr
             buf_lens[n] = length.value
         else:
-            raw = item.encode("utf-8") if isinstance(item, str) else item
+            raw = str.encode(item) if isinstance(item, str) else item
             if not isinstance(raw, bytes):
-                flush()
                 raise TypeError("expected str or UTF-8 bytes")
             keep.append(raw)
             buf_ptrs[n] = _c.cast(raw, _c.c_void_p).value
-            buf_lens[n] = len(raw)
+            buf_lens[n] = bytes.__len__(raw)
             if not isinstance(item, str):
                 all_trusted = False
         n += 1

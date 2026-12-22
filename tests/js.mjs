@@ -252,6 +252,14 @@ for (const lib of [cjs, esm, browser]) {
   ], 60, 1);
   assert.equal(dropNamePlan.keptLeading, 1);
   assert.equal(dropNamePlan.droppedCount, 2);
+  // Wave 7 regressions: safe-integer media overflow, options validation, array tool.function
+  assert.throws(() => mGem.audio(Number.MAX_SAFE_INTEGER, 1), RangeError);
+  assert.equal(new lib.Estimator("gpt-4o", "selective", null).family, "o200k");
+  assert.throws(() => new lib.Estimator("gpt-4o", "selective", 123), TypeError);
+  assert.equal(
+    o.toolsTokens([{ function: [1, 2, 3], name: "ok", description: "desc" }]),
+    o.toolsTokens([{ name: "ok", description: "desc" }]),
+  );
 }
 // Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
 // matches full universal bit-for-bit across all modes & lengths!
