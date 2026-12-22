@@ -216,8 +216,34 @@ func TestUnified(t *testing.T) {
 	if err != nil || len(ovCks) <= len(cks) {
 		t.Fatalf("ChunksWith overlap: %v %v", ovCks, err)
 	}
-	batch, err := e.TokensBatch([]string{"hello", "world"})
-	if err != nil || len(batch) != 2 || batch[0] == 0 || batch[1] == 0 {
+	if emptyBatch, err := e.TokensBatch(nil); err != nil || len(emptyBatch) != 0 {
+		t.Fatalf("empty TokensBatch: %v %v", emptyBatch, err)
+	}
+	batch, err := e.TokensBatch([]string{"hello", "world", ""})
+	if err != nil || len(batch) != 3 || batch[0] == 0 || batch[1] == 0 || batch[2] != 0 {
 		t.Fatalf("TokensBatch: %v %v", batch, err)
+	}
+	many := make([]string, 300)
+	for i := range many {
+		if i%3 == 0 {
+			many[i] = fmt.Sprintf("short #%d", i)
+		} else if i%3 == 1 {
+			many[i] = strings.Repeat("中文🚀 ", 20) + fmt.Sprintf("%d", i)
+		} else {
+			many[i] = strings.Repeat("word ", 140) + fmt.Sprintf("%d", i)
+		}
+	}
+	manyOut, err := e.TokensBatch(many)
+	if err != nil || len(manyOut) != len(many) {
+		t.Fatalf("multi-tile TokensBatch: len=%d err=%v", len(manyOut), err)
+	}
+	for i, s := range many {
+		wantTok, err := e.Tokens(s)
+		if err != nil || manyOut[i] != wantTok {
+			t.Fatalf("TokensBatch[%d]: got=%d want=%d err=%v", i, manyOut[i], wantTok, err)
+		}
+	}
+	if _, err := e.TokensBatch([]string{"ok", "\xff"}); err == nil {
+		t.Fatal("expected invalid UTF-8 error in TokensBatch")
 	}
 }

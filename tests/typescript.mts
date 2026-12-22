@@ -56,13 +56,14 @@ const chks: string[] = [...counter.chunks("one two three four five six seven eig
 const ov: ToolOverhead = counter.toolOverhead();
 const tools: ToolDefinition[] = [{ name: "search", description: "Search docs", parameters: { q: "string" } }];
 const ttok: number = counter.toolsTokens(tools);
+const fitMsgs = [
+  { role: "system", content: "Be concise." },
+  { role: "user", content: "Old turn ".repeat(20) },
+  { role: "user", content: "Latest question." },
+];
 const plan: FitPlan = counter.fitMessages(
-  [
-    { role: "system", content: "Be concise." },
-    { role: "user", content: "Old turn ".repeat(20) },
-    { role: "user", content: "Latest question." },
-  ],
-  25,
+  fitMsgs,
+  counter.chatTokens([fitMsgs[0], fitMsgs[2]]) + 1,
   1,
 );
 if (chat.method !== "tocolo-light-chat-v1" || media.total !== 3000 || batch.length !== 2 || rng.low > rng.median || rng.median > rng.high || bstream.finish() < 1 || chks.length < 2 || ov.base < 1 || ttok < 5 || plan.keptCount < 2 || plan.droppedCount !== 1)

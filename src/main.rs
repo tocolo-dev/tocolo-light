@@ -1,14 +1,15 @@
 //! Minimal dependency-free command line for UTF-8 text, codebases, JSONL, chat/tools, and media.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+use std::{
+    borrow::Cow,
+    io::{BufRead, BufReader},
+    path::Path,
+};
 use std::{
     env, fs,
     io::{self, Read, Write},
     path::PathBuf,
     process::ExitCode,
-};
-#[cfg(any(feature = "v3", feature = "universal-only"))]
-use std::{
-    io::{BufRead, BufReader},
-    path::Path,
 };
 #[cfg(any(feature = "v3", feature = "universal-only"))]
 use tocolo_light::{ChunkOptions, Message, SplitBoundary, Tool, v3};
@@ -458,45 +459,134 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         return Ok(fits_budget.is_none_or(|budget| total_tokens <= budget));
     }
 
-    // Streaming --lines and --jsonl modes
+    // Streaming --lines and --jsonl modes (zero per-line heap allocation + L2-tiled batching)
     #[cfg(any(feature = "v3", feature = "universal-only"))]
     if lines_mode || jsonl_mode {
         let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
         let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
-        let reader: Box<dyn BufRead> = match files.first() {
-            Some(path) => Box::new(BufReader::new(fs::File::open(path)?)),
-            None => Box::new(BufReader::new(io::stdin().lock())),
+        let mut reader: Box<dyn BufRead> = match files.first() {
+            Some(path) => Box::new(BufReader::with_capacity(64 * 1024, fs::File::open(path)?)),
+            None => Box::new(BufReader::with_capacity(64 * 1024, io::stdin().lock())),
         };
         let mut count = 0usize;
         let mut total = 0u64;
         let mut min_v = u64::MAX;
         let mut max_v = 0u64;
+        const LINE_BATCH: usize = 512;
+        const SLAB_LIMIT: usize = 1 << 20;
+        let mut slab = String::with_capacity(64 * 1024);
+        let mut ranges = [(0usize, 0usize); LINE_BATCH];
+        let mut counts = [0u64; LINE_BATCH];
         if jsonl_mode {
-            for line in reader.lines() {
-                let line = line?;
-                if line.trim().is_empty() {
-                    continue;
+            #[derive(Clone, Copy)]
+            enum JsonlSlot {
+                Slab(usize, usize),
+                Escaped(usize, usize),
+                Direct(u64),
+            }
+            let mut escaped_slab = String::new();
+            let mut slots = [JsonlSlot::Direct(0); LINE_BATCH];
+            let mut batch_indices = [0usize; LINE_BATCH];
+            loop {
+                slab.clear();
+                escaped_slab.clear();
+                let mut rec_len = 0usize;
+                let mut text_len = 0usize;
+                while rec_len < LINE_BATCH {
+                    let start = slab.len();
+                    let read = reader.read_line(&mut slab)?;
+                    if read == 0 {
+                        break;
+                    }
+                    let line = &slab[start..];
+                    if line.trim().is_empty() {
+                        slab.truncate(start);
+                        continue;
+                    }
+                    match parse_jsonl_record(c, line)? {
+                        JsonlRecord::Span(rs, re) => {
+                            slots[rec_len] = JsonlSlot::Slab(start + rs, start + re);
+                            batch_indices[text_len] = rec_len;
+                            text_len += 1;
+                        }
+                        JsonlRecord::Owned(s) => {
+                            let es = escaped_slab.len();
+                            escaped_slab.push_str(&s);
+                            let ee = escaped_slab.len();
+                            slots[rec_len] = JsonlSlot::Escaped(es, ee);
+                            batch_indices[text_len] = rec_len;
+                            text_len += 1;
+                        }
+                        JsonlRecord::Counted(tok) => {
+                            slots[rec_len] = JsonlSlot::Direct(tok);
+                        }
+                    }
+                    rec_len += 1;
+                    if slab.len() + escaped_slab.len() >= SLAB_LIMIT {
+                        break;
+                    }
                 }
-                let tok = score_jsonl_line(c, &line)?;
-                count += 1;
-                total = total.saturating_add(tok);
-                min_v = min_v.min(tok);
-                max_v = max_v.max(tok);
-                if !json {
-                    writeln!(out, "{tok}")?;
+                if rec_len == 0 {
+                    break;
+                }
+                if text_len > 0 {
+                    let mut slices = [""; LINE_BATCH];
+                    for (j, &idx) in batch_indices[..text_len].iter().enumerate() {
+                        slices[j] = match slots[idx] {
+                            JsonlSlot::Slab(s, e) => &slab[s..e],
+                            JsonlSlot::Escaped(s, e) => &escaped_slab[s..e],
+                            JsonlSlot::Direct(_) => unreachable!(),
+                        };
+                    }
+                    let n = c.tokens_batch_into(&slices[..text_len], &mut counts[..text_len]);
+                    for j in 0..n {
+                        slots[batch_indices[j]] = JsonlSlot::Direct(counts[j]);
+                    }
+                }
+                for &slot in &slots[..rec_len] {
+                    let JsonlSlot::Direct(tok) = slot else {
+                        unreachable!();
+                    };
+                    count += 1;
+                    total = total.saturating_add(tok);
+                    min_v = min_v.min(tok);
+                    max_v = max_v.max(tok);
+                    if !json {
+                        writeln!(out, "{tok}")?;
+                    }
                 }
             }
         } else {
-            const LINE_BATCH: usize = 512;
-            let mut batch: Vec<String> = Vec::with_capacity(LINE_BATCH);
-            let mut counts = [0u64; LINE_BATCH];
-            let mut flush = |batch: &mut Vec<String>,
-                             out: &mut dyn Write|
-             -> Result<(), Box<dyn std::error::Error>> {
-                if batch.is_empty() {
-                    return Ok(());
+            loop {
+                slab.clear();
+                let mut batch_len = 0usize;
+                while batch_len < LINE_BATCH {
+                    let start = slab.len();
+                    let read = reader.read_line(&mut slab)?;
+                    if read == 0 {
+                        break;
+                    }
+                    let mut end = slab.len();
+                    if end > start && slab.as_bytes()[end - 1] == b'\n' {
+                        end -= 1;
+                        if end > start && slab.as_bytes()[end - 1] == b'\r' {
+                            end -= 1;
+                        }
+                    }
+                    ranges[batch_len] = (start, end);
+                    batch_len += 1;
+                    if slab.len() >= SLAB_LIMIT {
+                        break;
+                    }
                 }
-                let n = c.tokens_batch_into(batch, &mut counts);
+                if batch_len == 0 {
+                    break;
+                }
+                let mut slices = [""; LINE_BATCH];
+                for (slot, &(s, e)) in slices.iter_mut().zip(&ranges[..batch_len]) {
+                    *slot = &slab[s..e];
+                }
+                let n = c.tokens_batch_into(&slices[..batch_len], &mut counts[..batch_len]);
                 for &tok in &counts[..n] {
                     count += 1;
                     total = total.saturating_add(tok);
@@ -506,16 +596,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                         writeln!(out, "{tok}")?;
                     }
                 }
-                batch.clear();
-                Ok(())
-            };
-            for line in reader.lines() {
-                batch.push(line?);
-                if batch.len() == LINE_BATCH {
-                    flush(&mut batch, &mut out)?;
-                }
             }
-            flush(&mut batch, &mut out)?;
         }
         if json {
             let min_out = if count == 0 { 0 } else { min_v };
@@ -932,23 +1013,29 @@ fn parse_media_spec(spec: &str) -> Result<media::Part, Box<dyn std::error::Error
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-struct OwnedMessage {
-    role: String,
-    content: String,
-    name: Option<String>,
+struct ParsedMessage<'a> {
+    role: Cow<'a, str>,
+    content: Cow<'a, str>,
+    name: Option<Cow<'a, str>>,
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-struct OwnedTool {
-    name: String,
-    description: String,
-    parameters_json: String,
+struct ParsedTool<'a> {
+    name: Cow<'a, str>,
+    description: Cow<'a, str>,
+    parameters_json: Cow<'a, str>,
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-struct ChatPayload {
-    messages: Vec<OwnedMessage>,
-    tools: Vec<OwnedTool>,
+struct ChatPayload<'a> {
+    messages: Vec<ParsedMessage<'a>>,
+    tools: Vec<ParsedTool<'a>>,
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+enum JsonStringSpan {
+    Span(usize, usize),
+    Owned(String),
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
@@ -1000,9 +1087,7 @@ impl<'a> JsonParser<'a> {
         u16::from_str_radix(s, 16).map_err(|_| "invalid JSON unicode escape")
     }
 
-    fn parse_string(&mut self) -> Result<String, &'static str> {
-        self.expect(b'"')?;
-        let mut out = String::new();
+    fn finish_escaped_string(&mut self, mut out: String) -> Result<String, &'static str> {
         while self.pos < self.bytes.len() {
             let b = self.bytes[self.pos];
             if b == b'"' {
@@ -1058,12 +1143,48 @@ impl<'a> JsonParser<'a> {
                 {
                     self.pos += 1;
                 }
-                let slice = std::str::from_utf8(&self.bytes[start..self.pos])
-                    .map_err(|_| "invalid UTF-8 in JSON string")?;
-                out.push_str(slice);
+                out.push_str(&self.src[start..self.pos]);
             }
         }
         Err("unterminated JSON string")
+    }
+
+    fn parse_string_span(&mut self) -> Result<JsonStringSpan, &'static str> {
+        self.expect(b'"')?;
+        let start = self.pos;
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                let end = self.pos;
+                self.pos += 1;
+                return Ok(JsonStringSpan::Span(start, end));
+            }
+            if b == b'\\' {
+                let out = String::from(&self.src[start..self.pos]);
+                return self.finish_escaped_string(out).map(JsonStringSpan::Owned);
+            }
+            if b < 0x20 {
+                return Err("unescaped control character in JSON string");
+            }
+            self.pos += 1;
+        }
+        Err("unterminated JSON string")
+    }
+
+    fn parse_string_cow(&mut self) -> Result<Cow<'a, str>, &'static str> {
+        match self.parse_string_span()? {
+            JsonStringSpan::Span(s, e) => Ok(Cow::Borrowed(&self.src[s..e])),
+            JsonStringSpan::Owned(s) => Ok(Cow::Owned(s)),
+        }
+    }
+
+    fn parse_opt_string_span(&mut self) -> Result<Option<JsonStringSpan>, &'static str> {
+        if self.peek() == Some(b'n') {
+            self.consume_literal(b"null")?;
+            Ok(None)
+        } else {
+            self.parse_string_span().map(Some)
+        }
     }
 
     fn capture_raw_value(&mut self) -> Result<&'a str, &'static str> {
@@ -1076,7 +1197,7 @@ impl<'a> JsonParser<'a> {
     fn skip_value(&mut self) -> Result<(), &'static str> {
         match self.peek().ok_or("unexpected end of JSON")? {
             b'"' => {
-                let _ = self.parse_string()?;
+                let _ = self.parse_string_span()?;
                 Ok(())
             }
             b'{' => {
@@ -1086,7 +1207,7 @@ impl<'a> JsonParser<'a> {
                     return Ok(());
                 }
                 loop {
-                    let _ = self.parse_string()?;
+                    let _ = self.parse_string_span()?;
                     self.expect(b':')?;
                     self.skip_value()?;
                     match self.peek() {
@@ -1151,42 +1272,42 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_opt_string(&mut self) -> Result<Option<String>, &'static str> {
+    fn parse_opt_string_cow(&mut self) -> Result<Option<Cow<'a, str>>, &'static str> {
         if self.peek() == Some(b'n') {
             self.consume_literal(b"null")?;
             Ok(None)
         } else {
-            self.parse_string().map(Some)
+            self.parse_string_cow().map(Some)
         }
     }
 
-    fn parse_message(&mut self) -> Result<OwnedMessage, &'static str> {
+    fn parse_message(&mut self) -> Result<ParsedMessage<'a>, &'static str> {
         self.expect(b'{')?;
-        let mut role = String::new();
-        let mut content = String::new();
+        let mut role = Cow::Borrowed("");
+        let mut content = Cow::Borrowed("");
         let mut name = None;
         if self.peek() == Some(b'}') {
             self.pos += 1;
-            return Ok(OwnedMessage {
+            return Ok(ParsedMessage {
                 role,
                 content,
                 name,
             });
         }
         loop {
-            let key = self.parse_string()?;
+            let key = self.parse_string_cow()?;
             self.expect(b':')?;
-            match key.as_str() {
-                "role" => role = self.parse_opt_string()?.unwrap_or_default(),
-                "content" => content = self.parse_opt_string()?.unwrap_or_default(),
-                "name" => name = self.parse_opt_string()?,
+            match key.as_ref() {
+                "role" => role = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
+                "content" => content = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
+                "name" => name = self.parse_opt_string_cow()?,
                 _ => self.skip_value()?,
             }
             match self.peek() {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
-                    return Ok(OwnedMessage {
+                    return Ok(ParsedMessage {
                         role,
                         content,
                         name,
@@ -1197,7 +1318,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_messages_array(&mut self) -> Result<Vec<OwnedMessage>, &'static str> {
+    fn parse_messages_array(&mut self) -> Result<Vec<ParsedMessage<'a>>, &'static str> {
         self.expect(b'[')?;
         let mut out = Vec::new();
         if self.peek() == Some(b']') {
@@ -1217,23 +1338,23 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_tool_object(&mut self) -> Result<OwnedTool, &'static str> {
+    fn parse_tool_object(&mut self) -> Result<ParsedTool<'a>, &'static str> {
         self.expect(b'{')?;
-        let mut name = String::new();
-        let mut description = String::new();
-        let mut parameters_json = String::new();
+        let mut name = Cow::Borrowed("");
+        let mut description = Cow::Borrowed("");
+        let mut parameters_json = Cow::Borrowed("");
         if self.peek() == Some(b'}') {
             self.pos += 1;
-            return Ok(OwnedTool {
+            return Ok(ParsedTool {
                 name,
                 description,
                 parameters_json,
             });
         }
         loop {
-            let key = self.parse_string()?;
+            let key = self.parse_string_cow()?;
             self.expect(b':')?;
-            match key.as_str() {
+            match key.as_ref() {
                 "function" => {
                     let inner = self.parse_tool_object()?;
                     if !inner.name.is_empty() {
@@ -1246,10 +1367,12 @@ impl<'a> JsonParser<'a> {
                         parameters_json = inner.parameters_json;
                     }
                 }
-                "name" => name = self.parse_opt_string()?.unwrap_or_default(),
-                "description" => description = self.parse_opt_string()?.unwrap_or_default(),
+                "name" => name = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
+                "description" => {
+                    description = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed(""))
+                }
                 "parameters" | "input_schema" => {
-                    parameters_json = self.capture_raw_value()?.to_owned();
+                    parameters_json = Cow::Borrowed(self.capture_raw_value()?);
                 }
                 _ => self.skip_value()?,
             }
@@ -1257,7 +1380,7 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
-                    return Ok(OwnedTool {
+                    return Ok(ParsedTool {
                         name,
                         description,
                         parameters_json,
@@ -1268,7 +1391,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_tools_array(&mut self) -> Result<Vec<OwnedTool>, &'static str> {
+    fn parse_tools_array(&mut self) -> Result<Vec<ParsedTool<'a>>, &'static str> {
         self.expect(b'[')?;
         let mut out = Vec::new();
         if self.peek() == Some(b']') {
@@ -1290,7 +1413,7 @@ impl<'a> JsonParser<'a> {
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-fn parse_chat_payload(src: &str) -> Result<ChatPayload, Box<dyn std::error::Error>> {
+fn parse_chat_payload(src: &str) -> Result<ChatPayload<'_>, Box<dyn std::error::Error>> {
     let mut p = JsonParser::new(src);
     let mut tools = Vec::new();
     let messages = match p.peek() {
@@ -1300,11 +1423,11 @@ fn parse_chat_payload(src: &str) -> Result<ChatPayload, Box<dyn std::error::Erro
             let mut found = None;
             if p.peek() != Some(b'}') {
                 loop {
-                    let key = p.parse_string()?;
+                    let key = p.parse_string_cow()?;
                     p.expect(b':')?;
-                    if key == "messages" {
+                    if key.as_ref() == "messages" {
                         found = Some(p.parse_messages_array()?);
-                    } else if key == "tools" {
+                    } else if key.as_ref() == "tools" {
                         tools = p.parse_tools_array()?;
                     } else {
                         p.skip_value()?;
@@ -1332,27 +1455,40 @@ fn parse_chat_payload(src: &str) -> Result<ChatPayload, Box<dyn std::error::Erro
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-fn score_jsonl_line(c: v3::Estimator, line: &str) -> Result<u64, Box<dyn std::error::Error>> {
+enum JsonlRecord {
+    Span(usize, usize),
+    Owned(String),
+    Counted(u64),
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn parse_jsonl_record(
+    c: v3::Estimator,
+    line: &str,
+) -> Result<JsonlRecord, Box<dyn std::error::Error>> {
     let mut p = JsonParser::new(line);
     if p.peek() == Some(b'"') {
-        let s = p.parse_string()?;
+        let span = p.parse_string_span()?;
         if p.peek().is_some() {
             return Err("trailing tokens in JSONL line".into());
         }
-        return Ok(c.tokens(&s));
+        return Ok(match span {
+            JsonStringSpan::Span(s, e) => JsonlRecord::Span(s, e),
+            JsonStringSpan::Owned(s) => JsonlRecord::Owned(s),
+        });
     }
     p.expect(b'{')?;
-    let mut text_field: Option<String> = None;
-    let mut content_field: Option<String> = None;
-    let mut messages: Option<Vec<OwnedMessage>> = None;
-    let mut tools: Vec<OwnedTool> = Vec::new();
+    let mut text_field: Option<JsonStringSpan> = None;
+    let mut content_field: Option<JsonStringSpan> = None;
+    let mut messages: Option<Vec<ParsedMessage<'_>>> = None;
+    let mut tools: Vec<ParsedTool<'_>> = Vec::new();
     if p.peek() != Some(b'}') {
         loop {
-            let key = p.parse_string()?;
+            let key = p.parse_string_cow()?;
             p.expect(b':')?;
-            match key.as_str() {
-                "text" => text_field = p.parse_opt_string()?,
-                "content" => content_field = p.parse_opt_string()?,
+            match key.as_ref() {
+                "text" => text_field = p.parse_opt_string_span()?,
+                "content" => content_field = p.parse_opt_string_span()?,
                 "messages" => messages = Some(p.parse_messages_array()?),
                 "tools" => tools = p.parse_tools_array()?,
                 _ => p.skip_value()?,
@@ -1376,23 +1512,28 @@ fn score_jsonl_line(c: v3::Estimator, line: &str) -> Result<u64, Box<dyn std::er
         let bm: Vec<Message<'_>> = msgs
             .iter()
             .map(|m| Message {
-                role: &m.role,
-                content: &m.content,
+                role: m.role.as_ref(),
+                content: m.content.as_ref(),
                 name: m.name.as_deref(),
             })
             .collect();
         let bt: Vec<Tool<'_>> = tools
             .iter()
             .map(|t| Tool {
-                name: &t.name,
-                description: &t.description,
-                parameters_json: &t.parameters_json,
+                name: t.name.as_ref(),
+                description: t.description.as_ref(),
+                parameters_json: t.parameters_json.as_ref(),
             })
             .collect();
-        return Ok(c.chat_tokens(bm).saturating_add(c.tools_tokens(bt)));
+        return Ok(JsonlRecord::Counted(
+            c.chat_tokens(bm).saturating_add(c.tools_tokens(bt)),
+        ));
     }
-    if let Some(s) = text_field.or(content_field) {
-        return Ok(c.tokens(&s));
+    if let Some(span) = text_field.or(content_field) {
+        return Ok(match span {
+            JsonStringSpan::Span(s, e) => JsonlRecord::Span(s, e),
+            JsonStringSpan::Owned(s) => JsonlRecord::Owned(s),
+        });
     }
     Err("JSONL record must contain 'text', 'content', or 'messages'".into())
 }
@@ -1425,7 +1566,13 @@ fn print_count<M: Copy, F: Copy>(
 }
 
 fn main() -> ExitCode {
-    match run(io::stdout().lock()) {
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    let res = run(&mut out).and_then(|ok| {
+        out.flush()?;
+        Ok(ok)
+    });
+    match res {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(e)

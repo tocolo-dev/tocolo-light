@@ -296,18 +296,50 @@ fn default_unified_cli_modes_and_metadata() {
     assert!(ch_out.status.success());
     let chs_out = String::from_utf8(ch_out.stdout).unwrap();
     assert!(chs_out.contains(r#""boundary":"word""#) && chs_out.contains(r#""chunks":["#));
-    // --lines and --jsonl streaming modes
-    let ln_out = run(&["--lines", "--json"], b"hello world\nsecond line here\n");
+    // --lines and --jsonl streaming modes (including multi-tile >512, CRLF, escapes, bare strings)
+    let ln_out = run(
+        &["--lines", "--json"],
+        b"hello world\r\nsecond line here\n\nlast no newline",
+    );
     assert!(ln_out.status.success());
     let lns = String::from_utf8(ln_out.stdout).unwrap();
-    assert!(lns.contains(r#""lines":2"#) && lns.contains(r#""total":"#));
+    assert!(lns.contains(r#""lines":4"#) && lns.contains(r#""min":0"#));
+    let mut big_lines = String::new();
+    for i in 0..600 {
+        big_lines.push_str(&format!("line {i} hello world\n"));
+    }
+    let big_ln = run(&["--lines", "-m", "gpt-4o"], big_lines.as_bytes());
+    assert!(big_ln.status.success());
+    assert_eq!(
+        String::from_utf8(big_ln.stdout).unwrap().lines().count(),
+        600
+    );
     let jl_out = run(
         &["--jsonl", "-m", "claude", "--json"],
-        b"{\"text\":\"hello world\"}\n{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\n",
+        b"{\"text\":\"hello \\\"world\\\"\\n\\u0041\"}\n\"bare string\"\n\n{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\n",
     );
     assert!(jl_out.status.success());
     let jls = String::from_utf8(jl_out.stdout).unwrap();
-    assert!(jls.contains(r#""records":2"#));
+    assert!(jls.contains(r#""records":3"#));
+    let mut big_jsonl = String::new();
+    for i in 0..600 {
+        if i % 3 == 0 {
+            big_jsonl.push_str(&format!(r#"{{"text":"escaped \"quote\" #{i}\n"}}"#));
+        } else if i % 3 == 1 {
+            big_jsonl.push_str(&format!(r#"{{"content":"plain record #{i}"}}"#));
+        } else {
+            big_jsonl.push_str(&format!(
+                r#"{{"messages":[{{"role":"user","content":"msg #{i}"}}]}}"#
+            ));
+        }
+        big_jsonl.push('\n');
+    }
+    let big_jl = run(&["--jsonl", "-m", "gpt-4o"], big_jsonl.as_bytes());
+    assert!(big_jl.status.success());
+    assert_eq!(
+        String::from_utf8(big_jl.stdout).unwrap().lines().count(),
+        600
+    );
     // --dir and --top codebase profiler mode (also exercises >=32-file parallel worker path)
     let dir_out = run(
         &["--dir", "docs", "--top", "3", "--json", "-m", "gpt-4o"],

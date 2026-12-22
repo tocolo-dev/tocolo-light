@@ -60,10 +60,19 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(glm.tokens("0".repeat(100)), 34);
   assert.equal(glm.tokens("7".repeat(100)), 67);
   const o = new lib.Estimator("gpt-4o", "selective");
-  assert.deepEqual(o.tokensBatch(["hello world", Buffer.from("fn main() {}"), "中文🚀"]),
-    [o.tokens("hello world"), o.tokens("fn main() {}"), o.tokens("中文🚀")]);
+  assert.deepEqual(o.tokensBatch([]), []);
+  assert.deepEqual(o.tokensBatch(["hello world", Buffer.from("fn main() {}"), "中文🚀", ""]),
+    [o.tokens("hello world"), o.tokens("fn main() {}"), o.tokens("中文🚀"), 0]);
   assert.deepEqual(lib.tokensBatch(["hello world", "中文🚀"]),
     [lib.tokens("hello world"), lib.tokens("中文🚀")]);
+  // Multi-tile (>256 items) bit-exactness across short/medium/long + Unicode.
+  const manyBatch = Array.from({ length: 300 }, (_, i) =>
+    i % 3 === 0 ? `short #${i}` : i % 3 === 1 ? `中文🚀 item ${i} `.repeat(12) : "word ".repeat(140) + i
+  );
+  assert.deepEqual(o.tokensBatch(manyBatch), manyBatch.map((s) => o.tokens(s)));
+  assert.throws(() => o.tokensBatch(["ok", "\ud800"]), TypeError);
+  assert.throws(() => o.tokensBatch(["ok", new Uint8Array([255])]), TypeError);
+  assert.throws(() => o.tokensBatch(["ok", 42]), TypeError);
   const rng = lib.tokensRange("hello world 中文🚀");
   assert.ok(rng.low > 0 && rng.low <= rng.median && rng.median <= rng.high);
   assert.equal(rng.median, lib.tokens("hello world 中文🚀"));

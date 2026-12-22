@@ -2,6 +2,7 @@
 #include "tocolo_light.h"
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace tocolo_light {
@@ -133,7 +134,32 @@ public:
     template<typename Texts>
     std::vector<uint64_t> tokens_batch(const Texts &texts) const {
         std::vector<uint64_t> out;
-        for (const auto &t : texts) out.push_back(tokens(t));
+        constexpr size_t kTile = 256;
+        const uint8_t *ptrs[kTile];
+        size_t lens[kTile];
+        uint64_t counts[kTile];
+        size_t n = 0;
+        auto flush = [&]() {
+            if (n == 0) return;
+            int32_t status = tocolo_light_v3_tokens_batch(
+                id_, static_cast<int32_t>(mode_), ptrs, lens, n, counts);
+            if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+            out.insert(out.end(), counts, counts + n);
+            n = 0;
+        };
+        for (const auto &t : texts) {
+            using Ref = decltype(*std::begin(texts));
+            if constexpr (!std::is_lvalue_reference_v<Ref>) {
+                flush();
+                out.push_back(tokens(std::string_view(t)));
+            } else {
+                std::string_view sv(t);
+                ptrs[n] = reinterpret_cast<const uint8_t *>(sv.data());
+                lens[n] = sv.size();
+                if (++n == kTile) flush();
+            }
+        }
+        flush();
         return out;
     }
     ChatOverhead chat_overhead() const {

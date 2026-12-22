@@ -5,7 +5,10 @@ const v1Modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
 const modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
 const details = Object.freeze(["auto", "low", "medium", "high", "original"]);
 const boundaries = Object.freeze(["char", "word", "line", "paragraph"]);
-let wasm, scratch, bytes, view;
+const hasNodeBuf = typeof Buffer === "function"
+  && typeof Buffer.from === "function"
+  && typeof Buffer.prototype.utf8Write === "function";
+let wasm, scratch, bytes, view, u32, wasmBuf;
 
 function init() {
   if (wasm) return;
@@ -22,18 +25,25 @@ function reserve(size) {
   const available = wasm.memory.buffer.byteLength;
   if (available < end) wasm.memory.grow(Math.ceil((end - available) / 65536));
   if (!bytes || bytes.buffer !== wasm.memory.buffer) {
-    bytes = new Uint8Array(wasm.memory.buffer, scratch + 16);
-    view = new DataView(wasm.memory.buffer, scratch, 16);
+    const buf = wasm.memory.buffer;
+    bytes = new Uint8Array(buf, scratch + 16);
+    view = new DataView(buf, scratch, 16);
+    const aligned = (scratch + 16 + 7) & ~7;
+    u32 = new Uint32Array(buf, aligned, (buf.byteLength - aligned) >>> 2);
+    wasmBuf = hasNodeBuf ? Buffer.from(buf, scratch + 16) : null;
   }
+}
+
+function encodeStringInto(text, offset) {
+  if (!isWellFormedString(text)) throw new TypeError("Unpaired UTF-16 surrogate");
+  if (wasmBuf) return wasmBuf.utf8Write(text, offset);
+  return encoder.encodeInto(text, offset === 0 ? bytes : bytes.subarray(offset)).written;
 }
 
 function write(text) {
   if (typeof text === "string") {
-    const valid = typeof text.isWellFormed === "function"
-      ? text.isWellFormed() : !/[\uD800-\uDFFF]/u.test(text);
-    if (!valid) throw new TypeError("Unpaired UTF-16 surrogate");
     reserve(text.length * 3);
-    return encoder.encodeInto(text, bytes).written;
+    return encodeStringInto(text, 0);
   }
   if (!(text instanceof Uint8Array)) throw new TypeError("Expected a string or Uint8Array");
   reserve(text.byteLength);
@@ -167,7 +177,87 @@ class Estimator {
   tokens(text) { return this.#count(text, false); }
   tokensBatch(texts) {
     const out = [];
-    for (const item of texts) out.push(this.#count(item, false));
+    const batchValid = wasm.tocolo_light_v3_tokens_batch_valid_utf8;
+    const batchChecked = wasm.tocolo_light_v3_tokens_batch;
+    if (typeof batchValid !== "function" || typeof batchChecked !== "function") {
+      for (const item of texts) out.push(this.#count(item, false));
+      return out;
+    }
+    const TILE = 256;
+    const MAX_PAYLOAD = 1 << 20;
+    const tile = [];
+    let tileMaxBytes = 0;
+    let allStrings = true;
+    const flush = () => {
+      const n = tile.length;
+      if (n === 0) return;
+      const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+      const baseAddr = scratch + 16 + baseOff;
+      const ptrsIdx = n * 2;
+      const lensIdx = n * 3;
+      const dataOff = baseOff + n * 16;
+      reserve(dataOff + tileMaxBytes);
+      let pos = dataOff;
+      try {
+        for (let i = 0; i < n; i++) {
+          const item = tile[i];
+          u32[ptrsIdx + i] = scratch + 16 + pos;
+          let written;
+          if (typeof item === "string") {
+            written = encodeStringInto(item, pos);
+          } else {
+            bytes.set(item, pos);
+            written = item.byteLength;
+          }
+          u32[lensIdx + i] = written;
+          pos += written;
+        }
+        const fn = allStrings ? batchValid : batchChecked;
+        const code = fn(
+          this.#id,
+          this.#mode,
+          baseAddr + n * 8,
+          baseAddr + n * 12,
+          n,
+          baseAddr,
+        );
+        if (code) throw new TypeError("Expected valid UTF-8");
+        for (let i = 0; i < n; i++) {
+          out.push(u32[i * 2] + u32[i * 2 + 1] * 4294967296);
+        }
+      } finally {
+        bytes.fill(0, baseOff, pos);
+        tile.length = 0;
+        tileMaxBytes = 0;
+        allStrings = true;
+      }
+    };
+    for (const item of texts) {
+      let maxBytes;
+      let isStr;
+      if (typeof item === "string") {
+        maxBytes = item.length * 3;
+        isStr = true;
+      } else if (item instanceof Uint8Array) {
+        maxBytes = item.byteLength;
+        isStr = false;
+      } else {
+        flush();
+        throw new TypeError("Expected a string or Uint8Array");
+      }
+      if (maxBytes > MAX_PAYLOAD) {
+        flush();
+        out.push(this.#count(item, false));
+        continue;
+      }
+      if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
+        flush();
+      }
+      tile.push(item);
+      tileMaxBytes += maxBytes;
+      if (!isStr) allStrings = false;
+    }
+    flush();
     return out;
   }
   fits(text, maxTokens) {

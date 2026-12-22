@@ -4,6 +4,26 @@ package light
 /*
 #cgo LDFLAGS: -ltocolo_light
 #include "tocolo_light.h"
+static inline int32_t tocolo_light_go_tokens_batch(
+    int32_t id, int32_t mode, const uint8_t *buf,
+    const size_t *lens, size_t count, uint64_t *out) {
+    const uint8_t *ptrs[256];
+    size_t off = 0;
+    size_t pos = 0;
+    while (pos < count) {
+        size_t take = count - pos;
+        if (take > 256) take = 256;
+        for (size_t i = 0; i < take; i++) {
+            ptrs[i] = buf ? buf + off : NULL;
+            off += lens[pos + i];
+        }
+        int32_t status = tocolo_light_v3_tokens_batch(
+            id, mode, ptrs, lens + pos, take, out + pos);
+        if (status < 0) return status;
+        pos += take;
+    }
+    return 0;
+}
 */
 import "C"
 import (
@@ -263,15 +283,73 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 	return out, nil
 }
 
-// TokensBatch estimates token counts across a slice of UTF-8 strings.
+// TokensBatch estimates token counts across a slice of UTF-8 strings using
+// L2-tiled batch scheduling with a single C ABI crossing per tile.
 func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
+	if len(texts) == 0 {
+		return []uint64{}, nil
+	}
 	out := make([]uint64, len(texts))
-	for i, t := range texts {
-		n, err := e.Tokens(t)
-		if err != nil {
-			return nil, err
+	const tileCap = 256
+	const maxBuf = 1 << 20
+	var lens [tileCap]C.size_t
+	buf := make([]byte, 0, 8192)
+	tileStart := 0
+	tileCount := 0
+	flush := func() error {
+		if tileCount == 0 {
+			return nil
 		}
-		out[i] = n
+		var bufPtr *C.uint8_t
+		if len(buf) > 0 {
+			bufPtr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
+		}
+		status := C.tocolo_light_go_tokens_batch(
+			e.id,
+			C.int32_t(e.mode),
+			bufPtr,
+			&lens[0],
+			C.size_t(tileCount),
+			(*C.uint64_t)(unsafe.Pointer(&out[tileStart])),
+		)
+		runtime.KeepAlive(buf)
+		runtime.KeepAlive(&lens)
+		runtime.KeepAlive(out)
+		buf = buf[:0]
+		tileCount = 0
+		if status < 0 {
+			return errors.New("tocolo-light: invalid UTF-8 text")
+		}
+		return nil
+	}
+	for i, t := range texts {
+		if len(t) > maxBuf {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			n, err := e.Tokens(t)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = n
+			tileStart = i + 1
+			continue
+		}
+		if tileCount == tileCap || (tileCount > 0 && len(buf)+len(t) > maxBuf) {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			tileStart = i
+		}
+		if tileCount == 0 {
+			tileStart = i
+		}
+		lens[tileCount] = C.size_t(len(t))
+		buf = append(buf, t...)
+		tileCount++
+	}
+	if err := flush(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

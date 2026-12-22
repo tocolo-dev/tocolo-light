@@ -89,8 +89,19 @@ int main(int argc, char **argv) {
     assert(cks.size() >= 2);
     auto ov_cks = Estimator("gpt-4o").chunks("one two three four five six seven eight", 4, SplitBoundary::word, 2);
     assert(ov_cks.size() > cks.size());
-    std::string_view batch_in[] = {"hello world", "fn main() {}"};
+    std::string_view batch_in[] = {"hello world", "fn main() {}", ""};
     auto batch_out = Estimator("gpt-4o").tokens_batch(batch_in);
-    assert(batch_out.size() == 2 && batch_out[0] == 2);
+    assert(batch_out.size() == 3 && batch_out[0] == 2 && batch_out[2] == 0);
+    std::vector<std::string> many_batch;
+    for (int i = 0; i < 300; ++i)
+        many_batch.push_back(i % 2 == 0 ? "short #" + std::to_string(i) : std::string(400, 'a') + std::to_string(i));
+    auto many_out = Estimator("gpt-4o").tokens_batch(many_batch);
+    assert(many_out.size() == many_batch.size());
+    for (size_t i = 0; i < many_batch.size(); ++i)
+        assert(many_out[i] == Estimator("gpt-4o").tokens(many_batch[i]));
+    invalid([&] {
+        std::string_view bad[] = {"ok", "\xff"};
+        (void)Estimator("gpt-4o").tokens_batch(bad);
+    });
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }
