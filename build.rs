@@ -172,7 +172,7 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool, is_slim
     const PAIRS: usize = 1 << 16;
     let shared = fs::read("src/v3/shared.bin").expect("missing src/v3/shared.bin");
     assert_eq!(&shared[..4], b"TLV3");
-    assert_eq!(u32_le(&shared[4..8]), 4);
+    assert_eq!(u32_le(&shared[4..8]), 5);
     let s4 = u32_le(&shared[8..12]) as usize;
     let s3 = u32_le(&shared[12..16]) as usize;
     let sw = u32_le(&shared[16..20]) as usize;
@@ -193,7 +193,7 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool, is_slim
 
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
-    assert_eq!(u32_le(&fam_raw[4..8]), 4);
+    assert_eq!(u32_le(&fam_raw[4..8]), 5);
     assert_eq!(u32_le(&fam_raw[8..12]) as usize, profiles);
     assert_eq!(u32_le(&fam_raw[12..16]) as usize, s4);
     assert_eq!(u32_le(&fam_raw[16..20]) as usize, s3);

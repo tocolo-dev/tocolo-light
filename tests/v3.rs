@@ -13,7 +13,7 @@ const MODES: [Mode; 5] = [
 ];
 
 /// Independent, un-optimized byte-at-a-time reference oracle for `Mode::Full`
-/// and `Fragment::averaged_tokens`, directly decoding `TLV3` v4 `src/v3/shared.bin`
+/// and `Fragment::averaged_tokens`, directly decoding `TLV3` v5 `src/v3/shared.bin`
 /// and `src/v3/families.bin` (including Universal row 26)!
 struct Oracle {
     four_tags: Vec<u8>,
@@ -26,7 +26,7 @@ impl Oracle {
         let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
         let sh = include_bytes!("../src/v3/shared.bin");
         assert_eq!(&sh[..4], b"TLV3");
-        assert_eq!(u32_le(&sh[4..8]), 4);
+        assert_eq!(u32_le(&sh[4..8]), 5);
         let s4 = u32_le(&sh[8..12]);
         let s3 = u32_le(&sh[12..16]);
         let sw = u32_le(&sh[16..20]);
@@ -36,7 +36,7 @@ impl Oracle {
 
         let fb = include_bytes!("../src/v3/families.bin");
         assert_eq!(&fb[..4], b"TLV3");
-        assert_eq!(u32_le(&fb[4..8]), 4);
+        assert_eq!(u32_le(&fb[4..8]), 5);
         let rows = u32_le(&fb[8..12]);
         assert_eq!(u32_le(&fb[12..16]), s4);
         assert_eq!(u32_le(&fb[16..20]), s3);
@@ -116,9 +116,9 @@ impl Oracle {
         let mut v = i64::from(self.pairs[fi][(x & 0xffff) as usize])
             + i64::from(self.pairs[fi][((x >> 8) & 0xffff) as usize])
             - 128;
-        let h4 = u64::from(x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        let s4 = (h4 >> 48) as usize;
-        if self.four_tags[s4] == (h4 >> 40) as u8 {
+        let h4 = x.wrapping_mul(0x9e37_79b9);
+        let s4 = (h4 >> 16) as usize;
+        if self.four_tags[s4] == (h4 >> 8) as u8 {
             v += i64::from(self.fours[fi][s4]);
         }
         v
@@ -855,11 +855,12 @@ fn fragment_averaged_tokens_and_embedded_runs() {
         }
     }
 
-    // 4. Sampling payloads above 128 KiB (Selective 24 KiB, Balanced 32 KiB).
-    assert_eq!(Mode::Selective.payload(100_000), 8192);
+    // 4. Sampling payloads across medium (`32–128 KiB`) and large (`>= 128 KiB`) tiers.
+    assert_eq!(Mode::Selective.payload(10_000), 4096);
+    assert_eq!(Mode::Selective.payload(100_000), 16_384);
     assert_eq!(Mode::Selective.payload(131_072), 24_576);
     assert_eq!(Mode::Balanced.payload(10_000), 8192);
-    assert_eq!(Mode::Balanced.payload(100_000), 16_384);
+    assert_eq!(Mode::Balanced.payload(100_000), 24_576);
     assert_eq!(Mode::Balanced.payload(131_072), 32_768);
 }
 
@@ -1209,11 +1210,11 @@ fn smart_chunking_boundaries_overlap_tools_fit_and_fmt_write() {
 }
 
 #[test]
-fn tlv3_v4_fourway_swar_table_invariants() {
+fn tlv3_v5_fourway_swar_table_invariants() {
     let u32_le = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
     let sh = include_bytes!("../src/v3/shared.bin");
     assert_eq!(&sh[..4], b"TLV3");
-    assert_eq!(u32_le(&sh[4..8]), 4);
+    assert_eq!(u32_le(&sh[4..8]), 5);
     let s4 = u32_le(&sh[8..12]);
     let s3 = u32_le(&sh[12..16]);
     let sw = u32_le(&sh[16..20]);

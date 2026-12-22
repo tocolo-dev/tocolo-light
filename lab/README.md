@@ -1685,3 +1685,27 @@ catalog after building all the archives individually. The check
 compares every archived file against the current prepared sources,
 including this calibration guide. It rejects any missing or extra
 file. Build outputs and the catalog are local.
+
+### Unified v3 tables (TLV3 v5)
+
+The standalone, zero-dependency Rust trainer [train_v3.rs](train_v3.rs)
+rebuilds the `TLV3` v5 `src/v3/shared.bin` and `src/v3/families.bin` tables
+from the eight v2 calibration splits, boundary starts, agent training rows,
+repeat rates, and existing 4-way `Words128K` index. It uses 32-bit Fibonacci
+hashing (`0x9e37_79b9`) on both `Four64` and `ShortTri32`, all-26 tag
+selection with 32,768 reserved top-frequency 4-grams, and co-adapted
+`ShortTri32` training (`2.5x` on `<=192 B` word misses, `1.5x` on `193..512 B`
+stride-2 rows).
+
+```sh
+rustc --edition 2024 -C opt-level=3 lab/train_v3.rs -o target/train_v3
+target/train_v3 \
+  --v2-dir target/lab/v2 \
+  --boundary-dir target/lab/boundary \
+  --agent-dir "$AGENTLAB_DIR" \
+  --proxy-dir "$ALL26_PROXY_DIR" \
+  --rates "$RATES_BIN" \
+  --words-dir src/v3 \
+  --out-dir src/v3 \
+  --check
+```

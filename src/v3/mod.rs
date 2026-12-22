@@ -69,6 +69,7 @@ const WORD_BUCKET_SHIFT: u32 = 50;
 const WORD_STRIDE: usize = SW / 2;
 const FAM_STRIDE: usize = PAIRS + S4;
 const MULT64: u64 = 0x9e37_79b9_7f4a_7c15;
+const MULT32: u32 = 0x9e37_79b9;
 const SHORT: usize = 128;
 const SHORT_SELECTIVE: usize = 192;
 const SHORT_BALANCED: usize = 256;
@@ -117,11 +118,11 @@ pub enum Mode {
     Fast = 1,
     /// Default sweet spot: `Words128K` + `ShortTri32` on short prompts (`<=512 B`),
     /// exact `Pair2 + Four64` up to 4,103 bytes, then L2-resident grouped sampling
-    /// (`4 KiB` / `8 KiB` / `24 KiB` above 128 KiB) with embedded-run protection.
+    /// (`4 KiB` / `16 KiB` / `24 KiB` above 128 KiB) with embedded-run protection.
     #[default]
     Selective = 4,
-    /// Higher-coverage mode: extends `Words128K` precision to `<=256 B` and doubles
-    /// stratified sampling (`8 KiB` / `16 KiB` / `32 KiB` above 128 KiB) for extra
+    /// Higher-coverage mode: extends `Words128K` precision to `<=256 B` and raises
+    /// stratified sampling (`8 KiB` / `24 KiB` / `32 KiB` above 128 KiB) for extra
     /// accuracy on medium prompts and heterogeneous mega-documents.
     Balanced = 0,
     /// Score `Pair2 + Four64` across every byte (still an estimate; matches [`Stream`]
@@ -162,7 +163,7 @@ impl Mode {
                 if len >= 131_072 {
                     MIX24_BYTES
                 } else {
-                    let cap = if len < 32_768 { 4096 } else { 8192 };
+                    let cap = if len < 32_768 { 4096 } else { 16_384 };
                     if len.saturating_sub(6) / 2 <= cap / 2 {
                         len
                     } else {
@@ -173,13 +174,12 @@ impl Mode {
             Self::Balanced => {
                 if len >= 131_072 {
                     BAL32_BYTES
+                } else if len >= 32_768 {
+                    MIX24_BYTES
+                } else if len.saturating_sub(6) / 2 <= 4096 {
+                    len
                 } else {
-                    let cap = if len < 32_768 { 8192 } else { 16_384 };
-                    if len.saturating_sub(6) / 2 <= cap / 2 {
-                        len
-                    } else {
-                        cap
-                    }
+                    8192
                 }
             }
             Self::Full => len,
@@ -1401,6 +1401,19 @@ pub fn tokens_range_batch_into<S: AsRef<str>>(
 // Low-level tables & inner scoring kernels (100% safe, branchless)
 // =========================================================================
 
+#[inline(always)]
+const fn four_slot_tag(x: u32) -> (usize, u8) {
+    let h = x.wrapping_mul(MULT32);
+    ((h >> 16) as usize, (h >> 8) as u8)
+}
+
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
+#[inline(always)]
+const fn tri_slot_tag(x: u32) -> (usize, u8) {
+    let h = (x & 0xff_ffff).wrapping_mul(MULT32);
+    ((h >> 17) as usize, (h >> 9) as u8)
+}
+
 #[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
 type TriTable<'a> = &'a [u8; S3];
 #[cfg(all(feature = "universal-slim", not(feature = "v3")))]
@@ -1468,12 +1481,12 @@ impl<'a> FamTables<'a> {
     }
 
     /// Tagged `Four64` residual only (without `Pair2`), for deduplicated kernels.
+    /// Hoists the table load unconditionally so LLVM emits branchless `csel`/`cmove`.
     #[inline(always)]
     fn four_res_64(&self, x: u32) -> i64 {
-        let h = u64::from(x).wrapping_mul(MULT64);
-        let slot = (h >> 48) as usize;
-        let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
-        mask & i64::from(self.four[slot] as i8)
+        let (slot, tag) = four_slot_tag(x);
+        let val = i64::from(self.four[slot] as i8);
+        if FOUR_TAGS.0[slot] == tag { val } else { 0 }
     }
 
     /// Stage-1 `Pair2 + Four64` in 1/64 token units WITHOUT subtracting 128.
@@ -1495,10 +1508,10 @@ impl<'a> FamTables<'a> {
     fn pft_raw_64(&self, x: u32, tri: TriTable<'_>) -> i64 {
         #[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
         {
-            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-            let s3 = (h3 >> 49) as usize;
-            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-            self.pf_raw_64(x) + (m3 & i64::from(tri[s3] as i8))
+            let (s3, t3) = tri_slot_tag(x);
+            let v3 = i64::from(tri[s3] as i8);
+            let r3 = if TRI_TAGS.0[s3] == t3 { v3 } else { 0 };
+            self.pf_raw_64(x) + r3
         }
         #[cfg(all(feature = "universal-slim", not(feature = "v3")))]
         {
@@ -1512,10 +1525,10 @@ impl<'a> FamTables<'a> {
     fn ft_res_64(&self, x: u32, tri: TriTable<'_>) -> i64 {
         #[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
         {
-            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-            let s3 = (h3 >> 49) as usize;
-            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-            self.four_res_64(x) + (m3 & i64::from(tri[s3] as i8))
+            let (s3, t3) = tri_slot_tag(x);
+            let v3 = i64::from(tri[s3] as i8);
+            let r3 = if TRI_TAGS.0[s3] == t3 { v3 } else { 0 };
+            self.four_res_64(x) + r3
         }
         #[cfg(all(feature = "universal-slim", not(feature = "v3")))]
         {
@@ -2132,9 +2145,7 @@ fn sample_blocks32(
     const BLOCK: usize = 32;
     const GROUP: usize = 64;
     debug_assert!(count.is_multiple_of(GROUP));
-    let Some(lim) = b.len().checked_sub(BLOCK + 4) else {
-        return 0;
-    };
+    debug_assert!(BLOCK * count + 2 * slack + 6 <= b.len());
     let var_dig = variable_digits(profile);
     let mut s0 = 0i64;
     let mut s1 = 0i64;
@@ -2144,34 +2155,40 @@ fn sample_blocks32(
     for start in (0..count).step_by(GROUP) {
         for (j, row) in keys.iter_mut().enumerate() {
             let i = start + j;
-            let at = (BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1).min(lim);
-            *row = *b[at..at + (BLOCK + 4)].first_chunk().unwrap();
+            let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
+            *row = *b[at..].first_chunk::<36>().unwrap();
         }
         for row in &keys {
-            let b0 = row[0];
-            if b0 < 128
-                && !(var_dig && b0.is_ascii_digit())
-                && row[16] == b0
-                && row[32] == b0
-                && row[..BLOCK + 2].iter().all(|&c| c == b0)
-            {
-                sum4096 += (BLOCK as i64) * i64::from(f.repeat_rate(b0));
-            } else {
-                for lane in (0..BLOCK / 4).step_by(2) {
-                    let w0 = load_u64(row, lane * 4);
-                    let w1 = load_u64(row, lane * 4 + 4);
-                    s0 += f.pf_raw_64(w0 as u32) + f.pf_raw_64(w1 as u32);
-                    s1 += f.pf_raw_64((w0 >> 16) as u32) + f.pf_raw_64((w1 >> 16) as u32);
+            let w0 = load_u64(row, 0);
+            let w4 = load_u64(row, 16);
+            if w0 == w4 {
+                let b0 = w0 as u8;
+                let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
+                if b0 < 128
+                    && !(var_dig && b0.is_ascii_digit())
+                    && w0 == splat
+                    && load_u64(row, 8) == splat
+                    && load_u64(row, 24) == splat
+                    && u16::from_le_bytes([row[32], row[33]]) == splat as u16
+                {
+                    sum4096 += (BLOCK as i64) * i64::from(f.repeat_rate(b0));
+                    continue;
                 }
-                scored_rows += 1;
             }
+            for off in [0usize, 8, 16, 24] {
+                let wa = load_u64(row, off);
+                let wb = load_u64(row, off + 4);
+                s0 += f.pf_raw_64(wa as u32) + f.pf_raw_64(wb as u32);
+                s1 += f.pf_raw_64((wa >> 16) as u32) + f.pf_raw_64((wb >> 16) as u32);
+            }
+            scored_rows += 1;
         }
     }
     let sum64 = s0 + s1 - scored_rows * ((BLOCK as i64 / 2) * 128);
     (sum64 << 6) + sum4096
 }
 
-/// Grouped 64-block staged sampling for 16-byte strata (`mix24` 24 KiB or `Balanced` 32 KiB >= 128 KiB).
+/// Grouped 64-block staged sampling for 16-byte strata (`mix24` 24 KiB or `Balanced` 32 KiB).
 #[inline(never)]
 fn sample_blocks16<const WINDOWS: usize>(
     b: &[u8],
@@ -2185,9 +2202,7 @@ fn sample_blocks16<const WINDOWS: usize>(
     const {
         assert!(WINDOWS.is_multiple_of(GROUP));
     }
-    let Some(lim) = b.len().checked_sub(WIDTH + 4) else {
-        return 0;
-    };
+    debug_assert!(WIDTH * WINDOWS + 2 * slack + 6 <= b.len());
     let var_dig = variable_digits(profile);
     let mut s0 = 0i64;
     let mut s1 = 0i64;
@@ -2196,32 +2211,33 @@ fn sample_blocks16<const WINDOWS: usize>(
     let mut rows = [[0u8; WIDTH + 4]; GROUP];
     let (groups, _) = fractions.as_chunks::<GROUP>();
     for (block, fracs) in groups.iter().enumerate() {
+        let base_off = 1 + block * (GROUP * WIDTH);
         for (j, row) in rows.iter_mut().enumerate() {
-            let i = block * GROUP + j;
-            let extra = frac_even_byte(fracs[j], slack);
-            let at = (1 + WIDTH * i + extra).min(lim);
-            *row = *b[at..at + (WIDTH + 4)].first_chunk().unwrap();
+            let at = base_off + WIDTH * j + frac_even_byte(fracs[j], slack);
+            *row = *b[at..].first_chunk::<20>().unwrap();
         }
         for row in &rows {
-            let b0 = row[0];
-            if b0 < 128
-                && !(var_dig && b0.is_ascii_digit())
-                && row[8] == b0
-                && row[16] == b0
-                && row[..WIDTH + 2].iter().all(|&c| c == b0)
-            {
-                sum4096 += (WIDTH as i64) * i64::from(f.repeat_rate(b0));
-            } else {
-                let w0 = load_u64(row, 0);
-                let w1 = load_u64(row, 4);
-                let w2 = load_u64(row, 8);
-                let w3 = load_u64(row, 12);
-                s0 += f.pf_raw_64(w0 as u32) + f.pf_raw_64(w1 as u32);
-                s1 += f.pf_raw_64((w0 >> 16) as u32) + f.pf_raw_64((w1 >> 16) as u32);
-                s0 += f.pf_raw_64(w2 as u32) + f.pf_raw_64(w3 as u32);
-                s1 += f.pf_raw_64((w2 >> 16) as u32) + f.pf_raw_64((w3 >> 16) as u32);
-                scored_rows += 1;
+            let w0 = load_u64(row, 0);
+            let w2 = load_u64(row, 8);
+            let w3 = load_u64(row, 12);
+            if w0 == w2 {
+                let b0 = w0 as u8;
+                let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
+                if b0 < 128
+                    && !(var_dig && b0.is_ascii_digit())
+                    && w0 == splat
+                    && ((w3 >> 32) as u16) == (splat as u16)
+                {
+                    sum4096 += (WIDTH as i64) * i64::from(f.repeat_rate(b0));
+                    continue;
+                }
             }
+            let w1 = load_u64(row, 4);
+            s0 += f.pf_raw_64(w0 as u32) + f.pf_raw_64(w1 as u32);
+            s1 += f.pf_raw_64((w0 >> 16) as u32) + f.pf_raw_64((w1 >> 16) as u32);
+            s0 += f.pf_raw_64(w2 as u32) + f.pf_raw_64(w3 as u32);
+            s1 += f.pf_raw_64((w2 >> 16) as u32) + f.pf_raw_64((w3 >> 16) as u32);
+            scored_rows += 1;
         }
     }
     let sum64 = s0 + s1 - scored_rows * ((WIDTH as i64 / 2) * 128);
@@ -2340,13 +2356,14 @@ fn score_main_long(text: &str, profile: Profile, balanced: bool) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(6) / 2;
-    if n >= 131_072 {
+    if n >= 131_072 || (balanced && n >= 32_768) {
         if !b[0].is_ascii()
             && let Some(v) = unicode_run(text, profile, false)
         {
             return v;
         }
-        let pairs = if balanced {
+        let use_bal32 = balanced && n >= 131_072;
+        let pairs = if use_bal32 {
             BAL32_BYTES / 2
         } else {
             MIX24_BYTES / 2
@@ -2356,7 +2373,7 @@ fn score_main_long(text: &str, profile: Profile, balanced: bool) -> u64 {
             r.matches(&b[..6])
                 && r.matches(&b[n - 7..])
                 && (0..64).all(|k| {
-                    let at = if balanced {
+                    let at = if use_bal32 {
                         let idx = k * 32;
                         1 + 16 * idx + frac_even_byte(BAL32_FRACTIONS[idx], slack)
                     } else {
@@ -2368,7 +2385,7 @@ fn score_main_long(text: &str, profile: Profile, balanced: bool) -> u64 {
         }) {
             return run_for_profile(r, profile, f, n);
         }
-        let sample4096 = if balanced {
+        let sample4096 = if use_bal32 {
             sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, profile, f)
         } else {
             sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, profile, f)
@@ -2378,11 +2395,11 @@ fn score_main_long(text: &str, profile: Profile, balanced: bool) -> u64 {
         return finish4096(total, n);
     }
     let cap = if balanced {
-        if n < 32_768 { 8192 } else { 16_384 }
+        8192
     } else if n < 32_768 {
         4096
     } else {
-        8192
+        16_384
     };
     let take = cap / 2;
     if body <= take {
@@ -2477,9 +2494,8 @@ mod range_kernel {
         fn add_pf_raw(&self, x: u32, sums: &mut [i64; RANGE_LANES]) {
             let p0 = (x & 0xffff) as usize;
             let p1 = ((x >> 8) & 0xffff) as usize;
-            let h = u64::from(x).wrapping_mul(MULT64);
-            let slot = (h >> 48) as usize;
-            let hit = FOUR_TAGS.0[slot] == (h >> 40) as u8;
+            let (slot, tag) = four_slot_tag(x);
+            let hit = FOUR_TAGS.0[slot] == tag;
             if hit {
                 for k in 0..RANGE_LANES {
                     sums[k] += i64::from(self.pairs[k][p0])
@@ -2524,9 +2540,8 @@ mod range_kernel {
             self.pairs[self.np] = (x & 0xffff) as u16;
             self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
             self.np += 2;
-            let h = u64::from(x).wrapping_mul(MULT64);
-            let slot = (h >> 48) as usize;
-            let hit = usize::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
+            let (slot, tag) = four_slot_tag(x);
+            let hit = usize::from(FOUR_TAGS.0[slot] == tag);
             self.fours[self.nf] = slot as u16;
             self.nf += hit;
             self.steps += 1;
@@ -2654,24 +2669,24 @@ mod range_kernel {
         let mut interior = 0i64;
         for w in win[..len + 2].windows(4) {
             let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-            let h4 = u64::from(x).wrapping_mul(MULT64);
-            let s4 = (h4 >> 48) as usize;
-            let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
-            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-            let s3 = (h3 >> 49) as usize;
-            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-            acc += (m4 & i64::from(ftab[s4] as i8)) + (m3 & i64::from(ttab[s3] as i8));
+            let (s4, t4) = four_slot_tag(x);
+            let v4 = i64::from(ftab[s4] as i8);
+            let r4 = if FOUR_TAGS.0[s4] == t4 { v4 } else { 0 };
+            let (s3, t3) = tri_slot_tag(x);
+            let v3 = i64::from(ttab[s3] as i8);
+            let r3 = if TRI_TAGS.0[s3] == t3 { v3 } else { 0 };
+            acc += r4 + r3;
             interior += i64::from(ptab[((x >> 8) & 0xffff) as usize]);
         }
         let last = &win[len - 1..len + 3];
         let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
-        let h4 = u64::from(x_last).wrapping_mul(MULT64);
-        let s4 = (h4 >> 48) as usize;
-        let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
-        let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
-        let s3 = (h3 >> 49) as usize;
-        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        acc += (m4 & i64::from(ftab[s4] as i8)) + (m3 & i64::from(ttab[s3] as i8));
+        let (s4, t4) = four_slot_tag(x_last);
+        let v4 = i64::from(ftab[s4] as i8);
+        let r4 = if FOUR_TAGS.0[s4] == t4 { v4 } else { 0 };
+        let (s3, t3) = tri_slot_tag(x_last);
+        let v3 = i64::from(ttab[s3] as i8);
+        let r3 = if TRI_TAGS.0[s3] == t3 { v3 } else { 0 };
+        acc += r4 + r3;
         acc + (interior << 1)
     }
 
@@ -2808,27 +2823,23 @@ mod range_kernel {
                 let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
                 int_pairs[ni] = ((x >> 8) & 0xffff) as u16;
                 ni += 1;
-                let h4 = u64::from(x).wrapping_mul(MULT64);
-                let s4 = (h4 >> 48) as usize;
-                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                let (s4, t4) = four_slot_tag(x);
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
                 fb_fours[nf] = s4 as u16;
                 nf += hit4;
-                let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-                let s3 = (h3 >> 49) as usize;
-                let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                let (s3, t3) = tri_slot_tag(x);
+                let hit3 = usize::from(TRI_TAGS.0[s3] == t3);
                 fb_tris[nt] = s3 as u16;
                 nt += hit3;
             }
             let last = &win[len - 1..len + 3];
             let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
-            let h4 = u64::from(x_last).wrapping_mul(MULT64);
-            let s4 = (h4 >> 48) as usize;
-            let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+            let (s4, t4) = four_slot_tag(x_last);
+            let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
             fb_fours[nf] = s4 as u16;
             nf += hit4;
-            let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
-            let s3 = (h3 >> 49) as usize;
-            let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+            let (s3, t3) = tri_slot_tag(x_last);
+            let hit3 = usize::from(TRI_TAGS.0[s3] == t3);
             fb_tris[nt] = s3 as u16;
             nt += hit3;
         };
@@ -2928,14 +2939,12 @@ mod range_kernel {
             pairs[np] = (x & 0xffff) as u16;
             pairs[np + 1] = ((x >> 8) & 0xffff) as u16;
             np += 2;
-            let h4 = u64::from(x).wrapping_mul(MULT64);
-            let s4 = (h4 >> 48) as usize;
-            let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+            let (s4, t4) = four_slot_tag(x);
+            let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
             fours[nf] = s4 as u16;
             nf += hit4;
-            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-            let s3 = (h3 >> 49) as usize;
-            let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+            let (s3, t3) = tri_slot_tag(x);
+            let hit3 = usize::from(TRI_TAGS.0[s3] == t3);
             tri_hits[nt] = s3 as u16;
             nt += hit3;
         };
@@ -3194,9 +3203,7 @@ mod range_kernel {
     ) -> [i64; RANGE_LANES] {
         const BLOCK: usize = 32;
         const GROUP: usize = 64;
-        let Some(lim) = b.len().checked_sub(BLOCK + 4) else {
-            return [0; RANGE_LANES];
-        };
+        debug_assert!(BLOCK * count + 2 * slack + 6 <= b.len());
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
         let mut batch = PfBatch::new();
@@ -3204,28 +3211,34 @@ mod range_kernel {
         for start in (0..count).step_by(GROUP) {
             for (j, row) in keys.iter_mut().enumerate() {
                 let i = start + j;
-                let at = (BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1).min(lim);
-                *row = *b[at..at + (BLOCK + 4)].first_chunk().unwrap();
+                let at = BLOCK * i + (paired_offset(2 * slack, i, count) & !1) + 1;
+                *row = *b[at..].first_chunk::<36>().unwrap();
             }
             for row in &keys {
-                let b0 = row[0];
-                if b0 < 128
-                    && row[16] == b0
-                    && row[32] == b0
-                    && row[..BLOCK + 2].iter().all(|&c| c == b0)
-                {
-                    for (k, s) in sum4096.iter_mut().enumerate() {
-                        *s += (BLOCK as i64) * i64::from(RangeTables::repeat_rate(k, b0));
+                let w0 = load_u64(row, 0);
+                let w4 = load_u64(row, 16);
+                if w0 == w4 {
+                    let b0 = w0 as u8;
+                    let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
+                    if b0 < 128
+                        && w0 == splat
+                        && load_u64(row, 8) == splat
+                        && load_u64(row, 24) == splat
+                        && u16::from_le_bytes([row[32], row[33]]) == splat as u16
+                    {
+                        for (k, s) in sum4096.iter_mut().enumerate() {
+                            *s += (BLOCK as i64) * i64::from(RangeTables::repeat_rate(k, b0));
+                        }
+                        continue;
                     }
-                } else {
-                    if batch.steps as usize + (BLOCK / 2) > BATCH_STEPS {
-                        batch.flush(rt, &mut sum64);
-                    }
-                    for lane in 0..BLOCK / 4 {
-                        let w = load_u64(row, lane * 4);
-                        batch.push(w as u32);
-                        batch.push((w >> 16) as u32);
-                    }
+                }
+                if batch.steps as usize + (BLOCK / 2) > BATCH_STEPS {
+                    batch.flush(rt, &mut sum64);
+                }
+                for lane in 0..BLOCK / 4 {
+                    let w = load_u64(row, lane * 4);
+                    batch.push(w as u32);
+                    batch.push((w >> 16) as u32);
                 }
             }
         }
@@ -3242,41 +3255,44 @@ mod range_kernel {
     ) -> [i64; RANGE_LANES] {
         const WIDTH: usize = 16;
         const GROUP: usize = 64;
-        let Some(lim) = b.len().checked_sub(WIDTH + 4) else {
-            return [0; RANGE_LANES];
-        };
+        debug_assert!(WIDTH * WINDOWS + 2 * slack + 6 <= b.len());
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
         let mut batch = PfBatch::new();
         let mut rows = [[0u8; WIDTH + 4]; GROUP];
         let (groups, _) = fractions.as_chunks::<GROUP>();
         for (block, fracs) in groups.iter().enumerate() {
+            let base_off = 1 + block * (GROUP * WIDTH);
             for (j, row) in rows.iter_mut().enumerate() {
-                let i = block * GROUP + j;
-                let extra = frac_even_byte(fracs[j], slack);
-                let at = (1 + WIDTH * i + extra).min(lim);
-                *row = *b[at..at + (WIDTH + 4)].first_chunk().unwrap();
+                let at = base_off + WIDTH * j + frac_even_byte(fracs[j], slack);
+                *row = *b[at..].first_chunk::<20>().unwrap();
             }
             for row in &rows {
-                let b0 = row[0];
-                if b0 < 128
-                    && row[8] == b0
-                    && row[16] == b0
-                    && row[..WIDTH + 2].iter().all(|&c| c == b0)
-                {
-                    for (k, s) in sum4096.iter_mut().enumerate() {
-                        *s += (WIDTH as i64) * i64::from(RangeTables::repeat_rate(k, b0));
-                    }
-                } else {
-                    if batch.steps as usize + (WIDTH / 2) > BATCH_STEPS {
-                        batch.flush(rt, &mut sum64);
-                    }
-                    for lane in 0..WIDTH / 4 {
-                        let w = load_u64(row, lane * 4);
-                        batch.push(w as u32);
-                        batch.push((w >> 16) as u32);
+                let w0 = load_u64(row, 0);
+                let w2 = load_u64(row, 8);
+                let w3 = load_u64(row, 12);
+                if w0 == w2 {
+                    let b0 = w0 as u8;
+                    let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
+                    if b0 < 128 && w0 == splat && ((w3 >> 32) as u16) == (splat as u16) {
+                        for (k, s) in sum4096.iter_mut().enumerate() {
+                            *s += (WIDTH as i64) * i64::from(RangeTables::repeat_rate(k, b0));
+                        }
+                        continue;
                     }
                 }
+                if batch.steps as usize + (WIDTH / 2) > BATCH_STEPS {
+                    batch.flush(rt, &mut sum64);
+                }
+                let w1 = load_u64(row, 4);
+                batch.push(w0 as u32);
+                batch.push((w0 >> 16) as u32);
+                batch.push(w1 as u32);
+                batch.push((w1 >> 16) as u32);
+                batch.push(w2 as u32);
+                batch.push((w2 >> 16) as u32);
+                batch.push(w3 as u32);
+                batch.push((w3 >> 16) as u32);
             }
         }
         batch.flush(rt, &mut sum64);
@@ -3311,13 +3327,14 @@ mod range_kernel {
         let b = text.as_bytes();
         let n = b.len();
         let body = n.saturating_sub(6) / 2;
-        if n >= 131_072 {
+        if n >= 131_072 || (balanced && n >= 32_768) {
             if !b[0].is_ascii()
                 && let Some(v) = range_unicode_run(text, false)
             {
                 return v;
             }
-            let pairs = if balanced {
+            let use_bal32 = balanced && n >= 131_072;
+            let pairs = if use_bal32 {
                 BAL32_BYTES / 2
             } else {
                 MIX24_BYTES / 2
@@ -3327,7 +3344,7 @@ mod range_kernel {
                 r.matches(&b[..6])
                     && r.matches(&b[n - 7..])
                     && (0..64).all(|k| {
-                        let at = if balanced {
+                        let at = if use_bal32 {
                             let idx = k * 32;
                             1 + 16 * idx + frac_even_byte(BAL32_FRACTIONS[idx], slack)
                         } else {
@@ -3339,7 +3356,7 @@ mod range_kernel {
             }) {
                 return range_run_all(r, n);
             }
-            let sample4096 = if balanced {
+            let sample4096 = if use_bal32 {
                 range_sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, rt)
             } else {
                 range_sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, rt)
@@ -3352,11 +3369,11 @@ mod range_kernel {
             });
         }
         let cap = if balanced {
-            if n < 32_768 { 8192 } else { 16_384 }
+            8192
         } else if n < 32_768 {
             4096
         } else {
-            8192
+            16_384
         };
         let take = cap / 2;
         if body <= take {
@@ -3547,27 +3564,23 @@ mod range_kernel {
                     let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
                     self.int_pairs[self.ni] = ((x >> 8) & 0xffff) as u16;
                     self.ni += 1;
-                    let h4 = u64::from(x).wrapping_mul(MULT64);
-                    let s4 = (h4 >> 48) as usize;
-                    let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                    let (s4, t4) = four_slot_tag(x);
+                    let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
                     self.fb_fours[self.nf] = s4 as u16;
                     self.nf += hit4;
-                    let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-                    let s3 = (h3 >> 49) as usize;
-                    let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                    let (s3, t3) = tri_slot_tag(x);
+                    let hit3 = usize::from(TRI_TAGS.0[s3] == t3);
                     self.fb_tris[self.nt] = s3 as u16;
                     self.nt += hit3;
                 }
                 let last = &win[len - 1..len + 3];
                 let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
-                let h4 = u64::from(x_last).wrapping_mul(MULT64);
-                let s4 = (h4 >> 48) as usize;
-                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                let (s4, t4) = four_slot_tag(x_last);
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
                 self.fb_fours[self.nf] = s4 as u16;
                 self.nf += hit4;
-                let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
-                let s3 = (h3 >> 49) as usize;
-                let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                let (s3, t3) = tri_slot_tag(x_last);
+                let hit3 = usize::from(TRI_TAGS.0[s3] == t3);
                 self.fb_tris[self.nt] = s3 as u16;
                 self.nt += hit3;
             };
@@ -3785,14 +3798,12 @@ mod range_kernel {
                 self.pairs[self.np] = (x & 0xffff) as u16;
                 self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
                 self.np += 2;
-                let h4 = u64::from(x).wrapping_mul(MULT64);
-                let s4 = (h4 >> 48) as usize;
-                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                let (s4, t4) = four_slot_tag(x);
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
                 self.fours[self.nf] = s4 as u16;
                 self.nf += hit4;
-                let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-                let s3 = (h3 >> 49) as usize;
-                let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                let (s3, t3) = tri_slot_tag(x);
+                let hit3 = usize::from(TRI_TAGS.0[s3] == t3);
                 self.tris[self.nt] = s3 as u16;
                 self.nt += hit3;
             };
@@ -4039,9 +4050,8 @@ mod range_kernel {
                 self.pairs[self.np] = (x & 0xffff) as u16;
                 self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
                 self.np += 2;
-                let h4 = u64::from(x).wrapping_mul(MULT64);
-                let s4 = (h4 >> 48) as usize;
-                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                let (s4, t4) = four_slot_tag(x);
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == t4);
                 self.fours[self.nf] = s4 as u16;
                 self.nf += hit4;
             };
