@@ -105,12 +105,15 @@ impl Family {
         let (provider, stem) = if let Some((prefix, rest)) = s.rsplit_once('/') {
             let prov = prefix.rsplit_once('/').map_or(prefix, |(_, p)| p);
             (prov, rest)
-        } else if let Some((prefix, rest)) = s.split_once('.')
-            && provider_group(prefix).is_some()
-        {
-            (prefix, rest)
         } else {
-            ("", s)
+            let dotted = strip_bedrock_region(s);
+            if let Some((prefix, rest)) = dotted.split_once('.')
+                && provider_group(prefix).is_some()
+            {
+                (prefix, rest)
+            } else {
+                ("", s)
+            }
         };
         if stem.is_empty() {
             return None;
@@ -320,6 +323,23 @@ fn has_token_prefix_ci(s: &str, prefix: &str) -> bool {
         )
 }
 
+fn strip_bedrock_region(s: &str) -> &str {
+    if let Some((region, rest)) = s.split_once('.')
+        && (region.eq_ignore_ascii_case("us")
+            || region.eq_ignore_ascii_case("eu")
+            || region.eq_ignore_ascii_case("ap")
+            || region.eq_ignore_ascii_case("ca")
+            || region.eq_ignore_ascii_case("sa")
+            || region.eq_ignore_ascii_case("me")
+            || region.eq_ignore_ascii_case("af")
+            || region.eq_ignore_ascii_case("global"))
+    {
+        rest
+    } else {
+        s
+    }
+}
+
 fn provider_group(provider: &str) -> Option<u8> {
     if provider.eq_ignore_ascii_case("openai") {
         Some(0)
@@ -401,7 +421,10 @@ fn match_stem_loose(stem: &str) -> Option<(Family, u8)> {
         (3, 1) // claude-modern
     } else if starts_with_ci(stem, "gemini-embedding") {
         (24, 2) // gemma2
-    } else if starts_with_ci(stem, "gemini-3.1-pro") || starts_with_ci(stem, "gemini-3.5") {
+    } else if starts_with_ci(stem, "gemini-3.1-pro")
+        || starts_with_ci(stem, "gemini-3.1-flash-lite")
+        || starts_with_ci(stem, "gemini-3.5")
+    {
         (5, 2) // gemma4
     } else if starts_with_ci(stem, "gemini-1")
         || starts_with_ci(stem, "gemini-2")

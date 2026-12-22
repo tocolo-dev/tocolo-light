@@ -4664,6 +4664,9 @@ impl Stream {
         if prefix.is_empty() != (known_tokens == 0) || known_tokens > prefix.len() as u64 {
             return None;
         }
+        if prefix.is_empty() {
+            return Some(Self::from_profile(profile));
+        }
         Some(Self {
             profile,
             units: i128::from(known_tokens) * 64,

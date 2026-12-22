@@ -1597,3 +1597,124 @@ fn raw_stream_and_fragment_fuzz_never_panics() {
         }
     }
 }
+
+#[test]
+fn wave6_resume_empty_bedrock_loose_and_range_batch_all_regimes() {
+    // 1. resume("", 0) matches stream() bit-for-bit even on uniform runs.
+    for model in ["universal", "o200k", "claude-modern", "glm5"] {
+        let est = Estimator::new(model).unwrap();
+        for run in ["a".repeat(1000), "0123456789".repeat(100), "🚀".repeat(500)] {
+            let mut s1 = est.stream();
+            let mut s2 = est.resume("", 0).unwrap();
+            assert_eq!(s1.push(&run), s2.push(&run));
+            assert_eq!(s1.tokens(), est.with_mode(Mode::Full).tokens(&run));
+            assert_eq!(s2.tokens(), est.with_mode(Mode::Full).tokens(&run));
+        }
+    }
+
+    // 2. Bedrock cross-region prefixes, OpenRouter suffixes, and gemini-3.1-flash-lite.
+    assert_eq!(
+        Estimator::for_model("us.anthropic.claude-opus-4-7-v1:0")
+            .profile()
+            .name(),
+        "claude-modern"
+    );
+    assert_eq!(
+        Estimator::for_model("global.anthropic.claude-sonnet-4-6-v1:0")
+            .profile()
+            .name(),
+        "claude-legacy"
+    );
+    assert_eq!(
+        Estimator::for_model("eu.meta.llama4-scout-17b-instruct-v1:0")
+            .profile()
+            .name(),
+        "llama4"
+    );
+    assert_eq!(
+        Estimator::for_model("openai/gpt-4o:free").profile().name(),
+        "o200k"
+    );
+    assert_eq!(
+        Estimator::for_model("google/gemini-3.1-flash-lite-001")
+            .profile()
+            .name(),
+        "gemma4"
+    );
+    // Contradictory Bedrock region + provider still falls back to Universal.
+    assert_eq!(
+        Estimator::for_model("us.anthropic.gpt-4o-v1:0")
+            .profile()
+            .name(),
+        "universal"
+    );
+
+    // 3. prefix_within_tokens fast-path (>=32 tokens) matches exact Full invariant across UTF-8 & cliffs.
+    let cliff_doc = format!(
+        "Intro sentence. {} {} {} {}",
+        "日本語テスト🚀".repeat(80),
+        "a".repeat(500),
+        "fn main() { println!(\"hello world\"); }\n".repeat(40),
+        "0123456789".repeat(60)
+    );
+    for model in ["universal", "o200k", "claude-modern", "glm5"] {
+        let est = Estimator::new(model).unwrap();
+        let full = est.with_mode(Mode::Full);
+        for budget in [32u64, 48, 64, 128, 256, 512, 1024] {
+            let cut = est.prefix_within_tokens(&cliff_doc, budget);
+            assert!(cliff_doc.is_char_boundary(cut));
+            assert!(
+                full.tokens(&cliff_doc[..cut]) <= budget,
+                "{model} budget={budget} cut={cut}"
+            );
+            if cut < cliff_doc.len() {
+                let next = cliff_doc.ceil_char_boundary(cut + 1);
+                // If within budget it could only be after a >16 B dip; normally next exceeds budget.
+                assert!(full.tokens(&cliff_doc[..next]) > budget || cliff_doc.len() - cut <= 16);
+            }
+        }
+    }
+
+    // 4. tokens_range_batch_into is 100% bit-exact with tokens_range_with_mode across all 5 modes & length regimes.
+    let base = "The quick brown fox jumps over 123 lazy dogs! 中文🚀 fn main() {}\n";
+    let mut docs: Vec<String> = Vec::new();
+    for target in [
+        0usize, 1, 16, 128, 129, 192, 193, 256, 257, 512, 513, 4096, 4097, 8192, 8193, 32768,
+        131072, 140000,
+    ] {
+        if target == 0 {
+            docs.push(String::new());
+        } else {
+            let mut s = base.repeat(target / base.len() + 2);
+            let cut = s.floor_char_boundary(target);
+            s.truncate(cut);
+            docs.push(s);
+        }
+    }
+    let mut batch_out = vec![
+        v3::TokenRange {
+            low: 0,
+            median: 0,
+            high: 0,
+        };
+        docs.len()
+    ];
+    for mode in [
+        Mode::Tiny,
+        Mode::Fast,
+        Mode::Selective,
+        Mode::Balanced,
+        Mode::Full,
+    ] {
+        let written = v3::tokens_range_batch_into(&docs, mode, &mut batch_out);
+        assert_eq!(written, docs.len());
+        for (i, doc) in docs.iter().enumerate() {
+            assert_eq!(
+                batch_out[i],
+                v3::tokens_range_with_mode(doc, mode),
+                "mode={mode:?} doc_len={}",
+                doc.len()
+            );
+        }
+    }
+}
