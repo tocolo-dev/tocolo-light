@@ -120,6 +120,15 @@ public final class JavaContract {
         check(rngMany.length == many.size());
         for (int i = 0; i < many.size(); i++) check(rngMany[i].equals(Estimator.tokensRange(many.get(i))));
         invalid(() -> Estimator.tokensRangeBatch(java.util.List.of("ok", "\ud800")));
+        invalid(() -> est.chunks("\ud800", 0));
+        try {
+            est.chatTokens(null);
+            throw new AssertionError("null chatTokens should throw NPE");
+        } catch (NullPointerException expected) {}
+        try {
+            new Estimator.Media("google/gemini-3-flash-preview").audio(Long.MAX_VALUE, 1);
+            throw new AssertionError("media overflow should throw ArithmeticException");
+        } catch (ArithmeticException expected) {}
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }

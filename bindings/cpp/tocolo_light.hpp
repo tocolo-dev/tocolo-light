@@ -154,18 +154,26 @@ public:
         int32_t status = tocolo_light_v3_prefix_within_tokens_at(
             id_, reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens,
             static_cast<int32_t>(boundary), &cut);
-        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
         return text.substr(0, static_cast<size_t>(cut));
     }
     std::vector<std::string_view> chunks(
         std::string_view text, uint64_t max_tokens,
         SplitBoundary boundary = SplitBoundary::char_boundary,
         uint64_t overlap_tokens = 0) const {
-        std::vector<std::string_view> out;
-        if (max_tokens == 0 || text.empty()) return out;
-        uint64_t eff_overlap = overlap_tokens < max_tokens ? overlap_tokens : max_tokens - 1;
         const int32_t bcode = static_cast<int32_t>(boundary);
+        if (bcode < TOCOLO_LIGHT_SPLIT_CHAR || bcode > TOCOLO_LIGHT_SPLIT_PARAGRAPH)
+            throw std::invalid_argument("Invalid split boundary");
+        std::vector<std::string_view> out;
+        if (text.empty()) return out;
         const uint8_t *base = reinterpret_cast<const uint8_t *>(text.data());
+        if (max_tokens == 0) {
+            uint64_t raw_cut = 0;
+            if (tocolo_light_v3_prefix_within_tokens_at(id_, base, text.size(), 0, bcode, &raw_cut) < 0)
+                throw std::invalid_argument("Invalid UTF-8 text or split boundary");
+            return out;
+        }
+        uint64_t eff_overlap = overlap_tokens < max_tokens ? overlap_tokens : max_tokens - 1;
         size_t pos = 0;
         while (pos < text.size()) {
             size_t rem_len = text.size() - pos;

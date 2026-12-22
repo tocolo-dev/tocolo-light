@@ -358,9 +358,10 @@ public final class Estimator {
         if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
         if (overlapTokens < 0) throw new IllegalArgumentException("overlapTokens must be non-negative");
         List<String> out = new ArrayList<>();
-        if (maxTokens == 0 || text.isEmpty()) return out;
-        long effOverlap = Math.min(overlapTokens, maxTokens - 1);
+        if (text.isEmpty()) return out;
         Utf8 full = encode(text);
+        if (maxTokens == 0) return out;
+        long effOverlap = Math.min(overlapTokens, maxTokens - 1);
         int total = full.length();
         byte[] raw = full.data();
         long[] cut = new long[1];
@@ -418,6 +419,7 @@ public final class Estimator {
     }
 
     public long chatTokens(Iterable<Message> messages) {
+        Objects.requireNonNull(messages);
         ChatOverhead oh = chatOverhead();
         java.util.HashMap<String, Long> roleCache = new java.util.HashMap<>(4);
         List<String> parts = new ArrayList<>();
@@ -551,8 +553,12 @@ public final class Estimator {
         public String profile() { return profile; }
 
         private static MediaCounts check(int status, long[] raw) {
+            if (status == -7) throw new ArithmeticException("Media token count overflow");
             if (status != 0) throw new IllegalArgumentException("Unsupported or invalid media request");
-            return new MediaCounts(raw[0], raw[1], raw[2], (raw[3] & 0xffL) != 0);
+            if (raw[0] < 0 || raw[1] < 0 || raw[2] < 0)
+                throw new ArithmeticException("Media token count overflow");
+            Math.addExact(Math.addExact(raw[0], raw[1]), raw[2]);
+            return new MediaCounts(raw[0], raw[1], raw[2], raw[3] != 0);
         }
 
         public MediaCounts image(int width, int height) { return image(width, height, Detail.AUTO); }
@@ -686,6 +692,7 @@ public final class Estimator {
         }
 
         public long splice(String insert, Fragment suffix) {
+            Objects.requireNonNull(suffix);
             return join(prepare(id, family, insert)).join(suffix).tokens();
         }
 

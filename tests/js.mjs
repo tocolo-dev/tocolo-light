@@ -228,6 +228,30 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(aud.audio, 750);
   assert.equal(aud.clippedAudio, true);
   assert.throws(() => new lib.MediaEstimator("o200k"), RangeError);
+  // Wave 4 regressions: 4 KiB window-boundary lookahead parity for truncate() and chunks()
+  const winDoc = "a".repeat(4096) + "\n\n" + "next paragraph ".repeat(100);
+  for (const boundary of ["char", "word", "line", "paragraph"]) {
+    const cut = o.prefixWithinTokens(winDoc, 511, boundary);
+    const expected = Buffer.from(winDoc, "utf8").subarray(0, cut).toString("utf8");
+    assert.equal(o.truncate(winDoc, 511, boundary), expected);
+    const firstChunk = [...o.chunks(winDoc, 511, { boundary })][0];
+    assert.equal(firstChunk, expected);
+  }
+  // Wave 4 regressions: fitMessages must not crash on invalid UTF-8 / bad name in dropped older turns
+  const dropPlan = o.fitMessages([
+    { role: "system", content: "hi" },
+    { role: "user", content: new Uint8Array([0xff, 0xfe]) },
+    { role: "user", content: "word ".repeat(50) },
+  ], 60, 1);
+  assert.equal(dropPlan.keptLeading, 1);
+  assert.equal(dropPlan.droppedCount, 2);
+  const dropNamePlan = o.fitMessages([
+    { role: "system", content: "hi" },
+    { role: "user", content: "old", name: 12345 },
+    { role: "user", content: "word ".repeat(50) },
+  ], 60, 1);
+  assert.equal(dropNamePlan.keptLeading, 1);
+  assert.equal(dropNamePlan.droppedCount, 2);
 }
 // Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
 // matches full universal bit-for-bit across all modes & lengths!

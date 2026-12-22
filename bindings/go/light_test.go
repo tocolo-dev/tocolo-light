@@ -298,4 +298,10 @@ func TestUnified(t *testing.T) {
 	if err != nil || c4o.Image != 765 {
 		t.Fatalf("gpt-4o 1024x1024 high: %+v %v", c4o, err)
 	}
+	if _, err := e.ChunksWith("\xff", 0, 0, SplitChar); err == nil {
+		t.Fatal("expected invalid UTF-8 error for zero-budget ChunksWith")
+	}
+	if _, err := e.ChunksWith("hello", 0, 0, SplitBoundary(99)); err == nil {
+		t.Fatal("expected invalid split boundary error for zero-budget ChunksWith")
+	}
 }

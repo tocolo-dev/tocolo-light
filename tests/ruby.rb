@@ -120,4 +120,25 @@ raise "empty range batch failed" unless TocoloLight.tokens_range_batch([]).empty
 raise "multi-tile range batch failed" unless TocoloLight.tokens_range_batch(many) == many.map { |s| TocoloLight.tokens_range(s) }
 invalid { TocoloLight.tokens_range_batch(["ok", "\xff"]) }
 invalid { TocoloLight.tokens_range_batch(["ok"], mode: :other) }
+# Wave 4 regressions: invalid UTF-8 on zero-budget chunks, non-Hash messages/tools, scalar JSON params
+invalid { o.chunks("\xff", 0) }
+begin
+  o.chat_tokens([nil])
+  raise "nil message should raise TypeError"
+rescue TypeError
+  # expected
+end
+begin
+  o.tools_tokens([nil])
+  raise "nil tool should raise TypeError"
+rescue TypeError
+  # expected
+end
+begin
+  o.fit_messages([nil], 100)
+  raise "nil fit message should raise TypeError"
+rescue TypeError
+  # expected
+end
+raise "scalar tool params failed" unless o.tools_tokens([{ name: "ping", parameters: true }]) > 0
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

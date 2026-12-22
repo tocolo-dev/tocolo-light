@@ -294,13 +294,53 @@ for bad in [
     lambda: v3_o.resume("", 1),
     lambda: v3_o.resume(b"\xff", 1),
     lambda: f_sys.join(v3_o.prepare("wrong family")),
+    lambda: list(v3_o.chunks("\ud800", 0)),
 ]:
     try:
         bad()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, UnicodeEncodeError):
         pass
     else:
         raise AssertionError("Invalid unified input accepted")
+
+# Wave 4 regressions: generator input & dropped invalid turns parity between abi3 and portable
+gen_plan = v3_o.fit_messages(
+    ({"role": "user", "content": f"msg {i}"} for i in range(5)),
+    200,
+    keep_leading=1,
+)
+assert gen_plan.kept_count == 5 and gen_plan.dropped_count == 0
+drop_bytes_plan = v3_o.fit_messages(
+    [
+        {"role": "system", "content": "hi"},
+        {"role": "user", "content": b"\xff\xfe"},
+        {"role": "user", "content": "word " * 50},
+    ],
+    60,
+    keep_leading=1,
+)
+assert drop_bytes_plan.kept_leading == 1 and drop_bytes_plan.dropped_count == 2
+drop_name_plan = v3_o.fit_messages(
+    [
+        {"role": "system", "content": "hi"},
+        {"role": "user", "content": "old", "name": 12345},
+        {"role": "user", "content": "word " * 50},
+    ],
+    60,
+    keep_leading=1,
+)
+assert drop_name_plan.kept_leading == 1 and drop_name_plan.dropped_count == 2
+if light._accelerator is not None:
+    for neg_call in [
+        lambda: light._accelerator.fit_messages_v3(0, 4, [{"role": "user", "content": "hi"}], -5, 1),
+        lambda: light._accelerator.fit_messages_v3(0, 4, [{"role": "user", "content": "hi"}], 100, -(1 << 100)),
+    ]:
+        try:
+            neg_call()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Direct accelerator accepted negative fit_messages argument")
 
 backend = "abi3" if light._accelerator else "portable"
 print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")

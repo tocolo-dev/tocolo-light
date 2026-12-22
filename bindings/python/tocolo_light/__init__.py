@@ -741,16 +741,22 @@ class Estimator:
             raise ValueError("overlap_tokens must be a non-negative integer")
         if boundary not in _BOUNDARIES:
             raise ValueError("boundary must be char, word, line, or paragraph")
-        if max_tokens == 0 or not text:
+        if not text:
+            return
+        is_ascii = text.isascii()
+        if not is_ascii:
+            raw_check = str.encode(text)
+        else:
+            raw_check = None
+        if max_tokens == 0:
             return
         max_tokens = min(max_tokens, 0xFFFFFFFFFFFFFFFF)
         overlap_tokens = min(overlap_tokens, 0xFFFFFFFFFFFFFFFF)
         b_id = _BOUNDARIES.index(boundary)
         eff_overlap = min(overlap_tokens, max(0, max_tokens - 1))
-        is_ascii = text.isascii()
 
         if _accelerator is not None:
-            raw = None if is_ascii else str.encode(text)
+            raw = raw_check
             total = len(text) if is_ascii else len(raw)
             pos = 0
             while pos < total:
@@ -783,7 +789,7 @@ class Estimator:
             return
 
         # Pure ctypes zero-copy O(N) path (borrows CPython's UTF-8 buffer directly).
-        raw = None if is_ascii else str.encode(text)
+        raw = raw_check
         total = len(text) if is_ascii else len(raw)
         pos = 0
         cut_out = _c.c_uint64()
@@ -1088,7 +1094,7 @@ class Estimator:
 
     def fit_messages(
         self,
-        messages: list[Mapping[str, object] | tuple[str, str]],
+        messages: Iterable[Mapping[str, object] | tuple[str, str]],
         max_tokens: int,
         *,
         keep_leading: int = 1,
@@ -1118,7 +1124,8 @@ class Estimator:
                 kept_count=kc,
                 total_tokens=tot,
             )
-        n = len(messages)
+        seq = messages if isinstance(messages, (list, tuple)) else list(messages)
+        n = len(seq)
         if n == 0:
             return FitPlan(0, 0, 0, 0, 0, 0)
         per_msg, per_name, primer = self.chat_overhead()
@@ -1161,7 +1168,7 @@ class Estimator:
         total = 0
         kept_leading = 0
         for i in range(pinned):
-            cost = msg_cost(messages[i])
+            cost = msg_cost(seq[i])
             nxt = (primer + cost) if kept_leading == 0 else (total + cost)
             if nxt > max_tokens:
                 break
@@ -1174,43 +1181,72 @@ class Estimator:
             stopped = False
             while hi > pinned and not stopped:
                 lo = max(pinned, hi - chunk)
-                parts: list[str | bytes] = []
+                parts: list[str] = []
                 base_costs: list[int] = []
                 part_counts: list[int] = []
-                invalid_err: Exception | None = None
+                batch_ok = True
                 for i in range(hi - 1, lo - 1, -1):
-                    m = messages[i]
+                    m = seq[i]
                     p0 = len(parts)
-                    try:
-                        if isinstance(m, dict):
+                    if isinstance(m, dict):
+                        role = m.get("role")
+                        content = m.get("content")
+                        name = m.get("name")
+                    elif isinstance(m, Mapping):
+                        try:
                             role = m.get("role")
                             content = m.get("content")
                             name = m.get("name")
-                        elif isinstance(m, Mapping):
-                            role = m.get("role")
-                            content = m.get("content")
-                            name = m.get("name")
-                        elif isinstance(m, tuple) and len(m) in (2, 3):
-                            role, content = m[0], m[1]
-                            name = m[2] if len(m) == 3 else None
-                        else:
-                            raise TypeError(
-                                "Each message must be a mapping or (role, content) tuple"
-                            )
-                        if role is None:
-                            role = ""
-                        rt = role_cache.get(role)
-                        if rt is None:
+                        except Exception:
+                            batch_ok = False
+                            break
+                    elif isinstance(m, tuple) and len(m) in (2, 3):
+                        role, content = m[0], m[1]
+                        name = m[2] if len(m) == 3 else None
+                    else:
+                        batch_ok = False
+                        break
+                    if role is None:
+                        role = ""
+                    if not isinstance(role, str):
+                        batch_ok = False
+                        break
+                    rt = role_cache.get(role)
+                    if rt is None:
+                        try:
                             rt = tok(role)
-                            role_cache[role] = rt
-                        base = per_msg + rt
-                        _push_content_parts(content, parts, False)
-                        if name is not None:
-                            base += per_name
-                            parts.append(name)
-                    except Exception as exc:
+                        except Exception:
+                            batch_ok = False
+                            break
+                        role_cache[role] = rt
+                    base = per_msg + rt
+                    fast = True
+                    if content is not None:
+                        if isinstance(content, str):
+                            if not content.isascii():
+                                try:
+                                    str.encode(content)
+                                except UnicodeEncodeError:
+                                    fast = False
+                            if fast:
+                                parts.append(content)
+                        else:
+                            fast = False
+                    if fast and name is not None:
+                        if isinstance(name, str):
+                            if not name.isascii():
+                                try:
+                                    str.encode(name)
+                                except UnicodeEncodeError:
+                                    fast = False
+                            if fast:
+                                base += per_name
+                                parts.append(name)
+                        else:
+                            fast = False
+                    if not fast:
                         del parts[p0:]
-                        invalid_err = exc
+                        batch_ok = False
                         break
                     part_counts.append(len(parts) - p0)
                     base_costs.append(base)
@@ -1227,8 +1263,15 @@ class Estimator:
                         break
                     total = nxt
                     drop_end = hi - 1 - k
-                if not stopped and invalid_err is not None:
-                    raise invalid_err
+                if not stopped and not batch_ok:
+                    for idx in range(hi - 1 - len(base_costs), lo - 1, -1):
+                        cost = msg_cost(seq[idx])
+                        nxt = (primer + cost) if total == 0 else (total + cost)
+                        if nxt > max_tokens:
+                            stopped = True
+                            break
+                        total = nxt
+                        drop_end = idx
                 hi = lo
                 if chunk < 32:
                     chunk <<= 1

@@ -129,5 +129,7 @@ int main(int argc, char **argv) {
         (void)tokens_range_batch(bad);
     });
     invalid([&] { (void)Estimator("gpt-4o").fits("\xff\xfe", 100); });
+    invalid([&] { (void)Estimator("gpt-4o").chunks("\xff\xfe", 0); });
+    invalid([&] { (void)Estimator("gpt-4o").chunks("hello", 0, static_cast<SplitBoundary>(99)); });
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

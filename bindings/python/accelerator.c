@@ -1158,12 +1158,24 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
     if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
         PyErr_Clear();
+        PyObject *zero = PyLong_FromLong(0);
+        if (zero == NULL) return NULL;
+        int is_neg = PyObject_RichCompareBool(args[3], zero, Py_LT);
+        Py_DECREF(zero);
+        if (is_neg < 0) return NULL;
+        if (is_neg) return PyErr_Format(PyExc_ValueError, "max_tokens must be a non-negative integer");
         max_tokens = ULLONG_MAX;
     }
     Py_ssize_t keep_leading = PyLong_AsSsize_t(args[4]);
     if (keep_leading == -1 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
         PyErr_Clear();
+        PyObject *zero = PyLong_FromLong(0);
+        if (zero == NULL) return NULL;
+        int is_neg = PyObject_RichCompareBool(args[4], zero, Py_LT);
+        Py_DECREF(zero);
+        if (is_neg < 0) return NULL;
+        if (is_neg) return PyErr_Format(PyExc_ValueError, "keep_leading must be a non-negative integer");
         keep_leading = PY_SSIZE_T_MAX;
     }
     if (keep_leading < 0)

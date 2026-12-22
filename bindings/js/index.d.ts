@@ -19,6 +19,7 @@ export interface ToolDefinition {
     readonly name?: string | null;
     readonly description?: string | null;
     readonly parameters?: string | Record<string, unknown> | null;
+    readonly input_schema?: string | Record<string, unknown> | null;
   } | null;
 }
 export interface FitPlan {

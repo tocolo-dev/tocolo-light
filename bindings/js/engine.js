@@ -100,13 +100,47 @@ function packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrin
   return pos;
 }
 
-function write(text) {
+function isAsciiWs(c) {
+  return c === 32 || (c >= 9 && c <= 13);
+}
+
+function needsWindowGrow(buf, cut, written, bCode) {
+  if (cut + 20 >= written) return true;
+  if (bCode === 0 || cut === 0) return false;
+  const limit = written - 20;
+  if (bCode === 1) {
+    const prev = buf[cut - 1];
+    if (prev < 0x80 && !isAsciiWs(prev)) return false;
+    for (let i = cut; i < limit; i++) {
+      if (isAsciiWs(buf[i])) return false;
+    }
+    return true;
+  }
+  if (bCode === 2) {
+    if (buf[cut - 1] === 10) {
+      for (let i = cut; i < limit; i++) {
+        if (buf[i] === 10) return false;
+      }
+      return true;
+    }
+    return needsWindowGrow(buf, cut, written, 1);
+  }
+  if (cut >= 2 && buf[cut - 2] === 10 && buf[cut - 1] === 10) {
+    for (let i = cut; i + 1 < limit; i++) {
+      if (buf[i] === 10 && buf[i + 1] === 10) return false;
+    }
+    return true;
+  }
+  return needsWindowGrow(buf, cut, written, 2);
+}
+
+function write(text, extra = 0) {
   if (typeof text === "string") {
-    reserve(text.length * 3);
+    reserve(text.length * 3 + extra);
     return encodeStringInto(text, 0);
   }
   if (!(text instanceof Uint8Array)) throw new TypeError("Expected a string or Uint8Array");
-  reserve(text.byteLength);
+  reserve(text.byteLength + extra);
   bytes.set(text);
   return text.byteLength;
 }
@@ -297,10 +331,12 @@ class Estimator {
       const ptrsIdx = n * 2;
       const lensIdx = n * 3;
       const dataOff = baseOff + n * 16;
-      reserve(dataOff + tileMaxBytes + n);
-      let pos = dataOff;
+      const wipeCap = dataOff + tileMaxBytes + n;
+      reserve(wipeCap);
+      let wipeEnd = wipeCap;
       try {
-        pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+        const pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+        wipeEnd = pos;
         const fn = allStrings ? batchValid : batchChecked;
         const code = fn(
           this.#id,
@@ -315,7 +351,7 @@ class Estimator {
           out.push(u32[i * 2] + u32[i * 2 + 1] * 4294967296);
         }
       } finally {
-        bytes.fill(0, baseOff, pos);
+        bytes.fill(0, baseOff, Math.min(bytes.length, wipeEnd));
         tile.length = 0;
         tileMaxBytes = 0;
         allStrings = true;
@@ -419,7 +455,7 @@ class Estimator {
               this.#id, scratch + 16, written, BigInt(maxTokens), scratch);
         if (code) throw new TypeError("Expected valid UTF-8");
         cut = view.getUint32(0, true);
-        if (cut < written || winEnd === text.length) {
+        if (winEnd === text.length || !needsWindowGrow(bytes, cut, written, bCode)) {
           if (cut === 0) return "";
           if (cut >= written && winEnd === text.length) return text;
           if (written === slice.length) return text.slice(0, cut);
@@ -452,7 +488,6 @@ class Estimator {
     const effOverlap = Math.min(overlapTokens, Math.max(0, maxTokens - 1));
     const hasAt = typeof wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8 === "function";
     const hasOverlap = typeof wasm.tocolo_light_v3_overlap_start_valid_utf8 === "function";
-    const isAsciiWs = (c) => c === 32 || (c >= 9 && c <= 13);
     let pos = 0;
     while (pos < totalBytes) {
       let winCap = Math.max(maxTokens * 8, 4096);
@@ -478,7 +513,7 @@ class Estimator {
                 this.#id, scratch + 16, winLen, BigInt(maxTokens), scratch);
           if (code) throw new TypeError("Expected valid UTF-8");
           let cut = view.getUint32(0, true);
-          if (cut === winLen && pos + winLen < totalBytes) {
+          if (pos + winLen < totalBytes && needsWindowGrow(bytes, cut, winLen, bCode)) {
             retry = true;
           } else {
             if (cut === 0) {
@@ -654,16 +689,18 @@ class Estimator {
       const ptrsIdx = n * 2;
       const lensIdx = n * 3;
       const dataOff = baseOff + n * 16;
-      reserve(dataOff + tileMaxBytes + n);
-      let pos = dataOff;
+      const wipeCap = dataOff + tileMaxBytes + n;
+      reserve(wipeCap);
+      let wipeEnd = wipeCap;
       try {
-        pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+        const pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+        wipeEnd = pos;
         const fn = allStrings ? batchValid : batchChecked;
         const code = fn(this.#id, this.#mode, baseAddr + n * 8, baseAddr + n * 12, n, baseAddr);
         if (code) throw new TypeError("Expected valid UTF-8");
         for (let i = 0; i < n; i++) sum += u32[i * 2] + u32[i * 2 + 1] * 4294967296;
       } finally {
-        bytes.fill(0, baseOff, pos);
+        bytes.fill(0, baseOff, Math.min(bytes.length, wipeEnd));
         tile.length = 0;
         tileMaxBytes = 0;
         allStrings = true;
@@ -829,29 +866,45 @@ class Estimator {
         const parts = [];
         const baseCosts = [];
         const partCounts = [];
-        let invalidErr = null;
+        let batchOk = true;
         for (let i = hi - 1; i >= lo; i--) {
           const m = list[i];
           const p0 = parts.length;
-          try {
-            if (!m || typeof m !== "object") {
-              throw new TypeError("Expected message object");
-            }
-            const role = m.role ?? "";
-            const name = m.name;
-            let base = oh.perMessage + this.#roleCost(role);
-            pushContentParts(m.content, parts, false);
-            if (name !== undefined && name !== null) {
-              base += oh.perName;
-              parts.push(name);
-            }
-            partCounts.push(parts.length - p0);
-            baseCosts.push(base);
-          } catch (err) {
-            parts.length = p0;
-            invalidErr = err;
+          if (!m || typeof m !== "object") {
+            batchOk = false;
             break;
           }
+          const role = m.role ?? "";
+          if (typeof role !== "string" || !isWellFormedString(role)) {
+            batchOk = false;
+            break;
+          }
+          const content = m.content;
+          let fast = true;
+          if (content !== undefined && content !== null) {
+            if (typeof content === "string" && isWellFormedString(content)) {
+              parts.push(content);
+            } else {
+              fast = false;
+            }
+          }
+          const name = m.name;
+          let base = oh.perMessage + this.#roleCost(role);
+          if (fast && name !== undefined && name !== null) {
+            if (typeof name === "string" && isWellFormedString(name)) {
+              base += oh.perName;
+              parts.push(name);
+            } else {
+              fast = false;
+            }
+          }
+          if (!fast) {
+            parts.length = p0;
+            batchOk = false;
+            break;
+          }
+          partCounts.push(parts.length - p0);
+          baseCosts.push(base);
         }
         const counts = parts.length > 0 ? this.tokensBatch(parts) : [];
         let pi = 0;
@@ -867,8 +920,17 @@ class Estimator {
           total = nxt;
           dropEnd = hi - 1 - k;
         }
-        if (!stopped && invalidErr) {
-          throw invalidErr;
+        if (!stopped && !batchOk) {
+          for (let idx = hi - 1 - baseCosts.length; idx >= lo; idx--) {
+            const c = costOf(list[idx]);
+            const nxt = total === 0 ? oh.replyPrimer + c : total + c;
+            if (nxt > maxTokens) {
+              stopped = true;
+              break;
+            }
+            total = nxt;
+            dropEnd = idx;
+          }
         }
         hi = lo;
         if (chunk < 64) chunk <<= 1;
@@ -925,9 +987,8 @@ class Stream {
     if (!Number.isSafeInteger(knownTokens) || knownTokens < 0) {
       throw new RangeError("Expected a non-negative safe integer knownTokens");
     }
-    const totalBytes = write(prefix);
+    const totalBytes = write(prefix, 64);
     const stateOff = (totalBytes + 7) & ~7;
-    reserve(stateOff + 48);
     const fn = typeof prefix === "string"
       ? wasm.tocolo_light_v3_stream_resume_valid_utf8
       : wasm.tocolo_light_v3_stream_resume;
@@ -963,9 +1024,8 @@ class Stream {
     return new Stream(INTERNAL, new Uint8Array(this.#state), this.#family, this.#pending);
   }
   #pushComplete(chunk) {
-    const totalBytes = write(chunk);
+    const totalBytes = write(chunk, 64);
     const stateOff = (totalBytes + 7) & ~7;
-    reserve(stateOff + 48);
     bytes.set(this.#state, stateOff);
     const fn = typeof chunk === "string"
       ? wasm.tocolo_light_v3_stream_push_valid_utf8
@@ -1074,9 +1134,8 @@ class Fragment {
     if (typeof wasm.tocolo_light_v3_fragment_prepare !== "function") {
       throw new Error("WebAssembly module was built without v3 fragment support");
     }
-    const totalBytes = write(text);
+    const totalBytes = write(text, 80);
     const stateOff = (totalBytes + 7) & ~7;
-    reserve(stateOff + 64);
     const fn = typeof text === "string"
       ? wasm.tocolo_light_v3_fragment_prepare_valid_utf8
       : wasm.tocolo_light_v3_fragment_prepare;
@@ -1174,10 +1233,9 @@ function tokensRange(text, mode = "selective") {
   if (typeof wasm.tocolo_light_v3_tokens_range !== "function") {
     throw new Error("WebAssembly module was built without tokensRange support");
   }
-  const totalBytes = write(text);
+  const totalBytes = write(text, 48);
   const baseOff = (8 - ((scratch + 16) & 7)) & 7;
   const outOff = ((totalBytes + 7) & ~7) + baseOff;
-  reserve(outOff + 32);
   const fn = typeof text === "string"
     ? wasm.tocolo_light_v3_tokens_range_valid_utf8
     : wasm.tocolo_light_v3_tokens_range;
@@ -1220,10 +1278,12 @@ function tokensRangeBatch(texts, mode = "selective") {
     const ptrsIdx = n * 6;
     const lensIdx = n * 7;
     const dataOff = baseOff + n * 32;
-    reserve(dataOff + tileMaxBytes + n);
-    let pos = dataOff;
+    const wipeCap = dataOff + tileMaxBytes + n;
+    reserve(wipeCap);
+    let wipeEnd = wipeCap;
     try {
-      pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+      const pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+      wipeEnd = pos;
       const fn = allStrings ? batchValid : batchChecked;
       const code = fn(m, baseAddr + n * 24, baseAddr + n * 28, n, baseAddr);
       if (code) throw new TypeError("Expected valid UTF-8");
@@ -1236,7 +1296,7 @@ function tokensRangeBatch(texts, mode = "selective") {
         });
       }
     } finally {
-      bytes.fill(0, baseOff, pos);
+      bytes.fill(0, baseOff, Math.min(bytes.length, wipeEnd));
       tile.length = 0;
       tileMaxBytes = 0;
       allStrings = true;

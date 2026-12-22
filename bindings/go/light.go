@@ -322,11 +322,14 @@ func (e Estimator) Chunks(text string, maxTokens uint64, boundary SplitBoundary)
 
 // ChunksWith splits text into boundary-aware slices with optional token overlap.
 func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boundary SplitBoundary) ([]string, error) {
-	if maxTokens == 0 || len(text) == 0 {
-		return nil, nil
+	if boundary < SplitChar || boundary > SplitParagraph {
+		return nil, errors.New("tocolo-light: invalid split boundary")
 	}
 	if !utf8.ValidString(text) {
 		return nil, errors.New("tocolo-light: invalid UTF-8 text")
+	}
+	if maxTokens == 0 || len(text) == 0 {
+		return nil, nil
 	}
 	effOverlap := overlapTokens
 	if effOverlap >= maxTokens {

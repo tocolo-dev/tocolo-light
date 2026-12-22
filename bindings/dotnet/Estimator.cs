@@ -229,7 +229,12 @@ public sealed class Estimator
         ArgumentNullException.ThrowIfNull(text);
         if (!Enum.IsDefined(boundary)) throw new ArgumentOutOfRangeException(nameof(boundary));
         var outList = new List<string>();
-        if (maxTokens == 0 || text.Length == 0) return outList;
+        if (text.Length == 0) return outList;
+        if (maxTokens == 0)
+        {
+            _ = Utf8.GetByteCount(text);
+            return outList;
+        }
         ulong effOverlap = overlapTokens < maxTokens ? overlapTokens : maxTokens - 1;
         byte[] full = Utf8.GetBytes(text);
         int total = full.Length;
@@ -536,6 +541,7 @@ public sealed class MediaEstimator
 
     public MediaCounts Image(uint width, uint height, Detail detail = Detail.Auto)
     {
+        if (!Enum.IsDefined(detail)) throw new ArgumentOutOfRangeException(nameof(detail));
         int status = Native.Image(_id, width, height, (int)detail, out var raw);
         return Check(status, in raw);
     }
@@ -548,6 +554,7 @@ public sealed class MediaEstimator
 
     public MediaCounts Video(uint width, uint height, ulong millis, Detail detail = Detail.Auto, bool soundtrack = false)
     {
+        if (!Enum.IsDefined(detail)) throw new ArgumentOutOfRangeException(nameof(detail));
         int status = Native.Video(_id, width, height, (int)detail, millis, (byte)(soundtrack ? 1 : 0), out var raw);
         return Check(status, in raw);
     }
@@ -685,8 +692,11 @@ public sealed class Fragment
         return new Fragment(outState, _id, Family);
     }
 
-    public ulong Splice(string insert, Fragment suffix) =>
-        Join(Prepare(_id, Family, insert)).Join(suffix).Tokens();
+    public ulong Splice(string insert, Fragment suffix)
+    {
+        ArgumentNullException.ThrowIfNull(suffix);
+        return Join(Prepare(_id, Family, insert)).Join(suffix).Tokens();
+    }
 
     public ulong Tokens()
     {

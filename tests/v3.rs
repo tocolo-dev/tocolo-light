@@ -1488,3 +1488,112 @@ fn prefix_within_tokens_and_overlap_parity_stress() {
         .unwrap_or(0);
     assert_eq!(cut, true_max);
 }
+
+#[test]
+fn raw_stream_and_fragment_fuzz_never_panics() {
+    // Adversarial deterministic fuzz over Stream::from_raw and Fragment::from_raw:
+    // crafted extreme values (i128::MAX/MIN, usize::MAX, Scalar patterns with tiny
+    // bytes, random noise) must either fail closed (None) or run all operations
+    // without panicking.
+    let mut seed = 0x517c_c1b7_2722_0a95u64;
+    let mut next_u64 = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        seed
+    };
+
+    // 1. Targeted crafted Stream states with extreme units, bytes, and Scalar patterns.
+    let crafted_streams: &[[u8; 40]] = &[
+        {
+            let mut r = [0u8; 40];
+            r[0..16].copy_from_slice(&i128::MAX.to_le_bytes());
+            r[16..24].copy_from_slice(&(usize::MAX as u64).to_le_bytes());
+            r[36] = 26;
+            r
+        },
+        {
+            let mut r = [0u8; 40];
+            r[0..16].copy_from_slice(&i128::MIN.to_le_bytes());
+            r[16..24].copy_from_slice(&1u64.to_le_bytes());
+            // Pattern::Scalar('😀') with bytes == 1 (< 4)
+            let packed = (0x1f600u32) | (3u32 << 28);
+            r[32..36].copy_from_slice(&packed.to_le_bytes());
+            r[36] = 0;
+            r
+        },
+        {
+            let mut r = [0u8; 40];
+            r[0..16].copy_from_slice(&i128::MAX.to_le_bytes());
+            r[16..24].copy_from_slice(&(usize::MAX as u64 - 1).to_le_bytes());
+            r[36] = 0;
+            r
+        },
+    ];
+    for &raw in crafted_streams {
+        if let Some(mut st) = Stream::from_raw(raw) {
+            let _ = st.tokens();
+            let _ = st.estimate();
+            let _ = st.push("a");
+            let _ = st.push("hello world 🚀");
+            let _ = st.tokens();
+        }
+    }
+
+    // 2. Targeted crafted Fragment states with extreme interiors, bytes, and Scalar patterns.
+    let crafted_frags: &[[u8; 64]] = &[
+        {
+            let mut r = [0u8; 64];
+            r[0..16].copy_from_slice(&i128::MAX.to_le_bytes());
+            r[16..32].copy_from_slice(&i128::MAX.to_le_bytes());
+            r[32..40].copy_from_slice(&(usize::MAX as u64).to_le_bytes());
+            r[45] = 0;
+            r
+        },
+        {
+            let mut r = [0u8; 64];
+            r[0..16].copy_from_slice(&i128::MIN.to_le_bytes());
+            r[16..32].copy_from_slice(&i128::MIN.to_le_bytes());
+            r[32..40].copy_from_slice(&1u64.to_le_bytes());
+            r[40..44].copy_from_slice(&0x1f600u32.to_le_bytes());
+            r[44] = 3; // Scalar('😀') with bytes == 1
+            r[45] = 26;
+            r
+        },
+    ];
+    let unit = Fragment::new("o200k", "hello").unwrap();
+    for &raw in crafted_frags {
+        if let Some(f) = Fragment::from_raw(raw) {
+            let _ = f.tokens();
+            let _ = f.averaged_tokens();
+            let _ = f.estimate();
+            let _ = f.averaged_estimate();
+            let _ = f.join(unit);
+            let _ = f.join(f);
+        }
+    }
+
+    // 3. Random noise over raw buffers (2,000 iterations each).
+    for _ in 0..2000 {
+        let mut rs = [0u8; 40];
+        for chunk in rs.as_chunks_mut::<8>().0 {
+            *chunk = next_u64().to_le_bytes();
+        }
+        rs[36] %= 28;
+        if let Some(mut st) = Stream::from_raw(rs) {
+            let _ = st.tokens();
+            let _ = st.push("test");
+        }
+        let mut rf = [0u8; 64];
+        for chunk in rf[..52].as_chunks_mut::<4>().0 {
+            *chunk = (next_u64() as u32).to_le_bytes();
+        }
+        rf[44] %= 5;
+        rf[45] %= 28;
+        if let Some(f) = Fragment::from_raw(rf) {
+            let _ = f.tokens();
+            let _ = f.averaged_tokens();
+            let _ = f.join(f);
+        }
+    }
+}

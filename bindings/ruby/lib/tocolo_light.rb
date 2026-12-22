@@ -323,8 +323,8 @@ module TocoloLight
     end
 
     def truncate(text, max_tokens, boundary: :char)
-      cut = prefix_within_tokens(text, max_tokens, boundary: boundary)
       bytes = Native.buffer(text)
+      cut = prefix_within_tokens(bytes, max_tokens, boundary: boundary)
       bytes.byteslice(0, cut).force_encoding(Encoding::UTF_8)
     end
 
@@ -334,12 +334,12 @@ module TocoloLight
       raise ArgumentError, "overlap_tokens must be non-negative" unless overlap_tokens.is_a?(Integer) && overlap_tokens >= 0
       b_idx = BOUNDARIES.index(boundary)
       raise ArgumentError, "Invalid split boundary" unless b_idx
-      return [] if max_tokens.zero? || text.empty?
+      bytes = String.new(text, encoding: Encoding::UTF_8).freeze
+      raise ArgumentError, "Invalid UTF-8 text" unless bytes.valid_encoding?
+      return [] if max_tokens.zero? || bytes.empty?
       max_tokens = [max_tokens, 0xffff_ffff_ffff_ffff].min
       overlap_tokens = [overlap_tokens, 0xffff_ffff_ffff_ffff].min
       eff_overlap = [overlap_tokens, max_tokens - 1].min
-      bytes = String.new(text, encoding: Encoding::UTF_8).freeze
-      raise ArgumentError, "Invalid UTF-8 text" unless bytes.valid_encoding?
       total = bytes.bytesize
       out = []
       pos = 0
@@ -451,6 +451,7 @@ module TocoloLight
       total = 0
       count = 0
       messages.each do |msg|
+        raise TypeError, "Expected Hash for message" unless msg.is_a?(Hash)
         role = msg[:role] || msg["role"] || ""
         role = role.to_s if role.is_a?(Symbol)
         content = msg.key?(:content) ? msg[:content] : msg["content"]
@@ -487,6 +488,7 @@ module TocoloLight
       parts = []
       count = 0
       tools.each do |tool|
+        raise TypeError, "Expected Hash for tool" unless tool.is_a?(Hash)
         fn = tool[:function] || tool["function"]
         src = fn.is_a?(Hash) ? fn : tool
         name = src[:name] || src["name"] || ""
@@ -494,7 +496,7 @@ module TocoloLight
         params = src[:parameters_json] || src["parameters_json"] ||
                  src[:parameters] || src["parameters"] ||
                  src[:input_schema] || src["input_schema"] || ""
-        params_str = params.is_a?(String) ? params : JSON.generate(params)
+        params_str = params.is_a?(String) ? params : JSON.dump(params)
         count += 1
         parts << name.to_s << desc.to_s << params_str
       end
@@ -518,6 +520,7 @@ module TocoloLight
       per_msg, per_name, primer = chat_overhead
       role_cache = {}
       msg_cost = lambda do |msg|
+        raise TypeError, "Expected Hash for message" unless msg.is_a?(Hash)
         role = msg[:role] || msg["role"] || ""
         role = role.to_s if role.is_a?(Symbol)
         content = msg.key?(:content) ? msg[:content] : msg["content"]

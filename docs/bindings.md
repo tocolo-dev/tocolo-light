@@ -4,8 +4,8 @@ Every language adapter calls the exact same `#![no_std]` Rust core through a
 handle-free, zero-allocation C ABI. By default, every binding exposes the
 unified all-26 (+ `universal`) engine (`method = "tocolo-light-v3"`, default
 mode `selective`), plus `Stream` (with O(1) `resume`), associative `Fragment`
-(with parity-invariant `averaged_tokens`), `chat_tokens`, and metadata-only
-`MediaEstimator`.
+(with parity-invariant `averaged_tokens`), `chat_tokens`, `tools_tokens`,
+`fit_messages`, and metadata-only `MediaEstimator`.
 
 The legacy first-generation (`tocolo-light-v1`) engine remains available in
 every binding under `V1Estimator` (or `Estimator.V1` in Java/Kotlin) and C ABI
@@ -133,7 +133,7 @@ int main() {
 The C ABI preserves every `tocolo_light_v1_*` symbol untouched alongside
 `tocolo_light_v3_*` (estimation, `tokens_batch`, `tokens_range[_batch]`,
 `prefix_within_tokens`, `overlap_start`, `stream_*`, `fragment_*`,
-`chat_overhead`) and `tocolo_light_media_*`.
+`chat_overhead`, `tool_overhead`) and `tocolo_light_media_*`.
 
 ## Go
 
