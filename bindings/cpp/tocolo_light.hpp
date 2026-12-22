@@ -190,6 +190,12 @@ public:
                     id_, base + pos, cut, eff_overlap, bcode, &adv);
                 if (st2 < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
                 step = static_cast<size_t>(adv);
+                if (step == 0) {
+                    uint8_t lead = base[pos];
+                    size_t w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                    step = w > cut ? cut : w;
+                }
+                if (step > cut) step = cut;
             }
             pos += step;
         }
@@ -339,7 +345,7 @@ public:
         return total;
     }
     FitPlan fit_messages(const std::vector<Message> &messages, uint64_t max_tokens,
-                         size_t keep_leading = 0) const {
+                         size_t keep_leading = 1) const {
         size_t n = messages.size();
         if (n == 0) return {0, 0, 0, 0, 0, 0};
         ChatOverhead oh = chat_overhead();

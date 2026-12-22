@@ -74,7 +74,8 @@ when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
   Zero-alloc `chat_tokens`, `tools_tokens`, `request_tokens`, and single-pass
   O(N) `fit_messages` (evicting oldest non-leading turns to fit a budget), plus
   `media::Profile` / `MediaEstimator` for still images, audio, and video across
-  GPT-5.4/5.5/6, Claude, Gemini 2.5–4, Gemma 4, Llama 4, and Qwen.
+  17 profiles (100+ verified model IDs: GPT-4o/4.1/5–6, o1/o3, Claude, Gemini
+  2.5–4, Gemma 4, Llama 4, and Qwen).
 
 ## Quickstart
 

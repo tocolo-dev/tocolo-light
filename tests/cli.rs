@@ -271,12 +271,17 @@ fn default_unified_cli_modes_and_metadata() {
             .code(),
         Some(2)
     );
-    // --chat with OpenAI/Anthropic tools array
+    // --chat with OpenAI/Anthropic tools array and null tools / null function fields
     let chat_tools = br#"{"messages":[{"role":"user","content":"weather in Paris?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}"#;
     let ct_out = run(&["--chat", "-m", "gpt-4o", "--json"], chat_tools);
     assert!(ct_out.status.success());
     let cts = String::from_utf8(ct_out.stdout).unwrap();
     assert!(cts.contains(r#""tool_count":1"#) && cts.contains(r#""tool_tokens":"#));
+    let chat_null_tools = br#"{"messages":[{"role":"user","content":"hello"}],"tools":null}"#;
+    let cnt_out = run(&["--chat", "-m", "gpt-4o", "--json"], chat_null_tools);
+    assert!(cnt_out.status.success());
+    let cnts = String::from_utf8(cnt_out.stdout).unwrap();
+    assert!(cnts.contains(r#""message_count":1"#) && !cnts.contains("tool_count"));
     // --chunks with --overlap and --split
     let ch_out = run(
         &[

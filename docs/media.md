@@ -31,9 +31,10 @@ per-family chat-template overhead:
 ## Tool Schemas & Sliding-Window Context Fitting
 
 - `tools_tokens` (`method = "tocolo-light-tools-v1"`) adds per-family schema
-  overhead (`ToolOverhead { base, per_tool }`, e.g. `16 + 8/tool` for OpenAI/
-  universal, `24 + 12/tool` for Claude, `12 + 6/tool` for Gemini) to each
-  tool's `name`, `description`, and serialized JSON parameter schema.
+  overhead (`ToolOverhead { base, per_tool }`: `12 + 8/tool` for OpenAI/Qwen/
+  DeepSeek/Kimi/GLM/Grok/MiniMax/Command A/universal, `16 + 10/tool` for
+  Claude/Llama, `10 + 7/tool` for Gemini/Gemma, and `8 + 6/tool` for Mistral)
+  to each tool's `name`, `description`, and serialized JSON parameter schema.
 - `fit_messages(messages, max_tokens, keep_leading)` returns a zero-alloc
   `FitPlan { kept_leading, drop_start, drop_end, dropped_count, kept_count,
   total_tokens }` in a single O(N) pass, evicting the oldest non-leading turns
@@ -54,20 +55,25 @@ policies, `media::Profile::new` **never resolves text family names** like
 `"o200k"` or `"universal"` — it requires a specific model ID (case-insensitive,
 with or without provider prefix):
 
-| Media Profile | Model IDs | Image | Audio | Video |
+| Media Profile | Representative Model IDs (100+ verified upstream IDs supported) | Image | Audio | Video |
 | --- | --- | :---: | :---: | :---: |
-| `gpt-5.4` | `gpt-5.4`, `openai/gpt-5.4` | Yes (`auto`, `low`, `high`, `original`) | — | — |
-| `gpt-5.5` | `gpt-5.5`, `openai/gpt-5.5` | Yes (`auto`, `low`, `high`, `original`) | — | — |
-| `gpt-6` | `gpt-6-astra`, `openai/gpt-6-astra` | Yes (`auto`, `low`, `high`, `original`) | — | — |
-| `claude` | `claude-sonnet-4-6`, `anthropic/claude-sonnet-4-6` | Yes (`auto`) | — | — |
-| `claude-high` | `claude-opus-4-7`, `claude-sonnet-5-5` | Yes (`auto`) | — | — |
-| `gemini-2.5` | `gemini-2.5-flash`, `gemini-2.5-pro` | Yes (`auto`, `low`, `high`) | Yes (32 tok/s) | — |
-| `gemini` | `gemini-3-flash-preview`, `gemini-3-pro-preview`, `gemini-3.5-flash`, `gemini-4-argon`, `gemini-4-hydrogen` | Yes (`auto`, `low`, `medium`, `high`, `original`) | Yes (25 tok/s) | Yes (1 fps + optional soundtrack) |
-| `gemma-4` | `google/gemma-4-31B-it` | Yes (`auto`, `low`, `high`, `original`) | — | — |
-| `gemma-conformer` | `google/gemma-4-E2B-it`, `google/gemma-4-E4B-it` | Yes | Yes (16 kHz, clips >30 s) | — |
+| `gpt-4o` | `gpt-4o`, `gpt-4o-2024-08-06`, `gpt-4o-2024-11-20`, `gpt-4.1` (`openai/`) | Yes (`auto`, `low`, `high`) | — | — |
+| `gpt-5` | `gpt-5`, `gpt-5-pro`, `gpt-5.1` (`openai/`) | Yes (`auto`, `low`, `high`) | — | — |
+| `o3` | `o1`, `o3`, `o3-pro` (`openai/`) | Yes (`auto`, `low`, `high`) | — | — |
+| `gpt-5.2` | `gpt-5.2`, `gpt-5.2-pro` (`openai/`) | Yes (`auto`, `low`, `high`) | — | — |
+| `gpt-5.4` | `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.4-pro` | Yes (`auto`, `low`, `high`, `original`) | — | — |
+| `gpt-5.5` | `gpt-5.5`, `gpt-5.5-pro` | Yes (`auto`, `low`, `high`, `original`) | — | — |
+| `gpt-5.6` | `gpt-5.6`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra` | Yes (`auto`, `low`, `high`, `original`) | — | — |
+| `gpt-6` | `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-*`, `gpt-6.2-*` | Yes (`auto`, `low`, `high`, `original`) | — | — |
+| `claude` | `claude-haiku-4-5`, `claude-sonnet-4-5`, `claude-sonnet-4-6`, `claude-opus-4-1/4-5/4-6` (+ dated snapshots) | Yes (`auto`) | — | — |
+| `claude-high` | `claude-opus-4-7/4-8/5/5-5`, `claude-sonnet-5/5-5`, `claude-haiku-5-5`, `claude-fable-5*` | Yes (`auto`) | — | — |
+| `gemini-2.5` | `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.5-pro`, `gemini-*-latest` | Yes (`auto`, `low`, `high`) | Yes (32 tok/s) | — |
+| `gemini` | `gemini-3-*`, `gemini-3.1-*`, `gemini-3.5-*`..`3.8-*`, `gemini-4-argon/carbon/hydrogen/neon` | Yes (`auto`, `low`, `medium`, `high`, `original`) | Yes (25 tok/s) | Yes (1 fps + optional soundtrack) |
+| `gemma-4` | `google/gemma-4-26B-A4B-it`, `google/gemma-4-31B-it`, `google/embeddinggemma-2` | Yes (`auto`, `low`, `high`, `original`) | — | — |
+| `gemma-conformer` | `google/gemma-4-E2B-it`, `google/gemma-4-E4B-it`, `aisingapore/Gemma-SEA-LION-v5-E2B` | Yes | Yes (16 kHz, clips >30 s) | — |
 | `gemma-unified` | `google/gemma-4-12B-it` | Yes | Yes (16 kHz, ≤30 s) | — |
-| `llama-4` | `meta-llama/Llama-4-Scout-17B-16E-Instruct`, `Llama-4-Maverick-17B-128E-Instruct` | Yes (`auto`) | — | — |
-| `qwen` | `Qwen/Qwen3.5-9B`, `Qwen/Qwen4-35B-A3B` | Yes (`auto`) | — | — |
+| `llama-4` | `meta-llama/Llama-4-Scout-17B-16E-Instruct`, `Llama-4-Maverick-17B-128E-Instruct`, Bedrock `meta.llama4-*` | Yes (`auto`) | — | — |
+| `qwen` | `Qwen/Qwen3.5-*`, `Qwen/Qwen3.8-*`, `Qwen/Qwen4-35B-A3B`, `qwen3-vl-*`, `nvidia/Cosmos-Reason2-32B`, `aisingapore/Qwen-SEA-LION-v5-*` | Yes (`auto`) | — | — |
 
 Formulas were validated against 118,135 Tocolo reference combinations plus
 recorded Gemma 4, Llama 4, and Gemini 3 media fixtures (see historical report

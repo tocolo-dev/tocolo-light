@@ -169,6 +169,37 @@ assert "".join(pieces_py) == doc_py and len(pieces_py) >= 4
 ov_py = list(v3_o.chunks("First paragraph here.\n\nSecond paragraph has more words to chunk cleanly.", 10, overlap_tokens=3, boundary="word"))
 assert len(ov_py) >= 2 and ov_py[0].endswith((" ", "\n"))
 assert v3_o.tools_tokens([{"type": "function", "function": {"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}}]) > 20
+# Optional None fields in Pydantic/OpenAI tool schemas & huge >2^64 budgets must never crash or wrap!
+assert v3_o.tools_tokens([{"name": "ping", "description": None, "parameters": None}]) > 0
+assert v3_o.tools_tokens([{"name": None, "description": None}]) > 0
+assert v3_o.prefix_within_tokens("hello", 2**100) == 5
+assert v3_o.truncate("hello", 2**64) == "hello"
+assert list(v3_o.chunks("hello world", 2**64, overlap_tokens=2**64)) == ["hello world"]
+try:
+    v3_o.resume("hello", 2**64 + 2)
+    raise AssertionError("resume >2^64 should fail")
+except ValueError:
+    pass
+# Re-entrant custom Mapping mutating messages list during chat_tokens / fit_messages must never crash!
+from collections.abc import Mapping as _Mapping
+class _MutatingMsg(_Mapping):
+    def __init__(self, host, data):
+        self._host = host
+        self._data = data
+    def __getitem__(self, k):
+        return self._data[k]
+    def __iter__(self):
+        return iter(self._data)
+    def __len__(self):
+        return len(self._data)
+    def get(self, k, default=None):
+        if k == "content" and len(self._host) > 1:
+            self._host.pop()
+        return self._data.get(k, default)
+_mut_chat = []
+_mut_chat.append(_MutatingMsg(_mut_chat, {"role": "user", "content": "hi"}))
+_mut_chat.append({"role": "user", "content": "gone"})
+assert v3_o.chat_tokens(_mut_chat) > 0
 fit_msgs = [
     {"role": "system", "content": "Be concise."},
     {"role": "user", "content": "Old message one with extra words."},

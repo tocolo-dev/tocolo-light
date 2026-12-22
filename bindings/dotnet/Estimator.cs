@@ -343,7 +343,7 @@ public sealed class Estimator
         return total;
     }
 
-    public FitPlan FitMessages(IReadOnlyList<Message> messages, ulong maxTokens, int keepLeading = 0)
+    public FitPlan FitMessages(IReadOnlyList<Message> messages, ulong maxTokens, int keepLeading = 1)
     {
         ArgumentNullException.ThrowIfNull(messages);
         if (keepLeading < 0) throw new ArgumentOutOfRangeException(nameof(keepLeading));

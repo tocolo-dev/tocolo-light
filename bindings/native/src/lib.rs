@@ -960,8 +960,10 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_join(
     ) else {
         return BAD_BUFFER;
     };
-    let Ok(joined) = lf.join(rf) else {
-        return BAD_FAMILY;
+    let joined = match lf.join(rf) {
+        Ok(j) => j,
+        Err(light::v3::JoinError::DifferentFamily) => return BAD_FAMILY,
+        Err(light::v3::JoinError::LengthOverflow) => return BAD_BUFFER,
     };
     unsafe {
         out.write_unaligned(FragmentV3 {
@@ -1870,6 +1872,46 @@ mod tests {
                     );
                 }
             }
+            // Adversarial crafted FragmentV3 / StreamV3 states with extreme i128 values & length overflow must never panic!
+            let mut crafted_frag = FragmentV3 { bytes: [0; 64] };
+            crafted_frag.bytes[0..16].copy_from_slice(&i128::MAX.to_le_bytes());
+            crafted_frag.bytes[16..32].copy_from_slice(&i128::MAX.to_le_bytes());
+            crafted_frag.bytes[32..40].copy_from_slice(&(u64::MAX / 2 + 10).to_le_bytes());
+            crafted_frag.bytes[45] = 0; // o200k
+            let mut joined_out = FragmentV3 { bytes: [0; 64] };
+            assert_eq!(
+                tocolo_light_v3_fragment_join(&crafted_frag, &crafted_frag, &mut joined_out),
+                BAD_BUFFER
+            );
+            let mut small_extreme = FragmentV3 { bytes: [0; 64] };
+            small_extreme.bytes[0..16].copy_from_slice(&i128::MAX.to_le_bytes());
+            small_extreme.bytes[16..32].copy_from_slice(&i128::MAX.to_le_bytes());
+            small_extreme.bytes[32..40].copy_from_slice(&10u64.to_le_bytes());
+            small_extreme.bytes[45] = 0;
+            assert_eq!(
+                tocolo_light_v3_fragment_join(&small_extreme, &small_extreme, &mut joined_out),
+                0
+            );
+            let mut extreme_tok = 0u64;
+            assert_eq!(
+                tocolo_light_v3_fragment_tokens(&joined_out, &mut extreme_tok),
+                0
+            );
+            assert!(extreme_tok <= 20);
+            let mut crafted_stream = StreamV3 { bytes: [0; 40] };
+            crafted_stream.bytes[0..16].copy_from_slice(&i128::MAX.to_le_bytes());
+            crafted_stream.bytes[16..24].copy_from_slice(&10u64.to_le_bytes());
+            crafted_stream.bytes[36] = 0;
+            assert_eq!(
+                tocolo_light_v3_stream_push(
+                    &mut crafted_stream,
+                    b"hello".as_ptr(),
+                    5,
+                    &mut extreme_tok
+                ),
+                0
+            );
+            assert!(extreme_tok <= 15);
         }
     }
 }

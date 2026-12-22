@@ -10,15 +10,15 @@ export interface ToolOverhead {
   readonly perTool: number;
 }
 export interface ToolDefinition {
-  readonly name?: string;
-  readonly description?: string;
-  readonly parameters?: string | Record<string, unknown>;
-  readonly input_schema?: string | Record<string, unknown>;
+  readonly name?: string | null;
+  readonly description?: string | null;
+  readonly parameters?: string | Record<string, unknown> | null;
+  readonly input_schema?: string | Record<string, unknown> | null;
   readonly function?: {
-    readonly name?: string;
-    readonly description?: string;
-    readonly parameters?: string | Record<string, unknown>;
-  };
+    readonly name?: string | null;
+    readonly description?: string | null;
+    readonly parameters?: string | Record<string, unknown> | null;
+  } | null;
 }
 export interface FitPlan {
   readonly keptLeading: number;

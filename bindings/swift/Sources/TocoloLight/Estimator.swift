@@ -384,7 +384,7 @@ public struct Estimator: Sendable {
         return total
     }
 
-    public func fitMessages(_ messages: [Message], maxTokens: UInt64, keepLeading: Int = 0) throws -> FitPlan {
+    public func fitMessages(_ messages: [Message], maxTokens: UInt64, keepLeading: Int = 1) throws -> FitPlan {
         let n = messages.count
         if n == 0 {
             return FitPlan(

@@ -661,7 +661,7 @@ class Estimator {
         const fn = allStrings ? batchValid : batchChecked;
         const code = fn(this.#id, this.#mode, baseAddr + n * 8, baseAddr + n * 12, n, baseAddr);
         if (code) throw new TypeError("Expected valid UTF-8");
-        for (let i = 0; i < n; i++) sum += u32[i * 2];
+        for (let i = 0; i < n; i++) sum += u32[i * 2] + u32[i * 2 + 1] * 4294967296;
       } finally {
         bytes.fill(0, baseOff, pos);
         tile.length = 0;
@@ -769,8 +769,11 @@ class Estimator {
       const src = item.function && typeof item.function === "object" ? item.function : item;
       const name = src.name ?? "";
       const desc = src.description ?? "";
+      if (typeof name !== "string" || typeof desc !== "string") {
+        throw new TypeError("Expected string tool name and description");
+      }
       const rawParams = src.parameters ?? src.input_schema ?? "";
-      const params = typeof rawParams === "string" ? rawParams : JSON.stringify(rawParams);
+      const params = typeof rawParams === "string" ? rawParams : (JSON.stringify(rawParams) ?? "");
       count++;
       parts.push(name, desc, params);
     }

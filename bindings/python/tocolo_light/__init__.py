@@ -653,8 +653,9 @@ class Estimator:
         if boundary not in _BOUNDARIES:
             raise ValueError("boundary must be char, word, line, or paragraph")
         b_id = _BOUNDARIES.index(boundary)
+        capped_max = min(max_tokens, 0xFFFFFFFFFFFFFFFF)
         if _accelerator is not None:
-            return _accelerator.prefix_v3(self._id, text, max_tokens, b_id)
+            return _accelerator.prefix_v3(self._id, text, capped_max, b_id)
         cut = _c.c_uint64()
         fn_at = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_at", None)
         if isinstance(text, str) and _utf8 is not None:
@@ -662,11 +663,11 @@ class Estimator:
             pointer = _utf8(text, _c.byref(length))
             if fn_at is not None:
                 status = _lib.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                    self._id, pointer, length.value, max_tokens, b_id, _c.byref(cut)
+                    self._id, pointer, length.value, capped_max, b_id, _c.byref(cut)
                 )
             else:
                 status = _lib.tocolo_light_v3_prefix_within_tokens_valid_utf8(
-                    self._id, pointer, length.value, max_tokens, _c.byref(cut)
+                    self._id, pointer, length.value, capped_max, _c.byref(cut)
                 )
         else:
             raw = str.encode(text) if isinstance(text, str) else text
@@ -674,14 +675,16 @@ class Estimator:
                 raise TypeError("expected str or UTF-8 bytes")
             if fn_at is not None:
                 status = fn_at(
-                    self._id, raw, len(raw), max_tokens, b_id, _c.byref(cut)
+                    self._id, raw, len(raw), capped_max, b_id, _c.byref(cut)
                 )
             else:
                 status = _lib.tocolo_light_v3_prefix_within_tokens(
-                    self._id, raw, len(raw), max_tokens, _c.byref(cut)
+                    self._id, raw, len(raw), capped_max, _c.byref(cut)
                 )
-        if status:
+        if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
+        if status:
+            raise ValueError("Stream overflow or corrupt state")
         return cut.value
 
     @overload
@@ -740,6 +743,8 @@ class Estimator:
             raise ValueError("boundary must be char, word, line, or paragraph")
         if max_tokens == 0 or not text:
             return
+        max_tokens = min(max_tokens, 0xFFFFFFFFFFFFFFFF)
+        overlap_tokens = min(overlap_tokens, 0xFFFFFFFFFFFFFFFF)
         b_id = _BOUNDARIES.index(boundary)
         eff_overlap = min(overlap_tokens, max(0, max_tokens - 1))
         is_ascii = text.isascii()
@@ -1059,8 +1064,10 @@ class Estimator:
                 if (isinstance(fn_obj, dict) or isinstance(fn_obj, Mapping))
                 else item
             )
-            name = src.get("name", "")
-            desc = src.get("description", "")
+            raw_name = src.get("name")
+            raw_desc = src.get("description")
+            name = "" if raw_name is None else raw_name
+            desc = "" if raw_desc is None else raw_desc
             params = src.get("parameters", src.get("input_schema", ""))
             if not isinstance(name, str) or not isinstance(desc, str):
                 raise TypeError("tool name and description must be strings")
@@ -1292,6 +1299,8 @@ class Stream:
             or known_tokens < 0
         ):
             raise ValueError("known_tokens must be a non-negative integer")
+        if known_tokens > 0xFFFFFFFFFFFFFFFF:
+            raise ValueError("Invalid prefix token count")
         if _accelerator is not None:
             obj = cls.__new__(cls)
             obj._buf = _accelerator.stream_resume(fam_id, prefix, known_tokens)
@@ -1381,8 +1390,10 @@ class Stream:
             status = _lib.tocolo_light_v3_stream_push(
                 self._buf, raw, len(raw), _c.byref(out)
             )
-        if status:
+        if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
+        if status:
+            raise ValueError("Stream overflow or corrupt state")
         return out.value
 
     def push(self, chunk: str | bytes) -> int:
@@ -1487,8 +1498,10 @@ class Fragment:
             status = _lib.tocolo_light_v3_fragment_prepare(
                 fam_id, raw, len(raw), obj._buf
             )
-        if status:
+        if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
+        if status:
+            raise ValueError("Stream overflow or corrupt state")
         return obj
 
     @property
@@ -1736,7 +1749,7 @@ def tokens_range_batch(
                 flush()
                 raise TypeError("expected str or UTF-8 bytes")
             keep.append(raw)
-            buf_ptrs[n] = _c.cast(_c.c_char_p(raw), _c.c_void_p)
+            buf_ptrs[n] = _c.cast(raw, _c.c_void_p).value
             buf_lens[n] = len(raw)
             if not isinstance(item, str):
                 all_trusted = False

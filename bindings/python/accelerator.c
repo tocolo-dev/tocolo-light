@@ -223,7 +223,19 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     if (family < 0 || family > UINT8_MAX)
         return PyErr_Format(PyExc_ValueError, "Invalid profile");
     unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[2]);
-    if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+    if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
+        // Negative integers also raise OverflowError in PyLong_AsUnsignedLongLong;
+        // distinguish > UINT64_MAX (unlimited budget -> clamp) from < 0 (reject).
+        PyErr_Clear();
+        PyObject *zero = PyLong_FromLong(0);
+        if (zero == NULL) return NULL;
+        int is_neg = PyObject_RichCompareBool(args[2], zero, Py_LT);
+        Py_DECREF(zero);
+        if (is_neg < 0) return NULL;
+        if (is_neg) return PyErr_Format(PyExc_ValueError, "max_tokens must be a non-negative integer");
+        max_tokens = ULLONG_MAX;
+    }
     long boundary = 0;
     if (nargs >= 4) {
         boundary = PyLong_AsLong(args[3]);
@@ -302,7 +314,17 @@ static PyObject *overlap_v3(PyObject *module, PyObject *const *args, Py_ssize_t 
     Py_ssize_t cut_s = PyLong_AsSsize_t(args[3]);
     if (cut_s == -1 && PyErr_Occurred()) return NULL;
     unsigned long long eff_overlap = PyLong_AsUnsignedLongLong(args[4]);
-    if (eff_overlap == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+    if (eff_overlap == (unsigned long long)-1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
+        PyErr_Clear();
+        PyObject *zero = PyLong_FromLong(0);
+        if (zero == NULL) return NULL;
+        int is_neg = PyObject_RichCompareBool(args[4], zero, Py_LT);
+        Py_DECREF(zero);
+        if (is_neg < 0) return NULL;
+        if (is_neg) return PyErr_Format(PyExc_ValueError, "overlap_tokens must be a non-negative integer");
+        eff_overlap = ULLONG_MAX;
+    }
     long boundary = PyLong_AsLong(args[5]);
     if (boundary == -1 && PyErr_Occurred()) return NULL;
     if (boundary < 0 || boundary > TOCOLO_LIGHT_SPLIT_PARAGRAPH)
@@ -933,18 +955,32 @@ static int sum_tile_push_content(SumTile *st, long family, long mode, PyObject *
         int is_list = PyList_Check(content);
         Py_ssize_t len = is_list ? PyList_Size(content) : PyTuple_Size(content);
         for (Py_ssize_t i = 0; i < len; i++) {
+            if (is_list && i >= PyList_Size(content)) break;
             PyObject *part = is_list ? PyList_GetItem(content, i) : PyTuple_GetItem(content, i);
+            if (part == NULL) return -1;
+            Py_INCREF(part);
             if (!PyDict_CheckExact(part) && !PyMapping_Check(part)) {
+                Py_DECREF(part);
                 PyErr_SetString(PyExc_TypeError, "Expected content block mapping");
                 return -1;
             }
             PyObject *kind = NULL;
-            if (mapping_get_owned(part, k_type, &kind) < 0) return -1;
+            if (mapping_get_owned(part, k_type, &kind) < 0) {
+                Py_DECREF(part);
+                return -1;
+            }
             int is_txt = is_text_block_type(kind);
             Py_XDECREF(kind);
-            if (!is_txt) continue;
+            if (!is_txt) {
+                Py_DECREF(part);
+                continue;
+            }
             PyObject *txt = NULL;
-            if (mapping_get_owned(part, k_text, &txt) < 0) return -1;
+            if (mapping_get_owned(part, k_text, &txt) < 0) {
+                Py_DECREF(part);
+                return -1;
+            }
+            Py_DECREF(part);
             if (txt == NULL) continue;
             int rc = sum_tile_push(st, family, mode, txt, bytes_acc, need_bytes);
             Py_DECREF(txt);
@@ -997,8 +1033,10 @@ static PyObject *chat_collect_v3(PyObject *module, PyObject *const *args, Py_ssi
     for (;;) {
         PyObject *msg;
         if (iter == NULL) {
+            if (is_list) seq_len = PyList_Size(seq);
             if (idx >= seq_len) break;
             msg = is_list ? PyList_GetItem(seq, idx) : PyTuple_GetItem(seq, idx);
+            if (msg == NULL) goto fail;
             idx++;
             Py_INCREF(msg);
         } else {
@@ -1158,9 +1196,22 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
     Py_ssize_t kept_leading = 0;
 
     for (Py_ssize_t i = 0; i < pinned; i++) {
+        if (is_list && i >= PyList_Size(seq)) {
+            role_cache_clear(&rc);
+            Py_XDECREF(owned_seq);
+            return PyErr_Format(PyExc_RuntimeError, "messages list mutated during fit_messages");
+        }
         PyObject *m = is_list ? PyList_GetItem(seq, i) : PyTuple_GetItem(seq, i);
+        if (m == NULL) {
+            role_cache_clear(&rc);
+            Py_XDECREF(owned_seq);
+            return NULL;
+        }
+        Py_INCREF(m);
         uint64_t cost = 0;
-        if (score_single_msg_c(&rc, family, mode, &oh, m, &cost) < 0) {
+        int rc_msg = score_single_msg_c(&rc, family, mode, &oh, m, &cost);
+        Py_DECREF(m);
+        if (rc_msg < 0) {
             role_cache_clear(&rc);
             Py_XDECREF(owned_seq);
             return NULL;
@@ -1192,10 +1243,26 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
             Py_ssize_t collected = 0;
 
             for (Py_ssize_t k = 0; k < take; k++) {
-                PyObject *m = is_list ? PyList_GetItem(seq, hi - 1 - k)
-                                      : PyTuple_GetItem(seq, hi - 1 - k);
+                Py_ssize_t target_idx = hi - 1 - k;
+                if (is_list && target_idx >= PyList_Size(seq)) {
+                    for (size_t j = 0; j < n_parts; j++) Py_DECREF(part_refs[j]);
+                    role_cache_clear(&rc);
+                    Py_XDECREF(owned_seq);
+                    return PyErr_Format(PyExc_RuntimeError, "messages list mutated during fit_messages");
+                }
+                PyObject *m = is_list ? PyList_GetItem(seq, target_idx)
+                                      : PyTuple_GetItem(seq, target_idx);
+                if (m == NULL) {
+                    for (size_t j = 0; j < n_parts; j++) Py_DECREF(part_refs[j]);
+                    role_cache_clear(&rc);
+                    Py_XDECREF(owned_seq);
+                    return NULL;
+                }
+                Py_INCREF(m);
                 PyObject *role = NULL, *content = NULL, *name = NULL;
-                if (extract_msg_fields(m, &role, &content, &name) < 0) {
+                int ex_ok = extract_msg_fields(m, &role, &content, &name);
+                Py_DECREF(m);
+                if (ex_ok < 0) {
                     batch_ok = 0;
                     PyErr_Clear();
                     break;
@@ -1303,10 +1370,24 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
 
             if (!stopped && !batch_ok) {
                 for (Py_ssize_t k = collected; k < take; k++) {
-                    PyObject *m = is_list ? PyList_GetItem(seq, hi - 1 - k)
-                                          : PyTuple_GetItem(seq, hi - 1 - k);
+                    Py_ssize_t target_idx = hi - 1 - k;
+                    if (is_list && target_idx >= PyList_Size(seq)) {
+                        role_cache_clear(&rc);
+                        Py_XDECREF(owned_seq);
+                        return PyErr_Format(PyExc_RuntimeError, "messages list mutated during fit_messages");
+                    }
+                    PyObject *m = is_list ? PyList_GetItem(seq, target_idx)
+                                          : PyTuple_GetItem(seq, target_idx);
+                    if (m == NULL) {
+                        role_cache_clear(&rc);
+                        Py_XDECREF(owned_seq);
+                        return NULL;
+                    }
+                    Py_INCREF(m);
                     uint64_t cost = 0;
-                    if (score_single_msg_c(&rc, family, mode, &oh, m, &cost) < 0) {
+                    int rc_msg = score_single_msg_c(&rc, family, mode, &oh, m, &cost);
+                    Py_DECREF(m);
+                    if (rc_msg < 0) {
                         role_cache_clear(&rc);
                         Py_XDECREF(owned_seq);
                         return NULL;
@@ -1317,7 +1398,7 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                         break;
                     }
                     total = nxt;
-                    drop_end = hi - 1 - k;
+                    drop_end = target_idx;
                 }
             }
             hi = lo;

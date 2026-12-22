@@ -48,11 +48,13 @@ const legacy = new V1Estimator("gpt-4o", "balanced");
 console.log(legacy.tokens("hello world"), families());
 ```
 
-CommonJS uses `require("tocolo-light")`. For browsers and bundlers,
-`tocolo-light/browser` exports a self-contained ES module with embedded
-WebAssembly, and `tocolo-light/universal` exports the sub-1 MiB edge bundle with
-dedicated TypeScript declarations (`universal.d.ts`). Pass strings or valid UTF-8
-`Uint8Array`s; invalid UTF-8 and unpaired UTF-16 surrogates throw `TypeError`.
+CommonJS uses `require("tocolo-light")` or `require("tocolo-light/universal")`
+(zero duplicated WASM). For browsers and bundlers, `tocolo-light/browser`
+exports a self-contained ES module with embedded WebAssembly, and
+`tocolo-light/universal` exports the sub-1 MiB edge bundle with dedicated
+TypeScript declarations (`universal.d.ts` / `universal.d.cts`). Pass strings or
+valid UTF-8 `Uint8Array`s; invalid UTF-8 and unpaired UTF-16 surrogates throw
+`TypeError`.
 
 Modes are `selective` (default), `balanced`, `fast`, `tiny`, and `full`
 (matches `Stream` and `Fragment` bit-for-bit). All modes estimate; use an exact

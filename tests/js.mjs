@@ -138,6 +138,8 @@ for (const lib of [cjs, esm, browser]) {
   const ovChunks = [...o.chunks("First paragraph here.\n\nSecond paragraph has plenty of words to split cleanly.", 10, { overlapTokens: 3, boundary: "word" })];
   assert.ok(ovChunks.length >= 2);
   assert.ok(o.toolsTokens([{ type: "function", function: { name: "get_weather", description: "Get weather", parameters: { type: "object" } } }]) > 20);
+  assert.ok(o.toolsTokens([{ name: "ping", description: null, parameters: () => {} }]) > 0);
+  assert.throws(() => o.toolsTokens([{ name: 123 }]), TypeError);
   const fitList = [
     { role: "system", content: "Be concise." },
     { role: "user", content: "Old message one with extra words." },

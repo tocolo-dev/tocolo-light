@@ -1646,15 +1646,19 @@ impl<'a> JsonParser<'a> {
             self.expect(b':')?;
             match key.as_ref() {
                 "function" => {
-                    let inner = self.parse_tool_object()?;
-                    if !inner.name.is_empty() {
-                        name = inner.name;
-                    }
-                    if !inner.description.is_empty() {
-                        description = inner.description;
-                    }
-                    if !inner.parameters_json.is_empty() {
-                        parameters_json = inner.parameters_json;
+                    if self.peek() == Some(b'n') {
+                        self.consume_literal(b"null")?;
+                    } else {
+                        let inner = self.parse_tool_object()?;
+                        if !inner.name.is_empty() {
+                            name = inner.name;
+                        }
+                        if !inner.description.is_empty() {
+                            description = inner.description;
+                        }
+                        if !inner.parameters_json.is_empty() {
+                            parameters_json = inner.parameters_json;
+                        }
                     }
                 }
                 "name" => name = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
@@ -1719,7 +1723,11 @@ fn parse_chat_payload(src: &str) -> Result<ChatPayload<'_>, Box<dyn std::error::
                     if key.as_ref() == "messages" {
                         found = Some(p.parse_messages_array()?);
                     } else if key.as_ref() == "tools" {
-                        tools = p.parse_tools_array()?;
+                        if p.peek() == Some(b'n') {
+                            p.consume_literal(b"null")?;
+                        } else {
+                            tools = p.parse_tools_array()?;
+                        }
                     } else {
                         p.skip_value()?;
                     }
@@ -1781,7 +1789,13 @@ fn parse_jsonl_record(
                 "text" => text_field = p.parse_opt_string_span()?,
                 "content" => content_field = p.parse_opt_string_span()?,
                 "messages" => messages = Some(p.parse_messages_array()?),
-                "tools" => tools = p.parse_tools_array()?,
+                "tools" => {
+                    if p.peek() == Some(b'n') {
+                        p.consume_literal(b"null")?;
+                    } else {
+                        tools = p.parse_tools_array()?;
+                    }
+                }
                 _ => p.skip_value()?,
             }
             match p.peek() {
@@ -1865,7 +1879,13 @@ fn parse_jsonl_range_record(
                 "text" => text_field = p.parse_opt_string_span()?,
                 "content" => content_field = p.parse_opt_string_span()?,
                 "messages" => messages = Some(p.parse_messages_array()?),
-                "tools" => tools = p.parse_tools_array()?,
+                "tools" => {
+                    if p.peek() == Some(b'n') {
+                        p.consume_literal(b"null")?;
+                    } else {
+                        tools = p.parse_tools_array()?;
+                    }
+                }
                 _ => p.skip_value()?,
             }
             match p.peek() {

@@ -1753,7 +1753,7 @@ fn finish64(total: i64, n: usize) -> u64 {
 
 #[inline(always)]
 fn finish64_wide(total: i128, n: usize) -> u64 {
-    ((total + 32) >> 6).clamp(1, n as i128) as u64
+    ((total.saturating_add(32)) >> 6).clamp(1, n as i128) as u64
 }
 
 #[inline(always)]
@@ -4813,7 +4813,7 @@ impl Stream {
             }
         };
 
-        self.units += delta;
+        self.units = self.units.saturating_add(delta);
         self.tail = suffix3(self.tail, b);
         self.bytes = new_bytes;
         if let Some(p) = self.pattern
@@ -5324,8 +5324,8 @@ impl Fragment {
         // Combine interior sums at both global parities plus up to 3 seam windows.
         let shift = na & 1;
         let mut interior = [
-            self.interior[0] + other.interior[shift],
-            self.interior[1] + other.interior[shift ^ 1],
+            self.interior[0].saturating_add(other.interior[shift]),
+            self.interior[1].saturating_add(other.interior[shift ^ 1]),
         ];
         let mid_len = la + lb;
         if mid_len >= 4 {
@@ -5336,7 +5336,8 @@ impl Fragment {
             let base_center_parity = (na - la + 1) & 1;
             for s in 0..=mid_len - 4 {
                 let x = u32::from_le_bytes(mid[s..s + 4].try_into().unwrap());
-                interior[(base_center_parity + s) & 1] += i128::from(f.pf_64(x));
+                let slot = &mut interior[(base_center_parity + s) & 1];
+                *slot = slot.saturating_add(i128::from(f.pf_64(x)));
             }
         }
 
@@ -5379,13 +5380,13 @@ impl Fragment {
         }
         let mut sum = self.interior[0];
         let left = u32::from_le_bytes([255, self.head[0], self.head[1], self.head[2]]);
-        sum += i128::from(f.pf_64(left));
+        sum = sum.saturating_add(i128::from(f.pf_64(left)));
         let right = if n.is_multiple_of(2) {
             u32::from_le_bytes([self.tail[0], self.tail[1], self.tail[2], 255])
         } else {
             u32::from_le_bytes([self.tail[1], self.tail[2], 255, 255])
         };
-        sum += i128::from(f.pf_64(right));
+        sum = sum.saturating_add(i128::from(f.pf_64(right)));
         finish64_wide(sum, n)
     }
 

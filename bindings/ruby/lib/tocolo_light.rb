@@ -420,6 +420,27 @@ module TocoloLight
       output[0, 12].unpack("L3")
     end
 
+    TEXT_BLOCK_TYPES = %w[text input_text output_text].freeze
+
+    def push_content_parts(content, parts)
+      return if content.nil?
+      if content.is_a?(String)
+        parts << content
+        return
+      end
+      raise TypeError, "Expected String, Array, or nil for message content" unless content.is_a?(Array)
+      content.each do |block|
+        raise TypeError, "Expected Hash for content block" unless block.is_a?(Hash)
+        kind = block.key?(:type) ? block[:type] : block["type"]
+        next if !kind.nil? && !TEXT_BLOCK_TYPES.include?(kind.to_s)
+        txt = block.key?(:text) ? block[:text] : block["text"]
+        next if txt.nil?
+        raise TypeError, "Expected String text in content block" unless txt.is_a?(String)
+        parts << txt
+      end
+    end
+    private :push_content_parts
+
     def chat_tokens(messages)
       per_msg, per_name, primer = chat_overhead
       role_cache = {}
@@ -428,7 +449,7 @@ module TocoloLight
       count = 0
       messages.each do |msg|
         role = msg[:role] || msg["role"] || ""
-        content = msg[:content] || msg["content"] || ""
+        content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         count += 1
         rt = role_cache[role]
@@ -437,7 +458,7 @@ module TocoloLight
           role_cache[role] = rt
         end
         total += per_msg + rt
-        parts << content
+        push_content_parts(content, parts)
         unless name.nil?
           total += per_name
           parts << name
@@ -479,7 +500,7 @@ module TocoloLight
       total
     end
 
-    def fit_messages(messages, max_tokens, keep_leading: 0)
+    def fit_messages(messages, max_tokens, keep_leading: 1)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
       raise ArgumentError, "keep_leading must be non-negative" unless keep_leading.is_a?(Integer) && keep_leading >= 0
       list = messages.to_a
@@ -494,14 +515,21 @@ module TocoloLight
       role_cache = {}
       msg_cost = lambda do |msg|
         role = msg[:role] || msg["role"] || ""
-        content = msg[:content] || msg["content"] || ""
+        content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         rt = role_cache[role]
         if rt.nil?
           rt = tokens(role)
           role_cache[role] = rt
         end
-        c = per_msg + rt + tokens(content)
+        c = per_msg + rt
+        if content.is_a?(String)
+          c += tokens(content)
+        elsif !content.nil?
+          cparts = []
+          push_content_parts(content, cparts)
+          tokens_batch(cparts).each { |t| c += t } unless cparts.empty?
+        end
         c += per_name + tokens(name) unless name.nil?
         c
       end

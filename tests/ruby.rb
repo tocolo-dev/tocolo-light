@@ -79,8 +79,13 @@ fit_msgs = [
   { role: "assistant", content: "Old reply one with extra words." },
   { role: "user", content: "Latest question." }
 ]
-fp = o.fit_messages(fit_msgs, o.chat_tokens([fit_msgs[0], fit_msgs[3]]) + 1, keep_leading: 1)
-raise "fit_messages failed" unless fp[:kept_leading] == 1 && fp[:dropped_count] == 2 && fp[:kept_count] == 2
+fp = o.fit_messages(fit_msgs, o.chat_tokens([fit_msgs[0], fit_msgs[3]]) + 1)
+raise "fit_messages default keep_leading failed" unless fp[:kept_leading] == 1 && fp[:dropped_count] == 2 && fp[:kept_count] == 2
+# OpenAI/Anthropic nil content & multimodal content arrays in Ruby
+raise "nil content failed" unless o.chat_tokens([{ role: "assistant", content: nil }]) == o.chat_tokens([{ role: "assistant", content: "" }])
+mm_msgs = [{ role: "user", content: [{ type: "text", text: "hello world" }, { type: "image_url", image_url: { url: "https://example.com/a.png" } }] }]
+raise "multimodal chat failed" unless o.chat_tokens(mm_msgs) == o.chat_tokens([{ role: "user", content: "hello world" }])
+raise "multimodal fit failed" unless o.fit_messages(mm_msgs, 100, keep_leading: 0)[:total_tokens] == o.chat_tokens(mm_msgs)
 mgem = TocoloLight::MediaEstimator.new("google/gemini-3-flash-preview")
 vid = mgem.video(320, 176, 10_000, detail: :auto, soundtrack: true)
 raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.total == 910
