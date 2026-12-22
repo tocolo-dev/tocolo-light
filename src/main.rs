@@ -430,7 +430,11 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
         let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
         for f in &files {
-            fs::metadata(f)?;
+            if fs::metadata(f)?.is_dir() {
+                return Err(
+                    format!("--file path is a directory (use --dir): {}", f.display()).into(),
+                );
+            }
         }
         let mut all_paths = files;
         let mut skipped_dirs = 0usize;
@@ -539,7 +543,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                             break;
                         }
                         let line = &slab[start..];
-                        if line.trim().is_empty() {
+                        if line.trim_start_matches('\u{FEFF}').trim().is_empty() {
                             slab.truncate(start);
                             continue;
                         }
@@ -698,7 +702,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                         break;
                     }
                     let line = &slab[start..];
-                    if line.trim().is_empty() {
+                    if line.trim_start_matches('\u{FEFF}').trim().is_empty() {
                         slab.truncate(start);
                         continue;
                     }
@@ -1591,14 +1595,32 @@ impl<'a> JsonParser<'a> {
             self.enter_nested()?;
             self.expect(b'{')?;
             let mut kind: Option<Cow<'a, str>> = None;
+            let mut non_string_kind = false;
             let mut text: Option<Cow<'a, str>> = None;
             if self.peek() != Some(b'}') {
                 loop {
                     let key = self.parse_string_cow()?;
                     self.expect(b':')?;
                     match key.as_ref() {
-                        "type" => kind = self.parse_opt_string_cow()?,
-                        "text" => text = self.parse_opt_string_cow()?,
+                        "type" => match self.peek() {
+                            Some(b'"') => kind = Some(self.parse_string_cow()?),
+                            Some(b'n') => {
+                                self.consume_literal(b"null")?;
+                                kind = None;
+                            }
+                            _ => {
+                                self.skip_value()?;
+                                non_string_kind = true;
+                            }
+                        },
+                        "text" => match self.peek() {
+                            Some(b'"') => text = Some(self.parse_string_cow()?),
+                            Some(b'n') => {
+                                self.consume_literal(b"null")?;
+                                text = None;
+                            }
+                            _ => self.skip_value()?,
+                        },
                         _ => self.skip_value()?,
                     }
                     match self.peek() {
@@ -1614,10 +1636,11 @@ impl<'a> JsonParser<'a> {
                 self.pos += 1;
             }
             self.leave_nested();
-            let is_text = match kind.as_deref() {
-                None | Some("text" | "input_text" | "output_text") => true,
-                Some(_) => false,
-            };
+            let is_text = !non_string_kind
+                && match kind.as_deref() {
+                    None | Some("text" | "input_text" | "output_text") => true,
+                    Some(_) => false,
+                };
             if is_text && let Some(part) = text {
                 if multi {
                     combined.push_str(part.as_ref());
@@ -1743,20 +1766,23 @@ impl<'a> JsonParser<'a> {
                         }
                     }
                 }
-                "name" => name = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
+                "name" => {
+                    if let Some(v) = self.parse_opt_string_cow()? {
+                        name = v;
+                    }
+                }
                 "description" => {
-                    description = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed(""))
+                    if let Some(v) = self.parse_opt_string_cow()? {
+                        description = v;
+                    }
                 }
-                "parameters" | "input_schema" => {
-                    parameters_json = match self.peek() {
-                        Some(b'n') => {
-                            self.consume_literal(b"null")?;
-                            Cow::Borrowed("")
-                        }
-                        Some(b'"') => self.parse_string_cow()?,
-                        _ => Cow::Borrowed(self.capture_raw_value()?),
-                    };
-                }
+                "parameters" | "input_schema" => match self.peek() {
+                    Some(b'n') => {
+                        self.consume_literal(b"null")?;
+                    }
+                    Some(b'"') => parameters_json = self.parse_string_cow()?,
+                    _ => parameters_json = Cow::Borrowed(self.capture_raw_value()?),
+                },
                 _ => self.skip_value()?,
             }
             match self.peek() {

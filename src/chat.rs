@@ -275,10 +275,9 @@ impl Estimator {
         let mut kept_leading = 0usize;
         for m in &messages[..pinned] {
             let cost = msg_cost(m);
-            let next = if kept_leading == 0 {
-                primer.saturating_add(cost)
-            } else {
-                total.saturating_add(cost)
+            let base = if kept_leading == 0 { primer } else { total };
+            let Some(next) = base.checked_add(cost) else {
+                break;
             };
             if next > max_tokens {
                 break;
@@ -293,10 +292,9 @@ impl Estimator {
             while idx > pinned {
                 idx -= 1;
                 let cost = msg_cost(&messages[idx]);
-                let next = if total == 0 {
-                    primer.saturating_add(cost)
-                } else {
-                    total.saturating_add(cost)
+                let base = if total == 0 { primer } else { total };
+                let Some(next) = base.checked_add(cost) else {
+                    break;
                 };
                 if next > max_tokens {
                     break;

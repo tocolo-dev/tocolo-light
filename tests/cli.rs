@@ -567,4 +567,44 @@ fn default_unified_cli_modes_and_metadata() {
             .unwrap()
             .contains(r#""overlap_tokens":3"#)
     );
+
+    // Wave 26 regressions:
+    // 1. Directory passed directly to --file fails cleanly even in multi-file mode.
+    assert_eq!(
+        run(&["--file", "README.md", "--file", "src"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
+    // 2. BOM-only blank lines in --jsonl and --range --jsonl are skipped cleanly.
+    let bom_blank_jl = run(
+        &["--jsonl", "-m", "gpt-4o"],
+        b"\xEF\xBB\xBF\n\xEF\xBB\xBF{\"text\":\"hello world\"}\n\xEF\xBB\xBF  \n",
+    );
+    assert!(bom_blank_jl.status.success() && bom_blank_jl.stdout == b"2\n");
+    let bom_blank_rng = run(
+        &["--range", "--jsonl"],
+        b"\xEF\xBB\xBF\n{\"text\":\"hello world\"}\n",
+    );
+    assert!(bom_blank_rng.status.success());
+    // 3. Tool with input_schema followed by parameters:null keeps input_schema (and name:null after function keeps name).
+    let tool_keep = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"function":{"name":"search","description":"find"},"name":null,"input_schema":{"type":"object","properties":{"q":{"type":"string"}}},"parameters":null}]}"#,
+    );
+    let tool_ref = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"search","description":"find","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}]}"#,
+    );
+    assert!(tool_keep.status.success() && tool_keep.stdout == tool_ref.stdout);
+    // 4. Multimodal content array with non-string type or object text field is skipped safely.
+    let mm_weird = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"[{"role":"user","content":[{"type":123,"text":"skip"},{"type":"custom","text":{"nested":true}},{"type":"text","text":"hello world"}]}]"#,
+    );
+    let mm_ref = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"[{"role":"user","content":"hello world"}]"#,
+    );
+    assert!(mm_weird.status.success() && mm_weird.stdout == mm_ref.stdout);
 }
