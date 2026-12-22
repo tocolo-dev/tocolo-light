@@ -216,6 +216,7 @@ public sealed class Estimator
 
     public string Truncate(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
     {
+        if (!Enum.IsDefined(boundary)) throw new ArgumentOutOfRangeException(nameof(boundary));
         byte[] input = Utf8.GetBytes(text);
         int status = Native.PrefixAt(_id, input, (nuint)input.Length, maxTokens, (int)boundary, out ulong cut);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
@@ -225,6 +226,8 @@ public sealed class Estimator
     public List<string> Chunks(
         string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char, ulong overlapTokens = 0)
     {
+        ArgumentNullException.ThrowIfNull(text);
+        if (!Enum.IsDefined(boundary)) throw new ArgumentOutOfRangeException(nameof(boundary));
         var outList = new List<string>();
         if (maxTokens == 0 || text.Length == 0) return outList;
         ulong effOverlap = overlapTokens < maxTokens ? overlapTokens : maxTokens - 1;

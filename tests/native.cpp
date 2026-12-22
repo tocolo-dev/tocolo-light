@@ -113,5 +113,6 @@ int main(int argc, char **argv) {
         std::string_view bad[] = {"ok", "\xff"};
         (void)tokens_range_batch(bad);
     });
+    invalid([&] { (void)Estimator("gpt-4o").fits("\xff\xfe", 100); });
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

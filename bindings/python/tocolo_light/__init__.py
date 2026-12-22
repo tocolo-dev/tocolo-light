@@ -435,6 +435,37 @@ def _utf8_byte_len(val: str | bytes) -> int:
     return len(val) if val.isascii() else len(str.encode(val))
 
 
+_TEXT_BLOCK_TYPES = frozenset(("text", "input_text", "output_text"))
+
+
+def _push_content_parts(
+    content: object, parts: list[str | bytes], need_bytes: bool
+) -> int:
+    if content is None:
+        return 0
+    if isinstance(content, (str, bytes)):
+        parts.append(content)
+        return _utf8_byte_len(content) if need_bytes else 0
+    if isinstance(content, (list, tuple)):
+        added = 0
+        for block in content:
+            if not (isinstance(block, dict) or isinstance(block, Mapping)):
+                raise TypeError("Expected content block mapping")
+            kind = block.get("type")
+            if kind is not None and kind not in _TEXT_BLOCK_TYPES:
+                continue
+            txt = block.get("text")
+            if txt is None:
+                continue
+            if not isinstance(txt, (str, bytes)):
+                raise TypeError("expected str or UTF-8 bytes")
+            parts.append(txt)
+            if need_bytes:
+                added += _utf8_byte_len(txt)
+        return added
+    raise TypeError("message role and content must be str or bytes")
+
+
 class Estimator:
     """Unified all-26 (+ universal) estimator (defaults to universal and selective mode)."""
 
@@ -922,9 +953,13 @@ class Estimator:
 
     def _collect_chat(
         self,
-        messages: Iterable[Mapping[str, str | None] | tuple[str, str]],
+        messages: Iterable[Mapping[str, object] | tuple[str, str]],
         need_bytes: bool,
     ) -> tuple[int, int, int, int]:
+        if _accelerator is not None and hasattr(_accelerator, "chat_collect_v3"):
+            return _accelerator.chat_collect_v3(
+                self._id, self._mode, messages, need_bytes
+            )
         per_msg, per_name, primer = self.chat_overhead()
         role_cache: dict[str | bytes, int] = {}
         parts: list[str | bytes] = []
@@ -934,12 +969,12 @@ class Estimator:
         count = 0
         for msg in messages:
             if isinstance(msg, dict):
-                role = msg.get("role", "")
-                content = msg.get("content", "")
+                role = msg.get("role")
+                content = msg.get("content")
                 name = msg.get("name")
             elif isinstance(msg, Mapping):
-                role = msg.get("role", "")
-                content = msg.get("content", "")
+                role = msg.get("role")
+                content = msg.get("content")
                 name = msg.get("name")
             elif isinstance(msg, tuple) and len(msg) in (2, 3):
                 role = msg[0]
@@ -949,9 +984,9 @@ class Estimator:
                 raise TypeError(
                     "Each message must be a mapping with 'role'/'content' or a (role, content) tuple"
                 )
-            if not isinstance(role, (str, bytes)) or not isinstance(
-                content, (str, bytes)
-            ):
+            if role is None:
+                role = ""
+            if not isinstance(role, (str, bytes)):
                 raise TypeError("message role and content must be str or bytes")
             count += 1
             framing += per_msg
@@ -960,9 +995,9 @@ class Estimator:
                 rt = self.tokens(role)
                 role_cache[role] = rt
             role_tokens += rt
-            parts.append(content)
+            content_bytes = _push_content_parts(content, parts, need_bytes)
             if need_bytes:
-                total_bytes += _utf8_byte_len(role) + _utf8_byte_len(content)
+                total_bytes += _utf8_byte_len(role) + content_bytes
             if name is not None:
                 if not isinstance(name, (str, bytes)):
                     raise TypeError("message name must be str, bytes, or None")
@@ -1046,7 +1081,7 @@ class Estimator:
 
     def fit_messages(
         self,
-        messages: list[Mapping[str, str | None] | tuple[str, str]],
+        messages: list[Mapping[str, object] | tuple[str, str]],
         max_tokens: int,
         *,
         keep_leading: int = 1,
@@ -1064,6 +1099,18 @@ class Estimator:
             or keep_leading < 0
         ):
             raise ValueError("keep_leading must be a non-negative integer")
+        if _accelerator is not None and hasattr(_accelerator, "fit_messages_v3"):
+            kl, ds, de, dr, kc, tot = _accelerator.fit_messages_v3(
+                self._id, self._mode, messages, max_tokens, keep_leading
+            )
+            return FitPlan(
+                kept_leading=kl,
+                drop_start=ds,
+                drop_end=de,
+                dropped_count=dr,
+                kept_count=kc,
+                total_tokens=tot,
+            )
         n = len(messages)
         if n == 0:
             return FitPlan(0, 0, 0, 0, 0, 0)
@@ -1073,23 +1120,32 @@ class Estimator:
 
         def msg_cost(m) -> int:
             if isinstance(m, dict):
-                role = m.get("role") or ""
-                content = m.get("content") or ""
+                role = m.get("role")
+                content = m.get("content")
                 name = m.get("name")
             elif isinstance(m, Mapping):
-                role = m.get("role", "") or ""
-                content = m.get("content", "") or ""
+                role = m.get("role")
+                content = m.get("content")
                 name = m.get("name")
             elif isinstance(m, tuple) and len(m) in (2, 3):
                 role, content = m[0], m[1]
                 name = m[2] if len(m) == 3 else None
             else:
                 raise TypeError("Each message must be a mapping or (role, content) tuple")
+            if role is None:
+                role = ""
             rt = role_cache.get(role)
             if rt is None:
                 rt = tok(role)
                 role_cache[role] = rt
-            c = per_msg + rt + tok(content)
+            c = per_msg + rt
+            if isinstance(content, (str, bytes)):
+                c += tok(content)
+            elif content is not None:
+                cparts: list[str | bytes] = []
+                _push_content_parts(content, cparts, False)
+                if cparts:
+                    c += sum(self.tokens_batch(cparts))
             if name is not None:
                 c += per_name + tok(name)
             return c
@@ -1106,77 +1162,69 @@ class Estimator:
             kept_leading += 1
         drop_end = n
         if kept_leading == pinned:
-            if _accelerator is not None:
-                for i in range(n - 1, pinned - 1, -1):
-                    cost = msg_cost(messages[i])
-                    nxt = (primer + cost) if total == 0 else (total + cost)
-                    if nxt > max_tokens:
-                        break
-                    total = nxt
-                    drop_end = i
-            else:
-                chunk = 8
-                hi = n
-                stopped = False
-                while hi > pinned and not stopped:
-                    lo = max(pinned, hi - chunk)
-                    parts: list[str | bytes] = []
-                    base_costs: list[int] = []
-                    has_name: list[bool] = []
-                    invalid_err: Exception | None = None
-                    for i in range(hi - 1, lo - 1, -1):
-                        m = messages[i]
-                        try:
-                            if isinstance(m, dict):
-                                role = m.get("role") or ""
-                                content = m.get("content") or ""
-                                name = m.get("name")
-                            elif isinstance(m, Mapping):
-                                role = m.get("role", "") or ""
-                                content = m.get("content", "") or ""
-                                name = m.get("name")
-                            elif isinstance(m, tuple) and len(m) in (2, 3):
-                                role, content = m[0], m[1]
-                                name = m[2] if len(m) == 3 else None
-                            else:
-                                raise TypeError(
-                                    "Each message must be a mapping or (role, content) tuple"
-                                )
-                            rt = role_cache.get(role)
-                            if rt is None:
-                                rt = tok(role)
-                                role_cache[role] = rt
-                            base = per_msg + rt
-                        except Exception as exc:
-                            invalid_err = exc
-                            break
-                        parts.append(content)
+            chunk = 8
+            hi = n
+            stopped = False
+            while hi > pinned and not stopped:
+                lo = max(pinned, hi - chunk)
+                parts: list[str | bytes] = []
+                base_costs: list[int] = []
+                part_counts: list[int] = []
+                invalid_err: Exception | None = None
+                for i in range(hi - 1, lo - 1, -1):
+                    m = messages[i]
+                    p0 = len(parts)
+                    try:
+                        if isinstance(m, dict):
+                            role = m.get("role")
+                            content = m.get("content")
+                            name = m.get("name")
+                        elif isinstance(m, Mapping):
+                            role = m.get("role")
+                            content = m.get("content")
+                            name = m.get("name")
+                        elif isinstance(m, tuple) and len(m) in (2, 3):
+                            role, content = m[0], m[1]
+                            name = m[2] if len(m) == 3 else None
+                        else:
+                            raise TypeError(
+                                "Each message must be a mapping or (role, content) tuple"
+                            )
+                        if role is None:
+                            role = ""
+                        rt = role_cache.get(role)
+                        if rt is None:
+                            rt = tok(role)
+                            role_cache[role] = rt
+                        base = per_msg + rt
+                        _push_content_parts(content, parts, False)
                         if name is not None:
                             base += per_name
                             parts.append(name)
-                            has_name.append(True)
-                        else:
-                            has_name.append(False)
-                        base_costs.append(base)
-                    counts = self.tokens_batch(parts) if parts else []
-                    pi = 0
-                    for k, base in enumerate(base_costs):
-                        cost = base + counts[pi]
+                    except Exception as exc:
+                        del parts[p0:]
+                        invalid_err = exc
+                        break
+                    part_counts.append(len(parts) - p0)
+                    base_costs.append(base)
+                counts = self.tokens_batch(parts) if parts else []
+                pi = 0
+                for k, base in enumerate(base_costs):
+                    cost = base
+                    for _ in range(part_counts[k]):
+                        cost += counts[pi]
                         pi += 1
-                        if has_name[k]:
-                            cost += counts[pi]
-                            pi += 1
-                        nxt = (primer + cost) if total == 0 else (total + cost)
-                        if nxt > max_tokens:
-                            stopped = True
-                            break
-                        total = nxt
-                        drop_end = hi - 1 - k
-                    if not stopped and invalid_err is not None:
-                        raise invalid_err
-                    hi = lo
-                    if chunk < 32:
-                        chunk <<= 1
+                    nxt = (primer + cost) if total == 0 else (total + cost)
+                    if nxt > max_tokens:
+                        stopped = True
+                        break
+                    total = nxt
+                    drop_end = hi - 1 - k
+                if not stopped and invalid_err is not None:
+                    raise invalid_err
+                hi = lo
+                if chunk < 32:
+                    chunk <<= 1
         dropped = max(0, drop_end - kept_leading)
         return FitPlan(
             kept_leading=kept_leading,

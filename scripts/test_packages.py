@@ -146,8 +146,8 @@ def main():
         (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
         npm = "npm.cmd" if os.name == "nt" else "npm"
         deps = [tarball]
-        if "TYPESCRIPT_TGZ" in os.environ:
-            deps.append(Path(os.environ["TYPESCRIPT_TGZ"]).resolve())
+        if ts_tgz := os.environ.get("TYPESCRIPT_TGZ"):
+            deps.append(Path(ts_tgz).resolve())
         run(
             npm,
             "install",

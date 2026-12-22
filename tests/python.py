@@ -219,6 +219,23 @@ chat_res = v3_o.chat_estimate(msgs)
 assert chat_res.method == "tocolo-light-chat-v1" and chat_res.framing_tokens == 10
 assert chat_res.tokens == v3_o.chat_tokens(msgs) and chat_res.message_count == 2
 assert v3_o.chat_tokens([]) == 0
+# Assistant tool-call messages with content=None & OpenAI/Anthropic multimodal content arrays
+assert v3_o.chat_tokens([{"role": "assistant", "content": None}]) == v3_o.chat_tokens(
+    [{"role": "assistant", "content": ""}]
+)
+mm_msgs = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "hello world"},
+            {"type": "image_url", "image_url": {"url": "https://example.com/x.png"}},
+        ],
+    }
+]
+assert v3_o.chat_tokens(mm_msgs) == v3_o.chat_tokens(
+    [{"role": "user", "content": "hello world"}]
+)
+assert v3_o.fit_messages(mm_msgs, 100, keep_leading=0).total_tokens == v3_o.chat_tokens(mm_msgs)
 m_gpt = light.MediaEstimator("gpt-6-astra")
 assert m_gpt.profile == "gpt-6" and m_gpt.image(2048, 2048, "high").image == 3000
 m_gem = light.MediaEstimator("google/gemini-3-flash-preview")

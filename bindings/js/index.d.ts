@@ -39,9 +39,14 @@ export interface ChatOverhead {
   readonly perName: number;
   readonly replyPrimer: number;
 }
+export interface ContentPart {
+  readonly type?: string;
+  readonly text?: string | Uint8Array | null;
+  readonly [key: string]: unknown;
+}
 export interface ChatMessage {
-  readonly role: string | Uint8Array;
-  readonly content: string | Uint8Array;
+  readonly role?: string | Uint8Array | null;
+  readonly content?: string | Uint8Array | readonly ContentPart[] | null;
   readonly name?: string | Uint8Array | null;
 }
 export interface ChatEstimate {

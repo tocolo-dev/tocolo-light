@@ -409,12 +409,14 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
         let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
         let mut all_paths = files;
+        let mut skipped_dirs = 0usize;
         for d in &dirs {
-            collect_dir_files(d, &mut all_paths)?;
+            collect_dir_files(d, &mut all_paths, &mut skipped_dirs, true)?;
         }
         all_paths.sort();
         all_paths.dedup();
-        let (mut rows, skipped, total_tokens) = score_paths(c, &all_paths);
+        let (mut rows, skipped_files, total_tokens) = score_paths(c, &all_paths);
+        let skipped = skipped_files.saturating_add(skipped_dirs);
         if top_n.is_some() {
             rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         }
@@ -1048,11 +1050,30 @@ fn score_paths(c: v3::Estimator, paths: &[PathBuf]) -> (Vec<(String, u64, usize)
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+fn collect_dir_files(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    skipped: &mut usize,
+    is_root: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(it) => it,
+        Err(err) if is_root => return Err(err.into()),
+        Err(_) => {
+            *skipped += 1;
+            return Ok(());
+        }
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            *skipped += 1;
+            continue;
+        };
         let path = entry.path();
-        let file_type = entry.file_type()?;
+        let Ok(file_type) = entry.file_type() else {
+            *skipped += 1;
+            continue;
+        };
         if file_type.is_symlink() {
             continue;
         }
@@ -1062,7 +1083,7 @@ fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn s
             {
                 continue;
             }
-            collect_dir_files(&path, out)?;
+            collect_dir_files(&path, out, skipped, false)?;
         } else if file_type.is_file() {
             out.push(path);
         }
@@ -1208,10 +1229,14 @@ enum JsonStringSpan {
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
+const MAX_JSON_DEPTH: usize = 128;
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 struct JsonParser<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
@@ -1221,7 +1246,20 @@ impl<'a> JsonParser<'a> {
             src,
             bytes: src.as_bytes(),
             pos: 0,
+            depth: 0,
         }
+    }
+
+    fn enter_nested(&mut self) -> Result<(), &'static str> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err("JSON nesting exceeds maximum depth");
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn leave_nested(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
     }
 
     fn skip_ws(&mut self) {
@@ -1370,9 +1408,11 @@ impl<'a> JsonParser<'a> {
                 Ok(())
             }
             b'{' => {
+                self.enter_nested()?;
                 self.pos += 1;
                 if self.peek() == Some(b'}') {
                     self.pos += 1;
+                    self.leave_nested();
                     return Ok(());
                 }
                 loop {
@@ -1383,6 +1423,7 @@ impl<'a> JsonParser<'a> {
                         Some(b',') => self.pos += 1,
                         Some(b'}') => {
                             self.pos += 1;
+                            self.leave_nested();
                             return Ok(());
                         }
                         _ => return Err("expected ',' or '}' in JSON object"),
@@ -1390,9 +1431,11 @@ impl<'a> JsonParser<'a> {
                 }
             }
             b'[' => {
+                self.enter_nested()?;
                 self.pos += 1;
                 if self.peek() == Some(b']') {
                     self.pos += 1;
+                    self.leave_nested();
                     return Ok(());
                 }
                 loop {
@@ -1401,6 +1444,7 @@ impl<'a> JsonParser<'a> {
                         Some(b',') => self.pos += 1,
                         Some(b']') => {
                             self.pos += 1;
+                            self.leave_nested();
                             return Ok(());
                         }
                         _ => return Err("expected ',' or ']' in JSON array"),
@@ -1450,6 +1494,75 @@ impl<'a> JsonParser<'a> {
         }
     }
 
+    fn parse_content_parts(&mut self) -> Result<Cow<'a, str>, &'static str> {
+        self.enter_nested()?;
+        self.expect(b'[')?;
+        let mut combined = String::new();
+        let mut single: Option<Cow<'a, str>> = None;
+        let mut multi = false;
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            self.leave_nested();
+            return Ok(Cow::Borrowed(""));
+        }
+        loop {
+            self.enter_nested()?;
+            self.expect(b'{')?;
+            let mut kind: Option<Cow<'a, str>> = None;
+            let mut text: Option<Cow<'a, str>> = None;
+            if self.peek() != Some(b'}') {
+                loop {
+                    let key = self.parse_string_cow()?;
+                    self.expect(b':')?;
+                    match key.as_ref() {
+                        "type" => kind = self.parse_opt_string_cow()?,
+                        "text" => text = self.parse_opt_string_cow()?,
+                        _ => self.skip_value()?,
+                    }
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err("expected ',' or '}' in content part object"),
+                    }
+                }
+            } else {
+                self.pos += 1;
+            }
+            self.leave_nested();
+            let is_text = match kind.as_deref() {
+                None | Some("text" | "input_text" | "output_text") => true,
+                Some(_) => false,
+            };
+            if is_text && let Some(part) = text {
+                if multi {
+                    combined.push_str(part.as_ref());
+                } else if let Some(prev) = single.take() {
+                    combined.push_str(prev.as_ref());
+                    combined.push_str(part.as_ref());
+                    multi = true;
+                } else {
+                    single = Some(part);
+                }
+            }
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    self.leave_nested();
+                    return Ok(if multi {
+                        Cow::Owned(combined)
+                    } else {
+                        single.unwrap_or(Cow::Borrowed(""))
+                    });
+                }
+                _ => return Err("expected ',' or ']' in content parts array"),
+            }
+        }
+    }
+
     fn parse_message(&mut self) -> Result<ParsedMessage<'a>, &'static str> {
         self.expect(b'{')?;
         let mut role = Cow::Borrowed("");
@@ -1468,7 +1581,13 @@ impl<'a> JsonParser<'a> {
             self.expect(b':')?;
             match key.as_ref() {
                 "role" => role = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
-                "content" => content = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
+                "content" => {
+                    if self.peek() == Some(b'[') {
+                        content = self.parse_content_parts()?;
+                    } else {
+                        content = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed(""));
+                    }
+                }
                 "name" => name = self.parse_opt_string_cow()?,
                 _ => self.skip_value()?,
             }
@@ -1508,12 +1627,14 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_tool_object(&mut self) -> Result<ParsedTool<'a>, &'static str> {
+        self.enter_nested()?;
         self.expect(b'{')?;
         let mut name = Cow::Borrowed("");
         let mut description = Cow::Borrowed("");
         let mut parameters_json = Cow::Borrowed("");
         if self.peek() == Some(b'}') {
             self.pos += 1;
+            self.leave_nested();
             return Ok(ParsedTool {
                 name,
                 description,
@@ -1549,6 +1670,7 @@ impl<'a> JsonParser<'a> {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
+                    self.leave_nested();
                     return Ok(ParsedTool {
                         name,
                         description,
@@ -1788,19 +1910,8 @@ fn parse_jsonl_range_record(
         let (low, high) = {
             let mut lo = median;
             let mut hi = median;
-            for name in [
-                "o200k",
-                "claude-modern",
-                "gemma4",
-                "gemini4",
-                "llama4",
-                "qwen4",
-                "deepseek",
-                "mistral",
-                "grok",
-                "mistral-large",
-            ] {
-                let v = score_prof(v3::Profile::resolve(name).unwrap());
+            for idx in v3::FRONTIER_INDICES {
+                let v = score_prof(v3::Profile::from_index(idx).unwrap());
                 lo = lo.min(v);
                 hi = hi.max(v);
             }

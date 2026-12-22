@@ -394,4 +394,21 @@ fn default_unified_cli_modes_and_metadata() {
     );
     assert!(par1.status.success() && par2.status.success());
     assert_eq!(par1.stdout, par2.stdout);
+    // Deeply nested JSON fails cleanly with exit code 2 (no stack overflow).
+    let deep = format!(
+        "{{\"messages\":[{{\"role\":\"user\",\"content\":\"hi\",\"meta\":{0}{1}}}]}}",
+        "[".repeat(200),
+        "]".repeat(200)
+    );
+    let deep_out = run(&["--chat", "-m", "gpt-4o"], deep.as_bytes());
+    assert_eq!(deep_out.status.code(), Some(2));
+    // Multimodal OpenAI/Anthropic content array in --chat extracts text blocks & skips images.
+    let mm_json = br#"[{"role":"user","content":[{"type":"text","text":"hello "},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}},{"type":"input_text","text":"world"}]}]"#;
+    let mm_out = run(&["--chat", "-m", "gpt-4o"], mm_json);
+    let plain_out = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"[{"role":"user","content":"hello world"}]"#,
+    );
+    assert!(mm_out.status.success() && plain_out.status.success());
+    assert_eq!(mm_out.stdout, plain_out.stdout);
 }

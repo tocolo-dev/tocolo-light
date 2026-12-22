@@ -50,8 +50,11 @@ pub const UNIVERSAL_INDEX: u8 = Family::NAMES.len() as u8;
 const ROWS: usize = Family::NAMES.len() + 1;
 #[cfg(not(feature = "v3"))]
 const ROWS: usize = 1;
+/// Stable profile indices for the 10 frontier families used by [`tokens_range`]
+/// and [`Profile::Universal`] (`o200k`, `claude-modern`, `gemma4`, `gemini4`,
+/// `llama4`, `qwen4`, `deepseek`, `kimi`, `grok`, `mistral-large`).
 #[cfg(feature = "v3")]
-const FRONTIER_INDICES: [u8; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
+pub const FRONTIER_INDICES: [u8; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
 const PAIRS: usize = 1 << 16;
 const S4: usize = 1 << 16;
 #[cfg(feature = "v3")]
@@ -1714,10 +1717,20 @@ fn unicode_run(text: &str, profile: Profile, full_check: bool) -> Option<u64> {
                 return None;
             }
         } else {
-            const PROBES: usize = 64;
-            let slack = (n - 64) / 2;
-            for i in 0..PROBES {
-                let at = 64 * i + (paired_offset(2 * slack, i, PROBES) & !1);
+            let probes = if n >= 4096 {
+                64
+            } else if n >= 2048 {
+                32
+            } else if n >= 1024 {
+                16
+            } else if n >= 512 {
+                8
+            } else {
+                1
+            };
+            let slack = n.saturating_sub(probes * 64) / 2;
+            for i in 0..probes {
+                let at = 64 * i + (paired_offset(2 * slack, i, probes) & !1);
                 let start = if i == 0 { at } else { at - 2 };
                 if at + 64 <= n {
                     let chunk = &b[start..at + 64];
@@ -3068,10 +3081,20 @@ mod range_kernel {
                     return None;
                 }
             } else {
-                const PROBES: usize = 64;
-                let slack = (n - 64) / 2;
-                for i in 0..PROBES {
-                    let at = 64 * i + (paired_offset(2 * slack, i, PROBES) & !1);
+                let probes = if n >= 4096 {
+                    64
+                } else if n >= 2048 {
+                    32
+                } else if n >= 1024 {
+                    16
+                } else if n >= 512 {
+                    8
+                } else {
+                    1
+                };
+                let slack = n.saturating_sub(probes * 64) / 2;
+                for i in 0..probes {
+                    let at = 64 * i + (paired_offset(2 * slack, i, probes) & !1);
                     let start = if i == 0 { at } else { at - 2 };
                     if at + 64 <= n {
                         let chunk = &b[start..at + 64];

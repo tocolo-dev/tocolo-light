@@ -187,6 +187,8 @@ public struct Estimator: Sendable {
 
     public func tokensBatch(_ texts: [String]) throws -> [UInt64] {
         if texts.isEmpty { return [] }
+        // Direct zero-copy per-string C calls beat copy-packing in Swift (~1.5x faster
+        // on mixed batches) because Swift's direct C FFI overhead is only ~1–2 ns.
         var out: [UInt64] = []
         out.reserveCapacity(texts.count)
         var result = tocolo_light_result()

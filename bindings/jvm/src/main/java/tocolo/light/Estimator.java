@@ -333,6 +333,7 @@ public final class Estimator {
 
     public String truncate(String text, long maxTokens, SplitBoundary boundary) {
         Objects.requireNonNull(boundary);
+        if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
         Utf8 input = encode(text);
         long[] cut = new long[1];
         int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(id, input.data(),
@@ -352,9 +353,11 @@ public final class Estimator {
 
     public List<String> chunks(String text, long maxTokens, long overlapTokens, SplitBoundary boundary) {
         Objects.requireNonNull(boundary);
+        Objects.requireNonNull(text);
+        if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
         if (overlapTokens < 0) throw new IllegalArgumentException("overlapTokens must be non-negative");
         List<String> out = new ArrayList<>();
-        if (maxTokens <= 0 || text.isEmpty()) return out;
+        if (maxTokens == 0 || text.isEmpty()) return out;
         long effOverlap = Math.min(overlapTokens, maxTokens - 1);
         Utf8 full = encode(text);
         int total = full.length();
@@ -473,17 +476,23 @@ public final class Estimator {
         public MediaCounts image(int width, int height) { return image(width, height, Detail.AUTO); }
         public MediaCounts image(int width, int height, Detail detail) {
             Objects.requireNonNull(detail);
+            if (width < 0 || height < 0)
+                throw new IllegalArgumentException("width and height must be non-negative");
             long[] out = new long[4];
             return check(LIBRARY.tocolo_light_media_image(id, width, height, detail.code, out), out);
         }
 
         public MediaCounts audio(long frames, int rate) {
+            if (frames < 0 || rate < 0)
+                throw new IllegalArgumentException("frames and rate must be non-negative");
             long[] out = new long[4];
             return check(LIBRARY.tocolo_light_media_audio(id, frames, rate, out), out);
         }
 
         public MediaCounts video(int width, int height, long millis, Detail detail, boolean soundtrack) {
             Objects.requireNonNull(detail);
+            if (width < 0 || height < 0 || millis < 0)
+                throw new IllegalArgumentException("width, height, and millis must be non-negative");
             long[] out = new long[4];
             return check(LIBRARY.tocolo_light_media_video(
                 id, width, height, detail.code, millis, (byte) (soundtrack ? 1 : 0), out), out);

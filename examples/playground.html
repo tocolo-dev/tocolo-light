@@ -548,8 +548,8 @@ function paintEstimate() {
     byId("truncatePreview").textContent = "";
     byId("truncateMeta").textContent = "Enter text to preview O(budget) UTF-8 truncation.";
   } else {
-    const cut = counter.prefixWithinTokens(text, budget);
     const prefix = counter.truncate(text, budget);
+    const cut = prefix.length === text.length ? result.totalBytes : new TextEncoder().encode(prefix).byteLength;
     const suffix = cut < result.totalBytes ? "…" : "";
     byId("truncatePreview").textContent = prefix.slice(0, 420) + (prefix.length > 420 ? "…" : suffix);
     byId("truncateMeta").textContent = cut >= result.totalBytes

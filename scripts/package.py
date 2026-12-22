@@ -184,6 +184,10 @@ def native():
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.write(TARGET / "release" / CLI, "bin/" + CLI)
         z.write(TARGET / "release" / LIB, "lib/" + LIB)
+        if sys.platform == "win32":
+            implib = TARGET / "release" / "tocolo_light.dll.lib"
+            if implib.is_file():
+                z.write(implib, "lib/tocolo_light.dll.lib")
         for file in ["LICENSE", "NOTICE", "README.md", "lab/README.md"]:
             z.write(ROOT / file, file)
         for file in sorted((ROOT / "docs").glob("*")):
@@ -210,7 +214,7 @@ def native():
 
 def javascript():
     flags = os.environ.get("RUSTFLAGS", "") + " -C link-arg=--export=__heap_base"
-    # Build the sub-1 MiB edge universal-only WASM (~760 KiB raw / ~380 KiB gz)
+    # Build the ultra-slim edge universal-only WASM (~310.5 KiB raw / ~190.8 KiB gz9)
     # for Cloudflare Workers Free Tier, Vercel Edge, and lightweight frontends!
     cargo(
         "--profile",
@@ -230,7 +234,7 @@ def javascript():
         f"universal-only WASM ({len(u_binary)} B) exceeds 1 MiB edge budget"
     )
     shutil.copyfile(u_wasm, DIST / f"tocolo-light-universal-{VERSION}.wasm")
-    # Build the full v1+v3 WASM (~7.2 MiB, cleanly under V8's 8 MiB sync-compile cap)
+    # Build the full v1+v3 WASM (~7.08 MiB, cleanly under V8's 8 MiB sync-compile cap)
     # so Node, browser bundles (index.js), AND playground HTML all ship
     # full all-26 + Universal unified estimation synchronously!
     cargo(

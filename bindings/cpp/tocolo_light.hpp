@@ -117,7 +117,7 @@ public:
     }
     uint64_t tokens(std::string_view text) const { return estimate(text).tokens; }
     bool fits(std::string_view text, uint64_t max_tokens) const {
-        return text.size() <= max_tokens || tokens(text) <= max_tokens;
+        return tokens(text) <= max_tokens;
     }
     size_t prefix_within_tokens(std::string_view text, uint64_t max_tokens) const {
         uint64_t cut = 0;

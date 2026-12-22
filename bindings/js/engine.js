@@ -42,7 +42,7 @@ function encodeStringInto(text, offset) {
 
 function packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings) {
   let pos = dataOff;
-  if (!wasmBuf && allStrings && n >= 4 && tileMaxBytes <= 49152) {
+  if (allStrings && n >= 4 && tileMaxBytes <= 98304) {
     let hasNul = false;
     for (let i = 0; i < n; i++) {
       if (tile[i].indexOf("\0") >= 0) {
@@ -53,7 +53,9 @@ function packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrin
     if (!hasNul) {
       const joined = tile.join("\0");
       if (!isWellFormedString(joined)) throw new TypeError("Unpaired UTF-16 surrogate");
-      const written = encoder.encodeInto(joined, bytes.subarray(dataOff)).written;
+      const written = wasmBuf
+        ? wasmBuf.utf8Write(joined, dataOff)
+        : encoder.encodeInto(joined, bytes.subarray(dataOff)).written;
       if (written === joined.length) {
         let p = dataOff;
         for (let i = 0; i < n; i++) {
@@ -185,6 +187,37 @@ function estimateV1(text, model, mode) {
 
 const chatOverheadCache = new Map();
 const toolOverheadCache = new Map();
+const roleTokenCache = new Map();
+
+function pushContentParts(content, parts, needBytes) {
+  if (content === undefined || content === null) return 0;
+  if (typeof content === "string" || content instanceof Uint8Array) {
+    parts.push(content);
+    return needBytes ? utf8ByteLength(content) : 0;
+  }
+  if (Array.isArray(content)) {
+    let addedBytes = 0;
+    for (let i = 0; i < content.length; i++) {
+      const part = content[i];
+      if (!part || typeof part !== "object") {
+        throw new TypeError("Expected content block object");
+      }
+      const kind = part.type;
+      if (kind !== undefined && kind !== "text" && kind !== "input_text" && kind !== "output_text") {
+        continue;
+      }
+      const txt = part.text;
+      if (txt === undefined || txt === null) continue;
+      if (typeof txt !== "string" && !(txt instanceof Uint8Array)) {
+        throw new TypeError("Expected string or Uint8Array text in content block");
+      }
+      parts.push(txt);
+      if (needBytes) addedBytes += utf8ByteLength(txt);
+    }
+    return addedBytes;
+  }
+  throw new TypeError("Expected string, Uint8Array, content array, or null for message content");
+}
 
 function utf8ByteLength(v) {
   if (v instanceof Uint8Array) return v.byteLength;
@@ -317,8 +350,8 @@ class Estimator {
     return out;
   }
   fits(text, maxTokens) {
-    if (!Number.isInteger(maxTokens) || maxTokens < 0)
-      throw new RangeError("Expected a non-negative integer maxTokens");
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative safe integer maxTokens");
     if (typeof text === "string") {
       if (!isWellFormedString(text)) throw new TypeError("Unpaired UTF-16 surrogate");
       if (text.length * 3 <= maxTokens) return true;
@@ -326,8 +359,8 @@ class Estimator {
     return this.#count(text, false) <= maxTokens;
   }
   prefixWithinTokens(text, maxTokens, boundary = "char") {
-    if (!Number.isInteger(maxTokens) || maxTokens < 0)
-      throw new RangeError("Expected a non-negative integer maxTokens");
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative safe integer maxTokens");
     const b = boundaries.indexOf(boundary);
     if (b < 0) throw new RangeError("Expected char, word, line or paragraph");
     const totalBytes = write(text);
@@ -352,8 +385,8 @@ class Estimator {
     }
   }
   truncate(text, maxTokens, boundary = "char") {
-    if (!Number.isInteger(maxTokens) || maxTokens < 0)
-      throw new RangeError("Expected a non-negative integer maxTokens");
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative safe integer maxTokens");
     const bCode = boundaries.indexOf(boundary);
     if (bCode < 0) throw new RangeError("Expected char, word, line or paragraph");
     if (text instanceof Uint8Array) {
@@ -402,12 +435,12 @@ class Estimator {
   }
   *chunks(text, maxTokens, options) {
     if (typeof text !== "string") throw new TypeError("Expected a string");
-    if (!Number.isInteger(maxTokens) || maxTokens < 0)
-      throw new RangeError("Expected a non-negative integer maxTokens");
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative safe integer maxTokens");
     const overlapTokens = options?.overlapTokens ?? 0;
     const boundary = options?.boundary ?? "char";
-    if (!Number.isInteger(overlapTokens) || overlapTokens < 0)
-      throw new RangeError("Expected a non-negative integer overlapTokens");
+    if (!Number.isSafeInteger(overlapTokens) || overlapTokens < 0)
+      throw new RangeError("Expected a non-negative safe integer overlapTokens");
     const bCode = boundaries.indexOf(boundary);
     if (bCode < 0)
       throw new RangeError("Expected char, word, line or paragraph");
@@ -580,9 +613,93 @@ class Estimator {
     chatOverheadCache.set(this.#id, cached);
     return { ...cached };
   }
+  #roleCost(role) {
+    if (typeof role === "string" && role.length <= 16) {
+      const key = (this.#id << 4) | this.#mode;
+      let map = roleTokenCache.get(key);
+      if (!map) {
+        map = new Map();
+        roleTokenCache.set(key, map);
+      }
+      let rt = map.get(role);
+      if (rt === undefined) {
+        rt = this.#count(role, false);
+        if (map.size < 32) map.set(role, rt);
+      }
+      return rt;
+    }
+    return this.#count(role, false);
+  }
+  #sumBatch(parts) {
+    const len = parts.length;
+    if (len === 0) return 0;
+    const batchValid = wasm.tocolo_light_v3_tokens_batch_valid_utf8;
+    const batchChecked = wasm.tocolo_light_v3_tokens_batch;
+    if (typeof batchValid !== "function" || typeof batchChecked !== "function") {
+      let sum = 0;
+      for (let i = 0; i < len; i++) sum += this.#count(parts[i], false);
+      return sum;
+    }
+    const TILE = 256;
+    const MAX_PAYLOAD = 1 << 20;
+    const tile = [];
+    let tileMaxBytes = 0;
+    let allStrings = true;
+    let sum = 0;
+    const flush = () => {
+      const n = tile.length;
+      if (n === 0) return;
+      const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+      const baseAddr = scratch + 16 + baseOff;
+      const ptrsIdx = n * 2;
+      const lensIdx = n * 3;
+      const dataOff = baseOff + n * 16;
+      reserve(dataOff + tileMaxBytes + n);
+      let pos = dataOff;
+      try {
+        pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+        const fn = allStrings ? batchValid : batchChecked;
+        const code = fn(this.#id, this.#mode, baseAddr + n * 8, baseAddr + n * 12, n, baseAddr);
+        if (code) throw new TypeError("Expected valid UTF-8");
+        for (let i = 0; i < n; i++) sum += u32[i * 2];
+      } finally {
+        bytes.fill(0, baseOff, pos);
+        tile.length = 0;
+        tileMaxBytes = 0;
+        allStrings = true;
+      }
+    };
+    for (let i = 0; i < len; i++) {
+      const item = parts[i];
+      let maxBytes;
+      let isStr;
+      if (typeof item === "string") {
+        maxBytes = item.length * 3;
+        isStr = true;
+      } else if (item instanceof Uint8Array) {
+        maxBytes = item.byteLength;
+        isStr = false;
+      } else {
+        flush();
+        throw new TypeError("Expected a string or Uint8Array");
+      }
+      if (maxBytes > MAX_PAYLOAD) {
+        flush();
+        sum += this.#count(item, false);
+        continue;
+      }
+      if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
+        flush();
+      }
+      tile.push(item);
+      tileMaxBytes += maxBytes;
+      if (!isStr) allStrings = false;
+    }
+    flush();
+    return sum;
+  }
   #collectChat(messages, needBytes) {
     const oh = this.chatOverhead();
-    const roleCache = new Map();
     const parts = [];
     let roleTokens = 0;
     let framingTokens = 0;
@@ -591,23 +708,18 @@ class Estimator {
     for (const msg of messages) {
       if (!msg || typeof msg !== "object") throw new TypeError("Expected message object");
       const role = msg.role ?? "";
-      const content = msg.content ?? "";
+      const content = msg.content;
       const name = msg.name;
       messageCount++;
       framingTokens += oh.perMessage;
       if (typeof role === "string") {
-        let rt = roleCache.get(role);
-        if (rt === undefined) {
-          rt = this.#count(role, false);
-          roleCache.set(role, rt);
-        }
-        roleTokens += rt;
+        roleTokens += this.#roleCost(role);
       } else {
         parts.push(role);
       }
-      parts.push(content);
+      const contentBytes = pushContentParts(content, parts, needBytes);
       if (needBytes) {
-        totalBytes += utf8ByteLength(role) + utf8ByteLength(content);
+        totalBytes += utf8ByteLength(role) + contentBytes;
       }
       if (name !== undefined && name !== null) {
         framingTokens += oh.perName;
@@ -616,11 +728,7 @@ class Estimator {
       }
     }
     if (messageCount > 0) framingTokens += oh.replyPrimer;
-    let textTokens = roleTokens;
-    if (parts.length > 0) {
-      const counts = this.tokensBatch(parts);
-      for (let i = 0; i < counts.length; i++) textTokens += counts[i];
-    }
+    const textTokens = roleTokens + this.#sumBatch(parts);
     return { tokens: textTokens + framingTokens, messageCount, framingTokens, totalBytes };
   }
   chatEstimate(messages) {
@@ -673,32 +781,30 @@ class Estimator {
     return total;
   }
   fitMessages(messages, maxTokens, keepLeading = 1) {
-    if (!Number.isInteger(maxTokens) || maxTokens < 0)
-      throw new RangeError("Expected a non-negative integer maxTokens");
-    if (!Number.isInteger(keepLeading) || keepLeading < 0)
-      throw new RangeError("Expected a non-negative integer keepLeading");
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative safe integer maxTokens");
+    if (!Number.isSafeInteger(keepLeading) || keepLeading < 0)
+      throw new RangeError("Expected a non-negative safe integer keepLeading");
     const list = Array.isArray(messages) ? messages : Array.from(messages);
     const n = list.length;
     if (n === 0) {
       return { keptLeading: 0, dropStart: 0, dropEnd: 0, droppedCount: 0, keptCount: 0, totalTokens: 0 };
     }
     const oh = this.chatOverhead();
-    const roleCache = new Map();
-    const roleCost = (role) => {
-      if (typeof role === "string") {
-        let rt = roleCache.get(role);
-        if (rt === undefined) {
-          rt = this.#count(role, false);
-          roleCache.set(role, rt);
-        }
-        return rt;
-      }
-      return this.#count(role, false);
-    };
     const costOf = (m) => {
       if (!m || typeof m !== "object") throw new TypeError("Expected message object");
-      let c = oh.perMessage + roleCost(m.role ?? "") + this.#count(m.content ?? "", false);
-      if (m.name !== undefined && m.name !== null) c += oh.perName + this.#count(m.name, false);
+      const role = m.role ?? "";
+      const content = m.content;
+      const name = m.name;
+      let c = oh.perMessage + this.#roleCost(role);
+      if (typeof content === "string" || content instanceof Uint8Array) {
+        c += this.#count(content, false);
+      } else if (content !== undefined && content !== null) {
+        const tmp = [];
+        pushContentParts(content, tmp, false);
+        c += this.#sumBatch(tmp);
+      }
+      if (name !== undefined && name !== null) c += oh.perName + this.#count(name, false);
       return c;
     };
     const pinned = Math.min(keepLeading, n);
@@ -712,40 +818,44 @@ class Estimator {
     }
     let dropEnd = n;
     if (keptLeading === pinned) {
-      let chunk = 8;
+      let chunk = 32;
       let hi = n;
       let stopped = false;
       while (hi > pinned && !stopped) {
         const lo = Math.max(pinned, hi - chunk);
         const parts = [];
         const baseCosts = [];
-        const hasName = [];
-        let invalidAt = -1;
+        const partCounts = [];
+        let invalidErr = null;
         for (let i = hi - 1; i >= lo; i--) {
           const m = list[i];
-          if (!m || typeof m !== "object") {
-            invalidAt = i;
+          const p0 = parts.length;
+          try {
+            if (!m || typeof m !== "object") {
+              throw new TypeError("Expected message object");
+            }
+            const role = m.role ?? "";
+            const name = m.name;
+            let base = oh.perMessage + this.#roleCost(role);
+            pushContentParts(m.content, parts, false);
+            if (name !== undefined && name !== null) {
+              base += oh.perName;
+              parts.push(name);
+            }
+            partCounts.push(parts.length - p0);
+            baseCosts.push(base);
+          } catch (err) {
+            parts.length = p0;
+            invalidErr = err;
             break;
           }
-          const role = m.role ?? "";
-          const content = m.content ?? "";
-          const name = m.name;
-          let base = oh.perMessage + roleCost(role);
-          parts.push(content);
-          if (name !== undefined && name !== null) {
-            base += oh.perName;
-            parts.push(name);
-            hasName.push(true);
-          } else {
-            hasName.push(false);
-          }
-          baseCosts.push(base);
         }
         const counts = parts.length > 0 ? this.tokensBatch(parts) : [];
         let pi = 0;
         for (let k = 0; k < baseCosts.length; k++) {
-          let c = baseCosts[k] + counts[pi++];
-          if (hasName[k]) c += counts[pi++];
+          let c = baseCosts[k];
+          const pc = partCounts[k];
+          for (let j = 0; j < pc; j++) c += counts[pi++];
           const nxt = total === 0 ? oh.replyPrimer + c : total + c;
           if (nxt > maxTokens) {
             stopped = true;
@@ -754,11 +864,11 @@ class Estimator {
           total = nxt;
           dropEnd = hi - 1 - k;
         }
-        if (!stopped && invalidAt >= 0) {
-          throw new TypeError("Expected message object");
+        if (!stopped && invalidErr) {
+          throw invalidErr;
         }
         hi = lo;
-        if (chunk < 32) chunk <<= 1;
+        if (chunk < 64) chunk <<= 1;
       }
     }
     const droppedCount = Math.max(0, dropEnd - keptLeading);
@@ -809,8 +919,8 @@ class Stream {
     if (typeof wasm.tocolo_light_v3_stream_resume !== "function") {
       throw new Error("WebAssembly module was built without v3 resume support");
     }
-    if (!Number.isInteger(knownTokens) || knownTokens < 0) {
-      throw new RangeError("Expected a non-negative integer knownTokens");
+    if (!Number.isSafeInteger(knownTokens) || knownTokens < 0) {
+      throw new RangeError("Expected a non-negative safe integer knownTokens");
     }
     const totalBytes = write(prefix);
     const stateOff = (totalBytes + 7) & ~7;
@@ -903,7 +1013,7 @@ class Stream {
     } else {
       combined = chunk;
     }
-    const dec = new TextDecoder("utf-8", { fatal: true });
+    const dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const decoded = dec.decode(combined, { stream: true });
     let nextPending = new Uint8Array(0);
     try {
@@ -1213,8 +1323,8 @@ class MediaEstimator {
     }
   }
   audio(frames, rate) {
-    if (!Number.isInteger(frames) || !Number.isInteger(rate) || frames < 0 || rate < 0 || rate > 0xffffffff) {
-      throw new RangeError("frames and rate must be non-negative integers");
+    if (!Number.isSafeInteger(frames) || !Number.isSafeInteger(rate) || frames < 0 || rate < 0 || rate > 0xffffffff) {
+      throw new RangeError("frames and rate must be non-negative safe integers");
     }
     const baseOff = (8 - ((scratch + 16) & 7)) & 7;
     reserve(baseOff + 32);
@@ -1227,8 +1337,8 @@ class MediaEstimator {
   video(width, height, millis, detail = "auto", soundtrack = false) {
     const d = details.indexOf(detail);
     if (d < 0) throw new RangeError("Expected auto, low, medium, high or original");
-    if (!Number.isInteger(width) || !Number.isInteger(height) || !Number.isInteger(millis) || width < 0 || height < 0 || millis < 0 || width > 0xffffffff || height > 0xffffffff) {
-      throw new RangeError("width, height, and millis must be non-negative integers");
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(millis) || width < 0 || height < 0 || millis < 0 || width > 0xffffffff || height > 0xffffffff) {
+      throw new RangeError("width, height, and millis must be non-negative safe integers");
     }
     const baseOff = (8 - ((scratch + 16) & 7)) & 7;
     reserve(baseOff + 32);

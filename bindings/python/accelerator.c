@@ -395,6 +395,8 @@ static PyObject *stream_push(PyObject *module, PyObject *const *args, Py_ssize_t
         return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
     if (status != TOCOLO_LIGHT_OK)
         return PyErr_Format(PyExc_ValueError, "Stream overflow or corrupt state");
+    if (PyByteArray_Size(args[0]) != (Py_ssize_t)sizeof(tocolo_light_v3_stream))
+        return PyErr_Format(PyExc_RuntimeError, "Stream state buffer was resized concurrently");
     memcpy(PyByteArray_AsString(args[0]), raw.bytes, sizeof(raw.bytes));
     return PyLong_FromUnsignedLongLong(tokens);
 }
@@ -680,6 +682,660 @@ static PyObject *tokens_range_batch_v3(PyObject *module, PyObject *const *args, 
     return out;
 }
 
+static PyObject *k_role = NULL;
+static PyObject *k_content = NULL;
+static PyObject *k_name = NULL;
+static PyObject *k_type = NULL;
+static PyObject *k_text = NULL;
+static PyObject *k_get = NULL;
+
+static int is_text_block_type(PyObject *kind) {
+    if (kind == NULL || kind == Py_None) return 1;
+    if (!PyUnicode_Check(kind)) return 0;
+    Py_ssize_t len = 0;
+    const char *s = PyUnicode_AsUTF8AndSize(kind, &len);
+    if (s == NULL) {
+        PyErr_Clear();
+        return 0;
+    }
+    if (len == 4 && memcmp(s, "text", 4) == 0) return 1;
+    if (len == 10 && memcmp(s, "input_text", 10) == 0) return 1;
+    if (len == 11 && memcmp(s, "output_text", 11) == 0) return 1;
+    return 0;
+}
+
+static int mapping_get_owned(PyObject *obj, PyObject *key, PyObject **out) {
+    if (PyDict_CheckExact(obj)) {
+        PyObject *v = PyDict_GetItemWithError(obj, key);
+        if (v == NULL) {
+            if (PyErr_Occurred()) return -1;
+            *out = NULL;
+            return 0;
+        }
+        if (v == Py_None) {
+            *out = NULL;
+            return 0;
+        }
+        Py_INCREF(v);
+        *out = v;
+        return 0;
+    }
+    PyObject *v = PyObject_CallMethodObjArgs(obj, k_get, key, NULL);
+    if (v == NULL) return -1;
+    if (v == Py_None) {
+        Py_DECREF(v);
+        *out = NULL;
+        return 0;
+    }
+    *out = v;
+    return 0;
+}
+
+static int extract_msg_fields(PyObject *msg, PyObject **role_out,
+                              PyObject **content_out, PyObject **name_out) {
+    *role_out = NULL;
+    *content_out = NULL;
+    *name_out = NULL;
+    if (PyDict_CheckExact(msg) || PyMapping_Check(msg)) {
+        if (mapping_get_owned(msg, k_role, role_out) < 0) return -1;
+        if (mapping_get_owned(msg, k_content, content_out) < 0) {
+            Py_XDECREF(*role_out);
+            *role_out = NULL;
+            return -1;
+        }
+        if (mapping_get_owned(msg, k_name, name_out) < 0) {
+            Py_XDECREF(*role_out);
+            Py_XDECREF(*content_out);
+            *role_out = NULL;
+            *content_out = NULL;
+            return -1;
+        }
+        return 0;
+    }
+    if (PyTuple_Check(msg)) {
+        Py_ssize_t n = PyTuple_Size(msg);
+        if (n == 2 || n == 3) {
+            PyObject *r = PyTuple_GetItem(msg, 0);
+            PyObject *c = PyTuple_GetItem(msg, 1);
+            PyObject *nm = n == 3 ? PyTuple_GetItem(msg, 2) : Py_None;
+            if (r != Py_None) { Py_INCREF(r); *role_out = r; }
+            if (c != Py_None) { Py_INCREF(c); *content_out = c; }
+            if (nm != Py_None) { Py_INCREF(nm); *name_out = nm; }
+            return 0;
+        }
+    }
+    PyErr_SetString(
+        PyExc_TypeError,
+        "Each message must be a mapping with 'role'/'content' or a (role, content) tuple");
+    return -1;
+}
+
+typedef struct {
+    PyObject *objs[8];
+    const uint8_t *ptrs[8];
+    size_t lens[8];
+    uint64_t toks[8];
+    size_t n;
+} RoleCache;
+
+static void role_cache_clear(RoleCache *rc) {
+    for (size_t i = 0; i < rc->n; i++) Py_DECREF(rc->objs[i]);
+    rc->n = 0;
+}
+
+static int role_cache_count(RoleCache *rc, long family, long mode, PyObject *role,
+                            uint64_t *tok_out, size_t *bytes_out) {
+    if (role == NULL) {
+        *tok_out = 0;
+        *bytes_out = 0;
+        return 0;
+    }
+    for (size_t i = 0; i < rc->n; i++) {
+        if (rc->objs[i] == role) {
+            *tok_out = rc->toks[i];
+            *bytes_out = rc->lens[i];
+            return 0;
+        }
+    }
+    Py_ssize_t size = 0;
+    const char *data = NULL;
+    int trusted = 0;
+    if (extract_utf8(role, &data, &size, &trusted) < 0) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "message role and content must be str or bytes");
+        return -1;
+    }
+    *bytes_out = (size_t)size;
+    if (size == 0) {
+        *tok_out = 0;
+        return 0;
+    }
+    if (trusted) {
+        for (size_t i = 0; i < rc->n; i++) {
+            if (rc->lens[i] == (size_t)size && memcmp(rc->ptrs[i], data, (size_t)size) == 0) {
+                *tok_out = rc->toks[i];
+                return 0;
+            }
+        }
+    }
+    tocolo_light_result res;
+    int status = trusted
+        ? tocolo_light_v3_estimate_valid_utf8((int32_t)family, (int32_t)mode,
+                                              (const uint8_t *)data, (size_t)size, &res)
+        : tocolo_light_v3_estimate((int32_t)family, (int32_t)mode,
+                                   (const uint8_t *)data, (size_t)size, &res);
+    if (status == TOCOLO_LIGHT_INVALID_UTF8) {
+        PyErr_SetString(PyExc_ValueError, "Expected valid UTF-8 bytes");
+        return -1;
+    }
+    if (status != TOCOLO_LIGHT_OK) {
+        PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+        return -1;
+    }
+    *tok_out = res.tokens;
+    if (trusted && rc->n < 8 && size <= 32) {
+        Py_INCREF(role);
+        rc->objs[rc->n] = role;
+        rc->ptrs[rc->n] = (const uint8_t *)data;
+        rc->lens[rc->n] = (size_t)size;
+        rc->toks[rc->n] = res.tokens;
+        rc->n++;
+    }
+    return 0;
+}
+
+typedef struct {
+    PyObject *refs[BATCH_TILE];
+    const uint8_t *ptrs[BATCH_TILE];
+    size_t lens[BATCH_TILE];
+    size_t n;
+    size_t tile_bytes;
+    uint64_t sum;
+} SumTile;
+
+static void sum_tile_drop(SumTile *st) {
+    for (size_t i = 0; i < st->n; i++) Py_DECREF(st->refs[i]);
+    st->n = 0;
+    st->tile_bytes = 0;
+}
+
+static int sum_tile_flush(SumTile *st, long family, long mode) {
+    if (st->n == 0) return 0;
+    uint64_t counts[BATCH_TILE];
+    int status;
+    if (st->tile_bytes > 16384 && (mode == TOCOLO_LIGHT_FULL || st->n >= 32)) {
+        Py_BEGIN_ALLOW_THREADS
+        status = tocolo_light_v3_tokens_batch_valid_utf8(
+            (int32_t)family, (int32_t)mode, st->ptrs, st->lens, st->n, counts);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = tocolo_light_v3_tokens_batch_valid_utf8(
+            (int32_t)family, (int32_t)mode, st->ptrs, st->lens, st->n, counts);
+    }
+    size_t n = st->n;
+    sum_tile_drop(st);
+    if (status != TOCOLO_LIGHT_OK) {
+        PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+        return -1;
+    }
+    for (size_t i = 0; i < n; i++) st->sum += counts[i];
+    return 0;
+}
+
+static int sum_tile_push(SumTile *st, long family, long mode, PyObject *obj,
+                         size_t *bytes_acc, int need_bytes) {
+    Py_ssize_t size = 0;
+    const char *data = NULL;
+    int trusted = 0;
+    if (extract_utf8(obj, &data, &size, &trusted) < 0) return -1;
+    if (need_bytes) *bytes_acc += (size_t)size;
+    if (size == 0) return 0;
+    if (trusted) {
+        Py_INCREF(obj);
+        st->refs[st->n] = obj;
+        st->ptrs[st->n] = (const uint8_t *)data;
+        st->lens[st->n] = (size_t)size;
+        st->tile_bytes += (size_t)size;
+        st->n++;
+        if (st->n == BATCH_TILE) return sum_tile_flush(st, family, mode);
+        return 0;
+    }
+    tocolo_light_result res;
+    int status;
+    if (size > 16384) {
+        Py_BEGIN_ALLOW_THREADS
+        status = tocolo_light_v3_estimate((int32_t)family, (int32_t)mode,
+                                          (const uint8_t *)data, (size_t)size, &res);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = tocolo_light_v3_estimate((int32_t)family, (int32_t)mode,
+                                          (const uint8_t *)data, (size_t)size, &res);
+    }
+    if (status == TOCOLO_LIGHT_INVALID_UTF8) {
+        PyErr_SetString(PyExc_ValueError, "Expected valid UTF-8 bytes");
+        return -1;
+    }
+    if (status != TOCOLO_LIGHT_OK) {
+        PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+        return -1;
+    }
+    st->sum += res.tokens;
+    return 0;
+}
+
+static int sum_tile_push_content(SumTile *st, long family, long mode, PyObject *content,
+                                 size_t *bytes_acc, int need_bytes) {
+    if (content == NULL) return 0;
+    if (PyUnicode_Check(content) || PyBytes_Check(content)) {
+        return sum_tile_push(st, family, mode, content, bytes_acc, need_bytes);
+    }
+    if (PyList_Check(content) || PyTuple_Check(content)) {
+        int is_list = PyList_Check(content);
+        Py_ssize_t len = is_list ? PyList_Size(content) : PyTuple_Size(content);
+        for (Py_ssize_t i = 0; i < len; i++) {
+            PyObject *part = is_list ? PyList_GetItem(content, i) : PyTuple_GetItem(content, i);
+            if (!PyDict_CheckExact(part) && !PyMapping_Check(part)) {
+                PyErr_SetString(PyExc_TypeError, "Expected content block mapping");
+                return -1;
+            }
+            PyObject *kind = NULL;
+            if (mapping_get_owned(part, k_type, &kind) < 0) return -1;
+            int is_txt = is_text_block_type(kind);
+            Py_XDECREF(kind);
+            if (!is_txt) continue;
+            PyObject *txt = NULL;
+            if (mapping_get_owned(part, k_text, &txt) < 0) return -1;
+            if (txt == NULL) continue;
+            int rc = sum_tile_push(st, family, mode, txt, bytes_acc, need_bytes);
+            Py_DECREF(txt);
+            if (rc < 0) return -1;
+        }
+        return 0;
+    }
+    PyErr_SetString(PyExc_TypeError, "message role and content must be str or bytes");
+    return -1;
+}
+
+static PyObject *chat_collect_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 4) return PyErr_Format(PyExc_TypeError, "Expected four arguments");
+    long family = PyLong_AsLong(args[0]);
+    if (family == -1 && PyErr_Occurred()) return NULL;
+    long mode = PyLong_AsLong(args[1]);
+    if (mode == -1 && PyErr_Occurred()) return NULL;
+    if (family < 0 || family > UINT8_MAX || mode < 0 || mode > TOCOLO_LIGHT_SELECTIVE)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile or mode");
+    int need_bytes = PyObject_IsTrue(args[3]);
+    if (need_bytes < 0) return NULL;
+
+    tocolo_light_chat_overhead oh;
+    if (tocolo_light_v3_chat_overhead((int32_t)family, &oh) != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_RuntimeError, "Invalid estimator profile");
+
+    PyObject *seq = args[2];
+    int is_list = PyList_CheckExact(seq);
+    int is_tuple = !is_list && PyTuple_CheckExact(seq);
+    PyObject *iter = NULL;
+    Py_ssize_t seq_len = 0;
+    if (is_list) {
+        seq_len = PyList_Size(seq);
+    } else if (is_tuple) {
+        seq_len = PyTuple_Size(seq);
+    } else {
+        iter = PyObject_GetIter(seq);
+        if (iter == NULL) return NULL;
+    }
+
+    RoleCache rc = {0};
+    SumTile st = {0};
+    uint64_t role_tokens = 0;
+    uint64_t framing = 0;
+    size_t total_bytes = 0;
+    size_t msg_count = 0;
+
+    Py_ssize_t idx = 0;
+    for (;;) {
+        PyObject *msg;
+        if (iter == NULL) {
+            if (idx >= seq_len) break;
+            msg = is_list ? PyList_GetItem(seq, idx) : PyTuple_GetItem(seq, idx);
+            idx++;
+            Py_INCREF(msg);
+        } else {
+            msg = PyIter_Next(iter);
+            if (msg == NULL) break;
+        }
+        PyObject *role = NULL, *content = NULL, *name = NULL;
+        int ok = extract_msg_fields(msg, &role, &content, &name);
+        Py_DECREF(msg);
+        if (ok < 0) goto fail;
+
+        uint64_t rt = 0;
+        size_t rb = 0;
+        if (role_cache_count(&rc, family, mode, role, &rt, &rb) < 0) {
+            Py_XDECREF(role);
+            Py_XDECREF(content);
+            Py_XDECREF(name);
+            goto fail;
+        }
+        Py_XDECREF(role);
+        msg_count++;
+        framing += oh.per_message;
+        role_tokens += rt;
+        if (need_bytes) total_bytes += rb;
+
+        if (sum_tile_push_content(&st, family, mode, content, &total_bytes, need_bytes) < 0) {
+            Py_XDECREF(content);
+            Py_XDECREF(name);
+            goto fail;
+        }
+        Py_XDECREF(content);
+
+        if (name != NULL) {
+            if (!PyUnicode_Check(name) && !PyBytes_Check(name)) {
+                Py_DECREF(name);
+                PyErr_SetString(PyExc_TypeError, "message name must be str, bytes, or None");
+                goto fail;
+            }
+            framing += oh.per_name;
+            int nrc = sum_tile_push(&st, family, mode, name, &total_bytes, need_bytes);
+            Py_DECREF(name);
+            if (nrc < 0) goto fail;
+        }
+    }
+    if (iter != NULL && PyErr_Occurred()) goto fail;
+    if (sum_tile_flush(&st, family, mode) < 0) goto fail;
+    role_cache_clear(&rc);
+    Py_XDECREF(iter);
+    if (msg_count > 0) framing += oh.reply_primer;
+    return Py_BuildValue("(KnKn)",
+                         (unsigned long long)(role_tokens + st.sum + framing),
+                         (Py_ssize_t)msg_count,
+                         (unsigned long long)framing,
+                         (Py_ssize_t)total_bytes);
+
+fail:
+    sum_tile_drop(&st);
+    role_cache_clear(&rc);
+    Py_XDECREF(iter);
+    return NULL;
+}
+
+static int score_single_msg_c(RoleCache *rc, long family, long mode,
+                              const tocolo_light_chat_overhead *oh,
+                              PyObject *msg, uint64_t *cost_out) {
+    PyObject *role = NULL, *content = NULL, *name = NULL;
+    if (extract_msg_fields(msg, &role, &content, &name) < 0) return -1;
+    uint64_t rt = 0;
+    size_t rb = 0;
+    if (role_cache_count(rc, family, mode, role, &rt, &rb) < 0) {
+        Py_XDECREF(role);
+        Py_XDECREF(content);
+        Py_XDECREF(name);
+        return -1;
+    }
+    Py_XDECREF(role);
+    SumTile st = {0};
+    size_t dummy = 0;
+    uint64_t base = (uint64_t)oh->per_message + rt;
+    if (sum_tile_push_content(&st, family, mode, content, &dummy, 0) < 0) {
+        Py_XDECREF(content);
+        Py_XDECREF(name);
+        sum_tile_drop(&st);
+        return -1;
+    }
+    Py_XDECREF(content);
+    if (name != NULL) {
+        if (!PyUnicode_Check(name) && !PyBytes_Check(name)) {
+            Py_DECREF(name);
+            sum_tile_drop(&st);
+            PyErr_SetString(PyExc_TypeError, "message name must be str, bytes, or None");
+            return -1;
+        }
+        base += oh->per_name;
+        int nrc = sum_tile_push(&st, family, mode, name, &dummy, 0);
+        Py_DECREF(name);
+        if (nrc < 0) {
+            sum_tile_drop(&st);
+            return -1;
+        }
+    }
+    if (sum_tile_flush(&st, family, mode) < 0) return -1;
+    *cost_out = base + st.sum;
+    return 0;
+}
+
+#define FIT_CHUNK 32
+
+static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 5) return PyErr_Format(PyExc_TypeError, "Expected five arguments");
+    long family = PyLong_AsLong(args[0]);
+    if (family == -1 && PyErr_Occurred()) return NULL;
+    long mode = PyLong_AsLong(args[1]);
+    if (mode == -1 && PyErr_Occurred()) return NULL;
+    if (family < 0 || family > UINT8_MAX || mode < 0 || mode > TOCOLO_LIGHT_SELECTIVE)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile or mode");
+    unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[3]);
+    if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
+        PyErr_Clear();
+        max_tokens = ULLONG_MAX;
+    }
+    Py_ssize_t keep_leading = PyLong_AsSsize_t(args[4]);
+    if (keep_leading == -1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
+        PyErr_Clear();
+        keep_leading = PY_SSIZE_T_MAX;
+    }
+    if (keep_leading < 0)
+        return PyErr_Format(PyExc_ValueError, "keep_leading must be a non-negative integer");
+
+    tocolo_light_chat_overhead oh;
+    if (tocolo_light_v3_chat_overhead((int32_t)family, &oh) != TOCOLO_LIGHT_OK)
+        return PyErr_Format(PyExc_RuntimeError, "Invalid estimator profile");
+
+    PyObject *seq = args[2];
+    PyObject *owned_seq = NULL;
+    int is_list = PyList_Check(seq);
+    int is_tuple = !is_list && PyTuple_Check(seq);
+    if (!is_list && !is_tuple) {
+        owned_seq = PySequence_List(seq);
+        if (owned_seq == NULL) return NULL;
+        seq = owned_seq;
+        is_list = 1;
+    }
+    Py_ssize_t n = is_list ? PyList_Size(seq) : PyTuple_Size(seq);
+    if (n == 0) {
+        Py_XDECREF(owned_seq);
+        return Py_BuildValue("(nnnnnK)", (Py_ssize_t)0, (Py_ssize_t)0, (Py_ssize_t)0,
+                             (Py_ssize_t)0, (Py_ssize_t)0, 0ULL);
+    }
+
+    RoleCache rc = {0};
+    Py_ssize_t pinned = keep_leading < n ? keep_leading : n;
+    uint64_t total = 0;
+    Py_ssize_t kept_leading = 0;
+
+    for (Py_ssize_t i = 0; i < pinned; i++) {
+        PyObject *m = is_list ? PyList_GetItem(seq, i) : PyTuple_GetItem(seq, i);
+        uint64_t cost = 0;
+        if (score_single_msg_c(&rc, family, mode, &oh, m, &cost) < 0) {
+            role_cache_clear(&rc);
+            Py_XDECREF(owned_seq);
+            return NULL;
+        }
+        uint64_t nxt = (kept_leading == 0 ? (uint64_t)oh.reply_primer : total) + cost;
+        if (nxt > max_tokens) break;
+        total = nxt;
+        kept_leading++;
+    }
+
+    Py_ssize_t drop_end = n;
+    if (kept_leading == pinned) {
+        Py_ssize_t hi = n;
+        int stopped = 0;
+        while (hi > pinned && !stopped) {
+            Py_ssize_t lo = hi - FIT_CHUNK;
+            if (lo < pinned) lo = pinned;
+            Py_ssize_t take = hi - lo;
+
+            uint64_t base_costs[FIT_CHUNK];
+            uint16_t part_counts[FIT_CHUNK];
+            PyObject *part_refs[BATCH_TILE];
+            const uint8_t *part_ptrs[BATCH_TILE];
+            size_t part_lens[BATCH_TILE];
+            uint64_t part_toks[BATCH_TILE];
+            size_t n_parts = 0;
+            size_t tile_bytes = 0;
+            int batch_ok = 1;
+            Py_ssize_t collected = 0;
+
+            for (Py_ssize_t k = 0; k < take; k++) {
+                PyObject *m = is_list ? PyList_GetItem(seq, hi - 1 - k)
+                                      : PyTuple_GetItem(seq, hi - 1 - k);
+                PyObject *role = NULL, *content = NULL, *name = NULL;
+                if (extract_msg_fields(m, &role, &content, &name) < 0) {
+                    batch_ok = 0;
+                    PyErr_Clear();
+                    break;
+                }
+                uint64_t rt = 0;
+                size_t rb = 0;
+                if (role_cache_count(&rc, family, mode, role, &rt, &rb) < 0) {
+                    Py_XDECREF(role);
+                    Py_XDECREF(content);
+                    Py_XDECREF(name);
+                    batch_ok = 0;
+                    PyErr_Clear();
+                    break;
+                }
+                Py_XDECREF(role);
+
+                size_t p0 = n_parts;
+                uint64_t base = (uint64_t)oh.per_message + rt;
+                int fast = 1;
+                if (content != NULL) {
+                    if (PyUnicode_Check(content) && n_parts < BATCH_TILE) {
+                        Py_ssize_t sz = 0;
+                        const char *dp = PyUnicode_AsUTF8AndSize(content, &sz);
+                        if (dp == NULL) {
+                            PyErr_Clear();
+                            fast = 0;
+                        } else if (sz > 0) {
+                            Py_INCREF(content);
+                            part_refs[n_parts] = content;
+                            part_ptrs[n_parts] = (const uint8_t *)dp;
+                            part_lens[n_parts] = (size_t)sz;
+                            tile_bytes += (size_t)sz;
+                            n_parts++;
+                        }
+                    } else {
+                        fast = 0;
+                    }
+                }
+                if (fast && name != NULL) {
+                    if (PyUnicode_Check(name) && n_parts < BATCH_TILE) {
+                        Py_ssize_t sz = 0;
+                        const char *dp = PyUnicode_AsUTF8AndSize(name, &sz);
+                        if (dp == NULL) {
+                            PyErr_Clear();
+                            fast = 0;
+                        } else {
+                            base += oh.per_name;
+                            if (sz > 0) {
+                                Py_INCREF(name);
+                                part_refs[n_parts] = name;
+                                part_ptrs[n_parts] = (const uint8_t *)dp;
+                                part_lens[n_parts] = (size_t)sz;
+                                tile_bytes += (size_t)sz;
+                                n_parts++;
+                            }
+                        }
+                    } else {
+                        fast = 0;
+                    }
+                }
+                Py_XDECREF(content);
+                Py_XDECREF(name);
+                if (!fast) {
+                    while (n_parts > p0) Py_DECREF(part_refs[--n_parts]);
+                    batch_ok = 0;
+                    break;
+                }
+                base_costs[k] = base;
+                part_counts[k] = (uint16_t)(n_parts - p0);
+                collected++;
+            }
+
+            if (n_parts > 0) {
+                int status;
+                if (tile_bytes > 16384 && (mode == TOCOLO_LIGHT_FULL || n_parts >= 32)) {
+                    Py_BEGIN_ALLOW_THREADS
+                    status = tocolo_light_v3_tokens_batch_valid_utf8(
+                        (int32_t)family, (int32_t)mode, part_ptrs, part_lens, n_parts, part_toks);
+                    Py_END_ALLOW_THREADS
+                } else {
+                    status = tocolo_light_v3_tokens_batch_valid_utf8(
+                        (int32_t)family, (int32_t)mode, part_ptrs, part_lens, n_parts, part_toks);
+                }
+                for (size_t i = 0; i < n_parts; i++) Py_DECREF(part_refs[i]);
+                if (status != TOCOLO_LIGHT_OK) {
+                    role_cache_clear(&rc);
+                    Py_XDECREF(owned_seq);
+                    return PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+                }
+            }
+
+            size_t pi = 0;
+            for (Py_ssize_t k = 0; k < collected; k++) {
+                uint64_t cost = base_costs[k];
+                uint16_t pc = part_counts[k];
+                for (uint16_t j = 0; j < pc; j++) cost += part_toks[pi++];
+                uint64_t nxt = (total == 0 ? (uint64_t)oh.reply_primer : total) + cost;
+                if (nxt > max_tokens) {
+                    stopped = 1;
+                    break;
+                }
+                total = nxt;
+                drop_end = hi - 1 - k;
+            }
+
+            if (!stopped && !batch_ok) {
+                for (Py_ssize_t k = collected; k < take; k++) {
+                    PyObject *m = is_list ? PyList_GetItem(seq, hi - 1 - k)
+                                          : PyTuple_GetItem(seq, hi - 1 - k);
+                    uint64_t cost = 0;
+                    if (score_single_msg_c(&rc, family, mode, &oh, m, &cost) < 0) {
+                        role_cache_clear(&rc);
+                        Py_XDECREF(owned_seq);
+                        return NULL;
+                    }
+                    uint64_t nxt = (total == 0 ? (uint64_t)oh.reply_primer : total) + cost;
+                    if (nxt > max_tokens) {
+                        stopped = 1;
+                        break;
+                    }
+                    total = nxt;
+                    drop_end = hi - 1 - k;
+                }
+            }
+            hi = lo;
+        }
+    }
+
+    role_cache_clear(&rc);
+    Py_XDECREF(owned_seq);
+    Py_ssize_t dropped = drop_end > kept_leading ? (drop_end - kept_leading) : 0;
+    return Py_BuildValue("(nnnnnK)",
+                         kept_leading,
+                         kept_leading,
+                         drop_end,
+                         dropped,
+                         n - dropped,
+                         (unsigned long long)total);
+}
+
 static PyMethodDef methods[] = {
     // PyMethodDef stores every calling convention in its PyCFunction slot.
     {"count", (PyCFunction)(void (*)(void))count, METH_FASTCALL,
@@ -712,6 +1368,10 @@ static PyMethodDef methods[] = {
      "Estimate (low, median, high) frontier token range from a str or UTF-8 bytes."},
     {"tokens_range_batch_v3", (PyCFunction)(void (*)(void))tokens_range_batch_v3, METH_FASTCALL,
      "Estimate (low, median, high) frontier token ranges across an iterable."},
+    {"chat_collect_v3", (PyCFunction)(void (*)(void))chat_collect_v3, METH_FASTCALL,
+     "Collect chat tokens, message count, framing tokens, and UTF-8 byte total in C."},
+    {"fit_messages_v3", (PyCFunction)(void (*)(void))fit_messages_v3, METH_FASTCALL,
+     "Compute O(N) sliding-window FitPlan directly in C."},
     {NULL, NULL, 0, NULL}
 };
 
@@ -722,5 +1382,14 @@ static struct PyModuleDef definition = {
 PyMODINIT_FUNC PyInit__accelerator(void) {
     if (tocolo_light_v1_abi_version() != 1)
         return PyErr_Format(PyExc_ImportError, "Incompatible Tocolo Light ABI");
+    if (k_role == NULL) {
+        k_role = PyUnicode_InternFromString("role");
+        k_content = PyUnicode_InternFromString("content");
+        k_name = PyUnicode_InternFromString("name");
+        k_type = PyUnicode_InternFromString("type");
+        k_text = PyUnicode_InternFromString("text");
+        k_get = PyUnicode_InternFromString("get");
+        if (!k_role || !k_content || !k_name || !k_type || !k_text || !k_get) return NULL;
+    }
     return PyModule_Create(&definition);
 }

@@ -20,6 +20,8 @@ module TocoloLight
     raise LoadError, "Expected an absolute library path" unless File.absolute_path(path) == path
     LIB = Fiddle.dlopen(path)
     INT = Fiddle::TYPE_INT
+    UINT = defined?(Fiddle::TYPE_UINT) ? Fiddle::TYPE_UINT : Fiddle::TYPE_INT
+    ULL = defined?(Fiddle::TYPE_ULONG_LONG) ? Fiddle::TYPE_ULONG_LONG : Fiddle::TYPE_LONG_LONG
     PTR = Fiddle::TYPE_VOIDP
     LEN = Fiddle::TYPE_SIZE_T
 
@@ -150,19 +152,19 @@ module TocoloLight
       nil
     end
     MEDIA_IMAGE = begin
-      Fiddle::Function.new(LIB["tocolo_light_media_image"], [INT, INT, INT, INT, PTR], INT)
+      Fiddle::Function.new(LIB["tocolo_light_media_image"], [INT, UINT, UINT, INT, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
     MEDIA_AUDIO = begin
-      Fiddle::Function.new(LIB["tocolo_light_media_audio"], [INT, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+      Fiddle::Function.new(LIB["tocolo_light_media_audio"], [INT, ULL, UINT, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
     MEDIA_VIDEO = begin
       Fiddle::Function.new(
         LIB["tocolo_light_media_video"],
-        [INT, INT, INT, INT, Fiddle::TYPE_LONG_LONG, Fiddle::TYPE_CHAR, PTR],
+        [INT, UINT, UINT, INT, ULL, Fiddle::TYPE_CHAR, PTR],
         INT
       )
     rescue Fiddle::DLError
@@ -320,13 +322,13 @@ module TocoloLight
     end
 
     def chunks(text, max_tokens, overlap_tokens: 0, boundary: :char)
+      raise TypeError, "Expected String" unless text.is_a?(String)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
       raise ArgumentError, "overlap_tokens must be non-negative" unless overlap_tokens.is_a?(Integer) && overlap_tokens >= 0
       b_idx = BOUNDARIES.index(boundary)
       raise ArgumentError, "Invalid split boundary" unless b_idx
       return [] if max_tokens.zero? || text.empty?
       eff_overlap = [overlap_tokens, max_tokens - 1].min
-      raise TypeError, "Expected String" unless text.is_a?(String)
       bytes = String.new(text, encoding: Encoding::UTF_8).freeze
       raise ArgumentError, "Invalid UTF-8 text" unless bytes.valid_encoding?
       total = bytes.bytesize
@@ -634,12 +636,16 @@ module TocoloLight
     def image(width, height, detail: :auto)
       d = DETAILS.index(detail)
       raise ArgumentError, "Invalid detail mode" unless d
+      validate_u32(width, "width")
+      validate_u32(height, "height")
       output = Fiddle::Pointer.malloc(32, Fiddle::RUBY_FREE)
       status = Native::MEDIA_IMAGE.call(@id, width, height, d, output)
       unpack_counts(status, output)
     end
 
     def audio(frames, rate)
+      validate_u64(frames, "frames")
+      validate_u32(rate, "rate")
       output = Fiddle::Pointer.malloc(32, Fiddle::RUBY_FREE)
       status = Native::MEDIA_AUDIO.call(@id, frames, rate, output)
       unpack_counts(status, output)
@@ -648,6 +654,9 @@ module TocoloLight
     def video(width, height, millis, detail: :auto, soundtrack: false)
       d = DETAILS.index(detail)
       raise ArgumentError, "Invalid detail mode" unless d
+      validate_u32(width, "width")
+      validate_u32(height, "height")
+      validate_u64(millis, "millis")
       output = Fiddle::Pointer.malloc(32, Fiddle::RUBY_FREE)
       status = Native::MEDIA_VIDEO.call(@id, width, height, d, millis, soundtrack ? 1 : 0, output)
       unpack_counts(status, output)
@@ -655,7 +664,16 @@ module TocoloLight
 
     private
 
+    def validate_u32(val, name)
+      raise ArgumentError, "#{name} must be a non-negative 32-bit integer" unless val.is_a?(Integer) && val >= 0 && val <= 0xffff_ffff
+    end
+
+    def validate_u64(val, name)
+      raise ArgumentError, "#{name} must be a non-negative 64-bit integer" unless val.is_a?(Integer) && val >= 0 && val <= 0xffff_ffff_ffff_ffff
+    end
+
     def unpack_counts(status, output)
+      raise RangeError, "Media token count overflow" if status == -7
       raise ArgumentError, "Unsupported or invalid media request" unless status.zero?
       img, aud, vid, clipped = output[0, 25].unpack("Q3C")
       MediaCounts.new(image: img, audio: aud, video: vid, clipped_audio: clipped != 0).freeze

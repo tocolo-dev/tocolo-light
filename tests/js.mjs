@@ -185,10 +185,36 @@ for (const lib of [cjs, esm, browser]) {
     { role: "user", content: "hello world", name: "alice" },
   ]));
   assert.equal(o.chatTokens([]), 0);
+  // OpenAI tool-call null content & multimodal content block arrays
+  assert.equal(
+    o.chatTokens([{ role: "assistant", content: null }]),
+    o.chatTokens([{ role: "assistant", content: "" }]),
+  );
+  const mmMsgs = [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "hello world" },
+        { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+      ],
+    },
+  ];
+  assert.equal(o.chatTokens(mmMsgs), o.chatTokens([{ role: "user", content: "hello world" }]));
+  assert.equal(o.fitMessages(mmMsgs, 100, 0).totalTokens, o.chatTokens(mmMsgs));
+  // Stream.pushBytes preserves leading UTF-8 BOM even when chunk splits a trailing emoji
+  const bomEmoji = new Uint8Array([0xef, 0xbb, 0xbf, 0xf0, 0x9f, 0x9a, 0x80]);
+  const sWhole = new lib.Stream("o200k");
+  const sSplit = new lib.Stream("o200k");
+  sSplit.pushBytes(bomEmoji.subarray(0, 4));
+  assert.equal(sSplit.pushBytes(bomEmoji.subarray(4)), sWhole.pushBytes(bomEmoji));
+  // Reject non-safe integers (>= 2^53) instead of silently wrapping mod 2^64 in WASM
+  assert.throws(() => o.prefixWithinTokens("hello world", 2 ** 64), RangeError);
+  assert.throws(() => o.truncate("hello world", 2 ** 64), RangeError);
   const mGpt = new lib.MediaEstimator("gpt-6-astra");
   assert.equal(mGpt.profile, "gpt-6");
   assert.equal(mGpt.image(2048, 2048, "high").image, 3000);
   const mGem = new lib.MediaEstimator("google/gemini-3-flash-preview");
+  assert.throws(() => mGem.audio(1e20, 16000), RangeError);
   const vid = mGem.video(320, 176, 10000, "auto", true);
   assert.equal(vid.video, 660);
   assert.equal(vid.audio, 250);

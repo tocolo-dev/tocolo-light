@@ -72,6 +72,15 @@ mgem = TocoloLight::MediaEstimator.new("google/gemini-3-flash-preview")
 vid = mgem.video(320, 176, 10_000, detail: :auto, soundtrack: true)
 raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.total == 910
 invalid { TocoloLight::MediaEstimator.new("o200k") }
+invalid { mgpt.image(-1, 64) }
+invalid { mgem.audio(-1, 16_000) }
+invalid { mgem.video(320, 176, -1) }
+begin
+  o.chunks(123, 0)
+  raise "non-string chunks should fail"
+rescue TypeError
+  # expected
+end
 tr = TocoloLight.tokens_range("hello world 中文🚀")
 raise "tokens_range failed" unless tr.low > 0 && tr.low <= tr.median && tr.median <= tr.high
 cks = o.chunks("one two three four five six seven eight nine ten", 4, boundary: :word)

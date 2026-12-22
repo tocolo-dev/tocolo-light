@@ -262,7 +262,7 @@ img = tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")
 assert img.total == 3000`,
   "JS / TS": `import { Estimator, MediaEstimator, tokens } from "tocolo-light";
 
-// Synchronous in Node AND browsers (7.12 MiB WASM, zero async init):
+// Synchronous in Node AND browsers (7.08 MiB WASM, zero async init):
 const quick = tokens("hello world");
 
 const est = new Estimator("claude");
