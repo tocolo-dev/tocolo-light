@@ -1840,4 +1840,49 @@ fn wave10_crlf_paragraph_chunks_raw_invariants_and_extreme_budgets() {
             .name(),
         "command-a"
     );
+
+    // 7. Wave 15 exact catalog expansion + honest universal fallback for unrelated vocabularies.
+    for (model, expected) in [
+        ("gpt-6-astra-healthcare", "o200k"),
+        ("gpt-realtime-2", "o200k"),
+        ("amazon.nova-pro-v1:0", "o200k"),
+        ("microsoft/Phi-4-mini-instruct", "o200k"),
+        ("microsoft/phi-4", "cl100k"),
+        ("gemini-2.5-flash-preview-tts", "gemma3"),
+        ("gemini-3.5-transcribe", "gemma4"),
+        ("google/embeddinggemma-2", "gemma4"),
+        ("gemini-4-live", "gemini4"),
+        ("qwen-max", "qwen3"),
+        ("qwen3.5-omni-flash-realtime", "qwen3.5"),
+        ("mistralai/Devstral-2-123B-Instruct-2512", "mistral"),
+        ("mistral-embed", "mistral-legacy"),
+        (
+            "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+            "mistral",
+        ),
+        ("MiniMax-M4", "minimax"),
+        ("CohereLabs/command-a-plus-05-2026-bf16", "command-a-plus"),
+        ("command-a-vision-07-2025", "command-a"),
+        ("glm-4-32b-0414-128k", "glm4"),
+    ] {
+        assert_eq!(
+            Estimator::new(model)
+                .unwrap_or_else(|_| panic!("expected exact catalog hit for {model}"))
+                .profile()
+                .name(),
+            expected,
+            "wrong family for {model}"
+        );
+    }
+    for unrelated in [
+        "BAAI/bge-base-en-v1.5",
+        "sentence-transformers/all-MiniLM-L6-v2",
+        "openai/whisper-large-v3",
+    ] {
+        assert!(Estimator::new(unrelated).is_err());
+        assert_eq!(
+            Estimator::for_model(unrelated).profile().name(),
+            "universal"
+        );
+    }
 }

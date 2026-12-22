@@ -47,6 +47,151 @@ NEIGHBOURS = {
     "mistral-legacy": ["mistralai/Mixtral-8x7B-Instruct-v0.1"],
     "command-a": ["command-r-08-2024", "command-r-plus-08-2024"],
 }
+
+# Verified upstream models whose backend is proxy/inferred/reference or whose
+# tokenizer artifact belongs to an existing family series (never unrelated
+# WordPiece/Whisper/third-party vocabularies, which stay on universal).
+CATALOG_EXTENSIONS = {
+    "o200k": [
+        "gpt-6-astra-healthcare",
+        "gpt-6-luna-healthcare",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.1-terra-healthcare",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-6.3-astra-healthcare",
+        "gpt-audio-1.5",
+        "gpt-audio-mini",
+        "gpt-daybreak-blue-latest",
+        "gpt-daybreak-red-latest",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-mini",
+        "amazon.nova-lite-v1:0",
+        "amazon.nova-micro-v1:0",
+        "amazon.nova-pro-v1:0",
+        "microsoft/Phi-4-mini-instruct",
+        "microsoft/Phi-4-mini-reasoning",
+        "microsoft/Phi-4-multimodal-instruct",
+    ],
+    "cl100k": [
+        "microsoft/phi-4",
+        "microsoft/Phi-4-reasoning",
+        "microsoft/Phi-4-reasoning-plus",
+    ],
+    "gemma3": [
+        "gemini-2.5-flash-preview-tts",
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
+        "gemini-3.8-live",
+        "gemini-3.8-live-extended-thinking",
+        "gemini-transcribe-1",
+        "gemini-transcribe-live-1",
+    ],
+    "gemma4": [
+        "gemini-3.5-live-translate-preview",
+        "gemini-3.5-transcribe",
+        "gemini-3.5-transcribe-live",
+        "gemini-3.5-transcribe-live-preview",
+        "gemini-3.5-transcribe-preview",
+        "google/embeddinggemma-2",
+    ],
+    "gemini4": [
+        "gemini-4-live",
+        "gemini-4-live-translate",
+    ],
+    "llama3": [
+        "nvidia/Llama-3.1-Nemotron-Nano-VL-8B-V1",
+        "nvidia/Llama3-ChatQA-1.5-8B",
+    ],
+    "llama4": [
+        "meta-models/Muse-Glimmer-30B",
+        "muse-voice-transcribe-1.0",
+    ],
+    "qwen3": [
+        "qwen-audio-3.0-realtime-flash",
+        "qwen-audio-3.0-realtime-plus",
+        "qwen-audio-3.1-asr-flash",
+        "qwen-audio-3.1-realtime-flash",
+        "qwen-audio-3.1-realtime-plus",
+        "qwen-audio-3.1-tts-next",
+        "qwen-max",
+        "qwen3-omni-flash",
+        "qwen3-omni-flash-realtime-2025-09-15",
+        "Qwen/Qwen3-ASR-0.6B-hf",
+        "Qwen/Qwen3-ASR-1.7B-hf",
+        "Alibaba-NLP/gte-Qwen2-1.5B-instruct",
+        "Alibaba-NLP/gte-Qwen2-7B-instruct",
+        "microsoft/Fara-7B",
+    ],
+    "qwen3.5": [
+        "qwen3.5-omni-flash-realtime",
+        "qwen3.5-omni-plus-realtime",
+        "qwen3.8-omni-flash-realtime",
+        "athrael-soju/ColQwen3.5-4.5B-v4",
+        "vultr/VultronRetrieverPrime-Qwen3.5-8B-v2",
+    ],
+    "mistral-legacy": [
+        "mistral-embed",
+    ],
+    "mistral": [
+        "mistralai/Devstral-2-123B-Instruct-2512",
+        "mistralai/Devstral-Small-2-24B-Instruct-2512",
+        "mistralai/Magistral-Small-2509",
+        "magistral-medium-latest",
+        "mistralai/Mistral-Multimodal-Embed-1B",
+        "mistralai/Shieldstral-1.0-3B",
+        "mistralai/Voxtral-Small-24B-2507",
+        "mistralai/Voxtral-4B-TTS-2603",
+        "voxtral-mini-tts-2603",
+        "voxtral-small-2507",
+        "voxtral-small-latest",
+        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+        "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16",
+        "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+        "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+        "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "nvidia/nemotron-3.5-content-safety",
+        "nvidia/Nemotron-3-Embed-1B-BF16",
+        "nvidia/Nemotron-3-Embed-8B-BF16",
+        "nvidia/Nemotron-3.5-Embed-1B-BF16",
+        "nvidia/Nemotron-3.5-Embed-8B-BF16",
+        "nvidia/Nemotron-3.5-Rerank-1B-BF16",
+        "nvidia/Nemotron-3.5-Rerank-8B-BF16",
+        "nvidia/Nemotron-Cascade-2-30B-A3B",
+        "abacusai/Smaug-Nemotron-3.5",
+        "abacusai/Smaug-Nemotron-3.5-NVFP4",
+    ],
+    "minimax": [
+        "MiniMax-M3",
+        "MiniMaxAI/MiniMax-M3",
+        "MiniMax-M3.1-Flash",
+        "MiniMaxAI/MiniMax-M3.1-Flash",
+        "MiniMax-M4",
+    ],
+    "command-a": [
+        "c4ai-aya-vision-32b",
+        "command-a-vision-07-2025",
+        "tiny-aya-earth",
+        "tiny-aya-fire",
+        "tiny-aya-global",
+        "tiny-aya-water",
+        "CohereLabs/cohere-transcribe-03-2026",
+    ],
+    "command-a-plus": [
+        "CohereLabs/command-a-plus-05-2026-bf16",
+        "CohereLabs/North-Mini-Code-1.0",
+    ],
+    "glm4": [
+        "glm-4-32b-0414-128k",
+    ],
+}
 SHORTCUTS = {
     "o200k": ["o200k_base", "o200k_harmony", "gpt", "openai"],
     "cl100k": ["cl100k_base", "gpt-4-turbo", "openai/gpt-4-turbo"],
@@ -142,6 +287,11 @@ def generate():
         register(family, family)
         for name in SHORTCUTS.get(family, []):
             register(name, family)
+    explicit = {
+        mid: fam for fam, ids in CATALOG_EXTENSIONS.items() for mid in ids
+    }
+    missing_explicit = [mid for mid in explicit if mid not in models]
+    assert not missing_explicit, f"Unknown CATALOG_EXTENSIONS IDs: {missing_explicit}"
     included = []
     for name, row in models.items():
         backend = row["backend"]
@@ -165,6 +315,8 @@ def generate():
             family = "grok"
         elif row.get("artifact") and digest(name) in hashes:
             family = hashes[digest(name)]
+        elif name in explicit:
+            family = explicit[name]
         else:
             continue
         included.append(name)
@@ -190,21 +342,42 @@ def generate():
             out.write(f'    ("{name}", {keys.index(family)}),\n')
         out.write("];\n")
     with open(ROOT / "docs/models.md", "w") as out:
-        out.write(f"""# Model routing
+        out.write(f"""# Model Routing
 
-These {len(keys)} profiles cover {len(included)} IDs in Tocolo's pinned model catalog at
-`{BASE}`. The lookup table contains {len(mapping)} spellings including family names,
-shortcuts and selected provider prefixes. Matching ignores ASCII case. It requires
-the entire name. No network lookup, date guessing or prefix fallback occurs.
+Tocolo Light ships **{len(keys)} calibrated model families** plus the model-agnostic
+**`universal`** frontier median (`Profile::Universal`). The exact lookup table
+covers {len(included)} IDs in Tocolo's pinned model catalog
+(`{BASE}`) via {len(mapping)} exact spellings (family
+names, 1-word provider shorthands, and provider prefixes).
 
-Every result is an estimate of **raw text**. The reference column describes
-the counter used during calibration for one representative per family. Even an
-exact local representative can differ from another member or a hosted service.
-The Claude, Gemini and Grok profiles follow Tocolo's reconstructions or proxies.
-Use a specific ID when possible. The shortcut `claude` selects `claude-modern`.
+## Resolution Modes
+
+1. **Zero-argument `universal` default**: calling `tokens(text)` or
+   `estimate(text)` (or passing `"universal"` / `"auto"`) scores against the
+   build-time median of 10 frontier families — **7.56%** Exact-19 / **8.89%**
+   All-26 WAPE on held-out `policy19/everyday` (versus 34.20% for `chars / 4`).
+2. **Strict resolution (`Estimator::new`)**: case-insensitive exact match on
+   any full model ID, family name, `"universal"`/`"auto"`, or 1-word shorthand
+   (`"gpt"`, `"openai"`, `"claude"`, `"anthropic"`, `"gemini"`, `"google"`,
+   `"gemma"`, `"llama"`, `"meta"`, `"qwen"`, `"deepseek"`, `"mistral"`,
+   `"grok"`, `"xai"`, `"glm"`, `"kimi"`, `"moonshot"`, `"minimax"`,
+   `"cohere"`, `"command"`). Rejects unknown strings.
+3. **Flexible resolution (`Estimator::for_model` / CLI `--loose`)**: tries
+   strict match first, then strips provider prefixes and matches family prefixes
+   for unreleased snapshots (e.g., `"gpt-6-mini-2027"` -> `o200k`,
+   `"claude-sonnet-6"` -> `claude-modern`), falling back cleanly to `universal`
+   for completely unknown names so callers never crash.
+
+Every text result is an estimate of **raw text** (use `chat_tokens` for chat
+framing and `media::Profile` / `MediaEstimator` for multimodal attachments; see
+[media.md](media.md)). The reference column below describes the counter used
+during calibration for one representative per family. Even an exact local
+representative can differ from another member or a hosted service. The Claude,
+Gemini, and Grok profiles follow Tocolo's reconstructions or proxies.
 
 | Family | Calibration representative | Local reference |
 | --- | --- | --- |
+| `universal` | 10-frontier median (`auto` / no-arg default) | derived |
 """)
         for fam, model, quality in PROFILES:
             out.write(f"| `{fam}` | `{model}` | {quality} |\n")
@@ -212,9 +385,10 @@ Use a specific ID when possible. The shortcut `claude` selects `claude-modern`.
 ## Accepted names
 
 The generator matches catalog backend or artifact digest, then adds reviewed
-neighboring checkpoints and explicit shortcuts. Its optional verification step
-compares the listed neighbors against the family representative using development
-texts. No assertion of equivalence is made for special tokens, framing or media.
+neighboring checkpoints, verified family-series extensions, and explicit
+shortcuts. Its optional verification step compares the listed neighbors against
+the family representative using development texts. No assertion of equivalence
+is made for special tokens, framing or media.
 """)
         for family in keys:
             out.write(f"\n### {family}\n\n")
