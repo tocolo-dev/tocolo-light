@@ -459,7 +459,9 @@ def _push_content_parts(
             if not (isinstance(block, dict) or isinstance(block, Mapping)):
                 raise TypeError("Expected content block mapping")
             kind = block.get("type")
-            if kind is not None and kind not in _TEXT_BLOCK_TYPES:
+            if kind is not None and (
+                not isinstance(kind, str) or kind not in _TEXT_BLOCK_TYPES
+            ):
                 continue
             txt = block.get("text")
             if txt is None:
@@ -749,7 +751,7 @@ class Estimator:
             raise ValueError("overlap_tokens must be a non-negative integer")
         if boundary not in _BOUNDARIES:
             raise ValueError("boundary must be char, word, line, or paragraph")
-        if not text:
+        if str.__len__(text) == 0:
             return
         is_ascii = str.isascii(text)
         if not is_ascii:
@@ -765,7 +767,7 @@ class Estimator:
 
         if _accelerator is not None:
             raw = raw_check
-            total = len(text) if is_ascii else len(raw)
+            total = str.__len__(text) if is_ascii else len(raw)
             pos = 0
             while pos < total:
                 cut = _accelerator.prefix_v3(self._id, text, max_tokens, b_id, pos)
@@ -780,7 +782,7 @@ class Estimator:
                             else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
                         )
                 chunk_str = (
-                    text[pos : pos + cut]
+                    str.__getitem__(text, slice(pos, pos + cut))
                     if is_ascii
                     else raw[pos : pos + cut].decode("utf-8")
                 )
@@ -798,7 +800,7 @@ class Estimator:
 
         # Pure ctypes zero-copy O(N) path (borrows CPython's UTF-8 buffer directly).
         raw = raw_check
-        total = len(text) if is_ascii else len(raw)
+        total = str.__len__(text) if is_ascii else len(raw)
         pos = 0
         cut_out = _c.c_uint64()
         fn_at = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", None)
@@ -834,7 +836,7 @@ class Estimator:
                             else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
                         )
                 chunk_str = (
-                    text[pos : pos + cut]
+                    str.__getitem__(text, slice(pos, pos + cut))
                     if is_ascii
                     else raw[pos : pos + cut].decode("utf-8")
                 )
@@ -1460,10 +1462,10 @@ class Stream:
         if isinstance(chunk, (bytearray, memoryview)):
             raw = bytes(chunk)
         elif isinstance(chunk, bytes):
-            raw = chunk
+            raw = chunk if type(chunk) is bytes else bytes.__getitem__(chunk, slice(None))
         else:
             raise TypeError("expected bytes, bytearray, or memoryview")
-        if not raw:
+        if bytes.__len__(raw) == 0:
             return self.tokens()
         if not self._pending:
             try:
@@ -1570,12 +1572,19 @@ class Fragment:
             out._buf = _accelerator.fragment_join(self._buf, other._buf)
             return out
         out._buf = (_c.c_uint8 * 64)()
-        if _lib.tocolo_light_v3_fragment_join(self._buf, other._buf, out._buf) != 0:
+        status = _lib.tocolo_light_v3_fragment_join(self._buf, other._buf, out._buf)
+        if status == -1:
             raise ValueError("cannot join Fragments from different families")
+        if status != 0:
+            raise ValueError("Fragment length overflow or corrupt state")
         return out
 
     def splice(self, insert: str | bytes, suffix: Fragment) -> int:
         """Count self + insert + suffix in O(len(insert)) time."""
+        if not isinstance(suffix, Fragment):
+            raise TypeError("expected a Fragment")
+        if self._id != suffix._id:
+            raise ValueError("cannot join Fragments from different families")
         mid = Fragment._prepare(self._id, self._family, insert)
         return self.join(mid).join(suffix).tokens()
 
@@ -1683,7 +1692,7 @@ def estimate(
     strict: bool = True,
 ) -> Estimate:
     """Convenience entry point for a single unified estimate (defaults to universal)."""
-    if model == "universal" and mode == "selective" and strict:
+    if model == "universal" and mode == "selective" and strict is True:
         return _default().estimate(text)
     return Estimator(model, mode, strict=strict).estimate(text)
 
@@ -1696,7 +1705,7 @@ def tokens(
     strict: bool = True,
 ) -> int:
     """Drop-in token count (defaults to the model-agnostic universal profile)."""
-    if model == "universal" and mode == "selective" and strict:
+    if model == "universal" and mode == "selective" and strict is True:
         return _default().tokens(text)
     return Estimator(model, mode, strict=strict).tokens(text)
 
@@ -1709,7 +1718,7 @@ def tokens_batch(
     strict: bool = True,
 ) -> list[int]:
     """Estimate token counts for an iterable of texts in one call (defaults to universal)."""
-    if model == "universal" and mode == "selective" and strict:
+    if model == "universal" and mode == "selective" and strict is True:
         return _default().tokens_batch(texts)
     return Estimator(model, mode, strict=strict).tokens_batch(texts)
 

@@ -222,6 +222,8 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     if (family == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX)
         return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    if (PyBool_Check(args[2]))
+        return PyErr_Format(PyExc_ValueError, "max_tokens must be a non-negative integer");
     unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[2]);
     if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
@@ -313,6 +315,8 @@ static PyObject *overlap_v3(PyObject *module, PyObject *const *args, Py_ssize_t 
     if (start == -1 && PyErr_Occurred()) return NULL;
     Py_ssize_t cut_s = PyLong_AsSsize_t(args[3]);
     if (cut_s == -1 && PyErr_Occurred()) return NULL;
+    if (PyBool_Check(args[4]))
+        return PyErr_Format(PyExc_ValueError, "overlap_tokens must be a non-negative integer");
     unsigned long long eff_overlap = PyLong_AsUnsignedLongLong(args[4]);
     if (eff_overlap == (unsigned long long)-1 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
@@ -365,6 +369,8 @@ static PyObject *stream_resume(PyObject *module, PyObject *const *args, Py_ssize
     if (family == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX)
         return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    if (PyBool_Check(args[2]))
+        return PyErr_Format(PyExc_ValueError, "known_tokens must be a non-negative integer");
     unsigned long long known = PyLong_AsUnsignedLongLong(args[2]);
     if (known == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
 
@@ -488,7 +494,7 @@ static PyObject *fragment_join(PyObject *module, PyObject *const *args, Py_ssize
     if (status == TOCOLO_LIGHT_UNKNOWN_FAMILY)
         return PyErr_Format(PyExc_ValueError, "cannot join Fragments from different families");
     if (status != TOCOLO_LIGHT_OK)
-        return PyErr_Format(PyExc_RuntimeError, "Corrupt fragment state");
+        return PyErr_Format(PyExc_ValueError, "Fragment length overflow or corrupt state");
     return PyBytes_FromStringAndSize((const char *)out.bytes, sizeof(out.bytes));
 }
 
@@ -1098,11 +1104,11 @@ static PyObject *chat_collect_v3(PyObject *module, PyObject *const *args, Py_ssi
     role_cache_clear(&rc);
     Py_XDECREF(iter);
     if (msg_count > 0) framing += oh.reply_primer;
-    return Py_BuildValue("(KnKn)",
+    return Py_BuildValue("(KKKK)",
                          (unsigned long long)(role_tokens + st.sum + framing),
-                         (Py_ssize_t)msg_count,
+                         (unsigned long long)msg_count,
                          (unsigned long long)framing,
-                         (Py_ssize_t)total_bytes);
+                         (unsigned long long)total_bytes);
 
 fail:
     sum_tile_drop(&st);
@@ -1166,6 +1172,8 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
     if (mode == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX || mode < 0 || mode > TOCOLO_LIGHT_SELECTIVE)
         return PyErr_Format(PyExc_ValueError, "Invalid profile or mode");
+    if (PyBool_Check(args[3]))
+        return PyErr_Format(PyExc_ValueError, "max_tokens must be a non-negative integer");
     unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[3]);
     if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
@@ -1178,6 +1186,8 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
         if (is_neg) return PyErr_Format(PyExc_ValueError, "max_tokens must be a non-negative integer");
         max_tokens = ULLONG_MAX;
     }
+    if (PyBool_Check(args[4]))
+        return PyErr_Format(PyExc_ValueError, "keep_leading must be a non-negative integer");
     Py_ssize_t keep_leading = PyLong_AsSsize_t(args[4]);
     if (keep_leading == -1 && PyErr_Occurred()) {
         if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
@@ -1240,9 +1250,9 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
             Py_XDECREF(owned_seq);
             return NULL;
         }
-        uint64_t nxt = (kept_leading == 0 ? (uint64_t)oh.reply_primer : total) + cost;
-        if (nxt > max_tokens) break;
-        total = nxt;
+        uint64_t base_tot = kept_leading == 0 ? (uint64_t)oh.reply_primer : total;
+        if (cost > UINT64_MAX - base_tot || base_tot + cost > max_tokens) break;
+        total = base_tot + cost;
         kept_leading++;
     }
 
@@ -1383,12 +1393,12 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                 uint64_t cost = base_costs[k];
                 uint16_t pc = part_counts[k];
                 for (uint16_t j = 0; j < pc; j++) cost += part_toks[pi++];
-                uint64_t nxt = (total == 0 ? (uint64_t)oh.reply_primer : total) + cost;
-                if (nxt > max_tokens) {
+                uint64_t base_tot = total == 0 ? (uint64_t)oh.reply_primer : total;
+                if (cost > UINT64_MAX - base_tot || base_tot + cost > max_tokens) {
                     stopped = 1;
                     break;
                 }
-                total = nxt;
+                total = base_tot + cost;
                 drop_end = hi - 1 - k;
             }
 
@@ -1416,12 +1426,12 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                         Py_XDECREF(owned_seq);
                         return NULL;
                     }
-                    uint64_t nxt = (total == 0 ? (uint64_t)oh.reply_primer : total) + cost;
-                    if (nxt > max_tokens) {
+                    uint64_t base_tot = total == 0 ? (uint64_t)oh.reply_primer : total;
+                    if (cost > UINT64_MAX - base_tot || base_tot + cost > max_tokens) {
                         stopped = 1;
                         break;
                     }
-                    total = nxt;
+                    total = base_tot + cost;
                     drop_end = target_idx;
                 }
             }

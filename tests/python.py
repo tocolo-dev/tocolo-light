@@ -479,5 +479,58 @@ assert _st_mv_cp.finish() == _st_mv.tokens()
 _st_strided = v3_o.stream()
 assert _st_strided.push_bytes(memoryview(b"hXeXlXlXo")[::2]) == light.Estimator("gpt-4o", "full").tokens("hello")
 
+# Wave 21 regressions: unhashable content block type, strict=1 non-bool rejection on shorthands,
+# str/bytes subclass safety in chunks() & push_bytes(), Fragment.join overflow & splice mismatch.
+assert v3_o.chat_tokens(
+    [{"role": "user", "content": [{"type": ["unhashable"], "text": "skip"}, {"type": "text", "text": "hello"}]}]
+) == v3_o.chat_tokens([{"role": "user", "content": "hello"}])
+for _bad_strict in [
+    lambda: light.tokens("hi", strict=1),  # type: ignore[arg-type]
+    lambda: light.estimate("hi", strict="yes"),  # type: ignore[arg-type]
+    lambda: light.tokens_batch(["hi"], strict=1),  # type: ignore[arg-type]
+]:
+    try:
+        _bad_strict()
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("Non-bool strict accepted on universal shorthand")
+assert list(v3_o.chunks(_FakeStr("hello world"), 2)) == list(v3_o.chunks("hello world", 2))
+assert list(v3_o.chunks(_FakeStr("hello world 中文🚀"), 2)) == list(v3_o.chunks("hello world 中文🚀", 2))
+_st_fb = v3_o.stream()
+assert _st_fb.push_bytes(_fb) == light.Estimator("gpt-4o", "full").tokens("hello world")
+assert _st_fb.finish() == light.Estimator("gpt-4o", "full").tokens("hello world")
+try:
+    f_sys.splice("mid", v3_o.prepare("wrong family"))
+    raise AssertionError("Cross-family Fragment.splice accepted")
+except ValueError:
+    pass
+try:
+    f_sys.splice("mid", "not a fragment")  # type: ignore[arg-type]
+    raise AssertionError("Non-Fragment splice suffix accepted")
+except TypeError:
+    pass
+try:
+    _big_frag = v3_o.prepare("a ")
+    for _ in range(70):
+        _big_frag = _big_frag.join(_big_frag)
+    raise AssertionError("Fragment.join overflow did not raise ValueError")
+except ValueError:
+    pass
+if light._accelerator is not None:
+    for _bool_call in [
+        lambda: light._accelerator.prefix_v3(0, "hello", True),
+        lambda: light._accelerator.overlap_v3(0, "hello", 0, 5, True, 0),
+        lambda: light._accelerator.stream_resume(0, "hello", True),
+        lambda: light._accelerator.fit_messages_v3(0, 4, [{"role": "user", "content": "hi"}], True, 1),
+        lambda: light._accelerator.fit_messages_v3(0, 4, [{"role": "user", "content": "hi"}], 100, True),
+    ]:
+        try:
+            _bool_call()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Direct accelerator accepted bool as integer")
+
 backend = "abi3" if light._accelerator else "portable"
 print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")
