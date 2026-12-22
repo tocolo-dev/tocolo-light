@@ -64,7 +64,7 @@ with or without provider prefix):
 | `gpt-5.4` | `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.4-pro` | Yes (`auto`, `low`, `high`, `original`) | — | — |
 | `gpt-5.5` | `gpt-5.5`, `gpt-5.5-pro` | Yes (`auto`, `low`, `high`, `original`) | — | — |
 | `gpt-5.6` | `gpt-5.6`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra` | Yes (`auto`, `low`, `high`, `original`) | — | — |
-| `gpt-6` | `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-*`, `gpt-6.2-*` | Yes (`auto`, `low`, `high`, `original`) | — | — |
+| `gpt-6` | `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-*`, `gpt-6.2-*`, `gpt-6.3-astra` | Yes (`auto`, `low`, `high`, `original`) | — | — |
 | `claude` | `claude-haiku-4-5`, `claude-sonnet-4-5`, `claude-sonnet-4-6`, `claude-opus-4-1/4-5/4-6` (+ dated snapshots) | Yes (`auto`) | — | — |
 | `claude-high` | `claude-opus-4-7/4-8/5/5-5`, `claude-sonnet-5/5-5`, `claude-haiku-5-5`, `claude-fable-5*` | Yes (`auto`) | — | — |
 | `gemini-2.5` | `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.5-pro`, `gemini-*-latest` | Yes (`auto`, `low`, `high`) | Yes (32 tok/s) | — |

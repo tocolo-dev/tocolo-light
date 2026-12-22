@@ -15,7 +15,14 @@ Thank you for your interest in contributing! Tocolo Light stays valuable by stay
 
 ## Local Verification Checklist
 
-Before submitting a pull request, run from a clean working tree:
+Before submitting a pull request (or releasing directly from a laptop), run the all-in-one local CI script from a clean working tree:
+
+```sh
+python3 scripts/verify_local.py --quick   # Rust lints, docs, tests, and WASM checks (~20s)
+python3 scripts/verify_local.py           # Full 9-stage cross-ecosystem verification matrix
+```
+
+Individual commands executed by `scripts/verify_local.py`:
 
 ```sh
 cargo fmt --all --check
