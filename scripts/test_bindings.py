@@ -107,7 +107,8 @@ def swift():
 def jvm():
     jna = Path(os.environ.get("JNA_JAR", TOOLS / "jna-jpms-5.19.1.jar")).resolve()
     kotlin = Path(os.environ.get("KOTLIN_HOME", TOOLS / "kotlinc")).resolve()
-    if not jna.is_file() or not (kotlin / "bin/kotlinc").is_file():
+    java_only = os.environ.get("ALLOW_JAVA_ONLY") == "1"
+    if not jna.is_file() or (not java_only and not (kotlin / "bin/kotlinc").is_file()):
         raise SystemExit("Set JNA_JAR and KOTLIN_HOME as described in docs/bindings.md")
     classes = CHECK / "java"
     classes.mkdir(exist_ok=True)
@@ -133,6 +134,8 @@ def jvm():
     classpath = os.pathsep.join(map(str, [jna, jar]))
     java = ["java", f"-Djna.library.path={RELEASE}", f"-Djna.tmpdir={tmp}", "-cp"]
     run(*java, classpath + os.pathsep + str(classes), "JavaContract", VECTORS)
+    if not (kotlin / "bin/kotlinc").is_file():
+        return
     test_jar = CHECK / "kotlin.jar"
     run(
         kotlin / "bin/kotlinc",

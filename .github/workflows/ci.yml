@@ -37,11 +37,14 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --no-default-features --all-targets --locked -- -D warnings
+          cargo clippy --lib --no-default-features --features universal-only --locked -- -D warnings
           cargo doc --no-deps --locked -p tocolo-light
-      - name: Test default, slim (--no-default-features), and examples
+      - name: Test default, slim (--no-default-features), universal-only, and examples
         run: |
           cargo test --workspace --locked
           cargo test --no-default-features --locked
+          cargo test --lib --no-default-features --features universal-only --locked
           cargo test --examples --locked
       - name: Package and verify standalone .crate
         run: |
@@ -73,17 +76,23 @@ jobs:
         if: runner.os != 'Windows'
         with:
           dotnet-version: "10.0.x"
-      - name: Build native, Python wheels, npm, WASM, and playground
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build native, Python wheels (portable + abi3), npm, WASM, and playground
+        shell: bash
+        run: python scripts/package.py --abi3
+      - name: Verify native archive, Python wheels, npm, universal WASM (<1 MiB), and tsc --strict
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            python scripts/package.py
-          else
-            python scripts/package.py --abi3
-          fi
-      - name: Verify native archive, Python wheels, and npm package
-        shell: bash
-        run: python scripts/test_packages.py
+          mkdir -p target/ts
+          npm pack typescript@5 --pack-destination target/ts
+          TS_TGZ="$(ls target/ts/typescript-*.tgz | head -n 1)"
+          TYPESCRIPT_TGZ="${TS_TGZ}" python scripts/test_packages.py
       - name: Verify C/C++, Go, Ruby, and Swift bindings
         if: runner.os != 'Windows'
         shell: bash
@@ -93,6 +102,13 @@ jobs:
           else
             python scripts/test_bindings.py c go ruby
           fi
+      - name: Verify Java (JNA) binding
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p target/tools
+          curl -fsSL https://repo1.maven.org/maven2/net/java/dev/jna/jna-jpms/5.19.1/jna-jpms-5.19.1.jar -o target/tools/jna-jpms-5.19.1.jar
+          ALLOW_JAVA_ONLY=1 JNA_JAR="$PWD/target/tools/jna-jpms-5.19.1.jar" python scripts/test_bindings.py jvm
       - name: Verify C# / .NET binding
         if: runner.os != 'Windows'
         shell: bash
