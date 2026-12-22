@@ -344,11 +344,11 @@ module TocoloLight
       out = []
       pos = 0
       if Native::PREFIX_AT_VALID_V3
-        base = Fiddle::Pointer[bytes]
         output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
         while pos < total
           rem_len = total - pos
-          status = Native::PREFIX_AT_VALID_V3.call(@id, base + pos, rem_len, max_tokens, b_idx, output)
+          ptr = Fiddle::Pointer[bytes] + pos
+          status = Native::PREFIX_AT_VALID_V3.call(@id, ptr, rem_len, max_tokens, b_idx, output)
           raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
           cut = output[0, 8].unpack1("Q")
           if cut.zero?
@@ -360,10 +360,11 @@ module TocoloLight
           break if pos + cut >= total
           step = cut
           if eff_overlap.positive?
+            ptr = Fiddle::Pointer[bytes] + pos
             st2 = if Native::OVERLAP_START_VALID_V3
-                    Native::OVERLAP_START_VALID_V3.call(@id, base + pos, cut, eff_overlap, b_idx, output)
+                    Native::OVERLAP_START_VALID_V3.call(@id, ptr, cut, eff_overlap, b_idx, output)
                   else
-                    Native::PREFIX_AT_VALID_V3.call(@id, base + pos, cut, max_tokens - eff_overlap, b_idx, output)
+                    Native::PREFIX_AT_VALID_V3.call(@id, ptr, cut, max_tokens - eff_overlap, b_idx, output)
                   end
             raise ArgumentError, "Invalid UTF-8 text" unless st2.zero?
             step = output[0, 8].unpack1("Q")
@@ -435,7 +436,7 @@ module TocoloLight
       content.each do |block|
         raise TypeError, "Expected Hash for content block" unless block.is_a?(Hash)
         kind = block.key?(:type) ? block[:type] : block["type"]
-        next if !kind.nil? && !TEXT_BLOCK_TYPES.include?(kind.to_s)
+        next if !kind.nil? && !((kind.is_a?(String) || kind.is_a?(Symbol)) && TEXT_BLOCK_TYPES.include?(kind.to_s))
         txt = block.key?(:text) ? block[:text] : block["text"]
         next if txt.nil?
         raise TypeError, "Expected String text in content block" unless txt.is_a?(String)
@@ -452,8 +453,10 @@ module TocoloLight
       count = 0
       messages.each do |msg|
         raise TypeError, "Expected Hash for message" unless msg.is_a?(Hash)
-        role = msg[:role] || msg["role"] || ""
+        role = msg.key?(:role) ? msg[:role] : msg["role"]
+        role = "" if role.nil?
         role = role.to_s if role.is_a?(Symbol)
+        raise TypeError, "Expected String or Symbol for message role" unless role.is_a?(String)
         content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         count += 1
@@ -489,16 +492,23 @@ module TocoloLight
       count = 0
       tools.each do |tool|
         raise TypeError, "Expected Hash for tool" unless tool.is_a?(Hash)
-        fn = tool[:function] || tool["function"]
+        fn = tool.key?(:function) ? tool[:function] : tool["function"]
         src = fn.is_a?(Hash) ? fn : tool
-        name = src[:name] || src["name"] || ""
-        desc = src[:description] || src["description"] || ""
-        params = src[:parameters_json] || src["parameters_json"] ||
-                 src[:parameters] || src["parameters"] ||
-                 src[:input_schema] || src["input_schema"] || ""
+        name = src.key?(:name) ? src[:name] : src["name"]
+        desc = src.key?(:description) ? src[:description] : src["description"]
+        name = "" if name.nil?
+        desc = "" if desc.nil?
+        name = name.to_s if name.is_a?(Symbol)
+        desc = desc.to_s if desc.is_a?(Symbol)
+        raise TypeError, "Expected String or Symbol for tool name" unless name.is_a?(String)
+        raise TypeError, "Expected String or Symbol for tool description" unless desc.is_a?(String)
+        params = src.key?(:parameters_json) ? src[:parameters_json] : src["parameters_json"]
+        params = src.key?(:parameters) ? src[:parameters] : src["parameters"] if params.nil?
+        params = src.key?(:input_schema) ? src[:input_schema] : src["input_schema"] if params.nil?
+        params = "" if params.nil?
         params_str = params.is_a?(String) ? params : JSON.dump(params)
         count += 1
-        parts << name.to_s << desc.to_s << params_str
+        parts << name << desc << params_str
       end
       return 0 if count.zero?
       total = base + count * per_tool
@@ -521,8 +531,10 @@ module TocoloLight
       role_cache = {}
       msg_cost = lambda do |msg|
         raise TypeError, "Expected Hash for message" unless msg.is_a?(Hash)
-        role = msg[:role] || msg["role"] || ""
+        role = msg.key?(:role) ? msg[:role] : msg["role"]
+        role = "" if role.nil?
         role = role.to_s if role.is_a?(Symbol)
+        raise TypeError, "Expected String or Symbol for message role" unless role.is_a?(String)
         content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         rt = role_cache[role]
@@ -630,7 +642,8 @@ module TocoloLight
       bytes = Native.buffer(chunk)
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
       status = Native::STREAM_PUSH_V3.call(@buf, bytes, bytes.bytesize, out)
-      raise ArgumentError, "Invalid UTF-8 chunk" unless status.zero?
+      raise ArgumentError, "Invalid UTF-8 chunk" if status == -2
+      raise RangeError, "Stream overflow or invalid state" unless status.zero?
       out[0, 8].unpack1("Q")
     end
 
@@ -672,7 +685,7 @@ module TocoloLight
       buf = Fiddle::Pointer.malloc(64, Fiddle::RUBY_FREE)
       status = Native::FRAG_JOIN_V3.call(@buf, other.instance_variable_get(:@buf), buf)
       raise ArgumentError, "Cannot join Fragments from different families" if status == -1
-      raise RuntimeError, "Corrupt fragment state" unless status.zero?
+      raise RangeError, "Fragment length overflow or invalid state" unless status.zero?
       obj = self.class.allocate
       obj.instance_variable_set(:@buf, buf)
       obj.instance_variable_set(:@id, @id)
@@ -681,6 +694,8 @@ module TocoloLight
     end
 
     def splice(insert, suffix)
+      raise TypeError, "Expected Fragment" unless suffix.is_a?(Fragment)
+      raise ArgumentError, "Cannot join Fragments from different families" if @id != suffix.instance_variable_get(:@id)
       mid = self.class.prepare_id(@id, @family, insert)
       join(mid).join(suffix).tokens
     end

@@ -373,4 +373,25 @@ func TestUnified(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Wave 23: saturating MediaCounts.Total, Fragment.Join overflow, and Splice cross-family check.
+	maxMC := MediaCounts{Image: ^uint64(0) - 5, Audio: 100, Video: 50}
+	if maxMC.Total() != ^uint64(0) {
+		t.Fatalf("MediaCounts.Total did not saturate: %d", maxMC.Total())
+	}
+	bigF, err := e.Prepare("a ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	overflowed := false
+	for i := 0; i < 70; i++ {
+		next, err := bigF.Join(bigF)
+		if err != nil {
+			overflowed = true
+			break
+		}
+		bigF = next
+	}
+	if !overflowed {
+		t.Fatal("expected Fragment.Join length overflow error")
+	}
 }

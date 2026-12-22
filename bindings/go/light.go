@@ -53,6 +53,19 @@ import (
 	"unsafe"
 )
 
+func init() {
+	if C.tocolo_light_v1_abi_version() != 1 {
+		panic("tocolo-light: incompatible native ABI")
+	}
+}
+
+func satAdd(a, b uint64) uint64 {
+	if b > ^uint64(0)-a {
+		return ^uint64(0)
+	}
+	return a + b
+}
+
 func pointer(s string) *C.uint8_t {
 	return (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(s)))
 }
@@ -575,10 +588,10 @@ func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
 			}
 			roleCache[m.Role] = rt
 		}
-		total += uint64(oh.PerMessage) + rt
+		total = satAdd(total, satAdd(uint64(oh.PerMessage), rt))
 		parts = append(parts, m.Content)
 		if m.Name != "" {
-			total += uint64(oh.PerName)
+			total = satAdd(total, uint64(oh.PerName))
 			parts = append(parts, m.Name)
 		}
 	}
@@ -587,7 +600,7 @@ func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
 		return 0, err
 	}
 	for _, c := range counts {
-		total += c
+		total = satAdd(total, c)
 	}
 	return total, nil
 }
@@ -634,7 +647,7 @@ func (e Estimator) ToolsTokens(tools []Tool) (uint64, error) {
 	parts := make([]string, 0, len(tools)*3)
 	var total uint64 = uint64(oh.Base)
 	for _, t := range tools {
-		total += uint64(oh.PerTool)
+		total = satAdd(total, uint64(oh.PerTool))
 		parts = append(parts, t.Name, t.Description, t.ParametersJSON)
 	}
 	counts, err := e.TokensBatch(parts)
@@ -642,7 +655,7 @@ func (e Estimator) ToolsTokens(tools []Tool) (uint64, error) {
 		return 0, err
 	}
 	for _, c := range counts {
-		total += c
+		total = satAdd(total, c)
 	}
 	return total, nil
 }
@@ -673,13 +686,13 @@ func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading
 		if err != nil {
 			return 0, err
 		}
-		cost := uint64(oh.PerMessage) + rt + ct
+		cost := satAdd(satAdd(uint64(oh.PerMessage), rt), ct)
 		if m.Name != "" {
 			nt, err := e.Tokens(m.Name)
 			if err != nil {
 				return 0, err
 			}
-			cost += uint64(oh.PerName) + nt
+			cost = satAdd(cost, satAdd(uint64(oh.PerName), nt))
 		}
 		return cost, nil
 	}
@@ -743,7 +756,7 @@ func (f Fragment) Join(other Fragment) (Fragment, error) {
 		return Fragment{}, errors.New("tocolo-light: cannot join fragments from different families")
 	}
 	if status < 0 {
-		return Fragment{}, errors.New("tocolo-light: uninitialized or corrupt fragment state")
+		return Fragment{}, errors.New("tocolo-light: fragment overflow, uninitialized, or corrupt state")
 	}
 	out.id = f.id
 	return out, nil
@@ -753,6 +766,12 @@ func (f Fragment) Join(other Fragment) (Fragment, error) {
 func (f Fragment) Splice(insert string, suffix Fragment) (uint64, error) {
 	if _, err := f.Tokens(); err != nil {
 		return 0, err
+	}
+	if _, err := suffix.Tokens(); err != nil {
+		return 0, err
+	}
+	if f.id != suffix.id {
+		return 0, errors.New("tocolo-light: cannot join fragments from different families")
 	}
 	var mid Fragment
 	status := C.tocolo_light_v3_fragment_prepare(f.id, pointer(insert), C.size_t(len(insert)), &mid.state)
@@ -888,8 +907,8 @@ type MediaCounts struct {
 	ClippedAudio bool
 }
 
-// Total returns the sum of image, audio, and video tokens.
-func (c MediaCounts) Total() uint64 { return c.Image + c.Audio + c.Video }
+// Total returns the saturating sum of image, audio, and video tokens.
+func (c MediaCounts) Total() uint64 { return satAdd(satAdd(c.Image, c.Audio), c.Video) }
 
 // MediaEstimator computes zero-allocation metadata-only media token counts.
 type MediaEstimator struct {

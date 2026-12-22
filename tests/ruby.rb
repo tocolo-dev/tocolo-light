@@ -141,4 +141,33 @@ rescue TypeError
   # expected
 end
 raise "scalar tool params failed" unless o.tools_tokens([{ name: "ping", parameters: true }]) > 0
+# Wave 23 regressions: false/numeric role & tool name/desc rejected with TypeError,
+# Fragment#join overflow raises RangeError, Fragment#splice validates suffix upfront,
+# content block type: nil included and non-string/symbol type skipped.
+[
+  -> { o.chat_tokens([{ role: false, content: "hi" }]) },
+  -> { o.chat_tokens([{ role: 123, content: "hi" }]) },
+  -> { o.fit_messages([{ role: false, content: "hi" }], 100) },
+  -> { o.tools_tokens([{ name: 123, description: "desc" }]) },
+  -> { o.tools_tokens([{ name: "ok", description: [1, 2] }]) },
+  -> { fa.splice("mid", "not a fragment") }
+].each do |fn|
+  begin
+    fn.call
+    raise "expected TypeError"
+  rescue TypeError
+    # expected
+  end
+end
+invalid { fa.splice("mid", TocoloLight::Fragment.new("hi", "claude-modern")) }
+raise "nil block type failed" unless o.chat_tokens([{ role: "user", content: [{ type: nil, text: "hello world" }] }]) == o.chat_tokens([{ role: "user", content: "hello world" }])
+raise "array block type failed" unless o.chat_tokens([{ role: "user", content: [{ type: ["text"], text: "skip" }, { type: :text, text: "hello world" }] }]) == o.chat_tokens([{ role: "user", content: "hello world" }])
+raise "symbol tool name failed" unless o.tools_tokens([{ name: :ping, description: :ok }]) == o.tools_tokens([{ name: "ping", description: "ok" }])
+begin
+  big_f = o.prepare("a ")
+  70.times { big_f = big_f.join(big_f) }
+  raise "expected RangeError on Fragment#join overflow"
+rescue RangeError
+  # expected
+end
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"
