@@ -118,7 +118,17 @@ impl Family {
         if stem.is_empty() {
             return None;
         }
-        let (fam, stem_group) = match_stem_loose(stem)?;
+        let (fam, stem_group) = match match_stem_loose(stem) {
+            Some(hit) => hit,
+            None if provider_group(provider) == Some(5)
+                && (has_token_prefix_ci(stem, "r1")
+                    || has_token_prefix_ci(stem, "v3")
+                    || has_token_prefix_ci(stem, "v4")) =>
+            {
+                (Self(12), 5) // Bedrock/provider-qualified DeepSeek (e.g. us.deepseek.r1-v1:0)
+            }
+            None => return None,
+        };
         if let Some(pg) = provider_group(provider)
             && pg != stem_group
         {
@@ -467,6 +477,10 @@ fn match_stem_loose(stem: &str) -> Option<(Family, u8)> {
         (9, 4) // qwen3
     } else if starts_with_ci(stem, "qwen") {
         (11, 4) // qwen4
+    } else if starts_with_ci(stem, "deepseek-r1-distill-llama") {
+        (7, 5) // llama3 tokenizer, published under deepseek-ai
+    } else if starts_with_ci(stem, "deepseek-r1-distill-qwen") {
+        (9, 5) // qwen3 tokenizer, published under deepseek-ai
     } else if starts_with_ci(stem, "deepseek") {
         (12, 5) // deepseek
     } else if starts_with_ci(stem, "mistral-large") {

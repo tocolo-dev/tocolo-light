@@ -2000,3 +2000,73 @@ fn wave18_core_numeric_invariants_and_adversarial_unicode_stress() {
         .is_err()
     );
 }
+
+#[test]
+fn wave25_deepseek_bedrock_distill_routing_boundary_stepping_and_raw_validation() {
+    use tocolo_light::{Family, Fragment, SplitBoundary, Stream};
+
+    // 1. Bedrock DeepSeek & distill loose routing parity + negative guards.
+    assert_eq!(
+        Family::resolve_loose("us.deepseek.r1-v1:0").map(Family::name),
+        Some("deepseek")
+    );
+    assert_eq!(
+        Family::resolve_loose("deepseek.v3-v1:0").map(Family::name),
+        Some("deepseek")
+    );
+    assert_eq!(
+        Family::resolve_loose("deepseek-ai/r1").map(Family::name),
+        Some("deepseek")
+    );
+    assert_eq!(
+        Family::resolve_loose("deepseek-ai/deepseek-r1-distill-llama-70b").map(Family::name),
+        Some("llama3")
+    );
+    assert_eq!(
+        Family::resolve_loose("deepseek-ai/deepseek-r1-distill-qwen-14b").map(Family::name),
+        Some("qwen3")
+    );
+    assert_eq!(Family::resolve_loose("r1"), None);
+    assert_eq!(Family::resolve_loose("v3"), None);
+    assert_eq!(Family::resolve_loose("anthropic/r1"), None);
+
+    // 2. Repeated-whitespace / repeated-newline boundary stepping never exceeds budget
+    // and honors consecutive boundaries across all SplitBoundary modes.
+    let est = Estimator::new("gpt-4o").unwrap();
+    let full = est.with_mode(Mode::Full);
+    let samples = [
+        "alpha   beta   gamma   delta",
+        "line1\n\n\nline2\n\n\nline3\n\n\nline4",
+        "para1\r\n\r\n\r\n\r\npara2\r\n\r\npara3",
+        "中文\u{3000}\u{3000}日本語\u{3000}한국어",
+    ];
+    for text in samples {
+        for boundary in [
+            SplitBoundary::Char,
+            SplitBoundary::Word,
+            SplitBoundary::Line,
+            SplitBoundary::Paragraph,
+        ] {
+            for budget in 0..=20 {
+                let cut = est.prefix_within_tokens_at(text, budget, boundary);
+                assert!(text.is_char_boundary(cut));
+                assert!(full.tokens(&text[..cut]) <= budget);
+            }
+        }
+    }
+
+    // 3. Stricter Stream::from_raw / Fragment::from_raw validation.
+    let mut bad_frag = Fragment::new("gpt-4o", "ab").unwrap().to_raw();
+    bad_frag[0] = 1; // non-zero interior for bytes == 2 < 4
+    assert!(Fragment::from_raw(bad_frag).is_none());
+
+    let mut bad_scalar_frag = Fragment::new("gpt-4o", "🚀🚀").unwrap().to_raw();
+    bad_scalar_frag[32..40].copy_from_slice(&5u64.to_le_bytes()); // 5 not divisible by 4
+    assert!(Fragment::from_raw(bad_scalar_frag).is_none());
+
+    let mut st = Stream::new("gpt-4o").unwrap();
+    st.push("🚀🚀").unwrap();
+    let mut bad_scalar_stream = st.to_raw();
+    bad_scalar_stream[16..24].copy_from_slice(&5u64.to_le_bytes());
+    assert!(Stream::from_raw(bad_scalar_stream).is_none());
+}

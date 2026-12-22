@@ -803,7 +803,9 @@ impl Estimator {
         if raw == 0 || raw >= text.len() || boundary == SplitBoundary::Char {
             return raw;
         }
-        let mut snapped = snap_boundary(text, raw, boundary);
+        let Some(mut snapped) = find_snap_boundary(text, raw, boundary) else {
+            return raw;
+        };
         if snapped == raw {
             return raw;
         }
@@ -823,15 +825,14 @@ impl Estimator {
                 return snapped;
             }
             // Rare +1 boundary-sentinel bump (e.g. snapping onto a trailing space):
-            // step back to the previous boundary, or fall back to `raw` if none fits.
+            // step back to the previous genuine boundary, or fall back to `raw` if none fits.
             let prev = text.floor_char_boundary(snapped - 1);
             if prev == 0 {
                 return raw;
             }
-            let next_snap = snap_boundary(text, prev, boundary);
-            if next_snap == prev {
+            let Some(next_snap) = find_snap_boundary(text, prev, boundary) else {
                 return raw;
-            }
+            };
             cur = snapped;
             units = snap_units;
             snapped = next_snap;
@@ -1080,9 +1081,9 @@ fn full_tail_units(b: &[u8], start_i: usize, end: usize, f: &FamTables<'_>) -> i
     sum
 }
 
-fn snap_boundary(text: &str, raw_cut: usize, boundary: SplitBoundary) -> usize {
+fn find_snap_boundary(text: &str, raw_cut: usize, boundary: SplitBoundary) -> Option<usize> {
     if raw_cut == 0 || raw_cut >= text.len() || boundary == SplitBoundary::Char {
-        return raw_cut;
+        return None;
     }
     let prefix = &text[..raw_cut];
     let find_paragraph = || -> Option<usize> {
@@ -1136,10 +1137,7 @@ fn snap_boundary(text: &str, raw_cut: usize, boundary: SplitBoundary) -> usize {
         SplitBoundary::Line => find_line().or_else(find_word),
         SplitBoundary::Paragraph => find_paragraph().or_else(find_line).or_else(find_word),
     };
-    match snapped {
-        Some(pos) if pos > 0 && pos <= raw_cut => pos,
-        _ => raw_cut,
-    }
+    snapped.filter(|&pos| pos > 0 && pos <= raw_cut)
 }
 
 /// Zero-allocation iterator produced by [`Estimator::chunks_with`].
@@ -4907,6 +4905,11 @@ impl Stream {
         if bytes == 0 && (units != 0 || tail != [255; 3] || pattern.is_some() || seeded) {
             return None;
         }
+        if let Some(Pattern::Scalar(ch)) = pattern
+            && !bytes.is_multiple_of(ch.len_utf8())
+        {
+            return None;
+        }
         Some(Self {
             profile,
             units,
@@ -5511,6 +5514,14 @@ impl Fragment {
         tail.copy_from_slice(&raw[49..52]);
         if bytes == 0
             && (i0 != 0 || i1 != 0 || head != [0; 3] || tail != [0; 3] || pattern.is_some())
+        {
+            return None;
+        }
+        if bytes < 4 && (i0 != 0 || i1 != 0) {
+            return None;
+        }
+        if let Some(Pattern::Scalar(ch)) = pattern
+            && !bytes.is_multiple_of(ch.len_utf8())
         {
             return None;
         }
