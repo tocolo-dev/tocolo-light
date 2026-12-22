@@ -720,7 +720,7 @@ impl Estimator {
             let est_bytes: u64 = if cur_tokens >= 4 && pos > 0 {
                 let r = rem.min(1 << 24);
                 let p = (pos as u64).min(1 << 24);
-                let pred = (r * p * 7) / (cur_tokens * 8);
+                let pred = (r * p * 7) / cur_tokens.saturating_mul(8);
                 pred.max(rem)
             } else {
                 rem
@@ -1094,6 +1094,14 @@ fn snap_boundary(text: &str, raw_cut: usize, boundary: SplitBoundary) -> usize {
         loop {
             if b[i] == b'\n' && b[i + 1] == b'\n' {
                 return Some(i + 2);
+            }
+            if i + 3 < b.len()
+                && b[i] == b'\r'
+                && b[i + 1] == b'\n'
+                && b[i + 2] == b'\r'
+                && b[i + 3] == b'\n'
+            {
+                return Some(i + 4);
             }
             if i == 0 {
                 return None;
@@ -4896,7 +4904,7 @@ impl Stream {
         if seeded && pattern.is_some() {
             return None;
         }
-        if bytes == 0 && (units != 0 || tail != [255; 3] || pattern.is_some()) {
+        if bytes == 0 && (units != 0 || tail != [255; 3] || pattern.is_some() || seeded) {
             return None;
         }
         Some(Self {
@@ -5197,7 +5205,7 @@ fn decode_pattern(kind: u8, val: u32) -> Option<Option<Pattern>> {
         0 if val == 0 => Some(None),
         1 if val == 0 => Some(Some(Pattern::Digit)),
         2 if val <= 127 => Some(Some(Pattern::Byte(val as u8))),
-        3 => char::from_u32(val).map(|ch| Some(Pattern::Scalar(ch))),
+        3 if val >= 128 => char::from_u32(val).map(|ch| Some(Pattern::Scalar(ch))),
         _ => None,
     }
 }

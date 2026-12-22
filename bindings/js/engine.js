@@ -125,9 +125,14 @@ function needsWindowGrow(buf, cut, written, bCode) {
     }
     return needsWindowGrow(buf, cut, written, 1);
   }
-  if (cut >= 2 && buf[cut - 2] === 10 && buf[cut - 1] === 10) {
+  const isParaEnd = (cut >= 2 && buf[cut - 2] === 10 && buf[cut - 1] === 10)
+    || (cut >= 4 && buf[cut - 4] === 13 && buf[cut - 3] === 10 && buf[cut - 2] === 13 && buf[cut - 1] === 10);
+  if (isParaEnd) {
     for (let i = cut; i + 1 < limit; i++) {
       if (buf[i] === 10 && buf[i + 1] === 10) return false;
+      if (i + 3 < limit && buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) {
+        return false;
+      }
     }
     return true;
   }

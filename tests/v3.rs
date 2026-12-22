@@ -1718,3 +1718,84 @@ fn wave6_resume_empty_bedrock_loose_and_range_batch_all_regimes() {
         }
     }
 }
+
+#[test]
+fn wave10_crlf_paragraph_chunks_raw_invariants_and_extreme_budgets() {
+    use tocolo_light::v3::{ChunkOptions, SplitBoundary};
+    let est = Estimator::new("gpt-4o").unwrap();
+
+    // 1. Windows CRLF (\r\n\r\n) paragraph breaks are honored by truncate_at and chunks_with.
+    let crlf_doc = "First paragraph line one.\r\nFirst paragraph line two.\r\n\r\nSecond paragraph line one.\r\nSecond paragraph line two.";
+    let p1 = "First paragraph line one.\r\nFirst paragraph line two.\r\n\r\n";
+    let p1_tok = est.with_mode(Mode::Full).tokens(p1);
+    let cut = est.truncate_at(crlf_doc, p1_tok + 3, SplitBoundary::Paragraph);
+    assert_eq!(cut, p1);
+    let chunks: Vec<&str> = est
+        .chunks_with(
+            crlf_doc,
+            ChunkOptions::new(p1_tok + 3).with_boundary(SplitBoundary::Paragraph),
+        )
+        .collect();
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[0], p1);
+    assert_eq!(chunks.concat(), crlf_doc);
+
+    // 2. Extreme budgets & 4-byte emoji progress guarantee (`max_tokens = 1`, `overlap >= max_tokens`).
+    let emojis = "🚀😀🎉中文";
+    let e_chunks: Vec<&str> = est
+        .chunks_with(
+            emojis,
+            ChunkOptions::new(1)
+                .with_overlap(u64::MAX)
+                .with_boundary(SplitBoundary::Paragraph),
+        )
+        .collect();
+    assert_eq!(e_chunks.concat(), emojis);
+    assert_eq!(
+        est.truncate_at(emojis, u64::MAX, SplitBoundary::Word),
+        emojis
+    );
+    assert!(est.fits(emojis, u64::MAX));
+    assert_eq!(est.chunks_with(emojis, ChunkOptions::new(0)).count(), 0);
+
+    // 3. Stream::from_raw rejects seeded==true on empty bytes and ASCII Pattern::Scalar.
+    let mut bad_seeded = v3::Stream::universal().to_raw();
+    bad_seeded[32..36].copy_from_slice(&(1u32 << 30).to_le_bytes());
+    assert!(v3::Stream::from_raw(bad_seeded).is_none());
+
+    let mut bad_scalar_frag = v3::Fragment::universal("hello").to_raw();
+    bad_scalar_frag[44] = 3; // Pattern::Scalar
+    bad_scalar_frag[40..44].copy_from_slice(&(b'a' as u32).to_le_bytes());
+    assert!(v3::Fragment::from_raw(bad_scalar_frag).is_none());
+
+    // 4. ByteStream 1-byte-at-a-time streaming with BOM + invalid byte atomic rollback.
+    let sample = "\u{feff}hello 🚀 café 中文\n";
+    let mut bs = est.byte_stream();
+    for &byte in sample.as_bytes() {
+        bs.push_bytes(&[byte]).unwrap();
+    }
+    let before_err = bs.tokens();
+    assert_eq!(bs.push_bytes(&[0xf0, 0x9f]).unwrap(), before_err);
+    assert_eq!(bs.pending_bytes(), 2);
+    assert_eq!(
+        bs.push_bytes(&[0x9a, 0x80, 0xff]),
+        Err(v3::Utf8StreamError::InvalidUtf8)
+    );
+    assert_eq!(bs.pending_bytes(), 2);
+    assert_eq!(bs.tokens(), before_err);
+    bs.push_bytes(&[0x9a, 0x80]).unwrap();
+    assert_eq!(
+        bs.finish().unwrap(),
+        est.with_mode(Mode::Full).tokens(&format!("{sample}🚀"))
+    );
+
+    // 5. fit_messages with u64::MAX budget and usize::MAX keep_leading never overflows.
+    let msgs = [
+        tocolo_light::Message::new("system", "sys"),
+        tocolo_light::Message::new("user", "hello"),
+    ];
+    let plan = est.fit_messages(&msgs, u64::MAX, usize::MAX);
+    assert_eq!(plan.kept_leading, 2);
+    assert_eq!(plan.dropped_count, 0);
+    assert_eq!(plan.total_tokens, est.chat_tokens(msgs));
+}
