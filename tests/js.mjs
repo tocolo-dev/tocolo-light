@@ -83,6 +83,22 @@ for (const lib of [cjs, esm, browser]) {
   assert.ok(rng.low > 0 && rng.low <= rng.median && rng.median <= rng.high);
   assert.equal(rng.median, lib.tokens("hello world 中文🚀"));
   assert.deepEqual(lib.tokensRange(""), { low: 0, median: 0, high: 0 });
+  assert.deepEqual(lib.tokensRangeBatch([]), []);
+  assert.deepEqual(
+    lib.tokensRangeBatch(["hello world", Buffer.from("fn main() {}"), "中文🚀", ""]),
+    ["hello world", "fn main() {}", "中文🚀", ""].map((s) => lib.tokensRange(s)),
+  );
+  assert.deepEqual(
+    lib.tokensRangeBatch(manyBatch),
+    manyBatch.map((s) => lib.tokensRange(s)),
+  );
+  assert.deepEqual(
+    lib.tokensRangeBatch(shortNul, "balanced"),
+    shortNul.map((s) => lib.tokensRange(s, "balanced")),
+  );
+  assert.throws(() => lib.tokensRangeBatch(["ok", "\ud800"]), TypeError);
+  assert.throws(() => lib.tokensRangeBatch(["ok", new Uint8Array([255])]), TypeError);
+  assert.throws(() => lib.tokensRangeBatch(["ok"], "turbo"), RangeError);
   const byteSample = "Hello мир 中文 🚀!";
   const rawBytes = new TextEncoder().encode(byteSample);
   const bs = new lib.Stream("gpt-4o");

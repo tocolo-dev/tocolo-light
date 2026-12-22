@@ -138,5 +138,6 @@ export declare function estimate(text: string | Uint8Array, model?: string, mode
 export declare function tokens(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): number;
 export declare function tokensBatch(texts: Iterable<string | Uint8Array>, model?: string, mode?: Mode, options?: EstimatorOptions): number[];
 export declare function tokensRange(text: string | Uint8Array, mode?: Mode): TokenRange;
+export declare function tokensRangeBatch(texts: Iterable<string | Uint8Array>, mode?: Mode): TokenRange[];
 export declare function estimateV1(text: string | Uint8Array, model?: string, mode?: V1Mode): Estimate;
 export declare function families(): string[];

@@ -40,6 +40,64 @@ function encodeStringInto(text, offset) {
   return encoder.encodeInto(text, offset === 0 ? bytes : bytes.subarray(offset)).written;
 }
 
+function packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings) {
+  let pos = dataOff;
+  if (!wasmBuf && allStrings && n >= 4 && tileMaxBytes <= 49152) {
+    let hasNul = false;
+    for (let i = 0; i < n; i++) {
+      if (tile[i].indexOf("\0") >= 0) {
+        hasNul = true;
+        break;
+      }
+    }
+    if (!hasNul) {
+      const joined = tile.join("\0");
+      if (!isWellFormedString(joined)) throw new TypeError("Unpaired UTF-16 surrogate");
+      const written = encoder.encodeInto(joined, bytes.subarray(dataOff)).written;
+      if (written === joined.length) {
+        let p = dataOff;
+        for (let i = 0; i < n; i++) {
+          const len = tile[i].length;
+          u32[ptrsIdx + i] = scratch + 16 + p;
+          u32[lensIdx + i] = len;
+          p += len + 1;
+        }
+      } else {
+        let p = dataOff;
+        let start = dataOff;
+        let idx = 0;
+        const lim = dataOff + written;
+        while (p < lim) {
+          if (bytes[p] === 0) {
+            u32[ptrsIdx + idx] = scratch + 16 + start;
+            u32[lensIdx + idx] = p - start;
+            idx++;
+            start = p + 1;
+          }
+          p++;
+        }
+        u32[ptrsIdx + idx] = scratch + 16 + start;
+        u32[lensIdx + idx] = lim - start;
+      }
+      return dataOff + written;
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const item = tile[i];
+    u32[ptrsIdx + i] = scratch + 16 + pos;
+    let written;
+    if (typeof item === "string") {
+      written = encodeStringInto(item, pos);
+    } else {
+      bytes.set(item, pos);
+      written = item.byteLength;
+    }
+    u32[lensIdx + i] = written;
+    pos += written;
+  }
+  return pos;
+}
+
 function write(text) {
   if (typeof text === "string") {
     reserve(text.length * 3);
@@ -199,63 +257,7 @@ class Estimator {
       reserve(dataOff + tileMaxBytes + n);
       let pos = dataOff;
       try {
-        let usedJoined = false;
-        if (!wasmBuf && allStrings && n >= 4 && tileMaxBytes <= 49152) {
-          let hasNul = false;
-          for (let i = 0; i < n; i++) {
-            if (tile[i].indexOf("\0") >= 0) {
-              hasNul = true;
-              break;
-            }
-          }
-          if (!hasNul) {
-            const joined = tile.join("\0");
-            if (!isWellFormedString(joined)) throw new TypeError("Unpaired UTF-16 surrogate");
-            const written = encoder.encodeInto(joined, bytes.subarray(dataOff)).written;
-            if (written === joined.length) {
-              let p = dataOff;
-              for (let i = 0; i < n; i++) {
-                const len = tile[i].length;
-                u32[ptrsIdx + i] = scratch + 16 + p;
-                u32[lensIdx + i] = len;
-                p += len + 1;
-              }
-            } else {
-              let p = dataOff;
-              let start = dataOff;
-              let idx = 0;
-              const lim = dataOff + written;
-              while (p < lim) {
-                if (bytes[p] === 0) {
-                  u32[ptrsIdx + idx] = scratch + 16 + start;
-                  u32[lensIdx + idx] = p - start;
-                  idx++;
-                  start = p + 1;
-                }
-                p++;
-              }
-              u32[ptrsIdx + idx] = scratch + 16 + start;
-              u32[lensIdx + idx] = lim - start;
-            }
-            pos = dataOff + written;
-            usedJoined = true;
-          }
-        }
-        if (!usedJoined) {
-          for (let i = 0; i < n; i++) {
-            const item = tile[i];
-            u32[ptrsIdx + i] = scratch + 16 + pos;
-            let written;
-            if (typeof item === "string") {
-              written = encodeStringInto(item, pos);
-            } else {
-              bytes.set(item, pos);
-              written = item.byteLength;
-            }
-            u32[lensIdx + i] = written;
-            pos += written;
-          }
-        }
+        pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
         const fn = allStrings ? batchValid : batchChecked;
         const code = fn(
           this.#id,
@@ -816,6 +818,81 @@ function tokensRange(text, mode = "selective") {
   } finally {
     bytes.fill(0, 0, outOff + 24);
   }
+}
+
+function tokensRangeBatch(texts, mode = "selective") {
+  const m = modes.indexOf(mode);
+  if (m < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
+  init();
+  const batchChecked = wasm.tocolo_light_v3_tokens_range_batch;
+  const batchValid = wasm.tocolo_light_v3_tokens_range_batch_valid_utf8;
+  const out = [];
+  if (typeof batchChecked !== "function" || typeof batchValid !== "function") {
+    for (const item of texts) out.push(tokensRange(item, mode));
+    return out;
+  }
+  const TILE = 256;
+  const MAX_PAYLOAD = 1 << 20;
+  const tile = [];
+  let tileMaxBytes = 0;
+  let allStrings = true;
+  const flush = () => {
+    const n = tile.length;
+    if (n === 0) return;
+    const baseOff = (8 - ((scratch + 16) & 7)) & 7;
+    const baseAddr = scratch + 16 + baseOff;
+    const ptrsIdx = n * 6;
+    const lensIdx = n * 7;
+    const dataOff = baseOff + n * 32;
+    reserve(dataOff + tileMaxBytes + n);
+    let pos = dataOff;
+    try {
+      pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
+      const fn = allStrings ? batchValid : batchChecked;
+      const code = fn(m, baseAddr + n * 24, baseAddr + n * 28, n, baseAddr);
+      if (code) throw new TypeError("Expected valid UTF-8");
+      for (let i = 0; i < n; i++) {
+        const b = i * 6;
+        out.push({
+          low: u32[b] + u32[b + 1] * 4294967296,
+          median: u32[b + 2] + u32[b + 3] * 4294967296,
+          high: u32[b + 4] + u32[b + 5] * 4294967296,
+        });
+      }
+    } finally {
+      bytes.fill(0, baseOff, pos);
+      tile.length = 0;
+      tileMaxBytes = 0;
+      allStrings = true;
+    }
+  };
+  for (const item of texts) {
+    let maxBytes;
+    let isStr;
+    if (typeof item === "string") {
+      maxBytes = item.length * 3;
+      isStr = true;
+    } else if (item instanceof Uint8Array) {
+      maxBytes = item.byteLength;
+      isStr = false;
+    } else {
+      flush();
+      throw new TypeError("Expected a string or Uint8Array");
+    }
+    if (maxBytes > MAX_PAYLOAD) {
+      flush();
+      out.push(tokensRange(item, mode));
+      continue;
+    }
+    if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
+      flush();
+    }
+    tile.push(item);
+    tileMaxBytes += maxBytes;
+    if (!isStr) allStrings = false;
+  }
+  flush();
+  return out;
 }
 
 function mediaProfileName(id) {

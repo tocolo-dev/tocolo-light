@@ -60,8 +60,8 @@ payload (`Selective` mode):
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tocolo-light` (all 26 + universal + v1 + media) | `7.06 MiB` / `4.51 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`623.6 KiB` / `493.2 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.11 MiB` / `4.48 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`656.9 KiB` / `495.5 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
@@ -89,6 +89,19 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | **Ruby (Fiddle)** | 1,899 ns/item | **364 ns/item** | **5.22×** | 256-item zero-copy `Fiddle::Pointer` tile |
 | **Go (cgo)** | 150 ns/item | **106 ns/item** | **1.42×** | Contiguous cgo-safe tile (`GOEXPERIMENT=cgocheck2` clean) |
 
+### Batched 11-Profile `tokens_range_batch` (1,000 Prompts, Apple Silicon)
+
+Amortizes FFI/WASM boundary crossings and schedules tiles by length tier (`Selective` mode, 100% bit-exact with per-item `tokens_range`):
+
+| Binding | `short<=128B` Single → Batch | Speedup | `mixed_1k` Single → Batch | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| **Rust** | `903 → 876 ns/item` | **1.03×** | `2,296 → 2,258 ns/item` | **1.02×** |
+| **Go (cgo)** | `722 → 679 ns/item` | **1.06×** | `2,315 → 2,249 ns/item` | **1.03×** |
+| **Python `abi3`** | `1,237 → 1,042 ns/item` | **1.19×** | `2,581 → 2,406 ns/item` | **1.07×** |
+| **Python `ctypes`** | `1,900 → 1,280 ns/item` | **1.48×** | `3,281 → 2,763 ns/item` | **1.19×** |
+| **Node v22 (WASM)** | `1,293 → 1,163 ns/item` | **1.11×** | `3,662 → 3,431 ns/item` | **1.07×** |
+| **Browser Chrome 159 (WASM)** | `1,400 → 1,200 ns/item` | **1.17×** | `3,500 → 3,300 ns/item` | **1.06×** |
+
 ## Distribution Footprints
 
 | Artifact | Size | Notes |
@@ -96,9 +109,9 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | Rust standalone `.crate` | **3.4 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 4-way SWAR `Res16K+Err` + `Four64 Res32K+Shrink(100)` + `ShortTri32 Shrink(200)` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
-| Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.41 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **656.9 KiB** (`494.4 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
-| Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`320.0 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
+| Full `v1 + v3` Browser/Node WASM | **7.11 MiB** (`4.48 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **656.9 KiB** (`495.5 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`320.3 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

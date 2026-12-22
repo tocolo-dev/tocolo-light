@@ -33,6 +33,7 @@ __all__ = [
     "tokens",
     "tokens_batch",
     "tokens_range",
+    "tokens_range_batch",
 ]
 
 Mode = Literal["balanced", "fast", "full", "tiny", "selective"]
@@ -208,6 +209,21 @@ def _load():
                 _c.POINTER(_TokenRange),
             ]
             rfn.restype = _c.c_int32
+    fn = getattr(lib, "tocolo_light_v3_tokens_range_batch", None)
+    if fn is not None:
+        for name in (
+            "tocolo_light_v3_tokens_range_batch",
+            "tocolo_light_v3_tokens_range_batch_valid_utf8",
+        ):
+            rbfn = getattr(lib, name)
+            rbfn.argtypes = [
+                _c.c_int32,
+                _c.POINTER(_c.c_void_p),
+                _c.POINTER(_c.c_size_t),
+                _c.c_size_t,
+                _c.POINTER(_TokenRange),
+            ]
+            rbfn.restype = _c.c_int32
     fn = getattr(lib, "tocolo_light_v3_prefix_within_tokens_at", None)
     if fn is not None:
         for name in (
@@ -1261,6 +1277,73 @@ def tokens_range(text: str | bytes, mode: Mode = "selective") -> TokenRange:
     if status != 0:
         raise ValueError(f"Invalid Tocolo Light arguments ({status})")
     return TokenRange(low=out.low, median=out.median, high=out.high)
+
+
+def tokens_range_batch(
+    texts: Iterable[str | bytes], mode: Mode = "selective"
+) -> list[TokenRange]:
+    """Estimate (low, median, high) frontier token ranges across an iterable in L2-tiled batches."""
+    if mode not in _MODES:
+        raise ValueError("mode must be selective, balanced, fast, full or tiny")
+    mode_id = _MODES.index(mode)
+    if _accelerator is not None and hasattr(_accelerator, "tokens_range_batch_v3"):
+        return [
+            TokenRange(low=lo, median=med, high=hi)
+            for lo, med, hi in _accelerator.tokens_range_batch_v3(mode_id, texts)
+        ]
+    fn_batch = getattr(_lib, "tocolo_light_v3_tokens_range_batch", None)
+    fn_valid = getattr(_lib, "tocolo_light_v3_tokens_range_batch_valid_utf8", None)
+    if fn_batch is None or fn_valid is None:
+        return [tokens_range(item, mode) for item in texts]
+    out: list[TokenRange] = []
+    tile = 256
+    buf_ptrs = (_c.c_void_p * tile)()
+    buf_lens = (_c.c_size_t * tile)()
+    buf_out = (_TokenRange * tile)()
+    keep: list[object] = []
+    n = 0
+    all_trusted = True
+
+    def flush() -> None:
+        nonlocal n, all_trusted
+        if n == 0:
+            return
+        fn = fn_valid if all_trusted else fn_batch
+        status = fn(mode_id, buf_ptrs, buf_lens, n, buf_out)
+        keep.clear()
+        count = n
+        n = 0
+        all_trusted = True
+        if status == -2:
+            raise ValueError("Expected valid UTF-8 bytes")
+        if status != 0:
+            raise ValueError(f"Invalid Tocolo Light arguments ({status})")
+        for i in range(count):
+            r = buf_out[i]
+            out.append(TokenRange(low=r.low, median=r.median, high=r.high))
+
+    for item in texts:
+        if isinstance(item, str) and _utf8 is not None:
+            length = _c.c_ssize_t()
+            ptr = _utf8(item, _c.byref(length))
+            keep.append(item)
+            buf_ptrs[n] = ptr
+            buf_lens[n] = length.value
+        else:
+            raw = item.encode("utf-8") if isinstance(item, str) else item
+            if not isinstance(raw, bytes):
+                flush()
+                raise TypeError("expected str or UTF-8 bytes")
+            keep.append(raw)
+            buf_ptrs[n] = _c.cast(_c.c_char_p(raw), _c.c_void_p)
+            buf_lens[n] = len(raw)
+            if not isinstance(item, str):
+                all_trusted = False
+        n += 1
+        if n == tile:
+            flush()
+    flush()
+    return out
 
 
 def estimate_v1(

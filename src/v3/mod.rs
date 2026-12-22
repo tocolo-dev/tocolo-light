@@ -17,8 +17,8 @@
 //! let quick = v3::tokens("hello world");
 //! assert!(quick >= 2);
 //!
-//! // Model-aware estimation (accepts full IDs or simple shorthands like "gpt", "claude", "gemini"):
-//! let counter = Estimator::new("gpt-4o")?;
+//! // Model-aware estimation (resolves full IDs or shorthands, falling back to Universal):
+//! let counter = Estimator::for_model("gpt-4o");
 //! let result = counter.estimate("hello world");
 //! assert_eq!(result.quality, "estimate");
 //! assert_eq!(result.method, "tocolo-light-v3");
@@ -33,7 +33,6 @@
 //! let mut resumed = counter.resume("hello ", 2).unwrap();
 //! resumed.push("world");
 //! assert!(resumed.tokens() >= 2);
-//! # Ok::<(), tocolo_light::UnknownModel>(())
 //! ```
 use crate::{Family, UnknownModel, runs, sample::Run};
 use core::fmt;
@@ -71,6 +70,7 @@ const WORD_STRIDE: usize = SW / 2;
 const FAM_STRIDE: usize = PAIRS + S4;
 const MULT64: u64 = 0x9e37_79b9_7f4a_7c15;
 const SHORT: usize = 128;
+const SHORT_SELECTIVE: usize = 192;
 const SHORT_BALANCED: usize = 256;
 const MEDIUM_TRI: usize = 512;
 const MIX24_WINDOWS: usize = 1536;
@@ -407,7 +407,11 @@ impl Estimator {
             Mode::Selective | Mode::Balanced if count >= 16 => {
                 const TILE: usize = 512;
                 let balanced = self.mode == Mode::Balanced;
-                let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+                let short_cap = if balanced {
+                    SHORT_BALANCED
+                } else {
+                    SHORT_SELECTIVE
+                };
                 let mut off = 0;
                 while off < count {
                     let end = (off + TILE).min(count);
@@ -950,6 +954,50 @@ pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
     }
 }
 
+/// Zero-allocation L2-tiled batch version of [`tokens_range_with_mode`].
+///
+/// Writes `texts.len().min(out.len())` `(low, median, high)` frontier token ranges
+/// into `out` and returns the number of written elements. For [`Mode::Selective`]
+/// and [`Mode::Balanced`], processes 256-item tiles in three cache-localized passes
+/// (short word tier, medium `ShortTri32` tier, long `192 KiB` core) while staying
+/// 100% bit-exact with calling [`tokens_range_with_mode`] on each item individually.
+pub fn tokens_range_batch_into<S: AsRef<str>>(
+    texts: &[S],
+    mode: Mode,
+    out: &mut [TokenRange],
+) -> usize {
+    let count = texts.len().min(out.len());
+    if count == 0 {
+        return 0;
+    }
+    let texts = &texts[..count];
+    let out = &mut out[..count];
+    #[cfg(feature = "v3")]
+    {
+        range_kernel::score_range_batch_into(texts, mode, out);
+    }
+    #[cfg(not(feature = "v3"))]
+    {
+        let est = Estimator::universal().with_mode(mode);
+        const TILE: usize = 256;
+        let mut buf = [0u64; TILE];
+        let mut off = 0usize;
+        while off < count {
+            let take = (count - off).min(TILE);
+            est.tokens_batch_into(&texts[off..off + take], &mut buf[..take]);
+            for (dst, &m) in out[off..off + take].iter_mut().zip(&buf[..take]) {
+                *dst = TokenRange {
+                    low: m,
+                    median: m,
+                    high: m,
+                };
+            }
+            off += take;
+        }
+    }
+    count
+}
+
 // =========================================================================
 // Low-level tables & inner scoring kernels (100% safe, branchless)
 // =========================================================================
@@ -1445,10 +1493,11 @@ fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
     ((sum + 64) >> 7).clamp(1, n as i64) as u64
 }
 
-/// Out-of-line `Mode::Balanced` extension (`129..=256 B`) so `<= 128 B` hot path
-/// keeps a single compact stack frame with zero extra branch/I-cache overhead.
+/// Out-of-line word-tier extension (`129..=192 B` in `Mode::Selective`, `129..=256 B`
+/// in `Mode::Balanced`) so the `<= 128 B` hot path keeps a compact stack frame with
+/// zero extra branch or I-cache overhead.
 #[inline(never)]
-fn score_balanced_256(b: &[u8], f: &FamTables<'_>) -> u64 {
+fn score_words_256(b: &[u8], f: &FamTables<'_>) -> u64 {
     let n = b.len();
     let mut pad = [255u8; SHORT_BALANCED + 16];
     pad[8..8 + n].copy_from_slice(b);
@@ -1770,7 +1819,11 @@ fn sample_blocks16<const WINDOWS: usize>(
 #[inline]
 fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
     let n = text.len();
-    let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+    let short_cap = if balanced {
+        SHORT_BALANCED
+    } else {
+        SHORT_SELECTIVE
+    };
     if n <= short_cap {
         score_main_short(text, profile, f, balanced)
     } else if n <= MEDIUM_TRI {
@@ -1797,9 +1850,9 @@ fn score_main_short(text: &str, profile: Profile, f: &FamTables<'_>, balanced: b
     if n <= SHORT {
         score_short_words(b, f)
     } else {
-        debug_assert!(balanced && n <= SHORT_BALANCED);
+        debug_assert!(n <= SHORT_BALANCED);
         let _ = balanced;
-        score_balanced_256(b, f)
+        score_words_256(b, f)
     }
 }
 
@@ -2588,13 +2641,28 @@ mod range_kernel {
         core::array::from_fn(|k| (sum64[k] << 6) + sum4096[k])
     }
 
+    #[inline(always)]
+    fn fold_range(counts: [u64; RANGE_LANES]) -> TokenRange {
+        let median = counts[0];
+        let mut low = median;
+        let mut high = median;
+        for &c in &counts[1..] {
+            if c < low {
+                low = c;
+            }
+            if c > high {
+                high = c;
+            }
+        }
+        TokenRange { low, median, high }
+    }
+
     #[inline]
-    pub(super) fn score_range_all11(text: &str, mode: Mode) -> [u64; RANGE_LANES] {
-        let rt = RangeTables::load();
+    fn score_range_with_tables(text: &str, mode: Mode, rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
         match mode {
-            Mode::Full => return range_full(text, &rt),
-            Mode::Tiny => return range_fast(text, &rt, 512),
-            Mode::Fast => return range_fast(text, &rt, 2048),
+            Mode::Full => return range_full(text, rt),
+            Mode::Tiny => return range_fast(text, rt, 512),
+            Mode::Fast => return range_fast(text, rt, 2048),
             Mode::Selective | Mode::Balanced => {}
         }
         let balanced = mode == Mode::Balanced;
@@ -2630,11 +2698,11 @@ mod range_kernel {
                 return range_run_all(r, n);
             }
             let sample4096 = if balanced {
-                range_sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, &rt)
+                range_sample_blocks16::<BAL32_WINDOWS>(b, slack, &BAL32_FRACTIONS, rt)
             } else {
-                range_sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, &rt)
+                range_sample_blocks16::<MIX24_WINDOWS>(b, slack, &MIX24_FRACTIONS, rt)
             };
-            let ends = range_ends_pf(b, body, &rt);
+            let ends = range_ends_pf(b, body, rt);
             return core::array::from_fn(|k| {
                 let total = i128::from(ends[k]) * 64
                     + i128::from(sample4096[k]) * body as i128 / pairs as i128;
@@ -2658,15 +2726,19 @@ mod range_kernel {
             if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
                 return range_run_all(r, n);
             }
-            let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+            let short_cap = if balanced {
+                SHORT_BALANCED
+            } else {
+                SHORT_SELECTIVE
+            };
             if n <= short_cap {
-                return range_short_words(b, &rt);
+                return range_short_words(b, rt);
             }
             if n <= MEDIUM_TRI {
-                return range_medium_pft(b, &rt);
+                return range_medium_pft(b, rt);
             }
-            let ends = range_ends_pf(b, body, &rt);
-            let cont = range_contiguous_pf(&b[1..2 * body + 3], &rt);
+            let ends = range_ends_pf(b, body, rt);
+            let cont = range_contiguous_pf(&b[1..2 * body + 3], rt);
             return core::array::from_fn(|k| {
                 finish64_wide(i128::from(ends[k]) + i128::from(cont[k]), n)
             });
@@ -2688,13 +2760,82 @@ mod range_kernel {
         }) {
             return range_run_all(r, n);
         }
-        let sample4096 = range_sample_blocks32(b, slack, count, &rt);
-        let ends = range_ends_pf(b, body, &rt);
+        let sample4096 = range_sample_blocks32(b, slack, count, rt);
+        let ends = range_ends_pf(b, body, rt);
         core::array::from_fn(|k| {
             let total =
                 i128::from(ends[k]) * 64 + i128::from(sample4096[k]) * body as i128 / take as i128;
             finish4096(total, n)
         })
+    }
+
+    #[inline]
+    pub(super) fn score_range_all11(text: &str, mode: Mode) -> [u64; RANGE_LANES] {
+        let rt = RangeTables::load();
+        score_range_with_tables(text, mode, &rt)
+    }
+
+    pub(super) fn score_range_batch_into<S: AsRef<str>>(
+        texts: &[S],
+        mode: Mode,
+        out: &mut [TokenRange],
+    ) {
+        let rt = RangeTables::load();
+        let count = texts.len();
+        let zero = TokenRange {
+            low: 0,
+            median: 0,
+            high: 0,
+        };
+        if matches!(mode, Mode::Selective | Mode::Balanced) && count >= 8 {
+            const TILE: usize = 256;
+            let short_cap = if mode == Mode::Balanced {
+                SHORT_BALANCED
+            } else {
+                SHORT_SELECTIVE
+            };
+            let mut off = 0usize;
+            while off < count {
+                let end = (off + TILE).min(count);
+                let t_tile = &texts[off..end];
+                let o_tile = &mut out[off..end];
+                // Pass 1: empty & short (`<= short_cap`), keeping WORD_QUADS + 10 frontier WORDS hot.
+                for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                    let s = item.as_ref();
+                    let n = s.len();
+                    if n == 0 {
+                        *dst = zero;
+                    } else if n <= short_cap {
+                        *dst = fold_range(score_range_with_tables(s, mode, &rt));
+                    }
+                }
+                // Pass 2: medium (`short_cap < n <= 512`), keeping TRI_TAGS + 11 TRIS hot.
+                for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                    let s = item.as_ref();
+                    let n = s.len();
+                    if n > short_cap && n <= MEDIUM_TRI {
+                        *dst = fold_range(score_range_with_tables(s, mode, &rt));
+                    }
+                }
+                // Pass 3: long (`n > 512`), keeping only the 11 Pair2+Four64 rows hot.
+                for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                    let s = item.as_ref();
+                    if s.len() > MEDIUM_TRI {
+                        *dst = fold_range(score_range_with_tables(s, mode, &rt));
+                    }
+                }
+                off = end;
+            }
+            return;
+        }
+        for (dst, item) in out.iter_mut().zip(texts.iter()) {
+            let s = item.as_ref();
+            *dst = if s.is_empty() {
+                zero
+            } else {
+                fold_range(score_range_with_tables(s, mode, &rt))
+            };
+        }
     }
 }
 

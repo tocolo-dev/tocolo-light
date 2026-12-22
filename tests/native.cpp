@@ -103,5 +103,15 @@ int main(int argc, char **argv) {
         std::string_view bad[] = {"ok", "\xff"};
         (void)Estimator("gpt-4o").tokens_batch(bad);
     });
+    auto rbatch = tokens_range_batch(many_batch);
+    assert(rbatch.size() == many_batch.size());
+    for (size_t i = 0; i < many_batch.size(); ++i) {
+        auto single = tokens_range(many_batch[i]);
+        assert(rbatch[i].low == single.low && rbatch[i].median == single.median && rbatch[i].high == single.high);
+    }
+    invalid([&] {
+        std::string_view bad[] = {"ok", "\xff"};
+        (void)tokens_range_batch(bad);
+    });
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

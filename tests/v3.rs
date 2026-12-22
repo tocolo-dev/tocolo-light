@@ -1308,6 +1308,48 @@ fn tokens_batch_into_is_bit_exact_and_bytestream_ascii_matches_full() {
         assert_eq!(got, tocolo_light::tokens(s));
     }
 
+    // tokens_range_batch_into matches tokens_range_with_mode bit-for-bit across all 5 modes
+    // and >512 items crossing the 256-item tile boundary.
+    for mode in MODES {
+        let mut r_out = vec![
+            tocolo_light::TokenRange {
+                low: u64::MAX,
+                median: u64::MAX,
+                high: u64::MAX,
+            };
+            items.len()
+        ];
+        assert_eq!(
+            tocolo_light::tokens_range_batch_into(&items, mode, &mut r_out),
+            items.len()
+        );
+        for (idx, (s, &got)) in items.iter().zip(r_out.iter()).enumerate() {
+            assert_eq!(
+                got,
+                tocolo_light::tokens_range_with_mode(s, mode),
+                "range batch mismatch mode={mode:?} idx={idx} len={}",
+                s.len()
+            );
+            assert!(got.low <= got.median && got.median <= got.high);
+        }
+        let mut short_r = [tocolo_light::TokenRange {
+            low: 0,
+            median: 0,
+            high: 0,
+        }; 5];
+        assert_eq!(
+            tocolo_light::tokens_range_batch_into(&items, mode, &mut short_r),
+            5
+        );
+        assert_eq!(&short_r[..], &r_out[..5]);
+    }
+    let empty_strs: [&str; 0] = [];
+    let mut empty_r: [tocolo_light::TokenRange; 0] = [];
+    assert_eq!(
+        tocolo_light::tokens_range_batch_into(&empty_strs, Mode::Selective, &mut empty_r),
+        0
+    );
+
     // ByteStream ASCII fast path: pure ASCII runs, GLM-4 digit runs, normal prose,
     // and atomic rollback on invalid UTF-8 after ASCII chunks.
     for model in ["universal", "o200k", "glm4"] {

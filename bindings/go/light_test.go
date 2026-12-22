@@ -246,4 +246,23 @@ func TestUnified(t *testing.T) {
 	if _, err := e.TokensBatch([]string{"ok", "\xff"}); err == nil {
 		t.Fatal("expected invalid UTF-8 error in TokensBatch")
 	}
+	if emptyRng, err := TokensRangeBatch(nil, Selective); err != nil || len(emptyRng) != 0 {
+		t.Fatalf("empty TokensRangeBatch: %v %v", emptyRng, err)
+	}
+	rngBatch, err := TokensRangeBatch(many, Selective)
+	if err != nil || len(rngBatch) != len(many) {
+		t.Fatalf("multi-tile TokensRangeBatch: len=%d err=%v", len(rngBatch), err)
+	}
+	for i, s := range many {
+		wantRng, err := TokensRange(s, Selective)
+		if err != nil || rngBatch[i] != wantRng {
+			t.Fatalf("TokensRangeBatch[%d]: got=%+v want=%+v err=%v", i, rngBatch[i], wantRng, err)
+		}
+	}
+	if _, err := TokensRangeBatch([]string{"ok", "\xff"}, Selective); err == nil {
+		t.Fatal("expected invalid UTF-8 error in TokensRangeBatch")
+	}
+	if _, err := TokensRangeBatch([]string{"ok"}, 5); err == nil {
+		t.Fatal("expected invalid mode error in TokensRangeBatch")
+	}
 }

@@ -115,6 +115,16 @@ rng = light.tokens_range("hello world 中文測試 🚀")
 assert 0 < rng.low <= rng.median <= rng.high and rng.median == light.tokens("hello world 中文測試 🚀")
 assert light.tokens_range("") == light.TokenRange(0, 0, 0)
 assert light.tokens_range(b"hello world") == light.tokens_range("hello world")
+assert light.tokens_range_batch([]) == []
+assert light.tokens_range_batch(batch_inputs) == [light.tokens_range(x) for x in batch_inputs]
+many_py = [
+    f"short #{i}" if i % 3 == 0 else ("中文🚀 " * 15 + str(i)) if i % 3 == 1 else ("word " * 140 + str(i))
+    for i in range(300)
+]
+assert light.tokens_range_batch(many_py) == [light.tokens_range(x) for x in many_py]
+assert light.tokens_range_batch(batch_inputs, "balanced") == [
+    light.tokens_range(x, "balanced") for x in batch_inputs
+]
 # Exercise byte-by-byte UTF-8 push_bytes across 1-, 2-, 3-, and 4-byte codepoints!
 utf8_sample = "Hello мир 中文 🚀!"
 bs = light.Stream("gpt-4o")
@@ -224,6 +234,8 @@ for bad in [
     lambda: light.Estimator("o200k", "turbo"),
     lambda: light.estimate(b"abc\xff"),
     lambda: v3_o.tokens_batch(["ok", b"\xff"]),
+    lambda: light.tokens_range_batch(["ok", b"\xff"]),
+    lambda: light.tokens_range_batch(["ok"], "turbo"),
     lambda: v3_o.prefix_within_tokens(b"\xff", 5),
     lambda: v3_o.fits("hello", -1),
     lambda: v3_o.resume("hello", 0),

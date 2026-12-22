@@ -24,6 +24,26 @@ static inline int32_t tocolo_light_go_tokens_batch(
     }
     return 0;
 }
+static inline int32_t tocolo_light_go_tokens_range_batch(
+    int32_t mode, const uint8_t *buf,
+    const size_t *lens, size_t count, tocolo_light_token_range *out) {
+    const uint8_t *ptrs[256];
+    size_t off = 0;
+    size_t pos = 0;
+    while (pos < count) {
+        size_t take = count - pos;
+        if (take > 256) take = 256;
+        for (size_t i = 0; i < take; i++) {
+            ptrs[i] = buf ? buf + off : NULL;
+            off += lens[pos + i];
+        }
+        int32_t status = tocolo_light_v3_tokens_range_batch(
+            mode, ptrs, lens + pos, take, out + pos);
+        if (status < 0) return status;
+        pos += take;
+    }
+    return 0;
+}
 */
 import "C"
 import (
@@ -140,6 +160,83 @@ func TokensRange(text string, mode Mode) (TokenRange, error) {
 		return TokenRange{}, errors.New("tocolo-light: invalid UTF-8 text")
 	}
 	return TokenRange{Low: uint64(out.low), Median: uint64(out.median), High: uint64(out.high)}, nil
+}
+
+// TokensRangeBatch estimates frontier (Low, Median, High) token ranges in L2-tiled
+// cgo-safe batches, staying bit-exact with calling TokensRange on each item.
+func TokensRangeBatch(texts []string, mode Mode) ([]TokenRange, error) {
+	if mode < Balanced || mode > Selective {
+		return nil, errors.New("tocolo-light: invalid mode")
+	}
+	if len(texts) == 0 {
+		return []TokenRange{}, nil
+	}
+	const tileCap = 256
+	const maxCopy = 4096
+	const maxBytes = 64 << 10
+	out := make([]TokenRange, len(texts))
+	buf := make([]byte, 0, 8192)
+	var lens [tileCap]C.size_t
+	var tileOut [tileCap]C.tocolo_light_token_range
+	tileStart := 0
+	tileCount := 0
+	flush := func() error {
+		if tileCount == 0 {
+			return nil
+		}
+		var base *C.uint8_t
+		if len(buf) > 0 {
+			base = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
+		}
+		status := C.tocolo_light_go_tokens_range_batch(
+			C.int32_t(mode), base, &lens[0], C.size_t(tileCount), &tileOut[0])
+		runtime.KeepAlive(buf)
+		runtime.KeepAlive(&lens)
+		buf = buf[:0]
+		n := tileCount
+		tileCount = 0
+		if status < 0 {
+			return errors.New("tocolo-light: invalid UTF-8 text")
+		}
+		for i := 0; i < n; i++ {
+			out[tileStart+i] = TokenRange{
+				Low:    uint64(tileOut[i].low),
+				Median: uint64(tileOut[i].median),
+				High:   uint64(tileOut[i].high),
+			}
+		}
+		return nil
+	}
+	for i, s := range texts {
+		if len(s) > maxCopy {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			r, err := TokensRange(s, mode)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = r
+			tileStart = i + 1
+			continue
+		}
+		if tileCount == tileCap || (tileCount > 0 && len(buf)+len(s) > maxBytes) {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			tileStart = i
+		}
+		if tileCount == 0 {
+			tileStart = i
+		}
+		lens[tileCount] = C.size_t(len(s))
+		buf = append(buf, s...)
+		tileCount++
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Family returns the resolved canonical profile name ("universal" or family name).

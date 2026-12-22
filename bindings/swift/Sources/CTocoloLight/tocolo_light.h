@@ -188,6 +188,13 @@ int32_t tocolo_light_v3_tokens_range_valid_utf8(int32_t mode,
                                                 const uint8_t *bytes,
                                                 size_t len,
                                                 tocolo_light_token_range *out);
+int32_t tocolo_light_v3_tokens_range_batch(int32_t mode,
+                                           const uint8_t *const *data,
+                                           const size_t *lens, size_t count,
+                                           tocolo_light_token_range *out);
+int32_t tocolo_light_v3_tokens_range_batch_valid_utf8(
+    int32_t mode, const uint8_t *const *data, const size_t *lens, size_t count,
+    tocolo_light_token_range *out);
 
 /* Zero-allocation, metadata-only multimodal token accounting.
    Never resolves text family names (such as "o200k") — requires specific model IDs. */

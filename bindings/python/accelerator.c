@@ -478,6 +478,143 @@ static PyObject *tokens_range_v3(PyObject *module, PyObject *const *args, Py_ssi
                          (unsigned long long)out.median, (unsigned long long)out.high);
 }
 
+static int flush_range_str_tile(long mode, PyObject **refs, const uint8_t **ptrs,
+                                size_t *lens, size_t count, size_t total_bytes,
+                                PyObject *out) {
+    if (count == 0) return 0;
+    tocolo_light_token_range ranges[BATCH_TILE];
+    int status;
+    if (total_bytes > 4096 || count >= 16) {
+        Py_BEGIN_ALLOW_THREADS
+        status = tocolo_light_v3_tokens_range_batch_valid_utf8(
+            (int32_t)mode, ptrs, lens, count, ranges);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = tocolo_light_v3_tokens_range_batch_valid_utf8(
+            (int32_t)mode, ptrs, lens, count, ranges);
+    }
+    for (size_t i = 0; i < count; i++) Py_DECREF(refs[i]);
+    if (status != TOCOLO_LIGHT_OK) {
+        PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        PyObject *tup = Py_BuildValue(
+            "(KKK)", (unsigned long long)ranges[i].low,
+            (unsigned long long)ranges[i].median,
+            (unsigned long long)ranges[i].high);
+        if (tup == NULL || PyList_Append(out, tup) < 0) {
+            Py_XDECREF(tup);
+            return -1;
+        }
+        Py_DECREF(tup);
+    }
+    return 0;
+}
+
+static PyObject *tokens_range_batch_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 2) return PyErr_Format(PyExc_TypeError, "Expected two arguments");
+    long mode = PyLong_AsLong(args[0]);
+    if (mode == -1 && PyErr_Occurred()) return NULL;
+    if (mode < 0 || mode > TOCOLO_LIGHT_SELECTIVE)
+        return PyErr_Format(PyExc_ValueError, "Invalid mode");
+    PyObject *iter = PyObject_GetIter(args[1]);
+    if (iter == NULL) return NULL;
+    PyObject *out = PyList_New(0);
+    if (out == NULL) {
+        Py_DECREF(iter);
+        return NULL;
+    }
+    PyObject *refs[BATCH_TILE];
+    const uint8_t *ptrs[BATCH_TILE];
+    size_t lens[BATCH_TILE];
+    size_t tile_n = 0;
+    size_t tile_bytes = 0;
+    PyObject *item;
+    while ((item = PyIter_Next(iter)) != NULL) {
+        Py_ssize_t size;
+        const char *data;
+        int trusted;
+        if (extract_utf8(item, &data, &size, &trusted) < 0) {
+            for (size_t i = 0; i < tile_n; i++) Py_DECREF(refs[i]);
+            Py_DECREF(item);
+            Py_DECREF(out);
+            Py_DECREF(iter);
+            return NULL;
+        }
+        if (trusted) {
+            refs[tile_n] = item;
+            ptrs[tile_n] = (const uint8_t *)data;
+            lens[tile_n] = (size_t)size;
+            tile_bytes += (size_t)size;
+            tile_n++;
+            if (tile_n == BATCH_TILE) {
+                if (flush_range_str_tile(mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
+                    Py_DECREF(out);
+                    Py_DECREF(iter);
+                    return NULL;
+                }
+                tile_n = 0;
+                tile_bytes = 0;
+            }
+            continue;
+        }
+        if (flush_range_str_tile(mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
+            Py_DECREF(item);
+            Py_DECREF(out);
+            Py_DECREF(iter);
+            return NULL;
+        }
+        tile_n = 0;
+        tile_bytes = 0;
+        tocolo_light_token_range rng;
+        int status;
+        if (size > 4096) {
+            Py_BEGIN_ALLOW_THREADS
+            status = tocolo_light_v3_tokens_range((int32_t)mode, (const uint8_t *)data, (size_t)size, &rng);
+            Py_END_ALLOW_THREADS
+        } else {
+            status = tocolo_light_v3_tokens_range((int32_t)mode, (const uint8_t *)data, (size_t)size, &rng);
+        }
+        Py_DECREF(item);
+        if (status == TOCOLO_LIGHT_INVALID_UTF8) {
+            Py_DECREF(out);
+            Py_DECREF(iter);
+            return PyErr_Format(PyExc_ValueError, "Expected valid UTF-8 bytes");
+        }
+        if (status != TOCOLO_LIGHT_OK) {
+            Py_DECREF(out);
+            Py_DECREF(iter);
+            return PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+        }
+        PyObject *tup = Py_BuildValue(
+            "(KKK)", (unsigned long long)rng.low,
+            (unsigned long long)rng.median,
+            (unsigned long long)rng.high);
+        if (tup == NULL || PyList_Append(out, tup) < 0) {
+            Py_XDECREF(tup);
+            Py_DECREF(out);
+            Py_DECREF(iter);
+            return NULL;
+        }
+        Py_DECREF(tup);
+    }
+    if (PyErr_Occurred()) {
+        for (size_t i = 0; i < tile_n; i++) Py_DECREF(refs[i]);
+        Py_DECREF(out);
+        Py_DECREF(iter);
+        return NULL;
+    }
+    if (flush_range_str_tile(mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
+        Py_DECREF(out);
+        Py_DECREF(iter);
+        return NULL;
+    }
+    Py_DECREF(iter);
+    return out;
+}
+
 static PyMethodDef methods[] = {
     // PyMethodDef stores every calling convention in its PyCFunction slot.
     {"count", (PyCFunction)(void (*)(void))count, METH_FASTCALL,
@@ -506,6 +643,8 @@ static PyMethodDef methods[] = {
      "Read parity-averaged token count from a 64-byte fragment state."},
     {"tokens_range_v3", (PyCFunction)(void (*)(void))tokens_range_v3, METH_FASTCALL,
      "Estimate (low, median, high) frontier token range from a str or UTF-8 bytes."},
+    {"tokens_range_batch_v3", (PyCFunction)(void (*)(void))tokens_range_batch_v3, METH_FASTCALL,
+     "Estimate (low, median, high) frontier token ranges across an iterable."},
     {NULL, NULL, 0, NULL}
 };
 

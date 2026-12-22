@@ -260,7 +260,7 @@ def javascript():
         "/* __SAMPLES__ */ []", examples
     )
     (DIST / "tocolo-light.html").write_text(html)
-    names = "{ Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, estimateV1, families }"
+    names = "{ Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, tokensRangeBatch, estimateV1, families }"
     universal_names = "{ Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families }"
     assert json.loads((src / "package.json").read_text())["version"] == VERSION
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:

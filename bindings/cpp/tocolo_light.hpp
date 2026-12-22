@@ -24,6 +24,42 @@ inline TokenRange tokens_range(std::string_view text, Mode mode = Mode::selectiv
     return {out.low, out.median, out.high};
 }
 
+template<typename Texts>
+inline std::vector<TokenRange> tokens_range_batch(
+    const Texts &texts, Mode mode = Mode::selective) {
+    if (mode < Mode::balanced || mode > Mode::selective)
+        throw std::invalid_argument("Invalid Tocolo Light mode");
+    std::vector<TokenRange> out;
+    constexpr size_t kTile = 256;
+    const uint8_t *ptrs[kTile];
+    size_t lens[kTile];
+    tocolo_light_token_range raw[kTile];
+    size_t n = 0;
+    auto flush = [&]() {
+        if (n == 0) return;
+        int32_t status = tocolo_light_v3_tokens_range_batch(
+            static_cast<int32_t>(mode), ptrs, lens, n, raw);
+        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or mode");
+        for (size_t i = 0; i < n; ++i)
+            out.push_back({raw[i].low, raw[i].median, raw[i].high});
+        n = 0;
+    };
+    for (const auto &t : texts) {
+        using Ref = decltype(*std::begin(texts));
+        if constexpr (!std::is_lvalue_reference_v<Ref>) {
+            flush();
+            out.push_back(tokens_range(std::string_view(t), mode));
+        } else {
+            std::string_view sv(t);
+            ptrs[n] = reinterpret_cast<const uint8_t *>(sv.data());
+            lens[n] = sv.size();
+            if (++n == kTile) flush();
+        }
+    }
+    flush();
+    return out;
+}
+
 struct ChatOverhead {
     uint32_t per_message;
     uint32_t per_name;

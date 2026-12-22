@@ -10,6 +10,7 @@ import {
   tokens,
   tokensBatch,
   tokensRange,
+  tokensRangeBatch,
   type ChatEstimate,
   type ChunkOptions,
   type Estimate,
@@ -47,6 +48,9 @@ const chat: ChatEstimate = counter.chatEstimate([{ role: "user", content: "hello
 const media: MediaCounts = new MediaEstimator("gpt-6-astra").image(2048, 2048, "high");
 const batch: number[] = tokensBatch(["hello", "world"]);
 const rng: TokenRange = tokensRange("hello world 中文🚀");
+const rngBatch: TokenRange[] = tokensRangeBatch(["hello world 中文🚀", ""]);
+if (rngBatch.length !== 2 || rngBatch[0].median !== rng.median || rngBatch[1].high !== 0)
+  throw new Error("Invalid TypeScript tokensRangeBatch result");
 const bstream: Stream = counter.stream();
 bstream.pushBytes(new TextEncoder().encode("🚀").subarray(0, 2));
 bstream.pushBytes(new TextEncoder().encode("🚀").subarray(2));

@@ -938,7 +938,7 @@ pub unsafe extern "C" fn tocolo_light_v3_fragment_averaged_tokens(
 }
 
 /// Caller-owned cross-model frontier token range (`low <= median <= high`).
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct TokenRangeC {
     pub low: u64,
@@ -1021,6 +1021,113 @@ pub unsafe extern "C" fn tocolo_light_v3_tokens_range_valid_utf8(
 ) -> i32 {
     // SAFETY: inherited from caller.
     unsafe { tokens_range_v3(mode, bytes, len, out, true) }
+}
+
+#[cfg(feature = "v3")]
+unsafe fn tokens_range_batch_v3(
+    mode: i32,
+    data: *const *const u8,
+    lens: *const usize,
+    count: usize,
+    out: *mut TokenRangeC,
+    trusted: bool,
+) -> i32 {
+    let mode = match mode {
+        0 => light::v3::Mode::Balanced,
+        1 => light::v3::Mode::Fast,
+        2 => light::v3::Mode::Full,
+        3 => light::v3::Mode::Tiny,
+        4 => light::v3::Mode::Selective,
+        _ => return BAD_MODE,
+    };
+    if count == 0 {
+        return 0;
+    }
+    if data.is_null()
+        || lens.is_null()
+        || out.is_null()
+        || count > isize::MAX as usize / core::mem::size_of::<TokenRangeC>()
+    {
+        return BAD_BUFFER;
+    }
+    // SAFETY: caller guarantees readable `data[..count]`, `lens[..count]`, writable `out[..count]`.
+    let ptrs = unsafe { slice::from_raw_parts(data, count) };
+    let sizes = unsafe { slice::from_raw_parts(lens, count) };
+    for i in 0..count {
+        let raw = match unsafe { bytes(ptrs[i], sizes[i]) } {
+            Ok(b) => b,
+            Err(code) => return code,
+        };
+        if !trusted && str::from_utf8(raw).is_err() {
+            return BAD_UTF8;
+        }
+    }
+    const TILE: usize = 256;
+    let mut text_buf: [&str; TILE] = [""; TILE];
+    let mut out_buf = [light::v3::TokenRange {
+        low: 0,
+        median: 0,
+        high: 0,
+    }; TILE];
+    let mut off = 0usize;
+    while off < count {
+        let take = (count - off).min(TILE);
+        for (j, slot) in text_buf.iter_mut().enumerate().take(take) {
+            let idx = off + j;
+            // SAFETY: validated above.
+            let raw = unsafe { bytes(ptrs[idx], sizes[idx]).unwrap_unchecked() };
+            *slot = unsafe { str::from_utf8_unchecked(raw) };
+        }
+        light::v3::tokens_range_batch_into(&text_buf[..take], mode, &mut out_buf[..take]);
+        for (j, r) in out_buf[..take].iter().enumerate() {
+            // SAFETY: `out` has `count` writable elements, separate from inputs.
+            unsafe {
+                out.add(off + j).write_unaligned(TokenRangeC {
+                    low: r.low,
+                    median: r.median,
+                    high: r.high,
+                });
+            }
+        }
+        off += take;
+    }
+    0
+}
+
+/// Validate all `count` inputs and estimate `(low, median, high)` frontier token ranges
+/// using L2-tiled batch scheduling. On failure, `out` remains untouched.
+///
+/// # Safety
+/// For `count > 0`, `data`, `lens`, and `out` must point to readable/writable arrays of `count`
+/// elements, and every non-empty `data[i]` must point to `lens[i]` readable bytes.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tokens_range_batch(
+    mode: i32,
+    data: *const *const u8,
+    lens: *const usize,
+    count: usize,
+    out: *mut TokenRangeC,
+) -> i32 {
+    // SAFETY: inherited from caller; UTF-8 validated inside.
+    unsafe { tokens_range_batch_v3(mode, data, lens, count, out, false) }
+}
+
+/// Trusted L2-tiled batch frontier token range estimation for pre-validated UTF-8 buffers.
+///
+/// # Safety
+/// Same as `tocolo_light_v3_tokens_range_batch`, plus all `count` inputs must be valid UTF-8.
+#[cfg(feature = "v3")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tokens_range_batch_valid_utf8(
+    mode: i32,
+    data: *const *const u8,
+    lens: *const usize,
+    count: usize,
+    out: *mut TokenRangeC,
+) -> i32 {
+    // SAFETY: inherited from caller.
+    unsafe { tokens_range_batch_v3(mode, data, lens, count, out, true) }
 }
 
 /// Caller-owned approximate tool/function declaration framing overhead.
@@ -1594,6 +1701,96 @@ mod tests {
                 tocolo_light_v3_fragment_averaged_tokens(&bad_frag, &mut avg),
                 BAD_BUFFER
             );
+
+            // Batch frontier token range C ABI checks (fail-closed + trusted/untrusted parity).
+            let batch_strs: [&[u8]; 4] = [
+                b"",
+                b"hello world",
+                "The quick brown fox jumps over 123 lazy dogs! 中文🚀".as_bytes(),
+                "fn main() { println!(\"ok\"); }\n".as_bytes(),
+            ];
+            let ptrs: [*const u8; 4] = [
+                ptr::null(),
+                batch_strs[1].as_ptr(),
+                batch_strs[2].as_ptr(),
+                batch_strs[3].as_ptr(),
+            ];
+            let lens: [usize; 4] = [
+                0,
+                batch_strs[1].len(),
+                batch_strs[2].len(),
+                batch_strs[3].len(),
+            ];
+            let mut r_out = [TokenRangeC {
+                low: 77,
+                median: 77,
+                high: 77,
+            }; 4];
+            let bad_ptrs: [*const u8; 2] = [batch_strs[1].as_ptr(), b"\xff".as_ptr()];
+            let bad_lens: [usize; 2] = [batch_strs[1].len(), 1];
+            assert_eq!(
+                tocolo_light_v3_tokens_range_batch(
+                    4,
+                    bad_ptrs.as_ptr(),
+                    bad_lens.as_ptr(),
+                    2,
+                    r_out.as_mut_ptr()
+                ),
+                BAD_UTF8
+            );
+            assert_eq!((r_out[0].low, r_out[0].median, r_out[0].high), (77, 77, 77));
+            assert_eq!(
+                tocolo_light_v3_tokens_range_batch(
+                    5,
+                    ptrs.as_ptr(),
+                    lens.as_ptr(),
+                    4,
+                    r_out.as_mut_ptr()
+                ),
+                BAD_MODE
+            );
+            assert_eq!(
+                tocolo_light_v3_tokens_range_batch(4, ptr::null(), ptr::null(), 0, ptr::null_mut()),
+                0
+            );
+            for mode in 0..=4 {
+                assert_eq!(
+                    tocolo_light_v3_tokens_range_batch(
+                        mode,
+                        ptrs.as_ptr(),
+                        lens.as_ptr(),
+                        4,
+                        r_out.as_mut_ptr()
+                    ),
+                    0
+                );
+                let mut r_trusted = [TokenRangeC::default(); 4];
+                assert_eq!(
+                    tocolo_light_v3_tokens_range_batch_valid_utf8(
+                        mode,
+                        ptrs.as_ptr(),
+                        lens.as_ptr(),
+                        4,
+                        r_trusted.as_mut_ptr()
+                    ),
+                    0
+                );
+                for i in 0..4 {
+                    let mut single = TokenRangeC::default();
+                    assert_eq!(
+                        tocolo_light_v3_tokens_range(mode, ptrs[i], lens[i], &mut single),
+                        0
+                    );
+                    assert_eq!(
+                        (r_out[i].low, r_out[i].median, r_out[i].high),
+                        (single.low, single.median, single.high)
+                    );
+                    assert_eq!(
+                        (r_trusted[i].low, r_trusted[i].median, r_trusted[i].high),
+                        (single.low, single.median, single.high)
+                    );
+                }
+            }
         }
     }
 }

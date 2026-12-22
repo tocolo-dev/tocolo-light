@@ -33,9 +33,9 @@ the full verification matrix.
 Python 3.10+ with an embedded native library. Pass `--abi3` on macOS or Linux
 (with a C compiler and Python headers) to build the CPython 3.10+ stable-ABI
 accelerator wheel alongside the portable `ctypes` wheel. The `abi3` extension
-accelerates `tokens`, `tokens_batch`, `prefix_within_tokens`, `Stream`, and
-`Fragment` directly via `METH_FASTCALL` (**70.5 ns/push** on `Stream.push`,
-**12.4× faster** than `ctypes`):
+accelerates `tokens`, `tokens_batch`, `tokens_range_batch`,
+`prefix_within_tokens`, `Stream`, and `Fragment` directly via `METH_FASTCALL`
+(**70.5 ns/push** on `Stream.push`, **12.4× faster** than `ctypes`):
 
 ```sh
 python3 scripts/package.py --only python --abi3
@@ -64,12 +64,12 @@ See [bindings/python/README.md](../bindings/python/README.md).
 Synchronous, zero-network WebAssembly for Node 18+, browsers, and edge runtimes.
 Two entrypoints ship inside the single `tocolo-light` npm package:
 
-- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.06 MiB`**
-  raw / `4.51 MiB` gz9 — cleanly under V8's 8 MiB main-thread synchronous
+- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.11 MiB`**
+  raw / `4.48 MiB` gz9 — cleanly under V8's 8 MiB main-thread synchronous
   compilation cap, so **both Node and browsers run full unified estimation
   without async init**).
 - `tocolo-light/universal`: sub-500 KiB gzipped edge-optimized `universal`-only
-  WASM (**`623.6 KiB` raw / `493.2 KiB` gz9** — single-`u64` inline 4-way SWAR
+  WASM (**`656.9 KiB` raw / `495.5 KiB` gz9** — single-`u64` inline 4-way SWAR
   word lookup, fits Cloudflare Workers Free Tier's `1 MiB` compressed limit with
   >50% headroom).
 
