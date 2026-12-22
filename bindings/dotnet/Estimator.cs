@@ -21,6 +21,9 @@ public sealed class Estimator
     public string Family { get; }
     public Mode Mode { get; }
 
+    internal static ulong SaturatingAdd(ulong a, ulong b) => b > ulong.MaxValue - a ? ulong.MaxValue : a + b;
+    internal static ulong SaturatingMul(ulong a, ulong b) => a == 0 || b == 0 ? 0 : (b > ulong.MaxValue / a ? ulong.MaxValue : a * b);
+
     private Estimator(int id, Mode mode)
     {
         _id = id;
@@ -31,6 +34,7 @@ public sealed class Estimator
 
     public Estimator(string model = "universal", Mode mode = Mode.Selective)
     {
+        ArgumentNullException.ThrowIfNull(model);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] name = Utf8.GetBytes(model);
@@ -43,6 +47,7 @@ public sealed class Estimator
 
     public static Estimator ForModel(string model, Mode mode = Mode.Selective)
     {
+        ArgumentNullException.ThrowIfNull(model);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] name = Utf8.GetBytes(model);
@@ -53,6 +58,7 @@ public sealed class Estimator
 
     public Estimate Estimate(string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
         byte[] input = Utf8.GetBytes(text);
         int status = Native.Count(_id, Mode, input, (nuint)input.Length, out var result);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
@@ -65,6 +71,7 @@ public sealed class Estimator
 
     public int PrefixWithinTokens(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
     {
+        ArgumentNullException.ThrowIfNull(text);
         if (!Enum.IsDefined(boundary)) throw new ArgumentOutOfRangeException(nameof(boundary));
         byte[] input = Utf8.GetBytes(text);
         int status = boundary == SplitBoundary.Char
@@ -142,6 +149,7 @@ public sealed class Estimator
 
     public static TokenRange TokensRange(string text, Mode mode = Mode.Selective)
     {
+        ArgumentNullException.ThrowIfNull(text);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         byte[] input = Utf8.GetBytes(text);
         int status = Native.TokensRange(mode, input, (nuint)input.Length, out var raw);
@@ -219,11 +227,13 @@ public sealed class Estimator
 
     public string Truncate(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
     {
+        ArgumentNullException.ThrowIfNull(text);
         if (!Enum.IsDefined(boundary)) throw new ArgumentOutOfRangeException(nameof(boundary));
         byte[] input = Utf8.GetBytes(text);
         int status = Native.PrefixAt(_id, input, (nuint)input.Length, maxTokens, (int)boundary, out ulong cut);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
-        return (int)cut >= input.Length ? text : Utf8.GetString(input, 0, (int)cut);
+        int cutLen = checked((int)cut);
+        return cutLen >= input.Length ? text : Utf8.GetString(input, 0, cutLen);
     }
 
     public List<string> Chunks(
@@ -312,17 +322,17 @@ public sealed class Estimator
                 rt = Tokens(role);
                 roleCache[role] = rt;
             }
-            total += oh.PerMessage + rt;
+            total = SaturatingAdd(total, SaturatingAdd(oh.PerMessage, rt));
             parts.Add(msg.Content ?? "");
             if (msg.Name is not null)
             {
-                total += oh.PerName;
+                total = SaturatingAdd(total, oh.PerName);
                 parts.Add(msg.Name);
             }
         }
         if (count == 0) return 0;
-        total += oh.ReplyPrimer;
-        foreach (ulong c in TokensBatch(parts)) total += c;
+        total = SaturatingAdd(total, oh.ReplyPrimer);
+        foreach (ulong c in TokensBatch(parts)) total = SaturatingAdd(total, c);
         return total;
     }
 
@@ -347,8 +357,8 @@ public sealed class Estimator
             parts.Add(tool.ParametersJson ?? "");
         }
         if (count == 0) return 0;
-        ulong total = oh.Base + count * oh.PerTool;
-        foreach (ulong c in TokensBatch(parts)) total += c;
+        ulong total = SaturatingAdd(oh.Base, SaturatingMul(count, oh.PerTool));
+        foreach (ulong c in TokensBatch(parts)) total = SaturatingAdd(total, c);
         return total;
     }
 
@@ -368,8 +378,8 @@ public sealed class Estimator
                 rt = Tokens(role);
                 roleCache[role] = rt;
             }
-            ulong c = oh.PerMessage + rt + Tokens(msg.Content ?? "");
-            if (msg.Name is not null) c += oh.PerName + Tokens(msg.Name);
+            ulong c = SaturatingAdd(SaturatingAdd(oh.PerMessage, rt), Tokens(msg.Content ?? ""));
+            if (msg.Name is not null) c = SaturatingAdd(c, SaturatingAdd(oh.PerName, Tokens(msg.Name)));
             return c;
         }
         int pinned = Math.Min(keepLeading, n);
@@ -516,18 +526,21 @@ public enum Detail { Auto = 0, Low = 1, Medium = 2, High = 3, Original = 4 }
 
 public readonly record struct MediaCounts(ulong Image, ulong Audio, ulong Video, bool ClippedAudio)
 {
-    public ulong Total => Image + Audio + Video;
+    public ulong Total => Estimator.SaturatingAdd(Estimator.SaturatingAdd(Image, Audio), Video);
 }
 
 /// <summary>Metadata-only multimodal token estimator (requires specific model ID).</summary>
 public sealed class MediaEstimator
 {
+    private const int MediaOverflow = -7;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly int _id;
     public string Profile { get; }
 
     public MediaEstimator(string model)
     {
+        ArgumentNullException.ThrowIfNull(model);
+        if (Estimator.Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] name = Utf8.GetBytes(model);
         _id = Native.Resolve(name, (nuint)name.Length);
         if (_id < 0) throw new ArgumentException("Unsupported media model", nameof(model));
@@ -537,7 +550,7 @@ public sealed class MediaEstimator
 
     private static MediaCounts Check(int status, in Native.CountsRaw raw)
     {
-        if (status == -7) throw new OverflowException("Media token count overflow");
+        if (status == MediaOverflow) throw new OverflowException("Media token count overflow");
         if (status != 0) throw new ArgumentException("Unsupported or invalid media request");
         return new MediaCounts(raw.Image, raw.Audio, raw.Video, raw.ClippedAudio != 0);
     }
@@ -616,6 +629,7 @@ public sealed class Stream
 
     internal static Stream ResumeId(int id, string family, string prefix, ulong knownTokens)
     {
+        ArgumentNullException.ThrowIfNull(prefix);
         byte[] input = Utf8.GetBytes(prefix);
         byte[] state = new byte[40];
         int status = Estimator.Native.StreamResume(id, input, (nuint)input.Length, knownTokens, state);
@@ -623,11 +637,16 @@ public sealed class Stream
         return new Stream(state, family);
     }
 
-    public static Stream Resume(string prefix, ulong knownTokens, string model = "universal") =>
-        new Estimator(model, Mode.Full).Resume(prefix, knownTokens);
+    public static Stream Resume(string prefix, ulong knownTokens, string model = "universal")
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+        ArgumentNullException.ThrowIfNull(model);
+        return new Estimator(model, Mode.Full).Resume(prefix, knownTokens);
+    }
 
     public Stream(string model = "universal")
     {
+        ArgumentNullException.ThrowIfNull(model);
         var est = new Estimator(model, Mode.Full);
         var s = est.Stream();
         _state = s._state;
@@ -638,6 +657,7 @@ public sealed class Stream
 
     public ulong Push(string chunk)
     {
+        ArgumentNullException.ThrowIfNull(chunk);
         byte[] input = Utf8.GetBytes(chunk);
         int status = Estimator.Native.StreamPush(_state, input, (nuint)input.Length, out ulong tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
@@ -669,6 +689,7 @@ public sealed class Fragment
 
     internal static Fragment Prepare(int id, string family, string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
         byte[] input = Utf8.GetBytes(text);
         byte[] state = new byte[64];
         int status = Estimator.Native.FragmentPrepare(id, input, (nuint)input.Length, state);
@@ -678,6 +699,8 @@ public sealed class Fragment
 
     public Fragment(string text, string model = "universal")
     {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(model);
         var est = new Estimator(model, Mode.Full);
         var f = est.Prepare(text);
         _state = f._state;
@@ -697,6 +720,7 @@ public sealed class Fragment
 
     public ulong Splice(string insert, Fragment suffix)
     {
+        ArgumentNullException.ThrowIfNull(insert);
         ArgumentNullException.ThrowIfNull(suffix);
         return Join(Prepare(_id, Family, insert)).Join(suffix).Tokens();
     }
@@ -736,6 +760,7 @@ public sealed class V1Estimator
 
     public V1Estimator(string model = "o200k", V1Mode mode = V1Mode.Balanced)
     {
+        ArgumentNullException.ThrowIfNull(model);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] name = Utf8.GetBytes(model);
@@ -748,6 +773,7 @@ public sealed class V1Estimator
 
     public V1Estimate Estimate(string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
         byte[] input = Utf8.GetBytes(text);
         int status = Native.Count(_id, Mode, input, (nuint)input.Length, out var result);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");

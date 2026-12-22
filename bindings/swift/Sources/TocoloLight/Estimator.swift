@@ -1,5 +1,11 @@
 import CTocoloLight
 
+@inline(__always)
+private func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {
+    let (sum, overflow) = a.addingReportingOverflow(b)
+    return overflow ? UInt64.max : sum
+}
+
 public enum Mode: Int32, Sendable {
     case balanced = 0
     case fast = 1
@@ -348,15 +354,15 @@ public struct Estimator: Sendable {
                 rt = try tokens(msg.role)
                 roleCache[msg.role] = rt
             }
-            total += UInt64(oh.perMessage) + rt
+            total = saturatingAdd(total, saturatingAdd(UInt64(oh.perMessage), rt))
             parts.append(msg.content)
             if let name = msg.name {
-                total += UInt64(oh.perName)
+                total = saturatingAdd(total, UInt64(oh.perName))
                 parts.append(name)
             }
         }
         for c in try tokensBatch(parts) {
-            total += c
+            total = saturatingAdd(total, c)
         }
         return total
     }
@@ -374,13 +380,13 @@ public struct Estimator: Sendable {
         parts.reserveCapacity(tools.count * 3)
         var total: UInt64 = UInt64(oh.base)
         for tool in tools {
-            total += UInt64(oh.perTool)
+            total = saturatingAdd(total, UInt64(oh.perTool))
             parts.append(tool.name)
             parts.append(tool.description)
             parts.append(tool.parametersJSON)
         }
         for c in try tokensBatch(parts) {
-            total += c
+            total = saturatingAdd(total, c)
         }
         return total
     }
@@ -404,9 +410,9 @@ public struct Estimator: Sendable {
                 rt = try tokens(msg.role)
                 roleCache[msg.role] = rt
             }
-            var c = UInt64(oh.perMessage) + rt + (try tokens(msg.content))
+            var c = saturatingAdd(saturatingAdd(UInt64(oh.perMessage), rt), try tokens(msg.content))
             if let name = msg.name {
-                c += UInt64(oh.perName) + (try tokens(name))
+                c = saturatingAdd(c, saturatingAdd(UInt64(oh.perName), try tokens(name)))
             }
             return c
         }
@@ -627,7 +633,7 @@ public struct MediaCounts: Sendable, Equatable {
     public let audio: UInt64
     public let video: UInt64
     public let clippedAudio: Bool
-    public var total: UInt64 { image + audio + video }
+    public var total: UInt64 { saturatingAdd(saturatingAdd(image, audio), video) }
 }
 
 /// Zero-allocation metadata-only multimodal token estimator.
@@ -636,6 +642,7 @@ public struct MediaEstimator: Sendable {
     public let profile: String
 
     public init(model: String) throws {
+        guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
         var model = model
         let resolved = model.withUTF8 { tocolo_light_media_resolve($0.baseAddress, $0.count) }
         guard resolved >= 0, let name = tocolo_light_media_profile_name(resolved) else {

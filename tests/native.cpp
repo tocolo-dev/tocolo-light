@@ -136,5 +136,16 @@ int main(int argc, char **argv) {
     auto fp_a = Estimator("gpt-4o").prepare("System prompt.\n");
     auto fp_c = Estimator("gpt-4o").prepare("\nSuffix.");
     assert(fp_a.splice("User turn.", fp_c) == Estimator("gpt-4o", Mode::full).tokens("System prompt.\nUser turn.\nSuffix."));
+    // Wave 16: CRLF paragraph chunks, tight emoji budget, and media overflow
+    std::string_view crlf = "First paragraph with several words here.\r\n\r\nSecond paragraph also has some text.\r\n\r\nThird paragraph ends here.";
+    auto crlf_cks = Estimator("gpt-4o").chunks(crlf, 12, SplitBoundary::paragraph);
+    assert(crlf_cks.size() == 3);
+    auto emoji_cks = Estimator("gpt-4o").chunks("🚀😀🎉中文", 1, SplitBoundary::char_boundary);
+    assert(emoji_cks.size() == 4);
+    try {
+        (void)m_gem.audio(UINT64_MAX, 1);
+        assert(false && "expected overflow_error");
+    } catch (const std::overflow_error &) {
+    }
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

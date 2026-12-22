@@ -111,4 +111,13 @@ Invalid(() => Estimator.TokensRangeBatch(new[] { "ok", "\ud800" }));
 Invalid(() => est.Chunks("\ud800", 0));
 Invalid(() => new MediaEstimator("gpt-4o").Image(64, 64, (Detail)99));
 Check(est.PrefixWithinTokens("alpha beta gamma delta", 3, SplitBoundary.Word) == Encoding.UTF8.GetByteCount(est.Truncate("alpha beta gamma delta", 3, SplitBoundary.Word)));
+// Wave 16: ArgumentNullException parameter checks, CRLF paragraph chunks, and media overflow
+Invalid(() => new Estimator(null!));
+Invalid(() => est.Tokens(null!));
+Invalid(() => new MediaEstimator(null!));
+try { mGem.Audio(ulong.MaxValue, 1); throw new Exception("Expected OverflowException"); }
+catch (OverflowException) { }
+string crlf = "First paragraph with several words here.\r\n\r\nSecond paragraph also has some text.\r\n\r\nThird paragraph ends here.";
+var crlfChunks = est.Chunks(crlf, 12, SplitBoundary.Paragraph);
+Check(crlfChunks.Count == 3 && string.Concat(crlfChunks) == crlf);
 Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media/chunk checks");

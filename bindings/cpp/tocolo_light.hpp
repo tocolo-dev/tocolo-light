@@ -1,11 +1,19 @@
 #pragma once
 #include "tocolo_light.h"
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
 namespace tocolo_light {
+namespace detail {
+inline uint64_t sat_add(uint64_t a, uint64_t b) noexcept {
+    constexpr uint64_t kMax = (std::numeric_limits<uint64_t>::max)();
+    return b > kMax - a ? kMax : a + b;
+}
+} // namespace detail
 enum class Mode { balanced = 0, fast = 1, full = 2, tiny = 3, selective = 4 };
 
 enum class SplitBoundary { char_boundary = 0, word = 1, line = 2, paragraph = 3 };
@@ -275,7 +283,7 @@ public:
             int32_t status = tocolo_light_v3_tokens_batch(
                 id_, static_cast<int32_t>(mode_), ptrs, lens, n, counts);
             if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
-            for (size_t i = 0; i < n; ++i) total += counts[i];
+            for (size_t i = 0; i < n; ++i) total = detail::sat_add(total, counts[i]);
             n = 0;
         };
         auto push_part = [&](std::string_view sv) {
@@ -288,19 +296,19 @@ public:
             using Ref = decltype(*std::begin(messages));
             if constexpr (!std::is_lvalue_reference_v<Ref>) {
                 flush();
-                total += oh.per_message + tokens(msg.role) + tokens(msg.content);
-                if (!msg.name.empty()) total += oh.per_name + tokens(msg.name);
+                total = detail::sat_add(total, detail::sat_add(oh.per_message, detail::sat_add(tokens(msg.role), tokens(msg.content))));
+                if (!msg.name.empty()) total = detail::sat_add(total, detail::sat_add(oh.per_name, tokens(msg.name)));
             } else {
-                total += oh.per_message + role_tokens(msg.role);
+                total = detail::sat_add(total, detail::sat_add(oh.per_message, role_tokens(msg.role)));
                 push_part(msg.content);
                 if (!msg.name.empty()) {
-                    total += oh.per_name;
+                    total = detail::sat_add(total, oh.per_name);
                     push_part(msg.name);
                 }
             }
         }
         flush();
-        if (count > 0) total += oh.reply_primer;
+        if (count > 0) total = detail::sat_add(total, oh.reply_primer);
         return total;
     }
     ToolOverhead tool_overhead() const {
@@ -324,7 +332,7 @@ public:
             int32_t status = tocolo_light_v3_tokens_batch(
                 id_, static_cast<int32_t>(mode_), ptrs, lens, n, out);
             if (status < 0) throw std::invalid_argument("Invalid UTF-8 tool field");
-            for (size_t i = 0; i < n; ++i) total += out[i];
+            for (size_t i = 0; i < n; ++i) total = detail::sat_add(total, out[i]);
             n = 0;
         };
         auto push_part = [&](std::string_view sv) {
@@ -335,11 +343,11 @@ public:
         };
         for (const auto &t : tools) {
             ++count;
-            total += oh.per_tool;
+            total = detail::sat_add(total, oh.per_tool);
             using Ref = decltype(*std::begin(tools));
             if constexpr (!std::is_lvalue_reference_v<Ref>) {
                 flush();
-                total += tokens(t.name) + tokens(t.description) + tokens(t.parameters_json);
+                total = detail::sat_add(total, detail::sat_add(tokens(t.name), detail::sat_add(tokens(t.description), tokens(t.parameters_json))));
             } else {
                 push_part(t.name);
                 push_part(t.description);
@@ -347,7 +355,7 @@ public:
             }
         }
         flush();
-        if (count > 0) total += oh.base;
+        if (count > 0) total = detail::sat_add(total, oh.base);
         return total;
     }
     FitPlan fit_messages(const std::vector<Message> &messages, uint64_t max_tokens,
@@ -369,8 +377,8 @@ public:
             return t;
         };
         auto msg_cost = [&](const Message &m) -> uint64_t {
-            uint64_t c = oh.per_message + role_tokens(m.role) + tokens(m.content);
-            if (!m.name.empty()) c += oh.per_name + tokens(m.name);
+            uint64_t c = detail::sat_add(detail::sat_add(oh.per_message, role_tokens(m.role)), tokens(m.content));
+            if (!m.name.empty()) c = detail::sat_add(c, detail::sat_add(oh.per_name, tokens(m.name)));
             return c;
         };
         size_t pinned = keep_leading < n ? keep_leading : n;
@@ -590,7 +598,7 @@ struct MediaCounts {
     uint64_t audio;
     uint64_t video;
     bool clipped_audio;
-    uint64_t total() const noexcept { return image + audio + video; }
+    uint64_t total() const noexcept { return detail::sat_add(detail::sat_add(image, audio), video); }
 };
 
 class MediaEstimator {

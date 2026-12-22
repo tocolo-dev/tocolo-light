@@ -142,5 +142,23 @@ final class EstimatorTests: XCTestCase {
             XCTAssertEqual(rngMany[i], try tokensRange(s))
         }
         XCTAssertThrowsError(try o.fitMessages(fitMsgs, maxTokens: 100, keepLeading: -1))
+        // Wave 16: Fragment.splice, CRLF paragraph chunks, tight emoji budget, resume edge prefixes, media overflow
+        XCTAssertEqual(try fa.splice("", suffix: fb), fullCount)
+        XCTAssertEqual(try fa.splice(" [mid] ", suffix: fb), try Estimator(model: "gpt-4o", mode: .full).tokens(String(doc[..<splitIdx]) + " [mid] " + String(doc[splitIdx...])))
+        XCTAssertThrowsError(try fa.splice("mid", suffix: other))
+        let crlf = "First paragraph with several words here.\r\n\r\nSecond paragraph also has some text.\r\n\r\nThird paragraph ends here."
+        let crlfChunks = try o.chunks(crlf, maxTokens: 12, boundary: .paragraph)
+        XCTAssertEqual(crlfChunks.count, 3)
+        XCTAssertEqual(crlfChunks.joined(), crlf)
+        XCTAssertEqual(try o.prefixWithinTokens(crlf, maxTokens: 12, boundary: .paragraph), try o.truncate(crlf, maxTokens: 12, boundary: .paragraph).utf8.count)
+        XCTAssertEqual(try o.chunks(crlf, maxTokens: 0), [])
+        let emojiChunks = try o.chunks("🚀😀🎉中文", maxTokens: 1, boundary: .char)
+        XCTAssertEqual(emojiChunks.joined(), "🚀😀🎉中文")
+        for pfx in ["", "a", "abc"] {
+            let fullEst = try Estimator(model: "gpt-4o", mode: .full)
+            var s = try fullEst.resume(pfx, knownTokens: try fullEst.tokens(pfx))
+            XCTAssertGreaterThan(try s.push("def ghi\r\n\r\n🚀"), 0)
+        }
+        XCTAssertThrowsError(try mGem.audio(frames: UInt64.max, rate: 1))
     }
 }
