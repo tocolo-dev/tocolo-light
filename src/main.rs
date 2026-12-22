@@ -429,6 +429,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     if multi_file {
         let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
         let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
+        for f in &files {
+            fs::metadata(f)?;
+        }
         let mut all_paths = files;
         let mut skipped_dirs = 0usize;
         for d in &dirs {
@@ -967,6 +970,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             }
             if let Some(max_tok) = chunks_budget {
                 let ov = overlap_tokens.unwrap_or(0);
+                let eff_ov = if max_tok == 0 { 0 } else { ov.min(max_tok - 1) };
                 let opts = ChunkOptions::new(max_tok)
                     .with_overlap(ov)
                     .with_boundary(boundary);
@@ -977,7 +981,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                         r#"{{"count":{},"max_tokens":{},"overlap_tokens":{},"boundary":"{}","family":"{}","chunks":["#,
                         parts.len(),
                         max_tok,
-                        ov,
+                        eff_ov,
                         boundary.name(),
                         c.profile().name()
                     )?;
@@ -1291,10 +1295,16 @@ struct JsonParser<'a> {
 #[cfg(any(feature = "v3", feature = "universal-only"))]
 impl<'a> JsonParser<'a> {
     fn new(src: &'a str) -> Self {
+        let bytes = src.as_bytes();
+        let pos = if bytes.starts_with(b"\xEF\xBB\xBF") {
+            3
+        } else {
+            0
+        };
         Self {
             src,
-            bytes: src.as_bytes(),
-            pos: 0,
+            bytes,
+            pos,
             depth: 0,
         }
     }
@@ -1337,8 +1347,11 @@ impl<'a> JsonParser<'a> {
         if self.pos + 4 > self.bytes.len() {
             return Err("truncated JSON unicode escape");
         }
-        let s = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
-            .map_err(|_| "invalid JSON unicode escape")?;
+        let hex = &self.bytes[self.pos..self.pos + 4];
+        if !hex.iter().all(u8::is_ascii_hexdigit) {
+            return Err("invalid JSON unicode escape");
+        }
+        let s = std::str::from_utf8(hex).map_err(|_| "invalid JSON unicode escape")?;
         self.pos += 4;
         u16::from_str_radix(s, 16).map_err(|_| "invalid JSON unicode escape")
     }

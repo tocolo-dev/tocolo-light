@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""All-in-one local pre-release verification matrix for running CI on a developer laptop."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE = ROOT / "target/release"
+
+
+def run(cmd: list[str], *, cwd: Path = ROOT, extra_env: dict[str, str] | None = None) -> None:
+    env = os.environ.copy()
+    cargo_bin = str(Path.home() / ".cargo/bin")
+    if cargo_bin not in env.get("PATH", "").split(os.pathsep):
+        env["PATH"] = cargo_bin + os.pathsep + env.get("PATH", "")
+    if extra_env:
+        env.update(extra_env)
+    print(f"\n$ {' '.join(cmd)}", flush=True)
+    subprocess.run(cmd, cwd=cwd, env=env, check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="Run Rust lints, docs, tests, and WASM checks only (skip full cross-ecosystem packaging)",
+    )
+    args = parser.parse_args()
+    started = time.monotonic()
+
+    # 1. Hygiene, headers, markdown links, upstream catalog sync
+    run(["cargo", "fmt", "--all", "--check"])
+    run([sys.executable, "scripts/headers.py", "--check"])
+    run([sys.executable, "scripts/check_links.py"])
+    if (ROOT / "target/reference/data/models.json").is_file() or os.environ.get("TOCOLO_REPO"):
+        run([sys.executable, "scripts/sync_check.py", "--strict"])
+
+    # 2. Clippy, rustdoc, missing-docs
+    run(["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
+    run(["cargo", "clippy", "--no-default-features", "--all-targets", "--", "-D", "warnings"])
+    run(
+        [
+            "cargo",
+            "clippy",
+            "--lib",
+            "--bins",
+            "--tests",
+            "--no-default-features",
+            "--features",
+            "universal-only",
+            "--",
+            "-D",
+            "warnings",
+        ]
+    )
+    run(["cargo", "doc", "--no-deps"], extra_env={"RUSTDOCFLAGS": "-D warnings"})
+    run(
+        ["cargo", "doc", "--no-deps", "--no-default-features", "--features", "universal-only"],
+        extra_env={"RUSTDOCFLAGS": "-D warnings"},
+    )
+    run(["cargo", "check", "--lib"], extra_env={"RUSTFLAGS": "-W missing-docs"})
+
+    # 3. Rust tests + wasm32 no_std checks
+    run(["cargo", "test", "--workspace"])
+    run(["cargo", "test", "--no-default-features"])
+    run(
+        [
+            "cargo",
+            "test",
+            "--lib",
+            "--bins",
+            "--tests",
+            "--no-default-features",
+            "--features",
+            "universal-only",
+        ]
+    )
+    run(["cargo", "test", "--examples"])
+    run(["cargo", "test", "--workspace", "--release"])
+    for extra_flags in ([], ["--no-default-features"], ["--no-default-features", "--features", "universal-only"]):
+        run(["cargo", "check", "--target", "wasm32-unknown-unknown", "--lib", *extra_flags])
+
+    if args.quick:
+        print(f"\nQuick local verification PASSED in {time.monotonic() - started:.1f}s")
+        return
+
+    # 4. Crate packaging + external consumer
+    run(["cargo", "package", "--locked", "--offline", "-p", "tocolo-light"])
+    run([sys.executable, "scripts/test_crate.py"])
+
+    # 5. Native ZIP, Python wheels (portable + abi3), npm/WASM, TypeScript
+    run([sys.executable, "scripts/package.py", "--abi3"])
+    ts_candidates = sorted((ROOT / "target").glob("typescript-*.tgz"))
+    pkg_env = {"TYPESCRIPT_TGZ": str(ts_candidates[-1])} if ts_candidates else {}
+    run([sys.executable, "scripts/test_packages.py"], extra_env=pkg_env)
+
+    # 6. Cross-binding suite (auto-detecting optional .NET SDK)
+    lanes = ["c", "go", "ruby", "swift", "jvm", "browser"]
+    if shutil.which("dotnet"):
+        lanes.append("dotnet")
+    run(
+        [sys.executable, "scripts/test_bindings.py", *lanes],
+        extra_env={"GOEXPERIMENT": "cgocheck2"},
+    )
+
+    # 7. Go vet + uncached -race
+    loader = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    go_env = {
+        "CGO_LDFLAGS": f"-L{RELEASE} -Wl,-rpath,{RELEASE} -ltocolo_light",
+        loader: str(RELEASE),
+    }
+    run(["go", "vet", "./..."], cwd=ROOT / "bindings/go", extra_env=go_env)
+    run(["go", "test", "-count=1", "-race", "./..."], cwd=ROOT / "bindings/go", extra_env=go_env)
+
+    # 8. Ruby gem + JVM jar
+    run([sys.executable, "scripts/package_extra.py", "--only", "ruby"])
+    run([sys.executable, "scripts/package_extra.py", "--only", "jvm"])
+
+    # 9. Strict C11 / C++17 header compilation
+    run(
+        [
+            "cc",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Werror",
+            "-Ibindings/include",
+            "-fsyntax-only",
+            "tests/native.c",
+        ]
+    )
+    run(
+        [
+            "c++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Werror",
+            "-Ibindings/include",
+            "-Ibindings/cpp",
+            "-fsyntax-only",
+            "tests/native.cpp",
+        ]
+    )
+    print(f"\nFull local verification PASSED in {time.monotonic() - started:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

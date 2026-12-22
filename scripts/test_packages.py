@@ -102,6 +102,12 @@ def main():
     import gzip
 
     os.environ.pop("TOCOLO_LIGHT_LIBRARY", None)
+    full_wasm = DIST / f"tocolo-light-{VERSION}.wasm"
+    if full_wasm.exists():
+        raw_full = full_wasm.read_bytes()
+        assert len(raw_full) < 8 * 1024 * 1024, (
+            f"full WASM raw {len(raw_full)} >= 8 MiB V8 sync-compile limit"
+        )
     u_wasm = DIST / f"tocolo-light-universal-{VERSION}.wasm"
     if u_wasm.exists():
         raw = u_wasm.read_bytes()

@@ -510,4 +510,61 @@ fn default_unified_cli_modes_and_metadata() {
     let a_hi = run(&["-m", "gemma-4-e2b-it", "--media", "audio:30S:16000"], b"");
     assert!(a_lo.status.success() && a_hi.status.success());
     assert_eq!(a_lo.stdout, a_hi.stdout);
+
+    // Wave 17 regressions:
+    // 1. Reject signed hex unicode escape (\u+041) per RFC 8259.
+    assert_eq!(
+        run(&["--jsonl"], br#"{"text":"\u+041"}"#).status.code(),
+        Some(2)
+    );
+    // 2. Accept UTF-8 BOM on --chat and --jsonl payloads.
+    let bom_chat = run(
+        &["--chat", "-m", "gpt-4o"],
+        b"\xEF\xBB\xBF[{\"role\":\"user\",\"content\":\"hello world\"}]",
+    );
+    let no_bom_chat = run(
+        &["--chat", "-m", "gpt-4o"],
+        b"[{\"role\":\"user\",\"content\":\"hello world\"}]",
+    );
+    assert!(bom_chat.status.success() && bom_chat.stdout == no_bom_chat.stdout);
+    let bom_jl = run(
+        &["--jsonl", "-m", "gpt-4o"],
+        b"\xEF\xBB\xBF{\"text\":\"hello world\"}\n",
+    );
+    assert!(bom_jl.status.success() && bom_jl.stdout == b"2\n");
+    // 3. Explicit missing --file fails with exit code 2 even in multi-file mode.
+    assert_eq!(
+        run(
+            &[
+                "--file",
+                "README.md",
+                "--file",
+                "definitely_missing_wave17_file.txt"
+            ],
+            b""
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    // 4. --chunks --json reports effective clamped overlap_tokens.
+    let ov_clamped = run(
+        &[
+            "-m",
+            "gpt-4o",
+            "--chunks",
+            "4",
+            "--overlap",
+            "99",
+            "--json",
+            "one two three four five six seven eight nine ten",
+        ],
+        b"",
+    );
+    assert!(ov_clamped.status.success());
+    assert!(
+        String::from_utf8(ov_clamped.stdout)
+            .unwrap()
+            .contains(r#""overlap_tokens":3"#)
+    );
 }
