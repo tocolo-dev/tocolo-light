@@ -311,4 +311,54 @@ func TestUnified(t *testing.T) {
 	if _, err := mgem.Audio(^uint64(0), 1); err == nil || !strings.Contains(err.Error(), "overflow") {
 		t.Fatalf("expected overflow error, got: %v", err)
 	}
+	// Wave 12: zero-value safety & concurrent goroutines under -race.
+	var zeroEst Estimator
+	if zeroEst.Family() != "o200k" {
+		t.Fatalf("zero Estimator family = %q", zeroEst.Family())
+	}
+	if n, err := zeroEst.Tokens("hello world"); err != nil || n != 2 {
+		t.Fatalf("zero Estimator.Tokens: %d %v", n, err)
+	}
+	var zeroStream Stream
+	if _, err := zeroStream.Tokens(); err == nil {
+		t.Fatal("expected error on uninitialized zero Stream.Tokens")
+	}
+	if _, err := zeroStream.Push("hi"); err == nil {
+		t.Fatal("expected error on uninitialized zero Stream.Push")
+	}
+	var zeroFrag Fragment
+	if n, err := zeroFrag.Tokens(); err != nil || n != 0 {
+		t.Fatalf("zero Fragment.Tokens: %d %v", n, err)
+	}
+	done := make(chan error, 8)
+	big := strings.Repeat("The quick brown fox jumps over 123 lazy dogs! 中文🚀\n", 100)
+	wantBig, _ := e.Tokens(big)
+	for g := 0; g < 8; g++ {
+		go func() {
+			for i := 0; i < 20; i++ {
+				if got, err := e.Tokens(big); err != nil || got != wantBig {
+					done <- fmt.Errorf("Tokens mismatch: %d vs %d (%v)", got, wantBig, err)
+					return
+				}
+				if got, err := e.TokensBatch([]string{big, "short", ""}); err != nil || len(got) != 3 || got[0] != wantBig {
+					done <- fmt.Errorf("TokensBatch mismatch: %v (%v)", got, err)
+					return
+				}
+				if _, err := TokensRangeBatch([]string{big, "short"}, Selective); err != nil {
+					done <- err
+					return
+				}
+				if _, err := e.ChunksWith(big, 64, 8, SplitWord); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+	}
+	for g := 0; g < 8; g++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
 }

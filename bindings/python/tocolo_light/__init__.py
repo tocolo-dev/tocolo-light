@@ -431,8 +431,15 @@ _TOOL_OVERHEAD_CACHE: dict[int, tuple[int, int]] = {}
 
 def _utf8_byte_len(val: str | bytes) -> int:
     if isinstance(val, bytes):
-        return len(val)
-    return len(val) if val.isascii() else len(str.encode(val))
+        return bytes.__len__(val)
+    return str.__len__(val) if str.isascii(val) else len(str.encode(val))
+
+
+ChatMessage = (
+    Mapping[str, object]
+    | tuple[str | bytes | None, object]
+    | tuple[str | bytes | None, object, str | bytes | None]
+)
 
 
 _TEXT_BLOCK_TYPES = frozenset(("text", "input_text", "output_text"))
@@ -673,13 +680,14 @@ class Estimator:
             raw = str.encode(text) if isinstance(text, str) else text
             if not isinstance(raw, bytes):
                 raise TypeError("expected str or UTF-8 bytes")
+            raw_len = bytes.__len__(raw)
             if fn_at is not None:
                 status = fn_at(
-                    self._id, raw, len(raw), capped_max, b_id, _c.byref(cut)
+                    self._id, raw, raw_len, capped_max, b_id, _c.byref(cut)
                 )
             else:
                 status = _lib.tocolo_light_v3_prefix_within_tokens(
-                    self._id, raw, len(raw), capped_max, _c.byref(cut)
+                    self._id, raw, raw_len, capped_max, _c.byref(cut)
                 )
         if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
@@ -709,8 +717,8 @@ class Estimator:
             return text[:cut]
         if cut == 0:
             return ""
-        if text.isascii():
-            return text if cut >= len(text) else text[:cut]
+        if str.isascii(text):
+            return text if cut >= str.__len__(text) else text[:cut]
         raw = str.encode(text)
         if cut >= len(raw):
             return text
@@ -743,7 +751,7 @@ class Estimator:
             raise ValueError("boundary must be char, word, line, or paragraph")
         if not text:
             return
-        is_ascii = text.isascii()
+        is_ascii = str.isascii(text)
         if not is_ascii:
             raw_check = str.encode(text)
         else:
@@ -964,7 +972,7 @@ class Estimator:
 
     def _collect_chat(
         self,
-        messages: Iterable[Mapping[str, object] | tuple[str, str]],
+        messages: Iterable[ChatMessage],
         need_bytes: bool,
     ) -> tuple[int, int, int, int]:
         if _accelerator is not None and hasattr(_accelerator, "chat_collect_v3"):
@@ -1021,9 +1029,7 @@ class Estimator:
         text_tokens = role_tokens + (sum(self.tokens_batch(parts)) if parts else 0)
         return text_tokens + framing, count, framing, total_bytes
 
-    def chat_estimate(
-        self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
-    ) -> ChatEstimate:
+    def chat_estimate(self, messages: Iterable[ChatMessage]) -> ChatEstimate:
         """Estimate tokens for an iterable of chat messages (dicts or (role, content) tuples)."""
         total, count, framing, total_bytes = self._collect_chat(messages, True)
         return ChatEstimate(
@@ -1035,9 +1041,7 @@ class Estimator:
             mode=_MODES[self._mode],
         )
 
-    def chat_tokens(
-        self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
-    ) -> int:
+    def chat_tokens(self, messages: Iterable[ChatMessage]) -> int:
         """Estimate total tokens for a sequence of chat messages."""
         return self._collect_chat(messages, False)[0]
 
@@ -1096,7 +1100,7 @@ class Estimator:
 
     def fit_messages(
         self,
-        messages: Iterable[Mapping[str, object] | tuple[str, str]],
+        messages: Iterable[ChatMessage],
         max_tokens: int,
         *,
         keep_leading: int = 1,
@@ -1227,7 +1231,7 @@ class Estimator:
                     fast = True
                     if content is not None:
                         if isinstance(content, str):
-                            if not content.isascii():
+                            if not str.isascii(content):
                                 try:
                                     str.encode(content)
                                 except UnicodeEncodeError:
@@ -1238,7 +1242,7 @@ class Estimator:
                             fast = False
                     if fast and name is not None:
                         if isinstance(name, str):
-                            if not name.isascii():
+                            if not str.isascii(name):
                                 try:
                                     str.encode(name)
                                 except UnicodeEncodeError:
@@ -1373,7 +1377,7 @@ class Stream:
             if not isinstance(raw, bytes):
                 raise TypeError("expected str or UTF-8 bytes")
             status = _lib.tocolo_light_v3_stream_resume(
-                fam_id, raw, len(raw), known_tokens, obj._buf
+                fam_id, raw, bytes.__len__(raw), known_tokens, obj._buf
             )
         if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
@@ -1435,7 +1439,7 @@ class Stream:
             if not isinstance(raw, bytes):
                 raise TypeError("expected str or UTF-8 bytes")
             status = _lib.tocolo_light_v3_stream_push(
-                self._buf, raw, len(raw), _c.byref(out)
+                self._buf, raw, bytes.__len__(raw), _c.byref(out)
             )
         if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
@@ -1543,7 +1547,7 @@ class Fragment:
             if not isinstance(raw, bytes):
                 raise TypeError("expected str or UTF-8 bytes")
             status = _lib.tocolo_light_v3_fragment_prepare(
-                fam_id, raw, len(raw), obj._buf
+                fam_id, raw, bytes.__len__(raw), obj._buf
             )
         if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
@@ -1732,7 +1736,7 @@ def tokens_range(text: str | bytes, mode: Mode = "selective") -> TokenRange:
         raw = str.encode(text) if isinstance(text, str) else text
         if not isinstance(raw, bytes):
             raise TypeError("expected str or UTF-8 bytes")
-        status = fn(mode_id, raw, len(raw), _c.byref(out))
+        status = fn(mode_id, raw, bytes.__len__(raw), _c.byref(out))
     if status == -2:
         raise ValueError("Expected valid UTF-8 bytes")
     if status != 0:

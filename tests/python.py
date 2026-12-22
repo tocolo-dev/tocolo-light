@@ -442,5 +442,42 @@ for _t in _threads:
     _t.join()
 assert not _thread_errs, f"Multithreaded worker errors: {_thread_errs}"
 
+# Wave 12 regressions: ChatEstimate.total_bytes with multimodal + bytes + non-ASCII,
+# Stream.copy() with pending bytes & strided/sliced memoryview, Mapping subclasses.
+from collections import UserDict
+from types import MappingProxyType
+
+_mm_msgs = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "中文🚀"},
+            {"type": "image_url", "url": "https://example.invalid/x.png"},
+            {"type": "input_text", "text": b"abc"},
+        ],
+        "name": "é",
+    }
+]
+_ce = v3_o.chat_estimate(_mm_msgs)
+assert _ce.total_bytes == len(b"user") + len("中文🚀".encode()) + 3 + len("é".encode())
+assert v3_o.chat_tokens([MappingProxyType({"role": "user", "content": "hi"})]) == v3_o.chat_tokens(
+    [{"role": "user", "content": "hi"}]
+)
+assert v3_o.chat_tokens([UserDict({"role": "user", "content": "hi"})]) == v3_o.chat_tokens(
+    [{"role": "user", "content": "hi"}]
+)
+_st_mv = v3_o.stream()
+_mv = memoryview(b"XXhello \xf0\x9f\x9a\x80YY")[2:-2]
+_st_mv.push_bytes(_mv[:8])
+assert _st_mv.pending_bytes == 2
+_st_mv_cp = _st_mv.copy()
+assert _st_mv_cp.pending_bytes == 2
+_st_mv.push_bytes(_mv[8:])
+assert _st_mv.finish() == light.Estimator("gpt-4o", "full").tokens("hello 🚀")
+_st_mv_cp.push_bytes(_mv[8:])
+assert _st_mv_cp.finish() == _st_mv.tokens()
+_st_strided = v3_o.stream()
+assert _st_strided.push_bytes(memoryview(b"hXeXlXlXo")[::2]) == light.Estimator("gpt-4o", "full").tokens("hello")
+
 backend = "abi3" if light._accelerator else "portable"
 print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")

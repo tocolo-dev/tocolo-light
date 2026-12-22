@@ -131,6 +131,13 @@ public final class JavaContract {
         } catch (ArithmeticException expected) {}
         int pfxWord = est.prefixWithinTokens("alpha beta gamma delta", 3, Estimator.SplitBoundary.WORD);
         check(pfxWord > 0 && pfxWord == est.truncate("alpha beta gamma delta", 3, Estimator.SplitBoundary.WORD).getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        // Wave 12: unpaired UTF-16 surrogates rejected across chat, tools, fit, resume, splice, and media
+        invalid(() -> est.chatTokens(java.util.List.of(new Estimator.Message("user", "\ud800"))));
+        invalid(() -> est.toolsTokens(java.util.List.of(new Estimator.Tool("f", "\ud800", ""))));
+        invalid(() -> est.fitMessages(java.util.List.of(new Estimator.Message("user", "\ud800")), 100, 1));
+        invalid(() -> est.resume("\ud800", 1));
+        invalid(() -> est.prepare("a").splice("\ud800", est.prepare("b")));
+        invalid(() -> new Estimator.Media("\ud800"));
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }
