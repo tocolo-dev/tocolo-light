@@ -86,6 +86,12 @@ raise "nil content failed" unless o.chat_tokens([{ role: "assistant", content: n
 mm_msgs = [{ role: "user", content: [{ type: "text", text: "hello world" }, { type: "image_url", image_url: { url: "https://example.com/a.png" } }] }]
 raise "multimodal chat failed" unless o.chat_tokens(mm_msgs) == o.chat_tokens([{ role: "user", content: "hello world" }])
 raise "multimodal fit failed" unless o.fit_messages(mm_msgs, 100, keep_leading: 0)[:total_tokens] == o.chat_tokens(mm_msgs)
+# Ruby huge Bignum budgets (>2^64) must clamp instead of wrapping mod 2^64, and Symbol roles work
+raise "huge prefix failed" unless o.prefix_within_tokens("hello", 1 << 100) == 5
+raise "huge truncate failed" unless o.truncate("hello", 1 << 64) == "hello"
+raise "huge chunks failed" unless o.chunks("hello world", 1 << 64, overlap_tokens: 1 << 64) == ["hello world"]
+invalid { o.resume("hello", (1 << 64) + 2) }
+raise "symbol role failed" unless o.chat_tokens([{ role: :user, content: "hello world" }]) == o.chat_tokens([{ role: "user", content: "hello world" }])
 mgem = TocoloLight::MediaEstimator.new("google/gemini-3-flash-preview")
 vid = mgem.video(320, 176, 10_000, detail: :auto, soundtrack: true)
 raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.total == 910

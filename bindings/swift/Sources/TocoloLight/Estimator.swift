@@ -414,8 +414,9 @@ public struct Estimator: Sendable {
         var keptLeading = 0
         for i in 0..<pinned {
             let cost = try msgCost(messages[i])
-            let next = (keptLeading == 0 ? primer : total) + cost
-            if next > maxTokens { break }
+            let base = keptLeading == 0 ? primer : total
+            let (next, overflow) = base.addingReportingOverflow(cost)
+            if overflow || next > maxTokens { break }
             total = next
             keptLeading += 1
         }
@@ -425,8 +426,9 @@ public struct Estimator: Sendable {
             while idx > pinned {
                 idx -= 1
                 let cost = try msgCost(messages[idx])
-                let next = (total == 0 ? primer : total) + cost
-                if next > maxTokens { break }
+                let base = total == 0 ? primer : total
+                let (next, overflow) = base.addingReportingOverflow(cost)
+                if overflow || next > maxTokens { break }
                 total = next
                 dropEnd = idx
             }

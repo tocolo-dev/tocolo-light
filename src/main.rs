@@ -329,7 +329,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         );
     }
     if multi_file && special_count > 0 {
-        return Err("cannot combine --dir / multi---file / --top with single-input modes".into());
+        return Err(
+            "cannot combine --dir / multiple --file / --top with single-input modes".into(),
+        );
     }
 
     if engine == Engine::V1 {
@@ -356,6 +358,8 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         if json {
             return Err("cannot combine --truncate and --json".into());
         }
+    } else if chunks_budget.is_some() && fits_budget.is_some() {
+        return Err("cannot combine --chunks and --fits".into());
     } else if (compare || range) && (model.is_some() || loose || fits_budget.is_some()) {
         return Err(
             "--compare and --range cannot be combined with --model, --loose, or --fits".into(),
@@ -467,9 +471,13 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     #[cfg(any(feature = "v3", feature = "universal-only"))]
     if lines_mode || jsonl_mode {
         let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
-        let mut reader: Box<dyn BufRead> = match files.first() {
-            Some(path) => Box::new(BufReader::with_capacity(64 * 1024, fs::File::open(path)?)),
-            None => Box::new(BufReader::with_capacity(64 * 1024, io::stdin().lock())),
+        let mut reader: Box<dyn BufRead> = match (text, files.first()) {
+            (Some(inline), None) => Box::new(io::Cursor::new(inline.into_bytes())),
+            (None, Some(path)) => {
+                Box::new(BufReader::with_capacity(64 * 1024, fs::File::open(path)?))
+            }
+            (None, None) => Box::new(BufReader::with_capacity(64 * 1024, io::stdin().lock())),
+            _ => return Err("supply either TEXT or --file".into()),
         };
         const LINE_BATCH: usize = 512;
         const SLAB_LIMIT: usize = 1 << 20;

@@ -298,13 +298,14 @@ public sealed class Estimator
         foreach (var msg in messages)
         {
             count++;
-            if (!roleCache.TryGetValue(msg.Role, out ulong rt))
+            string role = msg.Role ?? "";
+            if (!roleCache.TryGetValue(role, out ulong rt))
             {
-                rt = Tokens(msg.Role);
-                roleCache[msg.Role] = rt;
+                rt = Tokens(role);
+                roleCache[role] = rt;
             }
             total += oh.PerMessage + rt;
-            parts.Add(msg.Content);
+            parts.Add(msg.Content ?? "");
             if (msg.Name is not null)
             {
                 total += oh.PerName;
@@ -353,12 +354,13 @@ public sealed class Estimator
         var roleCache = new Dictionary<string, ulong>(4);
         ulong MsgCost(Message msg)
         {
-            if (!roleCache.TryGetValue(msg.Role, out ulong rt))
+            string role = msg.Role ?? "";
+            if (!roleCache.TryGetValue(role, out ulong rt))
             {
-                rt = Tokens(msg.Role);
-                roleCache[msg.Role] = rt;
+                rt = Tokens(role);
+                roleCache[role] = rt;
             }
-            ulong c = oh.PerMessage + rt + Tokens(msg.Content);
+            ulong c = oh.PerMessage + rt + Tokens(msg.Content ?? "");
             if (msg.Name is not null) c += oh.PerName + Tokens(msg.Name);
             return c;
         }
@@ -369,9 +371,9 @@ public sealed class Estimator
         for (int i = 0; i < pinned; i++)
         {
             ulong cost = MsgCost(messages[i]);
-            ulong next = (keptLeading == 0 ? primer : total) + cost;
-            if (next > maxTokens) break;
-            total = next;
+            ulong baseTok = keptLeading == 0 ? primer : total;
+            if (baseTok > maxTokens || cost > maxTokens - baseTok) break;
+            total = baseTok + cost;
             keptLeading++;
         }
         int dropEnd = n;
@@ -380,9 +382,9 @@ public sealed class Estimator
             for (int idx = n - 1; idx >= pinned; idx--)
             {
                 ulong cost = MsgCost(messages[idx]);
-                ulong next = (total == 0 ? primer : total) + cost;
-                if (next > maxTokens) break;
-                total = next;
+                ulong baseTok = total == 0 ? primer : total;
+                if (baseTok > maxTokens || cost > maxTokens - baseTok) break;
+                total = baseTok + cost;
                 dropEnd = idx;
             }
         }

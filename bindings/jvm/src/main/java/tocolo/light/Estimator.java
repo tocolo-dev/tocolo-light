@@ -426,14 +426,14 @@ public final class Estimator {
         for (Message msg : messages) {
             Objects.requireNonNull(msg);
             count++;
-            String role = msg.role();
+            String role = msg.role() == null ? "" : msg.role();
             Long rt = roleCache.get(role);
             if (rt == null) {
                 rt = tokens(role);
                 roleCache.put(role, rt);
             }
             total += oh.perMessage() + rt;
-            parts.add(msg.content());
+            parts.add(msg.content() == null ? "" : msg.content());
             if (msg.name() != null) {
                 total += oh.perName();
                 parts.add(msg.name());
@@ -493,18 +493,18 @@ public final class Estimator {
         int keptLeading = 0;
         for (int i = 0; i < pinned; i++) {
             long cost = messageCost(messages.get(i), oh, roleCache);
-            long next = (keptLeading == 0 ? primer : total) + cost;
-            if (next > maxTokens) break;
-            total = next;
+            long base = keptLeading == 0 ? primer : total;
+            if (base > maxTokens || cost > maxTokens - base) break;
+            total = base + cost;
             keptLeading++;
         }
         int dropEnd = n;
         if (keptLeading == pinned) {
             for (int idx = n - 1; idx >= pinned; idx--) {
                 long cost = messageCost(messages.get(idx), oh, roleCache);
-                long next = (total == 0 ? primer : total) + cost;
-                if (next > maxTokens) break;
-                total = next;
+                long base = total == 0 ? primer : total;
+                if (base > maxTokens || cost > maxTokens - base) break;
+                total = base + cost;
                 dropEnd = idx;
             }
         }
@@ -515,13 +515,13 @@ public final class Estimator {
 
     private long messageCost(Message msg, ChatOverhead oh, java.util.HashMap<String, Long> roleCache) {
         Objects.requireNonNull(msg);
-        String role = msg.role();
+        String role = msg.role() == null ? "" : msg.role();
         Long rt = roleCache.get(role);
         if (rt == null) {
             rt = tokens(role);
             roleCache.put(role, rt);
         }
-        long c = oh.perMessage() + rt + tokens(msg.content());
+        long c = oh.perMessage() + rt + tokens(msg.content() == null ? "" : msg.content());
         if (msg.name() != null) c += oh.perName() + tokens(msg.name());
         return c;
     }

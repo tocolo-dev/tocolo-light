@@ -82,6 +82,9 @@ var fitMsgs = new[]
 ulong pairBudget = est.ChatTokens(new[] { fitMsgs[0], fitMsgs[3] }) + 1;
 var fp = est.FitMessages(fitMsgs, pairBudget, 1);
 Check(fp.KeptLeading == 1 && fp.DroppedCount == 2 && fp.KeptCount == 2);
+var nullMsg = new[] { new Message("assistant", null!) };
+Check(est.ChatTokens(nullMsg) == est.ChatTokens(new[] { new Message("assistant", "") }));
+Check(est.FitMessages(nullMsg, ulong.MaxValue).TotalTokens == est.ChatTokens(nullMsg));
 var mGem = new MediaEstimator("google/gemini-3-flash-preview");
 Check(mGem.Video(320, 176, 10000, Detail.Auto, true).Total == 910);
 Invalid(() => new MediaEstimator("o200k"));

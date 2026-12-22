@@ -556,7 +556,11 @@ function paintEstimate() {
     const prefix = counter.truncate(text, budget);
     const cut = prefix.length === text.length ? result.totalBytes : new TextEncoder().encode(prefix).byteLength;
     const suffix = cut < result.totalBytes ? "…" : "";
-    byId("truncatePreview").textContent = prefix.slice(0, 420) + (prefix.length > 420 ? "…" : suffix);
+    const previewChars = prefix.length > 420 ? Array.from(prefix) : null;
+    const preview = previewChars && previewChars.length > 420
+      ? previewChars.slice(0, 420).join("") + "…"
+      : prefix + suffix;
+    byId("truncatePreview").textContent = preview;
     byId("truncateMeta").textContent = cut >= result.totalBytes
       ? `Entire input fits within ${format(budget)} tokens (${format(result.totalBytes)} bytes).`
       : `Truncated to ${format(cut)} of ${format(result.totalBytes)} UTF-8 bytes in a single pass.`;
@@ -584,14 +588,20 @@ function paintCompare() {
     ? `Frontier spread (${mode} mode): ${format(lo)} – ${format(hi)} tokens across 10 families vs ${format(rule)} for chars ÷ 4.`
     : "Enter text in the Estimate tab to compare across all frontier model families.";
   const host = byId("compareList");
-  host.innerHTML = "";
+  host.replaceChildren();
   for (const r of rows) {
     const wrap = document.createElement("div");
     wrap.className = "cmp-row";
     const head = document.createElement("div");
     head.className = "cmp-head";
     const left = document.createElement("span");
-    left.innerHTML = `<span class="cmp-name">${r.id}</span><span class="cmp-sub">${r.label}</span>`;
+    const nameEl = document.createElement("span");
+    nameEl.className = "cmp-name";
+    nameEl.textContent = r.id;
+    const subEl = document.createElement("span");
+    subEl.className = "cmp-sub";
+    subEl.textContent = r.label;
+    left.append(nameEl, subEl);
     const val = document.createElement("span");
     val.className = "cmp-val";
     val.textContent = format(r.tokens);
@@ -626,7 +636,7 @@ function paintChat() {
 
 function renderChatList() {
   const host = byId("chatList");
-  host.innerHTML = "";
+  host.replaceChildren();
   chatMessages.forEach((msg, idx) => {
     const card = document.createElement("div");
     card.className = "msg-card";
@@ -665,17 +675,21 @@ function paintMedia() {
     const m = new light.MediaEstimator(model);
     byId("mediaProfilePill").textContent = m.profile;
     let res;
+    const posInt = (id, max = 0xffffffff) => {
+      const v = Math.trunc(Number(byId(id).value));
+      return Number.isFinite(v) && v >= 1 ? Math.min(v, max) : 1;
+    };
     if (mediaKind === "image") {
-      res = m.image(Math.max(1, Number(byId("imgW").value) | 0), Math.max(1, Number(byId("imgH").value) | 0), byId("imgDetail").value);
+      res = m.image(posInt("imgW"), posInt("imgH"), byId("imgDetail").value);
     } else if (mediaKind === "audio") {
-      const sec = Math.max(1, Number(byId("audSec").value) | 0);
-      const rate = Math.max(1, Number(byId("audRate").value) | 0);
+      const sec = posInt("audSec", 100_000_000);
+      const rate = posInt("audRate");
       res = m.audio(sec * rate, rate);
     } else {
       res = m.video(
-        Math.max(1, Number(byId("vidW").value) | 0),
-        Math.max(1, Number(byId("vidH").value) | 0),
-        Math.max(1, Number(byId("vidMs").value) | 0),
+        posInt("vidW"),
+        posInt("vidH"),
+        posInt("vidMs", Number.MAX_SAFE_INTEGER),
         byId("vidDetail").value,
         byId("vidSound").checked
       );
@@ -717,7 +731,7 @@ function paintChunks() {
   byId("chunkMaxVal").textContent = format(maxTok);
   byId("chunkOverlapVal").textContent = format(ovTok);
   const host = byId("chunkList");
-  host.innerHTML = "";
+  host.replaceChildren();
   if (!text) {
     byId("chunkTiming").textContent = "—";
     byId("chunkSummary").textContent = "Enter text in the Estimate tab to inspect boundary-aware RAG chunks.";

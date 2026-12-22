@@ -373,9 +373,9 @@ public:
         size_t kept_leading = 0;
         for (size_t i = 0; i < pinned; ++i) {
             uint64_t cost = msg_cost(messages[i]);
-            uint64_t next = (kept_leading == 0 ? primer : total) + cost;
-            if (next > max_tokens) break;
-            total = next;
+            uint64_t base = kept_leading == 0 ? primer : total;
+            if (base > max_tokens || cost > max_tokens - base) break;
+            total = base + cost;
             ++kept_leading;
         }
         size_t drop_end = n;
@@ -383,9 +383,9 @@ public:
             for (size_t idx = n; idx > pinned;) {
                 --idx;
                 uint64_t cost = msg_cost(messages[idx]);
-                uint64_t next = (total == 0 ? primer : total) + cost;
-                if (next > max_tokens) break;
-                total = next;
+                uint64_t base = total == 0 ? primer : total;
+                if (base > max_tokens || cost > max_tokens - base) break;
+                total = base + cost;
                 drop_end = idx;
             }
         }

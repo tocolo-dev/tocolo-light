@@ -21,8 +21,8 @@ module TocoloLight
     raise LoadError, "Expected an absolute library path" unless File.absolute_path(path) == path
     LIB = Fiddle.dlopen(path)
     INT = Fiddle::TYPE_INT
-    UINT = defined?(Fiddle::TYPE_UINT) ? Fiddle::TYPE_UINT : Fiddle::TYPE_INT
-    ULL = defined?(Fiddle::TYPE_ULONG_LONG) ? Fiddle::TYPE_ULONG_LONG : Fiddle::TYPE_LONG_LONG
+    UINT = defined?(Fiddle::TYPE_UINT) ? Fiddle::TYPE_UINT : -Fiddle::TYPE_INT
+    ULL = defined?(Fiddle::TYPE_ULONG_LONG) ? Fiddle::TYPE_ULONG_LONG : -Fiddle::TYPE_LONG_LONG
     PTR = Fiddle::TYPE_VOIDP
     LEN = Fiddle::TYPE_SIZE_T
 
@@ -62,7 +62,7 @@ module TocoloLight
     PREFIX_V3 = begin
       Fiddle::Function.new(
         LIB["tocolo_light_v3_prefix_within_tokens"],
-        [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, PTR],
+        [INT, PTR, LEN, ULL, PTR],
         INT
       )
     rescue Fiddle::DLError
@@ -76,7 +76,7 @@ module TocoloLight
     STREAM_RESUME_V3 = begin
       Fiddle::Function.new(
         LIB["tocolo_light_v3_stream_resume"],
-        [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, PTR],
+        [INT, PTR, LEN, ULL, PTR],
         INT
       )
     rescue Fiddle::DLError
@@ -133,17 +133,17 @@ module TocoloLight
       nil
     end
     PREFIX_AT_V3 = begin
-      Fiddle::Function.new(LIB["tocolo_light_v3_prefix_within_tokens_at"], [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+      Fiddle::Function.new(LIB["tocolo_light_v3_prefix_within_tokens_at"], [INT, PTR, LEN, ULL, INT, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
     PREFIX_AT_VALID_V3 = begin
-      Fiddle::Function.new(LIB["tocolo_light_v3_prefix_within_tokens_at_valid_utf8"], [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+      Fiddle::Function.new(LIB["tocolo_light_v3_prefix_within_tokens_at_valid_utf8"], [INT, PTR, LEN, ULL, INT, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
     OVERLAP_START_VALID_V3 = begin
-      Fiddle::Function.new(LIB["tocolo_light_v3_overlap_start_valid_utf8"], [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+      Fiddle::Function.new(LIB["tocolo_light_v3_overlap_start_valid_utf8"], [INT, PTR, LEN, ULL, INT, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
@@ -310,12 +310,13 @@ module TocoloLight
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
       b_idx = BOUNDARIES.index(boundary)
       raise ArgumentError, "Invalid split boundary" unless b_idx
+      capped_max = [max_tokens, 0xffff_ffff_ffff_ffff].min
       bytes = Native.buffer(text)
       output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
       status = if Native::PREFIX_AT_V3
-                 Native::PREFIX_AT_V3.call(@id, bytes, bytes.bytesize, max_tokens, b_idx, output)
+                 Native::PREFIX_AT_V3.call(@id, bytes, bytes.bytesize, capped_max, b_idx, output)
                else
-                 Native::PREFIX_V3.call(@id, bytes, bytes.bytesize, max_tokens, output)
+                 Native::PREFIX_V3.call(@id, bytes, bytes.bytesize, capped_max, output)
                end
       raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
       output[0, 8].unpack1("Q")
@@ -334,6 +335,8 @@ module TocoloLight
       b_idx = BOUNDARIES.index(boundary)
       raise ArgumentError, "Invalid split boundary" unless b_idx
       return [] if max_tokens.zero? || text.empty?
+      max_tokens = [max_tokens, 0xffff_ffff_ffff_ffff].min
+      overlap_tokens = [overlap_tokens, 0xffff_ffff_ffff_ffff].min
       eff_overlap = [overlap_tokens, max_tokens - 1].min
       bytes = String.new(text, encoding: Encoding::UTF_8).freeze
       raise ArgumentError, "Invalid UTF-8 text" unless bytes.valid_encoding?
@@ -449,6 +452,7 @@ module TocoloLight
       count = 0
       messages.each do |msg|
         role = msg[:role] || msg["role"] || ""
+        role = role.to_s if role.is_a?(Symbol)
         content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         count += 1
@@ -515,6 +519,7 @@ module TocoloLight
       role_cache = {}
       msg_cost = lambda do |msg|
         role = msg[:role] || msg["role"] || ""
+        role = role.to_s if role.is_a?(Symbol)
         content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
         rt = role_cache[role]
@@ -585,6 +590,7 @@ module TocoloLight
     def self.resume_id(id, family, prefix, known_tokens)
       raise LoadError, "Loaded library was built without resume support" unless Native::STREAM_RESUME_V3
       raise ArgumentError, "known_tokens must be non-negative" unless known_tokens.is_a?(Integer) && known_tokens >= 0
+      raise ArgumentError, "Invalid prefix token count" if known_tokens > 0xffff_ffff_ffff_ffff
       bytes = Native.buffer(prefix)
       buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
       status = Native::STREAM_RESUME_V3.call(id, bytes, bytes.bytesize, known_tokens, buf)

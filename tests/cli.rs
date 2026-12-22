@@ -301,6 +301,27 @@ fn default_unified_cli_modes_and_metadata() {
     assert!(ch_out.status.success());
     let chs_out = String::from_utf8(ch_out.stdout).unwrap();
     assert!(chs_out.contains(r#""boundary":"word""#) && chs_out.contains(r#""chunks":["#));
+    // --lines / --jsonl with positional TEXT must not hang on stdin, and --chunks + --fits rejects cleanly
+    let inline_ln = run(&["--lines", "--json", "hello world\nsecond line"], b"");
+    assert!(inline_ln.status.success());
+    assert!(
+        String::from_utf8(inline_ln.stdout)
+            .unwrap()
+            .contains(r#""lines":2"#)
+    );
+    let inline_jl = run(&["--jsonl", "--json", "{\"text\":\"hello\"}\n"], b"");
+    assert!(inline_jl.status.success());
+    assert!(
+        String::from_utf8(inline_jl.stdout)
+            .unwrap()
+            .contains(r#""records":1"#)
+    );
+    assert_eq!(
+        run(&["--chunks", "8", "--fits", "10", "hello world"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
     // --lines and --jsonl streaming modes (including multi-tile >512, CRLF, escapes, bare strings)
     let ln_out = run(
         &["--lines", "--json"],

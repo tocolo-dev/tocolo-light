@@ -690,14 +690,14 @@ func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading
 		if err != nil {
 			return FitPlan{}, err
 		}
-		next := total + cost
+		base := total
 		if keptLeading == 0 {
-			next = primer + cost
+			base = primer
 		}
-		if next > maxTokens {
+		if base > maxTokens || cost > maxTokens-base {
 			break
 		}
-		total = next
+		total = base + cost
 		keptLeading++
 	}
 	dropEnd := n
@@ -707,14 +707,14 @@ func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading
 			if err != nil {
 				return FitPlan{}, err
 			}
-			next := total + cost
+			base := total
 			if total == 0 {
-				next = primer + cost
+				base = primer
 			}
-			if next > maxTokens {
+			if base > maxTokens || cost > maxTokens-base {
 				break
 			}
-			total = next
+			total = base + cost
 			dropEnd = idx
 		}
 	}

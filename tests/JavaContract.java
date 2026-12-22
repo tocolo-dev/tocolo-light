@@ -91,6 +91,10 @@ public final class JavaContract {
         long pairBudget = est.chatTokens(java.util.List.of(fitMsgs.get(0), fitMsgs.get(3))) + 1;
         var fp = est.fitMessages(fitMsgs, pairBudget, 1);
         check(fp.keptLeading() == 1 && fp.droppedCount() == 2 && fp.keptCount() == 2);
+        // Null role / null content (OpenAI tool-call assistant messages) must not NPE
+        var nullMsg = java.util.List.of(new Estimator.Message("assistant", null));
+        check(est.chatTokens(nullMsg) == est.chatTokens(java.util.List.of(new Estimator.Message("assistant", ""))));
+        check(est.fitMessages(nullMsg, Long.MAX_VALUE, 1).totalTokens() == est.chatTokens(nullMsg));
         var mGem = new Estimator.Media("google/gemini-3-flash-preview");
         check(mGem.video(320, 176, 10000, Estimator.Detail.AUTO, true).total() == 910);
         invalid(() -> new Estimator.Media("o200k"));

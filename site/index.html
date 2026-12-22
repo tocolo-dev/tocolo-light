@@ -316,7 +316,7 @@ n = est.tokens("hello world")
 chat = est.chat_tokens([{ role: "user", content: "Hi!" }])
 
 media = TocoloLight::MediaEstimator.new("gpt-6-astra")
-img = media.image(2048, 2048, detail: :high) # => 3000`,
+img = media.image(2048, 2048, detail: :high).total # => 3000`,
   "Java / Kotlin": `import tocolo.light.Estimator;
 import java.util.List;
 
