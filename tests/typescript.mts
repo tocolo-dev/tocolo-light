@@ -50,7 +50,9 @@ const frag: Fragment = counter.prepare("hello ").join(counter.prepare("world"));
 const avg: number = frag.averagedTokens();
 if (res.method !== "tocolo-light-v3" || quick < 2 || cp.push("world") !== frag.tokens() || Math.abs(rst.push("world") - frag.tokens()) > 1 || avg < 2)
   throw new Error("Invalid TypeScript unified result");
-const chat: ChatEstimate = counter.chatEstimate([{ role: "user", content: "hello" }]);
+const chat: ChatEstimate = counter.chatEstimate([
+  { role: "user", content: [{ type: null, text: "hello" }] },
+]);
 const media: MediaCounts = new MediaEstimator("gpt-6-astra").image(2048, 2048, "high");
 const batch: number[] = tokensBatch(["hello", "world"]);
 const rng: TokenRange = tokensRange("hello world 中文🚀");

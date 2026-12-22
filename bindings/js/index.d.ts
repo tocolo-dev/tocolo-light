@@ -41,7 +41,7 @@ export interface ChatOverhead {
   readonly replyPrimer: number;
 }
 export interface ContentPart {
-  readonly type?: string;
+  readonly type?: string | null;
   readonly text?: string | Uint8Array | null;
   readonly [key: string]: unknown;
 }

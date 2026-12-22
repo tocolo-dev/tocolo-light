@@ -15,7 +15,7 @@ function init() {
   const binary = moduleBytes();
   wasm = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
   if (wasm.tocolo_light_v1_abi_version() !== 1) throw new Error("Incompatible Tocolo Light ABI");
-  scratch = wasm.__heap_base.value;
+  scratch = (wasm.__heap_base.value + 7) & ~7;
   reserve(128);
 }
 
@@ -238,11 +238,11 @@ function pushContentParts(content, parts, needBytes) {
     let addedBytes = 0;
     for (let i = 0; i < content.length; i++) {
       const part = content[i];
-      if (!part || typeof part !== "object") {
+      if (!part || typeof part !== "object" || Array.isArray(part)) {
         throw new TypeError("Expected content block object");
       }
       const kind = part.type;
-      if (kind !== undefined && kind !== "text" && kind !== "input_text" && kind !== "output_text") {
+      if (kind !== undefined && kind !== null && kind !== "text" && kind !== "input_text" && kind !== "output_text") {
         continue;
       }
       const txt = part.text;
@@ -273,7 +273,7 @@ class Estimator {
     if (typeof model !== "string") throw new TypeError("Expected a model or family name");
     this.#mode = modes.indexOf(mode);
     if (this.#mode < 0) throw new RangeError("Expected selective, balanced, fast, full or tiny");
-    if (options !== undefined && options !== null && typeof options !== "object") {
+    if (options !== undefined && options !== null && (typeof options !== "object" || Array.isArray(options))) {
       throw new TypeError("Expected an options object");
     }
     const strict = options == null ? true : options.strict !== false;
@@ -481,6 +481,9 @@ class Estimator {
     if (typeof text !== "string") throw new TypeError("Expected a string");
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
       throw new RangeError("Expected a non-negative safe integer maxTokens");
+    if (options !== undefined && options !== null && (typeof options !== "object" || Array.isArray(options))) {
+      throw new TypeError("Expected an options object");
+    }
     const overlapTokens = options?.overlapTokens ?? 0;
     const boundary = options?.boundary ?? "char";
     if (!Number.isSafeInteger(overlapTokens) || overlapTokens < 0)
@@ -539,7 +542,10 @@ class Estimator {
               const oCode = wasm.tocolo_light_v3_overlap_start_valid_utf8(
                 this.#id, scratch + 16, cut, BigInt(effOverlap), bCode, scratch);
               if (oCode) throw new TypeError("Expected valid UTF-8");
-              nextPos = pos + view.getUint32(0, true);
+              const lead0 = bytes[0];
+              const minStep = lead0 < 0x80 ? 1 : lead0 < 0xe0 ? 2 : lead0 < 0xf0 ? 3 : 4;
+              const rawStep = view.getUint32(0, true);
+              nextPos = pos + Math.min(cut, Math.max(minStep, rawStep));
             } else {
               const lead0 = bytes[0];
               const minStep = lead0 < 0x80 ? 1 : lead0 < 0xe0 ? 2 : lead0 < 0xf0 ? 3 : 4;
@@ -751,7 +757,7 @@ class Estimator {
     let totalBytes = 0;
     let messageCount = 0;
     for (const msg of messages) {
-      if (!msg || typeof msg !== "object") throw new TypeError("Expected message object");
+      if (!msg || typeof msg !== "object" || Array.isArray(msg)) throw new TypeError("Expected message object");
       const role = msg.role ?? "";
       const content = msg.content;
       const name = msg.name;
@@ -810,7 +816,7 @@ class Estimator {
     const parts = [];
     let count = 0;
     for (const item of tools) {
-      if (!item || typeof item !== "object") throw new TypeError("Expected tool object");
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw new TypeError("Expected tool object");
       const src = item.function && typeof item.function === "object" && !Array.isArray(item.function)
         ? item.function : item;
       const name = src.name ?? "";
@@ -841,7 +847,7 @@ class Estimator {
     }
     const oh = this.chatOverhead();
     const costOf = (m) => {
-      if (!m || typeof m !== "object") throw new TypeError("Expected message object");
+      if (!m || typeof m !== "object" || Array.isArray(m)) throw new TypeError("Expected message object");
       const role = m.role ?? "";
       const content = m.content;
       const name = m.name;
@@ -879,7 +885,7 @@ class Estimator {
         for (let i = hi - 1; i >= lo; i--) {
           const m = list[i];
           const p0 = parts.length;
-          if (!m || typeof m !== "object") {
+          if (!m || typeof m !== "object" || Array.isArray(m)) {
             batchOk = false;
             break;
           }
@@ -960,7 +966,9 @@ class Estimator {
 const INTERNAL = Symbol();
 
 function readU64() {
-  return view.getUint32(0, true) + view.getUint32(4, true) * 4294967296;
+  const hi = view.getUint32(4, true);
+  if (hi >= 0x200000) throw new RangeError("Token count exceeds JS safe integer range");
+  return view.getUint32(0, true) + hi * 4294967296;
 }
 
 class Stream {
@@ -1085,8 +1093,10 @@ class Stream {
     } else {
       combined = chunk;
     }
+    const decInput = typeof SharedArrayBuffer !== "undefined" && combined.buffer instanceof SharedArrayBuffer
+      ? new Uint8Array(combined) : combined;
     const dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-    const decoded = dec.decode(combined, { stream: true });
+    const decoded = dec.decode(decInput, { stream: true });
     let nextPending = new Uint8Array(0);
     try {
       dec.decode();
@@ -1169,7 +1179,7 @@ class Fragment {
     try {
       const code = wasm.tocolo_light_v3_fragment_join(scratch + 16, scratch + 16 + 64, scratch + 16);
       if (code === -1) throw new RangeError("Cannot join Fragments from different families");
-      if (code) throw new Error("Invalid fragment state");
+      if (code) throw new RangeError("Fragment overflow or invalid state");
       state = new Uint8Array(bytes.subarray(0, 64));
     } finally {
       bytes.fill(0, 0, 128);
@@ -1178,6 +1188,7 @@ class Fragment {
   }
   splice(insert, suffix) {
     if (!(suffix instanceof Fragment)) throw new TypeError("Expected a Fragment");
+    if (this.#id !== suffix.#id) throw new RangeError("Cannot join Fragments from different families");
     const mid = Fragment._prepare(this.#id, this.#family, insert);
     return this.join(mid).join(suffix).tokens();
   }
@@ -1215,21 +1226,21 @@ function getDefault() {
 }
 
 function estimate(text, model = "universal", mode = "selective", options) {
-  if (model === "universal" && mode === "selective" && options === undefined) {
+  if (model === "universal" && mode === "selective" && options == null) {
     return getDefault().estimate(text);
   }
   return new Estimator(model, mode, options).estimate(text);
 }
 
 function tokens(text, model = "universal", mode = "selective", options) {
-  if (model === "universal" && mode === "selective" && options === undefined) {
+  if (model === "universal" && mode === "selective" && options == null) {
     return getDefault().tokens(text);
   }
   return new Estimator(model, mode, options).tokens(text);
 }
 
 function tokensBatch(texts, model = "universal", mode = "selective", options) {
-  if (model === "universal" && mode === "selective" && options === undefined) {
+  if (model === "universal" && mode === "selective" && options == null) {
     return getDefault().tokensBatch(texts);
   }
   return new Estimator(model, mode, options).tokensBatch(texts);

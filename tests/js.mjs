@@ -266,6 +266,42 @@ for (const lib of [cjs, esm, browser]) {
   const crlfExp = Buffer.from(crlfWinDoc, "utf8").subarray(0, crlfCut).toString("utf8");
   assert.equal(o.truncate(crlfWinDoc, 515, "paragraph"), crlfExp);
   assert.equal([...o.chunks(crlfWinDoc, 515, { boundary: "paragraph" })][0], crlfExp);
+  // Wave 20 regressions: chunks non-object/array options rejected, SharedArrayBuffer pushBytes,
+  // null-prototype chat/tool objects, non-zero byteOffset Uint8Array, null options fast path,
+  // content part type:null parity, array message/tool/part rejection, Stream safe-int overflow
+  assert.throws(() => [...o.chunks("hello world", 5, "word")], TypeError);
+  assert.throws(() => [...o.chunks("hello world", 5, 123)], TypeError);
+  assert.throws(() => [...o.chunks("hello world", 5, [])], TypeError);
+  assert.throws(() => new lib.Estimator("gpt-4o", "selective", []), TypeError);
+  assert.throws(() => o.chatTokens([["user", "hello"]]), TypeError);
+  assert.throws(() => o.chatTokens([{ role: "user", content: [["text", "hello"]] }]), TypeError);
+  assert.throws(() => o.toolsTokens([["fn"]]), TypeError);
+  assert.throws(() => o.fitMessages([["user", "hello"]], 100, 1), TypeError);
+  assert.equal(
+    o.chatTokens([{ role: "user", content: [{ type: null, text: "hello world" }] }]),
+    o.chatTokens([{ role: "user", content: "hello world" }]),
+  );
+  assert.equal(lib.tokens("hello world", "universal", "selective", null), lib.tokens("hello world"));
+  const nullProtoMsg = Object.assign(Object.create(null), { role: "user", content: "hello world" });
+  assert.equal(o.chatTokens([nullProtoMsg]), o.chatTokens([{ role: "user", content: "hello world" }]));
+  const padded = new Uint8Array([0xff, ...Buffer.from("hello world", "utf8"), 0xff]);
+  const sub = padded.subarray(1, 12);
+  assert.equal(o.tokens(sub), 2);
+  assert.equal(o.truncate(sub, 2).byteLength, 11);
+  assert.throws(() => {
+    let bigFrag = o.prepare("a ");
+    for (let i = 0; i < 40; i++) bigFrag = bigFrag.join(bigFrag);
+  }, RangeError);
+  assert.throws(() => fa.splice("mid", new lib.Fragment("hi", "claude-modern")), RangeError);
+  if (typeof SharedArrayBuffer === "function") {
+    const sab = new SharedArrayBuffer(4);
+    const sabView = new Uint8Array(sab);
+    sabView.set([0xf0, 0x9f, 0x9a, 0x80]); // 🚀
+    const sSab = new lib.Stream("o200k");
+    sSab.pushBytes(sabView.subarray(0, 2));
+    assert.equal(sSab.pushBytes(sabView.subarray(2)), new lib.Estimator("o200k", "full").tokens("🚀"));
+    assert.equal(sSab.finish(), new lib.Estimator("o200k", "full").tokens("🚀"));
+  }
 }
 // Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
 // matches full universal bit-for-bit across all modes & lengths!
