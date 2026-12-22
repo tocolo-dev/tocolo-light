@@ -78,8 +78,8 @@ payload (`Selective` mode):
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tocolo-light` (all 26 + universal + v1 + media) | `7.08 MiB` / `4.51 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`310.5 KiB` / `190.8 KiB`** | **~3–5 ms** (**~8×–12× faster**) | **~0.16–0.32 µs** | **~0.12 ms** | — |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.08 MiB` / `4.51 MiB` | 47.0 ms | **0.36 µs** (`o200k`) / **0.25 µs** (`univ`) | **0.34 ms** (`o200k`) / **0.22 ms** (`univ`, 4.55M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`310.5 KiB` / `190.8 KiB`** | **4.05 ms** (**11.6× faster**) | **0.25 µs** | **0.225 ms** (4.44M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 

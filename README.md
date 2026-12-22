@@ -8,24 +8,35 @@ metadata. The Rust core has **zero runtime dependencies**, runs with
 requires no tokenizer files, model weights, network access, or credentials.
 
 Use full Tocolo with a supported exact tokenizer for hard context limits or
-billing. Tocolo Light hits the sweet spot between full BPE tokenizers and
+billing. Tocolo Light sits in the sweet spot between full BPE tokenizers and
 `chars / 4` — **19×–337× faster** than exact tokenization with **1.3%–2.6%
-WAPE** across all 26 model families (and **7.56%** Exact-19 / **8.89%** All-26
-with zero arguments via `Universal`, versus **34.2%** for `chars / 4`).
+WAPE** when you pass a model family (and **7.56%** Exact-19 / **8.89%** All-26
+when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
+
+## At a Glance: How Tocolo Light Compares
+
+| Approach | Everyday Error | Longform Error | Agent Overflows (5% margin) | Speed (Everyday / Longform) | Footprint | Best For |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `chars / 4` | `34.2%` | `63.4%` | High | `~5 ns` / `~2 µs` | `0 B` | Rough ASCII-only guesses (breaks on CJK/code/JSON) |
+| **`tocolo-light/universal`** *(no model arg)* | **`8.89%`** *(Ex19: `7.56%`)* | **`16.76%`** *(floor: `16.2%`)* | Model spread | **`221 ns`** / **`0.86–4.2 µs`** | **`191 KiB` gz9** WASM | Model-agnostic drop-in for `chars / 4` & edge runtimes |
+| **`tocolo-light`** *(pass `"gpt"`, `"claude"`, …)* | **`2.59%`** *(26/26 ≤5%)* | **`1.90%`** *(19/19 ≤3.1%)* | **`0 / 49,438`** | **`258 ns`** / **`2.36 µs`** | **`3.5 MiB`** crate · **`7.1 MiB`** WASM | Production prompt budgets, RAG chunking, agent histories |
+| Exact BPE (`tocolo` / `tiktoken`) | `0%` *(open vocabs)* | `0%` *(open vocabs)* | `0` *(when available)* | `5.5 µs` / `770 µs` *(19×–337× slower)* | `~4–10 MiB` / vocab | Hard billing limits & exact token IDs |
+
+> **Why two accuracy tiers?** Real tokenizers (e.g. `claude` vs `gemini` vs `o200k`) genuinely disagree by 15%–40% on CJK, code, and JSON, so *any* single model-agnostic number hits an `~8%–16%` mathematical floor. Pass a 1-word family (`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, …) whenever you know the target model for **~1.3%–2.6%** accuracy, or call `tokens_range(text)` to see the exact `(low, median, high)` spread across 10 frontier families.
 
 ## Why Tocolo Light
 
-- **Drop-in replacement for `chars / 4`**: Call `tokens(text)` with zero
-  arguments to score against the model-agnostic `Universal` 10-frontier median
-  (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out `policy19/everyday`
-  vs **34.20%** for `chars / 4`, within ~0.89% of the cross-model Oracle floor;
-  **16.67%** Exact-19 / **16.76%** All-26 on longform vs **63.42%** for
-  `chars / 4`, running on a single **`192 KiB`** L2 core).
-- **Model-aware precision across all 26 families**: Pass any full model ID,
-  1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`,
-  `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`), or
-  `Estimator::for_model` / `--loose` to match future snapshots with automatic
+- **Model-aware precision across all 26 families (`1.3%–2.6%` WAPE)**: Pass any
+  full model ID, 1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`,
+  `"qwen"`, `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`),
+  or `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
+- **Sub-200 KiB drop-in replacement for `chars / 4`**: Call `tokens(text)` with
+  zero arguments (or import `tocolo-light/universal` at **`310.5 KiB` raw /
+  `190.8 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
+  10-frontier median (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
+  `policy19/everyday` vs **34.20%** for `chars / 4`, within ~0.89% of the
+  theoretical cross-model Oracle floor, on a single **`192 KiB`** L2 core).
 - **L2-resident unified architecture (`TLV3` v5)**: 192 KiB active long-text
   working set (`Pair2 + Tagged Four64` with collision-free 32-bit Fibonacci
   hashing), compact short-text precision (`Words128K` + co-adapted `ShortTri32`
@@ -70,16 +81,17 @@ with zero arguments via `Universal`, versus **34.2%** for `chars / 4`).
 ### Rust
 
 ```rust
-use tocolo_light::{Estimator, Message, Mode, media, tokens};
+use tocolo_light::{Estimator, Message, Mode, media, tokens, tokens_range};
 
-// Zero-argument drop-in replacement for chars / 4 (model-agnostic Universal):
-let quick = tokens("hello world");
-
-// Model-aware estimation (accepts full IDs, 1-word shorthands, or for_model):
+// 1. Model-aware estimation (~1.3%–2.6% WAPE; accepts full IDs or 1-word shorthands):
 let counter = Estimator::new("claude")?;
 let result = counter.estimate("hello world");
 assert_eq!(result.method, "tocolo-light-v3");
 let prefix = counter.truncate("The quick brown fox jumps over the lazy dog.", 4);
+
+// 2. Model-agnostic drop-in for chars / 4 (~8.9% WAPE) + cross-model spread:
+let quick = tokens("hello world");
+let spread = tokens_range("hello world 中文🚀"); // (low, median, high) across 10 frontier families
 
 // Zero-alloc streaming + O(1) resume from a known raw-prefix token count:
 let mut stream = counter.stream();
@@ -136,20 +148,25 @@ tocolo-light --v1 --model gpt-4o --json 'hello world'
 ```python
 import tocolo_light as tl
 
-tl.tokens("hello world")                                    # universal drop-in
-est = tl.Estimator("claude")                                # 1-word shorthand
+est = tl.Estimator("claude")                                # ~1.3–2.6% WAPE (1-word shorthand)
+est.tokens("hello world")
 est.chat_tokens([{"role": "user", "content": "Hello!"}])    # chat framing
 st = est.resume("System prompt.\n", known_tokens=3)         # O(1) resume (70 ns/push in abi3)
-tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")  # 3000 image tokens
+tl.tokens("hello world")                                    # model-agnostic chars/4 drop-in (~8.9%)
+tl.tokens_range("hello world 中文🚀")                       # (low, median, high) across 10 models
+tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")  # 3000 image tokens (metadata-only)
 ```
 
 ```js
-import { Estimator, MediaEstimator, tokens } from "tocolo-light";
+import { Estimator, MediaEstimator, tokens, tokensRange } from "tocolo-light";
+// Or for 191 KiB gz9 edge bundles (Cloudflare Workers / Vercel Edge):
+// import { tokens } from "tocolo-light/universal";
 
-tokens("hello world");                                      // sync in Node & browsers!
-const est = new Estimator("claude");
+const est = new Estimator("claude");                        // ~1.3–2.6% WAPE, sync in Node & browsers!
 est.truncate(longText, 512);
 est.chatTokens([{ role: "user", content: "Hello!" }]);
+tokens("hello world");                                      // model-agnostic chars/4 drop-in (~8.9%)
+tokensRange("hello world 中文🚀");                          // { low, median, high } across 10 models
 new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", true);
 ```
 

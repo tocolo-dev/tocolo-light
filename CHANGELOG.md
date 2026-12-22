@@ -2,7 +2,7 @@
 
 All notable changes to Tocolo Light are documented in this file.
 
-## [0.1.0] — Unreleased Prototype
+## [0.1.0] — Initial Release Candidate
 
 ### Unified Engine (`tocolo-light-v3`, `TLV3` v5)
 - **All-26 + `Universal` L2-resident scorer (`TLV3` v5) & cross-architecture tuning**: `192 KiB` active long-text working set (`Pair2 + All-26 Tagged Four64` with `Mul32` `0x9e37_79b9` hashing across both `Four64` and `ShortTri32`, hoisted branchless `csel` + inline SWAR run detection, and `16 KiB` mid-band sampling in `Selective` / `24 KiB` in `Balanced` for heterogeneous `32–128 KiB` agent transcripts), 4-way SWAR `Words128K` with inline single-`u64` `Universal` counts (`256 KiB` shared `WORD_QUADS`), `ShortTri32`, single-buffer `GROUP=64` reads, `mix24` sampling above `128 KiB`, and architecture-aware `score_contiguous_pf` / `sample_blocks16` unrolling (`-69%` stack spills on 15-GPR `x86_64`, `-3.5%` long-text latency on ARM64).

@@ -137,7 +137,7 @@ footer {
   <div class="hero">
     <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
     <h1>Token estimation that beats <code>chars / 4</code> by 4×–15×, at nanosecond speed.</h1>
-    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive character heuristics. Offline, zero runtime allocations, 3.5 MiB Rust crate, 640 KiB edge WASM (<code>&lt;500 KiB</code> gz for Cloudflare Workers), 7.1 MiB full synchronous WASM, and bindings for 10 languages.</p>
+    <p class="lead">Tocolo Light sits in the sweet spot between full BPE tokenizers and naive <code>chars / 4</code>. Pass a model family (<code>"gpt"</code>, <code>"claude"</code>, <code>"gemini"</code>) for <strong>1.3%–2.6% WAPE</strong>, or use zero-arg <code>Universal</code> (<strong>191 KiB gz9</strong> edge WASM, 4 ms cold boot) as a drop-in for <code>chars / 4</code>. Offline, zero allocations, 10 languages.</p>
     <div class="actions">
       <a class="btn primary" href="./playground.html">Open 5-Tab Offline Playground</a>
       <a class="btn" href="#quickstart">Get Started</a>
@@ -160,6 +160,24 @@ footer {
         <button class="copy" id="copyBtn" type="button">Copy</button>
         <pre><code id="codeBlock"></code></pre>
       </div>
+    </div>
+  </section>
+
+  <section id="compare">
+    <h2>Where Tocolo Light sits</h2>
+    <p class="sub">Real tokenizers disagree by 15%–40% on CJK, code, and JSON. Tocolo Light gives you both tiers in one library: <strong>~1.3%–2.6%</strong> when you name a model family, and a <strong>191 KiB gz9</strong> model-agnostic drop-in when you don't.</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Approach</th><th>Everyday WAPE</th><th>Longform WAPE</th><th>Agent Overflows (5% margin)</th><th>Speed</th><th>Footprint</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>chars / 4</code></td><td class="num">34.2%</td><td class="num">63.4%</td><td class="num">High</td><td class="num">~5 ns</td><td class="num">0 B</td></tr>
+          <tr><td><strong><code>tocolo-light/universal</code></strong> (no model)</td><td class="num">8.89% (Ex19: 7.56%)</td><td class="num">16.76%</td><td class="num">Cross-model spread</td><td class="num">221 ns · 4.1 ms WASM boot</td><td class="num">191 KiB gz9</td></tr>
+          <tr><td><strong><code>tocolo-light</code></strong> (model-aware, 26 fam.)</td><td class="num"><strong>2.59%</strong> (26/26 ≤5%)</td><td class="num"><strong>1.90%</strong></td><td class="num"><strong>0 / 49,438</strong></td><td class="num">258 ns / 2.36 µs</td><td class="num">3.5 MiB crate · 7.1 MiB WASM</td></tr>
+          <tr><td>Exact BPE (<code>tocolo</code> / <code>tiktoken</code>)</td><td class="num">0% (open vocabs)</td><td class="num">0% (open vocabs)</td><td class="num">0 (when local)</td><td class="num">5.5 µs / 770 µs (19×–337× slower)</td><td class="num">~4–10 MiB / vocab</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
@@ -207,12 +225,9 @@ footer {
 </footer>
 <script>
 const snippets = {
-  Rust: `use tocolo_light::{Estimator, Message, media, tokens};
+  Rust: `use tocolo_light::{Estimator, Message, media, tokens, tokens_range};
 
-// Zero-arg universal drop-in replacement for chars / 4:
-let quick = tokens("hello world");
-
-// Model-aware estimation, O(1) stream resume, and chat messages:
+// Model-aware (~1.3%–2.6% WAPE), O(1) stream resume, and chat messages:
 let est = Estimator::new("claude")?;
 let count = est.tokens("The quick brown fox");
 let chat = est.chat_tokens([
@@ -220,13 +235,20 @@ let chat = est.chat_tokens([
     Message::new("user", "Explain BPE."),
 ]);
 
+// Model-agnostic chars / 4 drop-in (~8.9% WAPE) + 10-model spread:
+let quick = tokens("hello world");
+let spread = tokens_range("hello world 中文🚀");
+
 // 5-10 ns metadata-only multimodal accounting:
 let img = media::Profile::new("gpt-6-astra")?
     .count(media::Part::Image { width: 2048, height: 2048, detail: media::Detail::High })?;
 assert_eq!(img.image, 3000);`,
   Python: `import tocolo_light as tl
 
-# Zero-arg universal drop-in:
+# Model-aware (~1.3%–2.6% WAPE):
+est = tl.Estimator("claude")
+n = est.tokens("hello world")
+# Model-agnostic chars / 4 drop-in (~8.9% WAPE):
 quick = tl.tokens("hello world")
 
 # Model-aware + CPython abi3 accelerated streaming (70 ns/push):

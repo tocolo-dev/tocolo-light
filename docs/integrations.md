@@ -127,7 +127,63 @@ let opts = ChunkOptions::new(512).with_overlap(64).with_boundary(SplitBoundary::
 let chunks: Vec<&str> = est.chunks_with(markdown_document, opts).collect();
 ```
 
-## 6. CLI Workflows (Codebase Profiling, JSONL Datasets, Chunking, Prompt Auditing)
+## 6. Empirical 5% Context-Window Safety Guard (`0` False Fits Across 49,438 Agent Histories)
+
+On long-context agent transcripts (`fresh`, `shapes`, `confirm`), applying a **5%
+safety headroom** drove false-fit overflows (`FF@5%`) to **0 / 49,438** in
+default `Selective` mode:
+
+```python
+import tocolo_light as tl
+
+est = tl.Estimator("claude")
+safe_budget = int(200_000 * 0.95)  # 5% empirical headroom -> 0 overflows across 49,438 agent runs
+plan = est.fit_messages(messages, max_tokens=safe_budget, keep_leading=1)
+trimmed = messages[:plan.kept_leading] + messages[plan.drop_end:]
+```
+
+```ts
+import { Estimator } from "tocolo-light";
+
+const est = new Estimator("gpt-4o");
+const safeBudget = Math.floor(128_000 * 0.95);
+if (!est.fits(prompt, safeBudget)) {
+  prompt = est.truncate(prompt, safeBudget, "paragraph");
+}
+```
+
+## 7. Modern Agent & Edge Frameworks (Vercel AI SDK, Raw Provider SDKs, PydanticAI / LangGraph / Strands)
+
+### Vercel AI SDK / Next.js Edge / Cloudflare Workers (`191 KiB` gz9 WASM)
+
+```ts
+// Sub-200 KiB gzipped, synchronous (~4 ms cold boot), zero network calls:
+import { Estimator } from "tocolo-light/universal";
+
+const est = new Estimator();
+
+export function trimForEdge(messages: { role: string; content: string }[], limit = 16_000) {
+  const safeLimit = Math.floor(limit * 0.95);
+  const plan = est.fitMessages(messages, safeLimit, 1);
+  return [...messages.slice(0, plan.keptLeading), ...messages.slice(plan.dropEnd)];
+}
+```
+
+### Raw OpenAI / Anthropic / Gemini SDKs & Python Agent Loops (PydanticAI, LangGraph, Strands)
+
+```python
+import tocolo_light as tl
+
+def guard_request(model: str, messages: list[dict], tools: list[dict], context_limit: int) -> list[dict]:
+    # Never crashes on new model IDs — falls back to Universal if unrecognized:
+    est = tl.Estimator.for_model(model)
+    tool_budget = est.tools_tokens(tools)
+    safe_msg_budget = max(0, int(context_limit * 0.95) - tool_budget)
+    plan = est.fit_messages(messages, max_tokens=safe_msg_budget, keep_leading=1)
+    return messages[:plan.kept_leading] + messages[plan.drop_end:]
+```
+
+## 8. CLI Workflows (Codebase Profiling, JSONL Datasets, Chunking, Prompt Auditing)
 
 ```sh
 # Profile an entire codebase (skips .git, target, node_modules, binaries) & show top 10 files:

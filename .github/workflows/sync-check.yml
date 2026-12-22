@@ -1,0 +1,33 @@
+name: Catalog Sync Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      reference_repo:
+        description: "Upstream tocolo GitHub repository (owner/repo)"
+        required: false
+        default: "tocolo-dev/tocolo"
+      reference_ref:
+        description: "Git ref or tag in upstream tocolo"
+        required: false
+        default: "main"
+
+jobs:
+  sync-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check out upstream tocolo reference
+        continue-on-error: true
+        id: checkout_ref
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.reference_repo || 'tocolo-dev/tocolo' }}
+          ref: ${{ inputs.reference_ref || 'main' }}
+          path: target/reference
+      - name: Run catalog and media drift check
+        if: steps.checkout_ref.outcome == 'success'
+        run: python scripts/sync_check.py
