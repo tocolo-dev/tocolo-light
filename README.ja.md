@@ -10,12 +10,12 @@ UTF-8 テキスト、チャットメッセージ列、マルチモーダルメ�
 
 - **`chars / 4` のドロップイン代替**：引数なしの `tokens(text)` で主要 10 フロンティアモデルの中央値プロファイル `Universal` を利用できます。
 - **全 26 モデルファミリー対応＋短縮名ルーティング**：正式モデル ID、短縮名（`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"` 等）、未知のスナップショット名を安全に `universal` へフォールバックする `for_model` / `--loose` に対応。
-- **コンパクトな配布サイズ**：Rust クレートは圧縮時 **`3.8 MiB`**、全 26 ファミリー＋`Universal` 搭載のブラウザ WASM は **`7.21 MiB`**（V8 の 8 MiB 同期コンパイル制限未満のため、Node・ブラウザ両方で非同期初期化不要）。
-- **エージェント向け O(1) プリミティブ**：
-  - `Stream`（40 B）と O(1) **`Stream::resume`**（53 KiB プレフィックスを **1.7 ns** で再開、Python `abi3` では **70.5 ns/push**・`ctypes` 比 **12.4× 高速**）。
-  - `Fragment`（64 B 結合モノイド）：O(1) `join`（**25.0 ns**）、偶奇ゆらぎを抑える `averaged_tokens`（**26.8 ns**）、プロンプト差し替え `splice`（**64.1 ns**）。
-  - 単一パス O(budget) の `truncate` / `chunks` と O(1) 判定の `fits`。
-- **チャットメッセージ＆マルチモーダル推定**：ヒープ確保ゼロの `chat_tokens` と、解像度・再生時間・サンプルレートのみから 5–10 ns で計算する画像・音声・動画トークン推定（`MediaEstimator` / `media::Profile`）。
+- **コンパクトな配布サイズ＆エッジ WASM**：Rust クレートは圧縮時 **`3.8 MiB`**、全 26 ファミリー＋`Universal` のブラウザ WASM は **`7.21 MiB`**（V8 8 MiB 同期コンパイル制限未満）。エッジ向けの **`tocolo-light/universal`** は **`813.5 KiB`（gzip `671.8 KiB`、コールドスタート `7.73 ms`）** で Cloudflare Workers 無料枠（1 MiB 上限）に収まります。
+- **エージェント＆RAG 向けプリミティブ**：
+  - `Stream`（40 B）・`ByteStream`・O(1) **`Stream::resume`**（53 KiB プレフィックスを **1.7 ns** で再開；Python `abi3` で `tokens` **234 ns**、1,000 件バッチ **0.13 ms**）。
+  - `Fragment`（64 B 結合モノイド）：O(1) `join`（**25.0 ns**）、`averaged_tokens`（**26.8 ns**）、`splice`（**64.1 ns**）。
+  - 境界指定・オーバーラップ対応の `truncate` / `chunks`（`char` / `word` / `line` / `paragraph`）および 11 プロファイル単一パス `tokens_range`。
+- **チャット・ツール定義・ウィンドウ最適化＆マルチモーダル推定**：ゼロアロケーションの `chat_tokens`、`tools_tokens`、O(N) スライディングウィンドウ `fit_messages`、さらに 5–10 ns の画像・音声・動画メタデータ推定（`MediaEstimator` / `media::Profile`）。
 
 ## クイックスタート
 
@@ -61,9 +61,10 @@ console.log(est.chatTokens([{ role: "user", content: "要約してください" 
 
 ```sh
 tocolo-light 'こんにちは、世界！'
-tocolo-light --model claude --json 'こんにちは、世界！'
-tocolo-light --model gpt-4o --fits 4096 --file prompt.txt
-tocolo-light --model gpt-4o --truncate 512 --file doc.txt
+tocolo-light --dir src --top 10 -m claude
+tocolo-light --chunks 256 --overlap 32 --split word --file README.md
+tocolo-light --compare --file prompt.md
+tocolo-light --chat -m claude --json --file request.json
 ```
 
 ## ホールドアウト評価結果（`policy19`）

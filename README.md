@@ -194,6 +194,7 @@ predated `tocolo`'s Dec 19 `grok.rs` CJK/code update.*
   - [docs/benchmarks.md](docs/benchmarks.md) — Hardware timings, startup cost, and peer comparisons
   - [docs/releasing.md](docs/releasing.md) — Packaging, verification matrix, and release workflow
   - [docs/research/README.md](docs/research/README.md) — Archived calibration lab studies and raw JSON logs
+  - [llms.txt](llms.txt) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 - **Legacy v1**: Still available under `tocolo_light::v1`, CLI `--v1`, C ABI
   `tocolo_light_v1_*`, and `V1Estimator` in every binding (and as a `~348 KiB`
   WASM build with `--no-default-features`).

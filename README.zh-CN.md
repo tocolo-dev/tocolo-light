@@ -10,12 +10,12 @@ Tocolo Light 定位于完整 BPE 分词器与 `字符数 / 4` 之间的最佳平
 
 - **零参数替代 `chars / 4`**：直接调用 `tokens(text)` 使用跨 10 大前沿模型中位数构造的 `Universal` 配置，对中文、日文、代码和混合文本同样准确。
 - **全 26 模型家族 + 简写路由**：支持完整模型 ID、单词简写（`"gpt"`、`"claude"`、`"gemini"`、`"qwen"`、`"deepseek"`、`"glm"`、`"kimi"` 等），以及自动回退到 `universal` 的宽松匹配（`for_model` / `--loose`）。
-- **极致体积与零延迟浏览器 WASM**：压缩后 Rust crate 仅 **`3.8 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.21 MiB`**（低于 V8 主线程 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）。
-- **面向 Agent 的 O(1) 增量能力**：
-  - `Stream`（40 字节状态）与 O(1) **`Stream::resume`**（53 KiB 前缀仅 **1.7 ns** 恢复；Python `abi3` 仅 **70.5 ns/push**，较 `ctypes` 快 **12.4×**）。
-  - `Fragment`（64 字节可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 中间替换 `splice`（**64.1 ns**）。
-  - 单遍 O(budget) 截断 `truncate` 与分块 `chunks`。
-- **对话消息与多模态元数据估算**：零分配 `chat_tokens`（自动计入各模型家族对话模板开销），以及 5–10 ns 仅基于尺寸/时长/采样率的图片、音频、视频 Token 计算（`MediaEstimator` / `media::Profile`）。
+- **极致体积与同步边缘 WASM**：压缩后 Rust crate 仅 **`3.8 MiB`**；完整 26 家族 + `Universal` 的浏览器 WASM 仅 **`7.21 MiB`**（低于 V8 8 MiB 同步编译上限，Node 与浏览器均可同步初始化）；边缘专用 **`tocolo-light/universal`** 仅 **`813.5 KiB`（gzip 后 `671.8 KiB`，冷启动 `7.73 ms`）**，可直接部署到 Cloudflare Workers 免费版（1 MiB 上限）。
+- **面向 Agent 与 RAG 的 O(1) 增量能力**：
+  - `Stream`（40 B）+ `ByteStream`（任意 UTF-8 字节流）+ O(1) **`Stream::resume`**（53 KiB 前缀 **1.7 ns** 恢复；Python `abi3` 单次 `tokens` 仅 **234 ns**，批量 1,000 条仅 **0.13 ms**）。
+  - `Fragment`（64 B 可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 替换 `splice`（**64.1 ns**）。
+  - 单遍 O(budget) 边界感知截断与重叠分块（`char` / `word` / `line` / `paragraph` + `overlap`）与单遍 11 家族区间估算 `tokens_range`。
+- **对话、工具 Schema、滑窗裁剪与多模态元数据估算**：零分配 `chat_tokens`、`tools_tokens`、`fit_messages`（O(N) 保留系统提示并裁剪最早轮次），以及 5–10 ns 的图片、音频、视频 Token 计算（`MediaEstimator` / `media::Profile`）。
 
 ## 快速上手
 
@@ -61,9 +61,10 @@ console.log(est.chatTokens([{ role: "user", content: "介绍一下注意力机�
 
 ```sh
 tocolo-light '你好，世界！'
-tocolo-light --model qwen --json '深度学习'
-tocolo-light --model deepseek --fits 4096 --file prompt.txt
-tocolo-light --model claude --truncate 512 --file doc.md
+tocolo-light --dir src --top 10 -m qwen                # 代码库 Token 统计
+tocolo-light --chunks 256 --overlap 32 --split word --file README.md
+tocolo-light --compare --file prompt.md                # 10 大模型横向对比
+tocolo-light --chat -m deepseek --json --file req.json # 对话 + tools JSON
 ```
 
 ## 独立盲测基准（`policy19`）

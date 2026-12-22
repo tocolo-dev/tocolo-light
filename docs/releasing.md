@@ -14,14 +14,18 @@ The Rust workspace has no third-party dependencies.
 export CARGO_NET_OFFLINE=true
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo clippy --no-default-features --all-targets --locked --offline -- -D warnings
+cargo clippy --lib --no-default-features --features universal-only --locked --offline -- -D warnings
 cargo test --workspace --locked --offline
 cargo test --no-default-features --locked --offline
+cargo test --lib --no-default-features --features universal-only --locked --offline
 cargo test --examples --locked --offline
 cargo test --workspace --locked --offline --release
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-light
 cargo check --target wasm32-unknown-unknown --lib --locked --offline
 python3 scripts/headers.py --check
 python3 scripts/check_links.py
+python3 scripts/sync_check.py --strict   # when upstream tocolo checkout is present
 cargo package --locked --offline -p tocolo-light
 python3 scripts/test_crate.py
 ```
@@ -53,10 +57,14 @@ python3 scripts/test_bindings.py jvm dotnet browser
 python3 scripts/package_extra.py
 ```
 
-The `--abi3` option requires standard CPython headers and a C compiler on
-macOS or Linux. Omit it for just the portable Python binding. Test both
-wheels on the supported versions and confirm a clean install selects the
-right build. This host ran the same contract on CPython 3.10 through 3.14
+The `--abi3` option compiles [accelerator.c](../bindings/python/accelerator.c)
+against CPython 3.10+ headers on macOS, Linux (`manylinux_2_28`), and Windows
+MSVC. Omit it for just the portable Python binding. The native ZIP also bundles
+relocatable `lib/pkgconfig/tocolo-light.pc` and
+`lib/cmake/TocoloLight/TocoloLightConfig.cmake`, and a Homebrew formula template
+lives in [packaging/homebrew/tocolo-light.rb](../packaging/homebrew/tocolo-light.rb).
+Test both wheels on the supported versions and confirm a clean install selects
+the right build. This host ran the same contract on CPython 3.10 through 3.14
 and tested the portable wheel with free-threaded 3.14.
 
 The package tests use temporary directories, an isolated Python environment

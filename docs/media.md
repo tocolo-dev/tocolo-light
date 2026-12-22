@@ -19,11 +19,25 @@ per-family chat-template overhead:
 | `mistral*` | 2 | 1 | 2 | `[INST] ... [/INST]` |
 
 - Empty message lists always return `0` tokens (no reply primer added).
-- Framing totals exclude hidden provider system prompts, JSON tool/function
-  schemas, and multimodal attachments.
+- Framing totals exclude hidden provider system prompts and multimodal
+  attachments; count tool schemas with `tools_tokens` or combine messages,
+  tools, and media parts via `request_tokens` (or CLI `--chat`, which scores
+  OpenAI/Anthropic `"tools"` arrays automatically).
 - Available natively in Rust (`Estimator::chat_tokens`, `chat_estimate`,
-  `chat_overhead`), C ABI (`tocolo_light_v3_chat_overhead`), and all 9 language
-  bindings (`chat_tokens` / `chatTokens` / `ChatTokens`).
+  `chat_overhead`, `tools_tokens`, `fit_messages`, `request_tokens`), C ABI
+  (`tocolo_light_v3_chat_overhead`, `tocolo_light_v3_tool_overhead`), and all
+  language bindings.
+
+## Tool Schemas & Sliding-Window Context Fitting
+
+- `tools_tokens` (`method = "tocolo-light-tools-v1"`) adds per-family schema
+  overhead (`ToolOverhead { base, per_tool }`, e.g. `16 + 8/tool` for OpenAI/
+  universal, `24 + 12/tool` for Claude, `12 + 6/tool` for Gemini) to each
+  tool's `name`, `description`, and serialized JSON parameter schema.
+- `fit_messages(messages, max_tokens, keep_leading)` returns a zero-alloc
+  `FitPlan { kept_leading, drop_start, drop_end, dropped_count, kept_count,
+  total_tokens }` in a single O(N) pass, evicting the oldest non-leading turns
+  until the conversation fits within `max_tokens`.
 
 ## Metadata-Only Multimodal Accounting (`tocolo_light::media`)
 

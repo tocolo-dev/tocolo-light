@@ -10,12 +10,12 @@ UTF-8 텍스트, 채팅 메시지 목록, 멀티모달 메타데이터를 위한
 
 - **`chars / 4`의 드롭인 대체**: 인자 없이 `tokens(text)`를 호출하면 주요 10개 프론티어 모델의 중앙값 프로파일 `Universal`을 바로 사용합니다.
 - **26개 모델 패밀리 + 단축명 라우팅**: 전체 모델 ID, 1단어 단축명(`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"` 등), 미등록 스냅샷을 안전하게 `universal`로 폴백하는 `for_model` / `--loose`를 지원합니다.
-- **작은 배포 크기와 동기식 브라우저 WASM**: 압축 Rust 크레이트 **`3.8 MiB`**, 전체 26개 패밀리 + `Universal`을 담은 브라우저 WASM **`7.21 MiB`**(V8 메인 스레드 8 MiB 동기 컴파일 상한 미만으로 Node와 브라우저 모두 비동기 초기화 불필요).
-- **에이전트 워크로드를 위한 O(1) 프리미티브**:
-  - `Stream`(40 B) 및 O(1) **`Stream::resume`**(53 KiB 프리픽스 **1.7 ns** 재개; Python `abi3`에서 **70.5 ns/push**, `ctypes` 대비 **12.4×** 빠름).
-  - `Fragment`(64 B 결합 모노이드): O(1) `join`(**25.0 ns**), 패리티 안정화 `averaged_tokens`(**26.8 ns**), 53 KiB 프롬프트 `splice`(**64.1 ns**).
-  - 단일 패스 O(budget) `truncate` / `chunks` 및 O(1) `fits` 검사.
-- **채팅 메시지 및 멀티모달 메타데이터 추정**: 힙 할당 없는 `chat_tokens`와 해상도·재생 시간·샘플레이트만으로 5–10 ns 내에 계산하는 이미지·오디오·비디오 토큰 계산(`MediaEstimator` / `media::Profile`).
+- **작은 배포 크기와 초경량 엣지 WASM**: 압축 Rust 크레이트 **`3.8 MiB`**, 전체 26개 패밀리 + `Universal` 브라우저 WASM **`7.21 MiB`**(V8 8 MiB 동기 컴파일 상한 미만). 엣지 전용 **`tocolo-light/universal`** 은 **`813.5 KiB` (gzip `671.8 KiB`, 콜드 스타트 `7.73 ms`)** 로 Cloudflare Workers 무료 티어(1 MiB)에 바로 들어갑니다.
+- **에이전트·RAG 프리미티브**:
+  - `Stream`(40 B) + `ByteStream` + O(1) **`Stream::resume`**(53 KiB 프리픽스 **1.7 ns** 재개; Python `abi3`에서 `tokens` **234 ns**, 1,000건 배치 **0.13 ms**).
+  - `Fragment`(64 B 결합 모노이드): O(1) `join`(**25.0 ns**), `averaged_tokens`(**26.8 ns**), `splice`(**64.1 ns**).
+  - 경계 인식(`char`/`word`/`line`/`paragraph`) + 오버랩 RAG `chunks` 및 11개 프로파일 단일 패스 `tokens_range`.
+- **채팅·도구 스키마·컨텍스트 창 관리 및 멀티모달 메타데이터**: 힙 할당 없는 `chat_tokens`, `tools_tokens`, O(N) 슬라이딩 윈도우 `fit_messages`, 5–10 ns 이미지·오디오·비디오 메타데이터 계산(`MediaEstimator` / `media::Profile`).
 
 ## 빠른 시작
 
@@ -61,9 +61,10 @@ console.log(est.chatTokens([{ role: "user", content: "요약해 주세요" }]));
 
 ```sh
 tocolo-light '안녕하세요, 세계!'
-tocolo-light --model claude --json '안녕하세요'
-tocolo-light --model gpt-4o --fits 4096 --file prompt.txt
-tocolo-light --model gpt-4o --truncate 512 --file doc.md
+tocolo-light --dir src --top 10 -m claude
+tocolo-light --chunks 256 --overlap 32 --split word --file README.md
+tocolo-light --compare --file prompt.md
+tocolo-light --chat -m claude --json --file request.json
 ```
 
 ## 블라인드 홀드아웃 벤치마크 (`policy19`)

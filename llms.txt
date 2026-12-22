@@ -1,0 +1,59 @@
+# Tocolo Light
+
+> MIT-licensed, `#![no_std]`, `#![forbid(unsafe_code)]`, zero-dependency offline library for model-aware and model-agnostic (`Universal`) token estimation, O(1) streaming & prompt splicing, boundary-aware RAG chunking, chat/tool framing, and metadata-only multimodal token accounting across Rust, Python, JS/TS/WASM, C, C++17, Go, Swift, Ruby, Java/Kotlin, C#/.NET, and CLI.
+
+## Core Facts & Boundaries
+
+- **When to use Tocolo Light**: Whenever you want a fast, offline, zero-dependency replacement for `chars / 4` or heavy BPE tokenizers (19x–337x faster than exact BPE; 1.2%–2.8% WAPE across all 26 families; 8.87% WAPE with zero arguments via `Universal` vs 34.2% for `chars / 4`).
+- **When to use full Tocolo instead**: Hard context limits, strict billing, exact token IDs/spans, or provider-specific structured request/pricing rules.
+- **Zero runtime heap allocations on counting paths**; zero network access; zero tokenizer files; zero credentials; zero third-party Rust dependencies.
+- **Distribution footprints**:
+  - Rust `.crate`: `3.8 MiB` compressed (`7.6 MiB` unpacked).
+  - Full npm/browser WASM (`tocolo-light`): `7.21 MiB` (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
+  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `813.5 KiB` raw / `671.8 KiB` gz9 (`7.73 ms` Node cold start; fits Cloudflare Workers Free Tier's `1 MiB` compressed cap).
+  - Slim `v1`-only WASM (`--no-default-features`): `~348 KiB`.
+
+## Rust API (`tocolo_light`)
+
+- **Top-level helpers**: `tokens(text)`, `estimate(text)`, `tokens_range(text)` (L2-friendly single-pass 11-profile `TokenRange { low, median, high }`), `tokens_range_with_mode(text, mode)`.
+- **Construction**: `Estimator::universal()`, `Estimator::new(model)` (exact catalog IDs, 1-word shorthands `"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"`, `"cohere"`, `"universal"`, `"auto"`), `Estimator::for_model(model)` (never-fail loose matcher with `Universal` fallback).
+- **Modes**: `Mode::Selective` (default), `Mode::Balanced`, `Mode::Fast`, `Mode::Tiny`, `Mode::Full` (matches `Stream` & `Fragment` bit-for-bit).
+- **Budget & RAG chunking**: `fits(text, max)`, `prefix_within_tokens(text, max)`, `prefix_within_tokens_at(text, max, SplitBoundary)`, `truncate(text, max)`, `truncate_at(text, max, SplitBoundary)`, `chunks(text, max)`, `chunks_with(text, ChunkOptions::new(max).with_overlap(ov).with_boundary(b))` (`SplitBoundary::{Char, Word, Line, Paragraph}`).
+- **O(1) Streaming & Splicing**: `Stream` (40 B, `push`, `resume`, `tokens`, `core::fmt::Write`), `ByteStream` (`push_bytes` with 3-byte carry buffer & atomic UTF-8 error rollback, `finish`, `core::fmt::Write`), `Fragment` (64 B associative monoid: `prepare`, `join`, `splice`, `tokens`, `averaged_tokens`).
+- **Chat, Tools & Media**: `Message`, `chat_tokens`, `chat_estimate`, `Tool`, `tools_tokens`, `fit_messages(messages, max_tokens, keep_leading)` -> `FitPlan`, `request_tokens`, and `media::Profile::new(specific_model_id)?.count(media::Part::{Image, Audio, Video})`.
+- **Legacy v1**: `tocolo_light::v1::*` (100% parity with frozen 66-case `tests/contract.tsv`).
+
+## Python (`tocolo_light`)
+
+- Install/build: `python3 scripts/package.py --only python --abi3` (CPython 3.10+ `abi3` accelerator on macOS, Linux `manylinux_2_28`, Windows MSVC + portable `ctypes` wheel).
+- API: `tokens`, `estimate`, `tokens_batch`, `tokens_range`, `families`, `Estimator`, `Estimator.for_model`, `Stream` (`push`, `push_bytes`, `resume`, `finish`), `Fragment`, `MediaEstimator`, `V1Estimator`.
+- Estimator methods: `tokens`, `estimate`, `tokens_batch`, `fits`, `prefix_within_tokens(..., boundary=)`, `truncate(..., boundary=)`, `chunks(..., overlap_tokens=, boundary=)`, `chat_tokens`, `chat_estimate`, `tools_tokens`, `fit_messages`.
+
+## JavaScript / TypeScript (`tocolo-light` & `tocolo-light/universal`)
+
+- Full package: `import { Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, families } from "tocolo-light";` (CJS: `require("tocolo-light")`; browser: `tocolo-light/browser`).
+- Sub-1 MiB edge bundle (`universal.d.ts`): `import { Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families } from "tocolo-light/universal";`.
+
+## C ABI & Other Bindings
+
+- C header: [bindings/include/tocolo_light.h](bindings/include/tocolo_light.h) (ABI version 1; synced copies in Go/Swift; relocatable `pkg-config` & CMake config bundled in native release ZIP).
+- Bindings: C++17 ([bindings/cpp/tocolo_light.hpp](bindings/cpp/tocolo_light.hpp)), Go ([bindings/go/light.go](bindings/go/light.go)), Swift ([bindings/swift/Sources/TocoloLight/Estimator.swift](bindings/swift/Sources/TocoloLight/Estimator.swift)), Ruby ([bindings/ruby/lib/tocolo_light.rb](bindings/ruby/lib/tocolo_light.rb)), Java/Kotlin ([bindings/jvm/src/main/java/tocolo/light/Estimator.java](bindings/jvm/src/main/java/tocolo/light/Estimator.java)), C#/.NET ([bindings/dotnet/Estimator.cs](bindings/dotnet/Estimator.cs)).
+
+## CLI (`tocolo-light`)
+
+- Basic: `tocolo-light 'text'`, `tocolo-light -m claude --json --file prompt.txt`
+- Codebase & datasets: `--dir PATH`, repeatable `--file PATH`, `--top N`, `--lines`, `--jsonl`
+- Chunking & budget: `--fits N`, `--truncate N`, `--chunks MAX [--overlap N] [--split char|word|line|paragraph]`
+- Analysis: `--compare`, `--range`, `--chat` (auto-scores OpenAI/Anthropic `"tools"`), `--media image:WxH:detail | audio:frames:rate | video:WxH:ms:detail[:sound]`, `--loose`, `--families`, `--v1`
+
+## Documentation Index
+
+- [README.md](README.md) — Overview, quickstarts, and held-out benchmark summary
+- [docs/v3.md](docs/v3.md) — Unified engine architecture, tables, and Cargo features
+- [docs/accuracy.md](docs/accuracy.md) — Held-out `policy19` & agent-panel WAPE
+- [docs/benchmarks.md](docs/benchmarks.md) — Rust, Node/Edge WASM, and Python `abi3` timings
+- [docs/models.md](docs/models.md) — All 26 calibrated profiles, shorthands, and routing
+- [docs/bindings.md](docs/bindings.md) — All 10 language bindings, `pkg-config`, CMake, Homebrew
+- [docs/integrations.md](docs/integrations.md) — OpenAI, Anthropic, Cloudflare Workers, RAG, and CLI recipes
+- [docs/media.md](docs/media.md) — Chat framing, tool schemas, `fit_messages`, and multimodal rules
+- [docs/releasing.md](docs/releasing.md) — Verification matrix and release packaging
