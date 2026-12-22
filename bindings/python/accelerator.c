@@ -216,8 +216,8 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
 
 static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
     (void)module;
-    if (nargs != 3 && nargs != 4)
-        return PyErr_Format(PyExc_TypeError, "Expected three or four arguments");
+    if (nargs < 3 || nargs > 5)
+        return PyErr_Format(PyExc_TypeError, "Expected three to five arguments");
     long family = PyLong_AsLong(args[0]);
     if (family == -1 && PyErr_Occurred()) return NULL;
     if (family < 0 || family > UINT8_MAX)
@@ -225,7 +225,7 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     unsigned long long max_tokens = PyLong_AsUnsignedLongLong(args[2]);
     if (max_tokens == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
     long boundary = 0;
-    if (nargs == 4) {
+    if (nargs >= 4) {
         boundary = PyLong_AsLong(args[3]);
         if (boundary == -1 && PyErr_Occurred()) return NULL;
         if (boundary < 0 || boundary > TOCOLO_LIGHT_SPLIT_PARAGRAPH)
@@ -237,30 +237,42 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     int trusted;
     if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
 
+    Py_ssize_t start = 0;
+    if (nargs == 5) {
+        start = PyLong_AsSsize_t(args[4]);
+        if (start == -1 && PyErr_Occurred()) return NULL;
+        if (start < 0 || start > size)
+            return PyErr_Format(PyExc_ValueError, "Start offset out of range");
+        if (trusted && start > 0 && start < size && (((unsigned char)data[start] & 0xc0) == 0x80))
+            return PyErr_Format(PyExc_ValueError, "Start offset is not a UTF-8 boundary");
+    }
+    const uint8_t *ptr = (const uint8_t *)(data + start);
+    size_t rem = (size_t)(size - start);
+
     uint64_t cut = 0;
     int status;
     if (trusted) {
-        if (size > 16384 && max_tokens > 4096) {
+        if (rem > 16384 && max_tokens > 4096) {
             Py_BEGIN_ALLOW_THREADS
             status = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (int32_t)family, ptr, rem,
                 (uint64_t)max_tokens, (int32_t)boundary, &cut);
             Py_END_ALLOW_THREADS
         } else {
             status = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (int32_t)family, ptr, rem,
                 (uint64_t)max_tokens, (int32_t)boundary, &cut);
         }
     } else {
-        if (size > 16384) {
+        if (rem > 16384) {
             Py_BEGIN_ALLOW_THREADS
             status = tocolo_light_v3_prefix_within_tokens_at(
-                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (int32_t)family, ptr, rem,
                 (uint64_t)max_tokens, (int32_t)boundary, &cut);
             Py_END_ALLOW_THREADS
         } else {
             status = tocolo_light_v3_prefix_within_tokens_at(
-                (int32_t)family, (const uint8_t *)data, (size_t)size,
+                (int32_t)family, ptr, rem,
                 (uint64_t)max_tokens, (int32_t)boundary, &cut);
         }
     }
@@ -269,6 +281,120 @@ static PyObject *prefix_v3(PyObject *module, PyObject *const *args, Py_ssize_t n
     if (status != TOCOLO_LIGHT_OK)
         return PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
     return PyLong_FromUnsignedLongLong(cut);
+}
+
+static inline size_t utf8_floor(const uint8_t *buf, size_t p) {
+    while (p > 0 && (buf[p] & 0xc0) == 0x80) p--;
+    return p;
+}
+
+static inline size_t utf8_ceil(const uint8_t *buf, size_t len, size_t p) {
+    while (p < len && (buf[p] & 0xc0) == 0x80) p++;
+    return p;
+}
+
+static inline int is_ascii_ws(uint8_t c) {
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+// Compute chunk advance byte offset in [min_step, cut] for overlap_tokens > 0 directly
+// on the borrowed UTF-8 buffer of a Python str. Returns >= 0 on completion, or -(hi + 1)
+// when non-ASCII whitespace snapping requires Python's Unicode .isspace().
+static PyObject *overlap_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 6) return PyErr_Format(PyExc_TypeError, "Expected six arguments");
+    long family = PyLong_AsLong(args[0]);
+    if (family == -1 && PyErr_Occurred()) return NULL;
+    if (family < 0 || family > UINT8_MAX)
+        return PyErr_Format(PyExc_ValueError, "Invalid profile");
+    Py_ssize_t size;
+    const char *data;
+    int trusted;
+    if (extract_utf8(args[1], &data, &size, &trusted) < 0) return NULL;
+    if (!trusted) return PyErr_Format(PyExc_TypeError, "overlap_v3 expects a str");
+    Py_ssize_t start = PyLong_AsSsize_t(args[2]);
+    if (start == -1 && PyErr_Occurred()) return NULL;
+    Py_ssize_t cut_s = PyLong_AsSsize_t(args[3]);
+    if (cut_s == -1 && PyErr_Occurred()) return NULL;
+    unsigned long long eff_overlap = PyLong_AsUnsignedLongLong(args[4]);
+    if (eff_overlap == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+    long boundary = PyLong_AsLong(args[5]);
+    if (boundary == -1 && PyErr_Occurred()) return NULL;
+    if (start < 0 || cut_s <= 0 || start > size - cut_s)
+        return PyErr_Format(PyExc_ValueError, "Chunk slice out of range");
+    const uint8_t *buf = (const uint8_t *)(data + start);
+    size_t cut = (size_t)cut_s;
+    if ((start > 0 && (buf[0] & 0xc0) == 0x80) ||
+        (start + cut_s < size && (buf[cut] & 0xc0) == 0x80))
+        return PyErr_Format(PyExc_ValueError, "Chunk slice is not on UTF-8 boundaries");
+
+    uint8_t lead0 = buf[0];
+    size_t min_step = lead0 < 0x80 ? 1 : (lead0 < 0xe0 ? 2 : (lead0 < 0xf0 ? 3 : 4));
+    if (min_step > cut) min_step = cut;
+    size_t lo = min_step;
+    size_t ov_sz = eff_overlap < (unsigned long long)cut ? (size_t)eff_overlap : cut;
+    size_t hi = utf8_ceil(buf, cut, cut - ov_sz);
+    if (hi < min_step) hi = min_step;
+    size_t step = ov_sz <= (SIZE_MAX / 3) ? ov_sz * 3 : cut;
+    if (step < 32) step = 32;
+
+    tocolo_light_result res;
+    while (hi > lo) {
+        size_t raw = hi > step ? hi - step : 0;
+        size_t cand = utf8_floor(buf, raw);
+        if (cand < lo) cand = lo;
+        if (cand >= hi) break;
+        int st = tocolo_light_v3_estimate_valid_utf8(
+            (int32_t)family, TOCOLO_LIGHT_FULL, buf + cand, cut - cand, &res);
+        if (st != TOCOLO_LIGHT_OK)
+            return PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", st);
+        if (res.tokens <= eff_overlap) {
+            hi = cand;
+            if (hi == lo) break;
+            step = step <= (SIZE_MAX / 2) ? step * 2 : cut;
+        } else {
+            lo = utf8_ceil(buf, cut, cand + 1);
+            break;
+        }
+    }
+    while (lo < hi) {
+        size_t raw_mid = lo + ((hi - lo) >> 1);
+        size_t mid = utf8_floor(buf, raw_mid);
+        if (mid < lo) mid = utf8_ceil(buf, cut, raw_mid);
+        if (mid >= hi) break;
+        int st = tocolo_light_v3_estimate_valid_utf8(
+            (int32_t)family, TOCOLO_LIGHT_FULL, buf + mid, cut - mid, &res);
+        if (st != TOCOLO_LIGHT_OK)
+            return PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", st);
+        if (res.tokens <= eff_overlap) {
+            hi = mid;
+        } else {
+            lo = utf8_ceil(buf, cut, mid + 1);
+        }
+    }
+    size_t next_start = hi;
+    if (next_start < cut && boundary != TOCOLO_LIGHT_SPLIT_CHAR) {
+        uint8_t prev = buf[next_start - 1];
+        if (prev >= 0x80) return PyLong_FromSsize_t(-(Py_ssize_t)next_start - 1);
+        if (!is_ascii_ws(prev)) {
+            size_t ws = next_start;
+            while (ws < cut) {
+                uint8_t c = buf[ws];
+                if (c >= 0x80) return PyLong_FromSsize_t(-(Py_ssize_t)next_start - 1);
+                if (is_ascii_ws(c)) break;
+                ws++;
+            }
+            while (ws < cut) {
+                uint8_t c = buf[ws];
+                if (c >= 0x80) return PyLong_FromSsize_t(-(Py_ssize_t)next_start - 1);
+                if (!is_ascii_ws(c)) break;
+                ws++;
+            }
+            if (ws < cut) next_start = ws;
+        }
+    }
+    if (next_start < min_step) next_start = min_step;
+    return PyLong_FromSsize_t((Py_ssize_t)next_start);
 }
 
 static PyObject *stream_init(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
@@ -625,6 +751,8 @@ static PyMethodDef methods[] = {
      "Estimate tokens (v3) across an iterable of str or UTF-8 bytes."},
     {"prefix_v3", (PyCFunction)(void (*)(void))prefix_v3, METH_FASTCALL,
      "Find the UTF-8 byte length of the longest v3 prefix within max_tokens."},
+    {"overlap_v3", (PyCFunction)(void (*)(void))overlap_v3, METH_FASTCALL,
+     "Find the chunk overlap advance byte offset directly on a str UTF-8 buffer."},
     {"stream_init", (PyCFunction)(void (*)(void))stream_init, METH_FASTCALL,
      "Initialize a 40-byte stream state buffer."},
     {"stream_resume", (PyCFunction)(void (*)(void))stream_resume, METH_FASTCALL,

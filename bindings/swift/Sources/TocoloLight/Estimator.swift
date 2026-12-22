@@ -54,6 +54,66 @@ public func tokensRange(_ text: String, mode: Mode = .selective) throws -> Token
     }
 }
 
+public func tokensRangeBatch(_ texts: [String], mode: Mode = .selective) throws -> [TokenRange] {
+    if texts.isEmpty { return [] }
+    let tileCap = 256
+    let maxCopy = 4096
+    let maxBytes = 64 * 1024
+    var out: [TokenRange] = []
+    out.reserveCapacity(texts.count)
+    var buf: [UInt8] = []
+    buf.reserveCapacity(8192)
+    var offsets: [Int] = []
+    offsets.reserveCapacity(tileCap)
+    var lens: [Int] = []
+    lens.reserveCapacity(tileCap)
+    var ptrs: [UnsafePointer<UInt8>?] = Array(repeating: nil, count: tileCap)
+    var rawOut: [tocolo_light_token_range] = Array(repeating: tocolo_light_token_range(), count: tileCap)
+
+    func flush() throws {
+        let n = lens.count
+        if n == 0 { return }
+        let status: Int32 = buf.withUnsafeBufferPointer { bb in
+            if let base = bb.baseAddress {
+                for i in 0..<n {
+                    ptrs[i] = lens[i] == 0 ? nil : base.advanced(by: offsets[i])
+                }
+            } else {
+                for i in 0..<n { ptrs[i] = nil }
+            }
+            return tocolo_light_v3_tokens_range_batch_valid_utf8(
+                mode.rawValue, &ptrs, &lens, n, &rawOut)
+        }
+        buf.removeAll(keepingCapacity: true)
+        offsets.removeAll(keepingCapacity: true)
+        lens.removeAll(keepingCapacity: true)
+        guard status == 0 else { throw LightError.incompatibleLibrary }
+        for i in 0..<n {
+            out.append(TokenRange(low: rawOut[i].low, median: rawOut[i].median, high: rawOut[i].high))
+        }
+    }
+
+    for text in texts {
+        let byteLen = text.utf8.count
+        if byteLen > maxCopy {
+            try flush()
+            out.append(try tokensRange(text, mode: mode))
+            continue
+        }
+        if lens.count == tileCap || (!lens.isEmpty && buf.count + byteLen > maxBytes) {
+            try flush()
+        }
+        offsets.append(buf.count)
+        lens.append(byteLen)
+        if byteLen > 0 {
+            var s = text
+            s.withUTF8 { bytes in buf.append(contentsOf: bytes) }
+        }
+    }
+    try flush()
+    return out
+}
+
 public struct ChatOverhead: Sendable, Equatable {
     public let perMessage: UInt32
     public let perName: UInt32
@@ -169,28 +229,43 @@ public struct Estimator: Sendable {
     ) throws -> [String] {
         if maxTokens == 0 || text.isEmpty { return [] }
         let effOverlap = min(overlapTokens, maxTokens - 1)
-        var out: [String] = []
-        var rem = text[...]
-        while !rem.isEmpty {
-            let s = String(rem)
-            var cut = try prefixWithinTokens(s, maxTokens: maxTokens, boundary: boundary)
-            if cut == 0 {
-                cut = rem.first!.utf8.count
+        var copy = text
+        return try copy.withUTF8 { bytes in
+            guard let base = bytes.baseAddress else { return [] }
+            let total = bytes.count
+            var out: [String] = []
+            var pos = 0
+            while pos < total {
+                let remLen = total - pos
+                var rawCut: UInt64 = 0
+                let status = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                    id, base + pos, remLen, maxTokens, boundary.rawValue, &rawCut)
+                guard status == 0 else { throw LightError.incompatibleLibrary }
+                var cut = Int(rawCut)
+                if cut == 0 {
+                    let lead = bytes[pos]
+                    cut = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+                    if cut > remLen { cut = remLen }
+                }
+                out.append(String(decoding: UnsafeBufferPointer(start: base + pos, count: cut), as: UTF8.self))
+                if pos + cut >= total { break }
+                var step = cut
+                if effOverlap > 0 {
+                    var rawStep: UInt64 = 0
+                    let st2 = tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                        id, base + pos, cut, maxTokens - effOverlap, boundary.rawValue, &rawStep)
+                    guard st2 == 0 else { throw LightError.incompatibleLibrary }
+                    step = Int(rawStep)
+                    if step == 0 {
+                        let lead = bytes[pos]
+                        step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+                    }
+                    if step > cut { step = cut }
+                }
+                pos += step
             }
-            let endIdx = rem.utf8.index(rem.utf8.startIndex, offsetBy: cut)
-            let piece = String(rem[..<endIdx])
-            out.append(piece)
-            if endIdx >= rem.endIndex { break }
-            var step = cut
-            if effOverlap > 0 {
-                step = try prefixWithinTokens(piece, maxTokens: maxTokens - effOverlap, boundary: boundary)
-                if step == 0 { step = piece.first!.utf8.count }
-                if step > cut { step = cut }
-            }
-            let nextIdx = rem.utf8.index(rem.utf8.startIndex, offsetBy: step)
-            rem = rem[nextIdx...]
+            return out
         }
-        return out
     }
 
     public func stream() -> Stream {

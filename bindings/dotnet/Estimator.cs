@@ -139,10 +139,79 @@ public sealed class Estimator
 
     public static TokenRange TokensRange(string text, Mode mode = Mode.Selective)
     {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         byte[] input = Utf8.GetBytes(text);
         int status = Native.TokensRange(mode, input, (nuint)input.Length, out var raw);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return new TokenRange(raw.Low, raw.Median, raw.High);
+    }
+
+    public static TokenRange[] TokensRangeBatch(IEnumerable<string> texts, Mode mode = Mode.Selective)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        var outList = new List<TokenRange>();
+        const int tileCap = 256;
+        const int maxBytes = 1 << 20;
+        var buf = new byte[8192];
+        var offsets = new int[tileCap];
+        var lens = new nuint[tileCap];
+        var ptrs = new IntPtr[tileCap];
+        var rawOut = new Native.TokenRangeRaw[tileCap];
+        int tileCount = 0;
+        int bufPos = 0;
+
+        void Flush()
+        {
+            if (tileCount == 0) return;
+            GCHandle handle = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            try
+            {
+                IntPtr basePtr = handle.AddrOfPinnedObject();
+                for (int i = 0; i < tileCount; i++)
+                    ptrs[i] = lens[i] == 0 ? IntPtr.Zero : IntPtr.Add(basePtr, offsets[i]);
+                int status = Native.TokensRangeBatch(mode, ptrs, lens, (nuint)tileCount, rawOut);
+                if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+            }
+            finally
+            {
+                handle.Free();
+            }
+            for (int i = 0; i < tileCount; i++)
+                outList.Add(new TokenRange(rawOut[i].Low, rawOut[i].Median, rawOut[i].High));
+            tileCount = 0;
+            bufPos = 0;
+        }
+
+        foreach (var t in texts)
+        {
+            ArgumentNullException.ThrowIfNull(t);
+            int byteCount = Utf8.GetByteCount(t);
+            if (byteCount > maxBytes)
+            {
+                Flush();
+                outList.Add(TokensRange(t, mode));
+                continue;
+            }
+            if (tileCount == tileCap || (tileCount > 0 && bufPos + byteCount > maxBytes))
+                Flush();
+            if (bufPos + byteCount > buf.Length)
+            {
+                int nextCap = buf.Length;
+                while (nextCap < bufPos + byteCount) nextCap *= 2;
+                Array.Resize(ref buf, nextCap);
+            }
+            offsets[tileCount] = bufPos;
+            lens[tileCount] = (nuint)byteCount;
+            if (byteCount > 0)
+            {
+                Utf8.GetBytes(t, 0, t.Length, buf, bufPos);
+                bufPos += byteCount;
+            }
+            tileCount++;
+        }
+        Flush();
+        return outList.ToArray();
     }
 
     public string Truncate(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
@@ -160,36 +229,46 @@ public sealed class Estimator
         if (maxTokens == 0 || text.Length == 0) return outList;
         ulong effOverlap = overlapTokens < maxTokens ? overlapTokens : maxTokens - 1;
         byte[] full = Utf8.GetBytes(text);
-        int pos = 0;
-        while (pos < full.Length)
+        int total = full.Length;
+        GCHandle handle = GCHandle.Alloc(full, GCHandleType.Pinned);
+        try
         {
-            byte[] slice = pos == 0 ? full : full[pos..];
-            int status = Native.PrefixAt(_id, slice, (nuint)slice.Length, maxTokens, (int)boundary, out ulong cut);
-            if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
-            int n = checked((int)cut);
-            if (n == 0)
+            IntPtr basePtr = handle.AddrOfPinnedObject();
+            int pos = 0;
+            while (pos < total)
             {
-                byte lead = slice[0];
-                n = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
-                if (n > slice.Length) n = slice.Length;
-            }
-            outList.Add(Utf8.GetString(slice, 0, n));
-            if (pos + n >= full.Length) break;
-            int step = n;
-            if (effOverlap > 0)
-            {
-                byte[] piece = slice[..n];
-                status = Native.PrefixAt(_id, piece, (nuint)n, maxTokens - effOverlap, (int)boundary, out ulong adv);
+                int remLen = total - pos;
+                IntPtr ptr = IntPtr.Add(basePtr, pos);
+                int status = Native.PrefixAtPtr(_id, ptr, (nuint)remLen, maxTokens, (int)boundary, out ulong cut);
                 if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
-                step = checked((int)adv);
-                if (step == 0)
+                int n = checked((int)cut);
+                if (n == 0)
                 {
-                    byte lead = piece[0];
-                    step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                    byte lead = full[pos];
+                    n = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                    if (n > remLen) n = remLen;
                 }
-                if (step > n) step = n;
+                outList.Add(Utf8.GetString(full, pos, n));
+                if (pos + n >= total) break;
+                int step = n;
+                if (effOverlap > 0)
+                {
+                    status = Native.PrefixAtPtr(_id, ptr, (nuint)n, maxTokens - effOverlap, (int)boundary, out ulong adv);
+                    if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+                    step = checked((int)adv);
+                    if (step == 0)
+                    {
+                        byte lead = full[pos];
+                        step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                    }
+                    if (step > n) step = n;
+                }
+                pos += step;
             }
-            pos += step;
+        }
+        finally
+        {
+            handle.Free();
         }
         return outList;
     }
@@ -256,6 +335,9 @@ public sealed class Estimator
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int PrefixAt(int id, byte[] text, nuint length, ulong maxTokens, int boundary, out ulong outBytes);
 
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int PrefixAtPtr(int id, IntPtr text, nuint length, ulong maxTokens, int boundary, out ulong outBytes);
+
         [StructLayout(LayoutKind.Sequential)]
         public struct TokenRangeRaw
         {
@@ -266,6 +348,9 @@ public sealed class Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_tokens_range_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
         public static extern int TokensRange(Mode mode, byte[] text, nuint length, out TokenRangeRaw outRange);
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_tokens_range_batch_valid_utf8", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int TokensRangeBatch(Mode mode, [In] IntPtr[] data, [In] nuint[] lens, nuint count, [Out] TokenRangeRaw[] outRanges);
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_stream_init", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StreamInit(int id, byte[] state);

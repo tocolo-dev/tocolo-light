@@ -47,7 +47,9 @@ public final class Estimator {
         int tocolo_light_v3_tokens_batch_valid_utf8(int id, int mode, Pointer data, Pointer lens, SizeT count, long[] out);
         int tocolo_light_v3_prefix_within_tokens_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, long[] outBytes);
         int tocolo_light_v3_prefix_within_tokens_at_valid_utf8(int id, byte[] text, SizeT length, long maxTokens, int boundary, long[] outBytes);
+        int tocolo_light_v3_prefix_within_tokens_at_valid_utf8(int id, Pointer text, SizeT length, long maxTokens, int boundary, long[] outBytes);
         int tocolo_light_v3_tokens_range_valid_utf8(int mode, byte[] text, SizeT length, long[] outRange);
+        int tocolo_light_v3_tokens_range_batch_valid_utf8(int mode, Pointer data, Pointer lens, SizeT count, long[] outRanges);
         int tocolo_light_v3_stream_init(int id, byte[] state);
         int tocolo_light_v3_stream_resume_valid_utf8(int id, byte[] prefix, SizeT length, long knownTokens, byte[] outState);
         int tocolo_light_v3_stream_push_valid_utf8(byte[] state, byte[] text, SizeT length, long[] outTokens);
@@ -164,6 +166,90 @@ public final class Estimator {
         return new TokenRange(out[0], out[1], out[2]);
     }
 
+    public static TokenRange[] tokensRangeBatch(List<String> texts) {
+        return tokensRangeBatch(texts, Mode.SELECTIVE);
+    }
+
+    public static TokenRange[] tokensRangeBatch(List<String> texts, Mode mode) {
+        Objects.requireNonNull(texts);
+        Objects.requireNonNull(mode);
+        int total = texts.size();
+        TokenRange[] out = new TokenRange[total];
+        if (total == 0) return out;
+        final int tileCap = 256;
+        final int maxPayload = 1 << 20;
+        final int ptrSize = Native.POINTER_SIZE;
+        final int lenSize = Native.SIZE_T_SIZE;
+        Utf8[] tile = new Utf8[tileCap];
+        int tileStart = 0;
+        int tileCount = 0;
+        int tileBytes = 0;
+        for (int i = 0; i < total; i++) {
+            Utf8 u = encode(texts.get(i));
+            if (u.length() > maxPayload) {
+                if (tileCount > 0) {
+                    flushRangeBatchTile(mode, tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
+                    tileCount = 0;
+                    tileBytes = 0;
+                }
+                long[] single = new long[3];
+                int st = LIBRARY.tocolo_light_v3_tokens_range_valid_utf8(
+                    mode.code, u.data(), new SizeT(u.length()), single);
+                if (st != 0) throw new IllegalStateException("Tocolo Light returned " + st);
+                out[i] = new TokenRange(single[0], single[1], single[2]);
+                tileStart = i + 1;
+                continue;
+            }
+            if (tileCount == tileCap || (tileCount > 0 && tileBytes + u.length() > maxPayload)) {
+                flushRangeBatchTile(mode, tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
+                tileCount = 0;
+                tileBytes = 0;
+                tileStart = i;
+            }
+            if (tileCount == 0) tileStart = i;
+            tile[tileCount++] = u;
+            tileBytes += u.length();
+        }
+        if (tileCount > 0) {
+            flushRangeBatchTile(mode, tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
+        }
+        return out;
+    }
+
+    private static void flushRangeBatchTile(
+            Mode mode, Utf8[] tile, int count, int payloadBytes, int ptrSize, int lenSize,
+            TokenRange[] out, int outOffset) {
+        long ptrsBytes = (long) count * ptrSize;
+        long lensBytes = (long) count * lenSize;
+        long dataOff = ptrsBytes + lensBytes;
+        try (Memory mem = new Memory(Math.max(1L, dataOff + payloadBytes))) {
+            long pos = dataOff;
+            for (int i = 0; i < count; i++) {
+                Utf8 u = tile[i];
+                int len = u.length();
+                if (len > 0) {
+                    mem.write(pos, u.data(), 0, len);
+                    mem.setPointer((long) i * ptrSize, mem.share(pos, len));
+                    pos += len;
+                } else {
+                    mem.setPointer((long) i * ptrSize, Pointer.NULL);
+                }
+                if (lenSize == 8) {
+                    mem.setLong(ptrsBytes + (long) i * 8, len);
+                } else {
+                    mem.setInt(ptrsBytes + (long) i * 4, len);
+                }
+            }
+            long[] raw = new long[count * 3];
+            int status = LIBRARY.tocolo_light_v3_tokens_range_batch_valid_utf8(
+                mode.code, mem, mem.share(ptrsBytes, lensBytes), new SizeT(count), raw);
+            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            for (int i = 0; i < count; i++) {
+                out[outOffset + i] = new TokenRange(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]);
+            }
+        }
+    }
+
     public long[] tokensBatch(List<String> texts) {
         Objects.requireNonNull(texts);
         int total = texts.size();
@@ -270,36 +356,41 @@ public final class Estimator {
         if (maxTokens <= 0 || text.isEmpty()) return out;
         long effOverlap = Math.min(overlapTokens, maxTokens - 1);
         Utf8 full = encode(text);
-        int pos = 0;
+        int total = full.length();
+        byte[] raw = full.data();
         long[] cut = new long[1];
-        while (pos < full.length()) {
-            int remLen = full.length() - pos;
-            byte[] slice = pos == 0 ? full.data() : java.util.Arrays.copyOfRange(full.data(), pos, full.length());
-            int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                id, slice, new SizeT(remLen), maxTokens, boundary.code, cut);
-            if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
-            int n = Math.toIntExact(cut[0]);
-            if (n == 0) {
-                int lead = slice[0] & 0xff;
-                n = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
-                if (n > remLen) n = remLen;
-            }
-            out.add(new String(slice, 0, n, StandardCharsets.UTF_8));
-            if (pos + n >= full.length()) break;
-            int step = n;
-            if (effOverlap > 0) {
-                byte[] piece = java.util.Arrays.copyOfRange(slice, 0, n);
-                status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
-                    id, piece, new SizeT(n), maxTokens - effOverlap, boundary.code, cut);
+        try (Memory mem = new Memory(Math.max(1L, total))) {
+            mem.write(0, raw, 0, total);
+            int pos = 0;
+            while (pos < total) {
+                int remLen = total - pos;
+                Pointer slicePtr = pos == 0 ? mem : mem.share(pos, remLen);
+                int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                    id, slicePtr, new SizeT(remLen), maxTokens, boundary.code, cut);
                 if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
-                step = Math.toIntExact(cut[0]);
-                if (step == 0) {
-                    int lead = piece[0] & 0xff;
-                    step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                int n = Math.toIntExact(cut[0]);
+                if (n == 0) {
+                    int lead = raw[pos] & 0xff;
+                    n = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                    if (n > remLen) n = remLen;
                 }
-                if (step > n) step = n;
+                out.add(new String(raw, pos, n, StandardCharsets.UTF_8));
+                if (pos + n >= total) break;
+                int step = n;
+                if (effOverlap > 0) {
+                    Pointer piecePtr = mem.share(pos, n);
+                    status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                        id, piecePtr, new SizeT(n), maxTokens - effOverlap, boundary.code, cut);
+                    if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+                    step = Math.toIntExact(cut[0]);
+                    if (step == 0) {
+                        int lead = raw[pos] & 0xff;
+                        step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                    }
+                    if (step > n) step = n;
+                }
+                pos += step;
             }
-            pos += step;
         }
         return out;
     }

@@ -33,7 +33,10 @@ Three cache states are reported because table footprint matters in production:
 | `Fragment::join` (3-way composition) | **25.0 ns** | O(1) associative 64 B monoid |
 | `Fragment::averaged_tokens` | **26.8 ns** | Parity-invariant count |
 | `Fragment::splice` (53 KiB prompt edit) | **64.1 ns** | Swap middle section in O(1) |
-| `Estimator::truncate` (53 KiB -> 512 tokens) | **1.09 µs** | Single-pass O(budget) UTF-8 safe |
+| `Estimator::truncate` (56 KiB -> 512 tokens) | **621 ns** | Adaptive stride-16 `score_contiguous_pf` O(budget) UTF-8 safe |
+| `Estimator::chunks` (56 KiB -> 512 tok, ov=0) | **15.3 µs** | Zero-alloc iterator (`~3.7 GiB/s`) |
+| `Estimator::chunks_with` (56 KiB -> 512 tok, ov=64, Word) | **26.3 µs** | Single-pass reverse parity-split overlap (`~2.0×` faster than binary search) |
+| `ByteStream::push(&str)` (8×16 B mixed UTF-8) | **90.7 ns** | Direct UTF-8 fast path (`1.84×` faster, also accelerates `core::fmt::Write`) |
 | `media::Profile::count` (image/audio/video) | **5–10 ns** | Pure integer metadata math |
 
 ### Single-Pass 11-Profile `tokens_range` (Rust / C ABI, `Selective`)
@@ -60,8 +63,8 @@ payload (`Selective` mode):
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tocolo-light` (all 26 + universal + v1 + media) | `7.11 MiB` / `4.48 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`656.9 KiB` / `495.5 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.11 MiB` / `4.50 MiB` | 42.5 ms | **0.21–0.49 µs** | **0.23 ms** (4.3M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`651 KiB` / `496.6 KiB`** | **5.4–8.9 ms** (**~5×–7× faster**) | **0.27–0.48 µs** | **0.17 ms** (5.9M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
@@ -77,7 +80,8 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | `stream.push(2 KiB)` | 1,269 ns | **633 ns** | **2.0×** |
 | `stream.push(short)` | 876.5 ns | **70.5 ns** | **12.4×** |
 | `frag.join(b).averaged_tokens()` | 759.3 ns | **181.6 ns** | **4.2×** |
-| `chunks(20 KiB, max=256, overlap=32, word)` | 326.0 µs | **128.5 µs** | **2.5×** |
+| `chunks(56 KiB, max=512, overlap=64, word)` | — | **63.4 µs** | Zero-copy C `overlap_v3` (`2.24×–4.46×` vs `raw[pos:]`) |
+| `chat_tokens(50 messages)` | — | **19.3 µs** | Role-cached + `tokens_batch` (`3.74×` faster) |
 
 ### Multi-Language `tokens_batch` Throughput (2,000 Short Prompts, Apple Silicon)
 
@@ -91,26 +95,41 @@ Limited API (Apple Silicon arm64, Python 3.12):
 
 ### Batched 11-Profile `tokens_range_batch` (1,000 Prompts, Apple Silicon)
 
-Amortizes FFI/WASM boundary crossings and schedules tiles by length tier (`Selective` mode, 100% bit-exact with per-item `tokens_range`):
+Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` probing across 16–32 items and sweeps each of the 11 frontier profiles sequentially in L1D/L2 (`Selective` mode, 100% bit-exact with per-item `tokens_range`):
 
-| Binding | `short<=128B` Single → Batch | Speedup | `mixed_1k` Single → Batch | Speedup |
+| Binding | `short<=128B` Single → Batch | Speedup | `mixed/lines 1k` Single → Batch | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| **Rust** | `903 → 876 ns/item` | **1.03×** | `2,296 → 2,258 ns/item` | **1.02×** |
-| **Go (cgo)** | `722 → 679 ns/item` | **1.06×** | `2,315 → 2,249 ns/item` | **1.03×** |
-| **Python `abi3`** | `1,237 → 1,042 ns/item` | **1.19×** | `2,581 → 2,406 ns/item` | **1.07×** |
-| **Python `ctypes`** | `1,900 → 1,280 ns/item` | **1.48×** | `3,281 → 2,763 ns/item` | **1.19×** |
-| **Node v22 (WASM)** | `1,293 → 1,163 ns/item` | **1.11×** | `3,662 → 3,431 ns/item` | **1.07×** |
-| **Browser Chrome 159 (WASM)** | `1,400 → 1,200 ns/item` | **1.17×** | `3,500 → 3,300 ns/item` | **1.06×** |
+| **Rust** | `761 → 441 ns/item` (`40 ns/model`) | **1.73×** | `2,384 → 1,808 ns/item` | **1.32×** |
+| **Swift (C ABI)** | `528 → 365 ns/item` (`33 ns/model`) | **1.44×** | `2,167 → 1,856 ns/item` | **1.17×** |
+| **Go (cgo)** | `615 → 376 ns/item` (`34 ns/model`) | **1.64×** | `2,266 → 1,920 ns/item` | **1.18×** |
+| **Node v22 (WASM)** | `963 → 537 ns/item` (`49 ns/model`) | **1.79×** | `3,195 → 3,171 ns/item` | **1.01×** |
+| **Browser Chrome 159 (WASM)** | `952 → 641 ns/item` (`58 ns/model`) | **1.49×** | `3,233 → 3,300 ns/item` | **0.98×** |
+| **Python `abi3`** | `903 → 642 ns/item` (`58 ns/model`) | **1.41×** | `2,580 → 2,163 ns/item` | **1.19×** |
+| **JVM (Java/Kotlin JNA)** | `3,094 → 709 ns/item` (`64 ns/model`) | **4.37×** | `5,859 → 3,090 ns/item` | **1.90×** |
+| **Ruby (Fiddle)** | `2,076 → 884 ns/item` (`80 ns/model`) | **2.35×** | `3,405 → 2,390 ns/item` | **1.42×** |
+| **Python `ctypes`** | `2,016 → 987 ns/item` (`90 ns/model`) | **2.04×** | `3,270 → 2,501 ns/item` | **1.31×** |
+
+### Zero-Copy `O(N)` RAG Chunking & Batched Chat Across Bindings (`256 KiB` Doc, `max=512`)
+
+| Binding | `chunks` (`ov=0`) | `chunks` (`ov=64`, Word) | Notes |
+| --- | ---: | ---: | --- |
+| **Python `abi3`** | **94.8 µs** (`6.05×` faster) | **234.7 µs** (`4.46×` faster) | Offset `prefix_v3` + C `overlap_v3`; `chat_tokens(50)` **19.3 µs** (`3.74×`) |
+| **Go (cgo)** | **103.3 µs** (`2.97×` faster) | **200.0 µs** (`2.24×` faster) | Single `utf8.ValidString` + zero-copy `valid_utf8` slices |
+| **Swift (C ABI)** | **120.4 µs** (`3.20×` faster) | **225.5 µs** (`2.33×` faster) | Single `withUTF8` pointer arithmetic |
+| **Node v22 (WASM)** | **157.9 µs** (`7.42×` faster) | **397.5 µs** (`24.3×` faster) | Windowed WASM slices + in-WASM overlap; `truncate(56 KiB)` **1.5 µs** (`6.3×`); `chatTokens(50)` **7.0 µs** (`1.94×`) |
+| **Ruby (Fiddle)** | **164.1 µs** (`3.02×` faster) | **347.0 µs** (`2.39×` faster) | Single UTF-8 check + `Fiddle::Pointer + pos` |
+| **Browser Chrome 159 (WASM)** | **280.0 µs** | **510.0 µs** | Same windowed zero-copy WASM engine (`63.3 µs` on 56 KiB) |
+| **JVM (Java/Kotlin JNA)** | **864.3 µs** (`4.20×` faster) | **1.27 ms** (`2.71×` faster) | Single JNA `Memory` buffer + `mem.share(pos, rem)` |
 
 ## Distribution Footprints
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **3.4 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 4-way SWAR `Res16K+Err` + `Four64 Res32K+Shrink(100)` + `ShortTri32 Shrink(200)` + pre-paged `TLR1` `src/runs.bin`) |
+| Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 peel-deduplicated 4-way SWAR `Words128K` + `Four64 Res32K+Shrink(100)` + `ShortTri32 Shrink(200)` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
-| Full `v1 + v3` Browser/Node WASM | **7.11 MiB** (`4.48 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **656.9 KiB** (`495.5 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Full `v1 + v3` Browser/Node WASM | **7.11 MiB** (`4.50 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **651 KiB** (`496.6 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
 | Ultra-slim edge WASM (`--features universal-slim`) | **462.1 KiB** (`320.3 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–40%` faster on short/medium prompts |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 

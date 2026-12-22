@@ -95,6 +95,11 @@ public final class JavaContract {
         check(manyOut.length == many.size());
         for (int i = 0; i < many.size(); i++) check(manyOut[i] == est.tokens(many.get(i)));
         invalid(() -> est.tokensBatch(java.util.List.of("ok", "\ud800")));
+        check(Estimator.tokensRangeBatch(java.util.List.of()).length == 0);
+        Estimator.TokenRange[] rngMany = Estimator.tokensRangeBatch(many);
+        check(rngMany.length == many.size());
+        for (int i = 0; i < many.size(); i++) check(rngMany[i].equals(Estimator.tokensRange(many.get(i))));
+        invalid(() -> Estimator.tokensRangeBatch(java.util.List.of("ok", "\ud800")));
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }

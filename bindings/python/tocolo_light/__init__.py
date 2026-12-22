@@ -394,6 +394,16 @@ def _ctypes_count(
     return result, size
 
 
+_CHAT_OVERHEAD_CACHE: dict[int, tuple[int, int, int]] = {}
+_TOOL_OVERHEAD_CACHE: dict[int, tuple[int, int]] = {}
+
+
+def _utf8_byte_len(val: str | bytes) -> int:
+    if isinstance(val, bytes):
+        return len(val)
+    return len(val) if val.isascii() else len(str.encode(val))
+
+
 class Estimator:
     """Unified all-26 (+ universal) estimator (defaults to universal and selective mode)."""
 
@@ -580,6 +590,8 @@ class Estimator:
             return text[:cut]
         if cut == 0:
             return ""
+        if text.isascii():
+            return text if cut >= len(text) else text[:cut]
         raw = str.encode(text)
         if cut >= len(raw):
             return text
@@ -612,10 +624,161 @@ class Estimator:
             raise ValueError("boundary must be char, word, line, or paragraph")
         if max_tokens == 0 or not text:
             return
-        raw = str.encode(text)
-        pos = 0
-        total = len(raw)
+        b_id = _BOUNDARIES.index(boundary)
         eff_overlap = min(overlap_tokens, max(0, max_tokens - 1))
+        is_ascii = text.isascii()
+
+        if _accelerator is not None:
+            raw = None if is_ascii else str.encode(text)
+            total = len(text) if is_ascii else len(raw)
+            pos = 0
+            while pos < total:
+                cut = _accelerator.prefix_v3(self._id, text, max_tokens, b_id, pos)
+                if cut == 0:
+                    if is_ascii:
+                        cut = 1
+                    else:
+                        lead = raw[pos]
+                        cut = (
+                            1
+                            if lead < 0x80
+                            else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
+                        )
+                chunk_str = (
+                    text[pos : pos + cut]
+                    if is_ascii
+                    else raw[pos : pos + cut].decode("utf-8")
+                )
+                yield chunk_str
+                if pos + cut >= total:
+                    break
+                if eff_overlap == 0:
+                    pos += cut
+                    continue
+                step = _accelerator.overlap_v3(
+                    self._id, text, pos, cut, eff_overlap, b_id
+                )
+                if step < 0:
+                    # Non-ASCII whitespace boundary snap: finish in Unicode.
+                    hi_bytes = -step - 1
+                    prefix_str = (
+                        chunk_str[:hi_bytes]
+                        if is_ascii
+                        else raw[pos : pos + hi_bytes].decode("utf-8")
+                    )
+                    next_char = len(prefix_str)
+                    if next_char < len(chunk_str) and not chunk_str[next_char - 1].isspace():
+                        ws = next_char
+                        while ws < len(chunk_str) and not chunk_str[ws].isspace():
+                            ws += 1
+                        while ws < len(chunk_str) and chunk_str[ws].isspace():
+                            ws += 1
+                        if ws < len(chunk_str):
+                            next_char = ws
+                    step = len(chunk_str[: max(1, next_char)].encode("utf-8"))
+                pos += step
+            return
+
+        # Pure ctypes zero-copy O(N) path (borrows CPython's UTF-8 buffer directly).
+        raw = None if is_ascii else str.encode(text)
+        total = len(text) if is_ascii else len(raw)
+        pos = 0
+        cut_out = _c.c_uint64()
+        fn_at = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_at_valid_utf8", None)
+        fn_plain = getattr(_lib, "tocolo_light_v3_prefix_within_tokens_valid_utf8", None)
+        est_valid = getattr(_lib, "tocolo_light_v3_estimate_valid_utf8", None)
+        if _utf8 is not None and (fn_at is not None or fn_plain is not None):
+            length = _c.c_ssize_t()
+            base_ptr = _utf8(text, _c.byref(length))
+            total = length.value
+            res_out = _Output()
+            while pos < total:
+                rem = total - pos
+                if fn_at is not None:
+                    status = fn_at(
+                        self._id, base_ptr + pos, rem, max_tokens, b_id, _c.byref(cut_out)
+                    )
+                else:
+                    status = fn_plain(
+                        self._id, base_ptr + pos, rem, max_tokens, _c.byref(cut_out)
+                    )
+                if status:
+                    raise ValueError("Expected valid UTF-8 bytes")
+                cut = cut_out.value
+                if cut == 0:
+                    if is_ascii:
+                        cut = 1
+                    else:
+                        lead = raw[pos]
+                        cut = (
+                            1
+                            if lead < 0x80
+                            else (2 if lead < 0xE0 else (3 if lead < 0xF0 else 4))
+                        )
+                chunk_str = (
+                    text[pos : pos + cut]
+                    if is_ascii
+                    else raw[pos : pos + cut].decode("utf-8")
+                )
+                yield chunk_str
+                if pos + cut >= total:
+                    break
+                if eff_overlap == 0:
+                    pos += cut
+                    continue
+                # Backward exponential bracketing directly on base_ptr + pos.
+                if is_ascii and est_valid is not None:
+                    lo = 1
+                    hi = max(1, cut - eff_overlap)
+                    step = max(32, eff_overlap * 3)
+                    while hi > lo:
+                        cand = max(lo, hi - step)
+                        est_valid(self._id, 2, base_ptr + pos + cand, cut - cand, _c.byref(res_out))
+                        if res_out.tokens <= eff_overlap:
+                            hi = cand
+                            if hi == lo:
+                                break
+                            step *= 2
+                        else:
+                            lo = cand + 1
+                            break
+                    while lo < hi:
+                        mid = (lo + hi) // 2
+                        est_valid(self._id, 2, base_ptr + pos + mid, cut - mid, _c.byref(res_out))
+                        if res_out.tokens <= eff_overlap:
+                            hi = mid
+                        else:
+                            lo = mid + 1
+                    next_char = hi
+                else:
+                    full_est = Estimator(self._family, "full")
+                    lo = 1
+                    hi = len(chunk_str)
+                    while lo < hi:
+                        mid = (lo + hi) // 2
+                        if full_est.tokens(chunk_str[mid:]) <= eff_overlap:
+                            hi = mid
+                        else:
+                            lo = mid + 1
+                    next_char = hi
+                if next_char < len(chunk_str) and boundary != "char":
+                    if not chunk_str[next_char - 1].isspace():
+                        ws = next_char
+                        while ws < len(chunk_str) and not chunk_str[ws].isspace():
+                            ws += 1
+                        while ws < len(chunk_str) and chunk_str[ws].isspace():
+                            ws += 1
+                        if ws < len(chunk_str):
+                            next_char = ws
+                pos += (
+                    max(1, next_char)
+                    if is_ascii
+                    else len(chunk_str[: max(1, next_char)].encode("utf-8"))
+                )
+            return
+
+        if raw is None:
+            raw = str.encode(text)
         full_est = Estimator(self._family, "full") if eff_overlap > 0 else None
         while pos < total:
             view = raw[pos:]
@@ -668,20 +831,28 @@ class Estimator:
 
     def chat_overhead(self) -> tuple[int, int, int]:
         """Return (per_message, per_name, reply_primer) chat framing tokens."""
+        cached = _CHAT_OVERHEAD_CACHE.get(self._id)
+        if cached is not None:
+            return cached
         fn = getattr(_lib, "tocolo_light_v3_chat_overhead", None)
         if fn is None:
             raise RuntimeError("Loaded native library was built without chat support")
         oh = _ChatOverhead()
         if fn(self._id, _c.byref(oh)) != 0:
             raise RuntimeError("Invalid estimator profile")
-        return (oh.per_message, oh.per_name, oh.reply_primer)
+        res = (oh.per_message, oh.per_name, oh.reply_primer)
+        _CHAT_OVERHEAD_CACHE[self._id] = res
+        return res
 
-    def chat_estimate(
-        self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
-    ) -> ChatEstimate:
-        """Estimate tokens for an iterable of chat messages (dicts or (role, content) tuples)."""
+    def _collect_chat(
+        self,
+        messages: Iterable[Mapping[str, str | None] | tuple[str, str]],
+        need_bytes: bool,
+    ) -> tuple[int, int, int, int]:
         per_msg, per_name, primer = self.chat_overhead()
-        text_tokens = 0
+        role_cache: dict[str | bytes, int] = {}
+        parts: list[str | bytes] = []
+        role_tokens = 0
         framing = 0
         total_bytes = 0
         count = 0
@@ -704,21 +875,33 @@ class Estimator:
                 raise TypeError("message role and content must be str or bytes")
             count += 1
             framing += per_msg
-            r_est = self.estimate(role)
-            c_est = self.estimate(content)
-            text_tokens += r_est.tokens + c_est.tokens
-            total_bytes += r_est.total_bytes + c_est.total_bytes
+            rt = role_cache.get(role)
+            if rt is None:
+                rt = self.tokens(role)
+                role_cache[role] = rt
+            role_tokens += rt
+            parts.append(content)
+            if need_bytes:
+                total_bytes += _utf8_byte_len(role) + _utf8_byte_len(content)
             if name is not None:
                 if not isinstance(name, (str, bytes)):
                     raise TypeError("message name must be str, bytes, or None")
                 framing += per_name
-                n_est = self.estimate(name)
-                text_tokens += n_est.tokens
-                total_bytes += n_est.total_bytes
+                parts.append(name)
+                if need_bytes:
+                    total_bytes += _utf8_byte_len(name)
         if count > 0:
             framing += primer
+        text_tokens = role_tokens + (sum(self.tokens_batch(parts)) if parts else 0)
+        return text_tokens + framing, count, framing, total_bytes
+
+    def chat_estimate(
+        self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
+    ) -> ChatEstimate:
+        """Estimate tokens for an iterable of chat messages (dicts or (role, content) tuples)."""
+        total, count, framing, total_bytes = self._collect_chat(messages, True)
         return ChatEstimate(
-            tokens=text_tokens + framing,
+            tokens=total,
             message_count=count,
             framing_tokens=framing,
             total_bytes=total_bytes,
@@ -730,22 +913,27 @@ class Estimator:
         self, messages: Iterable[Mapping[str, str | None] | tuple[str, str]]
     ) -> int:
         """Estimate total tokens for a sequence of chat messages."""
-        return self.chat_estimate(messages).tokens
+        return self._collect_chat(messages, False)[0]
 
     def tool_overhead(self) -> tuple[int, int]:
         """Return (base, per_tool) tool-declaration framing tokens."""
+        cached = _TOOL_OVERHEAD_CACHE.get(self._id)
+        if cached is not None:
+            return cached
         fn = getattr(_lib, "tocolo_light_v3_tool_overhead", None)
         if fn is None:
             return (12, 8)
         oh = _ToolOverhead()
         if fn(self._id, _c.byref(oh)) != 0:
             raise RuntimeError("Invalid estimator profile")
-        return (oh.base, oh.per_tool)
+        res = (oh.base, oh.per_tool)
+        _TOOL_OVERHEAD_CACHE[self._id] = res
+        return res
 
     def tools_tokens(self, tools: Iterable[Mapping[str, object]]) -> int:
         """Estimate total tokens for OpenAI/Anthropic/Gemini tool declarations."""
         base, per_tool = self.tool_overhead()
-        total = 0
+        parts: list[str] = []
         count = 0
         for item in tools:
             if not isinstance(item, Mapping):
@@ -765,10 +953,12 @@ class Estimator:
                 else _json.dumps(params, separators=(",", ":"), ensure_ascii=False)
             )
             count += 1
-            total += per_tool + self.tokens(name) + self.tokens(desc) + self.tokens(params_str)
-        if count > 0:
-            total += base
-        return total
+            parts.append(name)
+            parts.append(desc)
+            parts.append(params_str)
+        if count == 0:
+            return 0
+        return base + count * per_tool + sum(self.tokens_batch(parts))
 
     def fit_messages(
         self,
@@ -1007,6 +1197,11 @@ class Stream:
             raise TypeError("expected bytes, bytearray, or memoryview")
         if not raw:
             return self.tokens()
+        if not self._pending:
+            try:
+                return self._push_complete(raw)
+            except ValueError:
+                pass
         data = self._pending + raw if self._pending else raw
         try:
             text = data.decode("utf-8")

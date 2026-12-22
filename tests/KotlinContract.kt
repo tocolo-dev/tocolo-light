@@ -33,5 +33,7 @@ fun main(args: Array<String>) {
     check(frag.tokens() == full && frag.averagedTokens() >= 2)
     check(est.chatTokens(listOf(Estimator.Message("user", "hello world"))) > 5)
     check(Estimator.Media("gpt-6-astra").image(2048, 2048, Estimator.Detail.HIGH).total() == 3000L)
+    val rb = Estimator.tokensRangeBatch(listOf("hello world", "中文🚀", ""))
+    check(rb.size == 3 && rb[0] == Estimator.tokensRange("hello world") && rb[2].high() == 0L)
     println("Kotlin OK · " + rows.size + " v1 vectors + unified/chat/media checks")
 }

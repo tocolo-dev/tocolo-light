@@ -115,5 +115,11 @@ final class EstimatorTests: XCTestCase {
         for (i, s) in many.enumerated() {
             XCTAssertEqual(manyOut[i], try o.tokens(s))
         }
+        XCTAssertEqual(try tokensRangeBatch([]), [])
+        let rngMany = try tokensRangeBatch(many)
+        XCTAssertEqual(rngMany.count, many.count)
+        for (i, s) in many.enumerated() {
+            XCTAssertEqual(rngMany[i], try tokensRange(s))
+        }
     }
 }

@@ -552,51 +552,158 @@ impl Estimator {
     /// token estimate stays within `max_tokens`, in a single O(result) pass
     /// with zero allocations (never scanning beyond the budget).
     pub fn prefix_within_tokens(self, text: &str, max_tokens: u64) -> usize {
+        self.prefix_within_tokens_inner(text, max_tokens).0
+    }
+
+    fn prefix_within_tokens_inner(self, text: &str, max_tokens: u64) -> (usize, i128, bool) {
         if max_tokens == 0 || text.is_empty() {
-            return 0;
+            return (0, 0, false);
         }
         if (text.len() as u64) <= max_tokens {
-            return text.len();
+            return (text.len(), 0, true);
         }
-        const MIN_STEP: usize = 16;
-        const MAX_STEP: usize = 4096;
+        let b = text.as_bytes();
+        let n = b.len();
         let mut stream = self.stream();
         let mut pos = 0usize;
         let mut cur_tokens = 0u64;
+
+        // Direct stride-16 forward scan for non-run inputs with `max_tokens >= 32`:
+        // runs adaptive `score_contiguous_pf` blocks at full ILP2 throughput, then
+        // hands off exact `Stream` state ~16 tokens before the budget boundary.
+        let starts_run = if b[0] < 128 {
+            if !variable_digits(self.profile) && b[0].is_ascii_digit() {
+                b[1].is_ascii_digit()
+            } else {
+                b[1] == b[0]
+            }
+        } else {
+            let w = text.chars().next().map_or(1, char::len_utf8);
+            n >= 2 * w && b[w..2 * w] == b[..w]
+        };
+        if max_tokens >= 32 && !starts_run && n >= 24 {
+            let f = FamTables::for_profile(self.profile);
+            let limit = (max_tokens.min((i64::MAX / 64) as u64) as i64) * 64 - 1024;
+            let mut sum = f.pf_64(u32::from_le_bytes([255, b[0], b[1], b[2]]));
+            let mut p = 2usize;
+            while p + 34 <= n && sum < limit {
+                let rem_u = (limit - sum) as u64;
+                let rem_tok = rem_u >> 6;
+                let est = if sum >= 512 {
+                    let rt = rem_tok.min(1 << 24);
+                    let pu = (p as u64).min(1 << 24);
+                    ((rt * pu * 7) / (((sum as u64) >> 6) * 8)).max(rem_tok)
+                } else {
+                    rem_tok
+                };
+                let max_blk = (n - p - 1) & !1;
+                let blk = (est.min(16_384) as usize & !1).min(max_blk);
+                if blk < 32 {
+                    break;
+                }
+                let delta = score_contiguous_pf(&b[p - 1..p + blk + 1], &f);
+                if sum + delta >= limit {
+                    // Halve once on rare sudden density cliff, then hand off cleanly to Stream.
+                    let half = (blk >> 1) & !1;
+                    if half >= 32 {
+                        let d2 = score_contiguous_pf(&b[p - 1..p + half + 1], &f);
+                        if sum + d2 < limit {
+                            sum += d2;
+                            p += half;
+                        }
+                    }
+                    break;
+                }
+                sum += delta;
+                p += blk;
+            }
+            if p >= 6 {
+                let safe = text.floor_char_boundary(p);
+                if safe >= 4 {
+                    if safe <= p - 2 {
+                        sum -= f.pf_64(u32::from_le_bytes([b[p - 3], b[p - 2], b[p - 1], b[p]]));
+                        p -= 2;
+                    }
+                    let units = if safe == p {
+                        let [a, p1, p2] = [b[p - 3], b[p - 2], b[p - 1]];
+                        sum - f.four_res_64(u32::from_le_bytes([a, p1, p2, b[p]]))
+                            + f.four_res_64(u32::from_le_bytes([a, p1, p2, 255]))
+                    } else {
+                        // safe == p - 1 (odd): drop the [p-3..p] window and close with [p-3, p-2, 255, 255].
+                        sum - f.pf_64(u32::from_le_bytes([b[p - 3], b[p - 2], b[p - 1], b[p]]))
+                            + f.pf_64(u32::from_le_bytes([b[p - 3], b[p - 2], 255, 255]))
+                    };
+                    let tok = finish64(units, safe);
+                    if tok <= max_tokens {
+                        stream = Stream {
+                            profile: self.profile,
+                            units: i128::from(units),
+                            bytes: safe,
+                            prefix: 0,
+                            tail: [b[safe - 3], b[safe - 2], b[safe - 1]],
+                            pattern: None,
+                            seeded: false,
+                        };
+                        pos = safe;
+                        cur_tokens = tok;
+                    }
+                }
+            }
+        }
+
+        const MIN_STEP: usize = 16;
+        const MAX_STEP: usize = 16_384;
         let mut cap_step = MAX_STEP;
-        while pos < text.len() {
+        let mut upper = n;
+        while pos < n {
             let rem = max_tokens.saturating_sub(cur_tokens);
-            let step = (rem.min(cap_step as u64) as usize).max(MIN_STEP);
-            let target = (pos + step).min(text.len());
+            let est_bytes: u64 = if cur_tokens >= 4 && pos > 0 {
+                let r = rem.min(1 << 24);
+                let p = (pos as u64).min(1 << 24);
+                let pred = (r * p * 7) / (cur_tokens * 8);
+                pred.max(rem)
+            } else {
+                rem
+            };
+            let max_room = upper.saturating_sub(pos).max(1);
+            let step = (est_bytes.min(cap_step as u64) as usize)
+                .max(MIN_STEP)
+                .min(max_room);
+            let target = (pos + step).min(n);
             let mut next = text.floor_char_boundary(target);
             if next == pos {
                 next = text.ceil_char_boundary(pos + 1);
             }
             let checkpoint = stream;
-            stream.push(&text[pos..next]);
-            let after = stream.tokens();
+            let after = stream.push(&text[pos..next]).unwrap_or(u64::MAX);
             if after > max_tokens {
                 stream = checkpoint;
+                upper = upper.min(next);
                 if next - pos > MIN_STEP {
                     cap_step = ((next - pos) / 2).max(MIN_STEP);
                     continue;
                 }
                 let mut best = pos;
+                let mut best_units = stream.units;
                 for (rel, ch) in text[pos..next].char_indices() {
                     let end = pos + rel + ch.len_utf8();
-                    stream.push(&text[pos + rel..end]);
-                    if stream.tokens() > max_tokens {
-                        return best;
+                    if stream.push(&text[pos + rel..end]).unwrap_or(u64::MAX) > max_tokens {
+                        return (best, best_units, starts_run);
                     }
                     best = end;
+                    best_units = stream.units;
                 }
-                return best;
+                return (best, best_units, starts_run);
             }
             pos = next;
             cur_tokens = after;
-            cap_step = MAX_STEP;
+            cap_step = if upper < n {
+                (upper.saturating_sub(pos) / 2).max(MIN_STEP)
+            } else {
+                MAX_STEP
+            };
         }
-        text.len()
+        (n, stream.units, starts_run)
     }
 
     /// Find the UTF-8 byte length of the longest prefix whose [`Mode::Full`] token
@@ -609,8 +716,44 @@ impl Estimator {
         max_tokens: u64,
         boundary: SplitBoundary,
     ) -> usize {
-        let raw = self.prefix_within_tokens(text, max_tokens);
-        snap_boundary(text, raw, boundary)
+        let (raw, mut units, starts_run) = self.prefix_within_tokens_inner(text, max_tokens);
+        if raw == 0 || raw >= text.len() || boundary == SplitBoundary::Char {
+            return raw;
+        }
+        let mut snapped = snap_boundary(text, raw, boundary);
+        if snapped == raw {
+            return raw;
+        }
+        let b = text.as_bytes();
+        let f = FamTables::for_profile(self.profile);
+        let mut cur = raw;
+        while snapped < cur {
+            let (snap_tok, snap_units) = if !starts_run && snapped >= 2 {
+                let start_i = snapped.saturating_sub(2) & !1;
+                let u = units - full_tail_units(b, start_i, cur, &f)
+                    + full_tail_units(b, start_i, snapped, &f);
+                (finish64_wide(u, snapped), u)
+            } else {
+                (self.with_mode(Mode::Full).tokens(&text[..snapped]), units)
+            };
+            if snap_tok <= max_tokens {
+                return snapped;
+            }
+            // Rare +1 boundary-sentinel bump (e.g. snapping onto a trailing space):
+            // step back to the previous boundary, or fall back to `raw` if none fits.
+            let prev = text.floor_char_boundary(snapped - 1);
+            if prev == 0 {
+                return raw;
+            }
+            let next_snap = snap_boundary(text, prev, boundary);
+            if next_snap == prev {
+                return raw;
+            }
+            cur = snapped;
+            units = snap_units;
+            snapped = next_snap;
+        }
+        raw
     }
 
     /// Return the longest UTF-8 prefix of `text` whose [`Mode::Full`] token
@@ -757,6 +900,20 @@ impl ChunkOptions {
     }
 }
 
+#[inline(never)]
+fn full_tail_units(b: &[u8], start_i: usize, end: usize, f: &FamTables<'_>) -> i128 {
+    debug_assert!((start_i & 1) == 0 && start_i <= end && end <= b.len());
+    let at = |j: usize| if j < end { b[j] } else { 255 };
+    let mut sum = 0i128;
+    let mut i = start_i;
+    while i < end {
+        let left = if i == 0 { 255 } else { b[i - 1] };
+        sum += i128::from(f.pf_64(u32::from_le_bytes([left, b[i], at(i + 1), at(i + 2)])));
+        i += 2;
+    }
+    sum
+}
+
 fn snap_boundary(text: &str, raw_cut: usize, boundary: SplitBoundary) -> usize {
     if raw_cut == 0 || raw_cut >= text.len() || boundary == SplitBoundary::Char {
         return raw_cut;
@@ -780,11 +937,24 @@ fn snap_boundary(text: &str, raw_cut: usize, boundary: SplitBoundary) -> usize {
     };
     let find_line = || -> Option<usize> { prefix.rfind('\n').map(|i| i + 1) };
     let find_word = || -> Option<usize> {
-        prefix
-            .char_indices()
-            .rev()
-            .find(|(_, c)| c.is_whitespace())
-            .map(|(i, c)| i + c.len_utf8())
+        let b = prefix.as_bytes();
+        let mut i = b.len();
+        while i > 0 {
+            i -= 1;
+            let c = b[i];
+            if c < 0x80 {
+                if c.is_ascii_whitespace() {
+                    return Some(i + 1);
+                }
+            } else {
+                return prefix[..i + 1]
+                    .char_indices()
+                    .rev()
+                    .find(|(_, ch)| ch.is_whitespace())
+                    .map(|(idx, ch)| idx + ch.len_utf8());
+            }
+        }
+        None
     };
     let snapped = match boundary {
         SplitBoundary::Char => None,
@@ -835,39 +1005,42 @@ impl<'a> Iterator for ChunksWith<'a> {
             self.rest = &rem[cut..];
             return Some(chunk);
         }
-        let est_full = self.estimator.with_mode(Mode::Full);
         let min_step = chunk.chars().next().map_or(1, char::len_utf8);
-        let mut lo = min_step;
-        let mut hi = cut;
-        while lo < hi {
-            let raw_mid = lo + (hi - lo) / 2;
-            let mut mid = chunk.floor_char_boundary(raw_mid);
-            if mid < lo {
-                mid = chunk.ceil_char_boundary(raw_mid);
-            }
-            if mid >= hi {
-                break;
-            }
-            if est_full.tokens(&chunk[mid..]) <= eff_overlap {
-                hi = mid;
-            } else {
-                lo = chunk.ceil_char_boundary(mid + 1);
-            }
-        }
-        let mut next_start = hi;
+        let mut next_start = overlap_start(chunk, self.estimator.profile, min_step, eff_overlap);
         if next_start < cut && self.options.boundary != SplitBoundary::Char {
-            let prev_ws = chunk[..next_start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace);
-            if !prev_ws
-                && let Some((off, ch)) = chunk[next_start..]
-                    .char_indices()
-                    .find(|(_, c)| c.is_whitespace())
-            {
-                let after = next_start + off + ch.len_utf8();
-                if after < cut {
-                    next_start = after;
+            let b = chunk.as_bytes();
+            let prev_ws = if b[next_start - 1] < 0x80 {
+                b[next_start - 1].is_ascii_whitespace()
+            } else {
+                chunk[..next_start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace)
+            };
+            if !prev_ws {
+                let mut ws = next_start;
+                while ws < cut {
+                    let c = b[ws];
+                    if c < 0x80 {
+                        if c.is_ascii_whitespace() {
+                            let after = ws + 1;
+                            if after < cut {
+                                next_start = after;
+                            }
+                            break;
+                        }
+                        ws += 1;
+                    } else {
+                        if let Some((off, ch)) =
+                            chunk[ws..].char_indices().find(|(_, c)| c.is_whitespace())
+                        {
+                            let after = ws + off + ch.len_utf8();
+                            if after < cut {
+                                next_start = after;
+                            }
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -875,6 +1048,196 @@ impl<'a> Iterator for ChunksWith<'a> {
         self.rest = &rem[advance..];
         Some(chunk)
     }
+}
+
+/// Fallback bracketed binary search for chunks ending in a long (`> 32 B`) uniform run.
+#[inline(never)]
+fn overlap_start_bracketed(
+    chunk: &str,
+    est_full: Estimator,
+    min_step: usize,
+    eff_overlap: u64,
+) -> usize {
+    let cut = chunk.len();
+    let mut lo = min_step;
+    let ov_usize = usize::try_from(eff_overlap).unwrap_or(usize::MAX);
+    let mut hi = chunk
+        .ceil_char_boundary(cut.saturating_sub(ov_usize))
+        .max(min_step);
+    let mut step = ov_usize.saturating_mul(3).max(32);
+    while hi > lo {
+        let cand = chunk.floor_char_boundary(hi.saturating_sub(step)).max(lo);
+        if cand >= hi {
+            break;
+        }
+        if est_full.tokens(&chunk[cand..]) <= eff_overlap {
+            hi = cand;
+            if hi == lo {
+                break;
+            }
+            step = step.saturating_mul(2);
+        } else {
+            lo = chunk.ceil_char_boundary(cand + 1);
+            break;
+        }
+    }
+    while lo < hi {
+        let raw_mid = lo + (hi - lo) / 2;
+        let mut mid = chunk.floor_char_boundary(raw_mid);
+        if mid < lo {
+            mid = chunk.ceil_char_boundary(raw_mid);
+        }
+        if mid >= hi {
+            break;
+        }
+        if est_full.tokens(&chunk[mid..]) <= eff_overlap {
+            hi = mid;
+        } else {
+            lo = chunk.ceil_char_boundary(mid + 1);
+        }
+    }
+    hi
+}
+
+/// Find the earliest UTF-8 byte offset in `[min_step, chunk.len()]` whose trailing
+/// slice fits within `eff_overlap` [`Mode::Full`] tokens, in a single O(overlap_bytes)
+/// reverse parity-split pass (avoiding ~11 redundant binary-search re-scans).
+#[inline]
+fn overlap_start(chunk: &str, profile: Profile, min_step: usize, eff_overlap: u64) -> usize {
+    let b = chunk.as_bytes();
+    let cut = b.len();
+    if min_step >= cut || eff_overlap == 0 {
+        return cut;
+    }
+    let est_full = Estimator::from_profile(profile).with_mode(Mode::Full);
+    let last_ch = chunk.chars().next_back().unwrap();
+    let mut run_start = cut - last_ch.len_utf8();
+    let mut run_bytes = last_ch.len_utf8();
+    let var_dig = variable_digits(profile);
+    while run_start > min_step && run_bytes <= 32 {
+        let prev = chunk[..run_start].chars().next_back().unwrap();
+        let same =
+            prev == last_ch || (!var_dig && prev.is_ascii_digit() && last_ch.is_ascii_digit());
+        if !same {
+            break;
+        }
+        let w = prev.len_utf8();
+        run_start -= w;
+        run_bytes += w;
+    }
+    if run_bytes > 32 {
+        return overlap_start_bracketed(chunk, est_full, min_step, eff_overlap);
+    }
+
+    let f = FamTables::for_profile(profile);
+    let at = |i: usize| if i < cut { b[i] } else { 255 };
+    let mut even_sum = 0i64;
+    let mut odd_sum = 0i64;
+    let mut best = cut;
+    let mut mid = cut;
+
+    // Exact run-aware peel across the short trailing run (`<= 32 B`, typically 1 ASCII byte).
+    while mid > run_start {
+        mid -= 1;
+        if (b[mid] & 0xc0) != 0x80 {
+            if est_full.tokens(&chunk[mid..]) <= eff_overlap {
+                best = mid;
+            } else {
+                return best;
+            }
+        }
+        if mid > min_step {
+            let x = u32::from_le_bytes([b[mid - 1], b[mid], at(mid + 1), at(mid + 2)]);
+            let v = f.pf_64(x);
+            if (mid & 1) == 0 {
+                even_sum += v;
+            } else {
+                odd_sum += v;
+            }
+        }
+    }
+
+    // Peel at most 2 bytes so `mid + 3 <= cut` for unrolled 8-byte reverse loads.
+    while mid > min_step && mid + 3 > cut {
+        mid -= 1;
+        if (b[mid] & 0xc0) != 0x80 {
+            let head = f.pf_64(u32::from_le_bytes([255, b[mid], at(mid + 1), at(mid + 2)]));
+            let tail = if (mid & 1) == 0 { even_sum } else { odd_sum };
+            if finish64(head + tail, cut - mid) <= eff_overlap {
+                best = mid;
+            } else {
+                return best;
+            }
+        }
+        if mid > min_step {
+            let x = u32::from_le_bytes([b[mid - 1], b[mid], at(mid + 1), at(mid + 2)]);
+            let v = f.pf_64(x);
+            if (mid & 1) == 0 {
+                even_sum += v;
+            } else {
+                odd_sum += v;
+            }
+        }
+    }
+
+    // Unrolled 4-byte ILP2 backward stride while strictly below the overlap threshold.
+    // Saving `(even_sum, odd_sum)` lets us tighten the margin from 25 tokens to 12 tokens
+    // (`768` units covers `head <= 509` + worst-case negative dip `256`).
+    let eff_i64 = eff_overlap.min((i64::MAX / 64) as u64) as i64;
+    let fast_limit = eff_i64 * 64 - 768;
+    let mut did_fast = false;
+    while mid >= min_step + 4 && mid >= 5 && even_sum < fast_limit && odd_sum < fast_limit {
+        let w = load_u64(b, mid - 5);
+        let v0 = f.pf_raw_64((w >> 24) as u32);
+        let v1 = f.pf_raw_64((w >> 16) as u32);
+        let v2 = f.pf_raw_64((w >> 8) as u32);
+        let v3 = f.pf_raw_64(w as u32);
+        let (ne, no) = if (mid & 1) == 0 {
+            (even_sum + v1 + v3 - 256, odd_sum + v0 + v2 - 256)
+        } else {
+            (even_sum + v0 + v2 - 256, odd_sum + v1 + v3 - 256)
+        };
+        if ne >= fast_limit || no >= fast_limit {
+            break;
+        }
+        even_sum = ne;
+        odd_sum = no;
+        mid -= 4;
+        did_fast = true;
+    }
+    if did_fast {
+        best = chunk.ceil_char_boundary(mid).min(best);
+    }
+
+    // Exact 1-byte finish across the final ~12-token margin; skip `head` lookup while
+    // `tail < eff_overlap * 64 - 477` since `head <= 509` cannot push it over budget.
+    let head_check_limit = eff_i64 * 64 - 477;
+    while mid > min_step {
+        mid -= 1;
+        if (b[mid] & 0xc0) != 0x80 {
+            let tail = if (mid & 1) == 0 { even_sum } else { odd_sum };
+            if tail < head_check_limit {
+                best = mid;
+            } else {
+                let head = f.pf_64(u32::from_le_bytes([255, b[mid], at(mid + 1), at(mid + 2)]));
+                if finish64(head + tail, cut - mid) <= eff_overlap {
+                    best = mid;
+                } else {
+                    return best;
+                }
+            }
+        }
+        if mid > min_step {
+            let x = u32::from_le_bytes([b[mid - 1], b[mid], at(mid + 1), at(mid + 2)]);
+            let v = f.pf_64(x);
+            if (mid & 1) == 0 {
+                even_sum += v;
+            } else {
+                odd_sum += v;
+            }
+        }
+    }
+    best
 }
 
 impl core::iter::FusedIterator for ChunksWith<'_> {}
@@ -1305,7 +1668,7 @@ fn spaces(word: u64) -> u64 {
 
 /// Score `Pair2 + Four64` across a contiguous slice starting with 1 left-context byte
 /// and ending with at least 2 right-context bytes (scores `pairs = (chunk.len() - 2) / 2` pairs).
-#[inline(always)]
+#[inline]
 fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
     let mut s0 = 0i64;
     let mut s1 = 0i64;
@@ -1330,7 +1693,7 @@ fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
     s0 + s1 - 128 * pairs
 }
 
-#[inline(always)]
+#[inline(never)]
 fn score_short_fallback(
     pad: &[u8],
     s: usize,
@@ -1372,6 +1735,59 @@ fn score_short_fallback(
     a0 + a1 + ((ip0 + ip1) << 1)
 }
 
+/// Branchless check for the 11 ASCII trailing punctuation bytes safely peelable
+/// after an alphanumeric/UTF-8 byte on `Words128K` misses (`. , ; : ! ? ) ] } " '`).
+#[inline(always)]
+const fn is_trail_punct(b: u8) -> bool {
+    const LO: u64 = (1u64 << b'!')
+        | (1u64 << b'"')
+        | (1u64 << b'\'')
+        | (1u64 << b')')
+        | (1u64 << b',')
+        | (1u64 << b'.')
+        | (1u64 << b':')
+        | (1u64 << b';')
+        | (1u64 << b'?');
+    (b < 64 && ((LO >> b) & 1) != 0) || (b & !0x20) == b']'
+}
+
+#[inline(always)]
+const fn is_peel_prev(b: u8) -> bool {
+    b >= 0x80 || b.is_ascii_alphanumeric()
+}
+
+#[cfg(feature = "v3")]
+#[inline(always)]
+fn score_short_miss(
+    pad: &[u8],
+    s: usize,
+    e: usize,
+    n: usize,
+    f: &FamTables<'_>,
+    tri: &[u8; S3],
+    words: Option<&[u8; WORD_STRIDE]>,
+) -> i64 {
+    let len = e - s;
+    if (2..=17).contains(&len)
+        && is_trail_punct(pad[8 + e - 1])
+        && is_peel_prev(pad[8 + e - 2])
+        && let Some((bucket, lane, u_cnt)) =
+            FamTables::probe_word_quad(FamTables::word_hash(pad, s, e - 1))
+    {
+        let nib = match words {
+            Some(w) => {
+                let packed = u16::from_le_bytes(w.as_chunks::<2>().0[bucket]);
+                ((packed >> (lane * 4)) & 0xf) as u8
+            }
+            None => u_cnt,
+        };
+        if nib != 0 {
+            return i64::from(nib + 1) * 128;
+        }
+    }
+    score_short_fallback(pad, s, e, n, f, tri)
+}
+
 #[cfg(feature = "v3")]
 #[inline(always)]
 fn score_short_segment(
@@ -1397,6 +1813,29 @@ fn score_short_segment(
         if nib != 0 {
             return i64::from(nib) * 128;
         }
+        return score_short_fallback(pad, s, e, n, f, tri);
+    }
+    score_short_miss(pad, s, e, n, f, tri, words)
+}
+
+#[cfg(not(feature = "v3"))]
+#[inline(always)]
+fn score_short_miss(
+    pad: &[u8],
+    s: usize,
+    e: usize,
+    n: usize,
+    f: &FamTables<'_>,
+    tri: TriTable<'_>,
+) -> i64 {
+    let len = e - s;
+    if (2..=17).contains(&len)
+        && is_trail_punct(pad[8 + e - 1])
+        && is_peel_prev(pad[8 + e - 2])
+        && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e - 1))
+        && u_cnt != 0
+    {
+        return i64::from(u_cnt + 1) * 128;
     }
     score_short_fallback(pad, s, e, n, f, tri)
 }
@@ -1413,11 +1852,13 @@ fn score_short_segment(
 ) -> i64 {
     if e - s <= 16
         && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
-        && u_cnt != 0
     {
-        return i64::from(u_cnt) * 128;
+        if u_cnt != 0 {
+            return i64::from(u_cnt) * 128;
+        }
+        return score_short_fallback(pad, s, e, n, f, tri);
     }
-    score_short_fallback(pad, s, e, n, f, tri)
+    score_short_miss(pad, s, e, n, f, tri)
 }
 
 /// Score `<=128`-byte strings using 4-way SWAR `Words128K` space-delimited lookup
@@ -2037,11 +2478,11 @@ mod range_kernel {
     const BATCH_STEPS: usize = 2048;
 
     /// L2-friendly hit-list accumulator: probes `FOUR_TAGS` once, stores only
-    /// actual 4-gram hits, then sweeps each profile's `Pair2 + Four64` linearly
-    /// so all 11 lanes stay cache-hot with zero missed-tag loads.
+    /// actual 4-gram hits (branchless), then sweeps each profile's `Pair2 + Four64`
+    /// linearly so all 11 lanes stay cache-hot with zero missed-tag loads.
     struct PfBatch {
         pairs: [u16; BATCH_STEPS * 2],
-        fours: [u16; BATCH_STEPS],
+        fours: [u16; BATCH_STEPS + 1],
         np: usize,
         nf: usize,
         steps: i64,
@@ -2052,7 +2493,7 @@ mod range_kernel {
         fn new() -> Self {
             Self {
                 pairs: [0; BATCH_STEPS * 2],
-                fours: [0; BATCH_STEPS],
+                fours: [0; BATCH_STEPS + 1],
                 np: 0,
                 nf: 0,
                 steps: 0,
@@ -2066,10 +2507,9 @@ mod range_kernel {
             self.np += 2;
             let h = u64::from(x).wrapping_mul(MULT64);
             let slot = (h >> 48) as usize;
-            if FOUR_TAGS.0[slot] == (h >> 40) as u8 {
-                self.fours[self.nf] = slot as u16;
-                self.nf += 1;
-            }
+            let hit = usize::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
+            self.fours[self.nf] = slot as u16;
+            self.nf += hit;
             self.steps += 1;
         }
 
@@ -2164,6 +2604,119 @@ mod range_kernel {
         sums
     }
 
+    /// Cold fallback for the rare `< 2%` case where a `WORD_QUADS` tag matches
+    /// globally but one specific frontier lane has `nib == 0` (omitted word).
+    #[inline(never)]
+    fn score_hit_miss_lane(
+        b: &[u8],
+        s: usize,
+        len: usize,
+        ptab: &[u8; PAIRS],
+        ftab: &[u8; S4],
+        ttab: &[u8; S3],
+    ) -> i64 {
+        let e = s + len;
+        let n = b.len();
+        let mut win = [255u8; 21];
+        if s > 0 {
+            win[0] = b[s - 1];
+        }
+        win[1..1 + len].copy_from_slice(&b[s..e]);
+        if e < n {
+            win[1 + len] = b[e];
+            if e + 1 < n {
+                win[2 + len] = b[e + 1];
+            }
+        }
+        let p_first = u16::from_le_bytes([win[0], win[1]]) as usize;
+        let p_last = u16::from_le_bytes([win[len], win[len + 1]]) as usize;
+        let mut acc = i64::from(ptab[p_first]) + i64::from(ptab[p_last]) - 128 * (len as i64)
+            + 64 * i64::from(e == n);
+        let mut interior = 0i64;
+        for w in win[..len + 2].windows(4) {
+            let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            let h4 = u64::from(x).wrapping_mul(MULT64);
+            let s4 = (h4 >> 48) as usize;
+            let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+            let s3 = (h3 >> 49) as usize;
+            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+            acc += (m4 & i64::from(ftab[s4] as i8)) + (m3 & i64::from(ttab[s3] as i8));
+            interior += i64::from(ptab[((x >> 8) & 0xffff) as usize]);
+        }
+        let last = &win[len - 1..len + 3];
+        let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
+        let h4 = u64::from(x_last).wrapping_mul(MULT64);
+        let s4 = (h4 >> 48) as usize;
+        let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+        let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
+        let s3 = (h3 >> 49) as usize;
+        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+        acc += (m4 & i64::from(ftab[s4] as i8)) + (m3 & i64::from(ttab[s3] as i8));
+        acc + (interior << 1)
+    }
+
+    #[inline(always)]
+    fn sum_fb_hits(
+        edge: &[u16],
+        intp: &[u16],
+        fours: &[u16],
+        tris: &[u16],
+        ptab: &[u8; PAIRS],
+        ftab: &[u8; S4],
+        ttab: &[u8; S3],
+    ) -> i64 {
+        let mut a0 = 0i64;
+        let mut a1 = 0i64;
+        let mut a2 = 0i64;
+        let mut a3 = 0i64;
+        let (ec, er) = edge.as_chunks::<4>();
+        for &[p0, p1, p2, p3] in ec {
+            a0 += i64::from(ptab[p0 as usize]);
+            a1 += i64::from(ptab[p1 as usize]);
+            a2 += i64::from(ptab[p2 as usize]);
+            a3 += i64::from(ptab[p3 as usize]);
+        }
+        for &p in er {
+            a0 += i64::from(ptab[p as usize]);
+        }
+        let mut ip0 = 0i64;
+        let mut ip1 = 0i64;
+        let mut ip2 = 0i64;
+        let mut ip3 = 0i64;
+        let (ic, ir) = intp.as_chunks::<4>();
+        for &[p0, p1, p2, p3] in ic {
+            ip0 += i64::from(ptab[p0 as usize]);
+            ip1 += i64::from(ptab[p1 as usize]);
+            ip2 += i64::from(ptab[p2 as usize]);
+            ip3 += i64::from(ptab[p3 as usize]);
+        }
+        for &p in ir {
+            ip0 += i64::from(ptab[p as usize]);
+        }
+        let (fc, fr) = fours.as_chunks::<4>();
+        for &[f0, f1, f2, f3] in fc {
+            a0 += i64::from(ftab[f0 as usize] as i8);
+            a1 += i64::from(ftab[f1 as usize] as i8);
+            a2 += i64::from(ftab[f2 as usize] as i8);
+            a3 += i64::from(ftab[f3 as usize] as i8);
+        }
+        for &slot in fr {
+            a0 += i64::from(ftab[slot as usize] as i8);
+        }
+        let (tc, tr) = tris.as_chunks::<4>();
+        for &[t0, t1, t2, t3] in tc {
+            a0 += i64::from(ttab[t0 as usize] as i8);
+            a1 += i64::from(ttab[t1 as usize] as i8);
+            a2 += i64::from(ttab[t2 as usize] as i8);
+            a3 += i64::from(ttab[t3 as usize] as i8);
+        }
+        for &slot in tr {
+            a0 += i64::from(ttab[slot as usize] as i8);
+        }
+        a0 + a1 + a2 + a3 + ((ip0 + ip1 + ip2 + ip3) << 1)
+    }
+
     #[inline]
     fn range_short_words(b: &[u8], rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
         let n = b.len();
@@ -2175,76 +2728,90 @@ mod range_kernel {
         let words: [&[u8; WORD_STRIDE]; RANGE_LANES - 1] =
             core::array::from_fn(|k| &word_rows[RANGE_IDX[k + 1]]);
 
-        let mut sums = [0i64; RANGE_LANES];
+        // Pass 1: hash & probe shared WORD_QUADS / FOUR_TAGS / TRI_TAGS once into compact
+        // stack hit-lists, then Pass 2 sweeps each of the 11 profiles sequentially in L1D/L2.
+        let mut hits = [0u32; 258];
+        let mut nh = 0usize;
+        let mut edge_pairs = [0u16; 516];
+        let mut ne = 0usize;
+        let mut int_pairs = [0u16; 260];
+        let mut ni = 0usize;
+        let mut fb_fours = [0u16; 260];
+        let mut nf = 0usize;
+        let mut fb_tris = [0u16; 260];
+        let mut nt = 0usize;
+        let mut fb_bias = 0i64;
+        let mut univ_sum = 0i64;
+
         let mut seg = |s: usize, e: usize| {
             let len = e - s;
-            let mut hit_mask = 0u16;
             if len <= 16
                 && let Some((bucket, lane, u_cnt)) =
                     FamTables::probe_word_quad(FamTables::word_hash(&pad, s, e))
             {
                 if u_cnt != 0 {
-                    sums[0] += i64::from(u_cnt) * 128;
-                    hit_mask |= 1;
+                    univ_sum += i64::from(u_cnt) * 128;
+                } else {
+                    univ_sum += score_hit_miss_lane(b, s, len, rt.pairs[0], rt.fours[0], tris[0]);
                 }
-                let nib_shift = lane * 4;
-                for k in 1..RANGE_LANES {
-                    let packed = u16::from_le_bytes(words[k - 1].as_chunks::<2>().0[bucket]);
-                    let nib = (packed >> nib_shift) & 0xf;
-                    if nib != 0 {
-                        sums[k] += i64::from(nib) * 128;
-                        hit_mask |= 1 << k;
-                    }
-                }
+                hits[nh] = (bucket as u32)
+                    | ((lane as u32) << 15)
+                    | ((s as u32) << 17)
+                    | ((len as u32) << 25);
+                nh += 1;
+                return;
             }
-            if hit_mask == (1 << RANGE_LANES) - 1 {
+            if (2..=17).contains(&len)
+                && is_trail_punct(pad[8 + e - 1])
+                && is_peel_prev(pad[8 + e - 2])
+                && let Some((bucket, lane, u_cnt)) =
+                    FamTables::probe_word_quad(FamTables::word_hash(&pad, s, e - 1))
+            {
+                if u_cnt != 0 {
+                    univ_sum += i64::from(u_cnt + 1) * 128;
+                } else {
+                    univ_sum += score_hit_miss_lane(b, s, len, rt.pairs[0], rt.fours[0], tris[0]);
+                }
+                hits[nh] = (bucket as u32)
+                    | ((lane as u32) << 15)
+                    | ((s as u32) << 17)
+                    | ((len as u32) << 25)
+                    | (1u32 << 30);
+                nh += 1;
                 return;
             }
             let win = &pad[s + 7..e + 10];
-            let p_first = u16::from_le_bytes([win[0], win[1]]) as usize;
-            let p_last = u16::from_le_bytes([win[len], win[len + 1]]) as usize;
-            let base_bias = -128 * (len as i64) + 64 * i64::from(e == n);
-            let mut acc = [0i64; RANGE_LANES];
-            let mut interior = [0i64; RANGE_LANES];
-            for k in 0..RANGE_LANES {
-                if (hit_mask & (1 << k)) == 0 {
-                    acc[k] = i64::from(rt.pairs[k][p_first])
-                        + i64::from(rt.pairs[k][p_last])
-                        + base_bias;
-                }
-            }
+            edge_pairs[ne] = u16::from_le_bytes([win[0], win[1]]);
+            edge_pairs[ne + 1] = u16::from_le_bytes([win[len], win[len + 1]]);
+            ne += 2;
+            fb_bias += -128 * (len as i64) + 64 * i64::from(e == n);
             for w in win[..len + 2].windows(4) {
                 let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                int_pairs[ni] = ((x >> 8) & 0xffff) as u16;
+                ni += 1;
                 let h4 = u64::from(x).wrapping_mul(MULT64);
                 let s4 = (h4 >> 48) as usize;
-                let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                fb_fours[nf] = s4 as u16;
+                nf += hit4;
                 let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
                 let s3 = (h3 >> 49) as usize;
-                let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-                let pi = ((x >> 8) & 0xffff) as usize;
-                for k in 0..RANGE_LANES {
-                    if (hit_mask & (1 << k)) == 0 {
-                        acc[k] += (m4 & i64::from(rt.fours[k][s4] as i8))
-                            + (m3 & i64::from(tris[k][s3] as i8));
-                        interior[k] += i64::from(rt.pairs[k][pi]);
-                    }
-                }
+                let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                fb_tris[nt] = s3 as u16;
+                nt += hit3;
             }
             let last = &win[len - 1..len + 3];
             let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
             let h4 = u64::from(x_last).wrapping_mul(MULT64);
             let s4 = (h4 >> 48) as usize;
-            let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+            let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+            fb_fours[nf] = s4 as u16;
+            nf += hit4;
             let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
             let s3 = (h3 >> 49) as usize;
-            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-            for k in 0..RANGE_LANES {
-                if (hit_mask & (1 << k)) == 0 {
-                    acc[k] += (m4 & i64::from(rt.fours[k][s4] as i8))
-                        + (m3 & i64::from(tris[k][s3] as i8));
-                    sums[k] += acc[k] + (interior[k] << 1);
-                }
-            }
+            let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+            fb_tris[nt] = s3 as u16;
+            nt += hit3;
         };
 
         let mut start = 0usize;
@@ -2272,7 +2839,57 @@ mod range_kernel {
             off += 64;
         }
         seg(start, n);
-        core::array::from_fn(|k| ((sums[k] + 64) >> 7).clamp(1, n as i64) as u64)
+
+        let hit_slice = &hits[..nh];
+        let e_slice = &edge_pairs[..ne];
+        let i_slice = &int_pairs[..ni];
+        let f_slice = &fb_fours[..nf];
+        let t_slice = &fb_tris[..nt];
+        let has_fb = ne != 0;
+
+        let mut out = [0u64; RANGE_LANES];
+        let s0 = univ_sum
+            + if has_fb {
+                fb_bias
+                    + sum_fb_hits(
+                        e_slice,
+                        i_slice,
+                        f_slice,
+                        t_slice,
+                        rt.pairs[0],
+                        rt.fours[0],
+                        tris[0],
+                    )
+            } else {
+                0
+            };
+        out[0] = ((s0 + 64) >> 7).clamp(1, n as i64) as u64;
+
+        for k in 1..RANGE_LANES {
+            let wchunks = words[k - 1].as_chunks::<2>().0;
+            let ptab = rt.pairs[k];
+            let ftab = rt.fours[k];
+            let ttab = tris[k];
+            let mut sum = 0i64;
+            for &h in hit_slice {
+                let bucket = (h & 0x7fff) as usize;
+                let nib_shift = ((h >> 15) & 3) * 4;
+                let nib = (u16::from_le_bytes(wchunks[bucket]) >> nib_shift) & 0xf;
+                if nib != 0 {
+                    let peel = ((h >> 30) & 1) as u16;
+                    sum += i64::from(nib + peel) * 128;
+                } else {
+                    let s = ((h >> 17) & 0xff) as usize;
+                    let len = ((h >> 25) & 0x1f) as usize;
+                    sum += score_hit_miss_lane(b, s, len, ptab, ftab, ttab);
+                }
+            }
+            if has_fb {
+                sum += fb_bias + sum_fb_hits(e_slice, i_slice, f_slice, t_slice, ptab, ftab, ttab);
+            }
+            out[k] = ((sum + 64) >> 7).clamp(1, n as i64) as u64;
+        }
+        out
     }
 
     #[inline]
@@ -2775,6 +3392,573 @@ mod range_kernel {
         score_range_with_tables(text, mode, &rt)
     }
 
+    // Micro-batched profile-major stack buffers for `tokens_range_batch_into`:
+    // hash shared tags once across up to 32 short / 16 medium prompts, then sweep
+    // each of the 11 profiles linearly so one profile stays hot in L1D/L2.
+    const SB_MAX_ITEMS: usize = 32;
+    const SB_MAX_HITS: usize = 1024;
+    const SB_MAX_EDGE: usize = 1024;
+    const SB_MAX_INT: usize = 2048;
+    const SB_MAX_FOUR: usize = 2056;
+    const SB_MAX_TRI: usize = 2056;
+
+    struct ShortRangeBatch<'a> {
+        items: [&'a [u8]; SB_MAX_ITEMS],
+        out_idx: [u16; SB_MAX_ITEMS],
+        hit_end: [u16; SB_MAX_ITEMS],
+        edge_end: [u16; SB_MAX_ITEMS],
+        int_end: [u16; SB_MAX_ITEMS],
+        four_end: [u16; SB_MAX_ITEMS],
+        tri_end: [u16; SB_MAX_ITEMS],
+        fb_bias: [i64; SB_MAX_ITEMS],
+        univ_hit: [i64; SB_MAX_ITEMS],
+        hits: [u32; SB_MAX_HITS],
+        edge_pairs: [u16; SB_MAX_EDGE],
+        int_pairs: [u16; SB_MAX_INT],
+        fb_fours: [u16; SB_MAX_FOUR],
+        fb_tris: [u16; SB_MAX_TRI],
+        n_items: usize,
+        nh: usize,
+        ne: usize,
+        ni: usize,
+        nf: usize,
+        nt: usize,
+    }
+
+    impl<'a> ShortRangeBatch<'a> {
+        #[inline]
+        fn new() -> Self {
+            Self {
+                items: [&[]; SB_MAX_ITEMS],
+                out_idx: [0; SB_MAX_ITEMS],
+                hit_end: [0; SB_MAX_ITEMS],
+                edge_end: [0; SB_MAX_ITEMS],
+                int_end: [0; SB_MAX_ITEMS],
+                four_end: [0; SB_MAX_ITEMS],
+                tri_end: [0; SB_MAX_ITEMS],
+                fb_bias: [0; SB_MAX_ITEMS],
+                univ_hit: [0; SB_MAX_ITEMS],
+                hits: [0; SB_MAX_HITS],
+                edge_pairs: [0; SB_MAX_EDGE],
+                int_pairs: [0; SB_MAX_INT],
+                fb_fours: [0; SB_MAX_FOUR],
+                fb_tris: [0; SB_MAX_TRI],
+                n_items: 0,
+                nh: 0,
+                ne: 0,
+                ni: 0,
+                nf: 0,
+                nt: 0,
+            }
+        }
+
+        #[inline(always)]
+        fn needs_flush(&self, n: usize) -> bool {
+            self.n_items >= SB_MAX_ITEMS
+                || self.nh + n > SB_MAX_HITS
+                || self.ne + (n << 1) > SB_MAX_EDGE
+                || self.ni + n > SB_MAX_INT
+                || self.nf + n + 1 > SB_MAX_FOUR
+                || self.nt + n + 1 > SB_MAX_TRI
+        }
+
+        #[inline]
+        fn push_short(
+            &mut self,
+            b: &'a [u8],
+            out_slot: usize,
+            rt: &RangeTables<'_>,
+            tri0: &[u8; S3],
+        ) {
+            let n = b.len();
+            let mut pad = [255u8; SHORT_BALANCED + 16];
+            pad[8..8 + n].copy_from_slice(b);
+            let mut fb_bias = 0i64;
+            let mut univ_hit = 0i64;
+
+            let mut seg = |s: usize, e: usize| {
+                let len = e - s;
+                if len <= 16
+                    && let Some((bucket, lane, u_cnt)) =
+                        FamTables::probe_word_quad(FamTables::word_hash(&pad, s, e))
+                {
+                    if u_cnt != 0 {
+                        univ_hit += i64::from(u_cnt) * 128;
+                    } else {
+                        univ_hit += score_hit_miss_lane(b, s, len, rt.pairs[0], rt.fours[0], tri0);
+                    }
+                    self.hits[self.nh] = (bucket as u32)
+                        | ((lane as u32) << 15)
+                        | ((s as u32) << 17)
+                        | ((len as u32) << 25);
+                    self.nh += 1;
+                    return;
+                }
+                if (2..=17).contains(&len)
+                    && is_trail_punct(pad[8 + e - 1])
+                    && is_peel_prev(pad[8 + e - 2])
+                    && let Some((bucket, lane, u_cnt)) =
+                        FamTables::probe_word_quad(FamTables::word_hash(&pad, s, e - 1))
+                {
+                    if u_cnt != 0 {
+                        univ_hit += i64::from(u_cnt + 1) * 128;
+                    } else {
+                        univ_hit += score_hit_miss_lane(b, s, len, rt.pairs[0], rt.fours[0], tri0);
+                    }
+                    self.hits[self.nh] = (bucket as u32)
+                        | ((lane as u32) << 15)
+                        | ((s as u32) << 17)
+                        | ((len as u32) << 25)
+                        | (1u32 << 30);
+                    self.nh += 1;
+                    return;
+                }
+                let win = &pad[s + 7..e + 10];
+                self.edge_pairs[self.ne] = u16::from_le_bytes([win[0], win[1]]);
+                self.edge_pairs[self.ne + 1] = u16::from_le_bytes([win[len], win[len + 1]]);
+                self.ne += 2;
+                fb_bias += -128 * (len as i64) + 64 * i64::from(e == n);
+                for w in win[..len + 2].windows(4) {
+                    let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                    self.int_pairs[self.ni] = ((x >> 8) & 0xffff) as u16;
+                    self.ni += 1;
+                    let h4 = u64::from(x).wrapping_mul(MULT64);
+                    let s4 = (h4 >> 48) as usize;
+                    let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                    self.fb_fours[self.nf] = s4 as u16;
+                    self.nf += hit4;
+                    let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+                    let s3 = (h3 >> 49) as usize;
+                    let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                    self.fb_tris[self.nt] = s3 as u16;
+                    self.nt += hit3;
+                }
+                let last = &win[len - 1..len + 3];
+                let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
+                let h4 = u64::from(x_last).wrapping_mul(MULT64);
+                let s4 = (h4 >> 48) as usize;
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                self.fb_fours[self.nf] = s4 as u16;
+                self.nf += hit4;
+                let h3 = u64::from(x_last & 0xff_ffff).wrapping_mul(MULT64);
+                let s3 = (h3 >> 49) as usize;
+                let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                self.fb_tris[self.nt] = s3 as u16;
+                self.nt += hit3;
+            };
+
+            let mut start = 0usize;
+            let mut off = 0usize;
+            while off < n {
+                let mut mask = spaces(load_u64(&pad, 8 + off))
+                    | (spaces(load_u64(&pad, 16 + off)) << 8)
+                    | (spaces(load_u64(&pad, 24 + off)) << 16)
+                    | (spaces(load_u64(&pad, 32 + off)) << 24);
+                if n > off + 32 {
+                    mask |= (spaces(load_u64(&pad, 40 + off)) << 32)
+                        | (spaces(load_u64(&pad, 48 + off)) << 40)
+                        | (spaces(load_u64(&pad, 56 + off)) << 48)
+                        | (spaces(load_u64(&pad, 64 + off)) << 56);
+                }
+                if off == 0 {
+                    mask &= !1;
+                }
+                while mask != 0 {
+                    let end = off + mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    seg(start, end);
+                    start = end;
+                }
+                off += 64;
+            }
+            seg(start, n);
+
+            let m = self.n_items;
+            self.items[m] = b;
+            self.out_idx[m] = out_slot as u16;
+            self.hit_end[m] = self.nh as u16;
+            self.edge_end[m] = self.ne as u16;
+            self.int_end[m] = self.ni as u16;
+            self.four_end[m] = self.nf as u16;
+            self.tri_end[m] = self.nt as u16;
+            self.fb_bias[m] = fb_bias;
+            self.univ_hit[m] = univ_hit;
+            self.n_items = m + 1;
+        }
+
+        #[inline(never)]
+        fn flush(
+            &mut self,
+            rt: &RangeTables<'_>,
+            tris: &[&[u8; S3]; RANGE_LANES],
+            words: &[&[u8; WORD_STRIDE]; RANGE_LANES - 1],
+            out: &mut [TokenRange],
+        ) {
+            let count = self.n_items;
+            if count == 0 {
+                return;
+            }
+            let mut lows = [0u64; SB_MAX_ITEMS];
+            let mut meds = [0u64; SB_MAX_ITEMS];
+            let mut highs = [0u64; SB_MAX_ITEMS];
+
+            // Lane 0 (Universal): word counts already summed in `univ_hit`.
+            let (mut e0, mut i0, mut f0, mut t0) = (0usize, 0usize, 0usize, 0usize);
+            for m in 0..count {
+                let e1 = self.edge_end[m] as usize;
+                let i1 = self.int_end[m] as usize;
+                let f1 = self.four_end[m] as usize;
+                let t1 = self.tri_end[m] as usize;
+                let mut sum = self.univ_hit[m];
+                if e1 != e0 {
+                    sum += self.fb_bias[m]
+                        + sum_fb_hits(
+                            &self.edge_pairs[e0..e1],
+                            &self.int_pairs[i0..i1],
+                            &self.fb_fours[f0..f1],
+                            &self.fb_tris[t0..t1],
+                            rt.pairs[0],
+                            rt.fours[0],
+                            tris[0],
+                        );
+                }
+                let v = ((sum + 64) >> 7).clamp(1, self.items[m].len() as i64) as u64;
+                lows[m] = v;
+                meds[m] = v;
+                highs[m] = v;
+                e0 = e1;
+                i0 = i1;
+                f0 = f1;
+                t0 = t1;
+            }
+
+            // Lanes 1..11: sweep one profile at a time across all items in the micro-batch.
+            for k in 1..RANGE_LANES {
+                let wchunks = words[k - 1].as_chunks::<2>().0;
+                let ptab = rt.pairs[k];
+                let ftab = rt.fours[k];
+                let ttab = tris[k];
+                let (mut h0, mut e0, mut i0, mut f0, mut t0) = (0, 0, 0, 0, 0);
+                for m in 0..count {
+                    let h1 = self.hit_end[m] as usize;
+                    let e1 = self.edge_end[m] as usize;
+                    let i1 = self.int_end[m] as usize;
+                    let f1 = self.four_end[m] as usize;
+                    let t1 = self.tri_end[m] as usize;
+                    let b = self.items[m];
+                    let mut sum = 0i64;
+                    for &h in &self.hits[h0..h1] {
+                        let bucket = (h & 0x7fff) as usize;
+                        let nib_shift = ((h >> 15) & 3) * 4;
+                        let nib = (u16::from_le_bytes(wchunks[bucket]) >> nib_shift) & 0xf;
+                        if nib != 0 {
+                            let peel = ((h >> 30) & 1) as u16;
+                            sum += i64::from(nib + peel) * 128;
+                        } else {
+                            let s = ((h >> 17) & 0xff) as usize;
+                            let len = ((h >> 25) & 0x1f) as usize;
+                            sum += score_hit_miss_lane(b, s, len, ptab, ftab, ttab);
+                        }
+                    }
+                    if e1 != e0 {
+                        sum += self.fb_bias[m]
+                            + sum_fb_hits(
+                                &self.edge_pairs[e0..e1],
+                                &self.int_pairs[i0..i1],
+                                &self.fb_fours[f0..f1],
+                                &self.fb_tris[t0..t1],
+                                ptab,
+                                ftab,
+                                ttab,
+                            );
+                    }
+                    let v = ((sum + 64) >> 7).clamp(1, b.len() as i64) as u64;
+                    if v < lows[m] {
+                        lows[m] = v;
+                    }
+                    if v > highs[m] {
+                        highs[m] = v;
+                    }
+                    h0 = h1;
+                    e0 = e1;
+                    i0 = i1;
+                    f0 = f1;
+                    t0 = t1;
+                }
+            }
+
+            for m in 0..count {
+                out[self.out_idx[m] as usize] = TokenRange {
+                    low: lows[m],
+                    median: meds[m],
+                    high: highs[m],
+                };
+            }
+            self.n_items = 0;
+            self.nh = 0;
+            self.ne = 0;
+            self.ni = 0;
+            self.nf = 0;
+            self.nt = 0;
+        }
+    }
+
+    const MB_MAX_ITEMS: usize = 16;
+    const MB_MAX_PAIRS: usize = 4096;
+    const MB_MAX_HITS: usize = 2056;
+
+    struct MedRangeBatch {
+        out_idx: [u16; MB_MAX_ITEMS],
+        lens: [u16; MB_MAX_ITEMS],
+        steps: [u16; MB_MAX_ITEMS],
+        p_end: [u16; MB_MAX_ITEMS],
+        f_end: [u16; MB_MAX_ITEMS],
+        t_end: [u16; MB_MAX_ITEMS],
+        pairs: [u16; MB_MAX_PAIRS],
+        fours: [u16; MB_MAX_HITS],
+        tris: [u16; MB_MAX_HITS],
+        n_items: usize,
+        np: usize,
+        nf: usize,
+        nt: usize,
+    }
+
+    impl MedRangeBatch {
+        #[inline]
+        fn new() -> Self {
+            Self {
+                out_idx: [0; MB_MAX_ITEMS],
+                lens: [0; MB_MAX_ITEMS],
+                steps: [0; MB_MAX_ITEMS],
+                p_end: [0; MB_MAX_ITEMS],
+                f_end: [0; MB_MAX_ITEMS],
+                t_end: [0; MB_MAX_ITEMS],
+                pairs: [0; MB_MAX_PAIRS],
+                fours: [0; MB_MAX_HITS],
+                tris: [0; MB_MAX_HITS],
+                n_items: 0,
+                np: 0,
+                nf: 0,
+                nt: 0,
+            }
+        }
+
+        #[inline(always)]
+        fn needs_flush(&self, n: usize) -> bool {
+            let max_steps = (n >> 1) + 2;
+            self.n_items >= MB_MAX_ITEMS
+                || self.np + (max_steps << 1) > MB_MAX_PAIRS
+                || self.nf + max_steps + 1 > MB_MAX_HITS
+                || self.nt + max_steps + 1 > MB_MAX_HITS
+        }
+
+        #[inline]
+        fn push_med(&mut self, b: &[u8], out_slot: usize) {
+            let n = b.len();
+            let at = |i: usize| b.get(i).copied().unwrap_or(255);
+            let mut push = |x: u32| {
+                self.pairs[self.np] = (x & 0xffff) as u16;
+                self.pairs[self.np + 1] = ((x >> 8) & 0xffff) as u16;
+                self.np += 2;
+                let h4 = u64::from(x).wrapping_mul(MULT64);
+                let s4 = (h4 >> 48) as usize;
+                let hit4 = usize::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
+                self.fours[self.nf] = s4 as u16;
+                self.nf += hit4;
+                let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+                let s3 = (h3 >> 49) as usize;
+                let hit3 = usize::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+                self.tris[self.nt] = s3 as u16;
+                self.nt += hit3;
+            };
+            push(u32::from_le_bytes([255, b[0], at(1), at(2)]));
+            let mut steps = 1usize;
+            let mut s = &b[1..];
+            while s.len() >= 12 {
+                let w0 = load_u64(s, 0);
+                let w1 = load_u64(s, 4);
+                push(w0 as u32);
+                push((w0 >> 16) as u32);
+                push(w1 as u32);
+                push((w1 >> 16) as u32);
+                steps += 4;
+                s = &s[8..];
+            }
+            while let Some(w) = s.first_chunk::<4>() {
+                push(u32::from_le_bytes(*w));
+                steps += 1;
+                s = &s[2..];
+            }
+            let mut i = steps * 2;
+            while i < n {
+                push(u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]));
+                steps += 1;
+                i += 2;
+            }
+            let m = self.n_items;
+            self.out_idx[m] = out_slot as u16;
+            self.lens[m] = n as u16;
+            self.steps[m] = steps as u16;
+            self.p_end[m] = self.np as u16;
+            self.f_end[m] = self.nf as u16;
+            self.t_end[m] = self.nt as u16;
+            self.n_items = m + 1;
+        }
+
+        #[inline(never)]
+        fn flush(
+            &mut self,
+            rt: &RangeTables<'_>,
+            tris: &[&[u8; S3]; RANGE_LANES],
+            out: &mut [TokenRange],
+        ) {
+            let count = self.n_items;
+            if count == 0 {
+                return;
+            }
+            let mut lows = [0u64; MB_MAX_ITEMS];
+            let mut meds = [0u64; MB_MAX_ITEMS];
+            let mut highs = [0u64; MB_MAX_ITEMS];
+
+            for k in 0..RANGE_LANES {
+                let ptab = rt.pairs[k];
+                let ftab = rt.fours[k];
+                let ttab = tris[k];
+                let (mut p0, mut f0, mut t0) = (0usize, 0usize, 0usize);
+                for m in 0..count {
+                    let p1 = self.p_end[m] as usize;
+                    let f1 = self.f_end[m] as usize;
+                    let t1 = self.t_end[m] as usize;
+                    let mut a0 = -128 * i64::from(self.steps[m]);
+                    let mut a1 = 0i64;
+                    let mut a2 = 0i64;
+                    let mut a3 = 0i64;
+                    let (pc, pr) = self.pairs[p0..p1].as_chunks::<4>();
+                    for &[x0, x1, x2, x3] in pc {
+                        a0 += i64::from(ptab[x0 as usize]);
+                        a1 += i64::from(ptab[x1 as usize]);
+                        a2 += i64::from(ptab[x2 as usize]);
+                        a3 += i64::from(ptab[x3 as usize]);
+                    }
+                    for &x in pr {
+                        a0 += i64::from(ptab[x as usize]);
+                    }
+                    let (fc, fr) = self.fours[f0..f1].as_chunks::<4>();
+                    for &[x0, x1, x2, x3] in fc {
+                        a0 += i64::from(ftab[x0 as usize] as i8);
+                        a1 += i64::from(ftab[x1 as usize] as i8);
+                        a2 += i64::from(ftab[x2 as usize] as i8);
+                        a3 += i64::from(ftab[x3 as usize] as i8);
+                    }
+                    for &slot in fr {
+                        a0 += i64::from(ftab[slot as usize] as i8);
+                    }
+                    let (tc, tr) = self.tris[t0..t1].as_chunks::<4>();
+                    for &[x0, x1, x2, x3] in tc {
+                        a0 += i64::from(ttab[x0 as usize] as i8);
+                        a1 += i64::from(ttab[x1 as usize] as i8);
+                        a2 += i64::from(ttab[x2 as usize] as i8);
+                        a3 += i64::from(ttab[x3 as usize] as i8);
+                    }
+                    for &slot in tr {
+                        a0 += i64::from(ttab[slot as usize] as i8);
+                    }
+                    let v = finish64(a0 + a1 + a2 + a3, self.lens[m] as usize);
+                    if k == 0 {
+                        lows[m] = v;
+                        meds[m] = v;
+                        highs[m] = v;
+                    } else {
+                        if v < lows[m] {
+                            lows[m] = v;
+                        }
+                        if v > highs[m] {
+                            highs[m] = v;
+                        }
+                    }
+                    p0 = p1;
+                    f0 = f1;
+                    t0 = t1;
+                }
+            }
+
+            for m in 0..count {
+                out[self.out_idx[m] as usize] = TokenRange {
+                    low: lows[m],
+                    median: meds[m],
+                    high: highs[m],
+                };
+            }
+            self.n_items = 0;
+            self.np = 0;
+            self.nf = 0;
+            self.nt = 0;
+        }
+    }
+
+    #[inline(never)]
+    fn range_batch_short_pass<S: AsRef<str>>(
+        t_tile: &[S],
+        o_tile: &mut [TokenRange],
+        short_cap: usize,
+        rt: &RangeTables<'_>,
+        tris: &[&[u8; S3]; RANGE_LANES],
+        words: &[&[u8; WORD_STRIDE]; RANGE_LANES - 1],
+    ) {
+        let mut sb = ShortRangeBatch::new();
+        for (j, item) in t_tile.iter().enumerate() {
+            let s = item.as_ref();
+            let b = s.as_bytes();
+            let n = b.len();
+            if n > 0 && n <= short_cap {
+                if !b[0].is_ascii()
+                    && let Some(v) = range_unicode_run(s, true)
+                {
+                    o_tile[j] = fold_range(v);
+                } else if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
+                    o_tile[j] = fold_range(range_run_all(r, n));
+                } else {
+                    if sb.needs_flush(n) {
+                        sb.flush(rt, tris, words, o_tile);
+                    }
+                    sb.push_short(b, j, rt, tris[0]);
+                }
+            }
+        }
+        sb.flush(rt, tris, words, o_tile);
+    }
+
+    #[inline(never)]
+    fn range_batch_med_pass<S: AsRef<str>>(
+        t_tile: &[S],
+        o_tile: &mut [TokenRange],
+        short_cap: usize,
+        rt: &RangeTables<'_>,
+        tris: &[&[u8; S3]; RANGE_LANES],
+    ) {
+        let mut mb = MedRangeBatch::new();
+        for (j, item) in t_tile.iter().enumerate() {
+            let s = item.as_ref();
+            let b = s.as_bytes();
+            let n = b.len();
+            if n > short_cap && n <= MEDIUM_TRI {
+                if !b[0].is_ascii()
+                    && let Some(v) = range_unicode_run(s, true)
+                {
+                    o_tile[j] = fold_range(v);
+                } else if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
+                    o_tile[j] = fold_range(range_run_all(r, n));
+                } else {
+                    if mb.needs_flush(n) {
+                        mb.flush(rt, tris, o_tile);
+                    }
+                    mb.push_med(b, j);
+                }
+            }
+        }
+        mb.flush(rt, tris, o_tile);
+    }
+
     pub(super) fn score_range_batch_into<S: AsRef<str>>(
         texts: &[S],
         mode: Mode,
@@ -2787,41 +3971,113 @@ mod range_kernel {
             median: 0,
             high: 0,
         };
-        if matches!(mode, Mode::Selective | Mode::Balanced) && count >= 8 {
+        if matches!(mode, Mode::Selective | Mode::Balanced) && count >= 4 {
             const TILE: usize = 256;
-            let short_cap = if mode == Mode::Balanced {
+            let balanced = mode == Mode::Balanced;
+            let short_cap = if balanced {
                 SHORT_BALANCED
             } else {
                 SHORT_SELECTIVE
             };
+            let tri_rows = TRIS.0.as_chunks::<S3>().0;
+            let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
+            let word_rows = WORDS.0.as_chunks::<WORD_STRIDE>().0;
+            let words: [&[u8; WORD_STRIDE]; RANGE_LANES - 1] =
+                core::array::from_fn(|k| &word_rows[RANGE_IDX[k + 1]]);
+            let mut long_idx = [0u16; TILE];
             let mut off = 0usize;
             while off < count {
                 let end = (off + TILE).min(count);
                 let t_tile = &texts[off..end];
                 let o_tile = &mut out[off..end];
-                // Pass 1: empty & short (`<= short_cap`), keeping WORD_QUADS + 10 frontier WORDS hot.
-                for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                    let s = item.as_ref();
-                    let n = s.len();
+                let mut has_short = false;
+                let mut has_med = false;
+                let mut nl = 0usize;
+                for (j, item) in t_tile.iter().enumerate() {
+                    let n = item.as_ref().len();
                     if n == 0 {
-                        *dst = zero;
+                        o_tile[j] = zero;
                     } else if n <= short_cap {
-                        *dst = fold_range(score_range_with_tables(s, mode, &rt));
+                        has_short = true;
+                    } else if n <= MEDIUM_TRI {
+                        has_med = true;
+                    } else {
+                        long_idx[nl] = j as u16;
+                        nl += 1;
                     }
                 }
-                // Pass 2: medium (`short_cap < n <= 512`), keeping TRI_TAGS + 11 TRIS hot.
-                for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                    let s = item.as_ref();
-                    let n = s.len();
-                    if n > short_cap && n <= MEDIUM_TRI {
-                        *dst = fold_range(score_range_with_tables(s, mode, &rt));
+                if has_short {
+                    range_batch_short_pass(t_tile, o_tile, short_cap, &rt, &tris, &words);
+                }
+                if has_med {
+                    range_batch_med_pass(t_tile, o_tile, short_cap, &rt, &tris);
+                }
+                if nl == 1 {
+                    let j = long_idx[0] as usize;
+                    o_tile[j] = fold_range(score_range_with_tables(t_tile[j].as_ref(), mode, &rt));
+                } else if nl > 1 {
+                    let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
+                    let f0 = FamTables::for_profile(p0);
+                    for &idx in &long_idx[..nl] {
+                        let j = idx as usize;
+                        let v = score_main_long(t_tile[j].as_ref(), p0, &f0, balanced);
+                        o_tile[j] = TokenRange {
+                            low: v,
+                            median: v,
+                            high: v,
+                        };
+                    }
+                    for &pidx in &RANGE_IDX[1..] {
+                        let pk = Profile::from_index(pidx as u8).unwrap();
+                        let fk = FamTables::for_profile(pk);
+                        for &idx in &long_idx[..nl] {
+                            let j = idx as usize;
+                            let v = score_main_long(t_tile[j].as_ref(), pk, &fk, balanced);
+                            if v < o_tile[j].low {
+                                o_tile[j].low = v;
+                            }
+                            if v > o_tile[j].high {
+                                o_tile[j].high = v;
+                            }
+                        }
                     }
                 }
-                // Pass 3: long (`n > 512`), keeping only the 11 Pair2+Four64 rows hot.
+                off = end;
+            }
+            return;
+        }
+        if count >= 4 {
+            const TILE: usize = 256;
+            let mut off = 0usize;
+            while off < count {
+                let end = (off + TILE).min(count);
+                let t_tile = &texts[off..end];
+                let o_tile = &mut out[off..end];
+                let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
+                let e0 = Estimator::from_profile(p0).with_mode(mode);
                 for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
                     let s = item.as_ref();
-                    if s.len() > MEDIUM_TRI {
-                        *dst = fold_range(score_range_with_tables(s, mode, &rt));
+                    let v = if s.is_empty() { 0 } else { e0.tokens(s) };
+                    *dst = TokenRange {
+                        low: v,
+                        median: v,
+                        high: v,
+                    };
+                }
+                for &pidx in &RANGE_IDX[1..] {
+                    let ek = Estimator::from_profile(Profile::from_index(pidx as u8).unwrap())
+                        .with_mode(mode);
+                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                        let s = item.as_ref();
+                        if !s.is_empty() {
+                            let v = ek.tokens(s);
+                            if v < dst.low {
+                                dst.low = v;
+                            }
+                            if v > dst.high {
+                                dst.high = v;
+                            }
+                        }
                     }
                 }
                 off = end;
@@ -3376,11 +4632,14 @@ impl ByteStream {
     /// Returns the token count of all complete UTF-8 bytes processed so far.
     /// If an invalid UTF-8 sequence or length overflow occurs, the stream rolls back
     /// atomically to its state prior to this call.
-    pub fn push_bytes(&mut self, mut chunk: &[u8]) -> Result<u64, Utf8StreamError> {
+    pub fn push_bytes(&mut self, chunk: &[u8]) -> Result<u64, Utf8StreamError> {
         if chunk.is_empty() {
             return Ok(self.inner.tokens());
         }
-        if self.pending_len == 0 && chunk.is_ascii() {
+        if self.pending_len != 0 {
+            return self.push_bytes_with_pending(chunk);
+        }
+        if chunk.is_ascii() {
             // Fast path: no pending multi-byte carry and pure ASCII cannot fail UTF-8;
             // `push_ascii` checks overflow before mutating, preserving atomic rollback with zero copy.
             return self
@@ -3388,84 +4647,92 @@ impl ByteStream {
                 .push_ascii(chunk)
                 .ok_or(Utf8StreamError::Overflow);
         }
+        // Lazy rollback: with `pending_len == 0`, validation runs before any state mutation,
+        // so the 48-byte stream snapshot is never copied on valid or rejected chunks.
+        match core::str::from_utf8(chunk) {
+            Ok(s) => self.inner.push(s).ok_or(Utf8StreamError::Overflow),
+            Err(e) => {
+                if e.error_len().is_some() {
+                    return Err(Utf8StreamError::InvalidUtf8);
+                }
+                let valid = e.valid_up_to();
+                let tok = if valid > 0 {
+                    let s = core::str::from_utf8(&chunk[..valid]).unwrap();
+                    self.inner.push(s).ok_or(Utf8StreamError::Overflow)?
+                } else {
+                    self.inner.tokens()
+                };
+                let rem = &chunk[valid..];
+                self.pending[..rem.len()].copy_from_slice(rem);
+                self.pending_len = rem.len() as u8;
+                Ok(tok)
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn push_bytes_with_pending(&mut self, mut chunk: &[u8]) -> Result<u64, Utf8StreamError> {
         let saved = *self;
-        let mut last_tokens: Option<u64> = None;
-        if self.pending_len > 0 {
-            let plen = self.pending_len as usize;
-            let take = (4 - plen).min(chunk.len());
-            let mut buf = [0u8; 4];
-            buf[..plen].copy_from_slice(&self.pending[..plen]);
-            buf[plen..plen + take].copy_from_slice(&chunk[..take]);
-            let total = plen + take;
-            match core::str::from_utf8(&buf[..total]) {
-                Ok(s) => {
+        let plen = self.pending_len as usize;
+        let take = (4 - plen).min(chunk.len());
+        let mut buf = [0u8; 4];
+        buf[..plen].copy_from_slice(&self.pending[..plen]);
+        buf[plen..plen + take].copy_from_slice(&chunk[..take]);
+        let total = plen + take;
+        let last_tok = match core::str::from_utf8(&buf[..total]) {
+            Ok(s) => {
+                let Some(tok) = self.inner.push(s) else {
+                    *self = saved;
+                    return Err(Utf8StreamError::Overflow);
+                };
+                self.pending_len = 0;
+                chunk = &chunk[take..];
+                tok
+            }
+            Err(e) => {
+                let valid = e.valid_up_to();
+                if valid > 0 {
+                    let s = core::str::from_utf8(&buf[..valid]).unwrap();
                     let Some(tok) = self.inner.push(s) else {
                         *self = saved;
                         return Err(Utf8StreamError::Overflow);
                     };
-                    last_tokens = Some(tok);
                     self.pending_len = 0;
-                    chunk = &chunk[take..];
-                }
-                Err(e) => {
-                    let valid = e.valid_up_to();
-                    if valid > 0 {
-                        let s = core::str::from_utf8(&buf[..valid]).unwrap();
-                        let Some(tok) = self.inner.push(s) else {
-                            *self = saved;
-                            return Err(Utf8StreamError::Overflow);
-                        };
-                        last_tokens = Some(tok);
-                        self.pending_len = 0;
-                        chunk = &chunk[valid - plen..];
-                    } else if e.error_len().is_some() {
-                        *self = saved;
-                        return Err(Utf8StreamError::InvalidUtf8);
-                    } else {
-                        self.pending[..total].copy_from_slice(&buf[..total]);
-                        self.pending_len = total as u8;
-                        return Ok(self.inner.tokens());
-                    }
+                    chunk = &chunk[valid - plen..];
+                    tok
+                } else if e.error_len().is_some() {
+                    *self = saved;
+                    return Err(Utf8StreamError::InvalidUtf8);
+                } else {
+                    self.pending[..total].copy_from_slice(&buf[..total]);
+                    self.pending_len = total as u8;
+                    return Ok(self.inner.tokens());
                 }
             }
-        }
+        };
         if !chunk.is_empty() {
-            match core::str::from_utf8(chunk) {
-                Ok(s) => {
-                    let Some(tok) = self.inner.push(s) else {
-                        *self = saved;
-                        return Err(Utf8StreamError::Overflow);
-                    };
-                    last_tokens = Some(tok);
+            return match self.push_bytes(chunk) {
+                Ok(tok) => Ok(tok),
+                Err(err) => {
+                    *self = saved;
+                    Err(err)
                 }
-                Err(e) => {
-                    if e.error_len().is_some() {
-                        *self = saved;
-                        return Err(Utf8StreamError::InvalidUtf8);
-                    }
-                    let valid = e.valid_up_to();
-                    if valid > 0 {
-                        let s = core::str::from_utf8(&chunk[..valid]).unwrap();
-                        let Some(tok) = self.inner.push(s) else {
-                            *self = saved;
-                            return Err(Utf8StreamError::Overflow);
-                        };
-                        last_tokens = Some(tok);
-                    }
-                    let rem = &chunk[valid..];
-                    self.pending[..rem.len()].copy_from_slice(rem);
-                    self.pending_len = rem.len() as u8;
-                }
-            }
+            };
         }
-        Ok(last_tokens.unwrap_or_else(|| self.inner.tokens()))
+        Ok(last_tok)
     }
 
     /// Append a valid UTF-8 string slice (fails with [`Utf8StreamError::InvalidUtf8`]
     /// if a partial multi-byte sequence is currently pending).
     #[inline]
     pub fn push(&mut self, chunk: &str) -> Result<u64, Utf8StreamError> {
-        self.push_bytes(chunk.as_bytes())
+        if chunk.is_empty() {
+            return Ok(self.inner.tokens());
+        }
+        if self.pending_len != 0 {
+            return Err(Utf8StreamError::InvalidUtf8);
+        }
+        self.inner.push(chunk).ok_or(Utf8StreamError::Overflow)
     }
 
     /// Return the current token count for all completed UTF-8 bytes pushed so far.

@@ -10,15 +10,15 @@ requires no tokenizer files, model weights, network access, or credentials.
 Use full Tocolo with a supported exact tokenizer for hard context limits or
 billing. Tocolo Light hits the sweet spot between full BPE tokenizers and
 `chars / 4` — **19×–337× faster** than exact tokenization with **1.2%–2.7%
-WAPE** across all 26 model families (and **8.86%** with zero arguments via
+WAPE** across all 26 model families (and **8.85%** with zero arguments via
 `Universal`, versus **34.2%** for `chars / 4`).
 
 ## Why Tocolo Light
 
 - **Drop-in replacement for `chars / 4`**: Call `tokens(text)` with zero
   arguments to score against the model-agnostic `Universal` 10-frontier median
-  (**8.86%** WAPE on untouched held-out `policy19/everyday` vs **34.20%** for
-  `chars / 4`, within 0.86% of the cross-model Oracle floor; **16.66%** on
+  (**8.85%** WAPE on untouched held-out `policy19/everyday` vs **34.20%** for
+  `chars / 4`, within 0.85% of the cross-model Oracle floor; **16.66%** on
   longform vs **63.42%** for `chars / 4`).
 - **Model-aware precision across all 26 families**: Pass any full model ID,
   1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`,
@@ -33,7 +33,7 @@ WAPE** across all 26 model families (and **8.86%** with zero arguments via
   (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
   crates.io's 10 MiB cap); **`7.11 MiB`** full all-26 + `Universal` WASM binary
   (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
-  browsers run full estimation synchronously**); **`656.9 KiB` raw / `495.5 KiB`
+  browsers run full estimation synchronously**); **`651 KiB` raw / `496.6 KiB`
   gz9** sub-500 KiB compressed edge WASM via `tocolo-light/universal` /
   `--features universal-only` (`512 KiB` exact short-text L2 working set, single
   8-byte `u64` inline word lookup — fits Cloudflare Workers Free Tier's 1 MiB
@@ -47,9 +47,13 @@ WAPE** across all 26 model families (and **8.86%** with zero arguments via
     **26.8 ns** parity-invariant **`Fragment::averaged_tokens`**, **64.1 ns**
     53 KiB prompt `splice`.
   - Single-pass O(budget) boundary-aware `truncate_at` (`Char`, `Word`, `Line`,
-    `Paragraph`) and overlapping RAG `chunks_with` (`128.5 µs` for 20 KiB -> 23
-    overlapping word-boundary chunks in Python `abi3`), plus `fits` O(1) fast path
-    and L2-friendly single-pass 11-profile `tokens_range` + batched `tokens_range_batch`.
+    `Paragraph`, **`~0.62 µs`** for 56 KiB -> 512 tokens in Rust, **`1.5 µs`** in
+    Node) and overlapping RAG `chunks_with` (**`26.3 µs`** in Rust, **`63.4 µs`**
+    in Python `abi3`, **`88.1 µs`** in Node WASM for 56 KiB -> overlapping word
+    chunks — true `O(N)` zero-copy across all bindings), plus `fits` O(1) fast
+    path and L2-friendly single-pass 11-profile `tokens_range` + profile-major
+    micro-batched `tokens_range_batch` (**`441 ns/item`** in Rust = `~40 ns/model`,
+    **`365–987 ns/item`** across Swift, Go, Node, Chrome, Python, JVM, and Ruby).
 - **Chat, tool schemas, sliding-window eviction & 5–10 ns multimodal metadata**:
   Zero-alloc `chat_tokens`, `tools_tokens`, `request_tokens`, and single-pass
   O(N) `fit_messages` (evicting oldest non-leading turns to fit a budget), plus
@@ -156,9 +160,9 @@ v2.1.0` on Apple Silicon). Error is token-weighted absolute percentage error
 
 | Panel / Workload | WAPE (Exact19) | WAPE (Proxy7) | First-Pass | Cold (+32 MiB) | Warm | Speedup vs Exact |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `policy19/everyday` (`13,169` texts, `Selective`) | **2.67%** (max 3.09%, 69.7% w5) | **2.57%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
+| `policy19/everyday` (`13,169` texts, `Selective`) | **2.65%** (max 3.07%, 71.0% w5) | **2.56%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
 | `policy19/everyday` (`Fast` mode) | **3.01%** (19/19 ≤5%) | **2.95%** (7/7 ≤5%) | 180 ns | 175 ns | 166 ns | **30.7× – 32.9×** |
-| `policy19/everyday` (`Universal` no-arg) | **8.86%** (`chars/4`: 34.2%) | **9.64%** | 283 ns | 268 ns | 255 ns | **~20×** |
+| `policy19/everyday` (`Universal` no-arg) | **8.85%** (`chars/4`: 34.2%) | **9.63%** | 283 ns | 268 ns | 255 ns | **~20×** |
 | `policy19/longform` (`309` docs, `Selective`) | **1.93%** (max 2.95%, 93.6% w5) | **1.98%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
 | `policy19/longform` (`Balanced` mode) | **1.69%** (96.7% w5) | **1.78%** (7/7 ≤5%*) | 3.74 µs | 3.63 µs | 3.31 µs | **206× – 232×** |
 | Agent `coding/rec` (19 exact, `Selective` / `Full`) | **1.27%** / **0.44%** | — | 3.58 µs | 3.41 µs | 3.03 µs | **65× – 72×** |

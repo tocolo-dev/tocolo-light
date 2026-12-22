@@ -1260,6 +1260,7 @@ fn tokens_batch_into_is_bit_exact_and_bytestream_ascii_matches_full() {
     items.push("0".repeat(48));
     items.push("0123456789".repeat(5));
     items.push("=".repeat(200));
+    items.push(format!("a{}", " ".repeat(255))); // worst-case 256 space-split segments in <=256 B!
     items.push("中".repeat(80));
     items.push("🚀".repeat(60));
     items.push("The quick brown fox jumps over the lazy dog. ".repeat(4)); // ~180 B (Balanced <=256 B)
@@ -1383,5 +1384,91 @@ fn tokens_batch_into_is_bit_exact_and_bytestream_ascii_matches_full() {
             bs.push_bytes(b"again").unwrap(),
             est.tokens("hello world again")
         );
+    }
+}
+
+#[test]
+fn prefix_within_tokens_and_overlap_parity_stress() {
+    use tocolo_light::{ChunkOptions, SplitBoundary};
+
+    let odd_latin = format!("a{}", "é".repeat(400));
+    let odd_emoji = format!("ab{}", "🔥".repeat(200));
+    let cliff = format!("{}{}", " ".repeat(1200), "中文字測試！".repeat(300));
+    let runs_and_paras = format!(
+        "{}\n\n{}\n\n{}",
+        "The quick brown fox jumps over 123 lazy dogs. ".repeat(40),
+        "    ".repeat(40),
+        "fn main() { println!(\"hello\"); }\n".repeat(40)
+    );
+    let cjk =
+        "这是一个用于测试中文文本分词估算与重叠分块性能的长文档示例，包含标点符号和数字12345。\n"
+            .repeat(60);
+    let samples: [&str; 5] = [&odd_latin, &odd_emoji, &cliff, &runs_and_paras, &cjk];
+
+    for model in ["universal", "gpt-4o", "claude-modern", "glm5", "kimi"] {
+        let est = Estimator::new(model).unwrap();
+        let full = est.with_mode(Mode::Full);
+        for &doc in &samples {
+            for budget in [1u64, 8, 31, 32, 33, 64, 128, 300, 600] {
+                let cut = est.prefix_within_tokens(doc, budget);
+                assert!(doc.is_char_boundary(cut));
+                assert!(
+                    full.tokens(&doc[..cut]) <= budget,
+                    "{model} budget={budget} cut={cut}"
+                );
+                if cut < doc.len() {
+                    let next = doc.ceil_char_boundary(cut + 1);
+                    assert!(
+                        full.tokens(&doc[..next]) > budget,
+                        "{model} tight prefix failed budget={budget} cut={cut}"
+                    );
+                }
+            }
+            for boundary in [
+                SplitBoundary::Char,
+                SplitBoundary::Word,
+                SplitBoundary::Line,
+                SplitBoundary::Paragraph,
+            ] {
+                for (max_tok, ov_tok) in [(64u64, 16u64), (128, 32), (256, 64), (32, 31)] {
+                    let opts = ChunkOptions::new(max_tok)
+                        .with_overlap(ov_tok)
+                        .with_boundary(boundary);
+                    let chunks: Vec<&str> = est.chunks_with(doc, opts).collect();
+                    assert!(!chunks.is_empty());
+                    for (idx, &ch) in chunks.iter().enumerate() {
+                        assert!(!ch.is_empty());
+                        if ch.chars().count() > 1 {
+                            assert!(
+                                full.tokens(ch) <= max_tok,
+                                "{model} {boundary:?} max={max_tok} ov={ov_tok} got={} ch_len={} ch_tail={:?}",
+                                full.tokens(ch),
+                                ch.len(),
+                                &ch[ch.floor_char_boundary(ch.len().saturating_sub(24))..]
+                            );
+                        }
+                        if idx + 1 < chunks.len() {
+                            // Verify exact overlap suffix satisfies budget (`<= ov_tok`).
+                            let cur_end = ch.as_ptr() as usize + ch.len();
+                            let next_start = chunks[idx + 1].as_ptr() as usize;
+                            assert!(next_start > ch.as_ptr() as usize);
+                            if next_start < cur_end {
+                                let overlap = &ch[ch.len() - (cur_end - next_start)..];
+                                assert!(
+                                    full.tokens(overlap) <= ov_tok,
+                                    "{model} {boundary:?} ov={ov_tok} got={}",
+                                    full.tokens(overlap)
+                                );
+                            }
+                        }
+                    }
+                    let last = chunks.last().unwrap();
+                    assert_eq!(
+                        last.as_ptr() as usize + last.len(),
+                        doc.as_ptr() as usize + doc.len()
+                    );
+                }
+            }
+        }
     }
 }

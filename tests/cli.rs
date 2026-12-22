@@ -340,6 +340,38 @@ fn default_unified_cli_modes_and_metadata() {
         String::from_utf8(big_jl.stdout).unwrap().lines().count(),
         600
     );
+    // --range --lines and --range --jsonl
+    let rln_out = run(
+        &["--range", "--lines", "--json"],
+        "hello world\r\nsecond line 中文🚀\n\n".as_bytes(),
+    );
+    assert!(rln_out.status.success());
+    let rlns = String::from_utf8(rln_out.stdout).unwrap();
+    assert!(
+        rlns.contains(r#""lines":3"#)
+            && rlns.contains(r#""total_low":"#)
+            && rlns.contains(r#""total_median":"#)
+            && rlns.contains(r#""total_high":"#)
+            && rlns.contains(r#""min_median":0"#)
+    );
+    let rln_plain = run(&["--range", "--lines"], b"hello world\n");
+    assert!(rln_plain.status.success());
+    let r_exp = tocolo_light::tokens_range("hello world");
+    assert_eq!(
+        String::from_utf8(rln_plain.stdout).unwrap().trim(),
+        format!("{} {} {}", r_exp.low, r_exp.median, r_exp.high)
+    );
+    let rjl_out = run(
+        &["--range", "--jsonl", "--json"],
+        "{\"text\":\"hello world\"}\n\"bare 中文🚀\"\n{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\n".as_bytes(),
+    );
+    assert!(rjl_out.status.success());
+    let rjls = String::from_utf8(rjl_out.stdout).unwrap();
+    assert!(rjls.contains(r#""records":3"#) && rjls.contains(r#""total_high":"#));
+    assert_eq!(
+        run(&["--range", "--lines", "--jsonl"], b"hi").status.code(),
+        Some(2)
+    );
     // --dir and --top codebase profiler mode (also exercises >=32-file parallel worker path)
     let dir_out = run(
         &["--dir", "docs", "--top", "3", "--json", "-m", "gpt-4o"],

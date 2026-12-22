@@ -183,6 +183,16 @@ function estimateV1(text, model, mode) {
   return new V1Estimator(model, mode).estimate(text);
 }
 
+const chatOverheadCache = new Map();
+const toolOverheadCache = new Map();
+
+function utf8ByteLength(v) {
+  if (v instanceof Uint8Array) return v.byteLength;
+  if (typeof v !== "string") throw new TypeError("Expected a string or Uint8Array");
+  if (wasmBuf) return Buffer.byteLength(v, "utf8");
+  return encoder.encode(v).byteLength;
+}
+
 class Estimator {
   #id;
   #mode;
@@ -342,11 +352,53 @@ class Estimator {
     }
   }
   truncate(text, maxTokens, boundary = "char") {
-    const cut = this.prefixWithinTokens(text, maxTokens, boundary);
-    if (text instanceof Uint8Array) return text.subarray(0, cut);
-    if (cut === 0) return "";
-    const encoded = encoder.encode(text);
-    return cut >= encoded.byteLength ? text : decoder.decode(encoded.subarray(0, cut));
+    if (!Number.isInteger(maxTokens) || maxTokens < 0)
+      throw new RangeError("Expected a non-negative integer maxTokens");
+    const bCode = boundaries.indexOf(boundary);
+    if (bCode < 0) throw new RangeError("Expected char, word, line or paragraph");
+    if (text instanceof Uint8Array) {
+      const cut = this.prefixWithinTokens(text, maxTokens, boundary);
+      return text.subarray(0, cut);
+    }
+    if (typeof text !== "string") throw new TypeError("Expected a string or Uint8Array");
+    if (!isWellFormedString(text)) throw new TypeError("Unpaired UTF-16 surrogate");
+    if (maxTokens === 0 || text.length === 0) return "";
+    if (text.length * 3 <= maxTokens) return text;
+    const hasAt = typeof wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8 === "function";
+    let winCap = Math.min(text.length, Math.max(maxTokens * 8, 4096));
+    for (;;) {
+      let winEnd = Math.min(text.length, winCap);
+      if (winEnd < text.length) {
+        const hi = text.charCodeAt(winEnd - 1);
+        if (hi >= 0xd800 && hi <= 0xdbff) winEnd--;
+      }
+      const slice = winEnd === text.length ? text : text.slice(0, winEnd);
+      reserve(slice.length * 3);
+      const written = wasmBuf
+        ? wasmBuf.utf8Write(slice, 0)
+        : encoder.encodeInto(slice, bytes).written;
+      let cut;
+      try {
+        const code = hasAt
+          ? wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+              this.#id, scratch + 16, written, BigInt(maxTokens), bCode, scratch)
+          : wasm.tocolo_light_v3_prefix_within_tokens_valid_utf8(
+              this.#id, scratch + 16, written, BigInt(maxTokens), scratch);
+        if (code) throw new TypeError("Expected valid UTF-8");
+        cut = view.getUint32(0, true);
+        if (cut < written || winEnd === text.length) {
+          if (cut === 0) return "";
+          if (cut >= written && winEnd === text.length) return text;
+          if (written === slice.length) return text.slice(0, cut);
+          return wasmBuf
+            ? wasmBuf.toString("utf8", 0, cut)
+            : decoder.decode(bytes.subarray(0, cut));
+        }
+      } finally {
+        bytes.fill(0, 0, written);
+      }
+      winCap = Math.min(text.length, winCap * 4);
+    }
   }
   *chunks(text, maxTokens, options) {
     if (typeof text !== "string") throw new TypeError("Expected a string");
@@ -356,44 +408,144 @@ class Estimator {
     const boundary = options?.boundary ?? "char";
     if (!Number.isInteger(overlapTokens) || overlapTokens < 0)
       throw new RangeError("Expected a non-negative integer overlapTokens");
-    if (boundaries.indexOf(boundary) < 0)
+    const bCode = boundaries.indexOf(boundary);
+    if (bCode < 0)
       throw new RangeError("Expected char, word, line or paragraph");
+    if (!isWellFormedString(text)) throw new TypeError("Unpaired UTF-16 surrogate");
     if (maxTokens === 0 || text.length === 0) return;
-    const encoded = encoder.encode(text);
+    const encoded = wasmBuf ? Buffer.from(text, "utf8") : encoder.encode(text);
+    const totalBytes = encoded.byteLength;
+    const isAscii = totalBytes === text.length;
     const effOverlap = Math.min(overlapTokens, Math.max(0, maxTokens - 1));
+    const hasAt = typeof wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8 === "function";
+    const isAsciiWs = (c) => c === 32 || (c >= 9 && c <= 13);
     let pos = 0;
-    while (pos < encoded.byteLength) {
-      let cut = this.prefixWithinTokens(encoded.subarray(pos), maxTokens, boundary);
-      if (cut === 0) {
-        const lead = encoded[pos];
-        cut = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
-      }
-      const chunkStr = decoder.decode(encoded.subarray(pos, pos + cut));
-      yield chunkStr;
-      if (pos + cut >= encoded.byteLength) break;
-      if (effOverlap === 0) {
-        pos += cut;
-        continue;
-      }
-      const chars = Array.from(chunkStr);
-      let lo = 1, hi = chars.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (this.#count(chars.slice(mid).join(""), false, 2) <= effOverlap) {
-          hi = mid;
-        } else {
-          lo = mid + 1;
+    while (pos < totalBytes) {
+      let winCap = Math.max(maxTokens * 8, 4096);
+      let chunkStr = "";
+      let nextPos = totalBytes;
+      for (;;) {
+        let winLen = Math.min(totalBytes - pos, winCap);
+        if (pos + winLen < totalBytes) {
+          while (winLen > 0 && (encoded[pos + winLen] & 0xc0) === 0x80) winLen--;
+          if (winLen === 0) {
+            const lead = encoded[pos];
+            winLen = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+          }
         }
+        reserve(winLen);
+        bytes.set(encoded.subarray(pos, pos + winLen), 0);
+        let retry = false;
+        try {
+          const code = hasAt
+            ? wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                this.#id, scratch + 16, winLen, BigInt(maxTokens), bCode, scratch)
+            : wasm.tocolo_light_v3_prefix_within_tokens_valid_utf8(
+                this.#id, scratch + 16, winLen, BigInt(maxTokens), scratch);
+          if (code) throw new TypeError("Expected valid UTF-8");
+          let cut = view.getUint32(0, true);
+          if (cut === winLen && pos + winLen < totalBytes) {
+            retry = true;
+          } else {
+            if (cut === 0) {
+              const lead = bytes[0];
+              cut = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+            }
+            chunkStr = isAscii
+              ? text.slice(pos, pos + cut)
+              : (wasmBuf ? wasmBuf.toString("utf8", 0, cut) : decoder.decode(bytes.subarray(0, cut)));
+            if (pos + cut >= totalBytes) {
+              nextPos = totalBytes;
+            } else if (effOverlap === 0) {
+              nextPos = pos + cut;
+            } else {
+              const lead0 = bytes[0];
+              const minStep = lead0 < 0x80 ? 1 : lead0 < 0xe0 ? 2 : lead0 < 0xf0 ? 3 : 4;
+              const floorB = (p) => {
+                while (p > 0 && (bytes[p] & 0xc0) === 0x80) p--;
+                return p;
+              };
+              const ceilB = (p) => {
+                while (p < cut && (bytes[p] & 0xc0) === 0x80) p++;
+                return p;
+              };
+              let lo = minStep;
+              let hi = Math.max(minStep, ceilB(Math.max(0, cut - effOverlap)));
+              let step = Math.max(32, effOverlap * 3);
+              while (hi > lo) {
+                const cand = Math.max(lo, floorB(Math.max(0, hi - step)));
+                if (cand >= hi) break;
+                wasm.tocolo_light_v3_estimate_valid_utf8(
+                  this.#id, 2, scratch + 16 + cand, cut - cand, scratch);
+                if (view.getUint32(0, true) <= effOverlap) {
+                  hi = cand;
+                  if (hi === lo) break;
+                  step *= 2;
+                } else {
+                  lo = ceilB(cand + 1);
+                  break;
+                }
+              }
+              while (lo < hi) {
+                const rawMid = (lo + hi) >>> 1;
+                let mid = floorB(rawMid);
+                if (mid < lo) mid = ceilB(rawMid);
+                if (mid >= hi) break;
+                wasm.tocolo_light_v3_estimate_valid_utf8(
+                  this.#id, 2, scratch + 16 + mid, cut - mid, scratch);
+                if (view.getUint32(0, true) <= effOverlap) {
+                  hi = mid;
+                } else {
+                  lo = ceilB(mid + 1);
+                }
+              }
+              let nextStart = hi;
+              if (nextStart < cut && boundary !== "char") {
+                let prevIsWs;
+                if (bytes[nextStart - 1] < 0x80) {
+                  prevIsWs = isAsciiWs(bytes[nextStart - 1]);
+                } else {
+                  const ps = floorB(nextStart - 1);
+                  prevIsWs = /\s/.test(decoder.decode(bytes.subarray(ps, nextStart)));
+                }
+                if (!prevIsWs) {
+                  let ws = nextStart;
+                  let fellBack = false;
+                  while (ws < cut) {
+                    const c = bytes[ws];
+                    if (c >= 0x80) { fellBack = true; break; }
+                    if (isAsciiWs(c)) break;
+                    ws++;
+                  }
+                  if (!fellBack) {
+                    while (ws < cut) {
+                      const c = bytes[ws];
+                      if (c >= 0x80) { fellBack = true; break; }
+                      if (!isAsciiWs(c)) break;
+                      ws++;
+                    }
+                    if (!fellBack && ws < cut) nextStart = ws;
+                  }
+                  if (fellBack) {
+                    const tailStr = decoder.decode(bytes.subarray(nextStart, cut));
+                    const m = tailStr.match(/^\S*\s+/);
+                    if (m && m[0].length < tailStr.length) {
+                      nextStart += encoder.encode(m[0]).byteLength;
+                    }
+                  }
+                }
+              }
+              nextPos = pos + Math.max(minStep, nextStart);
+            }
+          }
+        } finally {
+          bytes.fill(0, 0, winLen);
+        }
+        if (!retry) break;
+        winCap *= 4;
       }
-      let nextChar = hi;
-      if (nextChar < chars.length && boundary !== "char" && !/\s/.test(chars[nextChar - 1])) {
-        let ws = nextChar;
-        while (ws < chars.length && !/\s/.test(chars[ws])) ws++;
-        while (ws < chars.length && /\s/.test(chars[ws])) ws++;
-        if (ws < chars.length) nextChar = ws;
-      }
-      const stepBytes = encoder.encode(chars.slice(0, Math.max(1, nextChar)).join("")).byteLength;
-      pos += stepBytes;
+      pos = nextPos;
+      yield chunkStr;
     }
   }
   stream() {
@@ -406,21 +558,27 @@ class Estimator {
     return Fragment._prepare(this.#id, this.#family, text);
   }
   chatOverhead() {
+    let cached = chatOverheadCache.get(this.#id);
+    if (cached) return { ...cached };
     if (typeof wasm.tocolo_light_v3_chat_overhead !== "function") {
       throw new Error("WebAssembly module was built without chat support");
     }
     reserve(32);
     const code = wasm.tocolo_light_v3_chat_overhead(this.#id, scratch);
     if (code) throw new Error("Invalid estimator profile");
-    return {
+    cached = {
       perMessage: view.getUint32(0, true),
       perName: view.getUint32(4, true),
       replyPrimer: view.getUint32(8, true),
     };
+    chatOverheadCache.set(this.#id, cached);
+    return { ...cached };
   }
-  chatEstimate(messages) {
+  #collectChat(messages, needBytes) {
     const oh = this.chatOverhead();
-    let textTokens = 0;
+    const roleCache = new Map();
+    const parts = [];
+    let roleTokens = 0;
     let framingTokens = 0;
     let totalBytes = 0;
     let messageCount = 0;
@@ -431,23 +589,41 @@ class Estimator {
       const name = msg.name;
       messageCount++;
       framingTokens += oh.perMessage;
-      const rEst = this.#count(role, true);
-      const cEst = this.#count(content, true);
-      textTokens += rEst.tokens + cEst.tokens;
-      totalBytes += rEst.totalBytes + cEst.totalBytes;
+      if (typeof role === "string") {
+        let rt = roleCache.get(role);
+        if (rt === undefined) {
+          rt = this.#count(role, false);
+          roleCache.set(role, rt);
+        }
+        roleTokens += rt;
+      } else {
+        parts.push(role);
+      }
+      parts.push(content);
+      if (needBytes) {
+        totalBytes += utf8ByteLength(role) + utf8ByteLength(content);
+      }
       if (name !== undefined && name !== null) {
         framingTokens += oh.perName;
-        const nEst = this.#count(name, true);
-        textTokens += nEst.tokens;
-        totalBytes += nEst.totalBytes;
+        parts.push(name);
+        if (needBytes) totalBytes += utf8ByteLength(name);
       }
     }
     if (messageCount > 0) framingTokens += oh.replyPrimer;
+    let textTokens = roleTokens;
+    if (parts.length > 0) {
+      const counts = this.tokensBatch(parts);
+      for (let i = 0; i < counts.length; i++) textTokens += counts[i];
+    }
+    return { tokens: textTokens + framingTokens, messageCount, framingTokens, totalBytes };
+  }
+  chatEstimate(messages) {
+    const r = this.#collectChat(messages, true);
     return {
-      tokens: textTokens + framingTokens,
-      messageCount,
-      framingTokens,
-      totalBytes,
+      tokens: r.tokens,
+      messageCount: r.messageCount,
+      framingTokens: r.framingTokens,
+      totalBytes: r.totalBytes,
       family: this.#family,
       mode: modes[this.#mode],
       quality: "estimate",
@@ -455,20 +631,25 @@ class Estimator {
     };
   }
   chatTokens(messages) {
-    return this.chatEstimate(messages).tokens;
+    return this.#collectChat(messages, false).tokens;
   }
   toolOverhead() {
+    let cached = toolOverheadCache.get(this.#id);
+    if (cached) return { ...cached };
     if (typeof wasm.tocolo_light_v3_tool_overhead !== "function") {
       return { base: 12, perTool: 8 };
     }
     reserve(32);
     const code = wasm.tocolo_light_v3_tool_overhead(this.#id, scratch);
     if (code) throw new Error("Invalid estimator profile");
-    return { base: view.getUint32(0, true), perTool: view.getUint32(4, true) };
+    cached = { base: view.getUint32(0, true), perTool: view.getUint32(4, true) };
+    toolOverheadCache.set(this.#id, cached);
+    return { ...cached };
   }
   toolsTokens(tools) {
     const oh = this.toolOverhead();
-    let total = 0, count = 0;
+    const parts = [];
+    let count = 0;
     for (const item of tools) {
       if (!item || typeof item !== "object") throw new TypeError("Expected tool object");
       const src = item.function && typeof item.function === "object" ? item.function : item;
@@ -477,9 +658,12 @@ class Estimator {
       const rawParams = src.parameters ?? src.input_schema ?? "";
       const params = typeof rawParams === "string" ? rawParams : JSON.stringify(rawParams);
       count++;
-      total += oh.perTool + this.#count(name, false) + this.#count(desc, false) + this.#count(params, false);
+      parts.push(name, desc, params);
     }
-    if (count > 0) total += oh.base;
+    if (count === 0) return 0;
+    const counts = this.tokensBatch(parts);
+    let total = oh.base + count * oh.perTool;
+    for (let i = 0; i < counts.length; i++) total += counts[i];
     return total;
   }
   fitMessages(messages, maxTokens, keepLeading = 1) {
@@ -633,6 +817,25 @@ class Stream {
   pushBytes(chunk) {
     if (!(chunk instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
     if (chunk.byteLength === 0) return this.tokens();
+    if (this.#pending.byteLength === 0) {
+      const totalBytes = chunk.byteLength;
+      const stateOff = (totalBytes + 7) & ~7;
+      reserve(stateOff + 48);
+      bytes.set(chunk, 0);
+      bytes.set(this.#state, stateOff);
+      let code;
+      try {
+        code = wasm.tocolo_light_v3_stream_push(
+          scratch + 16 + stateOff, scratch + 16, totalBytes, scratch);
+        if (code === 0) {
+          this.#state.set(bytes.subarray(stateOff, stateOff + 40));
+          return readU64();
+        }
+      } finally {
+        bytes.fill(0, 0, stateOff + 40);
+      }
+      if (code !== -2) throw new RangeError("Stream overflow or invalid state");
+    }
     let combined;
     if (this.#pending.byteLength > 0) {
       combined = new Uint8Array(this.#pending.byteLength + chunk.byteLength);

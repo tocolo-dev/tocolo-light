@@ -129,8 +129,18 @@ module TocoloLight
     rescue Fiddle::DLError
       nil
     end
+    PREFIX_AT_VALID_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_prefix_within_tokens_at_valid_utf8"], [INT, PTR, LEN, Fiddle::TYPE_LONG_LONG, INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
     TOKENS_RANGE_V3 = begin
       Fiddle::Function.new(LIB["tocolo_light_v3_tokens_range"], [INT, PTR, LEN, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    TOKENS_RANGE_BATCH_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_tokens_range_batch"], [INT, PTR, PTR, LEN, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
@@ -175,6 +185,35 @@ module TocoloLight
     raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
     lo, med, hi = out[0, 24].unpack("Q3")
     TokenRange.new(low: lo, median: med, high: hi).freeze
+  end
+
+  def self.tokens_range_batch(texts, mode: :selective)
+    raise LoadError, "Loaded library was built without tokens_range support" unless Native::TOKENS_RANGE_V3
+    m_idx = MODES.index(mode)
+    raise ArgumentError, "Invalid Tocolo Light mode" unless m_idx
+    list = texts.to_a
+    return [] if list.empty?
+    return list.map { |t| tokens_range(t, mode: mode) } unless Native::TOKENS_RANGE_BATCH_V3
+
+    out = []
+    tile_cap = 256
+    pos = 0
+    while pos < list.length
+      slice = list[pos, tile_cap]
+      pos += slice.length
+      snaps = slice.map { |t| Native.buffer(t) }
+      n = snaps.length
+      ptrs = snaps.map { |s| Fiddle::Pointer[s].to_i }.pack("J*")
+      lens = snaps.map(&:bytesize).pack("J*")
+      raw = Fiddle::Pointer.malloc(n * 24, Fiddle::RUBY_FREE)
+      status = Native::TOKENS_RANGE_BATCH_V3.call(m_idx, ptrs, lens, n, raw)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      vals = raw[0, n * 24].unpack("Q*")
+      n.times do |i|
+        out << TokenRange.new(low: vals[i * 3], median: vals[i * 3 + 1], high: vals[i * 3 + 2]).freeze
+      end
+    end
+    out
   end
 
   Estimate = Struct.new(:tokens, :sampled_bytes, :total_bytes, :family, :mode, keyword_init: true) do
@@ -278,23 +317,61 @@ module TocoloLight
     def chunks(text, max_tokens, overlap_tokens: 0, boundary: :char)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
       raise ArgumentError, "overlap_tokens must be non-negative" unless overlap_tokens.is_a?(Integer) && overlap_tokens >= 0
+      b_idx = BOUNDARIES.index(boundary)
+      raise ArgumentError, "Invalid split boundary" unless b_idx
       return [] if max_tokens.zero? || text.empty?
       eff_overlap = [overlap_tokens, max_tokens - 1].min
-      bytes = Native.buffer(text)
+      raise TypeError, "Expected String" unless text.is_a?(String)
+      bytes = String.new(text, encoding: Encoding::UTF_8).freeze
+      raise ArgumentError, "Invalid UTF-8 text" unless bytes.valid_encoding?
+      total = bytes.bytesize
+      out = []
+      pos = 0
+      if Native::PREFIX_AT_VALID_V3
+        base = Fiddle::Pointer[bytes]
+        output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+        while pos < total
+          rem_len = total - pos
+          status = Native::PREFIX_AT_VALID_V3.call(@id, base + pos, rem_len, max_tokens, b_idx, output)
+          raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+          cut = output[0, 8].unpack1("Q")
+          if cut.zero?
+            lead = bytes.getbyte(pos)
+            w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+            cut = [w, rem_len].min
+          end
+          out << bytes.byteslice(pos, cut)
+          break if pos + cut >= total
+          step = cut
+          if eff_overlap.positive?
+            st2 = Native::PREFIX_AT_VALID_V3.call(@id, base + pos, cut, max_tokens - eff_overlap, b_idx, output)
+            raise ArgumentError, "Invalid UTF-8 text" unless st2.zero?
+            step = output[0, 8].unpack1("Q")
+            if step.zero?
+              lead = bytes.getbyte(pos)
+              w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+              step = [w, cut].min
+            end
+            step = cut if step > cut
+          end
+          pos += step
+        end
+        return out
+      end
+
+      bin = Native.buffer(text)
       char_len = lambda do |buf|
         lead = buf.getbyte(0)
         w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
         [w, buf.bytesize].min
       end
-      out = []
-      pos = 0
-      while pos < bytes.bytesize
-        rem = bytes.byteslice(pos, bytes.bytesize - pos)
+      while pos < bin.bytesize
+        rem = bin.byteslice(pos, bin.bytesize - pos)
         cut = prefix_within_tokens(rem, max_tokens, boundary: boundary)
         cut = char_len.call(rem) if cut.zero?
         piece_bytes = rem.byteslice(0, cut)
         out << piece_bytes.force_encoding(Encoding::UTF_8)
-        break if pos + cut >= bytes.bytesize
+        break if pos + cut >= bin.bytesize
         step = cut
         if eff_overlap.positive?
           step = prefix_within_tokens(piece_bytes, max_tokens - eff_overlap, boundary: boundary)

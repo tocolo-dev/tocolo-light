@@ -49,6 +49,7 @@ import "C"
 import (
 	"errors"
 	"runtime"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -324,6 +325,9 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 	if maxTokens == 0 || len(text) == 0 {
 		return nil, nil
 	}
+	if !utf8.ValidString(text) {
+		return nil, errors.New("tocolo-light: invalid UTF-8 text")
+	}
 	effOverlap := overlapTokens
 	if effOverlap >= maxTokens {
 		effOverlap = maxTokens - 1
@@ -345,29 +349,34 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 		return w
 	}
 	var out []string
+	var rawCut C.uint64_t
 	pos := 0
 	for pos < len(text) {
 		rem := text[pos:]
-		piece, err := e.TruncateAt(rem, maxTokens, boundary)
-		if err != nil {
-			return nil, err
+		status := C.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(e.id, pointer(rem),
+			C.size_t(len(rem)), C.uint64_t(maxTokens), C.int32_t(boundary), &rawCut)
+		if status < 0 {
+			runtime.KeepAlive(text)
+			return nil, errors.New("tocolo-light: invalid split boundary")
 		}
-		cut := len(piece)
+		cut := int(rawCut)
 		if cut == 0 {
 			cut = charLen(rem)
-			piece = rem[:cut]
 		}
+		piece := rem[:cut]
 		out = append(out, piece)
 		if pos+cut >= len(text) {
 			break
 		}
 		step := cut
 		if effOverlap > 0 {
-			adv, err := e.TruncateAt(piece, maxTokens-effOverlap, boundary)
-			if err != nil {
-				return nil, err
+			status = C.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(e.id, pointer(piece),
+				C.size_t(len(piece)), C.uint64_t(maxTokens-effOverlap), C.int32_t(boundary), &rawCut)
+			if status < 0 {
+				runtime.KeepAlive(text)
+				return nil, errors.New("tocolo-light: invalid split boundary")
 			}
-			step = len(adv)
+			step = int(rawCut)
 			if step == 0 {
 				step = charLen(piece)
 			}
@@ -377,6 +386,7 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 		}
 		pos += step
 	}
+	runtime.KeepAlive(text)
 	return out, nil
 }
 
@@ -388,7 +398,8 @@ func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
 	}
 	out := make([]uint64, len(texts))
 	const tileCap = 256
-	const maxBuf = 1 << 20
+	const maxCopy = 4096
+	const maxBuf = 64 << 10
 	var lens [tileCap]C.size_t
 	buf := make([]byte, 0, 8192)
 	tileStart := 0
@@ -420,7 +431,7 @@ func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
 		return nil
 	}
 	for i, t := range texts {
-		if len(t) > maxBuf {
+		if len(t) > maxCopy {
 			if err := flush(); err != nil {
 				return nil, err
 			}

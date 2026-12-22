@@ -83,4 +83,8 @@ raise "batch failed" unless o.tokens_batch(["hello world", "fn main() {}", ""]) 
 many = Array.new(300) { |i| (i % 3).zero? ? "short ##{i}" : (i % 3 == 1 ? "中文🚀 #{i} " * 10 : "word " * 140 + i.to_s) }
 raise "multi-tile batch failed" unless o.tokens_batch(many) == many.map { |s| o.tokens(s) }
 invalid { o.tokens_batch(["ok", "\xff"]) }
+raise "empty range batch failed" unless TocoloLight.tokens_range_batch([]).empty?
+raise "multi-tile range batch failed" unless TocoloLight.tokens_range_batch(many) == many.map { |s| TocoloLight.tokens_range(s) }
+invalid { TocoloLight.tokens_range_batch(["ok", "\xff"]) }
+invalid { TocoloLight.tokens_range_batch(["ok"], mode: :other) }
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

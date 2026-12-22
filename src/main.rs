@@ -26,7 +26,7 @@ Usage: tocolo-light [--model ID] [--mode tiny|fast|selective|balanced|full] [--l
        tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --lines [--file PATH]
        tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --jsonl [--file PATH]
        tocolo-light [--mode MODE] [--json] --compare [TEXT | --file PATH]
-       tocolo-light [--mode MODE] [--json] --range [TEXT | --file PATH]
+       tocolo-light [--mode MODE] [--json] --range [--lines | --jsonl] [TEXT | --file PATH]
        tocolo-light [--model ID] [--mode MODE] [--loose] [--json] --chat [JSON | --file PATH]
        tocolo-light --model ID [--json] --media SPEC
        tocolo-light --v1 [--model ID] [--mode tiny|fast|balanced|full] [--json] [TEXT | --file PATH]
@@ -314,8 +314,9 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
     };
     let engine = explicit_engine.unwrap_or(default_engine);
 
+    let range_batch = range && (lines_mode || jsonl_mode);
     let special_count = usize::from(compare)
-        + usize::from(range)
+        + usize::from(range && !range_batch)
         + usize::from(chat)
         + usize::from(lines_mode)
         + usize::from(jsonl_mode)
@@ -459,23 +460,191 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         return Ok(fits_budget.is_none_or(|budget| total_tokens <= budget));
     }
 
-    // Streaming --lines and --jsonl modes (zero per-line heap allocation + L2-tiled batching)
+    // Streaming --lines and --jsonl modes (zero per-line heap allocation + L2-tiled batching,
+    // including --range --lines and --range --jsonl via micro-batched tokens_range_batch_into)
     #[cfg(any(feature = "v3", feature = "universal-only"))]
     if lines_mode || jsonl_mode {
         let mode = cli_mode_to_v3(cli_mode.unwrap_or(CliMode::Selective));
-        let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
         let mut reader: Box<dyn BufRead> = match files.first() {
             Some(path) => Box::new(BufReader::with_capacity(64 * 1024, fs::File::open(path)?)),
             None => Box::new(BufReader::with_capacity(64 * 1024, io::stdin().lock())),
         };
-        let mut count = 0usize;
-        let mut total = 0u64;
-        let mut min_v = u64::MAX;
-        let mut max_v = 0u64;
         const LINE_BATCH: usize = 512;
         const SLAB_LIMIT: usize = 1 << 20;
         let mut slab = String::with_capacity(64 * 1024);
         let mut ranges = [(0usize, 0usize); LINE_BATCH];
+
+        if range {
+            let zero_r = v3::TokenRange {
+                low: 0,
+                median: 0,
+                high: 0,
+            };
+            let mut r_counts = [zero_r; LINE_BATCH];
+            let mut count = 0usize;
+            let mut total_low = 0u64;
+            let mut total_med = 0u64;
+            let mut total_high = 0u64;
+            let mut min_med = u64::MAX;
+            let mut max_med = 0u64;
+            if jsonl_mode {
+                #[derive(Clone, Copy)]
+                enum RangeSlot {
+                    Slab(usize, usize),
+                    Escaped(usize, usize),
+                    Direct(v3::TokenRange),
+                }
+                let mut escaped_slab = String::new();
+                let mut slots = [RangeSlot::Direct(zero_r); LINE_BATCH];
+                let mut batch_indices = [0usize; LINE_BATCH];
+                loop {
+                    slab.clear();
+                    escaped_slab.clear();
+                    let mut rec_len = 0usize;
+                    let mut text_len = 0usize;
+                    while rec_len < LINE_BATCH {
+                        let start = slab.len();
+                        let read = reader.read_line(&mut slab)?;
+                        if read == 0 {
+                            break;
+                        }
+                        let line = &slab[start..];
+                        if line.trim().is_empty() {
+                            slab.truncate(start);
+                            continue;
+                        }
+                        match parse_jsonl_range_record(mode, line)? {
+                            JsonlRangeRecord::Span(rs, re) => {
+                                slots[rec_len] = RangeSlot::Slab(start + rs, start + re);
+                                batch_indices[text_len] = rec_len;
+                                text_len += 1;
+                            }
+                            JsonlRangeRecord::Owned(s) => {
+                                let es = escaped_slab.len();
+                                escaped_slab.push_str(&s);
+                                let ee = escaped_slab.len();
+                                slots[rec_len] = RangeSlot::Escaped(es, ee);
+                                batch_indices[text_len] = rec_len;
+                                text_len += 1;
+                            }
+                            JsonlRangeRecord::Counted(tr) => {
+                                slots[rec_len] = RangeSlot::Direct(tr);
+                            }
+                        }
+                        rec_len += 1;
+                        if slab.len() + escaped_slab.len() >= SLAB_LIMIT {
+                            break;
+                        }
+                    }
+                    if rec_len == 0 {
+                        break;
+                    }
+                    if text_len > 0 {
+                        let mut slices = [""; LINE_BATCH];
+                        for (j, &idx) in batch_indices[..text_len].iter().enumerate() {
+                            slices[j] = match slots[idx] {
+                                RangeSlot::Slab(s, e) => &slab[s..e],
+                                RangeSlot::Escaped(s, e) => &escaped_slab[s..e],
+                                RangeSlot::Direct(_) => unreachable!(),
+                            };
+                        }
+                        let n = v3::tokens_range_batch_into(
+                            &slices[..text_len],
+                            mode,
+                            &mut r_counts[..text_len],
+                        );
+                        for j in 0..n {
+                            slots[batch_indices[j]] = RangeSlot::Direct(r_counts[j]);
+                        }
+                    }
+                    for &slot in &slots[..rec_len] {
+                        let RangeSlot::Direct(tr) = slot else {
+                            unreachable!();
+                        };
+                        count += 1;
+                        total_low = total_low.saturating_add(tr.low);
+                        total_med = total_med.saturating_add(tr.median);
+                        total_high = total_high.saturating_add(tr.high);
+                        min_med = min_med.min(tr.median);
+                        max_med = max_med.max(tr.median);
+                        if !json {
+                            writeln!(out, "{} {} {}", tr.low, tr.median, tr.high)?;
+                        }
+                    }
+                }
+            } else {
+                loop {
+                    slab.clear();
+                    let mut batch_len = 0usize;
+                    while batch_len < LINE_BATCH {
+                        let start = slab.len();
+                        let read = reader.read_line(&mut slab)?;
+                        if read == 0 {
+                            break;
+                        }
+                        let mut end = slab.len();
+                        if end > start && slab.as_bytes()[end - 1] == b'\n' {
+                            end -= 1;
+                            if end > start && slab.as_bytes()[end - 1] == b'\r' {
+                                end -= 1;
+                            }
+                        }
+                        ranges[batch_len] = (start, end);
+                        batch_len += 1;
+                        if slab.len() >= SLAB_LIMIT {
+                            break;
+                        }
+                    }
+                    if batch_len == 0 {
+                        break;
+                    }
+                    let mut slices = [""; LINE_BATCH];
+                    for (slot, &(s, e)) in slices.iter_mut().zip(&ranges[..batch_len]) {
+                        *slot = &slab[s..e];
+                    }
+                    let n = v3::tokens_range_batch_into(
+                        &slices[..batch_len],
+                        mode,
+                        &mut r_counts[..batch_len],
+                    );
+                    for &tr in &r_counts[..n] {
+                        count += 1;
+                        total_low = total_low.saturating_add(tr.low);
+                        total_med = total_med.saturating_add(tr.median);
+                        total_high = total_high.saturating_add(tr.high);
+                        min_med = min_med.min(tr.median);
+                        max_med = max_med.max(tr.median);
+                        if !json {
+                            writeln!(out, "{} {} {}", tr.low, tr.median, tr.high)?;
+                        }
+                    }
+                }
+            }
+            if json {
+                let min_out = if count == 0 { 0 } else { min_med };
+                let key = if jsonl_mode { "records" } else { "lines" };
+                writeln!(
+                    out,
+                    r#"{{"{}":{},"total_low":{},"total_median":{},"total_high":{},"min_median":{},"max_median":{},"mode":"{}","method":"{}"}}"#,
+                    key,
+                    count,
+                    total_low,
+                    total_med,
+                    total_high,
+                    min_out,
+                    max_med,
+                    mode.name(),
+                    v3::METHOD
+                )?;
+            }
+            return Ok(true);
+        }
+
+        let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
+        let mut count = 0usize;
+        let mut total = 0u64;
+        let mut min_v = u64::MAX;
+        let mut max_v = 0u64;
         let mut counts = [0u64; LINE_BATCH];
         if jsonl_mode {
             #[derive(Clone, Copy)]
@@ -1533,6 +1702,122 @@ fn parse_jsonl_record(
         return Ok(match span {
             JsonStringSpan::Span(s, e) => JsonlRecord::Span(s, e),
             JsonStringSpan::Owned(s) => JsonlRecord::Owned(s),
+        });
+    }
+    Err("JSONL record must contain 'text', 'content', or 'messages'".into())
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+enum JsonlRangeRecord {
+    Span(usize, usize),
+    Owned(String),
+    Counted(v3::TokenRange),
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn parse_jsonl_range_record(
+    mode: v3::Mode,
+    line: &str,
+) -> Result<JsonlRangeRecord, Box<dyn std::error::Error>> {
+    let mut p = JsonParser::new(line);
+    if p.peek() == Some(b'"') {
+        let span = p.parse_string_span()?;
+        if p.peek().is_some() {
+            return Err("trailing tokens in JSONL line".into());
+        }
+        return Ok(match span {
+            JsonStringSpan::Span(s, e) => JsonlRangeRecord::Span(s, e),
+            JsonStringSpan::Owned(s) => JsonlRangeRecord::Owned(s),
+        });
+    }
+    p.expect(b'{')?;
+    let mut text_field: Option<JsonStringSpan> = None;
+    let mut content_field: Option<JsonStringSpan> = None;
+    let mut messages: Option<Vec<ParsedMessage<'_>>> = None;
+    let mut tools: Vec<ParsedTool<'_>> = Vec::new();
+    if p.peek() != Some(b'}') {
+        loop {
+            let key = p.parse_string_cow()?;
+            p.expect(b':')?;
+            match key.as_ref() {
+                "text" => text_field = p.parse_opt_string_span()?,
+                "content" => content_field = p.parse_opt_string_span()?,
+                "messages" => messages = Some(p.parse_messages_array()?),
+                "tools" => tools = p.parse_tools_array()?,
+                _ => p.skip_value()?,
+            }
+            match p.peek() {
+                Some(b',') => p.pos += 1,
+                Some(b'}') => {
+                    p.pos += 1;
+                    break;
+                }
+                _ => return Err("expected ',' or '}' in JSONL object".into()),
+            }
+        }
+    } else {
+        p.pos += 1;
+    }
+    if p.peek().is_some() {
+        return Err("trailing tokens in JSONL line".into());
+    }
+    if let Some(msgs) = messages {
+        let bm: Vec<Message<'_>> = msgs
+            .iter()
+            .map(|m| Message {
+                role: m.role.as_ref(),
+                content: m.content.as_ref(),
+                name: m.name.as_deref(),
+            })
+            .collect();
+        let bt: Vec<Tool<'_>> = tools
+            .iter()
+            .map(|t| Tool {
+                name: t.name.as_ref(),
+                description: t.description.as_ref(),
+                parameters_json: t.parameters_json.as_ref(),
+            })
+            .collect();
+        let score_prof = |prof: v3::Profile| {
+            let c = v3::Estimator::from_profile(prof).with_mode(mode);
+            c.chat_tokens(bm.iter().copied())
+                .saturating_add(c.tools_tokens(bt.iter().copied()))
+        };
+        let median = score_prof(v3::Profile::Universal);
+        #[cfg(feature = "v3")]
+        let (low, high) = {
+            let mut lo = median;
+            let mut hi = median;
+            for name in [
+                "o200k",
+                "claude-modern",
+                "gemma4",
+                "gemini4",
+                "llama4",
+                "qwen4",
+                "deepseek",
+                "mistral",
+                "grok",
+                "mistral-large",
+            ] {
+                let v = score_prof(v3::Profile::resolve(name).unwrap());
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            (lo, hi)
+        };
+        #[cfg(not(feature = "v3"))]
+        let (low, high) = (median, median);
+        return Ok(JsonlRangeRecord::Counted(v3::TokenRange {
+            low,
+            median,
+            high,
+        }));
+    }
+    if let Some(span) = text_field.or(content_field) {
+        return Ok(match span {
+            JsonStringSpan::Span(s, e) => JsonlRangeRecord::Span(s, e),
+            JsonStringSpan::Owned(s) => JsonlRangeRecord::Owned(s),
         });
     }
     Err("JSONL record must contain 'text', 'content', or 'messages'".into())
