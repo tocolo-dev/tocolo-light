@@ -76,7 +76,7 @@ export interface EstimatorOptions {
   readonly strict?: boolean;
 }
 export declare class Estimator {
-  constructor(model?: string, mode?: Mode, options?: EstimatorOptions);
+  constructor(model?: string, mode?: Mode, options?: EstimatorOptions | null);
   static forModel(model: string, mode?: Mode): Estimator;
   readonly family: string;
   readonly mode: Mode;
@@ -87,7 +87,8 @@ export declare class Estimator {
   prefixWithinTokens(text: string | Uint8Array, maxTokens: number, boundary?: SplitBoundary): number;
   truncate(text: string, maxTokens: number, boundary?: SplitBoundary): string;
   truncate(text: Uint8Array, maxTokens: number, boundary?: SplitBoundary): Uint8Array;
-  chunks(text: string, maxTokens: number, options?: ChunkOptions): IterableIterator<string>;
+  truncate(text: string | Uint8Array, maxTokens: number, boundary?: SplitBoundary): string | Uint8Array;
+  chunks(text: string, maxTokens: number, options?: ChunkOptions | null): IterableIterator<string>;
   stream(): Stream;
   resume(prefix: string | Uint8Array, knownTokens: number): Stream;
   prepare(text: string | Uint8Array): Fragment;
@@ -101,7 +102,7 @@ export declare class Estimator {
 export declare class Stream {
   constructor(model?: string);
   static forModel(model: string): Stream;
-  static resume(prefix: string | Uint8Array, knownTokens: number, model?: string, options?: EstimatorOptions): Stream;
+  static resume(prefix: string | Uint8Array, knownTokens: number, model?: string, options?: EstimatorOptions | null): Stream;
   static resumeForModel(prefix: string | Uint8Array, knownTokens: number, model: string): Stream;
   readonly family: string;
   readonly pendingBytes: number;
@@ -127,7 +128,7 @@ export declare class MediaEstimator {
   audio(frames: number, rate: number): MediaCounts;
   video(width: number, height: number, millis: number, detail?: Detail, soundtrack?: boolean): MediaCounts;
 }
-export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): Estimate;
-export declare function tokens(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions): number;
-export declare function tokensBatch(texts: Iterable<string | Uint8Array>, model?: string, mode?: Mode, options?: EstimatorOptions): number[];
+export declare function estimate(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions | null): Estimate;
+export declare function tokens(text: string | Uint8Array, model?: string, mode?: Mode, options?: EstimatorOptions | null): number;
+export declare function tokensBatch(texts: Iterable<string | Uint8Array>, model?: string, mode?: Mode, options?: EstimatorOptions | null): number[];
 export declare function families(): string[];

@@ -715,6 +715,8 @@ function paintMedia() {
 function findOverlapLen(prev, curr) {
   const maxCheck = Math.min(prev.length, curr.length);
   for (let n = maxCheck; n > 0; n--) {
+    const lastCode = curr.charCodeAt(n - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) continue;
     if (prev.endsWith(curr.slice(0, n))) return n;
   }
   return 0;

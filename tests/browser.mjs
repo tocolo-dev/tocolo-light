@@ -103,8 +103,19 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.getByRole("tab", {name:"Chat Messages"}).click();
   assert.ok(Number((await page.locator("#chatTotal").textContent()).replace(/,/g, "")) > 20);
+  // Delete all chat messages -> must cleanly display 0 tokens without crashing
+  while (await page.locator("#chatList button").count() > 0) {
+    await page.locator("#chatList button").first().click();
+  }
+  assert.equal(await page.locator("#chatTotal").textContent(), "0");
   await page.getByRole("tab", {name:"Media Calculator"}).click();
   assert.ok(Number((await page.locator("#mediaTotal").textContent()).replace(/,/g, "")) > 0);
+  // Adversarial XSS payload & emoji overlap in Estimate + Chunking Lab
+  await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
+  await page.locator("#input").fill('<img src=x onerror="window.__xss=1"><script>window.__xss=2</script> ' + "🚀😀🎉 中文 ".repeat(30));
+  await page.getByRole("tab", {name:"Chunking Lab"}).click();
+  assert.ok(await page.locator("#chunkList .chunk-card").count() >= 2);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
   await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
   await page.getByRole("button", {name:"Clear"}).click();
   assert.equal(await page.locator("#estimate").textContent(), "0");

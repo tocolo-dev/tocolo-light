@@ -25,7 +25,13 @@ import {
 } from "tocolo-light";
 import {
   Estimator as UniversalEstimator,
+  Fragment as UniversalFragment,
+  MediaEstimator as UniversalMediaEstimator,
+  Stream as UniversalStream,
+  estimate as universalEstimate,
+  families as universalFamilies,
   tokens as universalTokens,
+  tokensBatch as universalTokensBatch,
 } from "tocolo-light/universal";
 const v1Mode: V1Mode = "balanced";
 const legacy = new V1Estimator("gpt-4o", v1Mode);
@@ -72,12 +78,27 @@ const plan: FitPlan = counter.fitMessages(
 );
 if (chat.method !== "tocolo-light-chat-v1" || media.total !== 3000 || batch.length !== 2 || rng.low > rng.median || rng.median > rng.high || bstream.finish() < 1 || chks.length < 2 || ov.base < 1 || ttok < 5 || plan.keptCount < 2 || plan.droppedCount !== 1)
   throw new Error("Invalid TypeScript chat/media/range/stream/chunk/tools/fit result");
-if (universalTokens("hello world") !== quick || new UniversalEstimator("universal").family !== "universal")
+const unionInput: string | Uint8Array = Math.random() > 2 ? new Uint8Array([97, 98]) : "hello world";
+const unionTrunc: string | Uint8Array = counter.truncate(unionInput, 4, "word");
+if (!unionTrunc) throw new Error("Invalid TypeScript union truncate");
+const uEst = new UniversalEstimator("universal", "selective", null);
+const uStream: UniversalStream = uEst.stream();
+const uFrag: UniversalFragment = uEst.prepare("hello world");
+const uMedia = new UniversalMediaEstimator("gpt-6-astra").image(2048, 2048, "high");
+if (
+  universalTokens("hello world") !== quick ||
+  universalEstimate("hello world").method !== "tocolo-light-v3" ||
+  universalTokensBatch(["hello world"])[0] !== quick ||
+  universalFamilies().length !== 1 ||
+  uStream.push("hello world") !== uFrag.tokens() ||
+  uEst.chatTokens([{ role: "user", content: "hi" }]) < 4 ||
+  uEst.toolsTokens(tools) < 5 ||
+  uEst.fitMessages(fitMsgs, 1000).keptCount !== 3 ||
+  uMedia.total !== 3000
+)
   throw new Error("Invalid TypeScript universal subpath result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new V1Estimator("gpt-4o", "exact");
-if (universalTokens("hello world") !== quick || new UniversalEstimator("universal").family !== "universal")
-  throw new Error("Invalid TypeScript universal subpath result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new Estimator("gpt-4o", "exact");
 console.log("TypeScript OK");

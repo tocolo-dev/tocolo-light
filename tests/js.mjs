@@ -260,6 +260,12 @@ for (const lib of [cjs, esm, browser]) {
     o.toolsTokens([{ function: [1, 2, 3], name: "ok", description: "desc" }]),
     o.toolsTokens([{ name: "ok", description: "desc" }]),
   );
+  // Wave 11 regression: CRLF (\r\n\r\n) paragraph boundary over 4 KiB lookahead window
+  const crlfWinDoc = "a".repeat(4096) + "\r\n\r\n" + "next paragraph ".repeat(100);
+  const crlfCut = o.prefixWithinTokens(crlfWinDoc, 515, "paragraph");
+  const crlfExp = Buffer.from(crlfWinDoc, "utf8").subarray(0, crlfCut).toString("utf8");
+  assert.equal(o.truncate(crlfWinDoc, 515, "paragraph"), crlfExp);
+  assert.equal([...o.chunks(crlfWinDoc, 515, { boundary: "paragraph" })][0], crlfExp);
 }
 // Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
 // matches full universal bit-for-bit across all modes & lengths!
