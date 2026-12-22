@@ -886,6 +886,9 @@ func (m MediaEstimator) Profile() string {
 }
 
 func checkMedia(status C.int32_t, out C.tocolo_light_media_counts) (MediaCounts, error) {
+	if status == C.TOCOLO_LIGHT_MEDIA_OVERFLOW {
+		return MediaCounts{}, errors.New("tocolo-light: media token count overflow")
+	}
 	if status < 0 {
 		return MediaCounts{}, errors.New("tocolo-light: unsupported or invalid media request")
 	}

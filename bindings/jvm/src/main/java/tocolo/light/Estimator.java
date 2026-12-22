@@ -140,11 +140,19 @@ public final class Estimator {
     }
 
     public int prefixWithinTokens(String text, long maxTokens) {
+        return prefixWithinTokens(text, maxTokens, SplitBoundary.CHAR);
+    }
+
+    public int prefixWithinTokens(String text, long maxTokens, SplitBoundary boundary) {
+        Objects.requireNonNull(boundary);
         if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
         Utf8 input = encode(text);
         long[] cut = new long[1];
-        int status = LIBRARY.tocolo_light_v3_prefix_within_tokens_valid_utf8(id, input.data(),
-            new SizeT(input.length()), maxTokens, cut);
+        int status = boundary == SplitBoundary.CHAR
+            ? LIBRARY.tocolo_light_v3_prefix_within_tokens_valid_utf8(id, input.data(),
+                new SizeT(input.length()), maxTokens, cut)
+            : LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(id, input.data(),
+                new SizeT(input.length()), maxTokens, boundary.code, cut);
         if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
         return Math.toIntExact(cut[0]);
     }

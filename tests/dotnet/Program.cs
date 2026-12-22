@@ -110,4 +110,5 @@ for (int i = 0; i < many.Length; i++) Check(rngMany[i] == Estimator.TokensRange(
 Invalid(() => Estimator.TokensRangeBatch(new[] { "ok", "\ud800" }));
 Invalid(() => est.Chunks("\ud800", 0));
 Invalid(() => new MediaEstimator("gpt-4o").Image(64, 64, (Detail)99));
+Check(est.PrefixWithinTokens("alpha beta gamma delta", 3, SplitBoundary.Word) == Encoding.UTF8.GetByteCount(est.Truncate("alpha beta gamma delta", 3, SplitBoundary.Word)));
 Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media/chunk checks");

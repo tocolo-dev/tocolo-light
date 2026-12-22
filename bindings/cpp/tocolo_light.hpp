@@ -139,23 +139,21 @@ public:
     bool fits(std::string_view text, uint64_t max_tokens) const {
         return tokens(text) <= max_tokens;
     }
-    size_t prefix_within_tokens(std::string_view text, uint64_t max_tokens) const {
+    size_t prefix_within_tokens(std::string_view text, uint64_t max_tokens,
+                                SplitBoundary boundary = SplitBoundary::char_boundary) const {
         uint64_t cut = 0;
-        int32_t status = tocolo_light_v3_prefix_within_tokens(id_,
-            reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens, &cut);
-        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text");
+        int32_t status = boundary == SplitBoundary::char_boundary
+            ? tocolo_light_v3_prefix_within_tokens(id_,
+                reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens, &cut)
+            : tocolo_light_v3_prefix_within_tokens_at(id_,
+                reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens,
+                static_cast<int32_t>(boundary), &cut);
+        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
         return static_cast<size_t>(cut);
     }
     std::string_view truncate(std::string_view text, uint64_t max_tokens,
                               SplitBoundary boundary = SplitBoundary::char_boundary) const {
-        if (boundary == SplitBoundary::char_boundary)
-            return text.substr(0, prefix_within_tokens(text, max_tokens));
-        uint64_t cut = 0;
-        int32_t status = tocolo_light_v3_prefix_within_tokens_at(
-            id_, reinterpret_cast<const uint8_t *>(text.data()), text.size(), max_tokens,
-            static_cast<int32_t>(boundary), &cut);
-        if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
-        return text.substr(0, static_cast<size_t>(cut));
+        return text.substr(0, prefix_within_tokens(text, max_tokens, boundary));
     }
     std::vector<std::string_view> chunks(
         std::string_view text, uint64_t max_tokens,
@@ -472,7 +470,8 @@ public:
 
 class Fragment {
     tocolo_light_v3_fragment raw_{};
-    explicit Fragment(tocolo_light_v3_fragment raw) : raw_(raw) {}
+    int32_t id_{0};
+    Fragment(tocolo_light_v3_fragment raw, int32_t id) : raw_(raw), id_(id) {}
     friend class Estimator;
 public:
     Fragment(std::string_view model, std::string_view text) {
@@ -482,6 +481,7 @@ public:
         if (tocolo_light_v3_fragment_prepare(id, reinterpret_cast<const uint8_t *>(text.data()),
                                              text.size(), &raw_) != 0)
             throw std::invalid_argument("Invalid UTF-8 text");
+        id_ = id;
     }
     static Fragment for_model(std::string_view model, std::string_view text) {
         tocolo_light_v3_fragment raw{};
@@ -491,13 +491,20 @@ public:
         if (tocolo_light_v3_fragment_prepare(id, reinterpret_cast<const uint8_t *>(text.data()),
                                              text.size(), &raw) != 0)
             throw std::invalid_argument("Invalid UTF-8 text");
-        return Fragment(raw);
+        return Fragment(raw, id);
     }
     Fragment join(const Fragment &other) const {
         tocolo_light_v3_fragment out{};
         if (tocolo_light_v3_fragment_join(&raw_, &other.raw_, &out) != 0)
             throw std::invalid_argument("Cannot join fragments from different families");
-        return Fragment(out);
+        return Fragment(out, id_);
+    }
+    uint64_t splice(std::string_view insert, const Fragment &suffix) const {
+        tocolo_light_v3_fragment mid{};
+        if (tocolo_light_v3_fragment_prepare(id_, reinterpret_cast<const uint8_t *>(insert.data()),
+                                             insert.size(), &mid) != 0)
+            throw std::invalid_argument("Invalid UTF-8 text");
+        return join(Fragment(mid, id_)).join(suffix).tokens();
     }
     uint64_t tokens() const {
         uint64_t tok = 0;
@@ -536,7 +543,7 @@ inline Fragment Estimator::prepare(std::string_view text) const {
     if (tocolo_light_v3_fragment_prepare(id_, reinterpret_cast<const uint8_t *>(text.data()),
                                          text.size(), &raw) != 0)
         throw std::invalid_argument("Invalid UTF-8 text");
-    return Fragment(raw);
+    return Fragment(raw, id_);
 }
 
 /* Legacy first-generation (tocolo-light-v1) wrappers. */

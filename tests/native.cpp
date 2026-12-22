@@ -131,5 +131,10 @@ int main(int argc, char **argv) {
     invalid([&] { (void)Estimator("gpt-4o").fits("\xff\xfe", 100); });
     invalid([&] { (void)Estimator("gpt-4o").chunks("\xff\xfe", 0); });
     invalid([&] { (void)Estimator("gpt-4o").chunks("hello", 0, static_cast<SplitBoundary>(99)); });
+    auto pfx_word = Estimator("gpt-4o").prefix_within_tokens("alpha beta gamma delta", 3, SplitBoundary::word);
+    assert(pfx_word > 0 && pfx_word == Estimator("gpt-4o").truncate("alpha beta gamma delta", 3, SplitBoundary::word).size());
+    auto fp_a = Estimator("gpt-4o").prepare("System prompt.\n");
+    auto fp_c = Estimator("gpt-4o").prepare("\nSuffix.");
+    assert(fp_a.splice("User turn.", fp_c) == Estimator("gpt-4o", Mode::full).tokens("System prompt.\nUser turn.\nSuffix."));
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }

@@ -16,6 +16,7 @@ public enum LightError: Error {
     case unsupportedMedia
     case invalidMedia
     case overflow
+    case invalidArgument
 }
 
 public struct Message: Sendable {
@@ -385,6 +386,7 @@ public struct Estimator: Sendable {
     }
 
     public func fitMessages(_ messages: [Message], maxTokens: UInt64, keepLeading: Int = 1) throws -> FitPlan {
+        guard keepLeading >= 0 else { throw LightError.invalidArgument }
         let n = messages.count
         if n == 0 {
             return FitPlan(

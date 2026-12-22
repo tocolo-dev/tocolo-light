@@ -129,6 +129,8 @@ public final class JavaContract {
             new Estimator.Media("google/gemini-3-flash-preview").audio(Long.MAX_VALUE, 1);
             throw new AssertionError("media overflow should throw ArithmeticException");
         } catch (ArithmeticException expected) {}
+        int pfxWord = est.prefixWithinTokens("alpha beta gamma delta", 3, Estimator.SplitBoundary.WORD);
+        check(pfxWord > 0 && pfxWord == est.truncate("alpha beta gamma delta", 3, Estimator.SplitBoundary.WORD).getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }

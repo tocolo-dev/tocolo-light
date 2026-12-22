@@ -63,10 +63,13 @@ public sealed class Estimator
 
     public bool Fits(string text, ulong maxTokens) => Tokens(text) <= maxTokens;
 
-    public int PrefixWithinTokens(string text, ulong maxTokens)
+    public int PrefixWithinTokens(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
     {
+        if (!Enum.IsDefined(boundary)) throw new ArgumentOutOfRangeException(nameof(boundary));
         byte[] input = Utf8.GetBytes(text);
-        int status = Native.Prefix(_id, input, (nuint)input.Length, maxTokens, out ulong cut);
+        int status = boundary == SplitBoundary.Char
+            ? Native.Prefix(_id, input, (nuint)input.Length, maxTokens, out ulong cut)
+            : Native.PrefixAt(_id, input, (nuint)input.Length, maxTokens, (int)boundary, out cut);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return checked((int)cut);
     }

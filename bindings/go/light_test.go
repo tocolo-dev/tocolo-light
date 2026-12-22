@@ -304,4 +304,11 @@ func TestUnified(t *testing.T) {
 	if _, err := e.ChunksWith("hello", 0, 0, SplitBoundary(99)); err == nil {
 		t.Fatal("expected invalid split boundary error for zero-budget ChunksWith")
 	}
+	mgem, err := NewMedia("google/gemini-3-flash-preview")
+	if err != nil {
+		t.Fatalf("NewMedia gemini: %v", err)
+	}
+	if _, err := mgem.Audio(^uint64(0), 1); err == nil || !strings.Contains(err.Error(), "overflow") {
+		t.Fatalf("expected overflow error, got: %v", err)
+	}
 }

@@ -141,5 +141,6 @@ final class EstimatorTests: XCTestCase {
         for (i, s) in many.enumerated() {
             XCTAssertEqual(rngMany[i], try tokensRange(s))
         }
+        XCTAssertThrowsError(try o.fitMessages(fitMsgs, maxTokens: 100, keepLeading: -1))
     }
 }
