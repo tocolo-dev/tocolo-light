@@ -1763,6 +1763,19 @@ fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
     let mut s0 = 0i64;
     let mut s1 = 0i64;
     let mut pairs = 0i64;
+    // x86_64 has 15 GPRs; a 4x-u64 (16 B) unroll spills heavily to the red zone,
+    // whereas an 8 B step cuts stack refs by ~70%. Wide-register targets (ARM64)
+    // keep the 16 B unroll to hide table-load latency without spilling.
+    #[cfg(target_arch = "x86_64")]
+    while b.len() >= 12 {
+        let w0 = load_u64(b, 0);
+        let w1 = load_u64(b, 4);
+        s0 += f.pf_raw_64(w0 as u32) + f.pf_raw_64(w1 as u32);
+        s1 += f.pf_raw_64((w0 >> 16) as u32) + f.pf_raw_64((w1 >> 16) as u32);
+        pairs += 4;
+        b = &b[8..];
+    }
+    #[cfg(not(target_arch = "x86_64"))]
     while b.len() >= 20 {
         let w0 = load_u64(b, 0);
         let w1 = load_u64(b, 4);
@@ -2263,24 +2276,24 @@ fn sample_blocks16<const WINDOWS: usize>(
         for row in &rows {
             let w0 = load_u64(row, 0);
             let w2 = load_u64(row, 8);
-            let w3 = load_u64(row, 12);
             if w0 == w2 {
                 let b0 = w0 as u8;
                 let splat = u64::from(b0).wrapping_mul(0x0101_0101_0101_0101);
                 if b0 < 128
                     && !(var_dig && b0.is_ascii_digit())
                     && w0 == splat
-                    && ((w3 >> 32) as u16) == (splat as u16)
+                    && u16::from_le_bytes([row[16], row[17]]) == (splat as u16)
                 {
                     sum4096 += (WIDTH as i64) * i64::from(f.repeat_rate(b0));
                     continue;
                 }
             }
-            let w1 = load_u64(row, 4);
-            s0 += f.pf_raw_64(w0 as u32) + f.pf_raw_64(w1 as u32);
-            s1 += f.pf_raw_64((w0 >> 16) as u32) + f.pf_raw_64((w1 >> 16) as u32);
-            s0 += f.pf_raw_64(w2 as u32) + f.pf_raw_64(w3 as u32);
-            s1 += f.pf_raw_64((w2 >> 16) as u32) + f.pf_raw_64((w3 >> 16) as u32);
+            for off in [0usize, 8] {
+                let wa = load_u64(row, off);
+                let wb = load_u64(row, off + 4);
+                s0 += f.pf_raw_64(wa as u32) + f.pf_raw_64(wb as u32);
+                s1 += f.pf_raw_64((wa >> 16) as u32) + f.pf_raw_64((wb >> 16) as u32);
+            }
             scored_rows += 1;
         }
     }

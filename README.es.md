@@ -76,7 +76,7 @@ Medidos en Apple Silicon frente a `tocolo v2.1.0` (las 26 familias mantienen WAP
 | `policy19/everyday` (13,169 textos, `Selective`) | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
 | `policy19/everyday` (`Universal` sin argumentos) | **7.51%** (26 fam.: **8.84%**) | **12.24%** | 283 ns | 255 ns | **~20×** |
 | `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
-| Agente ciego `fresh` / `shapes` / `confirm` | **1.41%** / **1.36%** / **1.33%** | — | ~5–8.4 µs | ~5–8.4 µs | **45×+** |
+| Agente ciego `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | ~5–8.0 µs | ~5–8.0 µs | **45×+** |
 
 > Nota: todos los conteos son estimaciones sin conexión. Para límites estrictos de contexto o facturación, utiliza el tokenizador exacto del modelo objetivo.
 

@@ -167,10 +167,10 @@ v2.1.0` on Apple Silicon). Error is token-weighted absolute percentage error
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `policy19/everyday` (`13,169` texts, `Selective`) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
 | `policy19/everyday` (`Universal` no-arg) | **7.51%** (All26: **8.84%**, `chars/4`: 34.2%) | **12.24%** | 283 ns | 268 ns | 255 ns | **~20×** |
-| `policy19/longform` (`309` docs, `Selective`) | **1.90%** (max 3.12%, 19/19 ≤5%) | **1.94%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
-| Blind agent `fresh` (`138` histories, `Selective` / `Full`) | **1.41%** (`0 >10%`, `0 FF@5%`) / **1.04%** | — | ~5–8.4 µs | — | ~5–8.4 µs | **45×+** |
-| Agent `shapes` (`928` histories, `Selective` / `Full`) | **1.36%** (`0 FF@5%`) / **1.09%** | — | ~5–8.4 µs | — | ~5–8.4 µs | **45×+** |
-| Agent `confirm` (`1,536` histories, `Selective` / `Full`) | **1.33%** (`-0.05%` bias, `0 FF@5%`) / **1.04%** | — | ~5–8.4 µs | — | ~5–8.4 µs | **45×+** |
+| `policy19/longform` (`309` docs, `Selective`) | **1.90%** (max 3.10%, 19/19 ≤5%) | **1.96%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
+| Blind agent `fresh` (`138` histories, `Selective` / `Full`) | **1.38%** (`0 >10%`, `0 FF@5%`) / **1.00%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
+| Agent `shapes` (`928` histories, `Selective` / `Full`) | **1.33%** (`0 FF@5%`) / **1.05%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
+| Agent `confirm` (`1,536` histories, `Selective` / `Full`) | **1.33%** (`-0.04%` bias, `0 FF@5%`) / **1.03%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
 
 *\*`grok` (`grok-4.7`) scores **2.38% WAPE (`+0.46%` bias)** on `policy19/longform`
 and **3.50%** on `policy19/everyday` against live `tocolo v2.1.0` (`grok.rs`).

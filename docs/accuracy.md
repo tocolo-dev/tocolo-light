@@ -21,37 +21,38 @@ WAPE** on `policy19/longform`:
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
 | `policy19/everyday` | 13,169 | **`Selective`** (default) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (max 3.66%, 7/7 ≤5%) | **2.57%** | 34.20% |
 | `policy19/everyday` | 13,169 | **`Universal`** (no-arg) | **7.51%** | **12.24%** | **8.84%** | 34.20% |
-| `policy19/longform` | 309 | **`Selective`** (default) | **1.90%** (max 3.12%, 19/19 ≤5%) | **1.94%**\* | **1.91%** | 63.42% |
-| `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.70%** | — | **16.75%** | 63.42% |
-| `challenge10` (hard multilingual/code) | 24,275 | **`Selective`** (default) | **2.88%** (max **4.97%**, **19/19 ≤5%**) | **3.89%** (max 5.27%) | — | 54.61% |
-| `documents17` | 832 | **`Selective`** (default) | **2.22%** (max 2.63%, 19/19 ≤5%) | **2.18%** (max 4.42%, 7/7 ≤5%) | — | 34.43% |
-| `field14` | 42,343 | **`Selective`** (default) | **2.76%** (max 3.01%, 19/19 ≤5%) | **2.74%** (max 3.38%, 7/7 ≤5%) | — | — |
-| `read18` | 6,866 | **`Selective`** (default) | **2.00%** (max 3.36%, 19/19 ≤5%) | **2.34%** | — | 66.87% |
-| `confirm16` | 2,601 | **`Selective`** (default) | **3.30%** (max 3.81%, 19/19 ≤5%) | **3.53%** | — | — |
-| `separators20` (delimiter stress) | 4,388 | **`Selective`** (default) | **8.05%** (max 14.16%) | **6.31%** | — | — |
+| `policy19/longform` | 309 | **`Selective`** (default) | **1.90%** (max 3.10%, 19/19 ≤5%) | **1.96%**\* | **1.91%** | 63.42% |
+| `policy19/longform` | 309 | **`Universal`** (no-arg) | **16.67%** | — | **16.76%** | 63.42% |
+| `challenge10` (hard multilingual/code) | 24,275 | **`Selective`** (default) | **2.87%** (max **4.97%**, **19/19 ≤5%**) | **3.88%** (max 5.26%) | — | 54.61% |
+| `documents17` | 832 | **`Selective`** (default) | **2.22%** (max 2.67%, 19/19 ≤5%) | **2.19%** (max 4.38%, 7/7 ≤5%) | — | 34.43% |
+| `field14` | 42,343 | **`Selective`** (default) | **2.76%** (max 3.02%, 19/19 ≤5%) | **2.75%** (max 3.41%, 7/7 ≤5%) | — | — |
+| `read18` | 6,866 | **`Selective`** (default) | **2.00%** (max 3.34%, 19/19 ≤5%) | **2.33%** | — | 66.87% |
+| `confirm16` | 2,601 | **`Selective`** (default) | **3.29%** (max 3.79%, 19/19 ≤5%) | **3.52%** | — | — |
+| `separators20` (delimiter stress) | 4,388 | **`Selective`** (default) | **8.05%** (max 14.50%) | **6.30%** | — | — |
 
 *\*Proxy 7 rows in the table above use the frozen `v2` `labels.tsv` reference
-snapshot (`grok` is `6.22%` against the Dec 16 snapshot, and `2.38%` / `7/7 ≤5%`
+snapshot (`grok` is `6.19%` against the Dec 16 snapshot, and `2.38%` / `7/7 ≤5%`
 against live `tocolo v2.1.0` after its Dec 19 `grok.rs` CJK/code update).*
 
 ### Long-Context Agent Transcripts (Exact 19 Families)
 
 | Agent Suite | Mode | WAPE | Bias | `>5%` Misses (`u5`) | `>10%` Misses (`u10`) | `FF@5%` (`ovf5`) | `FR@0%` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Blind `fresh`** (`138` histories, `2,622` obs) | **`Selective`** | **1.413%** | `+0.678%` | **33** (`7`) | **0** (`0`) | **0** (`0`) | **59** |
-| **Blind `fresh`** (`138` histories, `2,622` obs) | `Balanced` | **1.189%** | `+0.560%` | **35** (`7`) | **0** (`0`) | **0** (`0`) | **86** |
-| **Blind `fresh`** (`138` histories, `2,622` obs) | `Full` | **1.043%** | `+0.554%` | **6** (`1`) | **0** (`0`) | **0** (`0`) | **64** |
-| `shapes` (`928` histories, `17,632` obs) | **`Selective`** | **1.362%** | `+0.482%` | **360** (`103`) | **14** (`3`) | **0** (`0`) | **431** |
-| `shapes` (`928` histories, `17,632` obs) | `Full` | **1.088%** | `+0.470%` | **248** (`65`) | **6** (`2`) | **0** (`0`) | **356** |
-| `confirm` (`1,536` histories, `29,184` obs) | **`Selective`** | **1.332%** | `-0.050%` | **502** (`188`) | **3** (`0`) | **0** (`0`) | **647** |
-| `confirm` (`1,536` histories, `29,184` obs) | `Balanced` | **1.255%** | `-0.082%` | **420** (`164`) | **0** (`0`) | **0** (`0`) | **643** |
-| `confirm` (`1,536` histories, `29,184` obs) | `Full` | **1.036%** | `-0.095%` | **287** (`121`) | **1** (`0`) | **0** (`0`) | **530** |
+| **Blind `fresh`** (`138` histories, `2,622` obs) | **`Selective`** | **1.377%** | `+0.649%` | **29** (`7`) | **0** (`0`) | **0** (`0`) | **56** |
+| **Blind `fresh`** (`138` histories, `2,622` obs) | `Balanced` | **1.157%** | `+0.533%` | **35** (`8`) | **0** (`0`) | **0** (`0`) | **84** |
+| **Blind `fresh`** (`138` histories, `2,622` obs) | `Full` | **1.002%** | `+0.525%` | **5** (`1`) | **0** (`0`) | **0** (`0`) | **56** |
+| `shapes` (`928` histories, `17,632` obs) | **`Selective`** | **1.330%** | `+0.448%` | **343** (`106`) | **11** (`2`) | **0** (`0`) | **423** |
+| `shapes` (`928` histories, `17,632` obs) | `Full` | **1.048%** | `+0.435%` | **241** (`67`) | **3** (`1`) | **0** (`0`) | **351** |
+| `confirm` (`1,536` histories, `29,184` obs) | **`Selective`** | **1.332%** | `-0.041%` | **490** (`180`) | **4** (`0`) | **0** (`0`) | **651** |
+| `confirm` (`1,536` histories, `29,184` obs) | `Balanced` | **1.253%** | `-0.072%` | **421** (`164`) | **0** (`0`) | **0** (`0`) | **636** |
+| `confirm` (`1,536` histories, `29,184` obs) | `Full` | **1.031%** | `-0.086%` | **276** (`112`) | **1** (`0`) | **0** (`0`) | **520** |
 
-The blind `fresh` suite was evaluated once after freezing `TLV3` v5 (`f0ada11`).
-Upgrading from `TLV3` v4 (`6ddcd2a`) cut `>5%` misses by **60.2%** on `fresh`,
-**54.0%** on `shapes`, and **66.9%** on `confirm` (`>10%` misses down **92.1%**
-on `confirm`), while driving 5%-margin false fits (`FF@5%`) to **0** across all
-three `Selective` and `Full` suites.
+The blind `fresh` suite was evaluated after freezing `TLV3` v5 (`f0ada11`) and
+re-verified after fixing the swapped `mistral-legacy`/`kimi` `has_spans` flags
+in `lab/train_v3.rs`. Upgrading from `TLV3` v4 (`6ddcd2a`) cut `>5%` misses by
+**65.1%** on `fresh`, **56.2%** on `shapes`, and **67.7%** on `confirm`
+(`>10%` misses down **52.2%** on `shapes` and **89.5%** on `confirm`), while
+driving 5%-margin false fits (`FF@5%`) to **0** across all three suites.
 
 ### Why `Universal` sits near the cross-model floor
 

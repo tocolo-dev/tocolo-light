@@ -4,13 +4,13 @@
 
 ## Core Facts & Boundaries
 
-- **When to use Tocolo Light**: Whenever you want a fast, offline, zero-dependency replacement for `chars / 4` or heavy BPE tokenizers (19x–337x faster than exact BPE; 1.2%–2.7% WAPE across all 26 families; 8.85% WAPE with zero arguments via `Universal` vs 34.2% for `chars / 4`).
+- **When to use Tocolo Light**: Whenever you want a fast, offline, zero-dependency replacement for `chars / 4` or heavy BPE tokenizers (19x–337x faster than exact BPE; 1.3%–2.6% WAPE across all 26 families; 7.51% Exact-19 / 8.84% All-26 WAPE with zero arguments via `Universal` vs 34.2% for `chars / 4`).
 - **When to use full Tocolo instead**: Hard context limits, strict billing, exact token IDs/spans, or provider-specific structured request/pricing rules.
 - **Zero runtime heap allocations on counting paths**; zero network access; zero tokenizer files; zero credentials; zero third-party Rust dependencies.
 - **Distribution footprints**:
-  - Rust `.crate`: `3.6 MiB` compressed (`7.5 MiB` unpacked).
-  - Full npm/browser WASM (`tocolo-light`): `7.12 MiB` raw / `4.52 MiB` gz9 (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
-  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `641.6 KiB` raw / `495.4 KiB` gz9 (single-cache-line 4-way SWAR `u64` inline word table; `512 KiB` exact short-text L2 working set; fits Cloudflare Workers Free Tier's `1 MiB` compressed cap with >50% headroom).
+  - Rust `.crate`: `3.5 MiB` compressed (`7.6 MiB` unpacked).
+  - Full npm/browser WASM (`tocolo-light`): `7.1 MiB` raw (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
+  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `641 KiB` raw / `< 500 KiB` gz9 (single-cache-line 4-way SWAR `u64` inline word table; `512 KiB` exact short-text L2 working set; fits Cloudflare Workers Free Tier's `1 MiB` compressed cap with >50% headroom).
   - Slim `v1`-only WASM (`--no-default-features`): `~348 KiB`.
 
 ## Rust API (`tocolo_light`)

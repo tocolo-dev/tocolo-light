@@ -10,7 +10,7 @@ common LLM stacks using Tocolo Light's zero-dependency offline engine.
 ```python
 import tocolo_light as tl
 
-# Zero-arg model-agnostic drop-in (8.85% WAPE vs 34.2% for len(text) // 4):
+# Zero-arg model-agnostic drop-in (7.51% Ex19 / 8.84% All26 WAPE vs 34.2% for len(text) // 4):
 n = tl.tokens(text)
 
 # Model-agnostic conservative rate-limiter (worst-case ceiling across 10 frontier models):

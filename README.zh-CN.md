@@ -76,7 +76,7 @@ tocolo-light --chat -m deepseek --json --file req.json # 对话 + tools JSON
 | `policy19/everyday`（13,169 条，`Selective`） | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
 | `policy19/everyday`（无参数 `Universal`） | **7.51%**（全 26: **8.84%**） | **12.24%** | 283 ns | 255 ns | **~20×** |
 | `policy19/longform`（309 篇长文，`Selective`） | **1.90%** | **1.94%** | 2.69 µs | 2.36 µs | **286× – 337×** |
-| Agent 盲测 `fresh` / `shapes` / `confirm` | **1.41%** / **1.36%** / **1.33%** | — | ~5–8.4 µs | ~5–8.4 µs | **45×+** |
+| Agent 盲测 `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | ~5–8.0 µs | ~5–8.0 µs | **45×+** |
 
 > 注意：所有结果均为离线估算值；严格上下文硬上限或计费核算请使用目标模型的精确分词器。
 
