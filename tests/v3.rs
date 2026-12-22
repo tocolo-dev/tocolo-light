@@ -1245,3 +1245,101 @@ fn tlv3_v4_fourway_swar_table_invariants() {
         "expected >120K filled 4-way slots, got {filled}"
     );
 }
+
+#[test]
+fn tokens_batch_into_is_bit_exact_and_bytestream_ascii_matches_full() {
+    use tocolo_light::{ByteStream, Utf8StreamError, tokens_batch_into};
+
+    // Build a >550-item mixed-length corpus crossing the 512-item tile boundary,
+    // including empty strings, tiny/short/med/long/mega strings, ASCII runs,
+    // digit runs (for GLM-4 variable-digit coverage), and Unicode runs!
+    let mut items: Vec<String> = Vec::with_capacity(560);
+    items.push(String::new());
+    items.push("a".into());
+    items.push("hello world".into());
+    items.push("0".repeat(48));
+    items.push("0123456789".repeat(5));
+    items.push("=".repeat(200));
+    items.push("中".repeat(80));
+    items.push("🚀".repeat(60));
+    items.push("The quick brown fox jumps over the lazy dog. ".repeat(4)); // ~180 B (Balanced <=256 B)
+    items.push("fn main() { println!(\"hello world\"); }\n".repeat(10)); // ~390 B (ShortTri32)
+    items.push("{\"id\":42,\"text\":\"mixed JSON + 中文 + emoji 🚀\"}\n".repeat(60)); // ~2.8 KiB
+    items.push("The quick brown fox jumps over the lazy dog. ".repeat(3500)); // >128 KiB (mix24)
+    for i in 0..548 {
+        match i % 5 {
+            0 => items.push(format!("short prompt #{i} with hello world")),
+            1 => items.push(format!("medium prompt #{i}: {}", "word ".repeat(35))),
+            2 => items.push(format!("tri prompt #{i}: {}", "token ".repeat(65))),
+            3 => items.push(format!(
+                "long doc #{i}: {}",
+                "alpha beta gamma. ".repeat(45)
+            )),
+            _ => items.push(format!("run #{i}: {}", " ".repeat(20 + (i % 150)))),
+        }
+    }
+
+    for model in ["universal", "o200k", "claude-modern", "glm4"] {
+        let base = Estimator::new(model).unwrap();
+        for mode in MODES {
+            let est = base.with_mode(mode);
+            let mut out = vec![u64::MAX; items.len()];
+            let written = est.tokens_batch_into(&items, &mut out);
+            assert_eq!(written, items.len());
+            for (idx, (s, &got)) in items.iter().zip(out.iter()).enumerate() {
+                assert_eq!(
+                    got,
+                    est.tokens(s),
+                    "batch mismatch model={model} mode={mode:?} idx={idx} len={}",
+                    s.len()
+                );
+            }
+            // Short output buffer writes exact prefix without panicking.
+            let mut short_out = [0u64; 7];
+            assert_eq!(est.tokens_batch_into(&items, &mut short_out), 7);
+            assert_eq!(&short_out[..], &out[..7]);
+        }
+    }
+
+    // Convenience no-arg tokens_batch_into matches Universal Selective.
+    let mut u_out = vec![0u64; 32];
+    assert_eq!(tokens_batch_into(&items[..32], &mut u_out), 32);
+    for (s, &got) in items[..32].iter().zip(u_out.iter()) {
+        assert_eq!(got, tocolo_light::tokens(s));
+    }
+
+    // ByteStream ASCII fast path: pure ASCII runs, GLM-4 digit runs, normal prose,
+    // and atomic rollback on invalid UTF-8 after ASCII chunks.
+    for model in ["universal", "o200k", "glm4"] {
+        let est = Estimator::new(model).unwrap().with_mode(Mode::Full);
+        for sample in [
+            "00000000000000000000000000000000",
+            "01234567890123456789012345678901",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "The quick brown fox jumps over the lazy dog! 12345\n",
+            "short",
+        ] {
+            let expected = est.tokens(sample);
+            for step in [1usize, 2, 3, 4, 7, 16] {
+                let mut bs = ByteStream::new(model).unwrap();
+                for chunk in sample.as_bytes().chunks(step) {
+                    let c = bs.push_bytes(chunk).unwrap();
+                    assert_eq!(c, bs.tokens());
+                }
+                assert_eq!(bs.finish().unwrap(), expected, "{model} step={step}");
+            }
+        }
+        let mut bs = ByteStream::new(model).unwrap();
+        let before = bs.push_bytes(b"hello world ").unwrap();
+        assert_eq!(
+            bs.push_bytes(&[0xff, 0xfe]),
+            Err(Utf8StreamError::InvalidUtf8)
+        );
+        assert_eq!(bs.tokens(), before);
+        assert!(!bs.has_pending());
+        assert_eq!(
+            bs.push_bytes(b"again").unwrap(),
+            est.tokens("hello world again")
+        );
+    }
+}

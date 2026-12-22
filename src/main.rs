@@ -471,23 +471,51 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         let mut total = 0u64;
         let mut min_v = u64::MAX;
         let mut max_v = 0u64;
-        for line in reader.lines() {
-            let line = line?;
-            let tok = if jsonl_mode {
+        if jsonl_mode {
+            for line in reader.lines() {
+                let line = line?;
                 if line.trim().is_empty() {
                     continue;
                 }
-                score_jsonl_line(c, &line)?
-            } else {
-                c.tokens(&line)
-            };
-            count += 1;
-            total = total.saturating_add(tok);
-            min_v = min_v.min(tok);
-            max_v = max_v.max(tok);
-            if !json {
-                writeln!(out, "{tok}")?;
+                let tok = score_jsonl_line(c, &line)?;
+                count += 1;
+                total = total.saturating_add(tok);
+                min_v = min_v.min(tok);
+                max_v = max_v.max(tok);
+                if !json {
+                    writeln!(out, "{tok}")?;
+                }
             }
+        } else {
+            const LINE_BATCH: usize = 512;
+            let mut batch: Vec<String> = Vec::with_capacity(LINE_BATCH);
+            let mut counts = [0u64; LINE_BATCH];
+            let mut flush = |batch: &mut Vec<String>,
+                             out: &mut dyn Write|
+             -> Result<(), Box<dyn std::error::Error>> {
+                if batch.is_empty() {
+                    return Ok(());
+                }
+                let n = c.tokens_batch_into(batch, &mut counts);
+                for &tok in &counts[..n] {
+                    count += 1;
+                    total = total.saturating_add(tok);
+                    min_v = min_v.min(tok);
+                    max_v = max_v.max(tok);
+                    if !json {
+                        writeln!(out, "{tok}")?;
+                    }
+                }
+                batch.clear();
+                Ok(())
+            };
+            for line in reader.lines() {
+                batch.push(line?);
+                if batch.len() == LINE_BATCH {
+                    flush(&mut batch, &mut out)?;
+                }
+            }
+            flush(&mut batch, &mut out)?;
         }
         if json {
             let min_out = if count == 0 { 0 } else { min_v };

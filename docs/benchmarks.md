@@ -86,8 +86,9 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.5 MiB` unpacked; `TLV3` v4 4-way SWAR + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **512 KiB** / **576 KiB** | Single-`u64` inline 4-way SWAR `WORD_QUADS` (`256 KiB` shared, `-192 KiB` on `Universal`) |
-| Full `v1 + v3` Browser/Node WASM | **7.06 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **623.6 KiB** (`493.2 KiB` gz9) | Under 500 KiB compressed — fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Full `v1 + v3` Browser/Node WASM | **7.07 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **634.4 KiB** (`494.3 KiB` gz9) | Under 500 KiB compressed — 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers Free Tier's `1 MiB` cap with >50% headroom |
+| Ultra-slim edge WASM (`--features universal-slim`) | **440.8 KiB** (`314.8 KiB` gz9) | `320 KiB` L2 (`64K` rank-folded `WORD_QUADS`, no `ShortTri32`, 0 B `.crate` cost); `20–25%` faster on short/medium prompts |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

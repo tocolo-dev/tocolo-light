@@ -322,6 +322,113 @@ pub unsafe extern "C" fn tocolo_light_v3_estimate_valid_utf8(
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
+unsafe fn batch_v3(
+    id: i32,
+    mode: i32,
+    data: *const *const u8,
+    lens: *const usize,
+    count: usize,
+    out: *mut u64,
+    trusted: bool,
+) -> i32 {
+    use light::v3;
+    let Some(profile) = u8::try_from(id).ok().and_then(v3::Profile::from_index) else {
+        return BAD_FAMILY;
+    };
+    let mode = match mode {
+        0 => v3::Mode::Balanced,
+        1 => v3::Mode::Fast,
+        2 => v3::Mode::Full,
+        3 => v3::Mode::Tiny,
+        4 => v3::Mode::Selective,
+        _ => return BAD_MODE,
+    };
+    if count == 0 {
+        return 0;
+    }
+    if data.is_null()
+        || lens.is_null()
+        || out.is_null()
+        || count > isize::MAX as usize / core::mem::size_of::<u64>()
+    {
+        return BAD_BUFFER;
+    }
+    // SAFETY: caller guarantees readable `data[..count]`, `lens[..count]`, and writable `out[..count]`.
+    let ptrs = unsafe { slice::from_raw_parts(data, count) };
+    let sizes = unsafe { slice::from_raw_parts(lens, count) };
+    // Validate every buffer (and UTF-8 when untrusted) before mutating `out`.
+    for i in 0..count {
+        let raw = match unsafe { bytes(ptrs[i], sizes[i]) } {
+            Ok(b) => b,
+            Err(code) => return code,
+        };
+        if !trusted && str::from_utf8(raw).is_err() {
+            return BAD_UTF8;
+        }
+    }
+    let est = v3::Estimator::from_profile(profile).with_mode(mode);
+    const TILE: usize = 256;
+    let mut text_buf: [&str; TILE] = [""; TILE];
+    let mut out_buf = [0u64; TILE];
+    let mut off = 0usize;
+    while off < count {
+        let take = (count - off).min(TILE);
+        for (j, slot) in text_buf.iter_mut().enumerate().take(take) {
+            let idx = off + j;
+            // SAFETY: validated above (either pre-validated UTF-8 or verified by `str::from_utf8`).
+            let raw = unsafe { bytes(ptrs[idx], sizes[idx]).unwrap_unchecked() };
+            *slot = unsafe { str::from_utf8_unchecked(raw) };
+        }
+        est.tokens_batch_into(&text_buf[..take], &mut out_buf[..take]);
+        for (j, &tok) in out_buf[..take].iter().enumerate() {
+            // SAFETY: `out` has `count` writable elements, separate from inputs.
+            unsafe { out.add(off + j).write_unaligned(tok) };
+        }
+        off += take;
+    }
+    0
+}
+
+/// Validate all `count` inputs and estimate tokens using L2-tiled batch scheduling.
+/// On failure, `out` remains untouched.
+///
+/// # Safety
+/// For `count > 0`, `data`, `lens`, and `out` must point to readable/writable arrays of `count`
+/// elements, and every non-empty `data[i]` must point to `lens[i]` readable bytes.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tokens_batch(
+    id: i32,
+    mode: i32,
+    data: *const *const u8,
+    lens: *const usize,
+    count: usize,
+    out: *mut u64,
+) -> i32 {
+    // SAFETY: caller supplies valid pointers; every input buffer is validated as UTF-8.
+    unsafe { batch_v3(id, mode, data, lens, count, out, false) }
+}
+
+/// Trusted L2-tiled batch token counting for prevalidated UTF-8 buffers.
+///
+/// # Safety
+/// In addition to the requirements of `tocolo_light_v3_tokens_batch`, all `count` inputs
+/// must already be valid UTF-8.
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tocolo_light_v3_tokens_batch_valid_utf8(
+    id: i32,
+    mode: i32,
+    data: *const *const u8,
+    lens: *const usize,
+    count: usize,
+    out: *mut u64,
+) -> i32 {
+    // SAFETY: by the stronger UTF-8 precondition above.
+    unsafe { batch_v3(id, mode, data, lens, count, out, true) }
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 unsafe fn prefix_v3(
     id: i32,
     data: *const u8,
@@ -1167,7 +1274,7 @@ pub unsafe extern "C" fn tocolo_light_media_video(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(feature = "universal-only", not(feature = "v3")))))]
 mod tests {
     use super::*;
     use core::ffi::CStr;

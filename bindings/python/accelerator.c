@@ -75,6 +75,39 @@ static PyObject *count_v3(PyObject *module, PyObject *const *args, Py_ssize_t na
                      tocolo_light_v3_estimate_valid_utf8);
 }
 
+#define BATCH_TILE 256
+
+static int flush_str_tile(long family, long mode, PyObject **refs,
+                          const uint8_t **ptrs, size_t *lens, size_t count,
+                          size_t total_bytes, PyObject *out) {
+    if (count == 0) return 0;
+    uint64_t counts[BATCH_TILE];
+    int status;
+    if (total_bytes > 16384 && (mode == TOCOLO_LIGHT_FULL || count >= 32)) {
+        Py_BEGIN_ALLOW_THREADS
+        status = tocolo_light_v3_tokens_batch_valid_utf8(
+            (int32_t)family, (int32_t)mode, ptrs, lens, count, counts);
+        Py_END_ALLOW_THREADS
+    } else {
+        status = tocolo_light_v3_tokens_batch_valid_utf8(
+            (int32_t)family, (int32_t)mode, ptrs, lens, count, counts);
+    }
+    for (size_t i = 0; i < count; i++) Py_DECREF(refs[i]);
+    if (status != TOCOLO_LIGHT_OK) {
+        PyErr_Format(PyExc_ValueError, "Invalid Tocolo Light arguments (%d)", status);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        PyObject *val = PyLong_FromUnsignedLongLong(counts[i]);
+        if (val == NULL || PyList_Append(out, val) < 0) {
+            Py_XDECREF(val);
+            return -1;
+        }
+        Py_DECREF(val);
+    }
+    return 0;
+}
+
 static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
     (void)module;
     if (nargs != 3) return PyErr_Format(PyExc_TypeError, "Expected three arguments");
@@ -91,26 +124,60 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
         Py_DECREF(iter);
         return NULL;
     }
+    PyObject *refs[BATCH_TILE];
+    const uint8_t *ptrs[BATCH_TILE];
+    size_t lens[BATCH_TILE];
+    size_t tile_n = 0;
+    size_t tile_bytes = 0;
     PyObject *item;
     while ((item = PyIter_Next(iter)) != NULL) {
         Py_ssize_t size;
         const char *data;
         int trusted;
         if (extract_utf8(item, &data, &size, &trusted) < 0) {
+            for (size_t i = 0; i < tile_n; i++) Py_DECREF(refs[i]);
             Py_DECREF(item);
             Py_DECREF(out);
             Py_DECREF(iter);
             return NULL;
         }
+        if (trusted) {
+            refs[tile_n] = item;
+            ptrs[tile_n] = (const uint8_t *)data;
+            lens[tile_n] = (size_t)size;
+            tile_bytes += (size_t)size;
+            tile_n++;
+            if (tile_n == BATCH_TILE) {
+                if (flush_str_tile(family, mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
+                    Py_DECREF(out);
+                    Py_DECREF(iter);
+                    return NULL;
+                }
+                tile_n = 0;
+                tile_bytes = 0;
+            }
+            continue;
+        }
+        if (tile_n > 0) {
+            if (flush_str_tile(family, mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
+                Py_DECREF(item);
+                Py_DECREF(out);
+                Py_DECREF(iter);
+                return NULL;
+            }
+            tile_n = 0;
+            tile_bytes = 0;
+        }
         tocolo_light_result res;
-        estimate_fn fn = trusted ? tocolo_light_v3_estimate_valid_utf8 : tocolo_light_v3_estimate;
         int status;
-        if (size > 16384 && (!trusted || mode == TOCOLO_LIGHT_FULL)) {
+        if (size > 16384) {
             Py_BEGIN_ALLOW_THREADS
-            status = fn((int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
+            status = tocolo_light_v3_estimate(
+                (int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
             Py_END_ALLOW_THREADS
         } else {
-            status = fn((int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
+            status = tocolo_light_v3_estimate(
+                (int32_t)family, (int32_t)mode, (const uint8_t *)data, (size_t)size, &res);
         }
         Py_DECREF(item);
         if (status == TOCOLO_LIGHT_INVALID_UTF8) {
@@ -132,11 +199,18 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
         }
         Py_DECREF(val);
     }
-    Py_DECREF(iter);
     if (PyErr_Occurred()) {
+        for (size_t i = 0; i < tile_n; i++) Py_DECREF(refs[i]);
         Py_DECREF(out);
+        Py_DECREF(iter);
         return NULL;
     }
+    if (flush_str_tile(family, mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
+        Py_DECREF(out);
+        Py_DECREF(iter);
+        return NULL;
+    }
+    Py_DECREF(iter);
     return out;
 }
 

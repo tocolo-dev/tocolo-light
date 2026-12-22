@@ -52,7 +52,7 @@ pub use crate::chat::{ChatEstimate, FitPlan};
 pub use crate::v3::{
     AVERAGED_METHOD, ByteStream, ChunkOptions, Chunks, ChunksWith, Estimator, Fragment, JoinError,
     METHOD, Mode, Profile, SplitBoundary, Stream, TokenRange, UNIVERSAL_INDEX, Utf8StreamError,
-    estimate, tokens, tokens_range, tokens_range_with_mode,
+    estimate, tokens, tokens_batch_into, tokens_range, tokens_range_with_mode,
 };
 
 use core::fmt;

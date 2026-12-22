@@ -67,6 +67,21 @@ int32_t tocolo_light_v3_estimate_valid_utf8(int32_t id, int32_t mode,
                                             const uint8_t *data, size_t len,
                                             tocolo_light_result *out);
 
+/* Zero-allocation L2-tiled batch token counting for count strings.
+   Writes count u64 token estimates into out. On failure, out is untouched.
+   When count == 0, data, lens, and out may be NULL. */
+int32_t tocolo_light_v3_tokens_batch(int32_t id, int32_t mode,
+                                     const uint8_t *const *data,
+                                     const size_t *lens, size_t count,
+                                     uint64_t *out);
+
+/* Trusted adapters ONLY for v3 batch token counting. All count inputs must
+   already be valid UTF-8. */
+int32_t tocolo_light_v3_tokens_batch_valid_utf8(int32_t id, int32_t mode,
+                                                const uint8_t *const *data,
+                                                const size_t *lens,
+                                                size_t count, uint64_t *out);
+
 /* Find the UTF-8 byte length of the longest prefix whose v3 Full token estimate
    does not exceed max_tokens, in a single O(result) pass with zero allocations.
    Writes the valid UTF-8 byte offset to *out_bytes. Errors leave *out_bytes untouched. */

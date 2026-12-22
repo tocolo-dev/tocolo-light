@@ -40,6 +40,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_V3");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UNIVERSAL_ONLY");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UNIVERSAL_SLIM");
     for path in [
         "groups.rs",
         "pairs.rs",
@@ -95,6 +96,7 @@ fn main() {
 
     let has_v3 = env::var_os("CARGO_FEATURE_V3").is_some();
     let has_univ_only = !has_v3 && env::var_os("CARGO_FEATURE_UNIVERSAL_ONLY").is_some();
+    let is_slim = !has_v3 && env::var_os("CARGO_FEATURE_UNIVERSAL_SLIM").is_some();
 
     // Unpack pre-paged TLR1 Unicode repeated-scalar table (all 27 rows under `v3`,
     // or a single ~20 KiB Universal row under `universal-only`).
@@ -162,11 +164,11 @@ fn main() {
             repeat_all.extend_from_slice(&med.to_le_bytes());
         }
         fs::write(out.join("v3_repeat.bin"), &repeat_all).unwrap();
-        expand_v3(&out, profiles, has_v3);
+        expand_v3(&out, profiles, has_v3, is_slim);
     }
 }
 
-fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
+fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool, is_slim: bool) {
     const PAIRS: usize = 1 << 16;
     let shared = fs::read("src/v3/shared.bin").expect("missing src/v3/shared.bin");
     assert_eq!(&shared[..4], b"TLV3");
@@ -185,7 +187,9 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
     pos += sw * 2;
     assert_eq!(pos, shared.len());
     fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
-    fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
+    if !is_slim {
+        fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
+    }
 
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
@@ -307,15 +311,14 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
         fams.extend_from_slice(&u_pairs);
         fams.extend_from_slice(&u_fours);
         fs::write(out.join("v3_fams.bin"), &fams).unwrap();
-        fs::write(out.join("v3_tris.bin"), &u_tris).unwrap();
+        if !is_slim {
+            fs::write(out.join("v3_tris.bin"), &u_tris).unwrap();
+        }
     }
 
-    // Build 4-way SWAR single-u64 inline word table (256 KiB): each 16-bit lane packs
-    // `(tag13 << 3) | u_cnt`, where `u_cnt` is the 3-bit Universal frontier median
-    // (`1..=7` when >= 8/10 frontier families agree, else `0` to fall back).
-    // Both full `Profile::Universal` and `universal-only` edge builds resolve short words
-    // in a single 8-byte aligned cache-line read with zero extra array lookups.
-    let mut word_quads = Vec::with_capacity(sw * 2);
+    // Build 4-way SWAR single-u64 inline word table (`256 KiB` full/universal-only, or
+    // zero-extra-disk rank-folded `128 KiB` 64K table under `universal-slim`).
+    let mut word_quads_128 = Vec::with_capacity(sw);
     let tag_pairs = word_tags13.as_chunks::<2>().0;
     for slot in 0..sw {
         let tag13 = word(&tag_pairs[slot]);
@@ -341,9 +344,47 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
             };
             (tag13 << 3) | u_cnt
         };
-        word_quads.extend_from_slice(&lane.to_le_bytes());
+        word_quads_128.push(lane);
     }
-    fs::write(out.join("v3_word_quads.bin"), &word_quads).unwrap();
+    if is_slim {
+        // Fold adjacent 4-way buckets `(2*b, 2*b+1)` into 16,384 buckets (`128 KiB`),
+        // interleaving by descending frequency rank (`lane 0, 1, 2, 3`) and skipping
+        // empty or duplicate 13-bit tags.
+        let buckets128 = sw / 4;
+        let buckets64 = buckets128 / 2;
+        let mut slim_bytes = Vec::with_capacity(buckets64 * 8);
+        for b in 0..buckets64 {
+            let a = &word_quads_128[(2 * b) * 4..(2 * b + 1) * 4];
+            let c = &word_quads_128[(2 * b + 1) * 4..(2 * b + 2) * 4];
+            let mut out_lanes = [0u16; 4];
+            let mut n = 0usize;
+            for r in 0..4 {
+                for e in [a[r], c[r]] {
+                    if n == 4 {
+                        break;
+                    }
+                    if (e & 0xfff8) == 0 || (e & 0x7) == 0 {
+                        continue;
+                    }
+                    if out_lanes[..n].iter().any(|&x| (x & 0xfff8) == (e & 0xfff8)) {
+                        continue;
+                    }
+                    out_lanes[n] = e;
+                    n += 1;
+                }
+            }
+            for lane in out_lanes {
+                slim_bytes.extend_from_slice(&lane.to_le_bytes());
+            }
+        }
+        fs::write(out.join("v3_word_quads.bin"), &slim_bytes).unwrap();
+    } else {
+        let mut word_quads = Vec::with_capacity(sw * 2);
+        for lane in word_quads_128 {
+            word_quads.extend_from_slice(&lane.to_le_bytes());
+        }
+        fs::write(out.join("v3_word_quads.bin"), &word_quads).unwrap();
+    }
 
     // Emit per-family 4-bit nibble rows for the 26 specific families only (Universal
     // lives inline inside `v3_word_quads.bin`, saving 64 KiB in full builds and

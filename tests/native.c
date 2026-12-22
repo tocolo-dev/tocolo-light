@@ -117,4 +117,22 @@ int main(void) {
     assert(tov.base > 0 && tov.per_tool > 0);
     assert(tocolo_light_v3_tool_overhead(TOCOLO_LIGHT_UNIVERSAL, &tov) == 0);
     assert(tov.base > 0 && tov.per_tool > 0);
+
+    /* Zero-allocation L2-tiled batch C ABI checks. */
+    assert(tocolo_light_v3_tokens_batch(id, TOCOLO_LIGHT_SELECTIVE, NULL, NULL, 0, NULL) == 0);
+    const uint8_t *bptrs[3] = {NULL, (const uint8_t *)"hello world", (const uint8_t *)"00000000"};
+    const size_t blens[3] = {0, 11, 8};
+    uint64_t bout[3] = {77, 88, 99};
+    assert(tocolo_light_v3_tokens_batch(id, TOCOLO_LIGHT_SELECTIVE, bptrs, blens, 3, bout) == 0);
+    assert(bout[0] == 0 && bout[1] == 2 && bout[2] >= 1 && bout[2] <= 8);
+    uint64_t bout_trusted[3] = {0, 0, 0};
+    assert(tocolo_light_v3_tokens_batch_valid_utf8(id, TOCOLO_LIGHT_SELECTIVE, bptrs, blens, 3,
+                                                   bout_trusted) == 0);
+    assert(bout[0] == bout_trusted[0] && bout[1] == bout_trusted[1] && bout[2] == bout_trusted[2]);
+    const uint8_t *bad_ptrs[2] = {(const uint8_t *)"ok", (const uint8_t *)"\xff"};
+    const size_t bad_lens[2] = {2, 1};
+    uint64_t bad_out[2] = {1234, 5678};
+    assert(tocolo_light_v3_tokens_batch(id, TOCOLO_LIGHT_SELECTIVE, bad_ptrs, bad_lens, 2,
+                                        bad_out) == TOCOLO_LIGHT_INVALID_UTF8);
+    assert(bad_out[0] == 1234 && bad_out[1] == 5678);
 }

@@ -55,9 +55,17 @@ const ROWS: usize = 1;
 const FRONTIER_INDICES: [u8; 10] = [0, 3, 5, 6, 8, 11, 12, 15, 17, 21];
 const PAIRS: usize = 1 << 16;
 const S4: usize = 1 << 16;
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
 const S3: usize = 1 << 15;
 const SW: usize = 1 << 17;
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
 const WORD_BUCKETS: usize = SW / 4;
+#[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+const WORD_BUCKETS: usize = SW / 8;
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
+const WORD_BUCKET_SHIFT: u32 = 49;
+#[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+const WORD_BUCKET_SHIFT: u32 = 50;
 #[cfg(feature = "v3")]
 const WORD_STRIDE: usize = SW / 2;
 const FAM_STRIDE: usize = PAIRS + S4;
@@ -79,6 +87,7 @@ static FOUR_TAGS: Aligned<S4> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_four_tags.bin"
 )));
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
 static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_tri_tags.bin"
@@ -89,6 +98,7 @@ static WORD_QUADS: Aligned<{ WORD_BUCKETS * 8 }> = Aligned(*include_bytes!(conca
 )));
 static FAMS: Aligned<{ ROWS * FAM_STRIDE }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin")));
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
 static TRIS: Aligned<{ ROWS * S3 }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_tris.bin")));
 #[cfg(feature = "v3")]
@@ -375,6 +385,114 @@ impl Estimator {
             Mode::Balanced => score_main(text, self.profile, &f, true),
             Mode::Full => score_full(text, self.profile, &f),
         }
+    }
+
+    /// Estimate raw-text tokens for a slice of strings into `out` with zero heap
+    /// allocation, returning the number of items written (`texts.len().min(out.len())`).
+    ///
+    /// In [`Mode::Selective`] and [`Mode::Balanced`], batches of 16 or more items
+    /// use 3-pass L2-tiled scheduling (in 512-item tiles: short `Words128K` pass,
+    /// medium `ShortTri32` pass, long `192 KiB` core pass) to maximize L1/L2 cache
+    /// residency and branch predictability while staying 100% bit-exact with
+    /// [`Self::tokens`].
+    pub fn tokens_batch_into<S: AsRef<str>>(self, texts: &[S], out: &mut [u64]) -> usize {
+        let count = texts.len().min(out.len());
+        if count == 0 {
+            return 0;
+        }
+        let f = FamTables::for_profile(self.profile);
+        let texts = &texts[..count];
+        let out = &mut out[..count];
+        match self.mode {
+            Mode::Selective | Mode::Balanced if count >= 16 => {
+                const TILE: usize = 512;
+                let balanced = self.mode == Mode::Balanced;
+                let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+                let mut off = 0;
+                while off < count {
+                    let end = (off + TILE).min(count);
+                    let t_tile = &texts[off..end];
+                    let o_tile = &mut out[off..end];
+                    // Pass 1: empty & short (`<= short_cap`), keeping WORD_QUADS + WORDS hot.
+                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                        let s = item.as_ref();
+                        let n = s.len();
+                        if n == 0 {
+                            *dst = 0;
+                        } else if n <= short_cap {
+                            *dst = score_main_short(s, self.profile, &f, balanced);
+                        }
+                    }
+                    // Pass 2: medium (`short_cap < n <= 512`), keeping TRIS + Pair2 + Four64 hot.
+                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                        let s = item.as_ref();
+                        let n = s.len();
+                        if n > short_cap && n <= MEDIUM_TRI {
+                            *dst = score_main_medium(s, self.profile, &f);
+                        }
+                    }
+                    // Pass 3: long (`n > 512`), keeping only the 192 KiB core hot in L1D/L2.
+                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
+                        let s = item.as_ref();
+                        if s.len() > MEDIUM_TRI {
+                            *dst = score_main_long(s, self.profile, &f, balanced);
+                        }
+                    }
+                    off = end;
+                }
+            }
+            Mode::Tiny => {
+                for (dst, item) in out.iter_mut().zip(texts.iter()) {
+                    let s = item.as_ref();
+                    *dst = if s.is_empty() {
+                        0
+                    } else {
+                        score_fast(s, self.profile, &f, 512)
+                    };
+                }
+            }
+            Mode::Fast => {
+                for (dst, item) in out.iter_mut().zip(texts.iter()) {
+                    let s = item.as_ref();
+                    *dst = if s.is_empty() {
+                        0
+                    } else {
+                        score_fast(s, self.profile, &f, 2048)
+                    };
+                }
+            }
+            Mode::Selective => {
+                for (dst, item) in out.iter_mut().zip(texts.iter()) {
+                    let s = item.as_ref();
+                    *dst = if s.is_empty() {
+                        0
+                    } else {
+                        score_main(s, self.profile, &f, false)
+                    };
+                }
+            }
+            Mode::Balanced => {
+                for (dst, item) in out.iter_mut().zip(texts.iter()) {
+                    let s = item.as_ref();
+                    *dst = if s.is_empty() {
+                        0
+                    } else {
+                        score_main(s, self.profile, &f, true)
+                    };
+                }
+            }
+            Mode::Full => {
+                for (dst, item) in out.iter_mut().zip(texts.iter()) {
+                    let s = item.as_ref();
+                    *dst = if s.is_empty() {
+                        0
+                    } else {
+                        score_full(s, self.profile, &f)
+                    };
+                }
+            }
+        }
+        count
     }
 
     /// Estimate tokens and report sampling metadata.
@@ -762,6 +880,12 @@ pub fn tokens(text: &str) -> u64 {
     Estimator::universal().tokens(text)
 }
 
+/// Convenience no-arg L2-tiled batch token count using [`Profile::Universal`] and
+/// [`Mode::Selective`], writing `texts.len().min(out.len())` counts into `out`.
+pub fn tokens_batch_into<S: AsRef<str>>(texts: &[S], out: &mut [u64]) -> usize {
+    Estimator::universal().tokens_batch_into(texts, out)
+}
+
 /// Convenience no-arg estimate using [`Profile::Universal`] and [`Mode::Selective`].
 pub fn estimate(text: &str) -> Estimate {
     Estimator::universal().estimate(text)
@@ -830,6 +954,14 @@ pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
 // Low-level tables & inner scoring kernels (100% safe, branchless)
 // =========================================================================
 
+#[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
+type TriTable<'a> = &'a [u8; S3];
+#[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+#[derive(Clone, Copy)]
+struct NoTri;
+#[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+type TriTable<'a> = NoTri;
+
 struct FamTables<'a> {
     pair: &'a [u8; PAIRS],
     four: &'a [u8; S4],
@@ -863,14 +995,18 @@ impl<'a> FamTables<'a> {
     }
 
     #[inline(always)]
-    fn tri(&self) -> &'static [u8; S3] {
+    fn tri(&self) -> TriTable<'static> {
         #[cfg(feature = "v3")]
         {
             &TRIS.0.as_chunks::<S3>().0[self.idx]
         }
-        #[cfg(not(feature = "v3"))]
+        #[cfg(all(not(feature = "v3"), not(feature = "universal-slim")))]
         {
             &TRIS.0
+        }
+        #[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+        {
+            NoTri
         }
     }
 
@@ -915,20 +1051,36 @@ impl<'a> FamTables<'a> {
 
     /// Stage-1 + Stage-2 `ShortTri32` residual in 1/64 token units WITHOUT `-128` pair bias.
     #[inline(always)]
-    fn pft_raw_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
-        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-        let s3 = (h3 >> 49) as usize;
-        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        self.pf_raw_64(x) + (m3 & i64::from(tri[s3] as i8))
+    fn pft_raw_64(&self, x: u32, tri: TriTable<'_>) -> i64 {
+        #[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
+        {
+            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+            let s3 = (h3 >> 49) as usize;
+            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+            self.pf_raw_64(x) + (m3 & i64::from(tri[s3] as i8))
+        }
+        #[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+        {
+            let _ = tri;
+            self.pf_raw_64(x)
+        }
     }
 
     /// Four64 + ShortTri32 residuals only (without `Pair2` or `-128`), for deduplicated stride-1 fallback.
     #[inline(always)]
-    fn ft_res_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
-        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
-        let s3 = (h3 >> 49) as usize;
-        let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        self.four_res_64(x) + (m3 & i64::from(tri[s3] as i8))
+    fn ft_res_64(&self, x: u32, tri: TriTable<'_>) -> i64 {
+        #[cfg(not(all(feature = "universal-slim", not(feature = "v3"))))]
+        {
+            let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+            let s3 = (h3 >> 49) as usize;
+            let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
+            self.four_res_64(x) + (m3 & i64::from(tri[s3] as i8))
+        }
+        #[cfg(all(feature = "universal-slim", not(feature = "v3")))]
+        {
+            let _ = tri;
+            self.four_res_64(x)
+        }
     }
 
     /// Hash a `<=16`-byte space-delimited segment for 4-way SWAR lookup.
@@ -947,7 +1099,7 @@ impl<'a> FamTables<'a> {
     /// Returns `(bucket, lane, universal_count)` on tag match.
     #[inline(always)]
     fn probe_word_quad(h: u64) -> Option<(usize, usize, u8)> {
-        let bucket = (h >> 49) as usize;
+        let bucket = (h >> WORD_BUCKET_SHIFT) as usize;
         let t = ((h >> 17) & 0xfff8).max(8);
         let q = u64::from_le_bytes(WORD_QUADS.0.as_chunks::<8>().0[bucket]);
         let diff = (q & 0xfff8_fff8_fff8_fff8) ^ t.wrapping_mul(0x0001_0001_0001_0001);
@@ -1137,7 +1289,7 @@ fn score_short_fallback(
     e: usize,
     n: usize,
     f: &FamTables<'_>,
-    tri: &[u8; S3],
+    tri: TriTable<'_>,
 ) -> i64 {
     let len = e - s;
     let win = &pad[s + 7..e + 10];
@@ -1209,7 +1361,7 @@ fn score_short_segment(
     e: usize,
     n: usize,
     f: &FamTables<'_>,
-    tri: &[u8; S3],
+    tri: TriTable<'_>,
 ) -> i64 {
     if e - s <= 16
         && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
@@ -1613,9 +1765,65 @@ fn sample_blocks16<const WINDOWS: usize>(
     (sum64 << 6) + sum4096
 }
 
-/// Main `Mode::Selective` and `Mode::Balanced` scorer.
+/// Main `Mode::Selective` and `Mode::Balanced` scorer (delegates to the three
+/// cache-tier helpers shared with L2-tiled `tokens_batch_into` to avoid code duplication).
 #[inline]
 fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
+    let n = text.len();
+    let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+    if n <= short_cap {
+        score_main_short(text, profile, f, balanced)
+    } else if n <= MEDIUM_TRI {
+        score_main_medium(text, profile, f)
+    } else {
+        score_main_long(text, profile, f, balanced)
+    }
+}
+
+/// Specialized `score_main` path for short strings (`1..=short_cap`), used by
+/// L2-tiled `tokens_batch_into` Pass 1 (100% bit-exact with `score_main`).
+#[inline]
+fn score_main_short(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
+    let b = text.as_bytes();
+    let n = b.len();
+    if !b[0].is_ascii()
+        && let Some(v) = unicode_run(text, profile, true)
+    {
+        return v;
+    }
+    if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
+        return run_for_profile(r, profile, f, n);
+    }
+    if n <= SHORT {
+        score_short_words(b, f)
+    } else {
+        debug_assert!(balanced && n <= SHORT_BALANCED);
+        let _ = balanced;
+        score_balanced_256(b, f)
+    }
+}
+
+/// Specialized `score_main` path for medium strings (`short_cap < n <= 512`), used by
+/// L2-tiled `tokens_batch_into` Pass 2 (100% bit-exact with `score_main`).
+#[inline]
+fn score_main_medium(text: &str, profile: Profile, f: &FamTables<'_>) -> u64 {
+    let b = text.as_bytes();
+    let n = b.len();
+    if !b[0].is_ascii()
+        && let Some(v) = unicode_run(text, profile, true)
+    {
+        return v;
+    }
+    if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
+        return run_for_profile(r, profile, f, n);
+    }
+    score_medium_pft(b, f)
+}
+
+/// Specialized `score_main` path for long strings (`n > 512`), used by L2-tiled
+/// `tokens_batch_into` Pass 3 (100% bit-exact with `score_main`).
+#[inline]
+fn score_main_long(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -> u64 {
     let b = text.as_bytes();
     let n = b.len();
     let body = n.saturating_sub(6) / 2;
@@ -1656,7 +1864,6 @@ fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -
             + i128::from(sample4096) * body as i128 / pairs as i128;
         return finish4096(total, n);
     }
-
     let cap = if balanced {
         if n < 32_768 { 8192 } else { 16_384 }
     } else if n < 32_768 {
@@ -1674,20 +1881,10 @@ fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -
         if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
             return run_for_profile(r, profile, f, n);
         }
-        if n <= SHORT {
-            return score_short_words(b, f);
-        }
-        if balanced && n <= SHORT_BALANCED {
-            return score_balanced_256(b, f);
-        }
-        if n <= MEDIUM_TRI {
-            return score_medium_pft(b, f);
-        }
         let total = i128::from(ends_pf(b, body, f))
             + i128::from(score_contiguous_pf(&b[1..2 * body + 3], f));
         return finish64_wide(total, n);
     }
-
     if !b[0].is_ascii()
         && let Some(v) = unicode_run(text, profile, false)
     {
@@ -2711,8 +2908,45 @@ impl Stream {
         } else if self.bytes == 0 && !self.seeded {
             self.pattern = Pattern::initial(chunk, self.profile).filter(|p| p.matches(chunk));
         }
+        Some(self.push_bytes_unchecked_len(chunk.as_bytes(), new_bytes))
+    }
 
-        let b = chunk.as_bytes();
+    /// Fast path for verified pure-ASCII byte slices (used by [`ByteStream::push_bytes`]):
+    /// skips `core::str::from_utf8` and scalar decoding while preserving exact run tracking.
+    #[inline]
+    fn push_ascii(&mut self, b: &[u8]) -> Option<u64> {
+        debug_assert!(!b.is_empty() && b.is_ascii());
+        let new_bytes = self.bytes.checked_add(b.len())?;
+        if let Some(p) = self.pattern {
+            let ok = match p {
+                Pattern::Digit => b.iter().all(u8::is_ascii_digit),
+                Pattern::Byte(c) => b.iter().all(|&x| x == c),
+                Pattern::Scalar(_) => false,
+            };
+            if !ok {
+                self.pattern = None;
+            }
+        } else if self.bytes == 0 && !self.seeded {
+            let first = b[0];
+            let pat = if first.is_ascii_digit() && !variable_digits(self.profile) {
+                Pattern::Digit
+            } else {
+                Pattern::Byte(first)
+            };
+            let ok = match pat {
+                Pattern::Digit => b.iter().all(u8::is_ascii_digit),
+                Pattern::Byte(c) => b.iter().all(|&x| x == c),
+                Pattern::Scalar(_) => false,
+            };
+            if ok {
+                self.pattern = Some(pat);
+            }
+        }
+        Some(self.push_bytes_unchecked_len(b, new_bytes))
+    }
+
+    #[inline(always)]
+    fn push_bytes_unchecked_len(&mut self, b: &[u8], new_bytes: usize) -> u64 {
         let f = FamTables::for_profile(self.profile);
         let [a, p1, p2] = self.tail;
         // Boundary repair cancels identical Pair2 terms and -128 bias algebraically:
@@ -2790,9 +3024,9 @@ impl Stream {
         if let Some(p) = self.pattern
             && let Some(v) = p.count(self.profile, new_bytes)
         {
-            return Some(v);
+            return v;
         }
-        Some(finish64_wide(self.units, new_bytes))
+        finish64_wide(self.units, new_bytes)
     }
 
     /// Return the current token estimate in O(1) time without mutating the stream.
@@ -3005,7 +3239,16 @@ impl ByteStream {
         if chunk.is_empty() {
             return Ok(self.inner.tokens());
         }
+        if self.pending_len == 0 && chunk.is_ascii() {
+            // Fast path: no pending multi-byte carry and pure ASCII cannot fail UTF-8;
+            // `push_ascii` checks overflow before mutating, preserving atomic rollback with zero copy.
+            return self
+                .inner
+                .push_ascii(chunk)
+                .ok_or(Utf8StreamError::Overflow);
+        }
         let saved = *self;
+        let mut last_tokens: Option<u64> = None;
         if self.pending_len > 0 {
             let plen = self.pending_len as usize;
             let take = (4 - plen).min(chunk.len());
@@ -3015,10 +3258,11 @@ impl ByteStream {
             let total = plen + take;
             match core::str::from_utf8(&buf[..total]) {
                 Ok(s) => {
-                    if self.inner.push(s).is_none() {
+                    let Some(tok) = self.inner.push(s) else {
                         *self = saved;
                         return Err(Utf8StreamError::Overflow);
-                    }
+                    };
+                    last_tokens = Some(tok);
                     self.pending_len = 0;
                     chunk = &chunk[take..];
                 }
@@ -3026,10 +3270,11 @@ impl ByteStream {
                     let valid = e.valid_up_to();
                     if valid > 0 {
                         let s = core::str::from_utf8(&buf[..valid]).unwrap();
-                        if self.inner.push(s).is_none() {
+                        let Some(tok) = self.inner.push(s) else {
                             *self = saved;
                             return Err(Utf8StreamError::Overflow);
-                        }
+                        };
+                        last_tokens = Some(tok);
                         self.pending_len = 0;
                         chunk = &chunk[valid - plen..];
                     } else if e.error_len().is_some() {
@@ -3046,10 +3291,11 @@ impl ByteStream {
         if !chunk.is_empty() {
             match core::str::from_utf8(chunk) {
                 Ok(s) => {
-                    if self.inner.push(s).is_none() {
+                    let Some(tok) = self.inner.push(s) else {
                         *self = saved;
                         return Err(Utf8StreamError::Overflow);
-                    }
+                    };
+                    last_tokens = Some(tok);
                 }
                 Err(e) => {
                     if e.error_len().is_some() {
@@ -3059,10 +3305,11 @@ impl ByteStream {
                     let valid = e.valid_up_to();
                     if valid > 0 {
                         let s = core::str::from_utf8(&chunk[..valid]).unwrap();
-                        if self.inner.push(s).is_none() {
+                        let Some(tok) = self.inner.push(s) else {
                             *self = saved;
                             return Err(Utf8StreamError::Overflow);
-                        }
+                        };
+                        last_tokens = Some(tok);
                     }
                     let rem = &chunk[valid..];
                     self.pending[..rem.len()].copy_from_slice(rem);
@@ -3070,7 +3317,7 @@ impl ByteStream {
                 }
             }
         }
-        Ok(self.inner.tokens())
+        Ok(last_tokens.unwrap_or_else(|| self.inner.tokens()))
     }
 
     /// Append a valid UTF-8 string slice (fails with [`Utf8StreamError::InvalidUtf8`]
