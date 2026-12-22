@@ -86,6 +86,26 @@ final class EstimatorTests: XCTestCase {
         let mGpt = try MediaEstimator(model: "gpt-6-astra")
         XCTAssertEqual(mGpt.profile, "gpt-6")
         XCTAssertEqual(try mGpt.image(width: 2048, height: 2048, detail: .high).image, 3000)
+        let m4o = try MediaEstimator(model: "gpt-4o")
+        XCTAssertEqual(m4o.profile, "gpt-4o")
+        XCTAssertEqual(try m4o.image(width: 1024, height: 1024, detail: .high).image, 765)
+        let toh = o.toolOverhead()
+        XCTAssertEqual(toh, ToolOverhead(base: 12, perTool: 8))
+        XCTAssertEqual(try o.toolsTokens([]), 0)
+        XCTAssertGreaterThan(
+            try o.toolsTokens([Tool(name: "get_weather", description: "Get weather", parametersJSON: "{\"type\":\"object\"}")]),
+            20)
+        let fitMsgs = [
+            Message(role: "system", content: "Be concise."),
+            Message(role: "user", content: "Old message one with extra words."),
+            Message(role: "assistant", content: "Old reply one with extra words."),
+            Message(role: "user", content: "Latest question."),
+        ]
+        let pairBudget = try o.chatTokens([fitMsgs[0], fitMsgs[3]]) + 1
+        let fp = try o.fitMessages(fitMsgs, maxTokens: pairBudget, keepLeading: 1)
+        XCTAssertEqual(fp.keptLeading, 1)
+        XCTAssertEqual(fp.droppedCount, 2)
+        XCTAssertEqual(fp.keptCount, 2)
         let mGem = try MediaEstimator(model: "google/gemini-3-flash-preview")
         let vid = try mGem.video(width: 320, height: 176, millis: 10_000, detail: .auto, soundtrack: true)
         XCTAssertEqual(vid.total, 910)

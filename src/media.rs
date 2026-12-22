@@ -83,10 +83,20 @@ pub enum Profile {
     Llama4 = 10,
     /// Alibaba Qwen 3.5 / 4 image patch rules.
     Qwen = 11,
+    /// OpenAI GPT-4o / GPT-4.1 512px tile rules (85 base + 170/tile).
+    Gpt4o = 12,
+    /// OpenAI GPT-5 / GPT-5.1 512px tile rules (70 base + 140/tile).
+    Gpt5 = 13,
+    /// OpenAI o1 / o3 512px tile rules (75 base + 150/tile).
+    O3 = 14,
+    /// OpenAI GPT-5.2 image patch rules.
+    Gpt52 = 15,
+    /// OpenAI GPT-5.6 image patch rules.
+    Gpt56 = 16,
 }
 
-/// Canonical profile names in stable C ABI index order (`0..12`).
-pub const PROFILE_NAMES: [&str; 12] = [
+/// Canonical profile names in stable C ABI index order (`0..17`).
+pub const PROFILE_NAMES: [&str; 17] = [
     "gpt-5.4",
     "gpt-5.5",
     "gpt-6",
@@ -99,6 +109,11 @@ pub const PROFILE_NAMES: [&str; 12] = [
     "gemma-unified",
     "llama-4",
     "qwen",
+    "gpt-4o",
+    "gpt-5",
+    "o3",
+    "gpt-5.2",
+    "gpt-5.6",
 ];
 
 /// A single media attachment described purely by its metadata.
@@ -193,17 +208,162 @@ impl Counts {
     }
 }
 
-fn eq_ci(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
+fn cmp_ascii_ci(key_lower: &str, input: &str) -> core::cmp::Ordering {
+    let kb = key_lower.as_bytes();
+    let ib = input.as_bytes();
+    let len = kb.len().min(ib.len());
+    let mut i = 0;
+    while i < len {
+        let ord = kb[i].cmp(&ib[i].to_ascii_lowercase());
+        if ord != core::cmp::Ordering::Equal {
+            return ord;
+        }
+        i += 1;
+    }
+    kb.len().cmp(&ib.len())
 }
 
+// Sorted strictly by lowercase bare model ID:
+// (bare_lower, provider_prefix, require_prefix, profile)
+const MEDIA_MODELS: &[(&str, &str, bool, Profile)] = {
+    use Profile::*;
+    &[
+        ("claude-fable-5", "anthropic", false, ClaudeHigh),
+        ("claude-fable-5-1", "anthropic", false, ClaudeHigh),
+        ("claude-fable-5-2", "anthropic", false, ClaudeHigh),
+        ("claude-haiku-4-5", "anthropic", false, Claude),
+        ("claude-haiku-4-5-20251001", "anthropic", false, Claude),
+        ("claude-haiku-5-5", "anthropic", false, ClaudeHigh),
+        ("claude-opus-4-1", "anthropic", false, Claude),
+        ("claude-opus-4-5", "anthropic", false, Claude),
+        ("claude-opus-4-5-20251101", "anthropic", false, Claude),
+        ("claude-opus-4-6", "anthropic", false, Claude),
+        ("claude-opus-4-7", "anthropic", false, ClaudeHigh),
+        ("claude-opus-4-8", "anthropic", false, ClaudeHigh),
+        ("claude-opus-5", "anthropic", false, ClaudeHigh),
+        ("claude-opus-5-5", "anthropic", false, ClaudeHigh),
+        ("claude-sonnet-4-20250514", "anthropic", false, Claude),
+        ("claude-sonnet-4-5", "anthropic", false, Claude),
+        ("claude-sonnet-4-5-20250929", "anthropic", false, Claude),
+        ("claude-sonnet-4-6", "anthropic", false, Claude),
+        ("claude-sonnet-5", "anthropic", false, ClaudeHigh),
+        ("claude-sonnet-5-5", "anthropic", false, ClaudeHigh),
+        ("cosmos-reason2-32b", "nvidia", false, Qwen),
+        ("embeddinggemma-2", "google", false, Gemma4),
+        ("gemini-2.5-flash", "google", false, Gemini25),
+        ("gemini-2.5-flash-lite", "google", false, Gemini25),
+        ("gemini-2.5-pro", "google", false, Gemini25),
+        ("gemini-3-flash-preview", "google", false, Gemini),
+        ("gemini-3-pro-preview", "google", false, Gemini),
+        ("gemini-3.1-flash-lite", "google", false, Gemini),
+        ("gemini-3.1-pro-preview", "google", false, Gemini),
+        (
+            "gemini-3.1-pro-preview-customtools",
+            "google",
+            false,
+            Gemini,
+        ),
+        ("gemini-3.5-flash", "google", false, Gemini),
+        ("gemini-3.5-flash-lite", "google", false, Gemini),
+        ("gemini-3.6-flash", "google", false, Gemini),
+        ("gemini-3.7-flash", "google", false, Gemini),
+        ("gemini-3.8-flash", "google", false, Gemini),
+        ("gemini-4-argon", "google", false, Gemini),
+        ("gemini-4-carbon", "google", false, Gemini),
+        ("gemini-4-hydrogen", "google", false, Gemini),
+        ("gemini-4-neon", "google", false, Gemini),
+        ("gemini-flash-latest", "google", false, Gemini25),
+        ("gemini-flash-lite-latest", "google", false, Gemini25),
+        ("gemini-pro-latest", "google", false, Gemini25),
+        ("gemma-4-12b-it", "google", false, GemmaUnified),
+        ("gemma-4-26b-a4b-it", "google", false, Gemma4),
+        ("gemma-4-31b-it", "google", false, Gemma4),
+        ("gemma-4-e2b-it", "google", false, GemmaConformer),
+        ("gemma-4-e4b-it", "google", false, GemmaConformer),
+        (
+            "gemma-sea-lion-v5-e2b",
+            "aisingapore",
+            false,
+            GemmaConformer,
+        ),
+        ("gpt-4.1", "openai", false, Gpt4o),
+        ("gpt-4o", "openai", false, Gpt4o),
+        ("gpt-4o-2024-08-06", "openai", false, Gpt4o),
+        ("gpt-4o-2024-11-20", "openai", false, Gpt4o),
+        ("gpt-5", "openai", false, Gpt5),
+        ("gpt-5-pro", "openai", false, Gpt5),
+        ("gpt-5.1", "openai", false, Gpt5),
+        ("gpt-5.2", "openai", false, Gpt52),
+        ("gpt-5.2-pro", "openai", false, Gpt52),
+        ("gpt-5.3-codex", "openai", false, Gpt54),
+        ("gpt-5.4", "openai", false, Gpt54),
+        ("gpt-5.4-mini", "openai", false, Gpt54),
+        ("gpt-5.4-nano", "openai", false, Gpt54),
+        ("gpt-5.4-pro", "openai", false, Gpt54),
+        ("gpt-5.5", "openai", false, Gpt55),
+        ("gpt-5.5-pro", "openai", false, Gpt55),
+        ("gpt-5.6", "openai", false, Gpt56),
+        ("gpt-5.6-luna", "openai", false, Gpt56),
+        ("gpt-5.6-sol", "openai", false, Gpt56),
+        ("gpt-5.6-terra", "openai", false, Gpt56),
+        ("gpt-6-astra", "openai", false, Gpt6),
+        ("gpt-6-astra-healthcare", "openai", false, Gpt6),
+        ("gpt-6-luna", "openai", false, Gpt6),
+        ("gpt-6-sol", "openai", false, Gpt6),
+        ("gpt-6.1-sol", "openai", false, Gpt6),
+        ("gpt-6.1-sol-healthcare", "openai", false, Gpt6),
+        ("gpt-6.1-terra", "openai", false, Gpt6),
+        ("gpt-6.2-astra", "openai", false, Gpt6),
+        ("gpt-6.2-astra-healthcare", "openai", false, Gpt6),
+        ("gpt-6.2-sol", "openai", false, Gpt6),
+        ("gpt-6.2-sol-healthcare", "openai", false, Gpt6),
+        (
+            "llama-4-maverick-17b-128e-instruct",
+            "meta-llama",
+            false,
+            Llama4,
+        ),
+        (
+            "llama-4-scout-17b-16e-instruct",
+            "meta-llama",
+            false,
+            Llama4,
+        ),
+        ("meta.llama4-maverick-17b-instruct-v1:0", "", false, Llama4),
+        ("meta.llama4-scout-17b-instruct-v1:0", "", false, Llama4),
+        ("o1", "openai", false, O3),
+        ("o3", "openai", false, O3),
+        ("o3-pro", "openai", false, O3),
+        ("qwen-sea-lion-v5-27b", "aisingapore", false, Qwen),
+        (
+            "qwen-sea-lion-v5-397b-a17b-plus",
+            "aisingapore",
+            false,
+            Qwen,
+        ),
+        ("qwen-sea-lion-v5-9b", "aisingapore", false, Qwen),
+        ("qwen3-vl-30b-a3b", "qwen", false, Qwen),
+        ("qwen3-vl-plus", "qwen", false, Qwen),
+        ("qwen3.5-0.8b", "qwen", false, Qwen),
+        ("qwen3.5-27b", "qwen", true, Qwen),
+        ("qwen3.5-2b", "qwen", false, Qwen),
+        ("qwen3.5-35b-a3b", "qwen", true, Qwen),
+        ("qwen3.5-397b-a17b", "qwen", true, Qwen),
+        ("qwen3.5-4b", "qwen", false, Qwen),
+        ("qwen3.5-9b", "qwen", false, Qwen),
+        ("qwen3.8-27b", "qwen", false, Qwen),
+        ("qwen3.8-flash-next", "qwen", false, Qwen),
+        ("qwen4-35b-a3b", "qwen", false, Qwen),
+    ]
+};
+
 impl Profile {
-    /// Stable zero-based C ABI profile index (`0..12`).
+    /// Stable zero-based C ABI profile index (`0..17`).
     pub const fn index(self) -> u8 {
         self as u8
     }
 
-    /// Look up a media profile from its stable C ABI index (`0..12`).
+    /// Look up a media profile from its stable C ABI index (`0..17`).
     pub const fn from_index(index: u8) -> Option<Self> {
         use Profile::*;
         Some(match index {
@@ -219,6 +379,11 @@ impl Profile {
             9 => GemmaUnified,
             10 => Llama4,
             11 => Qwen,
+            12 => Gpt4o,
+            13 => Gpt5,
+            14 => O3,
+            15 => Gpt52,
+            16 => Gpt56,
             _ => return None,
         })
     }
@@ -234,63 +399,20 @@ impl Profile {
     /// family names (such as `"o200k"`) and unknown model IDs always return
     /// `Err(Error::Unsupported)`.
     pub fn new(id: &str) -> Result<Self, Error> {
-        use Profile::*;
-        if eq_ci(id, "gpt-5.4") || eq_ci(id, "openai/gpt-5.4") {
-            Ok(Gpt54)
-        } else if eq_ci(id, "gpt-5.5") || eq_ci(id, "openai/gpt-5.5") {
-            Ok(Gpt55)
-        } else if eq_ci(id, "gpt-6-astra") || eq_ci(id, "openai/gpt-6-astra") {
-            Ok(Gpt6)
-        } else if eq_ci(id, "claude-sonnet-4-6") || eq_ci(id, "anthropic/claude-sonnet-4-6") {
-            Ok(Claude)
-        } else if eq_ci(id, "claude-opus-4-7")
-            || eq_ci(id, "anthropic/claude-opus-4-7")
-            || eq_ci(id, "claude-sonnet-5-5")
-            || eq_ci(id, "anthropic/claude-sonnet-5-5")
-        {
-            Ok(ClaudeHigh)
-        } else if eq_ci(id, "gemini-2.5-flash")
-            || eq_ci(id, "google/gemini-2.5-flash")
-            || eq_ci(id, "gemini-2.5-pro")
-            || eq_ci(id, "google/gemini-2.5-pro")
-        {
-            Ok(Gemini25)
-        } else if eq_ci(id, "gemini-3-flash-preview")
-            || eq_ci(id, "google/gemini-3-flash-preview")
-            || eq_ci(id, "gemini-3-pro-preview")
-            || eq_ci(id, "google/gemini-3-pro-preview")
-            || eq_ci(id, "gemini-3.5-flash")
-            || eq_ci(id, "google/gemini-3.5-flash")
-            || eq_ci(id, "gemini-4-argon")
-            || eq_ci(id, "google/gemini-4-argon")
-            || eq_ci(id, "gemini-4-hydrogen")
-            || eq_ci(id, "google/gemini-4-hydrogen")
-        {
-            Ok(Gemini)
-        } else if eq_ci(id, "google/gemma-4-31B-it") || eq_ci(id, "gemma-4-31B-it") {
-            Ok(Gemma4)
-        } else if eq_ci(id, "google/gemma-4-E2B-it")
-            || eq_ci(id, "gemma-4-E2B-it")
-            || eq_ci(id, "google/gemma-4-E4B-it")
-            || eq_ci(id, "gemma-4-E4B-it")
-        {
-            Ok(GemmaConformer)
-        } else if eq_ci(id, "google/gemma-4-12B-it") || eq_ci(id, "gemma-4-12B-it") {
-            Ok(GemmaUnified)
-        } else if eq_ci(id, "meta-llama/Llama-4-Scout-17B-16E-Instruct")
-            || eq_ci(id, "Llama-4-Scout-17B-16E-Instruct")
-            || eq_ci(id, "meta-llama/Llama-4-Maverick-17B-128E-Instruct")
-            || eq_ci(id, "Llama-4-Maverick-17B-128E-Instruct")
-        {
-            Ok(Llama4)
-        } else if eq_ci(id, "Qwen/Qwen3.5-9B")
-            || eq_ci(id, "Qwen3.5-9B")
-            || eq_ci(id, "Qwen/Qwen4-35B-A3B")
-            || eq_ci(id, "Qwen4-35B-A3B")
-        {
-            Ok(Qwen)
-        } else {
-            Err(Error::Unsupported)
+        let (org, bare) = match id.split_once('/') {
+            Some((prefix, rest)) => (Some(prefix), rest),
+            None => (None, id),
+        };
+        let idx = MEDIA_MODELS
+            .binary_search_by(|&(key, _, _, _)| cmp_ascii_ci(key, bare))
+            .map_err(|_| Error::Unsupported)?;
+        let (_, provider, require_prefix, profile) = MEDIA_MODELS[idx];
+        match org {
+            Some(prefix) if !provider.is_empty() && prefix.eq_ignore_ascii_case(provider) => {
+                Ok(profile)
+            }
+            None if !require_prefix => Ok(profile),
+            _ => Err(Error::Unsupported),
         }
     }
 
@@ -356,7 +478,10 @@ impl Profile {
             return Err(Error::Unsupported);
         }
         match self {
-            Gpt54 | Gpt55 | Gpt6 => gpt(self, w, h, detail),
+            Gpt52 | Gpt54 | Gpt55 | Gpt56 | Gpt6 => gpt(self, w, h, detail),
+            Gpt4o => openai_tiled(w, h, detail, 85, 170),
+            Gpt5 => openai_tiled(w, h, detail, 70, 140),
+            O3 => openai_tiled(w, h, detail, 75, 150),
             Claude | ClaudeHigh if detail == Auto => Ok(claude(w, h, self == ClaudeHigh)),
             Gemini25 if matches!(detail, Auto | Low | High) => Ok(if detail == Low || w <= 384 {
                 258
@@ -413,15 +538,33 @@ fn grid(w: u64, h: u64, cap: u64) -> u64 {
     }
 }
 
+fn openai_tiled(w: u64, h: u64, detail: Detail, base: u64, tile: u64) -> Result<u64, Error> {
+    match detail {
+        Detail::Low => Ok(base),
+        Detail::Original | Detail::Medium => Err(Error::Unsupported),
+        Detail::Auto | Detail::High => {
+            let tiles = if w <= 2048 && h <= 768 {
+                w.div_ceil(512) * h.div_ceil(512)
+            } else if 768 * w >= 2048 * h {
+                4 * (2048 * h / w).max(1).div_ceil(512)
+            } else {
+                (768 * w / h).div_ceil(512) * 2
+            };
+            Ok(base + tile * tiles)
+        }
+    }
+}
+
 fn gpt(profile: Profile, mut w: u64, mut h: u64, detail: Detail) -> Result<u64, Error> {
     use Detail::*;
     use Profile::*;
     let (edge, limit) = match (profile, detail) {
-        (Gpt54, Low) => (2048, 6144),
+        (Gpt52, Original) => return Err(Error::Unsupported),
+        (Gpt52, _) | (Gpt54, Low) => (2048, 6144),
+        (Gpt54, Original) | (Gpt55, Original | Auto) => (6000, 10000),
+        (Gpt6 | Gpt56, Original | Auto) => (65535, 0),
         (_, Low) => (512, 0),
         (Gpt6, High) => (65535, 2500),
-        (Gpt6, _) => (65535, 0),
-        (Gpt55, Auto) | (_, Original) => (6000, 10000),
         _ => (2048, 2500),
     };
     if w > edge {
@@ -546,7 +689,45 @@ mod tests {
             assert_eq!(p.index() as usize, i);
             assert_eq!(p.name(), name);
         }
-        assert_eq!(Profile::from_index(12), None);
+        assert_eq!(Profile::from_index(17), None);
+        // Verify sorted lowercase table invariant and key OpenAI tile / patch rules.
+        for pair in MEDIA_MODELS.windows(2) {
+            assert!(pair[0].0 < pair[1].0, "unsorted MEDIA_MODELS: {:?}", pair);
+            assert!(pair[0].0.bytes().all(|b| !b.is_ascii_uppercase()));
+        }
+        assert_eq!(Profile::new("gpt-4o"), Ok(Gpt4o));
+        assert_eq!(Profile::new("openai/gpt-4.1"), Ok(Gpt4o));
+        assert_eq!(Profile::new("anthropic/gpt-4o"), Err(Error::Unsupported));
+        assert_eq!(Gpt4o.count(img(1024, 1024, High)).unwrap().image, 765);
+        assert_eq!(Gpt4o.count(img(2048, 4096, High)).unwrap().image, 1105);
+        assert_eq!(Gpt4o.count(img(4096, 8192, Low)).unwrap().image, 85);
+        assert_eq!(
+            Gpt4o.count(img(1024, 1024, Original)),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(Profile::new("gpt-5"), Ok(Gpt5));
+        assert_eq!(Gpt5.count(img(1024, 1024, Auto)).unwrap().image, 630);
+        assert_eq!(Gpt5.count(img(1024, 1024, Low)).unwrap().image, 70);
+        assert_eq!(Profile::new("o3"), Ok(O3));
+        assert_eq!(O3.count(img(1024, 1024, High)).unwrap().image, 675);
+        assert_eq!(O3.count(img(1024, 1024, Low)).unwrap().image, 75);
+        assert_eq!(Profile::new("gpt-5.2"), Ok(Gpt52));
+        assert_eq!(Gpt52.count(img(1024, 1024, Auto)).unwrap().image, 1229);
+        assert_eq!(
+            Gpt52.count(img(1024, 1024, Original)),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(Profile::new("gpt-5.6-sol"), Ok(Gpt56));
+        assert_eq!(Gpt56.count(img(4096, 4096, Auto)).unwrap().image, 19661);
+        assert_eq!(Gpt56.count(img(4096, 4096, High)).unwrap().image, 3000);
+        // Hosted DashScope Qwen3.5 bare IDs must NOT collide with HF qwen_vl32 artifacts.
+        assert_eq!(Profile::new("Qwen/Qwen3.5-27B"), Ok(Qwen));
+        assert_eq!(Profile::new("qwen3.5-27b"), Err(Error::Unsupported));
+        // Bedrock Llama 4 IDs resolve without a slash prefix.
+        assert_eq!(
+            Profile::new("meta.llama4-scout-17b-instruct-v1:0"),
+            Ok(Llama4)
+        );
     }
 
     #[test]
@@ -590,7 +771,8 @@ mod tests {
             Err(Error::Overflow)
         );
         for m in [
-            Gpt54, Gpt55, Gpt6, ClaudeHigh, Gemini25, Gemini, Gemma4, Llama4, Qwen,
+            Gpt54, Gpt55, Gpt6, ClaudeHigh, Gemini25, Gemini, Gemma4, Llama4, Qwen, Gpt4o, Gpt5,
+            O3, Gpt52, Gpt56,
         ] {
             let big = Image {
                 width: u32::MAX,

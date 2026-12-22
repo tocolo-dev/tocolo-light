@@ -5,7 +5,9 @@ import * as esm from "tocolo-light";
 import * as browser from "tocolo-light/browser";
 import * as universal from "tocolo-light/universal";
 
-const cjs = createRequire(import.meta.url)("tocolo-light");
+const require = createRequire(import.meta.url);
+const cjs = require("tocolo-light");
+const universalCjs = require("tocolo-light/universal");
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n");
 assert.ok(rows.length >= 64);
 for (const lib of [cjs, esm, browser]) {
@@ -225,32 +227,36 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(aud.clippedAudio, true);
   assert.throws(() => new lib.MediaEstimator("o200k"), RangeError);
 }
-// Verify sub-1 MiB edge universal-only build matches full universal bit-for-bit across all modes & lengths!
-assert.deepEqual(universal.families(), ["universal"]);
-for (const sample of [
-  "",
-  "hello world",
-  "fn main() { println!(\"中文🚀\"); }",
-  "The quick brown fox jumps over 123 lazy dogs! ".repeat(4), // 184 B (Balanced <=256 B vs Selective ShortTri32)
-  "The quick brown fox jumps over 123 lazy dogs! ".repeat(9), // 414 B (ShortTri32)
-  "The quick brown fox jumps over 123 lazy dogs! ".repeat(120), // 5.5 KiB (Pair2+Four64 sampled)
-  "a".repeat(5000),
-]) {
-  for (const mode of ["tiny", "fast", "selective", "balanced", "full"]) {
+// Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
+// matches full universal bit-for-bit across all modes & lengths!
+for (const uLib of [universal, universalCjs]) {
+  assert.deepEqual(uLib.families(), ["universal"]);
+  for (const sample of [
+    "",
+    "hello world",
+    "fn main() { println!(\"中文🚀\"); }",
+    "The quick brown fox jumps over 123 lazy dogs! ".repeat(4), // 184 B (Balanced <=256 B vs Selective ShortTri32)
+    "The quick brown fox jumps over 123 lazy dogs! ".repeat(9), // 414 B (ShortTri32)
+    "The quick brown fox jumps over 123 lazy dogs! ".repeat(120), // 5.5 KiB (Pair2+Four64 sampled)
+    "a".repeat(5000),
+  ]) {
+    for (const mode of ["tiny", "fast", "selective", "balanced", "full"]) {
+      assert.equal(
+        new uLib.Estimator("universal", mode).tokens(sample),
+        new esm.Estimator("universal", mode).tokens(sample),
+      );
+    }
     assert.equal(
-      new universal.Estimator("universal", mode).tokens(sample),
-      new esm.Estimator("universal", mode).tokens(sample),
+      new uLib.Fragment(sample).averagedTokens(),
+      new esm.Fragment(sample).averagedTokens(),
     );
   }
+  assert.equal(uLib.Estimator.forModel("gpt-6-2027").family, "universal");
+  assert.equal(new uLib.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").image, 3000);
+  assert.equal(new uLib.MediaEstimator("gpt-4o").image(1024, 1024, "high").image, 765);
   assert.equal(
-    new universal.Fragment(sample).averagedTokens(),
-    new esm.Fragment(sample).averagedTokens(),
+    new uLib.Estimator().chatTokens([{ role: "user", content: "hello world" }]),
+    new esm.Estimator("universal").chatTokens([{ role: "user", content: "hello world" }]),
   );
 }
-assert.equal(universal.Estimator.forModel("gpt-6-2027").family, "universal");
-assert.equal(new universal.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").image, 3000);
-assert.equal(
-  new universal.Estimator().chatTokens([{ role: "user", content: "hello world" }]),
-  new esm.Estimator("universal").chatTokens([{ role: "user", content: "hello world" }]),
-);
-console.log("Node ESM, CommonJS, browser, and sub-1 MiB universal import OK ·", rows.length, "v1 vectors + unified/chat/media checks");
+console.log("Node ESM, CommonJS, browser, and sub-1 MiB universal (ESM + CJS) import OK ·", rows.length, "v1 vectors + unified/chat/media checks");

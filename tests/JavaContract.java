@@ -75,6 +75,22 @@ public final class JavaContract {
         check(chatTok > 10 && est.chatTokens(java.util.List.of()) == 0);
         var mGpt = new Estimator.Media("gpt-6-astra");
         check(mGpt.profile().equals("gpt-6") && mGpt.image(2048, 2048, Estimator.Detail.HIGH).image() == 3000);
+        var m4o = new Estimator.Media("gpt-4o");
+        check(m4o.profile().equals("gpt-4o") && m4o.image(1024, 1024, Estimator.Detail.HIGH).image() == 765);
+        var toh = est.toolOverhead();
+        check(toh.base() == 12 && toh.perTool() == 8);
+        check(est.toolsTokens(java.util.List.of()) == 0);
+        check(est.toolsTokens(java.util.List.of(
+            new Estimator.Tool("get_weather", "Get weather", "{\"type\":\"object\"}"))) > 20);
+        var fitMsgs = java.util.List.of(
+            new Estimator.Message("system", "Be concise."),
+            new Estimator.Message("user", "Old message one with extra words."),
+            new Estimator.Message("assistant", "Old reply one with extra words."),
+            new Estimator.Message("user", "Latest question.")
+        );
+        long pairBudget = est.chatTokens(java.util.List.of(fitMsgs.get(0), fitMsgs.get(3))) + 1;
+        var fp = est.fitMessages(fitMsgs, pairBudget, 1);
+        check(fp.keptLeading() == 1 && fp.droppedCount() == 2 && fp.keptCount() == 2);
         var mGem = new Estimator.Media("google/gemini-3-flash-preview");
         check(mGem.video(320, 176, 10000, Estimator.Detail.AUTO, true).total() == 910);
         invalid(() -> new Estimator.Media("o200k"));

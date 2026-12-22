@@ -26,8 +26,14 @@
       "default": "./index.js"
     },
     "./universal": {
-      "types": "./universal.d.ts",
-      "default": "./universal.js"
+      "import": {
+        "types": "./universal.d.ts",
+        "default": "./universal.js"
+      },
+      "require": {
+        "types": "./universal.d.cts",
+        "default": "./universal.cjs"
+      }
     }
   },
   "main": "./index.cjs",
@@ -37,7 +43,9 @@
     "index.js",
     "index.cjs",
     "universal.js",
+    "universal.cjs",
     "universal.d.ts",
+    "universal.d.cts",
     "index.d.ts",
     "index.d.cts",
     "NOTICE"

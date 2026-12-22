@@ -1314,7 +1314,7 @@ fn media_err(err: light::media::Error) -> i32 {
     }
 }
 
-/// Resolve a multimodal model ID to a stable media profile index (`0..12`), or a
+/// Resolve a multimodal model ID to a stable media profile index (`0..17`), or a
 /// negative error code (`MEDIA_UNSUPPORTED`, `BAD_UTF8`, `BAD_BUFFER`).
 ///
 /// # Safety
@@ -1332,7 +1332,7 @@ pub unsafe extern "C" fn tocolo_light_media_resolve(data: *const u8, len: usize)
     light::media::Profile::new(id).map_or_else(media_err, |p| i32::from(p.index()))
 }
 
-/// Return the canonical media profile name for `id` (`0..12`), or NULL if invalid.
+/// Return the canonical media profile name for `id` (`0..17`), or NULL if invalid.
 #[unsafe(no_mangle)]
 pub extern "C" fn tocolo_light_media_profile_name(id: i32) -> *const c_char {
     MEDIA_NAMES

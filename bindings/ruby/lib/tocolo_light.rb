@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fiddle"
+require "json"
 
 # Offline raw-text token estimates. This adapter accepts UTF-8 or binary strings.
 module TocoloLight
@@ -113,6 +114,11 @@ module TocoloLight
     end
     CHAT_OVERHEAD_V3 = begin
       Fiddle::Function.new(LIB["tocolo_light_v3_chat_overhead"], [INT, PTR], INT)
+    rescue Fiddle::DLError
+      nil
+    end
+    TOOL_OVERHEAD_V3 = begin
+      Fiddle::Function.new(LIB["tocolo_light_v3_tool_overhead"], [INT, PTR], INT)
     rescue Fiddle::DLError
       nil
     end
@@ -441,6 +447,96 @@ module TocoloLight
       total += primer
       tokens_batch(parts).each { |c| total += c }
       total
+    end
+
+    def tool_overhead
+      raise LoadError, "Loaded library was built without tool overhead support" unless Native::TOOL_OVERHEAD_V3
+      output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
+      status = Native::TOOL_OVERHEAD_V3.call(@id, output)
+      raise RuntimeError, "Invalid estimator profile" unless status.zero?
+      output[0, 8].unpack("L2")
+    end
+
+    def tools_tokens(tools)
+      base, per_tool = tool_overhead
+      parts = []
+      count = 0
+      tools.each do |tool|
+        fn = tool[:function] || tool["function"]
+        src = fn.is_a?(Hash) ? fn : tool
+        name = src[:name] || src["name"] || ""
+        desc = src[:description] || src["description"] || ""
+        params = src[:parameters_json] || src["parameters_json"] ||
+                 src[:parameters] || src["parameters"] ||
+                 src[:input_schema] || src["input_schema"] || ""
+        params_str = params.is_a?(String) ? params : JSON.generate(params)
+        count += 1
+        parts << name.to_s << desc.to_s << params_str
+      end
+      return 0 if count.zero?
+      total = base + count * per_tool
+      tokens_batch(parts).each { |c| total += c }
+      total
+    end
+
+    def fit_messages(messages, max_tokens, keep_leading: 0)
+      raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
+      raise ArgumentError, "keep_leading must be non-negative" unless keep_leading.is_a?(Integer) && keep_leading >= 0
+      list = messages.to_a
+      n = list.length
+      if n.zero?
+        return {
+          kept_leading: 0, drop_start: 0, drop_end: 0,
+          dropped_count: 0, kept_count: 0, total_tokens: 0
+        }
+      end
+      per_msg, per_name, primer = chat_overhead
+      role_cache = {}
+      msg_cost = lambda do |msg|
+        role = msg[:role] || msg["role"] || ""
+        content = msg[:content] || msg["content"] || ""
+        name = msg.key?(:name) ? msg[:name] : msg["name"]
+        rt = role_cache[role]
+        if rt.nil?
+          rt = tokens(role)
+          role_cache[role] = rt
+        end
+        c = per_msg + rt + tokens(content)
+        c += per_name + tokens(name) unless name.nil?
+        c
+      end
+      pinned = [keep_leading, n].min
+      total = 0
+      kept_leading = 0
+      pinned.times do |i|
+        cost = msg_cost.call(list[i])
+        nxt = (kept_leading.zero? ? primer : total) + cost
+        break if nxt > max_tokens
+        total = nxt
+        kept_leading += 1
+      end
+      drop_end = n
+      if kept_leading == pinned
+        idx = n - 1
+        while idx >= pinned
+          cost = msg_cost.call(list[idx])
+          nxt = (total.zero? ? primer : total) + cost
+          break if nxt > max_tokens
+          total = nxt
+          drop_end = idx
+          idx -= 1
+        end
+      end
+      drop_start = kept_leading
+      dropped = drop_end - drop_start
+      {
+        kept_leading: kept_leading,
+        drop_start: drop_start,
+        drop_end: drop_end,
+        dropped_count: dropped,
+        kept_count: n - dropped,
+        total_tokens: total
+      }
     end
   end
 

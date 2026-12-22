@@ -30,6 +30,49 @@ public struct Message: Sendable {
     }
 }
 
+public struct ToolOverhead: Equatable, Sendable {
+    public let base: UInt32
+    public let perTool: UInt32
+
+    public init(base: UInt32, perTool: UInt32) {
+        self.base = base
+        self.perTool = perTool
+    }
+}
+
+public struct Tool: Sendable {
+    public let name: String
+    public let description: String
+    public let parametersJSON: String
+
+    public init(name: String, description: String = "", parametersJSON: String = "") {
+        self.name = name
+        self.description = description
+        self.parametersJSON = parametersJSON
+    }
+}
+
+public struct FitPlan: Equatable, Sendable {
+    public let keptLeading: Int
+    public let dropStart: Int
+    public let dropEnd: Int
+    public let droppedCount: Int
+    public let keptCount: Int
+    public let totalTokens: UInt64
+
+    public init(
+        keptLeading: Int, dropStart: Int, dropEnd: Int,
+        droppedCount: Int, keptCount: Int, totalTokens: UInt64
+    ) {
+        self.keptLeading = keptLeading
+        self.dropStart = dropStart
+        self.dropEnd = dropEnd
+        self.droppedCount = droppedCount
+        self.keptCount = keptCount
+        self.totalTokens = totalTokens
+    }
+}
+
 public enum SplitBoundary: Int32, Sendable {
     case char = 0
     case word = 1
@@ -315,6 +358,84 @@ public struct Estimator: Sendable {
             total += c
         }
         return total
+    }
+
+    public func toolOverhead() -> ToolOverhead {
+        var oh = tocolo_light_tool_overhead()
+        _ = tocolo_light_v3_tool_overhead(id, &oh)
+        return ToolOverhead(base: oh.base, perTool: oh.per_tool)
+    }
+
+    public func toolsTokens(_ tools: [Tool]) throws -> UInt64 {
+        if tools.isEmpty { return 0 }
+        let oh = toolOverhead()
+        var parts: [String] = []
+        parts.reserveCapacity(tools.count * 3)
+        var total: UInt64 = UInt64(oh.base)
+        for tool in tools {
+            total += UInt64(oh.perTool)
+            parts.append(tool.name)
+            parts.append(tool.description)
+            parts.append(tool.parametersJSON)
+        }
+        for c in try tokensBatch(parts) {
+            total += c
+        }
+        return total
+    }
+
+    public func fitMessages(_ messages: [Message], maxTokens: UInt64, keepLeading: Int = 0) throws -> FitPlan {
+        let n = messages.count
+        if n == 0 {
+            return FitPlan(
+                keptLeading: 0, dropStart: 0, dropEnd: 0,
+                droppedCount: 0, keptCount: 0, totalTokens: 0)
+        }
+        let oh = chatOverhead()
+        var roleCache: [String: UInt64] = [:]
+        roleCache.reserveCapacity(4)
+        func msgCost(_ msg: Message) throws -> UInt64 {
+            let rt: UInt64
+            if let cached = roleCache[msg.role] {
+                rt = cached
+            } else {
+                rt = try tokens(msg.role)
+                roleCache[msg.role] = rt
+            }
+            var c = UInt64(oh.perMessage) + rt + (try tokens(msg.content))
+            if let name = msg.name {
+                c += UInt64(oh.perName) + (try tokens(name))
+            }
+            return c
+        }
+        let pinned = min(max(keepLeading, 0), n)
+        let primer = UInt64(oh.replyPrimer)
+        var total: UInt64 = 0
+        var keptLeading = 0
+        for i in 0..<pinned {
+            let cost = try msgCost(messages[i])
+            let next = (keptLeading == 0 ? primer : total) + cost
+            if next > maxTokens { break }
+            total = next
+            keptLeading += 1
+        }
+        var dropEnd = n
+        if keptLeading == pinned {
+            var idx = n
+            while idx > pinned {
+                idx -= 1
+                let cost = try msgCost(messages[idx])
+                let next = (total == 0 ? primer : total) + cost
+                if next > maxTokens { break }
+                total = next
+                dropEnd = idx
+            }
+        }
+        let dropStart = keptLeading
+        let dropped = dropEnd - dropStart
+        return FitPlan(
+            keptLeading: keptLeading, dropStart: dropStart, dropEnd: dropEnd,
+            droppedCount: dropped, keptCount: n - dropped, totalTokens: total)
     }
 }
 

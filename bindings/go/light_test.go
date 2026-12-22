@@ -265,4 +265,37 @@ func TestUnified(t *testing.T) {
 	if _, err := TokensRangeBatch([]string{"ok"}, 5); err == nil {
 		t.Fatal("expected invalid mode error in TokensRangeBatch")
 	}
+	toh := e.ToolOverhead()
+	if toh.Base != 12 || toh.PerTool != 8 {
+		t.Fatalf("unexpected ToolOverhead: %+v", toh)
+	}
+	tt, err := e.ToolsTokens([]Tool{{Name: "get_weather", Description: "Get weather", ParametersJSON: `{"type":"object"}`}})
+	if err != nil || tt <= 20 {
+		t.Fatalf("ToolsTokens: %d %v", tt, err)
+	}
+	if emptyTT, err := e.ToolsTokens(nil); err != nil || emptyTT != 0 {
+		t.Fatalf("empty ToolsTokens: %d %v", emptyTT, err)
+	}
+	fitMsgs := []Message{
+		{Role: "system", Content: "Be concise."},
+		{Role: "user", Content: "Old message one with extra words."},
+		{Role: "assistant", Content: "Old reply one with extra words."},
+		{Role: "user", Content: "Latest question."},
+	}
+	pairTok, err := e.ChatTokens([]Message{fitMsgs[0], fitMsgs[3]})
+	if err != nil {
+		t.Fatalf("ChatTokens pair: %v", err)
+	}
+	fp, err := e.FitMessages(fitMsgs, pairTok+1, 1)
+	if err != nil || fp.KeptLeading != 1 || fp.DroppedCount != 2 || fp.KeptCount != 2 {
+		t.Fatalf("FitMessages: %+v %v", fp, err)
+	}
+	m4o, err := NewMedia("gpt-4o")
+	if err != nil || m4o.Profile() != "gpt-4o" {
+		t.Fatalf("NewMedia gpt-4o: %v", err)
+	}
+	c4o, err := m4o.Image(1024, 1024, DetailHigh)
+	if err != nil || c4o.Image != 765 {
+		t.Fatalf("gpt-4o 1024x1024 high: %+v %v", c4o, err)
+	}
 }

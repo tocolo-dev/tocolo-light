@@ -238,6 +238,10 @@ assert v3_o.chat_tokens(mm_msgs) == v3_o.chat_tokens(
 assert v3_o.fit_messages(mm_msgs, 100, keep_leading=0).total_tokens == v3_o.chat_tokens(mm_msgs)
 m_gpt = light.MediaEstimator("gpt-6-astra")
 assert m_gpt.profile == "gpt-6" and m_gpt.image(2048, 2048, "high").image == 3000
+m_4o = light.MediaEstimator("gpt-4o")
+assert m_4o.profile == "gpt-4o" and m_4o.image(1024, 1024, "high").image == 765
+assert light.MediaEstimator("gpt-5").image(1024, 1024, "auto").image == 630
+assert light.MediaEstimator("o3").image(1024, 1024, "high").image == 675
 m_gem = light.MediaEstimator("google/gemini-3-flash-preview")
 vid = m_gem.video(320, 176, 10_000, "auto", True)
 assert (vid.video, vid.audio, vid.total) == (660, 250, 910)

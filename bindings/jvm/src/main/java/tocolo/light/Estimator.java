@@ -60,6 +60,7 @@ public final class Estimator {
         int tocolo_light_v3_fragment_tokens(byte[] state, long[] outTokens);
         int tocolo_light_v3_fragment_averaged_tokens(byte[] state, long[] outTokens);
         int tocolo_light_v3_chat_overhead(int id, int[] outOverhead);
+        int tocolo_light_v3_tool_overhead(int id, int[] outOverhead);
         int tocolo_light_media_resolve(byte[] name, SizeT length);
         Pointer tocolo_light_media_profile_name(int id);
         int tocolo_light_media_image(int id, int width, int height, int detail, long[] outCounts);
@@ -442,6 +443,87 @@ public final class Estimator {
         total += oh.replyPrimer();
         for (long c : tokensBatch(parts)) total += c;
         return total;
+    }
+
+    public record ToolOverhead(int base, int perTool) {}
+
+    public record Tool(String name, String description, String parametersJson) {
+        public Tool(String name, String description) { this(name, description, ""); }
+    }
+
+    public record FitPlan(
+            int keptLeading, int dropStart, int dropEnd, int droppedCount, int keptCount, long totalTokens) {}
+
+    public ToolOverhead toolOverhead() {
+        int[] out = new int[2];
+        int status = LIBRARY.tocolo_light_v3_tool_overhead(id, out);
+        if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+        return new ToolOverhead(out[0], out[1]);
+    }
+
+    public long toolsTokens(Iterable<Tool> tools) {
+        Objects.requireNonNull(tools);
+        ToolOverhead oh = toolOverhead();
+        List<String> parts = new ArrayList<>();
+        long count = 0;
+        for (Tool tool : tools) {
+            Objects.requireNonNull(tool);
+            count++;
+            parts.add(tool.name() == null ? "" : tool.name());
+            parts.add(tool.description() == null ? "" : tool.description());
+            parts.add(tool.parametersJson() == null ? "" : tool.parametersJson());
+        }
+        if (count == 0) return 0;
+        long total = oh.base() + count * oh.perTool();
+        for (long c : tokensBatch(parts)) total += c;
+        return total;
+    }
+
+    public FitPlan fitMessages(List<Message> messages, long maxTokens, int keepLeading) {
+        Objects.requireNonNull(messages);
+        if (maxTokens < 0) throw new IllegalArgumentException("maxTokens must be non-negative");
+        if (keepLeading < 0) throw new IllegalArgumentException("keepLeading must be non-negative");
+        int n = messages.size();
+        if (n == 0) return new FitPlan(0, 0, 0, 0, 0, 0);
+        ChatOverhead oh = chatOverhead();
+        java.util.HashMap<String, Long> roleCache = new java.util.HashMap<>(4);
+        int pinned = Math.min(keepLeading, n);
+        long primer = oh.replyPrimer();
+        long total = 0;
+        int keptLeading = 0;
+        for (int i = 0; i < pinned; i++) {
+            long cost = messageCost(messages.get(i), oh, roleCache);
+            long next = (keptLeading == 0 ? primer : total) + cost;
+            if (next > maxTokens) break;
+            total = next;
+            keptLeading++;
+        }
+        int dropEnd = n;
+        if (keptLeading == pinned) {
+            for (int idx = n - 1; idx >= pinned; idx--) {
+                long cost = messageCost(messages.get(idx), oh, roleCache);
+                long next = (total == 0 ? primer : total) + cost;
+                if (next > maxTokens) break;
+                total = next;
+                dropEnd = idx;
+            }
+        }
+        int dropStart = keptLeading;
+        int dropped = dropEnd - dropStart;
+        return new FitPlan(keptLeading, dropStart, dropEnd, dropped, n - dropped, total);
+    }
+
+    private long messageCost(Message msg, ChatOverhead oh, java.util.HashMap<String, Long> roleCache) {
+        Objects.requireNonNull(msg);
+        String role = msg.role();
+        Long rt = roleCache.get(role);
+        if (rt == null) {
+            rt = tokens(role);
+            roleCache.put(role, rt);
+        }
+        long c = oh.perMessage() + rt + tokens(msg.content());
+        if (msg.name() != null) c += oh.perName() + tokens(msg.name());
+        return c;
     }
 
     public enum Detail {

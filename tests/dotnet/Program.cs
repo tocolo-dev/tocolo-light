@@ -66,6 +66,22 @@ Check(est.ChatTokens(new[] { new Message("system", "Be concise."), new Message("
 Check(est.ChatTokens(Array.Empty<Message>()) == 0);
 var mGpt = new MediaEstimator("gpt-6-astra");
 Check(mGpt.Profile == "gpt-6" && mGpt.Image(2048, 2048, Detail.High).Total == 3000);
+var m4o = new MediaEstimator("gpt-4o");
+Check(m4o.Profile == "gpt-4o" && m4o.Image(1024, 1024, Detail.High).Total == 765);
+var toh = est.ToolOverhead();
+Check(toh.Base == 12 && toh.PerTool == 8);
+Check(est.ToolsTokens(Array.Empty<Tool>()) == 0);
+Check(est.ToolsTokens(new[] { new Tool("get_weather", "Get weather", "{\"type\":\"object\"}") }) > 20);
+var fitMsgs = new[]
+{
+    new Message("system", "Be concise."),
+    new Message("user", "Old message one with extra words."),
+    new Message("assistant", "Old reply one with extra words."),
+    new Message("user", "Latest question."),
+};
+ulong pairBudget = est.ChatTokens(new[] { fitMsgs[0], fitMsgs[3] }) + 1;
+var fp = est.FitMessages(fitMsgs, pairBudget, 1);
+Check(fp.KeptLeading == 1 && fp.DroppedCount == 2 && fp.KeptCount == 2);
 var mGem = new MediaEstimator("google/gemini-3-flash-preview");
 Check(mGem.Video(320, 176, 10000, Detail.Auto, true).Total == 910);
 Invalid(() => new MediaEstimator("o200k"));

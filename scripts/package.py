@@ -274,10 +274,17 @@ def javascript():
         for filename in ["README.md", "package.json", "index.d.ts", "universal.d.ts"]:
             shutil.copyfile(src / filename, stage / filename)
         shutil.copyfile(src / "index.d.ts", stage / "index.d.cts")
+        shutil.copyfile(src / "universal.d.ts", stage / "universal.d.cts")
         (stage / "index.js").write_text(browser + js + f"\nexport {names};\n")
         (stage / "universal.js").write_text(u_browser + js + f"\nexport {universal_names};\n")
+        node_cjs = (src / "node.cjs").read_text()
         (stage / "index.cjs").write_text(
-            (src / "node.cjs").read_text() + js + f"\nmodule.exports = {names};\n"
+            node_cjs + js + f"\nmodule.exports = {names};\n"
+        )
+        (stage / "universal.cjs").write_text(
+            node_cjs.replace('"index.js"', '"universal.js"')
+            + js
+            + f"\nmodule.exports = {universal_names};\n"
         )
         subprocess.run(
             [

@@ -317,6 +317,80 @@ public sealed class Estimator
         return total;
     }
 
+    public ToolOverhead ToolOverhead()
+    {
+        int status = Native.ToolOverhead(_id, out var oh);
+        if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+        return new ToolOverhead(oh.Base, oh.PerTool);
+    }
+
+    public ulong ToolsTokens(IEnumerable<Tool> tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        var oh = ToolOverhead();
+        var parts = new List<string>();
+        ulong count = 0;
+        foreach (var tool in tools)
+        {
+            count++;
+            parts.Add(tool.Name ?? "");
+            parts.Add(tool.Description ?? "");
+            parts.Add(tool.ParametersJson ?? "");
+        }
+        if (count == 0) return 0;
+        ulong total = oh.Base + count * oh.PerTool;
+        foreach (ulong c in TokensBatch(parts)) total += c;
+        return total;
+    }
+
+    public FitPlan FitMessages(IReadOnlyList<Message> messages, ulong maxTokens, int keepLeading = 0)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (keepLeading < 0) throw new ArgumentOutOfRangeException(nameof(keepLeading));
+        int n = messages.Count;
+        if (n == 0) return new FitPlan(0, 0, 0, 0, 0, 0);
+        var oh = ChatOverhead();
+        var roleCache = new Dictionary<string, ulong>(4);
+        ulong MsgCost(Message msg)
+        {
+            if (!roleCache.TryGetValue(msg.Role, out ulong rt))
+            {
+                rt = Tokens(msg.Role);
+                roleCache[msg.Role] = rt;
+            }
+            ulong c = oh.PerMessage + rt + Tokens(msg.Content);
+            if (msg.Name is not null) c += oh.PerName + Tokens(msg.Name);
+            return c;
+        }
+        int pinned = Math.Min(keepLeading, n);
+        ulong primer = oh.ReplyPrimer;
+        ulong total = 0;
+        int keptLeading = 0;
+        for (int i = 0; i < pinned; i++)
+        {
+            ulong cost = MsgCost(messages[i]);
+            ulong next = (keptLeading == 0 ? primer : total) + cost;
+            if (next > maxTokens) break;
+            total = next;
+            keptLeading++;
+        }
+        int dropEnd = n;
+        if (keptLeading == pinned)
+        {
+            for (int idx = n - 1; idx >= pinned; idx--)
+            {
+                ulong cost = MsgCost(messages[idx]);
+                ulong next = (total == 0 ? primer : total) + cost;
+                if (next > maxTokens) break;
+                total = next;
+                dropEnd = idx;
+            }
+        }
+        int dropStart = keptLeading;
+        int dropped = dropEnd - dropStart;
+        return new FitPlan(keptLeading, dropStart, dropEnd, dropped, n - dropped, total);
+    }
+
     internal static class Native
     {
         private const string Lib = "tocolo_light";
@@ -406,12 +480,26 @@ public sealed class Estimator
 
         [DllImport(Lib, EntryPoint = "tocolo_light_v3_chat_overhead", CallingConvention = CallingConvention.Cdecl)]
         public static extern int ChatOverhead(int id, out ChatOverheadRaw outOverhead);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ToolOverheadRaw
+        {
+            public uint Base;
+            public uint PerTool;
+        }
+
+        [DllImport(Lib, EntryPoint = "tocolo_light_v3_tool_overhead", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int ToolOverhead(int id, out ToolOverheadRaw outOverhead);
     }
 }
 
 public enum SplitBoundary { Char = 0, Word = 1, Line = 2, Paragraph = 3 }
 public readonly record struct TokenRange(ulong Low, ulong Median, ulong High);
 public readonly record struct ChatOverhead(uint PerMessage, uint PerName, uint ReplyPrimer);
+public readonly record struct ToolOverhead(uint Base, uint PerTool);
+public readonly record struct Tool(string Name, string Description = "", string ParametersJson = "");
+public readonly record struct FitPlan(
+    int KeptLeading, int DropStart, int DropEnd, int DroppedCount, int KeptCount, ulong TotalTokens);
 public readonly record struct Message(string Role, string Content, string? Name = null);
 
 public enum Detail { Auto = 0, Low = 1, Medium = 2, High = 3, Original = 4 }

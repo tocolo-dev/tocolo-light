@@ -66,6 +66,26 @@ struct ChatOverhead {
     uint32_t reply_primer;
 };
 
+struct ToolOverhead {
+    uint32_t base;
+    uint32_t per_tool;
+};
+
+struct Tool {
+    std::string_view name;
+    std::string_view description = {};
+    std::string_view parameters_json = {};
+};
+
+struct FitPlan {
+    size_t kept_leading;
+    size_t drop_start;
+    size_t drop_end;
+    size_t dropped_count;
+    size_t kept_count;
+    uint64_t total_tokens;
+};
+
 struct Message {
     std::string_view role;
     std::string_view content;
@@ -270,6 +290,102 @@ public:
         flush();
         if (count > 0) total += oh.reply_primer;
         return total;
+    }
+    ToolOverhead tool_overhead() const {
+        tocolo_light_tool_overhead oh{};
+        if (tocolo_light_v3_tool_overhead(id_, &oh) != 0)
+            throw std::invalid_argument("Invalid Tocolo Light profile");
+        return {oh.base, oh.per_tool};
+    }
+    template<typename Tools>
+    uint64_t tools_tokens(const Tools &tools) const {
+        ToolOverhead oh = tool_overhead();
+        uint64_t total = 0;
+        size_t count = 0;
+        constexpr size_t kTile = 256;
+        const uint8_t *ptrs[kTile];
+        size_t lens[kTile];
+        uint64_t out[kTile];
+        size_t n = 0;
+        auto flush = [&]() {
+            if (n == 0) return;
+            int32_t status = tocolo_light_v3_tokens_batch(
+                id_, static_cast<int32_t>(mode_), ptrs, lens, n, out);
+            if (status < 0) throw std::invalid_argument("Invalid UTF-8 tool field");
+            for (size_t i = 0; i < n; ++i) total += out[i];
+            n = 0;
+        };
+        auto push_part = [&](std::string_view sv) {
+            if (sv.empty()) return;
+            ptrs[n] = reinterpret_cast<const uint8_t *>(sv.data());
+            lens[n] = sv.size();
+            if (++n == kTile) flush();
+        };
+        for (const auto &t : tools) {
+            ++count;
+            total += oh.per_tool;
+            using Ref = decltype(*std::begin(tools));
+            if constexpr (!std::is_lvalue_reference_v<Ref>) {
+                flush();
+                total += tokens(t.name) + tokens(t.description) + tokens(t.parameters_json);
+            } else {
+                push_part(t.name);
+                push_part(t.description);
+                push_part(t.parameters_json);
+            }
+        }
+        flush();
+        if (count > 0) total += oh.base;
+        return total;
+    }
+    FitPlan fit_messages(const std::vector<Message> &messages, uint64_t max_tokens,
+                         size_t keep_leading = 0) const {
+        size_t n = messages.size();
+        if (n == 0) return {0, 0, 0, 0, 0, 0};
+        ChatOverhead oh = chat_overhead();
+        std::string_view role_keys[4];
+        uint64_t role_vals[4];
+        size_t role_count = 0;
+        auto role_tokens = [&](std::string_view role) -> uint64_t {
+            for (size_t i = 0; i < role_count; ++i)
+                if (role_keys[i] == role) return role_vals[i];
+            uint64_t t = tokens(role);
+            if (role_count < 4) {
+                role_keys[role_count] = role;
+                role_vals[role_count++] = t;
+            }
+            return t;
+        };
+        auto msg_cost = [&](const Message &m) -> uint64_t {
+            uint64_t c = oh.per_message + role_tokens(m.role) + tokens(m.content);
+            if (!m.name.empty()) c += oh.per_name + tokens(m.name);
+            return c;
+        };
+        size_t pinned = keep_leading < n ? keep_leading : n;
+        uint64_t primer = oh.reply_primer;
+        uint64_t total = 0;
+        size_t kept_leading = 0;
+        for (size_t i = 0; i < pinned; ++i) {
+            uint64_t cost = msg_cost(messages[i]);
+            uint64_t next = (kept_leading == 0 ? primer : total) + cost;
+            if (next > max_tokens) break;
+            total = next;
+            ++kept_leading;
+        }
+        size_t drop_end = n;
+        if (kept_leading == pinned) {
+            for (size_t idx = n; idx > pinned;) {
+                --idx;
+                uint64_t cost = msg_cost(messages[idx]);
+                uint64_t next = (total == 0 ? primer : total) + cost;
+                if (next > max_tokens) break;
+                total = next;
+                drop_end = idx;
+            }
+        }
+        size_t drop_start = kept_leading;
+        size_t dropped = drop_end - drop_start;
+        return {kept_leading, drop_start, drop_end, dropped, n - dropped, total};
     }
     Stream stream() const;
     Stream resume(std::string_view prefix, uint64_t known_tokens) const;

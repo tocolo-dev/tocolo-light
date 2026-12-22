@@ -68,6 +68,19 @@ chat_tok = o.chat_tokens([{ role: "system", content: "Be concise." }, { role: "u
 raise "chat failed" unless chat_tok > 10 && o.chat_tokens([]).zero?
 mgpt = TocoloLight::MediaEstimator.new("gpt-6-astra")
 raise "media image failed" unless mgpt.profile == "gpt-6" && mgpt.image(2048, 2048, detail: :high).image == 3000
+m4o = TocoloLight::MediaEstimator.new("gpt-4o")
+raise "media gpt-4o failed" unless m4o.profile == "gpt-4o" && m4o.image(1024, 1024, detail: :high).image == 765
+raise "tool overhead failed" unless o.tool_overhead == [12, 8]
+tt = o.tools_tokens([{ type: "function", function: { name: "get_weather", description: "Get weather", parameters: { type: "object" } } }])
+raise "tools_tokens failed" unless tt > 20 && o.tools_tokens([]).zero?
+fit_msgs = [
+  { role: "system", content: "Be concise." },
+  { role: "user", content: "Old message one with extra words." },
+  { role: "assistant", content: "Old reply one with extra words." },
+  { role: "user", content: "Latest question." }
+]
+fp = o.fit_messages(fit_msgs, o.chat_tokens([fit_msgs[0], fit_msgs[3]]) + 1, keep_leading: 1)
+raise "fit_messages failed" unless fp[:kept_leading] == 1 && fp[:dropped_count] == 2 && fp[:kept_count] == 2
 mgem = TocoloLight::MediaEstimator.new("google/gemini-3-flash-preview")
 vid = mgem.video(320, 176, 10_000, detail: :auto, soundtrack: true)
 raise "media video failed" unless vid.video == 660 && vid.audio == 250 && vid.total == 910

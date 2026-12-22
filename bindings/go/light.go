@@ -587,6 +587,149 @@ func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
 	return total, nil
 }
 
+// ToolOverhead holds approximate tool-declaration framing tokens.
+type ToolOverhead struct {
+	Base    uint32
+	PerTool uint32
+}
+
+// Tool represents a function / tool schema declaration passed to an LLM API.
+type Tool struct {
+	Name           string
+	Description    string
+	ParametersJSON string
+}
+
+// FitPlan describes which middle span of messages to evict to stay within a token budget.
+type FitPlan struct {
+	KeptLeading  int
+	DropStart    int
+	DropEnd      int
+	DroppedCount int
+	KeptCount    int
+	TotalTokens  uint64
+}
+
+// ToolOverhead returns the approximate tool-declaration framing overhead for this profile.
+func (e Estimator) ToolOverhead() ToolOverhead {
+	var oh C.tocolo_light_tool_overhead
+	C.tocolo_light_v3_tool_overhead(e.id, &oh)
+	return ToolOverhead{
+		Base:    uint32(oh.base),
+		PerTool: uint32(oh.per_tool),
+	}
+}
+
+// ToolsTokens estimates total tokens for a slice of tool declarations including framing overhead.
+func (e Estimator) ToolsTokens(tools []Tool) (uint64, error) {
+	if len(tools) == 0 {
+		return 0, nil
+	}
+	oh := e.ToolOverhead()
+	parts := make([]string, 0, len(tools)*3)
+	var total uint64 = uint64(oh.Base)
+	for _, t := range tools {
+		total += uint64(oh.PerTool)
+		parts = append(parts, t.Name, t.Description, t.ParametersJSON)
+	}
+	counts, err := e.TokensBatch(parts)
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range counts {
+		total += c
+	}
+	return total, nil
+}
+
+// FitMessages computes an O(kept) sliding-window eviction plan keeping up to keepLeading
+// leading messages and as many newest trailing messages as fit within maxTokens.
+func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading int) (FitPlan, error) {
+	if keepLeading < 0 {
+		return FitPlan{}, errors.New("tocolo-light: keepLeading must be non-negative")
+	}
+	n := len(messages)
+	if n == 0 {
+		return FitPlan{}, nil
+	}
+	oh := e.ChatOverhead()
+	roleCache := make(map[string]uint64, 4)
+	msgCost := func(m Message) (uint64, error) {
+		rt, ok := roleCache[m.Role]
+		if !ok {
+			var err error
+			rt, err = e.Tokens(m.Role)
+			if err != nil {
+				return 0, err
+			}
+			roleCache[m.Role] = rt
+		}
+		ct, err := e.Tokens(m.Content)
+		if err != nil {
+			return 0, err
+		}
+		cost := uint64(oh.PerMessage) + rt + ct
+		if m.Name != "" {
+			nt, err := e.Tokens(m.Name)
+			if err != nil {
+				return 0, err
+			}
+			cost += uint64(oh.PerName) + nt
+		}
+		return cost, nil
+	}
+	pinned := keepLeading
+	if pinned > n {
+		pinned = n
+	}
+	primer := uint64(oh.ReplyPrimer)
+	var total uint64
+	keptLeading := 0
+	for i := 0; i < pinned; i++ {
+		cost, err := msgCost(messages[i])
+		if err != nil {
+			return FitPlan{}, err
+		}
+		next := total + cost
+		if keptLeading == 0 {
+			next = primer + cost
+		}
+		if next > maxTokens {
+			break
+		}
+		total = next
+		keptLeading++
+	}
+	dropEnd := n
+	if keptLeading == pinned {
+		for idx := n - 1; idx >= pinned; idx-- {
+			cost, err := msgCost(messages[idx])
+			if err != nil {
+				return FitPlan{}, err
+			}
+			next := total + cost
+			if total == 0 {
+				next = primer + cost
+			}
+			if next > maxTokens {
+				break
+			}
+			total = next
+			dropEnd = idx
+		}
+	}
+	dropStart := keptLeading
+	dropped := dropEnd - dropStart
+	return FitPlan{
+		KeptLeading:  keptLeading,
+		DropStart:    dropStart,
+		DropEnd:      dropEnd,
+		DroppedCount: dropped,
+		KeptCount:    n - dropped,
+		TotalTokens:  total,
+	}, nil
+}
+
 // Join combines two fragments from the same family in O(1) time.
 func (f Fragment) Join(other Fragment) (Fragment, error) {
 	var out Fragment

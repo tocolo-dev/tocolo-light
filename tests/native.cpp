@@ -79,6 +79,21 @@ int main(int argc, char **argv) {
            Estimator("gpt-4o").tokens("alice"));
     MediaEstimator m_gpt("gpt-6-astra");
     assert(m_gpt.profile() == "gpt-6" && m_gpt.image(2048, 2048, Detail::high).image == 3000);
+    MediaEstimator m_gpt4o("gpt-4o");
+    assert(m_gpt4o.profile() == "gpt-4o" && m_gpt4o.image(1024, 1024, Detail::high).image == 765);
+    auto toh = Estimator("gpt-4o").tool_overhead();
+    assert(toh.base == 12 && toh.per_tool == 8);
+    Tool tools[] = {{"get_weather", "Get weather", "{\"type\":\"object\"}"}};
+    assert(Estimator("gpt-4o").tools_tokens(tools) > 20);
+    std::vector<Message> fit_msgs = {
+        {"system", "Be concise."},
+        {"user", "Old message one with extra words."},
+        {"assistant", "Old reply one with extra words."},
+        {"user", "Latest question."},
+    };
+    Message kept_pair[] = {fit_msgs[0], fit_msgs[3]};
+    auto fp = Estimator("gpt-4o").fit_messages(fit_msgs, Estimator("gpt-4o").chat_tokens(kept_pair) + 1, 1);
+    assert(fp.kept_leading == 1 && fp.dropped_count == 2 && fp.kept_count == 2);
     MediaEstimator m_gem("google/gemini-3-flash-preview");
     auto vid = m_gem.video(320, 176, 10000, Detail::auto_detail, true);
     assert(vid.video == 660 && vid.audio == 250 && vid.total() == 910);

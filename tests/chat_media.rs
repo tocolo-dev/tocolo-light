@@ -47,8 +47,45 @@ fn media_metadata_rules_and_strict_resolution() {
     assert_eq!(sum.total().unwrap(), 3000 + 910 + 750);
     assert!(sum.clipped_audio);
 
+    // Verify newly expanded OpenAI tiled / patch & expanded frontier model coverage.
+    let gpt4o = MediaProfile::new("gpt-4o").unwrap();
+    assert_eq!(gpt4o.name(), "gpt-4o");
+    assert_eq!(
+        gpt4o
+            .count(Part::Image {
+                width: 1024,
+                height: 1024,
+                detail: Detail::High,
+            })
+            .unwrap()
+            .image,
+        765
+    );
+    assert_eq!(MediaProfile::new("gpt-5").unwrap().name(), "gpt-5");
+    assert_eq!(MediaProfile::new("o3").unwrap().name(), "o3");
+    assert_eq!(MediaProfile::new("gpt-5.2").unwrap().name(), "gpt-5.2");
+    assert_eq!(MediaProfile::new("gpt-5.6-luna").unwrap().name(), "gpt-5.6");
+    assert_eq!(
+        MediaProfile::new("claude-sonnet-4-5-20250929")
+            .unwrap()
+            .name(),
+        "claude"
+    );
+    assert_eq!(
+        MediaProfile::new("google/gemini-4-neon").unwrap().name(),
+        "gemini"
+    );
+
     // Text tokenizer family names must NEVER silently resolve to a media profile.
-    for bad in ["o200k", "universal", "claude-modern", "gemma4", "unknown"] {
+    for bad in [
+        "o200k",
+        "universal",
+        "claude-modern",
+        "gemma4",
+        "unknown",
+        "anthropic/gpt-4o",
+        "qwen3.5-27b",
+    ] {
         assert_eq!(MediaProfile::new(bad), Err(Error::Unsupported), "{bad}");
     }
     assert_eq!(
