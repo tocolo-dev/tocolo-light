@@ -160,5 +160,13 @@ final class EstimatorTests: XCTestCase {
             XCTAssertGreaterThan(try s.push("def ghi\r\n\r\n🚀"), 0)
         }
         XCTAssertThrowsError(try mGem.audio(frames: UInt64.max, rate: 1))
+        // Wave 24: Fragment.join length overflow throws LightError.overflow
+        do {
+            var big = try o.prepare("a ")
+            for _ in 0..<70 { big = try big.join(big) }
+            XCTFail("Expected LightError.overflow from Fragment.join")
+        } catch LightError.overflow {
+            // expected
+        }
     }
 }

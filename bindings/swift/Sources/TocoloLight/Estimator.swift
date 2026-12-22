@@ -94,6 +94,7 @@ public struct TokenRange: Equatable, Sendable {
 }
 
 public func tokensRange(_ text: String, mode: Mode = .selective) throws -> TokenRange {
+    guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
     var text = text
     return try text.withUTF8 { bytes in
         var out = tocolo_light_token_range()
@@ -105,6 +106,7 @@ public func tokensRange(_ text: String, mode: Mode = .selective) throws -> Token
 }
 
 public func tokensRangeBatch(_ texts: [String], mode: Mode = .selective) throws -> [TokenRange] {
+    guard tocolo_light_v1_abi_version() == 1 else { throw LightError.incompatibleLibrary }
     if texts.isEmpty { return [] }
     let tileCap = 256
     let maxCopy = 4096
@@ -489,6 +491,7 @@ public struct Stream: Sendable {
             var out: UInt64 = 0
             let status = tocolo_light_v3_stream_push_valid_utf8(
                 &state, bytes.baseAddress, bytes.count, &out)
+            if status == Int32(TOCOLO_LIGHT_INVALID_BUFFER) { throw LightError.overflow }
             guard status == 0 else { throw LightError.incompatibleLibrary }
             return out
         }
@@ -537,12 +540,14 @@ public struct Fragment: Sendable {
         var right = other.state
         var out = tocolo_light_v3_fragment()
         let status = tocolo_light_v3_fragment_join(&left, &right, &out)
-        if status == -1 { throw LightError.familyMismatch }
+        if status == Int32(TOCOLO_LIGHT_UNKNOWN_FAMILY) { throw LightError.familyMismatch }
+        if status == Int32(TOCOLO_LIGHT_INVALID_BUFFER) { throw LightError.overflow }
         guard status == 0 else { throw LightError.incompatibleLibrary }
         return Fragment(id: id, family: family, state: out)
     }
 
     public func splice(_ insert: String, suffix: Fragment) throws -> UInt64 {
+        guard id == suffix.id else { throw LightError.familyMismatch }
         let mid = try Fragment(id: id, family: family, text: insert)
         return try join(mid).join(suffix).tokens()
     }

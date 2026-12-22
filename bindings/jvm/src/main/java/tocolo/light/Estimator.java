@@ -74,9 +74,21 @@ public final class Estimator {
             throw new UnsatisfiedLinkError("Incompatible Tocolo Light ABI");
     }
 
+    private static long satAdd(long a, long b) {
+        if (b > Long.MAX_VALUE - a) return Long.MAX_VALUE;
+        return a + b;
+    }
+
+    private static long satMul(long a, long b) {
+        if (a == 0 || b == 0) return 0;
+        if (b > Long.MAX_VALUE / a) return Long.MAX_VALUE;
+        return a * b;
+    }
+
     private record Utf8(byte[] data, int length) {}
 
     private static Utf8 encode(String text) {
+        Objects.requireNonNull(text);
         try {
             ByteBuffer b = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
             int length = b.remaining();
@@ -194,8 +206,9 @@ public final class Estimator {
         int tileStart = 0;
         int tileCount = 0;
         int tileBytes = 0;
-        for (int i = 0; i < total; i++) {
-            Utf8 u = encode(texts.get(i));
+        int i = 0;
+        for (String text : texts) {
+            Utf8 u = encode(text);
             if (u.length() > maxPayload) {
                 if (tileCount > 0) {
                     flushRangeBatchTile(mode, tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
@@ -208,6 +221,7 @@ public final class Estimator {
                 if (st != 0) throw new IllegalStateException("Tocolo Light returned " + st);
                 out[i] = new TokenRange(single[0], single[1], single[2]);
                 tileStart = i + 1;
+                i++;
                 continue;
             }
             if (tileCount == tileCap || (tileCount > 0 && tileBytes + u.length() > maxPayload)) {
@@ -219,6 +233,7 @@ public final class Estimator {
             if (tileCount == 0) tileStart = i;
             tile[tileCount++] = u;
             tileBytes += u.length();
+            i++;
         }
         if (tileCount > 0) {
             flushRangeBatchTile(mode, tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
@@ -273,8 +288,9 @@ public final class Estimator {
         int tileStart = 0;
         int tileCount = 0;
         int tileBytes = 0;
-        for (int i = 0; i < total; i++) {
-            Utf8 u = encode(texts.get(i));
+        int i = 0;
+        for (String text : texts) {
+            Utf8 u = encode(text);
             if (u.length() > maxPayload) {
                 if (tileCount > 0) {
                     flushBatchTile(tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
@@ -287,6 +303,7 @@ public final class Estimator {
                 if (st != 0) throw new IllegalStateException("Tocolo Light returned " + st);
                 out[i] = single[0];
                 tileStart = i + 1;
+                i++;
                 continue;
             }
             if (tileCount == tileCap || (tileCount > 0 && tileBytes + u.length() > maxPayload)) {
@@ -298,6 +315,7 @@ public final class Estimator {
             if (tileCount == 0) tileStart = i;
             tile[tileCount++] = u;
             tileBytes += u.length();
+            i++;
         }
         if (tileCount > 0) {
             flushBatchTile(tile, tileCount, tileBytes, ptrSize, lenSize, out, tileStart);
@@ -442,16 +460,16 @@ public final class Estimator {
                 rt = tokens(role);
                 roleCache.put(role, rt);
             }
-            total += oh.perMessage() + rt;
+            total = satAdd(total, satAdd(oh.perMessage(), rt));
             parts.add(msg.content() == null ? "" : msg.content());
             if (msg.name() != null) {
-                total += oh.perName();
+                total = satAdd(total, oh.perName());
                 parts.add(msg.name());
             }
         }
         if (count == 0) return 0;
-        total += oh.replyPrimer();
-        for (long c : tokensBatch(parts)) total += c;
+        total = satAdd(total, oh.replyPrimer());
+        for (long c : tokensBatch(parts)) total = satAdd(total, c);
         return total;
     }
 
@@ -484,8 +502,8 @@ public final class Estimator {
             parts.add(tool.parametersJson() == null ? "" : tool.parametersJson());
         }
         if (count == 0) return 0;
-        long total = oh.base() + count * oh.perTool();
-        for (long c : tokensBatch(parts)) total += c;
+        long total = satAdd(oh.base(), satMul(count, oh.perTool()));
+        for (long c : tokensBatch(parts)) total = satAdd(total, c);
         return total;
     }
 
@@ -531,8 +549,8 @@ public final class Estimator {
             rt = tokens(role);
             roleCache.put(role, rt);
         }
-        long c = oh.perMessage() + rt + tokens(msg.content() == null ? "" : msg.content());
-        if (msg.name() != null) c += oh.perName() + tokens(msg.name());
+        long c = satAdd(satAdd(oh.perMessage(), rt), tokens(msg.content() == null ? "" : msg.content()));
+        if (msg.name() != null) c = satAdd(c, satAdd(oh.perName(), tokens(msg.name())));
         return c;
     }
 
@@ -543,7 +561,7 @@ public final class Estimator {
     }
 
     public record MediaCounts(long image, long audio, long video, boolean clippedAudio) {
-        public long total() { return image + audio + video; }
+        public long total() { return satAdd(satAdd(image, audio), video); }
     }
 
     /** Metadata-only multimodal token estimator (requires specific model ID). */
@@ -646,7 +664,9 @@ public final class Estimator {
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_stream_push_valid_utf8(
                 state, input.data(), new SizeT(input.length()), out);
+            if (status == -4) throw new ArithmeticException("Stream length overflow");
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            if (out[0] < 0) throw new ArithmeticException("Token count overflow");
             return out[0];
         }
 
@@ -654,6 +674,7 @@ public final class Estimator {
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_stream_tokens(state, out);
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            if (out[0] < 0) throw new ArithmeticException("Token count overflow");
             return out[0];
         }
     }
@@ -695,12 +716,14 @@ public final class Estimator {
             byte[] out = new byte[64];
             int status = LIBRARY.tocolo_light_v3_fragment_join(state, other.state, out);
             if (status == -1) throw new IllegalArgumentException("Cannot join fragments from different families");
+            if (status == -4) throw new ArithmeticException("Fragment length overflow");
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
             return new Fragment(out, id, family);
         }
 
         public long splice(String insert, Fragment suffix) {
             Objects.requireNonNull(suffix);
+            if (id != suffix.id) throw new IllegalArgumentException("Cannot join fragments from different families");
             return join(prepare(id, family, insert)).join(suffix).tokens();
         }
 
@@ -708,6 +731,7 @@ public final class Estimator {
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_fragment_tokens(state, out);
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            if (out[0] < 0) throw new ArithmeticException("Token count overflow");
             return out[0];
         }
 
@@ -715,6 +739,7 @@ public final class Estimator {
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_fragment_averaged_tokens(state, out);
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+            if (out[0] < 0) throw new ArithmeticException("Token count overflow");
             return out[0];
         }
     }

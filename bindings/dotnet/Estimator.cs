@@ -151,6 +151,7 @@ public sealed class Estimator
     {
         ArgumentNullException.ThrowIfNull(text);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         byte[] input = Utf8.GetBytes(text);
         int status = Native.TokensRange(mode, input, (nuint)input.Length, out var raw);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
@@ -161,6 +162,7 @@ public sealed class Estimator
     {
         ArgumentNullException.ThrowIfNull(texts);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (Native.Version() != 1) throw new InvalidOperationException("Incompatible Tocolo Light ABI");
         var outList = new List<TokenRange>();
         const int tileCap = 256;
         const int maxBytes = 1 << 20;
@@ -660,6 +662,7 @@ public sealed class Stream
         ArgumentNullException.ThrowIfNull(chunk);
         byte[] input = Utf8.GetBytes(chunk);
         int status = Estimator.Native.StreamPush(_state, input, (nuint)input.Length, out ulong tokens);
+        if (status == -4) throw new OverflowException("Stream length overflow");
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
     }
@@ -714,6 +717,7 @@ public sealed class Fragment
         byte[] outState = new byte[64];
         int status = Estimator.Native.FragmentJoin(_state, other._state, outState);
         if (status == -1) throw new ArgumentException("Cannot join fragments from different families");
+        if (status == -4) throw new OverflowException("Fragment length overflow");
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return new Fragment(outState, _id, Family);
     }
@@ -722,6 +726,7 @@ public sealed class Fragment
     {
         ArgumentNullException.ThrowIfNull(insert);
         ArgumentNullException.ThrowIfNull(suffix);
+        if (_id != suffix._id) throw new ArgumentException("Cannot join fragments from different families");
         return Join(Prepare(_id, Family, insert)).Join(suffix).Tokens();
     }
 

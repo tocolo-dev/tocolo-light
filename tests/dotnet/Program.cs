@@ -120,4 +120,13 @@ catch (OverflowException) { }
 string crlf = "First paragraph with several words here.\r\n\r\nSecond paragraph also has some text.\r\n\r\nThird paragraph ends here.";
 var crlfChunks = est.Chunks(crlf, 12, SplitBoundary.Paragraph);
 Check(crlfChunks.Count == 3 && string.Concat(crlfChunks) == crlf);
+// Wave 24: Fragment.Join overflow throws OverflowException; cross-family Splice throws ArgumentException
+Invalid(() => fa.Splice("mid", new Fragment("hi", "claude-modern")));
+try
+{
+    var big = est.Prepare("a ");
+    for (int i = 0; i < 70; i++) big = big.Join(big);
+    throw new Exception("Expected OverflowException on Fragment.Join");
+}
+catch (OverflowException) { }
 Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media/chunk checks");

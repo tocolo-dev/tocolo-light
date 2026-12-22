@@ -138,6 +138,18 @@ public final class JavaContract {
         invalid(() -> est.resume("\ud800", 1));
         invalid(() -> est.prepare("a").splice("\ud800", est.prepare("b")));
         invalid(() -> new Estimator.Media("\ud800"));
+        // Wave 24: LinkedList O(N) batch, Fragment.join overflow ArithmeticException, cross-family splice, saturating MediaCounts.total
+        var ll = new java.util.LinkedList<String>(java.util.List.of("hello world", "fn main() {}", ""));
+        long[] llOut = est.tokensBatch(ll);
+        check(llOut.length == 3 && llOut[0] == 2 && llOut[2] == 0);
+        check(Estimator.tokensRangeBatch(ll).length == 3);
+        check(new Estimator.MediaCounts(Long.MAX_VALUE - 5, 100, 50, false).total() == Long.MAX_VALUE);
+        invalid(() -> fa.splice("mid", new Estimator.Fragment("hi", "claude-modern")));
+        try {
+            var big = est.prepare("a ");
+            for (int i = 0; i < 70; i++) big = big.join(big);
+            throw new AssertionError("Fragment.join overflow should throw ArithmeticException");
+        } catch (ArithmeticException expected) {}
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
     }
 }
