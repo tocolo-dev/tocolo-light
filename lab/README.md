@@ -64,7 +64,7 @@ use fresh evaluation data for the next independent claim.
 
 Stage these inputs without unpacking archives. Their expected digests are in
 [corpus.py](corpus.py), [holdout.py](holdout.py) and [tokenx.py](tokenx.py).
-The full text, group and count digests are in [datasets.json](../docs/datasets.json).
+The full text, group and count digests are in [datasets.json](../docs/research/datasets.json).
 The archives and derived text files remain local. See each upstream source
 for its own terms.
 
@@ -127,7 +127,7 @@ responses and removes exact duplicates. No Dolly content ships in a package.
 The first 25 profiles form a fixed panel for the shared v1 grouping and
 robust row weights. The 18 exact members of that panel determine the Unicode
 tier boundaries. New profiles share the feature definitions and receive their
-own rates without shifting earlier families. See [method.md](../docs/method.md).
+own rates without shifting earlier families. See [method.md](../docs/research/method.md).
 Each neighbor tested by `catalog.py --verify` must stay within 0.1% aggregate
 absolute count difference on development and constant-byte probes. This is a
 routing check, distinct from the error of the Light estimator.
@@ -172,7 +172,7 @@ python3 lab/timings.py
 
 ## Paired cost comparison
 
-The [paired benchmark](../docs/tocolo.md) uses the English, external, long
+The [paired benchmark](../docs/research/tocolo.md) uses the English, external, long
 and TokenX sets above. Complete the reference export, model cache, corpus
 generation and installed JavaScript comparisons first. The archived
 `target/lab/tokenx/predictions.json` must include `external long english`.
@@ -214,7 +214,7 @@ To check the committed report from its snapshot alone, run
 
 ## Other estimators
 
-The [peer comparison](../docs/peers.md) builds on the paired test above.
+The [peer comparison](../docs/research/peers.md) builds on the paired test above.
 Complete that setup and stage the following public inputs in
 `target/tools/peers/`. Use the exact filenames. [peers.py](peers.py) checks
 SHA-256 and the pinned ZLogic source tree before importing the local modules.
@@ -261,7 +261,7 @@ The last check reads only tracked files and needs no external Python packages.
 
 ## Rust v2 experiments
 
-The [v2 results](../docs/v2.md) use the same pinned local reference, ABI
+The [v2 results](../docs/research/v2.md) use the same pinned local reference, ABI
 family order and ASCII run probes as v1. Only two dedicated calibration
 splits supply the fitting labels. The old external, long, English, test and
 TokenX sets are **development or validation** for v2. The first v2 evaluation
@@ -362,7 +362,7 @@ python3 lab/crosscheck.py v2/instructions v2/languages v2/projects v2/functions 
 
 The `--check` steps compare regenerated tables byte for byte. Omitting
 `--check` writes candidate tables to `target/lab/v2` for separate review.
-The final command writes [v2.json](../docs/v2.json). To verify a saved
+The final command writes [v2.json](../docs/research/v2.json). To verify a saved
 local run with its original raw batches, use `lab/v2_report.py --check`.
 Timings change on rerun. For the named evaluation and validation sets,
 the report compares timed v1 Balanced and all four v2 predictions with
@@ -422,7 +422,7 @@ for group in instructions languages projects functions records; do
 done
 ```
 
-For the [additional peer comparison](../docs/v2-peers.json), complete the
+For the [additional peer comparison](../docs/research/v2-peers.json), complete the
 previous peer setup including `target/lab/peers/matrices.json`, then run
 `python3 lab/v2_peers.py --check`. The script also checks the Kimi
 reference against the independent encoding on every fresh text.
@@ -481,7 +481,7 @@ python3 lab/energy_report.py --check
 The pilot uses short batches on two workloads. Its output stays separate
 from the three-process measurements. `--check` verifies the aggregate
 against the stored local runs. A new measurement will have different
-times and energy estimates. Review [the methodology](../docs/energy.md)
+times and energy estimates. Review [the methodology](../docs/research/energy.md)
 before replacing any published numbers.
 
 `energy.py` builds both configurations of Tocolo and an isolated copy of
@@ -494,7 +494,7 @@ alone runs the offline Rust builds without starting energy measurement.
 
 ### Token boundary experiments
 
-The [alternative Rust scorers](../docs/boundaries.md) run only in an
+The [alternative Rust scorers](../docs/research/boundaries.md) run only in an
 ignored copy of the crate under `target/lab/boundary`. Run the v2 setup
 first, including the calibration data, 26 reference routes, the validation
 inputs, tiktoken cache and prepared Rust benchmark inputs. The accuracy
@@ -583,7 +583,7 @@ switching between GPT-4o and GPT-4.
 
 Run the token boundary setup through `boundary_profiles.py spans fit`
 first, then the earlier sampling comparison. The latest
-[comparison](../docs/stride.md) uses only previously unseen examples
+[comparison](../docs/research/stride.md) uses only previously unseen examples
 for the main result. The earlier datasets remain validation inputs.
 
 Stage six source packages under `target/experiments/code` using the same
@@ -700,7 +700,7 @@ only sequence totals. `develop` scores the three earlier comparison sets.
 Run `measure` on an otherwise idle Apple silicon Mac. `resume` continues
 an interrupted run with unchanged code, tables and inputs. The report
 checks identical predictions in each process, methodology fingerprints
-and exact reference parity. See [results and limitations](../docs/panel.md).
+and exact reference parity. See [results and limitations](../docs/research/panel.md).
 
 ### Media metadata
 
@@ -724,7 +724,7 @@ python3 lab/media_benchmark.py report --check
 Omit `--download` when the recordings are already staged. The media
 core builds independently with `no_std` for Wasm. The CLI and the
 measurement harness use a separate, ignored Cargo workspace. See the
-[scope, results and usage examples](../docs/media-lab.md).
+[scope, results and usage examples](../docs/research/media-lab.md).
 
 ### Thread pools
 
@@ -742,7 +742,7 @@ python3 lab/pool_benchmark.py report --check
 
 Keep the machine idle during `measure`. The `resume` action continues
 interrupted measurements with unchanged inputs and programs. The
-[thread study](../docs/pools.md) compares one request with batches and
+[thread study](../docs/research/pools.md) compares one request with batches and
 distinguishes an outside caller from a participant in the worker pool.
 
 ### Language coverage
@@ -773,13 +773,13 @@ The fit reads only `fit`, `formats` and `sentences6` plus the corresponding
 source masks. Use `--check` on the fit tasks other than `spans` to verify
 the saved weights. The `verify` stage uses the independent encoders from
 the earlier panel. Score validation first and keep FLORES separate.
-Use an otherwise idle Mac for `measure`. The [language study](../docs/languages.md)
+Use an otherwise idle Mac for `measure`. The [language study](../docs/research/languages.md)
 explains when training both byte alignments helped and where it failed.
 
 ### Distribution experiments
 
 Run after the cross-family panel and family-order experiments. The
-[adapter study](../docs/distribution-lab.md) reuses the local CPython
+[adapter study](../docs/research/distribution-lab.md) reuses the local CPython
 accelerator, the Wasm target and the o200k Fast weights. The count-only
 native copy and staging scripts stay under `target/lab/boundary/adapters`.
 No package is installed or released. Use a little-endian Mac, CPython
@@ -837,12 +837,12 @@ to reuse verified whole processes from the same executable. The first
 command times the mixed and long contexts on four families. The second
 times a seeded subset of 24 paragraphs per language on all 19 exact
 families. It verifies every timed prediction against previously saved
-counts. See [accuracy, speed and energy](../docs/world.md).
+counts. See [accuracy, speed and energy](../docs/research/world.md).
 
 ### Four-byte lookups and application inputs
 
 Start with the multilingual experiments above, the TokenX npm archive and
-the pinned [peer source archives](../docs/peers.md). Put the following
+the pinned [peer source archives](../docs/research/peers.md). Put the following
 under `target/experiments/panels/external`. [app_inputs.py](app_inputs.py)
 checks all file digests.
 
@@ -871,7 +871,7 @@ Use `--check` for a byte-for-byte refit. Run timing on an idle Mac with
 CPython 3.13.1, Node 22.17.0 and Go 1.27.4. The peer runner builds a
 temporary offline Go module and sets up pinned Python sources. Native
 measurements use the earlier time and CPU energy protocol. See the
-[results and limitations](../docs/four.md).
+[results and limitations](../docs/research/four.md).
 
 ### Recognizing pieces on short inputs
 
@@ -901,7 +901,7 @@ Run `measure` on an idle Mac. The offline builder itself uses only the
 standard library, the calibration byte stream and observed starts. Every
 terminal is verified after compaction. Keep the byte dictionaries and
 per-text outputs private under `target/lab/boundary/pieces`.
-See [experiments and limitations](../docs/pieces.md).
+See [experiments and limitations](../docs/research/pieces.md).
 
 ### Command training and Unicode variants
 
@@ -933,7 +933,7 @@ and verify the saved tables. The command runner reads the fitted tables and
 prints estimates from the compared methods. The timed commands require an
 idle Mac. They run four representative families on previous validation
 inputs and all 19 on the held-out commands and formatting. The
-[study](../docs/commands.md) gives the tradeoffs and observed failure cases.
+[study](../docs/research/commands.md) gives the tradeoffs and observed failure cases.
 
 ### JavaScript windows
 
@@ -953,7 +953,7 @@ python3 lab/staged_benchmark.py report --check
 
 Run `measure` on an idle Mac. Independent span reconstruction and
 the full-string Wasm control check byte counts and estimates.
-See [window results](../docs/staged.md).
+See [window results](../docs/research/staged.md).
 
 ### Incremental counts
 
@@ -972,7 +972,7 @@ python3 lab/stream_benchmark.py measure
 The audit checks every cumulative count, including the exact reference.
 `--resume` validates existing input, weights and executable hashes on
 restart. Keep all prefixes in ignored storage. Only the aggregate
-[streaming results](../docs/stream.md) and checksums are tracked.
+[streaming results](../docs/research/stream.md) and checksums are tracked.
 
 ### Six-byte contexts
 
@@ -997,7 +997,7 @@ python3 lab/six_benchmark.py measure
 
 The three fitters accept `--check` to refit and verify stored parameters.
 The benchmark runs in its own crate and checks all reused controls.
-Run timing alone on an idle Mac. See the [six-byte comparison](../docs/six.md).
+Run timing alone on an idle Mac. See the [six-byte comparison](../docs/research/six.md).
 
 ### Private Rust preview
 
@@ -1015,7 +1015,7 @@ python3 lab/preview_archive.py --family o200k
 printf 'Estimate a document.' | target/lab/preview/o200k/target/release/light-preview
 ```
 
-See [the Rust and CLI guide](../docs/preview.md). The benchmark consumes
+See [the Rust and CLI guide](../docs/research/preview.md). The benchmark consumes
 the same `preview.rs` as the standalone crate.
 
 ### Independent transfer panel
@@ -1052,7 +1052,7 @@ python3 lab/transfer_benchmark.py measure peers
 
 Run `measure` and `peers` on an idle Mac with the previously pinned
 runtimes and caches. Only aggregate results are exported. See the
-[transfer test](../docs/transfer.md) for decision rules and caveats.
+[transfer test](../docs/research/transfer.md) for decision rules and caveats.
 
 ### Fitting from totals
 
@@ -1069,7 +1069,7 @@ evaluations use the existing mixed and transfer panels as validation.
 "$PY_V2" lab/route_report.py --check
 ```
 
-The [comparison](../docs/routes.md) separates accuracy on 19 independently
+The [comparison](../docs/research/routes.md) separates accuracy on 19 independently
 checked tokenizers from agreement with seven proxy estimates. The files
 with prefixes `proxy-` and `blend-` never enter the Rust preview.
 
@@ -1088,7 +1088,7 @@ python3 lab/recorded.py
 python3 lab/recorded.py --check
 ```
 
-This [archive replay](../docs/recorded.md) uses historical usage logs.
+This [archive replay](../docs/research/recorded.md) uses historical usage logs.
 It never contacts a model provider or submits a prompt. The compiled Rust
 audit runner sees only the texts and the private parameters. The Python
 side compares results to the verified historical counts.
@@ -1111,7 +1111,7 @@ python3 lab/fold_benchmark.py measure
 "$PY_V2" lab/fold_report.py report --check
 ```
 
-Run the meter on an idle Mac. The [packed table comparison](../docs/fold.md)
+Run the meter on an idle Mac. The [packed table comparison](../docs/research/fold.md)
 includes two variants with a 2 KiB payload cap. The frozen preview and
 its parameters stay separate.
 
@@ -1149,13 +1149,13 @@ python3 lab/practical_benchmark.py measure
 "$PY_V2" lab/practical_report.py report --check
 ```
 
-This [test](../docs/practical.md) keeps source row IDs for the bootstrap.
+This [test](../docs/research/practical.md) keeps source row IDs for the bootstrap.
 Once the results informed the calibration experiment below, all of these
 examples became validation inputs. No evaluation text enters a fit.
 
 ### Preview bindings
 
-For a single input comparison, use the [local preview helper](../docs/preview.md#try-it-in-the-prepared-checkout).
+For a single input comparison, use the [local preview helper](../docs/research/preview.md#try-it-in-the-prepared-checkout).
 It reads the same pinned family tables as the Rust preview and needs
 the Cargo lockfile in the isolated reference export. Include
 `--reference` to also run the pinned tokenizer.
@@ -1173,7 +1173,7 @@ python3 lab/bridge_benchmark.py measure report
 python3 lab/bridge_benchmark.py report --check
 ```
 
-The [measurements](../docs/bridge.md) distinguish pre-existing strings,
+The [measurements](../docs/research/bridge.md) distinguish pre-existing strings,
 UTF-8 buffers, freshly decoded Python strings and prevalidated buffers
 already inside Wasm memory. Use an idle host for all measurements.
 
@@ -1215,7 +1215,7 @@ python3 lab/query_benchmark.py measure
 "$PY_V2" lab/query_report.py report --check
 ```
 
-The [study](../docs/queries.md) uses a new input manifest, independent
+The [study](../docs/research/queries.md) uses a new input manifest, independent
 labels, a snapshot of all scoring parameters and a fixed set of
 comparisons. The validation stage checks agreement on the prior
 workloads first. The timing stage compares a subset of four families.
@@ -1235,7 +1235,7 @@ python3 lab/jump_benchmark.py measure
 "$PY_V2" lab/jump_report.py report --check
 ```
 
-The [analysis](../docs/windows.md) checks equality with the control
+The [analysis](../docs/research/windows.md) checks equality with the control
 dictionary on all inputs, before any timing. It includes changes caused
 by fingerprint collisions and by switching estimators at fixed lengths.
 
@@ -1263,7 +1263,7 @@ python3 lab/stencil_benchmark.py measure
 
 The first fit generates 19 families. The alternate projections and
 two-pair corrections start with six. Use `--group rest` for the other
-13 families after choosing a layout. The [layout checks](../docs/stencil.md)
+13 families after choosing a layout. The [layout checks](../docs/research/stencil.md)
 compare independent Python sums and Rust counts on the same calibration
 tables. All of the panels in this step are validation data.
 
@@ -1286,7 +1286,7 @@ panel. These are test inputs only. Keep them and all raw counts local.
   Save each as `LANG.parquet`.
 
 Run after the technical extension, the six-family pilot and the
-[original adapter experiment](../docs/bridge.md). The adapter build,
+[original adapter experiment](../docs/research/bridge.md). The adapter build,
 measurement and peer commands should use the same Python interpreter.
 The reporting steps use the numerical environment. Meter only one
 process at a time with other heavy work stopped.
@@ -1309,7 +1309,7 @@ python3 lab/field_benchmark.py measure bridge peers
 "$PY_V2" lab/field_report.py report --check
 ```
 
-The [field report](../docs/field.md) checks the frozen build and tables,
+The [field report](../docs/research/field.md) checks the frozen build and tables,
 verifies controls against earlier panels, and keeps translations and
 related fields together for the paired bootstrap. The two adapters
 use the revised o200k parameters. The original adapter test stays
@@ -1317,7 +1317,7 @@ available with its own executable, tables and validation files.
 
 ### Reusing both sides of a prompt
 
-The [composition test](../docs/splice.md) uses existing mixed test
+The [composition test](../docs/research/splice.md) uses existing mixed test
 texts as material for synthetic requests. These are validation inputs
 only. Run after the mixed test and technical extension. The program
 prepares the outer fragments separately, then checks every join order
@@ -1351,14 +1351,14 @@ layout can replace the individual tables for the families in that group.
 "$PY_V2" lab/columns_benchmark.py report --check
 ```
 
-See the [results](../docs/columns.md) for single-query model switching
+See the [results](../docs/research/columns.md) for single-query model switching
 and estimating one prompt on multiple families. The latter times include
 materializing all answers. Startup, sorting and transposition are outside
 the loop.
 
 ### Three and five lookups per block
 
-These [experiments](../docs/lean.md) keep the technical calibration set
+These [experiments](../docs/research/lean.md) keep the technical calibration set
 unchanged. The single-lookup baselines use the earlier fitting code with
 the same technical inputs. The two new fits jointly solve for coefficients
 over two pairs and a shared block correction. Interleaved even and odd
@@ -1390,7 +1390,7 @@ The [generator](structure_inputs.py) uses fixed seeds per source,
 target size and repetition. The 720 strings cover 15 categories.
 Some generators finish a record or JSON array after reaching the target
 size. Run after the field and four-byte block tests, with their frozen
-parameters and workers available. The actual [test](../docs/structure.md)
+parameters and workers available. The actual [test](../docs/research/structure.md)
 checks every reference locally and reuses the frozen Rust executables.
 These synthetic cases are for testing only.
 
@@ -1403,8 +1403,8 @@ python3 lab/structure.py reference score
 
 ### Decimal digit checks
 
-A [stress failure](../docs/structure.md) motivated a narrow rule for
-GLM-4 and GLM-5. The [comparison](../docs/numbers.md) keeps both
+A [stress failure](../docs/research/structure.md) motivated a narrow rule for
+GLM-4 and GLM-5. The [comparison](../docs/research/numbers.md) keeps both
 implementations. The [overlay](numerals.py) touches only the private
 copy and rejects an unexpected original implementation. The tests
 exercise whole text, interrupted runs, every streaming split used
@@ -1421,7 +1421,7 @@ python3 lab/number_benchmark.py score
 
 ### Adjacent fingerprint rows
 
-The [second multi-family experiment](../docs/rows.md) starts from the
+The [second multi-family experiment](../docs/research/rows.md) starts from the
 verified transpositions and checksums in the multi-family test. It
 changes only the arrangement of the six-byte lookup and the width of
 the accumulator in the inner loop. The [assembly](rows_benchmark.py)
@@ -1438,7 +1438,7 @@ answer. Rearranging the data happens before timing.
 
 ### Go caller on the Kimi family
 
-The [Go comparison](../docs/kimi.md) requires the pinned TokenEstimate
+The [Go comparison](../docs/research/kimi.md) requires the pinned TokenEstimate
 source, Go with cgo, a C compiler, macOS arm64 for the current library
 linking and meter, and the original Rust, field and mixed runs. All
 new files are built in `target/lab/boundary/go-kimi`. A private copy
@@ -1514,7 +1514,7 @@ python3 lab/preview_media.py --candidate --check
 
 Only the two shared scoring tables are embedded in a candidate
 archive. Block, length-switch and residual-only experiments stay in
-the lab. See [comparison results](../docs/confirm.md).
+the lab. See [comparison results](../docs/research/confirm.md).
 
 ### Intact documents and progressive samples
 
@@ -1547,7 +1547,7 @@ counts at the maximum budget and agreement with Fast at 2 KiB. Budget
 diagnostics run outside the timing loop. The [report](document_report.py)
 uses a bootstrap stratified by source with the same resampled documents
 for every family and every method. The 19 timing comparisons use
-the same prompts and IDs as accuracy. See [document results](../docs/documents.md).
+the same prompts and IDs as accuracy. See [document results](../docs/research/documents.md).
 
 ### Candidate bindings and other libraries
 
@@ -1566,12 +1566,12 @@ python3 lab/client_benchmark.py report --check
 
 The same input files feed all adapters. The reference family is
 o200k for Python and Node, Kimi K2.6 for the Go peer. The
-[results](../docs/clients.md) separate stored lengths, conversion,
+[results](../docs/research/clients.md) separate stored lengths, conversion,
 verification and reuse. Run timing jobs in sequence on an idle machine.
 
 ### Han character and pair estimates
 
-These [tests](../docs/han.md) use the same calibration and pinned
+These [tests](../docs/research/han.md) use the same calibration and pinned
 reference as the candidate. The probe worker needs all 19 verified
 tokenizers locally. It constructs a fresh pair table per family under
 `target/lab/boundary/han`. The pair bits come from synthetic queries.
@@ -1642,7 +1642,7 @@ python3 lab/quad_benchmark.py measure
 The [audit](quad_report.py) rebuilds short ordinary inputs with the
 Python table layout and compares them with the Rust counts. Other
 checks cover padding, run shortcuts and sampling. Time is compared
-within each panel and family. See [results](../docs/quad.md).
+within each panel and family. See [results](../docs/research/quad.md).
 
 ### Sampling corrections at a lower rate
 
@@ -1663,7 +1663,7 @@ python3 lab/multirate_benchmark.py measure
 The [report](multirate_report.py) checks the fixed-budget estimates
 against the earlier workers, reconstructs sampled scores from every
 pair of selected long inputs using Python and reports intervals for
-paired differences. These are [validation results](../docs/multirate.md).
+paired differences. These are [validation results](../docs/research/multirate.md).
 
 ### Catalog of candidate archives
 

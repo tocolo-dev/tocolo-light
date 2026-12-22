@@ -34,6 +34,8 @@ def native(cwd):
         required = {
             "bin/" + CLI,
             "lib/" + LIB,
+            "lib/pkgconfig/tocolo-light.pc",
+            "lib/cmake/TocoloLight/TocoloLightConfig.cmake",
             "include/tocolo_light.h",
             "include/tocolo_light.hpp",
             "tests/contract.tsv",
@@ -45,7 +47,8 @@ def native(cwd):
             parts = Path(member.filename).parts
             assert not Path(member.filename).is_absolute()
             assert all(
-                p not in ("..", "target", ".git", "obj", "__pycache__") for p in parts
+                p not in ("..", "target", ".git", "obj", "__pycache__", ".DS_Store")
+                for p in parts
             )
         assert (
             archive.read("tests/contract.tsv")

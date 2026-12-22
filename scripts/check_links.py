@@ -9,11 +9,19 @@ LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
 
 
 def main() -> int:
+    extras = [
+        ROOT / name
+        for name in ("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "llms.txt", "lab/README.md")
+        if (ROOT / name).is_file()
+    ]
     files = sorted(
-        list(ROOT.glob("README*.md"))
-        + list((ROOT / "docs").glob("*.md"))
-        + [ROOT / "docs/research/README.md"]
-        + list((ROOT / "bindings").rglob("README.md"))
+        set(
+            list(ROOT.glob("README*.md"))
+            + list((ROOT / "docs").glob("*.md"))
+            + [ROOT / "docs/research/README.md"]
+            + list((ROOT / "bindings").rglob("README.md"))
+            + extras
+        )
     )
     broken: list[tuple[str, str]] = []
     for path in files:
