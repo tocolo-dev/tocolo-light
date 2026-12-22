@@ -168,10 +168,27 @@ for (const lib of [cjs, esm, browser]) {
   assert.equal(aud.clippedAudio, true);
   assert.throws(() => new lib.MediaEstimator("o200k"), RangeError);
 }
-// Verify sub-1 MiB edge universal-only build matches full universal bit-for-bit!
+// Verify sub-1 MiB edge universal-only build matches full universal bit-for-bit across all modes & lengths!
 assert.deepEqual(universal.families(), ["universal"]);
-for (const sample of ["", "hello world", "fn main() { println!(\"中文🚀\"); }", "a".repeat(5000)]) {
-  assert.equal(universal.tokens(sample), esm.tokens(sample));
+for (const sample of [
+  "",
+  "hello world",
+  "fn main() { println!(\"中文🚀\"); }",
+  "The quick brown fox jumps over 123 lazy dogs! ".repeat(4), // 184 B (Balanced <=256 B vs Selective ShortTri32)
+  "The quick brown fox jumps over 123 lazy dogs! ".repeat(9), // 414 B (ShortTri32)
+  "The quick brown fox jumps over 123 lazy dogs! ".repeat(120), // 5.5 KiB (Pair2+Four64 sampled)
+  "a".repeat(5000),
+]) {
+  for (const mode of ["tiny", "fast", "selective", "balanced", "full"]) {
+    assert.equal(
+      new universal.Estimator("universal", mode).tokens(sample),
+      new esm.Estimator("universal", mode).tokens(sample),
+    );
+  }
+  assert.equal(
+    new universal.Fragment(sample).averagedTokens(),
+    new esm.Fragment(sample).averagedTokens(),
+  );
 }
 assert.equal(universal.Estimator.forModel("gpt-6-2027").family, "universal");
 assert.equal(new universal.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").image, 3000);

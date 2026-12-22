@@ -827,26 +827,31 @@ fn fragment_averaged_tokens_and_embedded_runs() {
         }
     }
 
-    // 3. Short-text Words128K (<=128 B) and ShortTri32 (129..=512 B) edge boundaries.
+    // 3. Short-text Words128K (<=128 B Selective / <=256 B Balanced) and ShortTri32 (<=512 B) boundaries.
     for edge in [
         " ",
         "  a",
         "a ",
         "hello world",
         &"a ".repeat(64),     // exact 128 B
-        &"a ".repeat(65),     // 130 B (ShortTri32)
+        &"a ".repeat(65),     // 130 B (Selective: ShortTri32; Balanced: Words128K <=256 B)
+        &"a ".repeat(128),    // exact 256 B (Balanced Words128K boundary)
+        &"a ".repeat(129),    // 258 B (ShortTri32)
         &"word ".repeat(102), // 510 B
         &"word ".repeat(103), // 515 B (Pair2+Four64)
     ] {
         for model in ["o200k", "claude-modern", "kimi", "universal"] {
             let e = Estimator::new(model).unwrap();
             let t = e.tokens(edge);
+            let tb = e.with_mode(Mode::Balanced).tokens(edge);
             assert!(
-                t >= 1 && t <= edge.len() as u64,
-                "{model} len={} got {t}",
+                t >= 1 && t <= edge.len() as u64 && tb >= 1 && tb <= edge.len() as u64,
+                "{model} len={} got sel={t} bal={tb}",
                 edge.len()
             );
-            assert_eq!(t, e.with_mode(Mode::Balanced).tokens(edge));
+            if edge.len() <= 128 || edge.len() > 256 {
+                assert_eq!(t, tb, "{model} len={}", edge.len());
+            }
         }
     }
 

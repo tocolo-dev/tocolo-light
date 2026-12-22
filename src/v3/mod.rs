@@ -60,9 +60,11 @@ const SW: usize = 1 << 17;
 const WORD_BUCKETS: usize = SW / 4;
 #[cfg(feature = "v3")]
 const WORD_STRIDE: usize = SW / 2;
+#[cfg(feature = "v3")]
 const FAM_STRIDE: usize = PAIRS + S4;
 const MULT64: u64 = 0x9e37_79b9_7f4a_7c15;
 const SHORT: usize = 128;
+const SHORT_BALANCED: usize = 256;
 const MEDIUM_TRI: usize = 512;
 const MIX24_WINDOWS: usize = 1536;
 const MIX24_WIDTH: usize = 16;
@@ -74,10 +76,12 @@ const BAL32_BYTES: usize = BAL32_WINDOWS * BAL32_WIDTH;
 #[repr(C, align(64))]
 struct Aligned<const N: usize>([u8; N]);
 
+#[cfg(feature = "v3")]
 static FOUR_TAGS: Aligned<S4> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_four_tags.bin"
 )));
+#[cfg(feature = "v3")]
 static TRI_TAGS: Aligned<S3> = Aligned(*include_bytes!(concat!(
     env!("OUT_DIR"),
     "/v3_tri_tags.bin"
@@ -86,13 +90,24 @@ static WORD_QUADS: Aligned<{ WORD_BUCKETS * 8 }> = Aligned(*include_bytes!(conca
     env!("OUT_DIR"),
     "/v3_word_quads.bin"
 )));
+#[cfg(feature = "v3")]
 static FAMS: Aligned<{ ROWS * FAM_STRIDE }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_fams.bin")));
+#[cfg(feature = "v3")]
 static TRIS: Aligned<{ ROWS * S3 }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_tris.bin")));
 #[cfg(feature = "v3")]
 static WORDS: Aligned<{ Family::NAMES.len() * WORD_STRIDE }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_words.bin")));
+#[cfg(not(feature = "v3"))]
+static U_PAIR: Aligned<PAIRS> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_u_pair.bin")));
+#[cfg(not(feature = "v3"))]
+static U_FOUR: Aligned<{ S4 * 2 }> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_u_four.bin")));
+#[cfg(not(feature = "v3"))]
+static U_TRI: Aligned<{ S3 * 2 }> =
+    Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_u_tri.bin")));
 static REPEAT: Aligned<{ ROWS * 256 * 2 }> =
     Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/v3_repeat.bin")));
 
@@ -109,8 +124,9 @@ pub enum Mode {
     /// (`4 KiB` / `8 KiB` / `24 KiB` above 128 KiB) with embedded-run protection.
     #[default]
     Selective = 4,
-    /// Higher-coverage stratified sampling (`8 KiB` / `16 KiB` / `32 KiB` above 128 KiB)
-    /// for extra stability on heterogeneous mega-documents.
+    /// Higher-coverage mode: extends `Words128K` precision to `<=256 B` and doubles
+    /// stratified sampling (`8 KiB` / `16 KiB` / `32 KiB` above 128 KiB) for extra
+    /// accuracy on medium prompts and heterogeneous mega-documents.
     Balanced = 0,
     /// Score `Pair2 + Four64` across every byte (still an estimate; matches [`Stream`]
     /// and [`Fragment`] bit-for-bit).
@@ -830,7 +846,9 @@ pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
 
 struct FamTables<'a> {
     pair: &'a [u8; PAIRS],
+    #[cfg(feature = "v3")]
     four: &'a [u8; S4],
+    #[cfg(feature = "v3")]
     idx: usize,
 }
 
@@ -838,21 +856,24 @@ impl<'a> FamTables<'a> {
     #[inline(always)]
     fn for_profile(profile: Profile) -> Self {
         #[cfg(feature = "v3")]
-        let idx = usize::from(profile.index());
+        {
+            let idx = usize::from(profile.index());
+            let row = &FAMS.0.as_chunks::<FAM_STRIDE>().0[idx];
+            let (pair_s, four_s) = row.split_at(PAIRS);
+            Self {
+                pair: pair_s.try_into().unwrap(),
+                four: four_s.try_into().unwrap(),
+                idx,
+            }
+        }
         #[cfg(not(feature = "v3"))]
-        let idx = {
+        {
             let _ = profile;
-            0usize
-        };
-        let row = &FAMS.0.as_chunks::<FAM_STRIDE>().0[idx];
-        let (pair_s, four_s) = row.split_at(PAIRS);
-        Self {
-            pair: pair_s.try_into().unwrap(),
-            four: four_s.try_into().unwrap(),
-            idx,
+            Self { pair: &U_PAIR.0 }
         }
     }
 
+    #[cfg(feature = "v3")]
     #[inline(always)]
     fn tri(&self) -> &'static [u8; S3] {
         &TRIS.0.as_chunks::<S3>().0[self.idx]
@@ -866,20 +887,39 @@ impl<'a> FamTables<'a> {
 
     #[inline(always)]
     fn repeat_rate(&self, b: u8) -> i16 {
+        #[cfg(feature = "v3")]
         let row = &REPEAT.0.as_chunks::<512>().0[self.idx];
+        #[cfg(not(feature = "v3"))]
+        let row = &REPEAT.0;
         let o = usize::from(b) * 2;
         i16::from_le_bytes([row[o], row[o + 1]])
+    }
+
+    /// Tagged `Four64` residual only (without `Pair2`), for deduplicated kernels.
+    #[inline(always)]
+    fn four_res_64(&self, x: u32) -> i64 {
+        let h = u64::from(x).wrapping_mul(MULT64);
+        let slot = (h >> 48) as usize;
+        #[cfg(feature = "v3")]
+        {
+            let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
+            mask & i64::from(self.four[slot] as i8)
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            // Single 2-byte aligned load of interleaved `(tag8, val_i8)` (1 cache line!).
+            let entry = u16::from_le_bytes(U_FOUR.0.as_chunks::<2>().0[slot]);
+            let mask = -i64::from((entry as u8) == (h >> 40) as u8);
+            mask & i64::from((entry >> 8) as i8)
+        }
     }
 
     /// Stage-1 `Pair2 + Four64` in 1/64 token units WITHOUT subtracting 128.
     #[inline(always)]
     fn pf_raw_64(&self, x: u32) -> i64 {
-        let h = u64::from(x).wrapping_mul(MULT64);
-        let slot = (h >> 48) as usize;
-        let mask = -i64::from(FOUR_TAGS.0[slot] == (h >> 40) as u8);
         i64::from(self.pair[(x & 0xffff) as usize])
             + i64::from(self.pair[((x >> 8) & 0xffff) as usize])
-            + (mask & i64::from(self.four[slot] as i8))
+            + self.four_res_64(x)
     }
 
     /// Stage-1 `Pair2 + Four64` in 1/64 token units (including -128 pair bias).
@@ -889,6 +929,7 @@ impl<'a> FamTables<'a> {
     }
 
     /// Stage-1 + Stage-2 `ShortTri32` residual in 1/64 token units WITHOUT `-128` pair bias.
+    #[cfg(feature = "v3")]
     #[inline(always)]
     fn pft_raw_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
         let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
@@ -897,16 +938,36 @@ impl<'a> FamTables<'a> {
         self.pf_raw_64(x) + (m3 & i64::from(tri[s3] as i8))
     }
 
+    /// Stage-1 + Stage-2 `ShortTri32` residual (interleaved single-load `U_FOUR` + `U_TRI`).
+    #[cfg(not(feature = "v3"))]
+    #[inline(always)]
+    fn pft_raw_64(&self, x: u32) -> i64 {
+        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+        let s3 = (h3 >> 49) as usize;
+        let entry = u16::from_le_bytes(U_TRI.0.as_chunks::<2>().0[s3]);
+        let m3 = -i64::from((entry as u8) == (h3 >> 41) as u8);
+        self.pf_raw_64(x) + (m3 & i64::from((entry >> 8) as i8))
+    }
+
     /// Four64 + ShortTri32 residuals only (without `Pair2` or `-128`), for deduplicated stride-1 fallback.
+    #[cfg(feature = "v3")]
     #[inline(always)]
     fn ft_res_64(&self, x: u32, tri: &[u8; S3]) -> i64 {
-        let h4 = u64::from(x).wrapping_mul(MULT64);
-        let s4 = (h4 >> 48) as usize;
-        let m4 = -i64::from(FOUR_TAGS.0[s4] == (h4 >> 40) as u8);
         let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
         let s3 = (h3 >> 49) as usize;
         let m3 = -i64::from(TRI_TAGS.0[s3] == (h3 >> 41) as u8);
-        (m4 & i64::from(self.four[s4] as i8)) + (m3 & i64::from(tri[s3] as i8))
+        self.four_res_64(x) + (m3 & i64::from(tri[s3] as i8))
+    }
+
+    /// Interleaved single-load `Four64 + ShortTri32` residuals for deduplicated stride-1 fallback.
+    #[cfg(not(feature = "v3"))]
+    #[inline(always)]
+    fn ft_res_64(&self, x: u32) -> i64 {
+        let h3 = u64::from(x & 0xff_ffff).wrapping_mul(MULT64);
+        let s3 = (h3 >> 49) as usize;
+        let entry = u16::from_le_bytes(U_TRI.0.as_chunks::<2>().0[s3]);
+        let m3 = -i64::from((entry as u8) == (h3 >> 41) as u8);
+        self.four_res_64(x) + (m3 & i64::from((entry >> 8) as i8))
     }
 
     /// Hash a `<=16`-byte space-delimited segment for 4-way SWAR lookup.
@@ -1085,22 +1146,27 @@ fn spaces(word: u64) -> u64 {
 /// and ending with at least 2 right-context bytes (scores `pairs = (chunk.len() - 2) / 2` pairs).
 #[inline(always)]
 fn score_contiguous_pf(mut b: &[u8], f: &FamTables<'_>) -> i64 {
-    let mut sum = 0i64;
+    let mut s0 = 0i64;
+    let mut s1 = 0i64;
     let mut pairs = 0i64;
     while b.len() >= 20 {
-        for j in 0..4 {
-            let w = load_u64(b, j * 4);
-            sum += f.pf_raw_64(w as u32) + f.pf_raw_64((w >> 16) as u32);
-        }
+        let w0 = load_u64(b, 0);
+        let w1 = load_u64(b, 4);
+        let w2 = load_u64(b, 8);
+        let w3 = load_u64(b, 12);
+        s0 += f.pf_raw_64(w0 as u32) + f.pf_raw_64(w1 as u32);
+        s1 += f.pf_raw_64((w0 >> 16) as u32) + f.pf_raw_64((w1 >> 16) as u32);
+        s0 += f.pf_raw_64(w2 as u32) + f.pf_raw_64(w3 as u32);
+        s1 += f.pf_raw_64((w2 >> 16) as u32) + f.pf_raw_64((w3 >> 16) as u32);
         pairs += 8;
         b = &b[16..];
     }
     while let Some(w) = b.first_chunk::<4>() {
-        sum += f.pf_raw_64(u32::from_le_bytes(*w));
+        s0 += f.pf_raw_64(u32::from_le_bytes(*w));
         pairs += 1;
         b = &b[2..];
     }
-    sum - 128 * pairs
+    s0 + s1 - 128 * pairs
 }
 
 #[inline(always)]
@@ -1110,7 +1176,7 @@ fn score_short_fallback(
     e: usize,
     n: usize,
     f: &FamTables<'_>,
-    tri: &[u8; S3],
+    #[cfg(feature = "v3")] tri: &[u8; S3],
 ) -> i64 {
     let len = e - s;
     let win = &pad[s + 7..e + 10];
@@ -1123,12 +1189,26 @@ fn score_short_fallback(
     let mut interior_pair = 0i64;
     for w in win[..len + 2].windows(4) {
         let x = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-        acc += f.ft_res_64(x, tri);
+        #[cfg(feature = "v3")]
+        {
+            acc += f.ft_res_64(x, tri);
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            acc += f.ft_res_64(x);
+        }
         interior_pair += i64::from(f.pair[((x >> 8) & 0xffff) as usize]);
     }
     let last = &win[len - 1..len + 3];
     let x_last = u32::from_le_bytes([last[0], last[1], last[2], last[3]]);
-    acc += f.ft_res_64(x_last, tri);
+    #[cfg(feature = "v3")]
+    {
+        acc += f.ft_res_64(x_last, tri);
+    }
+    #[cfg(not(feature = "v3"))]
+    {
+        acc += f.ft_res_64(x_last);
+    }
     acc + (interior_pair << 1)
 }
 
@@ -1163,83 +1243,150 @@ fn score_short_segment(
 
 #[cfg(not(feature = "v3"))]
 #[inline(always)]
-fn score_short_segment(
-    pad: &[u8],
-    s: usize,
-    e: usize,
-    n: usize,
-    f: &FamTables<'_>,
-    tri: &[u8; S3],
-) -> i64 {
+fn score_short_segment(pad: &[u8], s: usize, e: usize, n: usize, f: &FamTables<'_>) -> i64 {
     if e - s <= 16
         && let Some((_, _, u_cnt)) = FamTables::probe_word_quad(FamTables::word_hash(pad, s, e))
         && u_cnt != 0
     {
         return i64::from(u_cnt) * 128;
     }
-    score_short_fallback(pad, s, e, n, f, tri)
+    score_short_fallback(pad, s, e, n, f)
 }
 
-/// Score `<=128`-byte strings using 4-way SWAR `Words128K` space-delimited lookup
-/// (with inline single-`u64` Universal counts) and dual-alignment `Pair2 + Four64 + ShortTri32` fallback.
+/// Score `<=128`-byte (or `<=256`-byte in `Mode::Balanced`) strings using 4-way SWAR
+/// `Words128K` space-delimited lookup (with inline single-`u64` Universal counts) and
+/// dual-alignment `Pair2 + Four64 + ShortTri32` fallback.
 #[inline]
 fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
     let n = b.len();
-    let mut pad = [255u8; SHORT + 16];
-    pad[8..8 + n].copy_from_slice(b);
+    #[cfg(feature = "v3")]
     let tri = f.tri();
     #[cfg(feature = "v3")]
     let words = f.words();
     let mut start = 0usize;
     let mut sum = 0i64;
-    let mut mask0 = (spaces(load_u64(&pad, 8))
-        | (spaces(load_u64(&pad, 16)) << 8)
-        | (spaces(load_u64(&pad, 24)) << 16)
-        | (spaces(load_u64(&pad, 32)) << 24))
-        & !1;
-    if n > 32 {
-        mask0 |= (spaces(load_u64(&pad, 40)) << 32)
-            | (spaces(load_u64(&pad, 48)) << 40)
-            | (spaces(load_u64(&pad, 56)) << 48)
-            | (spaces(load_u64(&pad, 64)) << 56);
-    }
-    while mask0 != 0 {
-        let end = mask0.trailing_zeros() as usize;
-        mask0 &= mask0 - 1;
-        #[cfg(feature = "v3")]
-        {
-            sum += score_short_segment(&pad, start, end, n, f, tri, words);
-        }
-        #[cfg(not(feature = "v3"))]
-        {
-            sum += score_short_segment(&pad, start, end, n, f, tri);
-        }
-        start = end;
-    }
-    if n > 64 {
-        let mut mask1 = spaces(load_u64(&pad, 72))
-            | (spaces(load_u64(&pad, 80)) << 8)
-            | (spaces(load_u64(&pad, 88)) << 16)
-            | (spaces(load_u64(&pad, 96)) << 24);
-        if n > 96 {
-            mask1 |= (spaces(load_u64(&pad, 104)) << 32)
-                | (spaces(load_u64(&pad, 112)) << 40)
-                | (spaces(load_u64(&pad, 120)) << 48)
-                | (spaces(load_u64(&pad, 128)) << 56);
-        }
-        while mask1 != 0 {
-            let end = 64 + mask1.trailing_zeros() as usize;
-            mask1 &= mask1 - 1;
+    if n <= 32 {
+        let mut pad = [255u8; 48];
+        pad[8..8 + n].copy_from_slice(b);
+        let mut mask0 = (spaces(load_u64(&pad, 8))
+            | (spaces(load_u64(&pad, 16)) << 8)
+            | (spaces(load_u64(&pad, 24)) << 16)
+            | (spaces(load_u64(&pad, 32)) << 24))
+            & !1;
+        while mask0 != 0 {
+            let end = mask0.trailing_zeros() as usize;
+            mask0 &= mask0 - 1;
             #[cfg(feature = "v3")]
             {
                 sum += score_short_segment(&pad, start, end, n, f, tri, words);
             }
             #[cfg(not(feature = "v3"))]
             {
-                sum += score_short_segment(&pad, start, end, n, f, tri);
+                sum += score_short_segment(&pad, start, end, n, f);
             }
             start = end;
         }
+        #[cfg(feature = "v3")]
+        {
+            sum += score_short_segment(&pad, start, n, n, f, tri, words);
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            sum += score_short_segment(&pad, start, n, n, f);
+        }
+        return ((sum + 64) >> 7).clamp(1, n as i64) as u64;
+    }
+    if n <= SHORT {
+        let mut pad = [255u8; SHORT + 16];
+        pad[8..8 + n].copy_from_slice(b);
+        let mut mask0 = (spaces(load_u64(&pad, 8))
+            | (spaces(load_u64(&pad, 16)) << 8)
+            | (spaces(load_u64(&pad, 24)) << 16)
+            | (spaces(load_u64(&pad, 32)) << 24)
+            | (spaces(load_u64(&pad, 40)) << 32)
+            | (spaces(load_u64(&pad, 48)) << 40)
+            | (spaces(load_u64(&pad, 56)) << 48)
+            | (spaces(load_u64(&pad, 64)) << 56))
+            & !1;
+        while mask0 != 0 {
+            let end = mask0.trailing_zeros() as usize;
+            mask0 &= mask0 - 1;
+            #[cfg(feature = "v3")]
+            {
+                sum += score_short_segment(&pad, start, end, n, f, tri, words);
+            }
+            #[cfg(not(feature = "v3"))]
+            {
+                sum += score_short_segment(&pad, start, end, n, f);
+            }
+            start = end;
+        }
+        if n > 64 {
+            let mut mask1 = spaces(load_u64(&pad, 72))
+                | (spaces(load_u64(&pad, 80)) << 8)
+                | (spaces(load_u64(&pad, 88)) << 16)
+                | (spaces(load_u64(&pad, 96)) << 24);
+            if n > 96 {
+                mask1 |= (spaces(load_u64(&pad, 104)) << 32)
+                    | (spaces(load_u64(&pad, 112)) << 40)
+                    | (spaces(load_u64(&pad, 120)) << 48)
+                    | (spaces(load_u64(&pad, 128)) << 56);
+            }
+            while mask1 != 0 {
+                let end = 64 + mask1.trailing_zeros() as usize;
+                mask1 &= mask1 - 1;
+                #[cfg(feature = "v3")]
+                {
+                    sum += score_short_segment(&pad, start, end, n, f, tri, words);
+                }
+                #[cfg(not(feature = "v3"))]
+                {
+                    sum += score_short_segment(&pad, start, end, n, f);
+                }
+                start = end;
+            }
+        }
+        #[cfg(feature = "v3")]
+        {
+            sum += score_short_segment(&pad, start, n, n, f, tri, words);
+        }
+        #[cfg(not(feature = "v3"))]
+        {
+            sum += score_short_segment(&pad, start, n, n, f);
+        }
+        return ((sum + 64) >> 7).clamp(1, n as i64) as u64;
+    }
+    let mut pad = [255u8; SHORT_BALANCED + 16];
+    pad[8..8 + n].copy_from_slice(b);
+    let mut off = 0usize;
+    while off < n {
+        let mut mask = spaces(load_u64(&pad, 8 + off))
+            | (spaces(load_u64(&pad, 16 + off)) << 8)
+            | (spaces(load_u64(&pad, 24 + off)) << 16)
+            | (spaces(load_u64(&pad, 32 + off)) << 24);
+        if n > off + 32 {
+            mask |= (spaces(load_u64(&pad, 40 + off)) << 32)
+                | (spaces(load_u64(&pad, 48 + off)) << 40)
+                | (spaces(load_u64(&pad, 56 + off)) << 48)
+                | (spaces(load_u64(&pad, 64 + off)) << 56);
+        }
+        if off == 0 {
+            mask &= !1;
+        }
+        while mask != 0 {
+            let end = off + mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            #[cfg(feature = "v3")]
+            {
+                sum += score_short_segment(&pad, start, end, n, f, tri, words);
+            }
+            #[cfg(not(feature = "v3"))]
+            {
+                sum += score_short_segment(&pad, start, end, n, f);
+            }
+            start = end;
+        }
+        off += 64;
     }
     #[cfg(feature = "v3")]
     {
@@ -1247,43 +1394,48 @@ fn score_short_words(b: &[u8], f: &FamTables<'_>) -> u64 {
     }
     #[cfg(not(feature = "v3"))]
     {
-        sum += score_short_segment(&pad, start, n, n, f, tri);
+        sum += score_short_segment(&pad, start, n, n, f);
     }
     ((sum + 64) >> 7).clamp(1, n as i64) as u64
 }
 
-/// Score `129..=512`-byte strings unsampled with `Pair2 + Four64 + ShortTri32`.
+/// Score `129..=512`-byte (or `257..=512`-byte in `Mode::Balanced`) strings unsampled
+/// with `Pair2 + Four64 + ShortTri32`.
 #[inline]
 fn score_medium_pft(b: &[u8], f: &FamTables<'_>) -> u64 {
     let n = b.len();
+    #[cfg(feature = "v3")]
     let tri = f.tri();
     let at = |i: usize| b.get(i).copied().unwrap_or(255);
-    let mut sum = f.pft_raw_64(u32::from_le_bytes([255, b[0], at(1), at(2)]), tri);
+    #[cfg(feature = "v3")]
+    let pft = |x: u32| f.pft_raw_64(x, tri);
+    #[cfg(not(feature = "v3"))]
+    let pft = |x: u32| f.pft_raw_64(x);
+    let mut s0 = pft(u32::from_le_bytes([255, b[0], at(1), at(2)]));
+    let mut s1 = 0i64;
     let mut count = 1i64;
     let mut s = &b[1..];
     while s.len() >= 12 {
         let w0 = load_u64(s, 0);
         let w1 = load_u64(s, 4);
-        sum += f.pft_raw_64(w0 as u32, tri)
-            + f.pft_raw_64((w0 >> 16) as u32, tri)
-            + f.pft_raw_64(w1 as u32, tri)
-            + f.pft_raw_64((w1 >> 16) as u32, tri);
+        s0 += pft(w0 as u32) + pft(w1 as u32);
+        s1 += pft((w0 >> 16) as u32) + pft((w1 >> 16) as u32);
         count += 4;
         s = &s[8..];
     }
     while let Some(w) = s.first_chunk::<4>() {
-        sum += f.pft_raw_64(u32::from_le_bytes(*w), tri);
+        s0 += pft(u32::from_le_bytes(*w));
         count += 1;
         s = &s[2..];
     }
     let mut i = (count as usize) * 2;
     while i < n {
         let x = u32::from_le_bytes([b[i - 1], b[i], at(i + 1), at(i + 2)]);
-        sum += f.pft_raw_64(x, tri);
+        s0 += pft(x);
         count += 1;
         i += 2;
     }
-    finish64(sum - 128 * count, n)
+    finish64(s0 + s1 - 128 * count, n)
 }
 
 #[inline(always)]
@@ -1563,7 +1715,8 @@ fn score_main(text: &str, profile: Profile, f: &FamTables<'_>, balanced: bool) -
         if let Some(r) = run_candidate(b, profile).filter(|r| r.matches(b)) {
             return run_for_profile(r, profile, f, n);
         }
-        if n <= SHORT {
+        let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+        if n <= short_cap {
             return score_short_words(b, f);
         }
         if n <= MEDIUM_TRI {
@@ -1786,7 +1939,7 @@ mod range_kernel {
     #[inline]
     fn range_short_words(b: &[u8], rt: &RangeTables<'_>) -> [u64; RANGE_LANES] {
         let n = b.len();
-        let mut pad = [255u8; SHORT + 16];
+        let mut pad = [255u8; SHORT_BALANCED + 16];
         pad[8..8 + n].copy_from_slice(b);
         let tri_rows = TRIS.0.as_chunks::<S3>().0;
         let tris: [&[u8; S3]; RANGE_LANES] = core::array::from_fn(|k| &tri_rows[RANGE_IDX[k]]);
@@ -1867,40 +2020,28 @@ mod range_kernel {
         };
 
         let mut start = 0usize;
-        let mut mask0 = (spaces(load_u64(&pad, 8))
-            | (spaces(load_u64(&pad, 16)) << 8)
-            | (spaces(load_u64(&pad, 24)) << 16)
-            | (spaces(load_u64(&pad, 32)) << 24))
-            & !1;
-        if n > 32 {
-            mask0 |= (spaces(load_u64(&pad, 40)) << 32)
-                | (spaces(load_u64(&pad, 48)) << 40)
-                | (spaces(load_u64(&pad, 56)) << 48)
-                | (spaces(load_u64(&pad, 64)) << 56);
-        }
-        while mask0 != 0 {
-            let end = mask0.trailing_zeros() as usize;
-            mask0 &= mask0 - 1;
-            seg(start, end);
-            start = end;
-        }
-        if n > 64 {
-            let mut mask1 = spaces(load_u64(&pad, 72))
-                | (spaces(load_u64(&pad, 80)) << 8)
-                | (spaces(load_u64(&pad, 88)) << 16)
-                | (spaces(load_u64(&pad, 96)) << 24);
-            if n > 96 {
-                mask1 |= (spaces(load_u64(&pad, 104)) << 32)
-                    | (spaces(load_u64(&pad, 112)) << 40)
-                    | (spaces(load_u64(&pad, 120)) << 48)
-                    | (spaces(load_u64(&pad, 128)) << 56);
+        let mut off = 0usize;
+        while off < n {
+            let mut mask = spaces(load_u64(&pad, 8 + off))
+                | (spaces(load_u64(&pad, 16 + off)) << 8)
+                | (spaces(load_u64(&pad, 24 + off)) << 16)
+                | (spaces(load_u64(&pad, 32 + off)) << 24);
+            if n > off + 32 {
+                mask |= (spaces(load_u64(&pad, 40 + off)) << 32)
+                    | (spaces(load_u64(&pad, 48 + off)) << 40)
+                    | (spaces(load_u64(&pad, 56 + off)) << 48)
+                    | (spaces(load_u64(&pad, 64 + off)) << 56);
             }
-            while mask1 != 0 {
-                let end = 64 + mask1.trailing_zeros() as usize;
-                mask1 &= mask1 - 1;
+            if off == 0 {
+                mask &= !1;
+            }
+            while mask != 0 {
+                let end = off + mask.trailing_zeros() as usize;
+                mask &= mask - 1;
                 seg(start, end);
                 start = end;
             }
+            off += 64;
         }
         seg(start, n);
         core::array::from_fn(|k| ((sums[k] + 64) >> 7).clamp(1, n as i64) as u64)
@@ -2320,7 +2461,8 @@ mod range_kernel {
             if let Some(r) = Run::candidate(b).filter(|r| r.matches(b)) {
                 return range_run_all(r, n);
             }
-            if n <= SHORT {
+            let short_cap = if balanced { SHORT_BALANCED } else { SHORT };
+            if n <= short_cap {
                 return range_short_words(b, &rt);
             }
             if n <= MEDIUM_TRI {
@@ -3297,6 +3439,9 @@ impl Fragment {
 /// grouped by center-byte parity `((j + 1) & 1)`:
 /// `acc[0]` holds even-centered windows (`i = 2, 4, ... <= n - 3`),
 /// `acc[1]` holds odd-centered windows (`i = 1, 3, ... <= n - 3`).
+///
+/// Deduplicates overlapping `Pair2` lookups across adjacent parities (cutting
+/// `Pair2` loads in half: 8 instead of 16 per 8 bytes, 100% bit-exact).
 fn score_both_parities(b: &[u8], f: &FamTables<'_>) -> [i128; 2] {
     const BLOCK: usize = 1 << 20;
     let count = b.len() - 3;
@@ -3304,27 +3449,63 @@ fn score_both_parities(b: &[u8], f: &FamTables<'_>) -> [i128; 2] {
     let mut start = 0;
     while start < count {
         let stop = (start + BLOCK).min(count);
-        let mut s = [0i64; 2];
-        let mut n_p = [0i64; 2];
+        let mut s0 = 0i64;
+        let mut s1 = 0i64;
+        let mut n0 = 0i64;
+        let mut n1 = 0i64;
         let mut j = start;
-        while j + 8 <= stop {
-            for k in 0..8 {
-                let p = j + k;
-                let x = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
-                let par = (p + 1) & 1;
-                s[par] += f.pf_raw_64(x);
-                n_p[par] += 1;
+        if j + 8 <= stop {
+            let mut p0 = i64::from(f.pair[u16::from_le_bytes([b[j], b[j + 1]]) as usize]);
+            while j + 8 <= stop {
+                let w0 = load_u64(b, j);
+                let w1 = load_u64(b, j + 3);
+                let x0 = w0 as u32;
+                let x1 = (w0 >> 8) as u32;
+                let x2 = (w0 >> 16) as u32;
+                let x3 = (w0 >> 24) as u32;
+                let x4 = (w0 >> 32) as u32;
+                let x5 = (w1 >> 16) as u32;
+                let x6 = (w1 >> 24) as u32;
+                let x7 = (w1 >> 32) as u32;
+                let p1 = i64::from(f.pair[(x1 & 0xffff) as usize]);
+                let p2 = i64::from(f.pair[(x2 & 0xffff) as usize]);
+                let p3 = i64::from(f.pair[(x3 & 0xffff) as usize]);
+                let p4 = i64::from(f.pair[(x4 & 0xffff) as usize]);
+                let p5 = i64::from(f.pair[(x5 & 0xffff) as usize]);
+                let p6 = i64::from(f.pair[(x6 & 0xffff) as usize]);
+                let p7 = i64::from(f.pair[(x7 & 0xffff) as usize]);
+                let p8 = i64::from(f.pair[((x7 >> 8) & 0xffff) as usize]);
+                let mid = (p1 + p2) + (p3 + p4) + (p5 + p6) + p7;
+                s1 += p0
+                    + mid
+                    + f.four_res_64(x0)
+                    + f.four_res_64(x2)
+                    + f.four_res_64(x4)
+                    + f.four_res_64(x6);
+                s0 += p8
+                    + mid
+                    + f.four_res_64(x1)
+                    + f.four_res_64(x3)
+                    + f.four_res_64(x5)
+                    + f.four_res_64(x7);
+                p0 = p8;
+                n0 += 4;
+                n1 += 4;
+                j += 8;
             }
-            j += 8;
         }
         for p in j..stop {
             let x = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
-            let par = (p + 1) & 1;
-            s[par] += f.pf_raw_64(x);
-            n_p[par] += 1;
+            if ((p + 1) & 1) == 0 {
+                s0 += f.pf_raw_64(x);
+                n0 += 1;
+            } else {
+                s1 += f.pf_raw_64(x);
+                n1 += 1;
+            }
         }
-        acc[0] += i128::from(s[0] - 128 * n_p[0]);
-        acc[1] += i128::from(s[1] - 128 * n_p[1]);
+        acc[0] += i128::from(s0 - 128 * n0);
+        acc[1] += i128::from(s1 - 128 * n1);
         start = stop;
     }
     acc

@@ -184,8 +184,10 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
     let word_tags13 = &shared[pos..pos + sw * 2];
     pos += sw * 2;
     assert_eq!(pos, shared.len());
-    fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
-    fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
+    if all_families {
+        fs::write(out.join("v3_four_tags.bin"), four_tags).unwrap();
+        fs::write(out.join("v3_tri_tags.bin"), tri_tags).unwrap();
+    }
 
     let fam_raw = fs::read("src/v3/families.bin").expect("missing src/v3/families.bin");
     assert_eq!(&fam_raw[..4], b"TLV3");
@@ -255,18 +257,7 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
         }
     }
 
-    // Lay out Pair(64K) + Four(64K) contiguously per family (128 KiB/fam) for L2 locality.
-    let mut fams = Vec::with_capacity(if all_families {
-        (profiles + 1) * (PAIRS + s4)
-    } else {
-        PAIRS + s4
-    });
-    if all_families {
-        for fi in 0..profiles {
-            fams.extend_from_slice(&pairs[fi]);
-            fams.extend_from_slice(&fours[fi]);
-        }
-    }
+    // Derive Universal row 26 Pair2, Four64, and ShortTri32 tables.
     let mut u_pairs = vec![0u8; PAIRS];
     for i in 0..PAIRS {
         let mut vals = [0i32; 10];
@@ -283,21 +274,6 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
         }
         u_fours[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
     }
-    fams.extend_from_slice(&u_pairs);
-    fams.extend_from_slice(&u_fours);
-    fs::write(out.join("v3_fams.bin"), &fams).unwrap();
-
-    // Lay out ShortTri32 (32 KiB/fam) + Universal row 26.
-    let mut tris_all = Vec::with_capacity(if all_families {
-        (profiles + 1) * s3
-    } else {
-        s3
-    });
-    if all_families {
-        for row in &tris {
-            tris_all.extend_from_slice(row);
-        }
-    }
     let mut u_tris = vec![0u8; s3];
     for i in 0..s3 {
         let mut vals = [0i32; 10];
@@ -306,8 +282,43 @@ fn expand_v3(out: &std::path::Path, profiles: usize, all_families: bool) {
         }
         u_tris[i] = (median10(vals).clamp(-128, 127) as i8) as u8;
     }
-    tris_all.extend_from_slice(&u_tris);
-    fs::write(out.join("v3_tris.bin"), &tris_all).unwrap();
+
+    if all_families {
+        // Lay out Pair(64K) + Four(64K) contiguously per family (128 KiB/fam) for L2 locality.
+        let mut fams = Vec::with_capacity((profiles + 1) * (PAIRS + s4));
+        for fi in 0..profiles {
+            fams.extend_from_slice(&pairs[fi]);
+            fams.extend_from_slice(&fours[fi]);
+        }
+        fams.extend_from_slice(&u_pairs);
+        fams.extend_from_slice(&u_fours);
+        fs::write(out.join("v3_fams.bin"), &fams).unwrap();
+
+        // Lay out ShortTri32 (32 KiB/fam) + Universal row 26.
+        let mut tris_all = Vec::with_capacity((profiles + 1) * s3);
+        for row in &tris {
+            tris_all.extend_from_slice(row);
+        }
+        tris_all.extend_from_slice(&u_tris);
+        fs::write(out.join("v3_tris.bin"), &tris_all).unwrap();
+    } else {
+        // Under `universal-only`, interleave `(tag8, val_i8)` as little-endian u16 pairs
+        // for BOTH Four64 (128 KiB) and ShortTri32 (64 KiB): zero extra bytes, 100% bit-exact,
+        // and halves random cache-line fetches across every scoring path!
+        fs::write(out.join("v3_u_pair.bin"), &u_pairs).unwrap();
+        let mut u_four_inter = Vec::with_capacity(s4 * 2);
+        for (&tg, &val) in four_tags.iter().zip(&u_fours) {
+            u_four_inter.push(tg);
+            u_four_inter.push(val);
+        }
+        fs::write(out.join("v3_u_four.bin"), &u_four_inter).unwrap();
+        let mut u_tri_inter = Vec::with_capacity(s3 * 2);
+        for (&tg, &val) in tri_tags.iter().zip(&u_tris) {
+            u_tri_inter.push(tg);
+            u_tri_inter.push(val);
+        }
+        fs::write(out.join("v3_u_tri.bin"), &u_tri_inter).unwrap();
+    }
 
     // Build 4-way SWAR single-u64 inline word table (256 KiB): each 16-bit lane packs
     // `(tag13 << 3) | u_cnt`, where `u_cnt` is the 3-bit Universal frontier median
