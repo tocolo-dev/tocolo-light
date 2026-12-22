@@ -317,6 +317,7 @@ const MEDIA_MODELS: &[(&str, &str, bool, Profile)] = {
         ("gpt-6.2-astra-healthcare", "openai", false, Gpt6),
         ("gpt-6.2-sol", "openai", false, Gpt6),
         ("gpt-6.2-sol-healthcare", "openai", false, Gpt6),
+        ("gpt-6.3-astra", "openai", false, Gpt6),
         (
             "llama-4-maverick-17b-128e-instruct",
             "meta-llama",
@@ -724,10 +725,72 @@ mod tests {
         assert_eq!(Profile::new("Qwen/Qwen3.5-27B"), Ok(Qwen));
         assert_eq!(Profile::new("qwen3.5-27b"), Err(Error::Unsupported));
         // Bedrock Llama 4 IDs resolve without a slash prefix.
+        assert_eq!(Profile::new("gpt-6.3-astra"), Ok(Gpt6));
+        assert_eq!(Profile::new("openai/gpt-6.3-astra"), Ok(Gpt6));
         assert_eq!(
             Profile::new("meta.llama4-scout-17b-instruct-v1:0"),
             Ok(Llama4)
         );
+    }
+
+    #[test]
+    fn exhaustive_boundary_matrix_never_panics_or_overflows() {
+        let details = [Auto, Low, Medium, High, Original];
+        let dims = [
+            (0, 0),
+            (0, 1),
+            (1, 0),
+            (1, 1),
+            (1, u32::MAX),
+            (u32::MAX, 1),
+            (u32::MAX, u32::MAX),
+            (65535, 65535),
+            (65536, 65536),
+            (200, 1),
+            (201, 1),
+        ];
+        for idx in 0..PROFILE_NAMES.len() as u8 {
+            let p = Profile::from_index(idx).unwrap();
+            for &detail in &details {
+                for &(width, height) in &dims {
+                    if let Ok(c) = p.count(Image {
+                        width,
+                        height,
+                        detail,
+                    }) {
+                        assert!(c.total().is_ok());
+                    }
+                }
+                for &millis in &[0u64, 1, 999, 1000, 1001, u64::MAX] {
+                    for soundtrack in [false, true] {
+                        if let Ok(c) = p.count(Video {
+                            width: 1920,
+                            height: 1080,
+                            detail,
+                            millis,
+                            soundtrack,
+                        }) {
+                            assert!(c.total().is_ok());
+                        }
+                    }
+                }
+            }
+            for &(frames, rate) in &[
+                (0u64, 0u32),
+                (0, 16_000),
+                (1, 16_000),
+                (160, 16_000),
+                (161, 16_000),
+                (480_000, 16_000),
+                (480_001, 16_000),
+                (u64::MAX, 1),
+                (u64::MAX, u32::MAX),
+            ] {
+                if let Ok(c) = p.count(Audio { frames, rate }) {
+                    assert!(c.total().is_ok());
+                }
+            }
+        }
     }
 
     #[test]

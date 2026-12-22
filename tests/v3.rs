@@ -1886,3 +1886,117 @@ fn wave10_crlf_paragraph_chunks_raw_invariants_and_extreme_budgets() {
         );
     }
 }
+
+#[test]
+fn wave18_core_numeric_invariants_and_adversarial_unicode_stress() {
+    use tocolo_light::media::{Detail, Part, Profile as MediaProfile};
+    use tocolo_light::{Message, Tool};
+
+    // 1. Every single 1-byte ASCII scalar + multi-byte / ZWJ / combining / max-scalar / huge runs
+    // must satisfy 1 <= tokens(s) <= s.len() across all 27 profiles x all 5 modes.
+    let mut samples: Vec<String> = (0u8..=127u8).map(|b| String::from(b as char)).collect();
+    samples.extend([
+        String::new(),
+        "é".to_owned(),
+        "ж".to_owned(),
+        "م".to_owned(),
+        "中".to_owned(),
+        "한".to_owned(),
+        "\u{200D}".to_owned(),
+        "\u{FE0F}".to_owned(),
+        "\u{0301}".to_owned(),
+        "🚀".to_owned(),
+        "𐍈".to_owned(),
+        "\u{10FFFF}".to_owned(),
+        "e\u{0301}\u{0302}\u{0303}".to_owned(),
+        "👨‍👩‍👧‍👦🇺🇸🇯🇵".to_owned(),
+        "a".repeat(100_000),
+        "0".repeat(100_000),
+        "中".repeat(35_000),
+        "🚀".repeat(26_000),
+        "\r\n".repeat(50_000),
+    ]);
+    let modes = [
+        Mode::Tiny,
+        Mode::Fast,
+        Mode::Selective,
+        Mode::Balanced,
+        Mode::Full,
+    ];
+    for idx in 0..=26u8 {
+        let prof = Profile::from_index(idx).unwrap();
+        for mode in modes {
+            let est = Estimator::from_profile(prof).with_mode(mode);
+            for s in &samples {
+                let tok = est.tokens(s);
+                if s.is_empty() {
+                    assert_eq!(tok, 0);
+                } else {
+                    assert!(
+                        tok >= 1 && tok <= s.len() as u64,
+                        "invariant violated for prof={} mode={:?} len={} tok={}",
+                        prof.name(),
+                        mode,
+                        s.len(),
+                        tok
+                    );
+                }
+            }
+        }
+    }
+    // 2. tokens_range invariants on all adversarial inputs.
+    for s in &samples {
+        let r = tocolo_light::tokens_range(s);
+        assert!(r.low <= r.median && r.median <= r.high && r.high <= s.len() as u64);
+    }
+    // 3. Stream, ByteStream, and Fragment exact agreement on combining/ZWJ/max-scalar/CRLF.
+    let exotic = "e\u{0301}\u{0302}👨‍👩‍👧‍👦\r\n\r\n\u{10FFFF}🇺🇸🇯🇵\u{200D}中文🚀";
+    let est = Estimator::new("gpt-4o").unwrap().with_mode(Mode::Full);
+    let expected = est.tokens(exotic);
+    let mut bs = est.byte_stream();
+    for &b in exotic.as_bytes() {
+        bs.push_bytes(&[b]).unwrap();
+    }
+    assert_eq!(bs.finish().unwrap(), expected);
+    let mid = exotic.floor_char_boundary(exotic.len() / 2);
+    let mut st = est.stream();
+    st.push(&exotic[..mid]).unwrap();
+    assert_eq!(st.push(&exotic[mid..]).unwrap(), expected);
+    assert_eq!(
+        est.prepare(&exotic[..mid])
+            .join(est.prepare(&exotic[mid..]))
+            .unwrap()
+            .tokens(),
+        expected
+    );
+    // 4. request_tokens with chat + tools + media (including missing media_profile & overflow).
+    let msgs = [Message::new("user", "Describe these images.")];
+    let tools = [Tool::new("tag", "Tag image", r#"{"type":"object"}"#)];
+    let mp = MediaProfile::new("gpt-6.3-astra").unwrap();
+    let img = Part::Image {
+        width: 2048,
+        height: 2048,
+        detail: Detail::High,
+    };
+    let req_ok = est
+        .request_tokens(msgs, tools, Some(mp), [img, img])
+        .unwrap();
+    assert_eq!(
+        req_ok,
+        est.chat_tokens(msgs) + est.tools_tokens(tools) + 6000
+    );
+    assert!(est.request_tokens(msgs, tools, None, [img]).is_err());
+    let gem = MediaProfile::new("google/gemini-3-flash-preview").unwrap();
+    assert!(
+        est.request_tokens(
+            msgs,
+            tools,
+            Some(gem),
+            [Part::Audio {
+                frames: u64::MAX,
+                rate: 1
+            }]
+        )
+        .is_err()
+    );
+}
