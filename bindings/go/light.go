@@ -199,8 +199,33 @@ func (e Estimator) TruncateAt(text string, maxTokens uint64, boundary SplitBound
 
 // Chunks splits text into non-overlapping slices each fitting within maxTokens.
 func (e Estimator) Chunks(text string, maxTokens uint64, boundary SplitBoundary) ([]string, error) {
+	return e.ChunksWith(text, maxTokens, 0, boundary)
+}
+
+// ChunksWith splits text into boundary-aware slices with optional token overlap.
+func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boundary SplitBoundary) ([]string, error) {
 	if maxTokens == 0 || len(text) == 0 {
 		return nil, nil
+	}
+	effOverlap := overlapTokens
+	if effOverlap >= maxTokens {
+		effOverlap = maxTokens - 1
+	}
+	charLen := func(s string) int {
+		lead := s[0]
+		w := 4
+		switch {
+		case lead < 0x80:
+			w = 1
+		case lead < 0xe0:
+			w = 2
+		case lead < 0xf0:
+			w = 3
+		}
+		if w > len(s) {
+			return len(s)
+		}
+		return w
 	}
 	var out []string
 	pos := 0
@@ -212,24 +237,28 @@ func (e Estimator) Chunks(text string, maxTokens uint64, boundary SplitBoundary)
 		}
 		cut := len(piece)
 		if cut == 0 {
-			lead := rem[0]
-			switch {
-			case lead < 0x80:
-				cut = 1
-			case lead < 0xe0:
-				cut = 2
-			case lead < 0xf0:
-				cut = 3
-			default:
-				cut = 4
-			}
-			if cut > len(rem) {
-				cut = len(rem)
-			}
+			cut = charLen(rem)
 			piece = rem[:cut]
 		}
 		out = append(out, piece)
-		pos += cut
+		if pos+cut >= len(text) {
+			break
+		}
+		step := cut
+		if effOverlap > 0 {
+			adv, err := e.TruncateAt(piece, maxTokens-effOverlap, boundary)
+			if err != nil {
+				return nil, err
+			}
+			step = len(adv)
+			if step == 0 {
+				step = charLen(piece)
+			}
+			if step > cut {
+				step = cut
+			}
+		}
+		pos += step
 	}
 	return out, nil
 }

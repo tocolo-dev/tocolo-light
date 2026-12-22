@@ -96,7 +96,15 @@ def native(cwd):
 
 
 def main():
+    import gzip
+
     os.environ.pop("TOCOLO_LIGHT_LIBRARY", None)
+    u_wasm = DIST / f"tocolo-light-universal-{VERSION}.wasm"
+    if u_wasm.exists():
+        raw = u_wasm.read_bytes()
+        gz = gzip.compress(raw, 9)
+        assert len(raw) < 1024 * 1024, f"universal WASM raw {len(raw)} >= 1 MiB"
+        assert len(gz) < 1024 * 1024, f"universal WASM gz {len(gz)} >= 1 MiB"
     wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{host_tag()}.whl"
     tarball = DIST / f"tocolo-light-{VERSION}.tgz"
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:

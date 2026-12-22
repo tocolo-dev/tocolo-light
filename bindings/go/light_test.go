@@ -212,6 +212,10 @@ func TestUnified(t *testing.T) {
 	if err != nil || len(cks) < 2 {
 		t.Fatalf("Chunks: %v %v", cks, err)
 	}
+	ovCks, err := e.ChunksWith("one two three four five six seven eight nine ten eleven twelve", 4, 2, SplitWord)
+	if err != nil || len(ovCks) <= len(cks) {
+		t.Fatalf("ChunksWith overlap: %v %v", ovCks, err)
+	}
 	batch, err := e.TokensBatch([]string{"hello", "world"})
 	if err != nil || len(batch) != 2 || batch[0] == 0 || batch[1] == 0 {
 		t.Fatalf("TokensBatch: %v %v", batch, err)

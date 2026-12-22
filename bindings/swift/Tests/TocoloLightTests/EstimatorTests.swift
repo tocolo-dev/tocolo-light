@@ -98,6 +98,8 @@ final class EstimatorTests: XCTestCase {
         XCTAssertFalse(wt.isEmpty)
         let cks = try o.chunks("one two three four five six seven eight nine ten", maxTokens: 4, boundary: .word)
         XCTAssertGreaterThanOrEqual(cks.count, 2)
+        let ovCks = try o.chunks("one two three four five six seven eight nine ten", maxTokens: 4, overlapTokens: 2, boundary: .word)
+        XCTAssertGreaterThan(ovCks.count, cks.count)
         let batch = try o.tokensBatch(["hello", "world"])
         XCTAssertEqual(batch.count, 2)
         XCTAssertGreaterThan(batch[0], 0)

@@ -102,20 +102,31 @@ public:
     }
     std::vector<std::string_view> chunks(
         std::string_view text, uint64_t max_tokens,
-        SplitBoundary boundary = SplitBoundary::char_boundary) const {
+        SplitBoundary boundary = SplitBoundary::char_boundary,
+        uint64_t overlap_tokens = 0) const {
         std::vector<std::string_view> out;
         if (max_tokens == 0 || text.empty()) return out;
+        uint64_t eff_overlap = overlap_tokens < max_tokens ? overlap_tokens : max_tokens - 1;
         size_t pos = 0;
         while (pos < text.size()) {
             std::string_view rem = text.substr(pos);
             size_t cut = truncate(rem, max_tokens, boundary).size();
-            if (cut == 0) {
-                uint8_t lead = static_cast<uint8_t>(rem[0]);
-                cut = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
-                if (cut > rem.size()) cut = rem.size();
+            auto char_len = [](std::string_view s) -> size_t {
+                uint8_t lead = static_cast<uint8_t>(s[0]);
+                size_t w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                return w > s.size() ? s.size() : w;
+            };
+            if (cut == 0) cut = char_len(rem);
+            std::string_view piece = rem.substr(0, cut);
+            out.push_back(piece);
+            if (pos + cut >= text.size()) break;
+            size_t step = cut;
+            if (eff_overlap > 0) {
+                step = truncate(piece, max_tokens - eff_overlap, boundary).size();
+                if (step == 0) step = char_len(piece);
+                if (step > cut) step = cut;
             }
-            out.push_back(rem.substr(0, cut));
-            pos += cut;
+            pos += step;
         }
         return out;
     }

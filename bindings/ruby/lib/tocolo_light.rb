@@ -251,21 +251,33 @@ module TocoloLight
       bytes.byteslice(0, cut).force_encoding(Encoding::UTF_8)
     end
 
-    def chunks(text, max_tokens, boundary: :char)
+    def chunks(text, max_tokens, overlap_tokens: 0, boundary: :char)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
+      raise ArgumentError, "overlap_tokens must be non-negative" unless overlap_tokens.is_a?(Integer) && overlap_tokens >= 0
       return [] if max_tokens.zero? || text.empty?
+      eff_overlap = [overlap_tokens, max_tokens - 1].min
       bytes = Native.buffer(text)
+      char_len = lambda do |buf|
+        lead = buf.getbyte(0)
+        w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+        [w, buf.bytesize].min
+      end
       out = []
       pos = 0
       while pos < bytes.bytesize
         rem = bytes.byteslice(pos, bytes.bytesize - pos)
         cut = prefix_within_tokens(rem, max_tokens, boundary: boundary)
-        if cut.zero?
-          lead = rem.getbyte(0)
-          cut = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+        cut = char_len.call(rem) if cut.zero?
+        piece_bytes = rem.byteslice(0, cut)
+        out << piece_bytes.force_encoding(Encoding::UTF_8)
+        break if pos + cut >= bytes.bytesize
+        step = cut
+        if eff_overlap.positive?
+          step = prefix_within_tokens(piece_bytes, max_tokens - eff_overlap, boundary: boundary)
+          step = char_len.call(piece_bytes) if step.zero?
+          step = cut if step > cut
         end
-        out << rem.byteslice(0, cut).force_encoding(Encoding::UTF_8)
-        pos += cut
+        pos += step
       end
       out
     end

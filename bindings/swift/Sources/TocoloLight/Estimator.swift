@@ -145,9 +145,10 @@ public struct Estimator: Sendable {
     }
 
     public func chunks(
-        _ text: String, maxTokens: UInt64, boundary: SplitBoundary = .char
+        _ text: String, maxTokens: UInt64, overlapTokens: UInt64 = 0, boundary: SplitBoundary = .char
     ) throws -> [String] {
         if maxTokens == 0 || text.isEmpty { return [] }
+        let effOverlap = min(overlapTokens, maxTokens - 1)
         var out: [String] = []
         var rem = text[...]
         while !rem.isEmpty {
@@ -156,9 +157,18 @@ public struct Estimator: Sendable {
             if cut == 0 {
                 cut = rem.first!.utf8.count
             }
-            let idx = rem.utf8.index(rem.utf8.startIndex, offsetBy: cut)
-            out.append(String(rem[..<idx]))
-            rem = rem[idx...]
+            let endIdx = rem.utf8.index(rem.utf8.startIndex, offsetBy: cut)
+            let piece = String(rem[..<endIdx])
+            out.append(piece)
+            if endIdx >= rem.endIndex { break }
+            var step = cut
+            if effOverlap > 0 {
+                step = try prefixWithinTokens(piece, maxTokens: maxTokens - effOverlap, boundary: boundary)
+                if step == 0 { step = piece.first!.utf8.count }
+                if step > cut { step = cut }
+            }
+            let nextIdx = rem.utf8.index(rem.utf8.startIndex, offsetBy: step)
+            rem = rem[nextIdx...]
         }
         return out
     }

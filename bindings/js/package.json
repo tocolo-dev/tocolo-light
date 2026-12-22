@@ -26,7 +26,7 @@
       "default": "./index.js"
     },
     "./universal": {
-      "types": "./index.d.ts",
+      "types": "./universal.d.ts",
       "default": "./universal.js"
     }
   },
@@ -37,6 +37,7 @@
     "index.js",
     "index.cjs",
     "universal.js",
+    "universal.d.ts",
     "index.d.ts",
     "index.d.cts",
     "NOTICE"

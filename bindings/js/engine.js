@@ -146,18 +146,18 @@ class Estimator {
   }
   get family() { return this.#family; }
   get mode() { return modes[this.#mode]; }
-  #count(text, details) {
+  #count(text, details, modeCode = this.#mode) {
     const totalBytes = write(text);
     const fn = typeof text === "string" ? wasm.tocolo_light_v3_estimate_valid_utf8
       : wasm.tocolo_light_v3_estimate;
     try {
-      const code = fn(this.#id, this.#mode, scratch + 16, totalBytes, scratch);
+      const code = fn(this.#id, modeCode, scratch + 16, totalBytes, scratch);
       if (code) throw new TypeError("Expected valid UTF-8");
       const count = view.getUint32(0, true);
       if (!details) return count;
       const sampledBytes = view.getUint32(8, true);
       return { tokens: count, quality: "estimate", method: "tocolo-light-v3",
-        family: this.#family, mode: modes[this.#mode], sampledBytes, totalBytes,
+        family: this.#family, mode: modes[modeCode], sampledBytes, totalBytes,
         sampled: sampledBytes < totalBytes };
     } finally {
       bytes.fill(0, 0, totalBytes);
@@ -225,7 +225,6 @@ class Estimator {
     if (maxTokens === 0 || text.length === 0) return;
     const encoded = encoder.encode(text);
     const effOverlap = Math.min(overlapTokens, Math.max(0, maxTokens - 1));
-    const fullEst = effOverlap > 0 ? new Estimator(this.#family, "full") : null;
     let pos = 0;
     while (pos < encoded.byteLength) {
       let cut = this.prefixWithinTokens(encoded.subarray(pos), maxTokens, boundary);
@@ -244,7 +243,7 @@ class Estimator {
       let lo = 1, hi = chars.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (fullEst.tokens(chars.slice(mid).join("")) <= effOverlap) {
+        if (this.#count(chars.slice(mid).join(""), false, 2) <= effOverlap) {
           hi = mid;
         } else {
           lo = mid + 1;

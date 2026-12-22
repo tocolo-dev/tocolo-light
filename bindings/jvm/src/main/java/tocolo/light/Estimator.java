@@ -184,13 +184,19 @@ public final class Estimator {
     }
 
     public List<String> chunks(String text, long maxTokens) {
-        return chunks(text, maxTokens, SplitBoundary.CHAR);
+        return chunks(text, maxTokens, 0L, SplitBoundary.CHAR);
     }
 
     public List<String> chunks(String text, long maxTokens, SplitBoundary boundary) {
+        return chunks(text, maxTokens, 0L, boundary);
+    }
+
+    public List<String> chunks(String text, long maxTokens, long overlapTokens, SplitBoundary boundary) {
         Objects.requireNonNull(boundary);
+        if (overlapTokens < 0) throw new IllegalArgumentException("overlapTokens must be non-negative");
         List<String> out = new ArrayList<>();
         if (maxTokens <= 0 || text.isEmpty()) return out;
+        long effOverlap = Math.min(overlapTokens, maxTokens - 1);
         Utf8 full = encode(text);
         int pos = 0;
         long[] cut = new long[1];
@@ -207,7 +213,21 @@ public final class Estimator {
                 if (n > remLen) n = remLen;
             }
             out.add(new String(slice, 0, n, StandardCharsets.UTF_8));
-            pos += n;
+            if (pos + n >= full.length()) break;
+            int step = n;
+            if (effOverlap > 0) {
+                byte[] piece = java.util.Arrays.copyOfRange(slice, 0, n);
+                status = LIBRARY.tocolo_light_v3_prefix_within_tokens_at_valid_utf8(
+                    id, piece, new SizeT(n), maxTokens - effOverlap, boundary.code, cut);
+                if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
+                step = Math.toIntExact(cut[0]);
+                if (step == 0) {
+                    int lead = piece[0] & 0xff;
+                    step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                }
+                if (step > n) step = n;
+            }
+            pos += step;
         }
         return out;
     }

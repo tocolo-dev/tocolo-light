@@ -82,6 +82,8 @@ public final class JavaContract {
         check(tr.low() > 0 && tr.low() <= tr.median() && tr.median() <= tr.high());
         var cks = est.chunks("one two three four five six seven eight", 4, Estimator.SplitBoundary.WORD);
         check(cks.size() >= 2 && String.join("", cks).equals("one two three four five six seven eight"));
+        var ovCks = est.chunks("one two three four five six seven eight", 4, 2, Estimator.SplitBoundary.WORD);
+        check(ovCks.size() > cks.size());
         long[] b = est.tokensBatch(java.util.List.of("hello world", "fn main() {}"));
         check(b.length == 2 && b[0] == 2);
         System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");

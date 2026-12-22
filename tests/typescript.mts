@@ -22,6 +22,10 @@ import {
   type ToolOverhead,
   type V1Mode,
 } from "tocolo-light";
+import {
+  Estimator as UniversalEstimator,
+  tokens as universalTokens,
+} from "tocolo-light/universal";
 const v1Mode: V1Mode = "balanced";
 const legacy = new V1Estimator("gpt-4o", v1Mode);
 const v1Res: Estimate = legacy.estimate(new TextEncoder().encode("hello world"));
@@ -63,8 +67,12 @@ const plan: FitPlan = counter.fitMessages(
 );
 if (chat.method !== "tocolo-light-chat-v1" || media.total !== 3000 || batch.length !== 2 || rng.low > rng.median || rng.median > rng.high || bstream.finish() < 1 || chks.length < 2 || ov.base < 1 || ttok < 5 || plan.keptCount < 2 || plan.droppedCount !== 1)
   throw new Error("Invalid TypeScript chat/media/range/stream/chunk/tools/fit result");
+if (universalTokens("hello world") !== quick || new UniversalEstimator("universal").family !== "universal")
+  throw new Error("Invalid TypeScript universal subpath result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new V1Estimator("gpt-4o", "exact");
+if (universalTokens("hello world") !== quick || new UniversalEstimator("universal").family !== "universal")
+  throw new Error("Invalid TypeScript universal subpath result");
 // @ts-expect-error Unknown modes are not supported.
 if (false) new Estimator("gpt-4o", "exact");
 console.log("TypeScript OK");

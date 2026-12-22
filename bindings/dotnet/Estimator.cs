@@ -95,10 +95,12 @@ public sealed class Estimator
         return (int)cut >= input.Length ? text : Utf8.GetString(input, 0, (int)cut);
     }
 
-    public List<string> Chunks(string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char)
+    public List<string> Chunks(
+        string text, ulong maxTokens, SplitBoundary boundary = SplitBoundary.Char, ulong overlapTokens = 0)
     {
         var outList = new List<string>();
         if (maxTokens == 0 || text.Length == 0) return outList;
+        ulong effOverlap = overlapTokens < maxTokens ? overlapTokens : maxTokens - 1;
         byte[] full = Utf8.GetBytes(text);
         int pos = 0;
         while (pos < full.Length)
@@ -114,7 +116,22 @@ public sealed class Estimator
                 if (n > slice.Length) n = slice.Length;
             }
             outList.Add(Utf8.GetString(slice, 0, n));
-            pos += n;
+            if (pos + n >= full.Length) break;
+            int step = n;
+            if (effOverlap > 0)
+            {
+                byte[] piece = slice[..n];
+                status = Native.PrefixAt(_id, piece, (nuint)n, maxTokens - effOverlap, (int)boundary, out ulong adv);
+                if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
+                step = checked((int)adv);
+                if (step == 0)
+                {
+                    byte lead = piece[0];
+                    step = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4));
+                }
+                if (step > n) step = n;
+            }
+            pos += step;
         }
         return outList;
     }

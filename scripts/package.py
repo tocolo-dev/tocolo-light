@@ -261,16 +261,17 @@ def javascript():
     )
     (DIST / "tocolo-light.html").write_text(html)
     names = "{ Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, estimateV1, families }"
+    universal_names = "{ Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families }"
     assert json.loads((src / "package.json").read_text())["version"] == VERSION
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         stage = Path(directory)
         for filename in ["LICENSE", "NOTICE"]:
             shutil.copyfile(ROOT / filename, stage / filename)
-        for filename in ["README.md", "package.json", "index.d.ts"]:
+        for filename in ["README.md", "package.json", "index.d.ts", "universal.d.ts"]:
             shutil.copyfile(src / filename, stage / filename)
         shutil.copyfile(src / "index.d.ts", stage / "index.d.cts")
         (stage / "index.js").write_text(browser + js + f"\nexport {names};\n")
-        (stage / "universal.js").write_text(u_browser + js + f"\nexport {names};\n")
+        (stage / "universal.js").write_text(u_browser + js + f"\nexport {universal_names};\n")
         (stage / "index.cjs").write_text(
             (src / "node.cjs").read_text() + js + f"\nmodule.exports = {names};\n"
         )
