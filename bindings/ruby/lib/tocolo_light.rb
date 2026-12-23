@@ -278,6 +278,7 @@ module TocoloLight
 
     def initialize(model = "universal", mode: :selective, strict: true)
       raise LoadError, "Loaded library was built without v3 support" unless Native::COUNT_V3
+      raise TypeError, "strict must be true or false" unless true.equal?(strict) || false.equal?(strict)
       @mode = mode
       @index = MODES.index(mode)
       raise ArgumentError, "Invalid Tocolo Light mode" unless @index
@@ -313,17 +314,29 @@ module TocoloLight
       tokens(text) <= max_tokens
     end
 
-    def tokens_batch(texts)
-      out = []
+    def each_count_tile(texts)
       Native.each_tile(texts) do |tile, size|
         if tile.length == 1 || !Native::TOKENS_BATCH_V3
-          tile.each { |t| out << tokens(t) }
+          yield tile.map { |t| tokens(t) }
         else
-          out.concat(Native.batch(Native::TOKENS_BATCH_V3, [@id, @index], tile, size, 8))
+          yield Native.batch(Native::TOKENS_BATCH_V3, [@id, @index], tile, size, 8)
         end
       end
+    end
+    private :each_count_tile
+
+    def tokens_batch(texts)
+      out = []
+      each_count_tile(texts) { |counts| out.concat(counts) }
       out
     end
+
+    def sum_fields(&block)
+      total = 0
+      each_count_tile(Enumerator.new(&block)) { |counts| total += counts.sum }
+      total
+    end
+    private :sum_fields
 
     def prefix_within_tokens(text, max_tokens, boundary: :char)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
@@ -448,7 +461,7 @@ module TocoloLight
     def push_content_parts(content, parts)
       return if content.nil?
       if content.is_a?(String)
-        parts << Native.buffer(content)
+        parts << content
         return
       end
       raise TypeError, "Expected String, Array, or nil for message content" unless content.is_a?(Array)
@@ -459,46 +472,47 @@ module TocoloLight
         txt = block.key?(:text) ? block[:text] : block["text"]
         next if txt.nil?
         raise TypeError, "Expected String text in content block" unless txt.is_a?(String)
-        parts << Native.buffer(txt)
+        parts << txt
       end
     end
     private :push_content_parts
 
+    def role_cost(role, cache)
+      # Limit the per-request cache and always score custom String subclasses
+      # by their bytes, independent of any overridden hash or equality methods.
+      return tokens(role) unless role.instance_of?(String) && role.bytesize <= 32
+      cache.fetch(role) do
+        cost = tokens(role)
+        cache[role] = cost if cache.size < 32
+        cost
+      end
+    end
+    private :role_cost
+
     def chat_tokens(messages)
       per_msg, per_name, primer = chat_overhead
       role_cache = {}
-      parts = []
-      total = 0
+      framing = 0
       count = 0
-      messages.each do |msg|
-        raise TypeError, "Expected Hash for message" unless msg.is_a?(Hash)
-        role = msg.key?(:role) ? msg[:role] : msg["role"]
-        role = "" if role.nil?
-        role = role.to_s if role.is_a?(Symbol)
-        raise TypeError, "Expected String or Symbol for message role" unless role.is_a?(String)
-        content = msg.key?(:content) ? msg[:content] : msg["content"]
-        name = msg.key?(:name) ? msg[:name] : msg["name"]
-        count += 1
-        rt = role_cache[role]
-        if rt.nil?
-          rt = tokens(role)
-          role_cache[role] = rt
-        end
-        total += per_msg + rt
-        push_content_parts(content, parts)
-        unless name.nil?
-          total += per_name
-          parts << Native.buffer(name)
-        end
-        if parts.length >= 256
-          total += tokens_batch(parts).sum
-          parts.clear
+      fields = sum_fields do |parts|
+        messages.each do |msg|
+          raise TypeError, "Expected Hash for message" unless msg.is_a?(Hash)
+          role = msg.key?(:role) ? msg[:role] : msg["role"]
+          role = "" if role.nil?
+          role = role.to_s if role.is_a?(Symbol)
+          raise TypeError, "Expected String or Symbol for message role" unless role.is_a?(String)
+          content = msg.key?(:content) ? msg[:content] : msg["content"]
+          name = msg.key?(:name) ? msg[:name] : msg["name"]
+          count += 1
+          framing += per_msg + role_cost(role, role_cache)
+          push_content_parts(content, parts)
+          unless name.nil?
+            framing += per_name
+            parts << name
+          end
         end
       end
-      return 0 if count.zero?
-      total += primer
-      tokens_batch(parts).each { |c| total += c }
-      total
+      count.zero? ? 0 : primer + framing + fields
     end
 
     def tool_overhead
@@ -511,32 +525,30 @@ module TocoloLight
 
     def tools_tokens(tools)
       base, per_tool = tool_overhead
-      parts = []
       count = 0
-      tools.each do |tool|
-        raise TypeError, "Expected Hash for tool" unless tool.is_a?(Hash)
-        fn = tool.key?(:function) ? tool[:function] : tool["function"]
-        src = fn.is_a?(Hash) ? fn : tool
-        name = src.key?(:name) ? src[:name] : src["name"]
-        desc = src.key?(:description) ? src[:description] : src["description"]
-        name = "" if name.nil?
-        desc = "" if desc.nil?
-        name = name.to_s if name.is_a?(Symbol)
-        desc = desc.to_s if desc.is_a?(Symbol)
-        raise TypeError, "Expected String or Symbol for tool name" unless name.is_a?(String)
-        raise TypeError, "Expected String or Symbol for tool description" unless desc.is_a?(String)
-        params = src.key?(:parameters_json) ? src[:parameters_json] : src["parameters_json"]
-        params = src.key?(:parameters) ? src[:parameters] : src["parameters"] if params.nil?
-        params = src.key?(:input_schema) ? src[:input_schema] : src["input_schema"] if params.nil?
-        params = "" if params.nil?
-        params_str = params.is_a?(String) ? params : JSON.dump(params)
-        count += 1
-        parts << Native.buffer(name) << Native.buffer(desc) << Native.buffer(params_str)
+      fields = sum_fields do |parts|
+        tools.each do |tool|
+          raise TypeError, "Expected Hash for tool" unless tool.is_a?(Hash)
+          fn = tool.key?(:function) ? tool[:function] : tool["function"]
+          src = fn.is_a?(Hash) ? fn : tool
+          name = src.key?(:name) ? src[:name] : src["name"]
+          desc = src.key?(:description) ? src[:description] : src["description"]
+          name = "" if name.nil?
+          desc = "" if desc.nil?
+          name = name.to_s if name.is_a?(Symbol)
+          desc = desc.to_s if desc.is_a?(Symbol)
+          raise TypeError, "Expected String or Symbol for tool name" unless name.is_a?(String)
+          raise TypeError, "Expected String or Symbol for tool description" unless desc.is_a?(String)
+          params = src.key?(:parameters_json) ? src[:parameters_json] : src["parameters_json"]
+          params = src.key?(:parameters) ? src[:parameters] : src["parameters"] if params.nil?
+          params = src.key?(:input_schema) ? src[:input_schema] : src["input_schema"] if params.nil?
+          params = "" if params.nil?
+          params_str = params.is_a?(String) ? params : JSON.dump(params)
+          count += 1
+          parts << name << desc << params_str
+        end
       end
-      return 0 if count.zero?
-      total = base + count * per_tool
-      tokens_batch(parts).each { |c| total += c }
-      total
+      count.zero? ? 0 : base + count * per_tool + fields
     end
 
     def snapshot_message(msg)
@@ -579,18 +591,11 @@ module TocoloLight
         raise TypeError, "Expected String or Symbol for message role" unless role.is_a?(String)
         content = msg.key?(:content) ? msg[:content] : msg["content"]
         name = msg.key?(:name) ? msg[:name] : msg["name"]
-        rt = role_cache[role]
-        if rt.nil?
-          rt = tokens(role)
-          role_cache[role] = rt
-        end
-        c = per_msg + rt
+        c = per_msg + role_cost(role, role_cache)
         if content.is_a?(String)
           c += tokens(content)
         elsif !content.nil?
-          cparts = []
-          push_content_parts(content, cparts)
-          tokens_batch(cparts).each { |t| c += t } unless cparts.empty?
+          c += sum_fields { |parts| push_content_parts(content, parts) }
         end
         c += per_name + tokens(name) unless name.nil?
         c
@@ -851,6 +856,7 @@ module TocoloLight
     end
 
     def video(width, height, millis, detail: :auto, soundtrack: false)
+      raise TypeError, "soundtrack must be true or false" unless true.equal?(soundtrack) || false.equal?(soundtrack)
       d = DETAILS.index(detail)
       raise ArgumentError, "Invalid detail mode" unless d
       validate_u32(width, "width")

@@ -358,6 +358,8 @@ aud = m_gemma.audio(480_001, 16_000)
 assert aud.audio == 750 and aud.clipped_audio
 for bad in [
     lambda: light.MediaEstimator("o200k"),
+    lambda: m_gem.video(320, 176, 10_000, soundtrack="false"),  # type: ignore[arg-type]
+    lambda: m_gem.video(320, 176, 10_000, soundtrack=1),  # type: ignore[arg-type]
     lambda: m_gpt.image(0, 60),
     lambda: light.Estimator("unknown"),
     lambda: light.Estimator("o200k", "turbo"),

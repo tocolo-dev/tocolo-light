@@ -174,6 +174,10 @@ raise "scalar tool params failed" unless o.tools_tokens([{ name: "ping", paramet
   -> { o.fit_messages([{ role: false, content: "hi" }], 100) },
   -> { o.tools_tokens([{ name: 123, description: "desc" }]) },
   -> { o.tools_tokens([{ name: "ok", description: [1, 2] }]) },
+  -> { TocoloLight::Estimator.new("typo", strict: nil) },
+  -> { TocoloLight::Estimator.new("gpt-4o", strict: "false") },
+  -> { mgem.video(320, 176, 10_000, soundtrack: "false") },
+  -> { mgem.video(320, 176, 10_000, soundtrack: 0) },
   -> { fa.splice("mid", "not a fragment") }
 ].each do |fn|
   begin
@@ -220,4 +224,22 @@ end
 saved = values.map { |value| { role: :user, content: value } }
 raise "reused chat buffer" unless o.chat_tokens(messages.call) == o.chat_tokens(saved)
 raise "reused fit buffer" unless o.fit_messages(messages.call, 1_000_000) == o.fit_messages(saved, 1_000_000)
+# Invalid input in a full tile must surface before a long generator is exhausted.
+%i[chat_tokens tools_tokens].each do |operation|
+  key = operation == :chat_tokens ? :content : :description
+  fields = Enumerator.new do |rows|
+    rows << { key => "\xff" }
+    18.times { rows << { key => "x" * 65_536 } }
+    raise "consumed a generator past an invalid tile"
+  end
+  invalid { o.public_send(operation, fields) }
+end
+tools = Array.new(257) { |i| {name: "q#{i}", description: "query"} }
+base = o.tool_overhead.first
+raise "multi-tile tools" unless o.tools_tokens(tools.each) == base + tools.sum { |t| o.tools_tokens([t]) - base }
+blocks = Array.new(513) { |i| {text: "x𝛀#{i}"} }
+multi = [{role: "user", content: blocks}]
+expected = o.chat_tokens([{role: "user"}]) + blocks.sum { |b| o.tokens(b[:text]) }
+raise "multi-tile chat" unless o.chat_tokens(multi) == expected
+raise "multi-tile fit" unless o.fit_messages(multi, expected)[:total_tokens] == expected
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

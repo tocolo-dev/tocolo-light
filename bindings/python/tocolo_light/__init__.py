@@ -2005,6 +2005,8 @@ class MediaEstimator:
         soundtrack: bool = False,
     ) -> MediaCounts:
         """Count tokens for a video clip from dimensions, duration in ms, detail, and soundtrack."""
+        if not isinstance(soundtrack, bool):
+            raise TypeError("soundtrack must be a bool")
         if detail not in _DETAILS:
             raise ValueError("detail must be auto, low, medium, high or original")
         if (
