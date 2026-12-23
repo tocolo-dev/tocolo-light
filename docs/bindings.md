@@ -22,6 +22,12 @@ order. Use the stream's copy method for an independent checkpoint. In Go,
 C and C++, protect reads and copies of a stream while another thread
 appends to it. Keep C input storage immutable throughout each call.
 
+Check fit-plan indices before sending a request. Leading messages get
+priority but can be dropped, and the retained suffix can be empty.
+See the [integration guide](integrations.md) for a checked example. Treat
+`resume` as a seed for the corresponding raw prefix. For an identical
+continuation, copy the original stream.
+
 Building distribution files uses Python 3.11+ and Rust 1.91+. The combined
 build also needs npm and the `wasm32-unknown-unknown` Rust target:
 
@@ -37,7 +43,7 @@ the full verification matrix.
 
 ## Python
 
-Python 3.10+ with an embedded native library. Pass `--abi3` on macOS or Linux
+Python 3.10+ with an embedded native library. Pass `--abi3` on macOS, Linux or Windows MSVC
 (with a C compiler and Python headers) to build the CPython 3.10+ stable-ABI
 accelerator wheel alongside the portable `ctypes` wheel. The `abi3` extension accelerates `tokens`, `tokens_batch`, `tokens_range_batch`,
 `prefix_within_tokens`, `overlap_start`, `Stream`, and `Fragment` directly via
@@ -57,7 +63,7 @@ print(tl.tokens("hello world"))
 
 # Model-aware estimation, streaming resume, chat messages, and media:
 est = tl.Estimator("claude", mode="selective")
-dyn = tl.Estimator.for_model("gpt-6-mini-2027")  # never raises; falls back to "universal"
+dyn = tl.Estimator.for_model("gpt-6-mini-2027")  # heuristic match or Universal
 st = est.resume("You are helpful.\n", known_tokens=4)
 print(st.push("Explain Rust lifetimes."))
 print(est.chat_tokens([{"role": "user", "content": "今日は良い天気です"}]))
@@ -95,6 +101,7 @@ console.log(tokens("hello world"));
 console.log(tokensRange("hello world"));
 const est = new Estimator("gpt-4o", "selective");
 console.log(est.truncate("The quick brown fox jumps over the lazy dog.", 4, "word"));
+const longDoc = "One sentence. ".repeat(400);
 console.log([...est.chunks(longDoc, 256, { overlapTokens: 32, boundary: "word" })]);
 console.log(est.chatTokens([{ role: "user", content: "こんにちは" }]));
 console.log(new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", true));

@@ -37,8 +37,11 @@ per-family chat-template overhead:
   to each tool's `name`, `description`, and serialized JSON parameter schema.
 - `fit_messages(messages, max_tokens, keep_leading)` returns a zero-alloc
   `FitPlan { kept_leading, drop_start, drop_end, dropped_count, kept_count,
-  total_tokens }` in a single O(N) pass, evicting the oldest non-leading turns
-  until the conversation fits within `max_tokens`.
+  total_tokens }` in a single O(N) pass in Rust. Leading messages get
+  priority. The plan may keep fewer than requested or drop the entire
+  suffix, including the newest question. Check both boundaries before
+  applying it. Subtract tool, media and output reserves first. See the
+  [tested history example](integrations.md).
 
 ### Counting multipart messages and schemas
 
@@ -61,10 +64,11 @@ for strict enforcement.
 ## Metadata-Only Multimodal Accounting (`tocolo_light::media`)
 
 `tocolo_light::media` (and `MediaEstimator` / `tocolo_light_media_*` across the
-C ABI and all 9 bindings) computes model-specific image, audio, and video token
-counts purely from metadata (`width`, `height`, `detail`, `frames`, `rate`,
-`millis`, `soundtrack`) in **~5–10 nanoseconds** with zero heap allocations and
-zero file decoding.
+C ABI and the language bindings) estimates image, audio and video token
+counts from metadata (`width`, `height`, `detail`, `frames`, `rate`,
+`millis`, `soundtrack`). The Rust core uses no heap allocation or file
+decoding. The historical **~5–10 ns** measurement covers the core call.
+Language adapters add conversion and call costs.
 
 ### Supported Models (Strict Resolution)
 

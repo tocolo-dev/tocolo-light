@@ -240,6 +240,12 @@ impl Estimator {
     /// that keeps up to `keep_leading` leading messages (e.g. pinned system
     /// instructions) and retains as many newest trailing messages as fit within
     /// `max_tokens`. Zero heap allocations.
+    ///
+    /// If a required leading message is too large, the plan can keep fewer
+    /// leading messages and no suffix. Even when all leading messages fit,
+    /// the newest message can be dropped. Check both `kept_leading` and
+    /// `drop_end` before applying the plan. Account for tools and media
+    /// separately and preserve complete tool-call exchanges.
     pub fn fit_messages(
         self,
         messages: &[Message<'_>],

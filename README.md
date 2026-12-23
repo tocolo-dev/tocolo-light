@@ -80,6 +80,11 @@ for caveats. Exact decision thresholds always need a separate check.
   17 profiles (100+ verified model IDs: GPT-4o/4.1/5–6, o1/o3, Claude, Gemini
   2.5–4, Gemma 4, Llama 4, and Qwen).
 
+Before applying a fit plan, check that the required instructions and
+latest question survived. Reserve room for output, tools and attachments.
+The [integration guide](docs/integrations.md) includes a tested example,
+streaming and chunking caveats, and CLI exit codes.
+
 ## Quickstart
 
 ### Rust
@@ -87,40 +92,40 @@ for caveats. Exact decision thresholds always need a separate check.
 ```rust
 use tocolo_light::{Estimator, Message, Mode, media, tokens, tokens_range};
 
-// 1. Model-aware estimation (~1.3%–2.6% WAPE; accepts full IDs or 1-word shorthands):
-let counter = Estimator::new("claude")?;
-let result = counter.estimate("hello world");
-assert_eq!(result.method, "tocolo-light-v3");
-let prefix = counter.truncate("The quick brown fox jumps over the lazy dog.", 4);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let counter = Estimator::new("claude")?;
+    let result = counter.estimate("hello world");
+    assert_eq!(result.method, "tocolo-light-v3");
+    let prefix = counter.truncate("The quick brown fox jumps over the lazy dog.", 4);
+    println!("Fitting prefix {prefix:?}");
 
-// 2. Model-agnostic drop-in for chars / 4 (~8.9% WAPE) + cross-model spread:
-let quick = tokens("hello world");
-let spread = tokens_range("hello world 中文🚀"); // (low, median, high) across Universal and 10 frontier families
+    let quick = tokens("hello world");
+    let spread = tokens_range("hello world");
+    assert_eq!(quick, spread.median);
 
-// Zero-alloc streaming + O(1) resume from a known raw-prefix token count:
-let mut stream = counter.stream();
-stream.push("hello ");
-stream.push("world");
-assert_eq!(stream.tokens(), counter.with_mode(Mode::Full).tokens("hello world"));
-let mut resumed = counter.resume("hello ", 1).unwrap();
-resumed.push("world");
+    let mut stream = counter.stream();
+    let first = stream.push("hello ").ok_or("stream overflow")?;
+    stream.push("world").ok_or("stream overflow")?;
+    assert_eq!(stream.tokens(), counter.with_mode(Mode::Full).tokens("hello world"));
+    let mut resumed = counter.resume("hello ", first).ok_or("invalid seed")?;
+    resumed.push("world").ok_or("stream overflow")?;
 
-// O(1) associative Fragment monoid + parity-invariant averaged_tokens:
-let frag = counter.prepare("hello ").join(counter.prepare("world")).unwrap();
-assert_eq!(frag.tokens(), stream.tokens());
-let stable = frag.averaged_tokens();
+    let frag = counter.prepare("hello ").join(counter.prepare("world"))?;
+    assert_eq!(frag.tokens(), stream.tokens());
+    println!("Averaged estimate {}", frag.averaged_tokens());
 
-// Chat message lists (zero heap allocations):
-let chat = counter.chat_tokens([
-    Message::new("system", "Be concise."),
-    Message::new("user", "Explain BPE in one sentence."),
-]);
+    let chat = counter.chat_tokens([
+        Message::new("system", "Be concise."),
+        Message::new("user", "Explain BPE in one sentence."),
+    ]);
+    println!("Estimated chat tokens {chat}");
 
-// Metadata-only multimodal token accounting (~5–10 ns, no image/audio decoding):
-let img = media::Profile::new("gpt-6-astra")?
-    .count(media::Part::Image { width: 2048, height: 2048, detail: media::Detail::High })?;
-assert_eq!(img.image, 3000);
-# Ok::<(), Box<dyn std::error::Error>>(())
+    let img = media::Profile::new("gpt-6-astra")?.count(media::Part::Image {
+        width: 2048, height: 2048, detail: media::Detail::High,
+    })?;
+    assert_eq!(img.image, 3000);
+    Ok(())
+}
 ```
 
 ### CLI
@@ -155,7 +160,7 @@ import tocolo_light as tl
 est = tl.Estimator("claude")                                # ~1.3–2.6% WAPE (1-word shorthand)
 est.tokens("hello world")
 est.chat_tokens([{"role": "user", "content": "Hello!"}])    # chat framing
-st = est.resume("System prompt.\n", known_tokens=3)         # O(1) resume (70 ns/push in abi3)
+st = est.stream()                                           # One stream per ordered response
 tl.tokens("hello world")                                    # model-agnostic chars/4 drop-in (~8.9%)
 tl.tokens_range("hello world 中文🚀")                       # (low, median, high) across Universal and 10 families
 tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")  # 3000 image tokens (metadata-only)
@@ -167,7 +172,7 @@ import { Estimator, MediaEstimator, tokens, tokensRange } from "tocolo-light";
 // import { tokens } from "tocolo-light/universal";
 
 const est = new Estimator("claude");                        // ~1.3–2.6% WAPE, sync in Node & browsers!
-est.truncate(longText, 512);
+est.truncate("A passage to index. ".repeat(200), 512);
 est.chatTokens([{ role: "user", content: "Hello!" }]);
 tokens("hello world");                                      // model-agnostic chars/4 drop-in (~8.9%)
 tokensRange("hello world 中文🚀");                          // { low, median, high } across Universal and 10 families

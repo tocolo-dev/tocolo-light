@@ -22,7 +22,7 @@ names, 1-word provider shorthands, and provider prefixes).
    strict match first, then strips provider prefixes and matches family prefixes
    for unreleased snapshots (e.g., `"gpt-6-mini-2027"` -> `o200k`,
    `"claude-sonnet-6"` -> `claude-modern`), falling back cleanly to `universal`
-   for completely unknown names so callers never crash.
+   for completely unknown names. Check the resolved family before routing.
 
 Every text result is an estimate of **raw text** (use `chat_tokens` for chat
 framing and `media::Profile` / `MediaEstimator` for multimodal attachments; see

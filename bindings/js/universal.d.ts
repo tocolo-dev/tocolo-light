@@ -97,6 +97,7 @@ export declare class Estimator {
   chatTokens(messages: Iterable<ChatMessage>): number;
   toolOverhead(): ToolOverhead;
   toolsTokens(tools: Iterable<ToolDefinition>): number;
+  /** Prioritizes up to keepLeading messages. Check keptLeading and dropEnd before applying. */
   fitMessages(messages: Iterable<ChatMessage>, maxTokens: number, keepLeading?: number): FitPlan;
 }
 export declare class Stream {

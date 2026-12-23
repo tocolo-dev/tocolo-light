@@ -137,8 +137,8 @@ def native(cwd):
     print("Native archive OK", flush=True)
 
 
-def readme_example(lane, language):
-    source = (ROOT / "bindings" / lane / "README.md").read_text(encoding="utf-8")
+def code_example(path, language):
+    source = (ROOT / path).read_text(encoding="utf-8")
     fences = "\x60" * 3
     example = source.split(f"{fences}{language}\n", 1)[1].split(f"\n{fences}", 1)[0]
     assert example.strip()
@@ -298,9 +298,11 @@ def main():
                     cwd=cwd,
                 )
                 run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
+                run(python, "-I", ROOT / "tests/integrations.py", cwd=cwd)
                 example = cwd / "example.py"
-                example.write_text(readme_example("python", "python"), encoding="utf-8")
-                run(python, "-I", example, cwd=cwd)
+                for path in ("README.md", "bindings/python/README.md", "docs/bindings.md"):
+                    example.write_text(code_example(path, "python"), encoding="utf-8")
+                    run(python, "-I", example, cwd=cwd)
         if args.only in ("all", "js"):
             (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
             npm = "npm.cmd" if os.name == "nt" else "npm"
@@ -322,8 +324,9 @@ def main():
             for name in ["js.mjs", "typescript.mts"]:
                 shutil.copyfile(ROOT / "tests" / name, cwd / name)
             run("node", "js.mjs", ROOT / "tests/contract.tsv", cwd=cwd)
-            (cwd / "example.mjs").write_text(readme_example("js", "js"), encoding="utf-8")
-            run("node", "example.mjs", cwd=cwd)
+            for path in ("README.md", "bindings/js/README.md", "docs/bindings.md", "docs/integrations.md"):
+                (cwd / "example.mjs").write_text(code_example(path, "js"), encoding="utf-8")
+                run("node", "example.mjs", cwd=cwd)
             if len(deps) > 1:
                 run(
                     "node",

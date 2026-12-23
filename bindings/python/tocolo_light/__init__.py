@@ -350,7 +350,7 @@ def families() -> tuple[str, ...]:
 
 @dataclass(frozen=True, slots=True)
 class FitPlan:
-    """Sliding-window eviction plan keeping leading pinned messages and newest turns."""
+    """Proposed window. Check kept_leading and drop_end for required messages."""
 
     kept_leading: int
     drop_start: int
@@ -1187,7 +1187,11 @@ class Estimator:
         *,
         keep_leading: int = 1,
     ) -> FitPlan:
-        """Compute O(N) sliding-window eviction plan keeping leading pins and newest turns."""
+        """Prioritize up to keep_leading messages, then the newest suffix.
+
+        A plan may retain fewer leading messages or no suffix. Check both
+        boundaries before sending. Budget for tools and media separately.
+        """
         if (
             isinstance(max_tokens, bool)
             or not isinstance(max_tokens, int)

@@ -146,6 +146,15 @@ fn check_full() {
         subprocess.run(
             ["cargo", "run", "--release", "--offline"], cwd=client, check=True
         )
+        fences = "`" * 3
+        readme = (work / package / "README.md").read_text(encoding="utf-8")
+        example = readme.split(f"{fences}rust\n", 1)[1].split(f"\n{fences}", 1)[0]
+        (client / "examples").mkdir()
+        (client / "examples/readme.rs").write_text(example, encoding="utf-8")
+        subprocess.run(
+            ["cargo", "run", "--release", "--locked", "--offline", "--example", "readme"],
+            cwd=client, check=True,
+        )
         for flags in ([], ["--features", "universal"], ["--all-features"]):
             subprocess.run(
                 ["cargo", "run", "--locked", "--offline", "--no-default-features", *flags],

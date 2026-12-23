@@ -33,7 +33,8 @@ const markdownDoc = "# Guide\n\n" + "A paragraph of text. ".repeat(100);
 const chunks = [...est.chunks(markdownDoc, 256, { overlapTokens: 32, boundary: "word" })];
 
 // Stream text or UTF-8 bytes and resume from a known prefix count.
-const stream = est.resume("You are helpful.\n", 4);
+const prefix = "You are helpful.\n";
+const stream = est.resume(prefix, est.prepare(prefix).tokens());
 stream.pushBytes(new TextEncoder().encode("Explain Rust lifetimes."));
 stream.finish();
 const frag = est.prepare("system prompt\n").join(est.prepare("user query"));
@@ -62,5 +63,13 @@ valid UTF-8 `Uint8Array`s; invalid UTF-8 and unpaired UTF-16 surrogates throw
 Modes are `selective` (default), `balanced`, `fast`, `tiny`, and `full`
 (matches `Stream` and `Fragment` bit-for-bit). All modes estimate. Use an exact
 tokenizer for strict limits or billing.
+
+Check `plan.keptLeading` and `plan.dropEnd` before sending a history.
+A tight budget can drop a required instruction or the newest question.
+Budget separately for tools, media and output. Truncation uses the `full`
+estimate and can stop before the last fitting prefix. A positive chunk
+budget smaller than one Unicode scalar still emits that scalar.
+Use `resume` with a count for the same raw prefix. Use `stream.copy()`
+for an identical continuation.
 
 Build locally with `python3 scripts/package.py --only js`.

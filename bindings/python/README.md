@@ -21,7 +21,8 @@ markdown_doc = "# Guide\n\n" + "A paragraph of text. " * 100
 chunks = list(est.chunks(markdown_doc, max_tokens=256, overlap_tokens=32, boundary="word"))
 
 # Stream text or UTF-8 bytes and resume from a known prefix count.
-stream = est.resume("You are helpful.\n", known_tokens=4)
+prefix = "You are helpful.\n"
+stream = est.resume(prefix, known_tokens=est.prepare(prefix).tokens())
 stream.push_bytes(b"Explain Rust lifetimes.")
 stream.finish()
 frag = est.prepare("system prompt\n").join(est.prepare("user query"))
@@ -44,7 +45,14 @@ Resolve the model once for repeated calls. Unified modes are `selective`
 `Fragment` bit-for-bit). All modes estimate. Use a real tokenizer for strict
 context limits and provider usage for billing.
 
-Stream operations are synchronized. Use one producer for ordered chunks.
+Before applying a fit plan, check `plan.kept_leading` and `plan.drop_end`.
+A tight budget can drop a required instruction or the newest question.
+Reserve room for tools, media and output before fitting. Truncation uses
+the `full` estimate and can stop before the last fitting prefix. A positive
+chunk budget smaller than one Unicode scalar still emits that scalar.
+
+Use `resume` only for a count of the same raw prefix. Copy a live stream
+for an identical continuation. Stream operations are synchronized. Use one producer for ordered chunks.
 CPython environments that restrict extension loading in subinterpreters use
 the portable backend when `ctypes` is available. Some Python 3.12 isolated
 interpreters cannot import `ctypes` and are unsupported.

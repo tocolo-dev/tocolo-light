@@ -1514,7 +1514,7 @@ static PyMethodDef methods[] = {
     {"count_v3_batch", (PyCFunction)(void (*)(void))count_v3_batch, METH_FASTCALL,
      "Estimate tokens (v3) across an iterable of str or UTF-8 bytes."},
     {"prefix_v3", (PyCFunction)(void (*)(void))prefix_v3, METH_FASTCALL,
-     "Find the UTF-8 byte length of the longest v3 prefix within max_tokens."},
+     "Find the UTF-8 byte length of a Full prefix within max_tokens."},
     {"overlap_v3", (PyCFunction)(void (*)(void))overlap_v3, METH_FASTCALL,
      "Find the chunk overlap advance byte offset directly on a str UTF-8 buffer."},
     {"stream_init", (PyCFunction)(void (*)(void))stream_init, METH_FASTCALL,
