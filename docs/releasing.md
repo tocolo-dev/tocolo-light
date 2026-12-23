@@ -67,12 +67,16 @@ relocatable `lib/pkgconfig/tocolo-light.pc` and
 `lib/cmake/TocoloLight/TocoloLightConfig.cmake`, and a Homebrew formula template
 lives in [packaging/homebrew/tocolo-light.rb](../packaging/homebrew/tocolo-light.rb).
 Test both wheels on the supported versions and confirm a clean install selects
-the right build. This host ran the same contract on CPython 3.10 through 3.14
-and tested the portable wheel with free-threaded 3.14.
+the right build. Add `--also-python /path/to/python` to the package test for
+each additional interpreter. Both Linux release builders check the CPython
+3.10 minimum, standard CPython 3.12 and free-threaded CPython 3.14. The
+portable wheel should win on free-threaded Python. The accelerator should
+win on a regular CPython install when both wheels are available.
 
 The package tests use temporary directories, an isolated Python environment
 and offline npm installation. They unpack the native kit, run its CLI and
-link against the extracted headers and library. Omit `TYPESCRIPT_TGZ` only
+build and run C11 and C++17 programs against the extracted headers and
+library. Omit `TYPESCRIPT_TGZ` only
 to skip the TypeScript compilation check. Per-language test lanes can run
 individually. `package_extra.py --only` accepts `ruby`, `jvm` or `dotnet`.
 It builds a host-specific gem, JAR or NuGet package and exercises it in a

@@ -12,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tarfile
 import tempfile
 import zipfile
@@ -107,33 +106,28 @@ def native(cwd):
         )
     )
     assert legacy == {**data, "mode": "balanced", "method": "tocolo-light-v1"}
-    if os.name == "posix":
-        # Use only the extracted headers, shared library and fixtures.
-        program = directory / "native_test"
-        run(
-            "c++",
-            "-std=c++17",
-            "-Iinclude",
-            ROOT / "tests/native.cpp",
-            "-Llib",
-            "-ltocolo_light",
-            f"-Wl,-rpath,{directory / 'lib'}",
-            "-o",
-            program,
-            cwd=directory,
-        )
-        run(program, "tests/contract.tsv", cwd=directory)
-    elif sys.platform == "win32":
-        # Link from the kit and load only the DLL next to the executable.
-        program = directory / "native_test.exe"
+    # A native archive must work in independent C11 and C++17 programs.
+    # Neither compile nor load against the build tree.
+    if sys.platform == "win32":
         shutil.copyfile(directory / "lib" / LIB, directory / LIB)
-        run(
-            "cl", "/nologo", "/std:c++17", "/utf-8", "/EHsc",
-            "/Iinclude", ROOT / "tests/native.cpp", "/Fe:native_test.exe",
-            "/link", str(Path("lib") / "tocolo_light.dll.lib"),
-            cwd=directory,
-        )
-        run(program, "tests/contract.tsv", cwd=directory)
+    for suffix, driver, std in [("c", "cc", "c11"), ("cpp", "c++", "c++17")]:
+        source = ROOT / f"tests/native.{suffix}"
+        program = f"native_test_{suffix}"
+        if sys.platform == "win32":
+            program += ".exe"
+            run(
+                "cl", "/nologo", f"/std:{std}", "/utf-8", "/EHsc" if suffix == "cpp" else "/TC",
+                "/Iinclude", source, f"/Fe:{program}",
+                "/link", str(Path("lib") / "tocolo_light.dll.lib"),
+                cwd=directory,
+            )
+        else:
+            run(
+                driver, f"-std={std}", "-Iinclude", source, "-Llib", "-ltocolo_light",
+                f"-Wl,-rpath,{directory / 'lib'}", "-o", program, cwd=directory,
+            )
+        inputs = ["tests/contract.tsv"] if suffix == "cpp" else []
+        run(directory / program, *inputs, cwd=directory)
     print("Native archive OK", flush=True)
 
 
@@ -229,6 +223,41 @@ def verify_web(tarball):
                 assert html.count(embedded) == 1, "Playground Wasm payload mismatch"
 
 
+def check_wheel_install(cwd, executable, portable, has_fast, require_abi3):
+    """Install portable directly, then let pip choose from both real wheels."""
+    cwd.mkdir()
+    run(executable, "-I", "-m", "venv", "venv", cwd=cwd)
+    python = cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    cases = [([portable], "portable")]
+    if has_fast:
+        # The cp310-abi3 wheel targets regular CPython. Free-threaded
+        # interpreters should pick the py3-none package on the same platform.
+        command = (
+            "import sys, sysconfig; "
+            "print(int(sys.implementation.name == 'cpython' and "
+            "not sysconfig.get_config_var('Py_GIL_DISABLED')))"
+        )
+        use_abi3 = subprocess.check_output([python, "-I", "-c", command], text=True).strip() == "1"
+        if require_abi3 and not use_abi3:
+            raise SystemExit("--require-abi3 needs a standard CPython interpreter")
+        cases.append((
+            [f"--find-links={portable.parent}", f"tocolo-light=={VERSION}"],
+            "abi3" if use_abi3 else "portable",
+        ))
+    for source, backend in cases:
+        run(
+            python, "-I", "-m", "pip", "install", "--no-index", "--no-deps",
+            "--force-reinstall", *source, cwd=cwd,
+        )
+        run(python, "-I", "-m", "pip", "check", cwd=cwd)
+        run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
+        run(python, "-I", ROOT / "tests/integrations.py", cwd=cwd)
+        example = cwd / "example.py"
+        for path in ("README.md", "bindings/python/README.md", "docs/bindings.md"):
+            example.write_text(code_example(path, "python"), encoding="utf-8")
+            run(python, "-I", example, cwd=cwd)
+
+
 def main():
     require_checks()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -237,9 +266,13 @@ def main():
     )
     parser.add_argument("--platform-tag", help="Check the wheels built with this explicit platform tag")
     parser.add_argument("--require-abi3", action="store_true", help="Require an accelerator wheel")
+    parser.add_argument(
+        "--also-python", action="append", default=[], type=Path, metavar="EXECUTABLE",
+        help="Repeat installed wheel checks in another local interpreter (repeatable)",
+    )
     args = parser.parse_args()
 
-    if (args.platform_tag is not None or args.require_abi3) and args.only not in ("all", "python"):
+    if (args.platform_tag is not None or args.require_abi3 or args.also_python) and args.only not in ("all", "python"):
         parser.error("wheel options require Python tests")
     os.environ.pop("TOCOLO_LIGHT_LIBRARY", None)
     tarball = DIST / f"tocolo-light-{VERSION}.tgz"
@@ -253,22 +286,12 @@ def main():
         if args.only in ("all", "python"):
             wheel_tag = wheel_platform(args.platform_tag)
             wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{wheel_tag}.whl"
-            run(sys.executable, "-m", "venv", "venv", cwd=cwd)
-            python = (
-                cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-            )
             wheels = [(wheel, "portable")]
             fast = DIST / f"tocolo_light-{VERSION}-cp310-abi3-{wheel_tag}.whl"
             if args.require_abi3 and not fast.is_file():
                 raise SystemExit(f"Missing required wheel {fast.name}")
-            if (
-                fast.exists()
-                and sys.implementation.name == "cpython"
-                and not sysconfig.get_config_var("Py_GIL_DISABLED")
-            ):
+            if fast.is_file():
                 wheels.append((fast, "abi3"))
-            elif args.require_abi3:
-                raise SystemExit("--require-abi3 needs a standard CPython interpreter")
             candidates = cwd / "wheels"
             candidates.mkdir()
             for path, backend in wheels:
@@ -278,31 +301,11 @@ def main():
                     print(report, flush=True)
                     check_manylinux(report, wheel_tag)
                 shutil.copyfile(path, candidates / path.name)
-                # Install the portable archive directly, then let pip choose the
-                # best compatible candidate through the documented local command.
-                source = (
-                    [path]
-                    if backend == "portable"
-                    else [f"--find-links={candidates}", f"tocolo-light=={VERSION}"]
+            for i, exe in enumerate([Path(sys.executable), *args.also_python]):
+                check_wheel_install(
+                    cwd / f"install-{i}", exe.absolute(), candidates / wheel.name,
+                    len(wheels) == 2, args.require_abi3 and i == 0,
                 )
-                run(
-                    python,
-                    "-I",
-                    "-m",
-                    "pip",
-                    "install",
-                    "--no-index",
-                    "--no-deps",
-                    "--force-reinstall",
-                    *source,
-                    cwd=cwd,
-                )
-                run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
-                run(python, "-I", ROOT / "tests/integrations.py", cwd=cwd)
-                example = cwd / "example.py"
-                for path in ("README.md", "bindings/python/README.md", "docs/bindings.md"):
-                    example.write_text(code_example(path, "python"), encoding="utf-8")
-                    run(python, "-I", example, cwd=cwd)
         if args.only in ("all", "js"):
             (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
             npm = "npm.cmd" if os.name == "nt" else "npm"
