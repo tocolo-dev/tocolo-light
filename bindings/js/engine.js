@@ -253,10 +253,10 @@ function savedMessage(msg) {
   };
 }
 
-function pushContentParts(content, parts, needBytes) {
+function pushContentParts(content, batch, needBytes) {
   if (content === undefined || content === null) return 0;
   if (typeof content === "string" || content instanceof Uint8Array) {
-    parts.push(savedText(content));
+    batch.add(content);
     return needBytes ? utf8ByteLength(content) : 0;
   }
   if (Array.isArray(content)) {
@@ -272,7 +272,7 @@ function pushContentParts(content, parts, needBytes) {
       if (typeof txt !== "string" && !(txt instanceof Uint8Array)) {
         throw new TypeError("Expected string or Uint8Array text in content block");
       }
-      parts.push(savedText(txt));
+      batch.add(txt);
       if (needBytes) addedBytes += utf8ByteLength(txt);
     }
     return addedBytes;
@@ -343,11 +343,20 @@ class Estimator {
   tokens(text) { return this.#count(text, false); }
   tokensBatch(texts) {
     const out = [];
+    const batch = this.#batchWriter(out);
+    for (const item of texts) batch.add(item);
+    batch.finish();
+    return out;
+  }
+  // Count fields as they arrive. Chat and tool totals don't need a retained
+  // copy of the entire request or an equally long array of token counts.
+  #batchWriter(out) {
+    let sum = 0;
+    const emit = out ? count => out.push(count) : count => { sum += count; };
     const batchValid = wasm.tocolo_light_v3_tokens_batch_valid_utf8;
     const batchChecked = wasm.tocolo_light_v3_tokens_batch;
     if (typeof batchValid !== "function" || typeof batchChecked !== "function") {
-      for (const item of texts) out.push(this.#count(item, false));
-      return out;
+      return { add: item => emit(this.#count(item, false)), finish: () => sum };
     }
     const TILE = 256;
     const MAX_PAYLOAD = 1 << 20;
@@ -379,7 +388,7 @@ class Estimator {
         );
         if (code) throw new TypeError("Expected valid UTF-8");
         for (let i = 0; i < n; i++) {
-          out.push(u32[i * 2] + u32[i * 2 + 1] * 4294967296);
+          emit(u32[i * 2] + u32[i * 2 + 1] * 4294967296);
         }
       } finally {
         bytes.fill(0, baseOff, Math.min(bytes.length, wipeEnd));
@@ -388,7 +397,7 @@ class Estimator {
         allStrings = true;
       }
     };
-    for (const item of texts) {
+    const add = item => {
       let maxBytes;
       let isStr;
       if (typeof item === "string") {
@@ -403,8 +412,8 @@ class Estimator {
       }
       if (maxBytes > MAX_PAYLOAD) {
         flush();
-        out.push(this.#count(item, false));
-        continue;
+        emit(this.#count(item, false));
+        return;
       }
       if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
         flush();
@@ -412,9 +421,8 @@ class Estimator {
       tile.push(isStr ? item : new Uint8Array(item));
       tileMaxBytes += maxBytes;
       if (!isStr) allStrings = false;
-    }
-    flush();
-    return out;
+    };
+    return { add, finish: () => { flush(); return sum; } };
   }
   fits(text, maxTokens) {
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
@@ -702,79 +710,9 @@ class Estimator {
     }
     return this.#count(role, false);
   }
-  #sumBatch(parts) {
-    const len = parts.length;
-    if (len === 0) return 0;
-    const batchValid = wasm.tocolo_light_v3_tokens_batch_valid_utf8;
-    const batchChecked = wasm.tocolo_light_v3_tokens_batch;
-    if (typeof batchValid !== "function" || typeof batchChecked !== "function") {
-      let sum = 0;
-      for (let i = 0; i < len; i++) sum += this.#count(parts[i], false);
-      return sum;
-    }
-    const TILE = 256;
-    const MAX_PAYLOAD = 1 << 20;
-    const tile = [];
-    let tileMaxBytes = 0;
-    let allStrings = true;
-    let sum = 0;
-    const flush = () => {
-      const n = tile.length;
-      if (n === 0) return;
-      const baseOff = (8 - ((scratch + 16) & 7)) & 7;
-      const baseAddr = scratch + 16 + baseOff;
-      const ptrsIdx = n * 2;
-      const lensIdx = n * 3;
-      const dataOff = baseOff + n * 16;
-      const wipeCap = dataOff + tileMaxBytes + n;
-      reserve(wipeCap);
-      let wipeEnd = wipeCap;
-      try {
-        const pos = packTileInto(tile, n, ptrsIdx, lensIdx, dataOff, tileMaxBytes, allStrings);
-        wipeEnd = pos;
-        const fn = allStrings ? batchValid : batchChecked;
-        const code = fn(this.#id, this.#mode, baseAddr + n * 8, baseAddr + n * 12, n, baseAddr);
-        if (code) throw new TypeError("Expected valid UTF-8");
-        for (let i = 0; i < n; i++) sum += u32[i * 2] + u32[i * 2 + 1] * 4294967296;
-      } finally {
-        bytes.fill(0, baseOff, Math.min(bytes.length, wipeEnd));
-        tile.length = 0;
-        tileMaxBytes = 0;
-        allStrings = true;
-      }
-    };
-    for (let i = 0; i < len; i++) {
-      const item = parts[i];
-      let maxBytes;
-      let isStr;
-      if (typeof item === "string") {
-        maxBytes = item.length * 3;
-        isStr = true;
-      } else if (item instanceof Uint8Array) {
-        maxBytes = byteLengthOf.call(item);
-        isStr = false;
-      } else {
-        flush();
-        throw new TypeError("Expected a string or Uint8Array");
-      }
-      if (maxBytes > MAX_PAYLOAD) {
-        flush();
-        sum += this.#count(item, false);
-        continue;
-      }
-      if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
-        flush();
-      }
-      tile.push(item);
-      tileMaxBytes += maxBytes;
-      if (!isStr) allStrings = false;
-    }
-    flush();
-    return sum;
-  }
   #collectChat(messages, needBytes) {
     const oh = this.chatOverhead();
-    const parts = [];
+    const batch = this.#batchWriter();
     let subtotal = 0;
     let framingTokens = 0;
     let totalBytes = 0;
@@ -789,25 +727,20 @@ class Estimator {
       if (typeof role === "string") {
         subtotal += this.#roleCost(role);
       } else {
-        parts.push(savedText(role));
+        batch.add(role);
       }
-      const contentBytes = pushContentParts(content, parts, needBytes);
+      const contentBytes = pushContentParts(content, batch, needBytes);
       if (needBytes) {
         totalBytes += utf8ByteLength(role) + contentBytes;
       }
       if (name !== undefined && name !== null) {
         framingTokens += oh.perName;
-        parts.push(savedText(name));
+        batch.add(name);
         if (needBytes) totalBytes += utf8ByteLength(name);
-      }
-      if (parts.length >= 256 || typeof content !== "string" || typeof role !== "string" ||
-          name instanceof Uint8Array) {
-        subtotal += this.#sumBatch(parts);
-        parts.length = 0;
       }
     }
     if (messageCount > 0) framingTokens += oh.replyPrimer;
-    const textTokens = subtotal + this.#sumBatch(parts);
+    const textTokens = subtotal + batch.finish();
     return { tokens: textTokens + framingTokens, messageCount, framingTokens, totalBytes };
   }
   chatEstimate(messages) {
@@ -841,7 +774,7 @@ class Estimator {
   }
   toolsTokens(tools) {
     const oh = this.toolOverhead();
-    const parts = [];
+    const batch = this.#batchWriter();
     let count = 0;
     for (const item of tools) {
       if (!item || typeof item !== "object" || Array.isArray(item)) throw new TypeError("Expected tool object");
@@ -855,13 +788,11 @@ class Estimator {
       const rawParams = src.parameters ?? src.input_schema ?? "";
       const params = typeof rawParams === "string" ? rawParams : (JSON.stringify(rawParams) ?? "");
       count++;
-      parts.push(name, desc, params);
+      batch.add(name);
+      batch.add(desc);
+      batch.add(params);
     }
-    if (count === 0) return 0;
-    const counts = this.tokensBatch(parts);
-    let total = oh.base + count * oh.perTool;
-    for (let i = 0; i < counts.length; i++) total += counts[i];
-    return total;
+    return count === 0 ? 0 : oh.base + count * oh.perTool + batch.finish();
   }
   fitMessages(messages, maxTokens, keepLeading = 1) {
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
@@ -889,9 +820,9 @@ class Estimator {
       if (typeof content === "string" || content instanceof Uint8Array) {
         c += this.#count(content, false);
       } else if (content !== undefined && content !== null) {
-        const tmp = [];
-        pushContentParts(content, tmp, false);
-        c += this.#sumBatch(tmp);
+        const batch = this.#batchWriter();
+        pushContentParts(content, batch, false);
+        c += batch.finish();
       }
       if (name !== undefined && name !== null) c += oh.perName + this.#count(name, false);
       return c;

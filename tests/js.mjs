@@ -367,6 +367,25 @@ for (const lib of [cjs, esm, browser, universal, universalCjs]) {
   assert.equal(est.toolsTokens([{ get function() { return ++toolReads === 1 ? tool : null; }}]),
     est.toolsTokens([tool]));
   assert.equal(toolReads, 1);
+  // Validate each tile before reading more of a large generator. Waiting
+  // until the last item retains every document (or its serialized schema).
+  function* fields(key) {
+    yield {[key]: "\ud800"};
+    for (let i = 0; i < 18; i++) yield {[key]: "a".repeat(65536)};
+    throw new Error("consumed a generator past an invalid tile");
+  }
+  assert.throws(() => est.chatTokens(fields("content")), /surrogate/);
+  assert.throws(() => est.chatEstimate(fields("name")), /surrogate/);
+  assert.throws(() => est.toolsTokens(fields("description")), /surrogate/);
+  const tools = Array.from({ length: 257 }, (_, i) => ({ name: "q" + i, description: "query" }));
+  const { base } = est.toolOverhead();
+  assert.equal(est.toolsTokens(tools.values()),
+    base + tools.reduce((total, t) => total + est.toolsTokens([t]) - base, 0));
+  const blocks = Array.from({ length: 513 }, (_, i) => ({ text: Buffer.from("a𝛀" + i) }));
+  const multi = [{role: "user", content: blocks}];
+  const expected = est.chatTokens([{role: "user"}]) + blocks.reduce((n, b) => n + est.tokens(b.text), 0);
+  assert.equal(est.chatEstimate(multi).tokens, expected);
+  assert.equal(est.fitMessages(multi, expected).totalTokens, expected);
   for (const split of [1, 2, 3]) {
     const stream = est.stream();
     const head = Buffer.from("a🚀").subarray(0, 1 + split);
