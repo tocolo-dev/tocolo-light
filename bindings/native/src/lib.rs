@@ -350,6 +350,8 @@ unsafe fn batch_v3(
     if data.is_null()
         || lens.is_null()
         || out.is_null()
+        || !data.is_aligned()
+        || !lens.is_aligned()
         || count > isize::MAX as usize / core::mem::size_of::<u64>()
     {
         return BAD_BUFFER;
@@ -395,7 +397,8 @@ unsafe fn batch_v3(
 ///
 /// # Safety
 /// For `count > 0`, `data`, `lens`, and `out` must point to readable/writable arrays of `count`
-/// elements, and every non-empty `data[i]` must point to `lens[i]` readable bytes.
+/// elements. The input arrays must be aligned. Each non-empty `data[i]` must point to
+/// `lens[i]` readable bytes. Keep inputs immutable and disjoint from `out` until return.
 #[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_tokens_batch(
@@ -1128,6 +1131,8 @@ unsafe fn tokens_range_batch_v3(
     if data.is_null()
         || lens.is_null()
         || out.is_null()
+        || !data.is_aligned()
+        || !lens.is_aligned()
         || count > isize::MAX as usize / core::mem::size_of::<TokenRangeC>()
     {
         return BAD_BUFFER;
@@ -1181,7 +1186,8 @@ unsafe fn tokens_range_batch_v3(
 ///
 /// # Safety
 /// For `count > 0`, `data`, `lens`, and `out` must point to readable/writable arrays of `count`
-/// elements, and every non-empty `data[i]` must point to `lens[i]` readable bytes.
+/// elements. The input arrays must be aligned. Each non-empty `data[i]` must point to
+/// `lens[i]` readable bytes. Keep inputs immutable and disjoint from `out` until return.
 #[cfg(feature = "v3")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tocolo_light_v3_tokens_range_batch(
@@ -1477,6 +1483,45 @@ pub unsafe extern "C" fn tocolo_light_media_video(
 mod tests {
     use super::*;
     use core::ffi::CStr;
+
+    #[cfg(feature = "v3")]
+    #[test]
+    fn reject_misaligned_batch_inputs_before_creating_slices() {
+        #[repr(align(16))]
+        struct Storage([u8; 32]);
+        let storage = Storage([0; 32]);
+        let unaligned = storage.0.as_ptr().wrapping_add(1);
+        let data = [b"ok".as_ptr()];
+        let lens = [2usize];
+        for (ptrs, sizes) in [
+            (unaligned.cast::<*const u8>(), lens.as_ptr()),
+            (data.as_ptr(), unaligned.cast::<usize>()),
+        ] {
+            let mut count = 77;
+            let mut range = TokenRangeC {
+                low: 7,
+                median: 8,
+                high: 9,
+            };
+            // The deliberately misaligned byte storage is never dereferenced.
+            unsafe {
+                for call in [
+                    tocolo_light_v3_tokens_batch,
+                    tocolo_light_v3_tokens_batch_valid_utf8,
+                ] {
+                    assert_eq!(call(0, 4, ptrs, sizes, 1, &mut count), BAD_BUFFER);
+                    assert_eq!(count, 77);
+                }
+                for call in [
+                    tocolo_light_v3_tokens_range_batch,
+                    tocolo_light_v3_tokens_range_batch_valid_utf8,
+                ] {
+                    assert_eq!(call(4, ptrs, sizes, 1, &mut range), BAD_BUFFER);
+                    assert_eq!((range.low, range.median, range.high), (7, 8, 9));
+                }
+            }
+        }
+    }
 
     #[test]
     fn resolve_roundtrip() {

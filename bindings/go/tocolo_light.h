@@ -35,11 +35,18 @@ int32_t tocolo_light_v1_resolve(const uint8_t *model, size_t len);
 /* Library-owned, permanent string or NULL if id is invalid. Never free it. */
 const char *tocolo_light_v1_family_name(int32_t id);
 
-/* All input lengths are bytes, excluding any terminator. Embedded NUL is valid.
+/* Buffer rules for all functions, including batches:
+   All input lengths are bytes, excluding any terminator. Embedded NUL is valid.
    Nonempty data must point into one readable, immutable buffer. A zero length
    permits NULL. Keep out writable and separate from all inputs for the call.
    On success the return value is zero. Errors leave the result untouched.
-   Thread-safe. No allocations, handles or ownership transfer. */
+   All typed arrays must be aligned and contain the requested number of elements.
+   Keep both the input arrays and every backing buffer immutable until return.
+   Each _valid_utf8 function requires valid UTF-8 for the ENTIRE input, even
+   if the implementation samples or only reads a prefix. Otherwise use the
+   corresponding checked function. Invalid pointers cannot be made safe by
+   checking UTF-8. Use distinct streams or synchronize shared stream updates,
+   reads and copies. No allocations, handles or ownership transfer. */
 int32_t tocolo_light_v1_estimate(int32_t id, int32_t mode, const uint8_t *data,
                                  size_t len, tocolo_light_result *out);
 
@@ -83,7 +90,8 @@ int32_t tocolo_light_v3_tokens_batch_valid_utf8(int32_t id, int32_t mode,
                                                 size_t count, uint64_t *out);
 
 /* Find the UTF-8 byte length of a prefix whose v3 Full token estimate
-   does not exceed max_tokens, in a single O(result) pass with zero allocations.
+   does not exceed max_tokens. This checked entry validates the full input
+   before the allocation-free prefix scan.
    The bounded lookahead can miss a longer fitting prefix.
    Writes the valid UTF-8 byte offset to *out_bytes. Errors leave *out_bytes untouched. */
 int32_t tocolo_light_v3_prefix_within_tokens(int32_t id, const uint8_t *data,
@@ -109,8 +117,9 @@ typedef struct {
 } tocolo_light_v3_fragment;
 
 int32_t tocolo_light_v3_stream_init(int32_t id, tocolo_light_v3_stream *stream);
-/* Resume a stream in O(1) from a known raw-prefix token count (reads only
-   prefix_len and at most the final three bytes). Returns INVALID_BUFFER if
+/* Resume from a known raw-prefix token count. The checked entry validates
+   the entire prefix first. The trusted _valid_utf8 entry is O(1), using the
+   length and at most the final three bytes. Returns INVALID_BUFFER if
    emptiness disagrees with known_tokens == 0 or known_tokens > prefix_len. */
 int32_t tocolo_light_v3_stream_resume(int32_t id, const uint8_t *prefix,
                                       size_t prefix_len, uint64_t known_tokens,

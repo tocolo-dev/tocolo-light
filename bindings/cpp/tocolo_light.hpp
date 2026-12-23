@@ -4,6 +4,7 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -102,6 +103,7 @@ struct ToolOverhead {
     uint32_t per_tool;
 };
 
+// Tool and Message borrow all fields. Keep their backing strings alive.
 struct Tool {
     std::string_view name;
     std::string_view description = {};
@@ -183,6 +185,15 @@ public:
         if (status < 0) throw std::invalid_argument("Invalid UTF-8 text or split boundary");
         return static_cast<size_t>(cut);
     }
+    // Both APIs borrow the buffer. Reject temporary owning strings while
+    // preserving zero-copy views, string literals and all named strings.
+    template<typename Traits, typename Alloc>
+    std::string_view truncate(const std::basic_string<char, Traits, Alloc> &&,
+                              uint64_t, SplitBoundary = SplitBoundary::char_boundary) const = delete;
+    template<typename Traits, typename Alloc>
+    std::vector<std::string_view> chunks(
+        const std::basic_string<char, Traits, Alloc> &&, uint64_t,
+        SplitBoundary = SplitBoundary::char_boundary, uint64_t = 0) const = delete;
     std::string_view truncate(std::string_view text, uint64_t max_tokens,
                               SplitBoundary boundary = SplitBoundary::char_boundary) const {
         return text.substr(0, prefix_within_tokens(text, max_tokens, boundary));

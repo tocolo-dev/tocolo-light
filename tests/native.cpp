@@ -7,6 +7,20 @@
 
 using namespace tocolo_light;
 
+// A temporary string's storage would be destroyed before the caller can
+// use a returned view. Check each method independently in C++17.
+template<typename T, typename = void> struct can_truncate : std::false_type {};
+template<typename T> struct can_truncate<T, std::void_t<decltype(
+    std::declval<const Estimator &>().truncate(std::declval<T>(), 3))>> : std::true_type {};
+template<typename T, typename = void> struct can_chunk : std::false_type {};
+template<typename T> struct can_chunk<T, std::void_t<decltype(
+    std::declval<const Estimator &>().chunks(std::declval<T>(), 3))>> : std::true_type {};
+static_assert(!can_truncate<std::string>::value && !can_chunk<std::string>::value);
+static_assert(!can_truncate<const std::string>::value && !can_chunk<const std::string>::value);
+static_assert(can_truncate<std::string &>::value && can_chunk<const std::string &>::value);
+static_assert(can_truncate<std::string_view>::value && can_chunk<std::string_view>::value);
+static_assert(can_truncate<const char *>::value && can_chunk<const char *>::value);
+
 template<typename F> void invalid(F fn) {
     try {
         fn();

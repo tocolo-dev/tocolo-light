@@ -114,6 +114,14 @@ The native ZIP also bundles relocatable `lib/pkgconfig/tocolo-light.pc` and
 lives in `packaging/homebrew/tocolo-light.rb`. Link `-ltocolo_light`, or use
 `pkg-config --cflags --libs tocolo-light` / `find_package(TocoloLight REQUIRED)`.
 
+The C checked entry points validate all input bytes. Only use a
+`_valid_utf8` entry point if you can guarantee that **all** bytes remain valid
+UTF-8 and unchanged for the call. Keep batch arrays aligned and separate from
+the output. The C++ `truncate` and `chunks` methods return views, and `Message`
+and `Tool` borrow their fields. Keep the backing strings alive and unchanged
+until you finish using those views. Store an owning string in a variable before
+passing it to a view-returning method.
+
 ```c
 #include "tocolo_light.h"
 int main(void) {
