@@ -2,8 +2,9 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 use core::{ffi::c_char, ptr, slice, str};
+use light::Family;
 #[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
-use light::{Family, v1};
+use light::v1;
 
 #[cfg(target_arch = "wasm32")]
 #[panic_handler]
@@ -32,7 +33,6 @@ pub extern "C" fn tocolo_light_v1_abi_version() -> u32 {
     1
 }
 
-#[cfg(not(all(feature = "universal-only", not(feature = "v3"))))]
 static NAMES: [[u8; 32]; Family::NAMES.len()] = {
     let mut names = [[0; 32]; Family::NAMES.len()];
     let mut i = 0;
@@ -181,17 +181,14 @@ static UNIVERSAL_NAME: [u8; 10] = *b"universal\0";
 #[cfg(any(feature = "v3", feature = "universal-only"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn tocolo_light_v3_profile_name(id: i32) -> *const c_char {
-    if id == i32::from(light::v3::UNIVERSAL_INDEX) {
-        UNIVERSAL_NAME.as_ptr().cast()
-    } else {
-        #[cfg(feature = "v3")]
-        {
-            tocolo_light_v1_family_name(id)
-        }
-        #[cfg(not(feature = "v3"))]
-        {
-            ptr::null()
-        }
+    // Another workspace member may enable v3 on the core dependency even
+    // when this adapter only requested Universal. Follow the same profile
+    // table as resolve, estimate, streams and fragments.
+    use light::v3::Profile;
+    match u8::try_from(id).ok().and_then(Profile::from_index) {
+        Some(Profile::Universal) => UNIVERSAL_NAME.as_ptr().cast(),
+        Some(Profile::Family(family)) => NAMES[usize::from(family.index())].as_ptr().cast(),
+        None => ptr::null(),
     }
 }
 
@@ -1476,6 +1473,37 @@ pub unsafe extern "C" fn tocolo_light_media_video(
             },
             out,
         )
+    }
+}
+
+#[cfg(all(test, any(feature = "v3", feature = "universal-only")))]
+#[test]
+fn every_resolved_profile_has_a_name() {
+    use core::ffi::CStr;
+    for name in Family::NAMES
+        .iter()
+        .copied()
+        .chain(["universal", "auto", "unknown"])
+    {
+        for resolver in [tocolo_light_v3_resolve, tocolo_light_v3_resolve_loose] {
+            // SAFETY: names are static and lengths are in bytes.
+            let id = unsafe { resolver(name.as_ptr(), name.len()) };
+            let ptr = tocolo_light_v3_profile_name(id);
+            if id < 0 {
+                assert!(ptr.is_null());
+                continue;
+            }
+            assert!(!ptr.is_null(), "resolved {name} to unnamed profile {id}");
+            let expected = light::v3::Profile::from_index(u8::try_from(id).unwrap()).unwrap();
+            // SAFETY: profile_name returns a static NUL-terminated string on success.
+            assert_eq!(
+                unsafe { CStr::from_ptr(ptr) }.to_bytes(),
+                expected.name().as_bytes()
+            );
+        }
+    }
+    for id in [i32::MIN, -1, 27, 256, i32::MAX] {
+        assert!(tocolo_light_v3_profile_name(id).is_null());
     }
 }
 

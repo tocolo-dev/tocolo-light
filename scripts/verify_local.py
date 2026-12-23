@@ -99,6 +99,13 @@ def main() -> None:
         ]
     )
     run(["cargo", "test", "--examples"])
+    # Check the native adapter in isolation and with a full-profile Rust
+    # consumer in the same Cargo graph.
+    run(["cargo", "test", "-p", "tocolo-light-native", "--lib", "--no-default-features", "--features", "universal-only"])
+    run([
+        "cargo", "test", "-p", "tocolo-light-native", "-p", "tocolo-light", "--lib",
+        "--no-default-features", "--features", "tocolo-light-native/universal-only,tocolo-light/v3",
+    ])
     run(["cargo", "test", "--workspace", "--release"])
     for extra_flags in ([], ["--no-default-features"], ["--no-default-features", "--features", "universal-only"]):
         run(["cargo", "check", "--target", "wasm32-unknown-unknown", "--lib", *extra_flags])

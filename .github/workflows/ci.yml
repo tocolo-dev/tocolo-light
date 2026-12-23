@@ -73,6 +73,8 @@ jobs:
           cargo test --workspace --locked --release
           cargo test --no-default-features --locked
           cargo test --lib --bins --tests --no-default-features --features universal-only --locked
+          cargo test -p tocolo-light-native --lib --no-default-features --features universal-only --locked
+          cargo test -p tocolo-light-native -p tocolo-light --lib --no-default-features --features tocolo-light-native/universal-only,tocolo-light/v3 --locked
           cargo test --examples --locked
       - name: Package and verify standalone .crate
         run: |
