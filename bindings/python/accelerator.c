@@ -710,12 +710,20 @@ static PyObject *tokens_range_batch_v3(PyObject *module, PyObject *const *args, 
     return out;
 }
 
-static PyObject *k_role = NULL;
-static PyObject *k_content = NULL;
-static PyObject *k_name = NULL;
-static PyObject *k_type = NULL;
-static PyObject *k_text = NULL;
-static PyObject *k_get = NULL;
+// Each module owns its Python objects. They must never outlive their
+// interpreter or be reused by a later import in an embedded runtime.
+typedef struct {
+    PyObject *role, *content, *name, *type, *text, *get;
+} ChatKeys;
+
+static ChatKeys *chat_keys(PyObject *module) {
+    ChatKeys *keys = PyModule_GetState(module);
+    if (keys == NULL || keys->get == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "Tocolo Light module is unavailable");
+        return NULL;
+    }
+    return keys;
+}
 
 static int is_text_block_type(PyObject *kind) {
     if (kind == NULL || kind == Py_None) return 1;
@@ -723,6 +731,7 @@ static int is_text_block_type(PyObject *kind) {
     Py_ssize_t len = 0;
     const char *s = PyUnicode_AsUTF8AndSize(kind, &len);
     if (s == NULL) {
+        if (!PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) return -1;
         PyErr_Clear();
         return 0;
     }
@@ -732,7 +741,7 @@ static int is_text_block_type(PyObject *kind) {
     return 0;
 }
 
-static int mapping_get_owned(PyObject *obj, PyObject *key, PyObject **out) {
+static int mapping_get_owned(ChatKeys *keys, PyObject *obj, PyObject *key, PyObject **out) {
     if (PyDict_CheckExact(obj)) {
         PyObject *v = PyDict_GetItemWithError(obj, key);
         if (v == NULL) {
@@ -748,7 +757,14 @@ static int mapping_get_owned(PyObject *obj, PyObject *key, PyObject **out) {
         *out = v;
         return 0;
     }
-    PyObject *v = PyObject_CallMethodObjArgs(obj, k_get, key, NULL);
+    PyObject *get = PyObject_GetAttr(obj, keys->get);
+    if (get == NULL) {
+        if (PyErr_ExceptionMatches(PyExc_AttributeError))
+            PyErr_SetString(PyExc_TypeError, "Expected a mapping with a get method");
+        return -1;
+    }
+    PyObject *v = PyObject_CallFunctionObjArgs(get, key, NULL);
+    Py_DECREF(get);
     if (v == NULL) return -1;
     if (v == Py_None) {
         Py_DECREF(v);
@@ -767,10 +783,10 @@ static int is_mapping_obj(PyObject *obj) {
         PyBytes_Check(obj) || PyByteArray_Check(obj)) {
         return 0;
     }
-    return PyMapping_Check(obj) && PyObject_HasAttr(obj, k_get);
+    return PyMapping_Check(obj);
 }
 
-static int extract_msg_fields(PyObject *msg, PyObject **role_out,
+static int extract_msg_fields(ChatKeys *keys, PyObject *msg, PyObject **role_out,
                               PyObject **content_out, PyObject **name_out) {
     *role_out = NULL;
     *content_out = NULL;
@@ -787,13 +803,13 @@ static int extract_msg_fields(PyObject *msg, PyObject **role_out,
             return 0;
         }
     } else if (is_mapping_obj(msg)) {
-        if (mapping_get_owned(msg, k_role, role_out) < 0) return -1;
-        if (mapping_get_owned(msg, k_content, content_out) < 0) {
+        if (mapping_get_owned(keys, msg, keys->role, role_out) < 0) return -1;
+        if (mapping_get_owned(keys, msg, keys->content, content_out) < 0) {
             Py_XDECREF(*role_out);
             *role_out = NULL;
             return -1;
         }
-        if (mapping_get_owned(msg, k_name, name_out) < 0) {
+        if (mapping_get_owned(keys, msg, keys->name, name_out) < 0) {
             Py_XDECREF(*role_out);
             Py_XDECREF(*content_out);
             *role_out = NULL;
@@ -963,7 +979,7 @@ static int sum_tile_push(SumTile *st, long family, long mode, PyObject *obj,
     return 0;
 }
 
-static int sum_tile_push_content(SumTile *st, long family, long mode, PyObject *content,
+static int sum_tile_push_content(ChatKeys *keys, SumTile *st, long family, long mode, PyObject *content,
                                  size_t *bytes_acc, int need_bytes) {
     if (content == NULL) return 0;
     if (PyUnicode_Check(content) || PyBytes_Check(content)) {
@@ -983,18 +999,22 @@ static int sum_tile_push_content(SumTile *st, long family, long mode, PyObject *
                 return -1;
             }
             PyObject *kind = NULL;
-            if (mapping_get_owned(part, k_type, &kind) < 0) {
+            if (mapping_get_owned(keys, part, keys->type, &kind) < 0) {
                 Py_DECREF(part);
                 return -1;
             }
             int is_txt = is_text_block_type(kind);
             Py_XDECREF(kind);
+            if (is_txt < 0) {
+                Py_DECREF(part);
+                return -1;
+            }
             if (!is_txt) {
                 Py_DECREF(part);
                 continue;
             }
             PyObject *txt = NULL;
-            if (mapping_get_owned(part, k_text, &txt) < 0) {
+            if (mapping_get_owned(keys, part, keys->text, &txt) < 0) {
                 Py_DECREF(part);
                 return -1;
             }
@@ -1011,7 +1031,8 @@ static int sum_tile_push_content(SumTile *st, long family, long mode, PyObject *
 }
 
 static PyObject *chat_collect_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
-    (void)module;
+    ChatKeys *keys = chat_keys(module);
+    if (!keys) return NULL;
     if (nargs != 4) return PyErr_Format(PyExc_TypeError, "Expected four arguments");
     long family = PyLong_AsLong(args[0]);
     if (family == -1 && PyErr_Occurred()) return NULL;
@@ -1062,7 +1083,7 @@ static PyObject *chat_collect_v3(PyObject *module, PyObject *const *args, Py_ssi
             if (msg == NULL) break;
         }
         PyObject *role = NULL, *content = NULL, *name = NULL;
-        int ok = extract_msg_fields(msg, &role, &content, &name);
+        int ok = extract_msg_fields(keys, msg, &role, &content, &name);
         Py_DECREF(msg);
         if (ok < 0) goto fail;
 
@@ -1080,7 +1101,7 @@ static PyObject *chat_collect_v3(PyObject *module, PyObject *const *args, Py_ssi
         role_tokens += rt;
         if (need_bytes) total_bytes += rb;
 
-        if (sum_tile_push_content(&st, family, mode, content, &total_bytes, need_bytes) < 0) {
+        if (sum_tile_push_content(keys, &st, family, mode, content, &total_bytes, need_bytes) < 0) {
             Py_XDECREF(content);
             Py_XDECREF(name);
             goto fail;
@@ -1117,11 +1138,11 @@ fail:
     return NULL;
 }
 
-static int score_single_msg_c(RoleCache *rc, long family, long mode,
+static int score_single_msg_c(ChatKeys *keys, RoleCache *rc, long family, long mode,
                               const tocolo_light_chat_overhead *oh,
                               PyObject *msg, uint64_t *cost_out) {
     PyObject *role = NULL, *content = NULL, *name = NULL;
-    if (extract_msg_fields(msg, &role, &content, &name) < 0) return -1;
+    if (extract_msg_fields(keys, msg, &role, &content, &name) < 0) return -1;
     uint64_t rt = 0;
     size_t rb = 0;
     if (role_cache_count(rc, family, mode, role, &rt, &rb) < 0) {
@@ -1134,7 +1155,7 @@ static int score_single_msg_c(RoleCache *rc, long family, long mode,
     SumTile st = {0};
     size_t dummy = 0;
     uint64_t base = (uint64_t)oh->per_message + rt;
-    if (sum_tile_push_content(&st, family, mode, content, &dummy, 0) < 0) {
+    if (sum_tile_push_content(keys, &st, family, mode, content, &dummy, 0) < 0) {
         Py_XDECREF(content);
         Py_XDECREF(name);
         sum_tile_drop(&st);
@@ -1164,7 +1185,8 @@ static int score_single_msg_c(RoleCache *rc, long family, long mode,
 #define FIT_CHUNK 32
 
 static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
-    (void)module;
+    ChatKeys *keys = chat_keys(module);
+    if (!keys) return NULL;
     if (nargs != 5) return PyErr_Format(PyExc_TypeError, "Expected five arguments");
     long family = PyLong_AsLong(args[0]);
     if (family == -1 && PyErr_Occurred()) return NULL;
@@ -1243,7 +1265,7 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
         }
         Py_INCREF(m);
         uint64_t cost = 0;
-        int rc_msg = score_single_msg_c(&rc, family, mode, &oh, m, &cost);
+        int rc_msg = score_single_msg_c(keys, &rc, family, mode, &oh, m, &cost);
         Py_DECREF(m);
         if (rc_msg < 0) {
             role_cache_clear(&rc);
@@ -1292,13 +1314,23 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                     Py_XDECREF(owned_seq);
                     return NULL;
                 }
+                // Speculation is only for ordinary dicts and tuples. Defer
+                // custom getters until we know this turn is in the window.
+                if (!PyDict_CheckExact(m) &&
+                    !(PyTuple_CheckExact(m) && (PyTuple_Size(m) == 2 || PyTuple_Size(m) == 3))) {
+                    batch_ok = 0;
+                    break;
+                }
                 Py_INCREF(m);
                 PyObject *role = NULL, *content = NULL, *name = NULL;
-                int ex_ok = extract_msg_fields(m, &role, &content, &name);
+                int ex_ok = extract_msg_fields(keys, m, &role, &content, &name);
                 Py_DECREF(m);
-                if (ex_ok < 0) {
+                if (ex_ok < 0) goto tile_error;
+                if (role && !PyUnicode_CheckExact(role)) {
+                    Py_DECREF(role);
+                    Py_XDECREF(content);
+                    Py_XDECREF(name);
                     batch_ok = 0;
-                    PyErr_Clear();
                     break;
                 }
                 uint64_t rt = 0;
@@ -1307,6 +1339,7 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                     Py_XDECREF(role);
                     Py_XDECREF(content);
                     Py_XDECREF(name);
+                    if (!PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) goto tile_error;
                     batch_ok = 0;
                     PyErr_Clear();
                     break;
@@ -1321,6 +1354,11 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                         Py_ssize_t sz = 0;
                         const char *dp = PyUnicode_AsUTF8AndSize(content, &sz);
                         if (dp == NULL) {
+                            if (!PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) {
+                                Py_XDECREF(content);
+                                Py_XDECREF(name);
+                                goto tile_error;
+                            }
                             PyErr_Clear();
                             fast = 0;
                         } else if (sz > 0) {
@@ -1340,6 +1378,11 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                         Py_ssize_t sz = 0;
                         const char *dp = PyUnicode_AsUTF8AndSize(name, &sz);
                         if (dp == NULL) {
+                            if (!PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) {
+                                Py_XDECREF(content);
+                                Py_XDECREF(name);
+                                goto tile_error;
+                            }
                             PyErr_Clear();
                             fast = 0;
                         } else {
@@ -1419,7 +1462,7 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                     }
                     Py_INCREF(m);
                     uint64_t cost = 0;
-                    int rc_msg = score_single_msg_c(&rc, family, mode, &oh, m, &cost);
+                    int rc_msg = score_single_msg_c(keys, &rc, family, mode, &oh, m, &cost);
                     Py_DECREF(m);
                     if (rc_msg < 0) {
                         role_cache_clear(&rc);
@@ -1436,6 +1479,13 @@ static PyObject *fit_messages_v3(PyObject *module, PyObject *const *args, Py_ssi
                 }
             }
             hi = lo;
+            continue;
+
+        tile_error:
+            for (size_t j = 0; j < n_parts; j++) Py_DECREF(part_refs[j]);
+            role_cache_clear(&rc);
+            Py_XDECREF(owned_seq);
+            return NULL;
         }
     }
 
@@ -1490,21 +1540,63 @@ static PyMethodDef methods[] = {
     {NULL, NULL, 0, NULL}
 };
 
+static int module_traverse(PyObject *module, visitproc visit, void *arg) {
+    ChatKeys *keys = PyModule_GetState(module);
+    if (!keys) return 0;
+    Py_VISIT(keys->role);
+    Py_VISIT(keys->content);
+    Py_VISIT(keys->name);
+    Py_VISIT(keys->type);
+    Py_VISIT(keys->text);
+    Py_VISIT(keys->get);
+    return 0;
+}
+
+static int module_clear(PyObject *module) {
+    ChatKeys *keys = PyModule_GetState(module);
+    if (!keys) return 0;
+    Py_CLEAR(keys->get);
+    Py_CLEAR(keys->role);
+    Py_CLEAR(keys->content);
+    Py_CLEAR(keys->name);
+    Py_CLEAR(keys->type);
+    Py_CLEAR(keys->text);
+    return 0;
+}
+
+static void module_free(void *module) {
+    module_clear((PyObject *)module);
+}
+
+static int module_exec(PyObject *module) {
+    if (tocolo_light_v1_abi_version() != 1) {
+        PyErr_SetString(PyExc_ImportError, "Incompatible Tocolo Light ABI");
+        return -1;
+    }
+    ChatKeys *keys = PyModule_GetState(module);
+    if (!keys) {
+        PyErr_SetString(PyExc_ImportError, "Missing Tocolo Light module state");
+        return -1;
+    }
+    if (keys->get) return 0;
+    return (keys->role = PyUnicode_InternFromString("role")) &&
+           (keys->content = PyUnicode_InternFromString("content")) &&
+           (keys->name = PyUnicode_InternFromString("name")) &&
+           (keys->type = PyUnicode_InternFromString("type")) &&
+           (keys->text = PyUnicode_InternFromString("text")) &&
+           (keys->get = PyUnicode_InternFromString("get")) ? 0 : -1;
+}
+
+static PyModuleDef_Slot slots[] = {
+    {Py_mod_exec, (void *)module_exec},
+    {0, NULL}
+};
+
 static struct PyModuleDef definition = {
-    PyModuleDef_HEAD_INIT, "_accelerator", NULL, 0, methods, NULL, NULL, NULL, NULL
+    PyModuleDef_HEAD_INIT, "_accelerator", NULL, sizeof(ChatKeys), methods,
+    slots, module_traverse, module_clear, module_free
 };
 
 PyMODINIT_FUNC PyInit__accelerator(void) {
-    if (tocolo_light_v1_abi_version() != 1)
-        return PyErr_Format(PyExc_ImportError, "Incompatible Tocolo Light ABI");
-    if (k_role == NULL) {
-        k_role = PyUnicode_InternFromString("role");
-        k_content = PyUnicode_InternFromString("content");
-        k_name = PyUnicode_InternFromString("name");
-        k_type = PyUnicode_InternFromString("type");
-        k_text = PyUnicode_InternFromString("text");
-        k_get = PyUnicode_InternFromString("get");
-        if (!k_role || !k_content || !k_name || !k_type || !k_text || !k_get) return NULL;
-    }
-    return PyModule_Create(&definition);
+    return PyModuleDef_Init(&definition);
 }

@@ -1,6 +1,7 @@
 """Run against a locally installed wheel with python -I."""
 
 import sys
+from collections import UserDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -444,7 +445,6 @@ assert not _thread_errs, f"Multithreaded worker errors: {_thread_errs}"
 
 # A shared stream serializes native updates even if the backend drops the GIL.
 # Identical inputs make the expected order independent of thread scheduling.
-from concurrent.futures import ThreadPoolExecutor
 from copy import copy, deepcopy
 
 _shared = v3_o.stream()
@@ -567,4 +567,71 @@ if light._accelerator is not None:
             raise AssertionError("Direct accelerator accepted bool as integer")
 
 backend = "abi3" if light._accelerator else "portable"
+
+# Reverse traversal must remember what a generator yielded, including nested
+# content blocks. Reuse of an input object must not turn into repeated last turns.
+def changing_turns(as_tuple):
+    block = {"type": "text"}
+    msg = {"role": "user", "content": [block]}
+    for content in ("abc", "foo " * 80, "x"):
+        block["text"] = content
+        yield ("user", msg["content"]) if as_tuple else msg
+
+
+for tuple_turns in [False, True]:
+    expected = v3_o.chat_tokens(changing_turns(tuple_turns))
+    result = v3_o.fit_messages(changing_turns(tuple_turns), 5_000, keep_leading=0)
+    assert result.total_tokens == expected
+
+
+class InterruptOnce(UserDict):
+    calls = 0
+
+    def get(self, key, *args):
+        self.calls += 1
+        if self.calls == 1:
+            raise self.problem("stop")
+        return super().get(key, *args)
+
+
+for problem in [ValueError, KeyboardInterrupt]:
+    custom = InterruptOnce({"role": "user", "content": "hello"})
+    custom.problem = problem
+    assert v3_o.fit_messages([custom, ("user", "large " * 200)], 25, keep_leading=0).kept_count == 0
+    assert custom.calls == 0
+    try:
+        v3_o.fit_messages([custom], 100, keep_leading=0)
+    except problem as exc:
+        assert str(exc) == "stop"
+    else:
+        raise AssertionError("mapping exception swallowed")
+    assert custom.calls == 1
+
+if light._accelerator is not None:
+    import gc
+    import importlib
+
+    original = light._accelerator
+    key = original.__name__
+    expected = original.chat_collect_v3(0, 4, fit_msgs, True)
+    try:
+        del sys.modules[key]
+        second = importlib.import_module(key)
+        assert second is not original
+        assert second.chat_collect_v3(0, 4, fit_msgs, True) == expected
+    finally:
+        sys.modules[key] = light._accelerator = original
+    del second
+    gc.collect()
+    assert original.chat_collect_v3(0, 4, fit_msgs, True) == expected
+
+if sys.version_info >= (3, 14) and sys.implementation.name == "cpython":
+    from concurrent import interpreters
+
+    isolated = interpreters.create()
+    try:
+        isolated.exec("import tocolo_light as t; assert t.tokens('hello world') == 2")
+    finally:
+        isolated.close()
+
 print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")

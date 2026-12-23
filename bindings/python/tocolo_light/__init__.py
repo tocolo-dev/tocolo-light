@@ -319,7 +319,15 @@ if "TOCOLO_LIGHT_LIBRARY" not in _os.environ and (
     _Path(__file__).with_name("_accelerator.abi3.so").is_file()
     or _Path(__file__).with_name("_accelerator.pyd").is_file()
 ):
-    from . import _accelerator
+    try:
+        from . import _accelerator
+    except ImportError as exc:
+        # The 3.10 limited API predates the per-interpreter GIL opt-in.
+        # Use the already-loaded ctypes backend when CPython rejects only
+        # this optional extension. Keep loader and ABI errors visible.
+        if "does not support loading in subinterpreters" not in str(exc):
+            raise
+        _accelerator = None
 else:
     _accelerator = None
 _utf8 = None
@@ -444,6 +452,33 @@ ChatMessage = (
 
 
 _TEXT_BLOCK_TYPES = frozenset(("text", "input_text", "output_text"))
+
+
+def _snapshot_turn(message: ChatMessage) -> ChatMessage:
+    """Keep a generator's current fields before it reuses a dict or block list."""
+    if isinstance(message, Mapping):
+        role = message.get("role")
+        content = message.get("content")
+        name = message.get("name")
+    elif isinstance(message, tuple) and len(message) in (2, 3):
+        role, content = message[:2]
+        name = message[2] if len(message) == 3 else None
+    else:
+        # Preserve deferred validation for older turns outside the window.
+        return message
+    if isinstance(content, (list, tuple)):
+        blocks = []
+        for part in content:
+            if not isinstance(part, Mapping):
+                blocks.append(part)
+                continue
+            kind = part.get("type")
+            block = {"type": kind}
+            if kind is None or (isinstance(kind, str) and kind in _TEXT_BLOCK_TYPES):
+                block["text"] = part.get("text")
+            blocks.append(block)
+        content = blocks
+    return {"role": role, "content": content, "name": name}
 
 
 def _push_content_parts(
@@ -1125,9 +1160,14 @@ class Estimator:
             or keep_leading < 0
         ):
             raise ValueError("keep_leading must be a non-negative integer")
+        # Fit scans newest-first. Snapshot one-shot iterables at yield time,
+        # while ordinary lists/tuples keep the no-copy path.
+        seq = messages if type(messages) in (list, tuple) else [
+            _snapshot_turn(m) for m in messages
+        ]
         if _accelerator is not None and hasattr(_accelerator, "fit_messages_v3"):
             kl, ds, de, dr, kc, tot = _accelerator.fit_messages_v3(
-                self._id, self._mode, messages, max_tokens, keep_leading
+                self._id, self._mode, seq, max_tokens, keep_leading
             )
             return FitPlan(
                 kept_leading=kl,
@@ -1137,7 +1177,6 @@ class Estimator:
                 kept_count=kc,
                 total_tokens=tot,
             )
-        seq = messages if isinstance(messages, (list, tuple)) else list(messages)
         n = len(seq)
         if n == 0:
             return FitPlan(0, 0, 0, 0, 0, 0)
@@ -1203,19 +1242,13 @@ class Estimator:
                 for i in range(hi - 1, lo - 1, -1):
                     m = seq[i]
                     p0 = len(parts)
-                    if isinstance(m, dict):
+                    # Custom getters may have side effects or raise. Access
+                    # them once, only if this turn is actually considered.
+                    if type(m) is dict:
                         role = m.get("role")
                         content = m.get("content")
                         name = m.get("name")
-                    elif isinstance(m, Mapping):
-                        try:
-                            role = m.get("role")
-                            content = m.get("content")
-                            name = m.get("name")
-                        except Exception:
-                            batch_ok = False
-                            break
-                    elif isinstance(m, tuple) and len(m) in (2, 3):
+                    elif type(m) is tuple and len(m) in (2, 3):
                         role, content = m[0], m[1]
                         name = m[2] if len(m) == 3 else None
                     else:
@@ -1223,14 +1256,14 @@ class Estimator:
                         break
                     if role is None:
                         role = ""
-                    if not isinstance(role, str):
+                    if type(role) is not str:
                         batch_ok = False
                         break
                     rt = role_cache.get(role)
                     if rt is None:
                         try:
                             rt = tok(role)
-                        except Exception:
+                        except UnicodeEncodeError:
                             batch_ok = False
                             break
                         role_cache[role] = rt
