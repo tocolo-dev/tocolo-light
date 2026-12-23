@@ -64,7 +64,8 @@ print(tl.tokens("hello world"))
 # Model-aware estimation, streaming resume, chat messages, and media:
 est = tl.Estimator("claude", mode="selective")
 dyn = tl.Estimator.for_model("gpt-6-mini-2027")  # heuristic match or Universal
-st = est.resume("You are helpful.\n", known_tokens=4)
+prefix = "You are helpful.\n"
+st = est.resume(prefix, known_tokens=est.prepare(prefix).tokens())
 print(st.push("Explain Rust lifetimes."))
 print(est.chat_tokens([{"role": "user", "content": "今日は良い天気です"}]))
 print(tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high").total)  # 3000
@@ -77,20 +78,20 @@ See [bindings/python/README.md](../bindings/python/README.md).
 Synchronous, zero-network WebAssembly for Node 18+ and browsers.
 Two entrypoints ship inside the single `tocolo-light` npm package:
 
-- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.09 MiB`**
-  raw / `4.51 MiB` gz9 — cleanly under V8's 8 MiB main-thread synchronous
-  compilation cap, so **both Node and browsers run full unified estimation
-  without async init**).
+- `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.10 MiB`**
+  raw / `4.52 MiB` gz9).
 - `tocolo-light/universal`: sub-200 KiB gzipped edge-optimized `universal`-only
-  WASM (**`314.4 KiB` raw / `194.0 KiB` gz9** — unified `192 KiB` L2 `Pair2 + Four64`
+  WASM (**`317.0 KiB` raw / `195.2 KiB` gz9** — unified `192 KiB` L2 `Pair2 + Four64`
   core, 100% bit-exact with full `Profile::Universal`).
 
 ```sh
 npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz
 ```
 
-Both npm loaders compile WASM from bytes. Hosts that disallow this,
-including Cloudflare Workers, need a separate precompiled integration.
+Both npm loaders compile WASM from bytes. A host that disables synchronous
+WASM compilation needs a separate precompiled integration. The sizes above
+measure the WASM modules. The npm package includes both modules and their
+JavaScript loaders.
 
 ```js
 import { Estimator, MediaEstimator, families, tokens, tokensRange } from "tocolo-light";

@@ -4,16 +4,18 @@ A synchronous, offline WebAssembly token estimator for browsers and Node 18+ wit
 
 Two entrypoints ship inside the single package:
 
-- `tocolo-light` (`7.09 MiB` raw / `4.51 MiB` gz9 WASM, under V8's 8 MiB
-  sync-compile cap): all 26 model families, `universal`, `tokensRange`,
-  `MediaEstimator`, and legacy `v1`.
-- `tocolo-light/universal` (**`314.4 KiB` raw / `194.0 KiB` gz9**):
+- `tocolo-light` includes all 26 model families, `universal`, `tokensRange`,
+  `MediaEstimator`, and legacy `v1`. Its WASM module is `7.10 MiB` raw and
+  `4.52 MiB` with gzip level 9.
+- `tocolo-light/universal` (**`317.0 KiB` raw / `195.2 KiB` gz9**):
   edge-optimized `universal` text + chat + tools + smart chunking + streaming +
   `MediaEstimator` (`192 KiB` L2 core across every length, 100% bit-exact with
   full `Profile::Universal`).
 
-Both npm loaders compile WASM from bytes. Hosts that disallow this,
-including Cloudflare Workers, need a separate precompiled integration.
+Both npm loaders compile WASM from bytes. A host that disables synchronous
+WASM compilation needs a separate precompiled integration. The sizes above
+measure the WASM modules. The npm package includes both modules and their
+JavaScript loaders.
 
 ```js
 import { Estimator, MediaEstimator, V1Estimator, estimate, families, tokens, tokensBatch, tokensRange } from "tocolo-light";
@@ -62,7 +64,7 @@ valid UTF-8 `Uint8Array`s; invalid UTF-8 and unpaired UTF-16 surrogates throw
 
 Modes are `selective` (default), `balanced`, `fast`, `tiny`, and `full`
 (matches `Stream` and `Fragment` bit-for-bit). All modes estimate. Use an exact
-tokenizer for strict limits or billing.
+tokenizer and matching request template for strict limits. Use the provider's reported usage for billing.
 
 Check `plan.keptLeading` and `plan.dropEnd` before sending a history.
 A tight budget can drop a required instruction or the newest question.

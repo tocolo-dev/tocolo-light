@@ -314,7 +314,7 @@ def javascript():
         f"universal-only WASM ({len(u_binary)} B) exceeds 1 MiB edge budget"
     )
     (DIST / f"tocolo-light-universal-{VERSION}.wasm").write_bytes(u_binary)
-    # Build the full v1+v3 WASM (~7.08 MiB, cleanly under V8's 8 MiB sync-compile cap)
+    # Keep the full v1+v3 WASM below the project's 8 MiB budget.
     # so Node, browser bundles (index.js), AND playground HTML all ship
     # full all-26 + Universal unified estimation synchronously!
     cargo(
@@ -328,7 +328,7 @@ def javascript():
     )
     wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
     binary = with_notices(wasm.read_bytes())
-    assert len(binary) < 8 * 1024 * 1024, f"v1+v3 WASM ({len(binary)} B) exceeds V8 8 MiB sync cap"
+    assert len(binary) < 8 * 1024 * 1024, f"v1+v3 WASM ({len(binary)} B) exceeds the 8 MiB package budget"
     (DIST / f"tocolo-light-{VERSION}.wasm").write_bytes(binary)
     src = ROOT / "bindings/js"
     js = (src / "engine.js").read_text(encoding="utf-8")

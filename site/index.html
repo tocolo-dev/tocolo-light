@@ -136,7 +136,7 @@ footer {
 <main>
   <div class="hero">
     <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
-    <h1>Token estimation that beats <code>chars / 4</code> by 4×–15×, at nanosecond speed.</h1>
+    <h1>Estimate token counts offline for 26 model families.</h1>
     <p class="lead">Estimate a prompt locally before you send it. Choose a model family for better accuracy or use <code>Universal</code> when you do not know the model yet. Use an exact counter for hard limits.</p>
     <div class="actions">
       <a class="btn primary" href="./playground.html">Open 5-Tab Offline Playground</a>
@@ -146,9 +146,9 @@ footer {
 
   <div class="stats">
     <div class="stat"><strong>1.33% · 2.59%</strong><span>Model-aware WAPE on agent histories and everyday text across 19 exact references</span></div>
-    <div class="stat"><strong>17× – 191×</strong><span>Faster than exact BPE (270 ns everyday, 3.64 µs longform)</span></div>
+    <div class="stat"><strong>17× – 191×</strong><span>Rust speedup on two test sets with the o200k profile</span></div>
     <div class="stat"><strong>1.7 ns / 25 ns</strong><span>O(1) Stream::resume and O(1) Fragment::join prompt splicing</span></div>
-    <div class="stat"><strong>192 KiB</strong><span>Gzipped edge WASM (311 KiB raw, 192 KiB L2) · 3.5 MiB crate · 7.1 MiB full WASM</span></div>
+    <div class="stat"><strong>195.2 KiB</strong><span>Gzipped Universal WASM (317 KiB raw) · 3.5 MiB crate · 7.1 MiB full WASM</span></div>
   </div>
 
   <section id="quickstart">
@@ -173,7 +173,7 @@ footer {
         </thead>
         <tbody>
           <tr><td><code>chars / 4</code></td><td class="num">34.2%</td><td class="num">63.4%</td><td class="num">High</td><td class="num">Depends on representation</td><td class="num">0 B</td></tr>
-          <tr><td><strong><code>tocolo-light/universal</code></strong> (no model)</td><td class="num">8.89% (26 families)</td><td class="num">16.76%</td><td class="num">Cross-model spread</td><td class="num">191 ns · 4.1 ms WASM boot</td><td class="num">192 KiB gz9</td></tr>
+          <tr><td><strong><code>tocolo-light/universal</code></strong> (no model)</td><td class="num">8.89% (26 families)</td><td class="num">16.76%</td><td class="num">Cross-model spread</td><td class="num">191 ns · warm Rust</td><td class="num">195.2 KiB gz9</td></tr>
           <tr><td><strong><code>tocolo-light</code></strong> (model-aware)</td><td class="num"><strong>2.58%</strong> (26 families)</td><td class="num"><strong>1.92%</strong></td><td class="num"><strong>0 / 692,132*</strong></td><td class="num">270 ns / 3.64 µs</td><td class="num">3.5 MiB crate · 7.1 MiB WASM</td></tr>
           <tr><td>Exact family route (<code>tocolo</code>)</td><td class="num">0% (open vocabs)</td><td class="num">0% (open vocabs)</td><td class="num">0 (when local)</td><td class="num">5.01 µs / 695 µs (17×–191× slower)</td><td class="num">~4–10 MiB / vocab</td></tr>
         </tbody>
@@ -183,7 +183,7 @@ footer {
 
   <section id="benchmarks">
     <h2>Release measurements on <code>policy19</code> and agent inputs</h2>
-    <p class="sub">Rust on Apple M5 Max with preloaded inputs. The first table combines 19 exact and seven proxy families. The detailed tests below and the budget comparison use only exact references. *At seven fixed caps we rechecked 14,353 of 692,132 raw-text decisions with exact counts. Other caps produced false fits. A 5% buffer cannot guarantee that a request fits.</p>
+    <p class="sub">Rust on Apple M5 Max with preloaded inputs. The first table combines 19 exact and seven proxy families. The detailed tests below and the budget comparison use only exact references. *At seven fixed caps we rechecked 14,353 of 692,132 raw-text decisions with exact counts. Across 80 input budgets, the same 5% recheck rule missed 53 overflows. Always verify hard limits with an exact count of the final request.</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -210,7 +210,7 @@ footer {
       </div>
       <div class="card">
         <h3>O(1) Streaming, Resume &amp; Splicing</h3>
-        <p>Track growing agent transcripts incrementally in 40 bytes, resume in 1.7 ns from an API's known prefix count, or pre-score static system prompts as 64-byte associative monoids for 25 ns splicing.</p>
+        <p>Track updates in a 40-byte Rust stream. Copy the stream for an exact checkpoint, or seed a new one with the count of a known raw prefix. Precompute reusable text fragments to combine them quickly.</p>
       </div>
       <div class="card">
         <h3>Chat, Tools, RAG Chunking &amp; Media</h3>
@@ -221,13 +221,13 @@ footer {
 </main>
 <footer>
   <span>MIT License · Zero runtime dependencies · Zero network calls</span>
-  <span>All counts are estimates — use the target tokenizer for strict hard limits or billing.</span>
+  <span>All counts are estimates — verify strict limits with the matching tokenizer and request template. Use provider usage for billing.</span>
 </footer>
 <script>
 const snippets = {
   Rust: `use tocolo_light::{Estimator, Message, media, tokens, tokens_range};
 
-// Model-aware counting, known-prefix stream resume and chat messages
+// Model-aware counting and chat messages
 let est = Estimator::new("claude")?;
 let count = est.tokens("The quick brown fox");
 let chat = est.chat_tokens([
@@ -250,7 +250,8 @@ quick = tl.tokens("hello world")
 
 # Model-aware counting with CPython streaming
 est = tl.Estimator("gpt-4o")
-stream = est.resume("You are helpful.\\n", known_tokens=4)
+prefix = "You are helpful.\\n"
+stream = est.resume(prefix, known_tokens=est.prepare(prefix).tokens())
 total = stream.push("Explain Rust lifetimes.")
 
 # Chat messages & metadata-only multimodal accounting:
@@ -259,7 +260,7 @@ img = tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")
 assert img.total == 3000`,
   "JS / TS": `import { Estimator, MediaEstimator, tokens } from "tocolo-light";
 
-// Synchronous in Node AND browsers (~7.1 MiB full / 192 KiB gz9 universal WASM):
+// Requires a host that allows synchronous WebAssembly compilation.
 const quick = tokens("hello world");
 
 const est = new Estimator("claude");
@@ -280,16 +281,30 @@ tocolo-light --jsonl --file prompts.jsonl -m gpt-4o
 # Model comparison, chat+tools JSON, and metadata-only media:
 tocolo-light --compare --file prompt.md
 tocolo-light --chat -m claude --json --file request.json`,
-  Go: `est, _ := light.New("gpt-4o", light.Selective)
-n, _ := est.Tokens("hello world")
-chat, _ := est.ChatTokens([]light.Message{{Role: "user", Content: "Hi"}})
+  Go: `package main
 
-st := est.Stream()
-st.Push("chunk 1 ")
-total, _ := st.Push("chunk 2")
+import (
+    "fmt"
+    "os"
+    light "tocolo-light"
+)
 
-m, _ := light.NewMedia("gpt-6-astra")
-img, _ := m.Image(2048, 2048, light.DetailHigh)`,
+func estimate(text string) (uint64, error) {
+    est, err := light.New("gpt-4o", light.Selective)
+    if err != nil {
+        return 0, err
+    }
+    return est.ChatTokens([]light.Message{{Role: "user", Content: text}})
+}
+
+func main() {
+    n, err := estimate("Hello!")
+    if err != nil {
+        fmt.Fprintln(os.Stderr, err)
+        os.Exit(1)
+    }
+    fmt.Println(n)
+}`,
   "C++": `#include "tocolo_light.hpp"
 using namespace tocolo_light;
 
@@ -307,7 +322,9 @@ let n = try est.tokens("hello world")
 let document = String(repeating: "A long document. ", count: 500)
 let prefix = try est.truncate(document, maxTokens: 512)
 
-var stream = try est.resume("System prompt.\\n", knownTokens: 3)
+let systemText = "System prompt.\\n"
+let seed = try est.prepare(systemText).tokens()
+var stream = try est.resume(systemText, knownTokens: seed)
 let total = try stream.push("User question")`,
   Ruby: `require "tocolo_light"
 

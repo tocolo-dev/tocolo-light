@@ -188,6 +188,27 @@ try {
   await page.goto(new URL("../site/index.html", import.meta.url).href);
   await page.setViewportSize({width: 1340, height: 860});
   assert.equal(await page.locator("#langTabs button").count(), 10);
+  for (const tab of await page.locator("#langTabs button").all()) {
+    await tab.click();
+    assert.equal(await tab.getAttribute("aria-selected"), "true");
+    const code = await page.locator("#codeBlock").textContent();
+    assert.ok(code.trim());
+    // Check rendered code, since the site's JS template strings consume escapes.
+    switch (await tab.textContent()) {
+      case "Python":
+        assert.ok(code.includes('prefix = "You are helpful.\\n"'));
+        assert.ok(code.includes("known_tokens=est.prepare(prefix).tokens()"));
+        break;
+      case "Swift":
+        assert.ok(code.includes('let systemText = "System prompt.\\n"'));
+        assert.ok(code.includes("try est.prepare(systemText).tokens()"));
+        break;
+      case "Go":
+        assert.ok(code.includes("if err != nil"));
+        assert.ok(code.includes("return est.ChatTokens("));
+        break;
+    }
+  }
   await page.locator("#themeToggle").click();
   await page.setViewportSize({width: 390, height: 844});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);

@@ -34,8 +34,8 @@ for caveats. Exact decision thresholds always need a separate check.
   or `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
 - **Sub-200 KiB drop-in replacement for `chars / 4`**: Call `tokens(text)` with
-  no model argument (or import `tocolo-light/universal` at **`314.4 KiB` raw /
-  `194.0 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
+  no model argument (or import `tocolo-light/universal` at **`317.0 KiB` raw /
+  `195.2 KiB` gz9** WASM) for a model-agnostic
   estimate built from median coefficients for ten families (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
   `policy19/everyday` vs **34.20%** for `chars / 4`, within 0.90 percentage points of the
   best possible single count for those 26 reference values per input).
@@ -45,15 +45,12 @@ for caveats. Exact decision thresholds always need a separate check.
   for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `16 KiB` mid-band +
   `mix24` (`24 KiB`) sampling above `128 KiB`, and inline SWAR uniform-run
   protection.
-- **Compact distribution footprints**: **`3.5 MiB`** compressed `.crate`
-  (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
-  crates.io's 10 MiB cap); **`7.1 MiB`** full all-26 + `Universal` WASM binary
-  (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
-  browsers run full estimation synchronously**); **`314.4 KiB` raw / `194.0 KiB`
-  gz9** edge WASM via `tocolo-light/universal` / `--no-default-features --features universal-only`
-  (`192 KiB` L2 working set across every length, 100% bit-exact with full
-  `Profile::Universal`). Both npm entry points require a runtime that permits
-  synchronous WebAssembly compilation. The `v1`-only build uses `--no-default-features`.
+- **Package size**. The compressed Rust crate is about **3.5 MiB**.
+  The full WebAssembly module is **7.10 MiB** raw or **4.52 MiB** with gzip
+  level 9. The smaller module returns the same Universal estimates as the
+  full build. Both npm entry points require synchronous WebAssembly
+  compilation. For Rust features and deployment constraints, see
+  [bindings](docs/bindings.md) and [v3](docs/v3.md).
 - **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
     (**1.7 ns** seed on a 53 KiB prefix and **555 ns** per 2 KiB update in Rust).
@@ -198,16 +195,18 @@ histories yielded 21–193× on the first traversal. A first traversal is the
 average per item in a fresh process after setup. The checks cover local
 text counts. Serialization, bindings and server round trips cost extra.
 
-Use a wider review band when a miss is costly. A fixed 5% buffer left zero
-overflows at seven test caps and missed some requests at other capacities.
-See [the accuracy report](docs/accuracy.md) before using a threshold.
+**Check the final request when the limit matters.** At seven test limits,
+rechecking estimates within 5% of the limit caught every overflow. Across
+80 available input budgets the same rule missed 53 overflows. The largest
+was 4,835 tokens over budget. [See the measurements](docs/accuracy.md)
+and [integration examples](docs/integrations.md).
 
 ### Modes
 
 | Mode | Scored Payload | Best For |
 | --- | --- | --- |
 | **`Selective`** (default) | Short words/tris `<= 512 B`, full scan `<= 4 KiB`, `4 / 16 / 24 KiB` | Default general, chat, and agent workloads |
-| `Balanced` | Short words/tris `<= 512 B`, exact `<= 8 KiB`, `8 / 24 / 32 KiB` | Extra stability on heterogeneous mega-documents |
+| `Balanced` | Short words/tris `<= 512 B`, full scan `<= 8 KiB`, `8 / 24 / 32 KiB` | Extra stability on heterogeneous mega-documents |
 | `Fast` | `Pair2 + Four64`, up to `2 KiB` | Ultra-fast high-volume screening (`166 ns` warm) |
 | `Tiny` | `Pair2 + Four64`, up to `512 B` | Minimal-cost rough previews |
 | `Full` | Every byte (`Pair2 + Four64`) | Matches `Stream` and `Fragment` bit-for-bit |

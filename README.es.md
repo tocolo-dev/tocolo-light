@@ -4,22 +4,22 @@
 
 Estimación rápida y sin conexión de tokens para texto UTF-8, listas de mensajes de chat y metadatos multimodales. El núcleo en Rust tiene **cero dependencias en tiempo de ejecución**, compila con `#![no_std]` y `#![forbid(unsafe_code)]`, no realiza asignaciones en el heap por conteo y no requiere archivos de tokenizador ni acceso a red.
 
-Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **17×–191× más rápido** que la tokenización exacta con **1.3%–2.6% de error (WAPE)** en las 26 familias de modelos, y **7.56%** (19 exactas) / **8.89% WAPE** (todas las 26) sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
+En las pruebas locales con `policy19`, al elegir la familia del modelo, el error absoluto ponderado (WAPE) fue del **2.58%** en textos cotidianos y del **1.92%** en documentos largos. Las cifras combinan 19 referencias exactas y 7 aproximaciones. Sin indicar el modelo, `Universal` obtuvo un **8.89%** en textos cotidianos. En ese mismo conjunto, dividir el número de caracteres entre cuatro dio un **34.20%**.
 
 ### De un vistazo
 
 | Enfoque | WAPE cotidiano | WAPE largo | Latencia (largo) | Modelos cerrados frontera |
 | --- | ---: | ---: | ---: | --- |
 | `chars / 4` | 34.2% | 63.4% | ~2 µs | Solo heurística aproximada |
-| **`tocolo-light` (`Universal` sin argumentos)** | **8.89%** (19 exactas: 7.56%) | **16.76%** | **3.62 µs** | Mediana de 10 frontera (`192 KiB` gz edge WASM) |
-| **`tocolo-light` (por modelo, ej. `"claude"`)** | **2.59%** | **1.90%** | **3.64 µs** | **Las 26 familias (incl. 7 proxy cerrados)** |
+| **`tocolo-light` (`Universal` sin argumentos)** | **8.89%** (19 exactas: 7.56%) | **16.76%** | **3.62 µs** | Mediana de 10 frontera (`195.2 KiB` gz edge WASM) |
+| **`tocolo-light` (por modelo, ej. `"claude"`)** | **2.58%** | **1.92%** | **3.64 µs** | **Las 26 familias (incl. 7 proxy cerrados)** |
 | BPE exacto (ej. `tiktoken` / `tocolo`) | 0.0% (vocabs públicas) | 0.0% (vocabs públicas) | ~695 µs | Solo vocabularios públicos |
 
 ## Características principales
 
 - **Reemplazo directo de `chars / 4`**: llama a `tokens(text)` sin argumentos para estimar contra la mediana de 10 modelos frontera (`Universal`).
 - **26 familias de modelos + alias cortos**: acepta IDs completos, alias de una palabra (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"`, `"cohere"`) y resolución flexible con respaldo automático a `universal` (`for_model` / `--loose`).
-- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.5 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.09 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`314.4 KiB` (`194.0 KiB` gz9)**. El entorno debe permitir la compilación de WebAssembly en tiempo de ejecución.
+- El paquete comprimido de Rust ocupa **3.5 MiB**. El módulo WebAssembly completo ocupa **7.10 MiB** y el de `tocolo-light/universal`, **317.0 KiB** (**195.2 KiB** con gzip de nivel 9). El entorno debe permitir la compilación síncrona de WebAssembly.
 - **Primitivas O(1) para agentes y RAG**:
   - `Stream` (40 B), `ByteStream` y **`Stream::resume`** en O(1) (**1.7 ns** sobre 53 KiB; Python `abi3`: **234 ns** por `tokens`, **0.13 ms** por lote de 1,000).
   - `Fragment` (monoide asociativo de 64 B): `join` en **25.0 ns**, `averaged_tokens` en **26.8 ns** y `splice` de 53 KiB en **64.1 ns**.
@@ -87,6 +87,6 @@ El conjunto de referencia fijo cubre 19 tokenizadores exactos y 7 aproximaciones
 | `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.96%** | 4.17 µs | 3.64 µs | **170.7× – 190.6×** |
 | Agentes `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | — | — | — |
 
-> Nota: todos los conteos son estimaciones sin conexión. Para límites estrictos de contexto o facturación, utiliza el tokenizador exacto del modelo objetivo.
+> Todos los resultados son estimaciones. Para respetar un límite estricto, verifica la solicitud completa con el contador del proveedor o con el tokenizador exacto y la plantilla correspondientes. En una prueba con 80 límites distintos, volver a contar los casos situados a un 5% del límite en ambos sentidos dejó pasar 53 casos que lo superaban. Para la facturación, consulta el uso registrado por el proveedor.
 
 Consulta [README.md](README.md), [docs/bindings.md](docs/bindings.md) (10 lenguajes) y [docs/models.md](docs/models.md) para la documentación completa.

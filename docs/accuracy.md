@@ -70,8 +70,8 @@ on CJK, emoji, and code, the theoretical single-number cross-model Oracle floor
 on `policy19/everyday` is ~8.0% across all 26 families. `Universal` achieves
 **7.56% WAPE** on the 19 exact families (**8.89%** across all 26 families —
 within 0.90 percentage points of the Oracle floor and nearly **4× more accurate** than
-`chars / 4`), using an active table set of `192 KiB` (`314.4 KiB` raw /
-`194.0 KiB` gz9 edge WASM).
+`chars / 4`), using an active table set of `192 KiB` (`317.0 KiB` raw /
+`195.2 KiB` gz9 edge WASM).
 
 ## Budget Decisions, `tokens_range`, & Hard Limits
 
@@ -79,15 +79,19 @@ Aggregate WAPE does not bound every single prompt. Adversarial strings, unusual
 delimiters (`separators20`), or short mixed-script inputs can miss by a larger
 relative margin:
 
-- **Hard limits & billing**: Use full Tocolo with a supported exact tokenizer
-  whenever an over-budget request has a material consequence.
+- **Enforcing limits**. Verify the complete outgoing request with the
+  provider's counter or an exact tokenizer with the matching template. Use
+  the provider's usage report for billing.
 - **Empirical check near a limit**. For each of the 98,876 model and text
   pairs, we simulated seven caps from 8,192 through 524,288 tokens in powers
   of two. Raw Selective produced 807 false fits in 692,132 decisions. Sending
   every estimate within 5% of the cap to an exact counter would recheck
   14,353 decisions and leave zero false fits and ten false rejections.
-  A further sweep of 80 remaining budgets, including allowances for output,
-  left 53 false fits across nine histories. The largest overflow was 4,835
+  Across 80 remaining budgets, including allowances for output, the same
+  rule rechecked 117,517 of 7,910,080 decisions. It left 53 false fits across
+  nine histories and 71 false rejections. For example, at a limit of 119,808,
+  Light estimated 113,745 and the reference counted 124,643. The estimate
+  fell below the recheck band. The request exceeded the limit by 4,835
   tokens. Applications must implement their own verification. These tests
   cover raw text, excluding framing, tools, media and provider overhead.
 

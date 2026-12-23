@@ -2,16 +2,32 @@
 
 ## Security Model
 
-Tocolo Light is designed as a pure offline computation library:
+The library estimates token counts locally. Counting needs no credentials,
+telemetry, network service or external tokenizer files. The Rust core uses
+`#![forbid(unsafe_code)]` and `#![no_std]`. Its lookup tables are read-only.
+It has no third-party runtime dependencies.
 
-- **Zero network access**: No sockets, HTTP clients, DNS lookups, telemetry, or runtime asset downloads exist anywhere in the library, CLI, or bindings.
-- **Memory-safe Rust core**: The `tocolo-light` crate compiles with `#![forbid(unsafe_code)]`, `#![no_std]`, and zero third-party runtime dependencies. All lookup tables are static read-only arrays compiled directly into the artifact.
-- **Strict input validation**:
-  - Public C ABI, CLI, Python, JS/WASM, and native bindings validate UTF-8 boundaries and reject invalid UTF-8 bytes or unpaired UTF-16 surrogates.
-  - `ByteStream` rolls back atomically on invalid UTF-8 or integer overflow.
-  - C ABI `*_valid_utf8` entry points are reserved strictly for trusted language bindings that already guarantee valid UTF-8 (e.g., CPython `PyUnicode_AsUTF8AndSize`, Rust `&str`, Java `StandardCharsets.UTF_8`, Swift `withUTF8`).
-  - Native C/C++ ABI functions check null pointers, bounds, mode codes, and overflow before writing output structs.
-  - The standalone HTML playground renders all user input via safe DOM text nodes (`textContent` / `createTextNode`) with zero external network requests.
+### Caller responsibilities
+
+- Treat all counts as estimates. Verify the full request separately before
+  enforcing a hard context limit. A fixed percentage margin can miss overflows.
+- Use the checked C entry points for arbitrary bytes. The trusted
+  `*_valid_utf8` entry points require valid, immutable UTF-8 throughout the
+  call. Both sets of functions require live storage of the specified length,
+  aligned input arrays and valid, separate output storage. The library cannot
+  determine the actual capacity or lifetime of a pointer.
+- Use matching native libraries and headers. Check the ABI version and
+  handle errors before using results. Synchronize access to mutable stream
+  state. Use a copy for an independent checkpoint.
+- Bound input sizes and output volume from untrusted sources. The CLI reads
+  whole files or records into memory. Bindings may allocate encoded text
+  and result arrays. High overlap can make the total output much larger
+  than the source. Test native stack space on constrained workers.
+- Use `ByteStream` or an equivalent byte-stream adapter for UTF-8 that may
+  split within a scalar. Check the final state for incomplete input.
+
+See [binding requirements](docs/bindings.md) and the
+[integration guide](docs/integrations.md).
 
 ## Reporting a Vulnerability
 

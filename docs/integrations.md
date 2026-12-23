@@ -171,7 +171,7 @@ toward downstream work.
 ## 6. Verify hard limits
 
 A 5% review band plus exact counts near seven fixed caps left zero false
-fits in one [raw-text validation](accuracy.md). With 80 other available
+fits in one [raw-text validation](accuracy.md). Across 80 available
 budgets that approach left 53 false fits. Neither a safety margin nor the
 highest value in `tokens_range` guarantees that a request fits.
 

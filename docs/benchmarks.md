@@ -72,8 +72,9 @@ Interleaved warm and 64 MiB cache-pressure medians comparing `TLV3` v5 against
 
 ### Node.js / Edge WASM: Full vs Sub-1 MiB `tocolo-light/universal`
 
-Measured on Node v22 (Apple Silicon arm64) on a `224 B` mixed English/CJK/JSON
-payload (`Selective` mode):
+This earlier Node v22 run on Apple Silicon used a `224 B` English/CJK/JSON
+payload in `Selective` mode. The sizes in this table belong to the timed
+build. See the footprint table below for the current modules.
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -152,8 +153,8 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 | Rust standalone `.crate` | **3.5 MiB** | Compressed (`7.6 MiB` unpacked; `TLV3` v5 `Mul32` All-26 `Four64` + co-adapted `ShortTri32` + 4-way SWAR `Words128K` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **192 KiB** / **576 KiB** | `Universal` uses the unified `192 KiB` `Pair2 + Four64` core across every length; specific families use 4-way SWAR `Words128K` + `ShortTri32` |
-| Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **314.4 KiB** (**`194.0 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2 |
+| Full `v1 + v3` Browser/Node WASM | **7.10 MiB** (`4.52 MiB` gz9) | Requires runtime WASM compilation |
+| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **317.0 KiB** (**`195.2 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2 |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

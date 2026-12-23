@@ -19,6 +19,10 @@ per-family chat-template overhead:
 | `mistral*` | 2 | 1 | 2 | `[INST] ... [/INST]` |
 
 - Empty message lists always return `0` tokens (no reply primer added).
+- Omit the optional `name` field when no name is present. Go and C++ use
+  an empty string to mean absent. Interfaces that can express an explicitly
+  present empty name, including the JSON CLI and Python, add the per-name
+  framing charge for it.
 - Framing totals exclude hidden provider system prompts and multimodal
   attachments; count tool schemas with `tools_tokens` or combine messages,
   tools, and media parts via `request_tokens` (or CLI `--chat`, which scores
