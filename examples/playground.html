@@ -495,6 +495,34 @@ const input = byId("input");
 const family = byId("family");
 const slider = byId("budgetSlider");
 const format = n => n.toLocaleString("en-US");
+function formatUs(us) {
+  if (us < 0.1) return "< 0.1 µs";
+  if (us < 10) return `${us.toFixed(2)} µs`;
+  if (us < 1000) return `${us.toFixed(1)} µs`;
+  return `${(us / 1000).toFixed(2)} ms`;
+}
+// Browsers quantize performance.now() to 100 µs without cross-origin isolation,
+// so a single sub-100 µs call reads as 0. Repeat briefly to resolve real µs/call.
+function measureCall(fn, maxIters = 2048) {
+  const t0 = performance.now();
+  const value = fn();
+  let dt = performance.now() - t0;
+  let iters = 1;
+  if (dt < 1) {
+    const start = performance.now();
+    let batch = 8;
+    iters = 0;
+    while (iters < maxIters) {
+      const n = Math.min(batch, maxIters - iters);
+      for (let i = 0; i < n; i++) fn();
+      iters += n;
+      dt = performance.now() - start;
+      if (dt >= 2) break;
+      batch = Math.min(batch * 2, 512);
+    }
+  }
+  return { value, us: (dt * 1000) / iters };
+}
 let mode = "selective";
 let activeTab = "estimate";
 let mediaKind = "image";
@@ -518,9 +546,9 @@ const chatMessages = [
 
 function paintEstimate() {
   const text = safeText(input.value);
-  const t0 = performance.now();
-  const result = counter.estimate(text);
-  const dtUs = (performance.now() - t0) * 1000;
+  const { value: result, us: dtUs } = text
+    ? measureCall(() => counter.estimate(text))
+    : { value: counter.estimate(text), us: 0 };
   const characters = Array.from(text).length;
   const rule = Math.ceil(characters / 4);
   const sample = samples.find(item => item.text === text);
@@ -528,7 +556,7 @@ function paintEstimate() {
   const scale = Math.max(result.tokens, rule, reference ?? 0, 1);
 
   byId("estimate").textContent = format(result.tokens);
-  byId("timing").textContent = dtUs < 1000 ? `${dtUs.toFixed(1)} µs` : `${(dtUs / 1000).toFixed(2)} ms`;
+  byId("timing").textContent = text ? formatUs(dtUs) : "—";
   byId("coverage").textContent = result.totalBytes
     ? `${format(result.sampledBytes)} of ${format(result.totalBytes)} bytes scored`
     : "Empty input";
@@ -586,18 +614,19 @@ function paintEstimate() {
 
 function paintCompare() {
   const text = safeText(input.value);
-  const t0 = performance.now();
-  const rows = compareProfiles.map(([id, label]) => ({
+  const runCompare = () => compareProfiles.map(([id, label]) => ({
     id, label, tokens: getCompareEstimator(id).tokens(text), kind: id === "universal" ? "univ" : "model"
   }));
-  const dtUs = (performance.now() - t0) * 1000;
+  const { value: rows, us: dtUs } = text
+    ? measureCall(runCompare, 256)
+    : { value: runCompare(), us: 0 };
   const rule = Math.ceil(Array.from(text).length / 4);
   rows.push({ id: "chars ÷ 4", label: "Naive character heuristic", tokens: rule, kind: "rule" });
   const maxTok = Math.max(...rows.map(r => r.tokens), 1);
   const modelCounts = rows.filter(r => r.kind !== "rule").map(r => r.tokens);
   const lo = Math.min(...modelCounts), hi = Math.max(...modelCounts);
 
-  byId("compareTiming").textContent = `${dtUs < 1000 ? dtUs.toFixed(1) + " µs" : (dtUs / 1000).toFixed(2) + " ms"} total`;
+  byId("compareTiming").textContent = text ? `${formatUs(dtUs)} total` : "—";
   byId("compareSummary").textContent = text
     ? `Spread (${mode} mode): ${format(lo)} – ${format(hi)} tokens across 11 profiles vs ${format(rule)} for chars ÷ 4.`
     : "Enter text in the Estimate tab to compare model profiles.";
@@ -765,7 +794,7 @@ function paintChunks() {
   }
   const dtUs = (performance.now() - t0) * 1000;
   const avgTok = count ? (sumTok / count).toFixed(1) : "0";
-  byId("chunkTiming").textContent = dtUs < 1000 ? `${dtUs.toFixed(1)} µs` : `${(dtUs / 1000).toFixed(2)} ms`;
+  byId("chunkTiming").textContent = dtUs < 100 ? "< 0.1 ms" : formatUs(dtUs);
   byId("chunkSummary").textContent = `${partial ? "First " : ""}${format(count)} chunks · avg ${avgTok} tokens/chunk · split=${chunkBound}, overlap≤${format(ovTok)} tok (${family.value}, Full).`;
   for (const [i, { text: piece, overlapChars: ovChars, tokens }] of preview.entries()) {
     const card = document.createElement("div");
