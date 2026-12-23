@@ -1,9 +1,11 @@
 //! Fast offline, `#![no_std]` token estimates for UTF-8 text.
 //!
 //! By default (`feature = "v3"`), the crate root exposes the unified all-26
-//! (+ model-agnostic [`Profile::Universal`]) estimator, streaming counters, and
+//! (+ model-agnostic `Profile::Universal`) estimator, streaming counters, and
 //! associative fragments. The legacy first-generation engine remains available
 //! under [`v1`] (and is the only engine compiled under `--no-default-features`).
+//! Use [`v1::Estimate`] for v1 results even if you disable default features.
+//! A second dependency enabling v3 changes the default type parameters of [`Estimate`].
 //!
 //! ```
 //! # #[cfg(feature = "v3")] {

@@ -64,6 +64,7 @@ jobs:
           cargo clippy --no-default-features --all-targets --locked -- -D warnings
           cargo clippy --lib --bins --tests --no-default-features --features universal-only --locked -- -D warnings
           cargo doc --no-deps --locked -p tocolo-light
+          cargo doc --no-deps --no-default-features --locked -p tocolo-light
           cargo doc --no-deps --no-default-features --features universal-only --locked -p tocolo-light
           RUSTFLAGS="-D missing-docs" cargo check --lib --locked -p tocolo-light
       - name: Test default, slim (--no-default-features), universal-only, and examples

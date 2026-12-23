@@ -3,6 +3,45 @@ use tocolo_light::{
     v1::{Estimator, METHOD, Mode, estimate},
 };
 
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[test]
+fn legacy_families_use_a_restorable_scoring_profile() {
+    use tocolo_light::{ByteStream, Estimator, Fragment, Mode, Profile, Stream};
+
+    for name in Family::NAMES {
+        let family = Family::resolve(name).unwrap();
+        let profile = Profile::Family(family);
+        let expected = if cfg!(feature = "v3") {
+            Estimator::new(name).unwrap()
+        } else {
+            assert!(Estimator::new(name).is_err());
+            assert!(Profile::from_index(family.index()).is_none());
+            Estimator::universal()
+        };
+        let est = Estimator::from_family(family);
+        assert_eq!(est, expected);
+        assert_eq!(Estimator::from_profile(profile), expected);
+        assert_eq!(est.chat_overhead(), expected.chat_overhead());
+        assert_eq!(est.tool_overhead(), expected.tool_overhead());
+
+        for text in ["", "12345678901234567890", "日🦀", "a\0b"] {
+            let full = expected.with_mode(Mode::Full).estimate(text);
+            let mut stream = Stream::from_family(family);
+            stream.push(text).unwrap();
+            assert_eq!(Stream::from_raw(stream.to_raw()).unwrap().estimate(), full);
+            let mut bytes = ByteStream::from_profile(profile);
+            bytes.push_bytes(text.as_bytes()).unwrap();
+            assert_eq!(bytes.estimate(), full);
+            let resumed = Stream::resume_from_profile(profile, text, full.tokens).unwrap();
+            assert_eq!(resumed.profile(), expected.profile());
+            assert!(Stream::from_raw(resumed.to_raw()).is_some());
+            let frag = Fragment::from_family(family, text);
+            assert_eq!(Fragment::from_raw(frag.to_raw()).unwrap().estimate(), full);
+            assert_eq!(frag.join(expected.prepare("")).unwrap().estimate(), full);
+        }
+    }
+}
+
 #[test]
 fn registry_is_explicit() {
     for (name, expected) in [

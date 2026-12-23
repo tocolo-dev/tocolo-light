@@ -63,7 +63,7 @@ impl<'a> Tool<'a> {
     }
 }
 
-/// Sliding-window eviction plan produced by [`Estimator::fit_messages`].
+/// Sliding-window eviction plan produced by `Estimator::fit_messages`.
 ///
 /// Keeps `messages[..kept_leading]` pinned at the front and keeps the newest
 /// suffix `messages[drop_end..]`, dropping `messages[drop_start..drop_end]` so

@@ -74,6 +74,10 @@ def main() -> None:
     )
     run(["cargo", "doc", "--no-deps", "--workspace"], extra_env={"RUSTDOCFLAGS": "-D warnings"})
     run(
+        ["cargo", "doc", "--no-deps", "--no-default-features"],
+        extra_env={"RUSTDOCFLAGS": "-D warnings"},
+    )
+    run(
         ["cargo", "doc", "--no-deps", "--no-default-features", "--features", "universal-only"],
         extra_env={"RUSTDOCFLAGS": "-D warnings"},
     )

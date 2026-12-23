@@ -195,6 +195,10 @@ impl Mode {
 
 /// Target profile for v3 estimation: either the model-agnostic
 /// [`Profile::Universal`] frontier median or a specific calibrated [`Family`].
+///
+/// With only `universal-only` enabled, strict resolution rejects named families.
+/// Infallible constructors taking a family or profile use and report
+/// [`Profile::Universal`] because it is the only v3 table in that build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Profile {
     /// Model-agnostic frontier median derived across ten modern frontier
@@ -206,6 +210,16 @@ pub enum Profile {
 }
 
 impl Profile {
+    // Family values remain constructible through the v1 catalog in slim builds.
+    // Store the profile we can actually score and restore from a snapshot.
+    const fn scoring_profile(self) -> Self {
+        if cfg!(feature = "v3") {
+            self
+        } else {
+            Self::Universal
+        }
+    }
+
     /// Canonical lowercase name (`"universal"` or the family name).
     pub const fn name(self) -> &'static str {
         match self {
@@ -376,7 +390,7 @@ impl Estimator {
     /// Use an already resolved [`Profile`] with [`Mode::Selective`].
     pub const fn from_profile(profile: Profile) -> Self {
         Self {
-            profile,
+            profile: profile.scoring_profile(),
             mode: Mode::Selective,
         }
     }
@@ -4671,7 +4685,7 @@ impl Stream {
     /// Start an empty stream for a resolved [`Profile`].
     pub const fn from_profile(profile: Profile) -> Self {
         Self {
-            profile,
+            profile: profile.scoring_profile(),
             units: 0,
             bytes: 0,
             prefix: 0,
@@ -4718,7 +4732,7 @@ impl Stream {
             return Some(Self::from_profile(profile));
         }
         Some(Self {
-            profile,
+            profile: profile.scoring_profile(),
             units: i128::from(known_tokens) * 64,
             bytes: prefix.len(),
             prefix: prefix.len(),
@@ -5309,6 +5323,7 @@ impl Fragment {
 
     /// Prepare a reusable fragment summary for a resolved [`Profile`].
     pub fn from_profile(profile: Profile, text: &str) -> Self {
+        let profile = profile.scoring_profile();
         let b = text.as_bytes();
         let n = b.len();
         let mut head = [0u8; 3];
