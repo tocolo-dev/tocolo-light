@@ -442,6 +442,36 @@ for _t in _threads:
     _t.join()
 assert not _thread_errs, f"Multithreaded worker errors: {_thread_errs}"
 
+# A shared stream serializes native updates even if the backend drops the GIL.
+# Identical inputs make the expected order independent of thread scheduling.
+from concurrent.futures import ThreadPoolExecutor
+from copy import copy, deepcopy
+
+_shared = v3_o.stream()
+_gate = threading.Barrier(4)
+_piece = _big * 4
+_control = v3_o.stream()
+_expected = [_control.push(_piece) for _ in range(16)]
+
+
+def _shared_worker(i: int) -> list[int]:
+    _gate.wait(timeout=60)
+    result = []
+    for _ in range(4):
+        value = _shared.push(_piece) if i % 2 else _shared.push_bytes(_piece.encode())
+        result.append(value)
+        assert _shared.copy().tokens() in _expected
+    return result
+
+
+with ThreadPoolExecutor(max_workers=4) as _pool:
+    _groups = list(_pool.map(_shared_worker, range(4)))
+assert sorted(x for group in _groups for x in group) == sorted(_expected)
+assert _shared.finish() == _expected[-1]
+for _clone in (copy(_shared), deepcopy(_shared)):
+    _clone.push(_piece)
+    assert _shared.tokens() == _expected[-1]
+
 # Wave 12 regressions: ChatEstimate.total_bytes with multimodal + bytes + non-ASCII,
 # Stream.copy() with pending bytes & strided/sliced memoryview, Mapping subclasses.
 from collections import UserDict

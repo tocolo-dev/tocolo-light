@@ -6,6 +6,7 @@ import ctypes as _c
 import json as _json
 import os as _os
 import sys as _sys
+from _thread import RLock as _RLock
 from dataclasses import dataclass
 from pathlib import Path as _Path
 from typing import Iterable, Iterator, Literal, Mapping, overload
@@ -1301,9 +1302,16 @@ class Estimator:
 
 
 class Stream:
-    """Append-only streaming counter (40-byte handle-free state, matches Full mode)."""
+    """Append-only Full counter. Operations on the same stream are serialized."""
 
-    __slots__ = ("_buf", "_family", "_pending")
+    __slots__ = ("_buf", "_family", "_pending", "_lock")
+
+    def __new__(cls, *args, **kwargs):
+        # Both native backends may release the GIL. The state, pending UTF-8
+        # and checkpoint must move together, including on free-threaded Python.
+        obj = super().__new__(cls)
+        obj._lock = _RLock()
+        return obj
 
     def __init__(self, model: str = "universal", *, strict: bool = True):
         est = Estimator(model, "full", strict=strict)
@@ -1407,7 +1415,8 @@ class Stream:
         obj._buf = (_c.c_uint8 * 40)()
         obj._family = family
         obj._pending = b""
-        _lib.tocolo_light_v3_stream_init(fam_id, obj._buf)
+        if _lib.tocolo_light_v3_stream_init(fam_id, obj._buf) != 0:
+            raise ValueError("Invalid stream profile")
         return obj
 
     @property
@@ -1417,18 +1426,25 @@ class Stream:
     @property
     def pending_bytes(self) -> int:
         """Number of incomplete trailing UTF-8 bytes currently buffered (0..=3)."""
-        return len(self._pending)
+        with self._lock:
+            return len(self._pending)
 
     def copy(self) -> Stream:
         """Return an instant checkpoint copy of this stream."""
-        obj = Stream.__new__(Stream)
-        if _accelerator is not None:
-            obj._buf = bytearray(self._buf)
-        else:
-            obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
-        obj._family = self._family
-        obj._pending = self._pending
-        return obj
+        with self._lock:
+            obj = Stream.__new__(Stream)
+            if _accelerator is not None:
+                obj._buf = bytearray(self._buf)
+            else:
+                obj._buf = (_c.c_uint8 * 40).from_buffer_copy(self._buf)
+            obj._family = self._family
+            obj._pending = self._pending
+            return obj
+
+    __copy__ = copy
+
+    def __deepcopy__(self, memo: dict) -> Stream:
+        return self.copy()
 
     def _push_complete(self, chunk: str | bytes) -> int:
         if _accelerator is not None:
@@ -1455,11 +1471,12 @@ class Stream:
 
     def push(self, chunk: str | bytes) -> int:
         """Append a complete UTF-8 chunk and return the updated Full token estimate."""
-        if self._pending:
-            raise ValueError(
-                "Cannot call push() while incomplete UTF-8 bytes are pending; use push_bytes()"
-            )
-        return self._push_complete(chunk)
+        with self._lock:
+            if self._pending:
+                raise ValueError(
+                    "Cannot call push() while incomplete UTF-8 bytes are pending; use push_bytes()"
+                )
+            return self._push_complete(chunk)
 
     def push_bytes(self, chunk: bytes | bytearray | memoryview) -> int:
         """Append raw UTF-8 bytes that may split multi-byte characters across chunks."""
@@ -1469,42 +1486,45 @@ class Stream:
             raw = chunk if type(chunk) is bytes else bytes.__getitem__(chunk, slice(None))
         else:
             raise TypeError("expected bytes, bytearray, or memoryview")
-        if bytes.__len__(raw) == 0:
-            return self.tokens()
-        if not self._pending:
-            try:
-                return self._push_complete(raw)
-            except ValueError:
-                pass
-        data = self._pending + raw if self._pending else raw
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError as err:
-            if err.reason == "unexpected end of data":
-                prefix = data[: err.start].decode("utf-8")
-                if prefix:
-                    self._push_complete(prefix)
-                self._pending = data[err.start :]
+        with self._lock:
+            if not raw:
                 return self.tokens()
-            raise ValueError("Expected valid UTF-8 bytes") from None
-        tokens = self._push_complete(text)
-        self._pending = b""
-        return tokens
+            if not self._pending:
+                try:
+                    return self._push_complete(raw)
+                except ValueError:
+                    pass
+            data = self._pending + raw if self._pending else raw
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError as err:
+                if err.reason == "unexpected end of data":
+                    prefix = data[: err.start].decode("utf-8")
+                    if prefix:
+                        self._push_complete(prefix)
+                    self._pending = data[err.start :]
+                    return self.tokens()
+                raise ValueError("Expected valid UTF-8 bytes") from None
+            tokens = self._push_complete(text)
+            self._pending = b""
+            return tokens
 
     def finish(self) -> int:
         """Verify no truncated UTF-8 sequence remains and return the final token count."""
-        if self._pending:
-            raise ValueError("Incomplete trailing UTF-8 sequence at end of stream")
-        return self.tokens()
+        with self._lock:
+            if self._pending:
+                raise ValueError("Incomplete trailing UTF-8 sequence at end of stream")
+            return self.tokens()
 
     def tokens(self) -> int:
         """Return the current Full token estimate in O(1) time."""
-        if _accelerator is not None:
-            return _accelerator.stream_tokens(self._buf)
-        out = _c.c_uint64()
-        if _lib.tocolo_light_v3_stream_tokens(self._buf, _c.byref(out)) != 0:
-            raise RuntimeError("Corrupt stream state")
-        return out.value
+        with self._lock:
+            if _accelerator is not None:
+                return _accelerator.stream_tokens(self._buf)
+            out = _c.c_uint64()
+            if _lib.tocolo_light_v3_stream_tokens(self._buf, _c.byref(out)) != 0:
+                raise RuntimeError("Corrupt stream state")
+            return out.value
 
 
 class Fragment:
