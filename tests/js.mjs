@@ -303,6 +303,55 @@ for (const lib of [cjs, esm, browser]) {
     assert.equal(sSab.finish(), new lib.Estimator("o200k", "full").tokens("🚀"));
   }
 }
+// IO iterators can reuse both a message and a backing store across yields.
+for (const lib of [cjs, esm, browser, universal, universalCjs]) {
+  const est = new lib.Estimator();
+  const values = ["a".repeat(96), "0".repeat(96)];
+  class View extends Uint8Array {
+    get byteLength() { return 0; }
+  }
+  const view = new View(Buffer.from("a🚀"));
+  assert.deepEqual(est.estimate(view), est.estimate("a🚀"));
+  assert.equal(est.stream().pushBytes(view), est.stream().push("a🚀"));
+  function* refill() {
+    const buf = Buffer.alloc(100).subarray(2, 98);
+    for (const value of values) {
+      buf.write(value);
+      yield buf;
+    }
+    buf.fill(0xff); // The caller owns the buffer again.
+  }
+  assert.deepEqual(est.tokensBatch(refill()), values.map(v => est.tokens(v)));
+  if (lib.tokensRangeBatch) {
+    assert.deepEqual(lib.tokensRangeBatch(refill()), values.map(v => lib.tokensRange(v)));
+  }
+  function* messages() {
+    const msg = {role: "user", content: [{type: "text"}]};
+    for (const buf of refill()) {
+      msg.content[0].text = buf;
+      msg.name = buf;
+      yield msg;
+    }
+  }
+  const saved = values.map(value => ({role: "user", content: [{text: value}], name: value}));
+  assert.deepEqual(est.chatEstimate(messages()), est.chatEstimate(saved));
+  assert.deepEqual(est.fitMessages(messages(), 1000), est.fitMessages(saved, 1000));
+  for (const split of [1, 2, 3]) {
+    const stream = est.stream();
+    const head = Buffer.from("a🚀").subarray(0, 1 + split);
+    stream.pushBytes(head);
+    head.fill(0);
+    const checkpoint = stream.copy();
+    for (const target of [stream, checkpoint]) {
+      assert.equal(target.pendingBytes, split);
+      target.pushBytes(Buffer.from("🚀").subarray(split));
+      assert.equal(target.finish(), new lib.Estimator("universal", "full").tokens("a🚀"));
+    }
+  }
+  assert.throws(() => new lib.Estimator("universal", "selective", {strict: "false"}), TypeError);
+  assert.throws(() => new lib.MediaEstimator("gemini-3-flash-preview")
+    .video(320, 176, 1000, "auto", "false"), TypeError);
+}
 // Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
 // matches full universal bit-for-bit across all modes & lengths!
 for (const uLib of [universal, universalCjs]) {

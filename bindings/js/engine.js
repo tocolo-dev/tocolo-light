@@ -140,15 +140,22 @@ function needsWindowGrow(buf, cut, written, bCode) {
   return needsWindowGrow(buf, cut, written, 2);
 }
 
+// Read the actual typed-array extent, even for a Buffer or Uint8Array subclass
+// that shadows byteLength. Only pass bytes copied from the input to Wasm.
+const byteLengthOf = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), "byteLength"
+).get;
+
 function write(text, extra = 0) {
   if (typeof text === "string") {
     reserve(text.length * 3 + extra);
     return encodeStringInto(text, 0);
   }
   if (!(text instanceof Uint8Array)) throw new TypeError("Expected a string or Uint8Array");
-  reserve(text.byteLength + extra);
+  const length = byteLengthOf.call(text);
+  reserve(length + extra);
   bytes.set(text);
-  return text.byteLength;
+  return length;
 }
 
 function profileName(id) {
@@ -229,10 +236,31 @@ const chatOverheadCache = new Map();
 const toolOverheadCache = new Map();
 const roleTokenCache = new Map();
 
+// Iterators may refill and yield the same byte buffer on every step. Deferred
+// work must own those bytes. A Buffer.slice() would still alias Node's pool.
+function savedText(value) {
+  return value instanceof Uint8Array ? new Uint8Array(value) : value;
+}
+
+// fitMessages walks backwards. Only iterable inputs need materializing. Keep
+// validation of individual messages lazy, including dropped earlier turns.
+function savedMessage(msg) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
+  const { role, content, name } = msg;
+  return {
+    role: savedText(role),
+    name: savedText(name),
+    content: Array.isArray(content) ? content.map(part =>
+      !part || typeof part !== "object" || Array.isArray(part)
+        ? part : { type: part.type, text: savedText(part.text) }
+    ) : savedText(content),
+  };
+}
+
 function pushContentParts(content, parts, needBytes) {
   if (content === undefined || content === null) return 0;
   if (typeof content === "string" || content instanceof Uint8Array) {
-    parts.push(content);
+    parts.push(savedText(content));
     return needBytes ? utf8ByteLength(content) : 0;
   }
   if (Array.isArray(content)) {
@@ -251,7 +279,7 @@ function pushContentParts(content, parts, needBytes) {
       if (typeof txt !== "string" && !(txt instanceof Uint8Array)) {
         throw new TypeError("Expected string or Uint8Array text in content block");
       }
-      parts.push(txt);
+      parts.push(savedText(txt));
       if (needBytes) addedBytes += utf8ByteLength(txt);
     }
     return addedBytes;
@@ -260,7 +288,7 @@ function pushContentParts(content, parts, needBytes) {
 }
 
 function utf8ByteLength(v) {
-  if (v instanceof Uint8Array) return v.byteLength;
+  if (v instanceof Uint8Array) return byteLengthOf.call(v);
   if (typeof v !== "string") throw new TypeError("Expected a string or Uint8Array");
   if (wasmBuf) return Buffer.byteLength(v, "utf8");
   return encoder.encode(v).byteLength;
@@ -277,12 +305,13 @@ class Estimator {
     if (options !== undefined && options !== null && (typeof options !== "object" || Array.isArray(options))) {
       throw new TypeError("Expected an options object");
     }
-    const strict = options == null ? true : options.strict !== false;
+    const strict = options?.strict;
+    if (strict !== undefined && typeof strict !== "boolean") throw new TypeError("Expected a boolean strict option");
     init();
     if (typeof wasm.tocolo_light_v3_estimate !== "function") {
       throw new Error("WebAssembly module was built without v3 support");
     }
-    const resolver = strict
+    const resolver = strict !== false
       ? (typeof wasm.tocolo_light_v3_resolve === "function"
         ? wasm.tocolo_light_v3_resolve : wasm.tocolo_light_v1_resolve)
       : wasm.tocolo_light_v3_resolve_loose;
@@ -373,7 +402,7 @@ class Estimator {
         maxBytes = item.length * 3;
         isStr = true;
       } else if (item instanceof Uint8Array) {
-        maxBytes = item.byteLength;
+        maxBytes = byteLengthOf.call(item);
         isStr = false;
       } else {
         flush();
@@ -387,7 +416,7 @@ class Estimator {
       if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
         flush();
       }
-      tile.push(item);
+      tile.push(isStr ? item : new Uint8Array(item));
       tileMaxBytes += maxBytes;
       if (!isStr) allStrings = false;
     }
@@ -729,7 +758,7 @@ class Estimator {
         maxBytes = item.length * 3;
         isStr = true;
       } else if (item instanceof Uint8Array) {
-        maxBytes = item.byteLength;
+        maxBytes = byteLengthOf.call(item);
         isStr = false;
       } else {
         flush();
@@ -753,7 +782,7 @@ class Estimator {
   #collectChat(messages, needBytes) {
     const oh = this.chatOverhead();
     const parts = [];
-    let roleTokens = 0;
+    let subtotal = 0;
     let framingTokens = 0;
     let totalBytes = 0;
     let messageCount = 0;
@@ -765,9 +794,9 @@ class Estimator {
       messageCount++;
       framingTokens += oh.perMessage;
       if (typeof role === "string") {
-        roleTokens += this.#roleCost(role);
+        subtotal += this.#roleCost(role);
       } else {
-        parts.push(role);
+        parts.push(savedText(role));
       }
       const contentBytes = pushContentParts(content, parts, needBytes);
       if (needBytes) {
@@ -775,12 +804,17 @@ class Estimator {
       }
       if (name !== undefined && name !== null) {
         framingTokens += oh.perName;
-        parts.push(name);
+        parts.push(savedText(name));
         if (needBytes) totalBytes += utf8ByteLength(name);
+      }
+      if (parts.length >= 256 || typeof content !== "string" || typeof role !== "string" ||
+          name instanceof Uint8Array) {
+        subtotal += this.#sumBatch(parts);
+        parts.length = 0;
       }
     }
     if (messageCount > 0) framingTokens += oh.replyPrimer;
-    const textTokens = roleTokens + this.#sumBatch(parts);
+    const textTokens = subtotal + this.#sumBatch(parts);
     return { tokens: textTokens + framingTokens, messageCount, framingTokens, totalBytes };
   }
   chatEstimate(messages) {
@@ -841,7 +875,7 @@ class Estimator {
       throw new RangeError("Expected a non-negative safe integer maxTokens");
     if (!Number.isSafeInteger(keepLeading) || keepLeading < 0)
       throw new RangeError("Expected a non-negative safe integer keepLeading");
-    const list = Array.isArray(messages) ? messages : Array.from(messages);
+    const list = Array.isArray(messages) ? messages : Array.from(messages, savedMessage);
     const n = list.length;
     if (n === 0) {
       return { keptLeading: 0, dropStart: 0, dropEnd: 0, droppedCount: 0, keptCount: 0, totalTokens: 0 };
@@ -1067,11 +1101,11 @@ class Stream {
   }
   pushBytes(chunk) {
     if (!(chunk instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
-    if (chunk.byteLength === 0) return this.tokens();
+    const totalBytes = byteLengthOf.call(chunk);
+    if (totalBytes === 0) return this.tokens();
     if (this.#pending.byteLength === 0) {
-      const totalBytes = chunk.byteLength;
+      reserve(totalBytes + 55);
       const stateOff = (totalBytes + 7) & ~7;
-      reserve(stateOff + 48);
       bytes.set(chunk, 0);
       bytes.set(this.#state, stateOff);
       let code;
@@ -1090,16 +1124,14 @@ class Stream {
     }
     let combined;
     if (this.#pending.byteLength > 0) {
-      combined = new Uint8Array(this.#pending.byteLength + chunk.byteLength);
+      combined = new Uint8Array(this.#pending.byteLength + totalBytes);
       combined.set(this.#pending, 0);
       combined.set(chunk, this.#pending.byteLength);
     } else {
-      combined = chunk;
+      combined = new Uint8Array(chunk);
     }
-    const decInput = typeof SharedArrayBuffer !== "undefined" && combined.buffer instanceof SharedArrayBuffer
-      ? new Uint8Array(combined) : combined;
     const dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-    const decoded = dec.decode(decInput, { stream: true });
+    const decoded = dec.decode(combined, { stream: true });
     let nextPending = new Uint8Array(0);
     try {
       dec.decode();
@@ -1107,6 +1139,7 @@ class Stream {
       let start = combined.byteLength - 1;
       const floor = Math.max(0, combined.byteLength - 3);
       while (start > floor && (combined[start] & 0xc0) === 0x80) start--;
+      // Keep at most three bytes, copied from the exact view the decoder saw.
       nextPending = combined.slice(start);
     }
     const count = decoded.length > 0 ? this.#pushComplete(decoded) : this.tokens();
@@ -1332,7 +1365,7 @@ function tokensRangeBatch(texts, mode = "selective") {
       maxBytes = item.length * 3;
       isStr = true;
     } else if (item instanceof Uint8Array) {
-      maxBytes = item.byteLength;
+      maxBytes = byteLengthOf.call(item);
       isStr = false;
     } else {
       flush();
@@ -1346,7 +1379,7 @@ function tokensRangeBatch(texts, mode = "selective") {
     if (tile.length === TILE || (tile.length > 0 && tileMaxBytes + maxBytes > MAX_PAYLOAD)) {
       flush();
     }
-    tile.push(item);
+    tile.push(isStr ? item : new Uint8Array(item));
     tileMaxBytes += maxBytes;
     if (!isStr) allStrings = false;
   }
@@ -1428,6 +1461,7 @@ class MediaEstimator {
     }
   }
   video(width, height, millis, detail = "auto", soundtrack = false) {
+    if (typeof soundtrack !== "boolean") throw new TypeError("Expected a boolean soundtrack flag");
     const d = details.indexOf(detail);
     if (d < 0) throw new RangeError("Expected auto, low, medium, high or original");
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(millis) || width < 0 || height < 0 || millis < 0 || width > 0xffffffff || height > 0xffffffff) {
