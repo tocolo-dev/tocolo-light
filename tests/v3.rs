@@ -1252,7 +1252,7 @@ fn tlv3_v5_fourway_swar_table_invariants() {
 fn tokens_batch_into_is_bit_exact_and_bytestream_ascii_matches_full() {
     use tocolo_light::{ByteStream, Utf8StreamError, tokens_batch_into};
 
-    // Build a >550-item mixed-length corpus crossing the 512-item tile boundary,
+    // Build a >550-item mixed-length corpus crossing multiple 128-item tiles,
     // including empty strings, tiny/short/med/long/mega strings, ASCII runs,
     // digit runs (for GLM-4 variable-digit coverage), and Unicode runs!
     let mut items: Vec<String> = Vec::with_capacity(560);
@@ -1312,7 +1312,7 @@ fn tokens_batch_into_is_bit_exact_and_bytestream_ascii_matches_full() {
     }
 
     // tokens_range_batch_into matches tokens_range_with_mode bit-for-bit across all 5 modes
-    // and >512 items crossing the 256-item tile boundary.
+    // and >512 items crossing multiple 64-item tiles.
     for mode in MODES {
         let mut r_out = vec![
             tocolo_light::TokenRange {

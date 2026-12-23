@@ -474,7 +474,7 @@ impl Estimator {
     ///
     /// Each written item borrows its text once, including in multi-pass modes.
     /// In [`Mode::Selective`] and [`Mode::Balanced`], named batches of 128 or more items
-    /// use 3-pass L2-tiled scheduling (in 512-item tiles: short `Words128K` pass,
+    /// use 3-pass L2-tiled scheduling (in 128-item tiles: short `Words128K` pass,
     /// medium `ShortTri32` pass, long `192 KiB` core pass) to maximize L1/L2 cache
     /// residency and branch predictability while staying 100% bit-exact with
     /// [`Self::tokens`].
@@ -499,7 +499,7 @@ impl Estimator {
             }
             #[cfg(feature = "v3")]
             Mode::Selective | Mode::Balanced if count >= 128 => {
-                const TILE: usize = 512;
+                const TILE: usize = 128;
                 let balanced = self.mode == Mode::Balanced;
                 let short_cap = if balanced {
                     SHORT_BALANCED
@@ -1476,7 +1476,7 @@ pub fn tokens_range_with_mode(text: &str, mode: Mode) -> TokenRange {
 ///
 /// Writes `texts.len().min(out.len())` `(low, median, high)` frontier token ranges
 /// into `out` and returns the number of written elements. For [`Mode::Selective`]
-/// and [`Mode::Balanced`], processes 256-item tiles in three cache-localized passes
+/// and [`Mode::Balanced`], processes 64-item tiles in three cache-localized passes
 /// (short word tier, medium `ShortTri32` tier, long `192 KiB` core) while staying
 /// 100% bit-exact with calling [`tokens_range_with_mode`] on each item individually.
 pub fn tokens_range_batch_into<S: AsRef<str>>(
@@ -3329,7 +3329,7 @@ mod range_kernel {
         rt: &RangeTables<'_>,
     ) -> [i64; RANGE_LANES] {
         const BLOCK: usize = 32;
-        const CHUNK_WIN: usize = 256; // 9.2 KiB rows + 8.2 KiB hit lists = ~17.4 KiB stack
+        const CHUNK_WIN: usize = 128; // 4.5 KiB rows + ~4 KiB hit lists
         debug_assert!(BLOCK * count + 2 * slack + 6 <= b.len());
         let mut sum64 = [0i64; RANGE_LANES];
         let mut sum4096 = [0i64; RANGE_LANES];
@@ -3424,7 +3424,7 @@ mod range_kernel {
         rt: &RangeTables<'_>,
     ) -> [i64; RANGE_LANES] {
         const WIDTH: usize = 16;
-        const CHUNK_WIN: usize = 512; // 10.2 KiB rows + 8.2 KiB hit lists = ~18.4 KiB stack
+        const CHUNK_WIN: usize = 256; // 5 KiB rows + ~4 KiB hit lists
         const {
             assert!(WINDOWS.is_multiple_of(CHUNK_WIN));
         }
@@ -3647,11 +3647,21 @@ mod range_kernel {
     // hash shared tags once across up to 32 short / 16 medium prompts, then sweep
     // each of the 11 profiles linearly so one profile stays hot in L1D/L2.
     const SB_MAX_ITEMS: usize = 32;
-    const SB_MAX_HITS: usize = 1024;
+    const SB_MAX_HITS: usize = 512;
     const SB_MAX_EDGE: usize = 1024;
-    const SB_MAX_INT: usize = 2048;
-    const SB_MAX_FOUR: usize = 2056;
-    const SB_MAX_TRI: usize = 2056;
+    const SB_MAX_INT: usize = 1024;
+    const SB_MAX_FOUR: usize = 1032;
+    const SB_MAX_TRI: usize = 1032;
+
+    // A flush must leave room for the largest allowed single item, even
+    // with a segment at every byte. Keep these in sync with needs_flush.
+    const _: () = {
+        assert!(SHORT_SELECTIVE <= SHORT_BALANCED);
+        assert!(SB_MAX_HITS >= SHORT_BALANCED);
+        assert!(SB_MAX_EDGE >= 2 * SHORT_BALANCED);
+        assert!(SB_MAX_INT >= SHORT_BALANCED);
+        assert!(SB_MAX_FOUR > SHORT_BALANCED && SB_MAX_TRI > SHORT_BALANCED);
+    };
 
     struct ShortRangeBatch<'a> {
         items: [&'a [u8]; SB_MAX_ITEMS],
@@ -3910,8 +3920,12 @@ mod range_kernel {
     }
 
     const MB_MAX_ITEMS: usize = 16;
-    const MB_MAX_PAIRS: usize = 4096;
-    const MB_MAX_HITS: usize = 2056;
+    const MB_MAX_PAIRS: usize = 2048;
+    const MB_MAX_HITS: usize = 1032;
+    const _: () = {
+        let steps = (MEDIUM_TRI >> 1) + 2;
+        assert!(MB_MAX_PAIRS >= 2 * steps && MB_MAX_HITS > steps);
+    };
 
     struct MedRangeBatch {
         out_idx: [u16; MB_MAX_ITEMS],
@@ -4369,6 +4383,9 @@ mod range_kernel {
         mode: Mode,
         out: &mut [TokenRange],
     ) {
+        // This tile is live alongside the scoring scratch space and, for C
+        // callers, buffers for validating and writing unaligned results.
+        const TILE: usize = 64;
         let rt = RangeTables::load();
         let count = texts.len();
         let zero = TokenRange {
@@ -4377,7 +4394,6 @@ mod range_kernel {
             high: 0,
         };
         if matches!(mode, Mode::Selective | Mode::Balanced) && count >= 4 {
-            const TILE: usize = 256;
             let balanced = mode == Mode::Balanced;
             let short_cap = if balanced {
                 SHORT_BALANCED
@@ -4473,7 +4489,6 @@ mod range_kernel {
             return;
         }
         if count >= 4 {
-            const TILE: usize = 256;
             for_each_tile::<TILE, _, _>(texts, out, |t_tile, o_tile| {
                 let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
                 let e0 = Estimator::from_profile(p0).with_mode(mode);

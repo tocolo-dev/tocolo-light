@@ -122,9 +122,11 @@ lives in `packaging/homebrew/tocolo-light.rb`. Link `-ltocolo_light`, or use
 `pkg-config --cflags --libs tocolo-light` / `find_package(TocoloLight REQUIRED)`.
 
 Plan for stack space on constrained native threads. A release build on
-macOS arm64 used about 3 KiB for a scalar estimate, 18 KiB for a text batch
-and 44 KiB for a range batch in a C test. These are measured high-water marks
-for one workload. Allow additional space for callers, wrappers and debug builds.
+macOS arm64 used about 3 KiB for one text estimate, 8 KiB for a text batch,
+10 KiB for one range and 23 KiB for a range batch in a C test. These are
+measurements for one workload. Other inputs can use more space. Allow room
+for callers, wrappers and debug builds. For a small thread stack,
+use a separate worker or test the actual binary and stack configuration.
 
 The C checked entry points validate all input bytes. Only use a
 `_valid_utf8` entry point if you can guarantee that **all** bytes remain valid

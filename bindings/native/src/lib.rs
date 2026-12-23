@@ -367,7 +367,7 @@ unsafe fn batch_v3(
         }
     }
     let est = v3::Estimator::from_profile(profile).with_mode(mode);
-    const TILE: usize = 256;
+    const TILE: usize = 128;
     let mut text_buf: [&str; TILE] = [""; TILE];
     let mut out_buf = [0u64; TILE];
     let mut off = 0usize;
@@ -1146,7 +1146,7 @@ unsafe fn tokens_range_batch_v3(
             return BAD_UTF8;
         }
     }
-    const TILE: usize = 256;
+    const TILE: usize = 64;
     let mut text_buf: [&str; TILE] = [""; TILE];
     let mut out_buf = [light::v3::TokenRange {
         low: 0,

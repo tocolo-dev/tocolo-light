@@ -2,6 +2,51 @@
 #include <assert.h>
 #include <string.h>
 
+static void check_many_tiles(int32_t id) {
+    enum { N = 259 };
+    const uint8_t *inputs[N];
+    size_t lengths[N];
+    uint64_t counts[N];
+    tocolo_light_token_range ranges[N];
+    uint8_t text[512];
+    memset(text, ' ', sizeof text);
+    text[0] = 'a';
+    text[257] = 'b';
+    const size_t sizes[] = {256, 256, 256, 512, 511, 257, 192, 1, 0};
+    for (size_t i = 0; i < N; ++i) {
+        inputs[i] = text;
+        lengths[i] = sizes[i % (sizeof sizes / sizeof sizes[0])];
+        counts[i] = 999;
+        ranges[i].low = ranges[i].median = ranges[i].high = 999;
+    }
+
+    /* A late UTF-8 error must leave every previously validated tile untouched. */
+    inputs[N - 1] = (const uint8_t *)"\xff";
+    lengths[N - 1] = 1;
+    const int32_t mode = TOCOLO_LIGHT_BALANCED;
+    assert(tocolo_light_v3_tokens_batch(id, mode, inputs, lengths, N, counts)
+           == TOCOLO_LIGHT_INVALID_UTF8);
+    assert(tocolo_light_v3_tokens_range_batch(mode, inputs, lengths, N, ranges)
+           == TOCOLO_LIGHT_INVALID_UTF8);
+    for (size_t i = 0; i < N; ++i) {
+        assert(counts[i] == 999);
+        assert(ranges[i].low == 999 && ranges[i].median == 999 && ranges[i].high == 999);
+    }
+
+    inputs[N - 1] = text;
+    assert(tocolo_light_v3_tokens_batch(id, mode, inputs, lengths, N, counts) == 0);
+    assert(tocolo_light_v3_tokens_range_batch(mode, inputs, lengths, N, ranges) == 0);
+    for (size_t i = 0; i < N; ++i) {
+        tocolo_light_result result;
+        tocolo_light_token_range expected;
+        assert(tocolo_light_v3_estimate(id, mode, inputs[i], lengths[i], &result) == 0);
+        assert(tocolo_light_v3_tokens_range(mode, inputs[i], lengths[i], &expected) == 0);
+        assert(counts[i] == result.tokens);
+        assert(ranges[i].low == expected.low && ranges[i].median == expected.median
+               && ranges[i].high == expected.high);
+    }
+}
+
 int main(void) {
     _Static_assert(sizeof(tocolo_light_result) == 16, "Unexpected ABI");
     assert(tocolo_light_v1_abi_version() == 1);
@@ -149,6 +194,7 @@ int main(void) {
     assert(tocolo_light_v3_tokens_batch(id, TOCOLO_LIGHT_SELECTIVE, bad_ptrs, bad_lens, 2,
                                         bad_out) == TOCOLO_LIGHT_INVALID_UTF8);
     assert(bad_out[0] == 1234 && bad_out[1] == 5678);
+    check_many_tiles(id);
 
     /* Wave 22: null-output precedence on media C ABI and negative media profile name lookup. */
     assert(tocolo_light_media_profile_name(-1) == NULL);
