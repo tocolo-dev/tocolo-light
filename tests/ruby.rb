@@ -2,6 +2,14 @@
 
 require "tocolo_light"
 
+File.foreach(File.join(__dir__, "chat.tsv")) do |line|
+  model, mode, chat, tools, raw = line.chomp.split("\t")
+  payload = JSON.parse(raw)
+  counter = TocoloLight::Estimator.new(model, mode: mode.to_sym)
+  raise "multipart chat mismatch" unless counter.chat_tokens(payload["messages"]) == chat.to_i
+  raise "tool schema mismatch" unless counter.tools_tokens(payload.fetch("tools", [])) == tools.to_i
+end
+
 rows = 0
 File.foreach(File.join(__dir__, "contract.tsv")) do |line|
   model, mode, hex, repeat, family, tokens, sampled, total = line.chomp.split("\t")

@@ -1,11 +1,20 @@
 """Run against a locally installed wheel with python -I."""
 
+import json
 import sys
 from collections import UserDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import tocolo_light as light
+
+
+for line in Path(__file__).with_name("chat.tsv").read_text(encoding="utf-8").splitlines():
+    model, mode, chat, tools, raw_payload = line.split("\t")
+    payload = json.loads(raw_payload)
+    counter = light.Estimator(model, mode)
+    assert counter.chat_tokens(payload["messages"]) == int(chat)
+    assert counter.tools_tokens(payload.get("tools", [])) == int(tools)
 
 
 def check(row):

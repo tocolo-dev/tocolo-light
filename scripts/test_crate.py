@@ -21,6 +21,7 @@ def main():
         "lab/README.md",
         "docs/v3.md",
         "tests/accuracy.tsv",
+        "tests/chat.tsv",
         "tests/contract.tsv",
     ]
     assert archive.stat().st_size < 5 * 1024 * 1024, (

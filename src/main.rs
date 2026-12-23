@@ -12,7 +12,7 @@ use std::{
     process::ExitCode,
 };
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-use tocolo_light::{ChunkOptions, Message, SplitBoundary, Tool, v3};
+use tocolo_light::{ChatEstimate, ChunkOptions, Message, SplitBoundary, Tool, v3};
 use tocolo_light::{Family, media, v1};
 
 const HELP: &str = "Estimate text, codebase, JSONL, chat/tool, and media tokens locally.
@@ -958,26 +958,7 @@ fn run(out: &mut io::BufWriter<CliOutput<impl Write>>) -> Result<bool, Box<dyn s
             let c = v3::Estimator::from_profile(v3_profile.unwrap()).with_mode(mode);
             if chat {
                 let parsed = parse_chat_payload(&input)?;
-                let borrowed_msgs: Vec<Message<'_>> = parsed
-                    .messages
-                    .iter()
-                    .map(|m| Message {
-                        role: &m.role,
-                        content: &m.content,
-                        name: m.name.as_deref(),
-                    })
-                    .collect();
-                let borrowed_tools: Vec<Tool<'_>> = parsed
-                    .tools
-                    .iter()
-                    .map(|t| Tool {
-                        name: &t.name,
-                        description: &t.description,
-                        parameters_json: &t.parameters_json,
-                    })
-                    .collect();
-                let est = c.chat_estimate(borrowed_msgs);
-                let tool_tokens = c.tools_tokens(borrowed_tools);
+                let (est, tool_tokens) = parsed.estimate(c);
                 let grand_total = est.tokens.saturating_add(tool_tokens);
                 if json {
                     if parsed.tools.is_empty() {
@@ -1212,6 +1193,8 @@ fn json_escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 => {
                 use std::fmt::Write as _;
                 let _ = write!(&mut out, "\\u{:04x}", c as u32);
@@ -1313,9 +1296,15 @@ fn parse_media_spec(spec: &str) -> Result<media::Part, Box<dyn std::error::Error
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
+enum Content<'a> {
+    Text(Cow<'a, str>),
+    Blocks(Vec<Cow<'a, str>>),
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
 struct ParsedMessage<'a> {
     role: Cow<'a, str>,
-    content: Cow<'a, str>,
+    content: Content<'a>,
     name: Option<Cow<'a, str>>,
 }
 
@@ -1330,6 +1319,46 @@ struct ParsedTool<'a> {
 struct ChatPayload<'a> {
     messages: Vec<ParsedMessage<'a>>,
     tools: Vec<ParsedTool<'a>>,
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+impl ChatPayload<'_> {
+    fn estimate(&self, c: v3::Estimator) -> (ChatEstimate, u64) {
+        // Apply role, name and framing once. Treat text blocks as independent
+        // inputs, matching the chat APIs in Python, JavaScript and Ruby.
+        let mut block_tokens = 0u64;
+        let mut block_bytes = 0usize;
+        let mut chat = c.chat_estimate(self.messages.iter().map(|m| {
+            let content = match &m.content {
+                Content::Text(text) => text.as_ref(),
+                Content::Blocks(parts) => {
+                    for part in parts {
+                        block_tokens = block_tokens.saturating_add(c.tokens(part));
+                        block_bytes = block_bytes.saturating_add(part.len());
+                    }
+                    ""
+                }
+            };
+            Message {
+                role: &m.role,
+                content,
+                name: m.name.as_deref(),
+            }
+        }));
+        chat.tokens = chat.tokens.saturating_add(block_tokens);
+        chat.total_bytes = chat.total_bytes.saturating_add(block_bytes);
+        let tools = c.tools_tokens(
+            self.tools
+                .iter()
+                .map(|t| Tool::new(&t.name, &t.description, &t.parameters_json)),
+        );
+        (chat, tools)
+    }
+
+    fn total(&self, c: v3::Estimator) -> u64 {
+        let (chat, tools) = self.estimate(c);
+        chat.tokens.saturating_add(tools)
+    }
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
@@ -1633,22 +1662,21 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_content_parts(&mut self) -> Result<Cow<'a, str>, &'static str> {
+    fn parse_content_parts(&mut self) -> Result<Vec<Cow<'a, str>>, &'static str> {
         self.enter_nested()?;
         self.expect(b'[')?;
-        let mut combined = String::new();
-        let mut single: Option<Cow<'a, str>> = None;
-        let mut multi = false;
+        let mut parts = Vec::new();
         if self.peek() == Some(b']') {
             self.pos += 1;
             self.leave_nested();
-            return Ok(Cow::Borrowed(""));
+            return Ok(parts);
         }
         loop {
             self.enter_nested()?;
             self.expect(b'{')?;
             let mut kind: Option<Cow<'a, str>> = None;
             let mut non_string_kind = false;
+            let mut invalid_text = false;
             let mut text: Option<Cow<'a, str>> = None;
             if self.peek() != Some(b'}') {
                 loop {
@@ -1672,14 +1700,19 @@ impl<'a> JsonParser<'a> {
                             }
                         },
                         "text" => match self.peek() {
-                            Some(b'"') => text = Some(self.parse_string_cow()?),
+                            Some(b'"') => {
+                                text = Some(self.parse_string_cow()?);
+                                invalid_text = false;
+                            }
                             Some(b'n') => {
                                 self.consume_literal(b"null")?;
                                 text = None;
+                                invalid_text = false;
                             }
                             _ => {
                                 self.skip_value()?;
                                 text = None;
+                                invalid_text = true;
                             }
                         },
                         _ => self.skip_value()?,
@@ -1702,27 +1735,18 @@ impl<'a> JsonParser<'a> {
                     None | Some("text" | "input_text" | "output_text") => true,
                     Some(_) => false,
                 };
+            if is_text && invalid_text {
+                return Err("text block must contain a string or null");
+            }
             if is_text && let Some(part) = text {
-                if multi {
-                    combined.push_str(part.as_ref());
-                } else if let Some(prev) = single.take() {
-                    combined.push_str(prev.as_ref());
-                    combined.push_str(part.as_ref());
-                    multi = true;
-                } else {
-                    single = Some(part);
-                }
+                parts.push(part);
             }
             match self.peek() {
                 Some(b',') => self.pos += 1,
                 Some(b']') => {
                     self.pos += 1;
                     self.leave_nested();
-                    return Ok(if multi {
-                        Cow::Owned(combined)
-                    } else {
-                        single.unwrap_or(Cow::Borrowed(""))
-                    });
+                    return Ok(parts);
                 }
                 _ => return Err("expected ',' or ']' in content parts array"),
             }
@@ -1732,7 +1756,7 @@ impl<'a> JsonParser<'a> {
     fn parse_message(&mut self) -> Result<ParsedMessage<'a>, &'static str> {
         self.expect(b'{')?;
         let mut role = Cow::Borrowed("");
-        let mut content = Cow::Borrowed("");
+        let mut content = Content::Text(Cow::Borrowed(""));
         let mut name = None;
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -1749,9 +1773,11 @@ impl<'a> JsonParser<'a> {
                 "role" => role = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
                 "content" => {
                     if self.peek() == Some(b'[') {
-                        content = self.parse_content_parts()?;
+                        content = Content::Blocks(self.parse_content_parts()?);
                     } else {
-                        content = self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed(""));
+                        content = Content::Text(
+                            self.parse_opt_string_cow()?.unwrap_or(Cow::Borrowed("")),
+                        );
                     }
                 }
                 "name" => name = self.parse_opt_string_cow()?,
@@ -1792,74 +1818,75 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_tool_object(&mut self) -> Result<ParsedTool<'a>, &'static str> {
+    fn parse_schema(&mut self) -> Result<Option<Cow<'a, str>>, &'static str> {
+        if matches!(self.peek(), Some(b'n' | b'"')) {
+            return self.parse_opt_string_cow();
+        }
+        // Compact an already validated JSON value. Preserve number spelling
+        // and key order. Decode escapes before emitting compact JSON strings.
+        let raw = self.capture_raw_value()?;
+        if !raw.bytes().any(|b| b.is_ascii_whitespace() || b == b'\\') {
+            return Ok(Some(Cow::Borrowed(raw)));
+        }
+        let mut cursor = JsonParser::new(raw);
+        let mut compact = String::with_capacity(raw.len());
+        while let Some(byte) = cursor.peek() {
+            if byte == b'"' {
+                let start = cursor.pos;
+                match cursor.parse_string_cow()? {
+                    Cow::Borrowed(_) => compact.push_str(&raw[start..cursor.pos]),
+                    Cow::Owned(value) => compact.push_str(&json_escape(&value)),
+                }
+            } else {
+                // Outside strings, JSON syntax, literals and numbers are ASCII.
+                compact.push(char::from(byte));
+                cursor.pos += 1;
+            }
+        }
+        Ok(Some(Cow::Owned(compact)))
+    }
+
+    fn parse_tool_object(&mut self, allow_function: bool) -> Result<ParsedTool<'a>, &'static str> {
         self.enter_nested()?;
         self.expect(b'{')?;
-        let mut name = Cow::Borrowed("");
-        let mut description = Cow::Borrowed("");
-        let mut parameters_json = Cow::Borrowed("");
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            self.leave_nested();
-            return Ok(ParsedTool {
-                name,
-                description,
-                parameters_json,
-            });
-        }
-        loop {
-            let key = self.parse_string_cow()?;
-            self.expect(b':')?;
-            match key.as_ref() {
-                "function" => {
-                    if self.peek() == Some(b'{') {
-                        let inner = self.parse_tool_object()?;
-                        if !inner.name.is_empty() {
-                            name = inner.name;
+        let mut name = None;
+        let mut description = None;
+        let mut params = None;
+        let mut schema = None;
+        let mut function = None;
+        if self.peek() != Some(b'}') {
+            loop {
+                let key = self.parse_string_cow()?;
+                self.expect(b':')?;
+                match key.as_ref() {
+                    "function" if allow_function => {
+                        if self.peek() == Some(b'{') {
+                            function = Some(self.parse_tool_object(false)?);
+                        } else {
+                            self.skip_value()?;
+                            function = None;
                         }
-                        if !inner.description.is_empty() {
-                            description = inner.description;
-                        }
-                        if !inner.parameters_json.is_empty() {
-                            parameters_json = inner.parameters_json;
-                        }
-                    } else {
-                        self.skip_value()?;
                     }
+                    "name" => name = self.parse_opt_string_cow()?,
+                    "description" => description = self.parse_opt_string_cow()?,
+                    "parameters" => params = self.parse_schema()?,
+                    "input_schema" => schema = self.parse_schema()?,
+                    _ => self.skip_value()?,
                 }
-                "name" => {
-                    if let Some(v) = self.parse_opt_string_cow()? {
-                        name = v;
-                    }
+                match self.peek() {
+                    Some(b',') => self.pos += 1,
+                    Some(b'}') => break,
+                    _ => return Err("expected ',' or '}' in tool object"),
                 }
-                "description" => {
-                    if let Some(v) = self.parse_opt_string_cow()? {
-                        description = v;
-                    }
-                }
-                "parameters" | "input_schema" => match self.peek() {
-                    Some(b'n') => {
-                        self.consume_literal(b"null")?;
-                    }
-                    Some(b'"') => parameters_json = self.parse_string_cow()?,
-                    _ => parameters_json = Cow::Borrowed(self.capture_raw_value()?),
-                },
-                _ => self.skip_value()?,
-            }
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    self.leave_nested();
-                    return Ok(ParsedTool {
-                        name,
-                        description,
-                        parameters_json,
-                    });
-                }
-                _ => return Err("expected ',' or '}' in tool object"),
             }
         }
+        self.expect(b'}')?;
+        self.leave_nested();
+        Ok(function.unwrap_or_else(|| ParsedTool {
+            name: name.unwrap_or_default(),
+            description: description.unwrap_or_default(),
+            parameters_json: params.or(schema).unwrap_or_default(),
+        }))
     }
 
     fn parse_tools_array(&mut self) -> Result<Vec<ParsedTool<'a>>, &'static str> {
@@ -1870,7 +1897,7 @@ impl<'a> JsonParser<'a> {
             return Ok(out);
         }
         loop {
-            out.push(self.parse_tool_object()?);
+            out.push(self.parse_tool_object(true)?);
             match self.peek() {
                 Some(b',') => self.pos += 1,
                 Some(b']') => {
@@ -1901,6 +1928,7 @@ fn parse_chat_payload(src: &str) -> Result<ChatPayload<'_>, Box<dyn std::error::
                     } else if key.as_ref() == "tools" {
                         if p.peek() == Some(b'n') {
                             p.consume_literal(b"null")?;
+                            tools.clear();
                         } else {
                             tools = p.parse_tools_array()?;
                         }
@@ -1930,10 +1958,10 @@ fn parse_chat_payload(src: &str) -> Result<ChatPayload<'_>, Box<dyn std::error::
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-enum JsonlRecord {
+enum JsonlRecord<T = u64> {
     Span(usize, usize),
     Owned(String),
-    Counted(u64),
+    Counted(T),
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
@@ -1941,6 +1969,14 @@ fn parse_jsonl_record(
     c: v3::Estimator,
     line: &str,
 ) -> Result<JsonlRecord, Box<dyn std::error::Error>> {
+    parse_jsonl(line, |payload| payload.total(c))
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+fn parse_jsonl<T>(
+    line: &str,
+    score: impl FnOnce(ChatPayload<'_>) -> T,
+) -> Result<JsonlRecord<T>, Box<dyn std::error::Error>> {
     let mut p = JsonParser::new(line);
     if p.peek() == Some(b'"') {
         let span = p.parse_string_span()?;
@@ -1972,7 +2008,7 @@ fn parse_jsonl_record(
                     saw_content = true;
                     if p.peek() == Some(b'[') {
                         content_field =
-                            Some(JsonStringSpan::Owned(p.parse_content_parts()?.into_owned()));
+                            Some(JsonStringSpan::Owned(p.parse_content_parts()?.join("")));
                     } else {
                         content_field = p.parse_opt_string_span()?;
                     }
@@ -1981,6 +2017,7 @@ fn parse_jsonl_record(
                 "tools" => {
                     if p.peek() == Some(b'n') {
                         p.consume_literal(b"null")?;
+                        tools.clear();
                     } else {
                         tools = p.parse_tools_array()?;
                     }
@@ -2002,26 +2039,8 @@ fn parse_jsonl_record(
     if p.peek().is_some() {
         return Err("trailing tokens in JSONL line".into());
     }
-    if let Some(msgs) = messages {
-        let bm: Vec<Message<'_>> = msgs
-            .iter()
-            .map(|m| Message {
-                role: m.role.as_ref(),
-                content: m.content.as_ref(),
-                name: m.name.as_deref(),
-            })
-            .collect();
-        let bt: Vec<Tool<'_>> = tools
-            .iter()
-            .map(|t| Tool {
-                name: t.name.as_ref(),
-                description: t.description.as_ref(),
-                parameters_json: t.parameters_json.as_ref(),
-            })
-            .collect();
-        return Ok(JsonlRecord::Counted(
-            c.chat_tokens(bm).saturating_add(c.tools_tokens(bt)),
-        ));
+    if let Some(messages) = messages {
+        return Ok(JsonlRecord::Counted(score(ChatPayload { messages, tools })));
     }
     if let Some(span) = text_field.or(content_field) {
         return Ok(match span {
@@ -2030,106 +2049,21 @@ fn parse_jsonl_record(
         });
     }
     if saw_text || saw_content {
-        return Ok(JsonlRecord::Counted(0));
+        return Ok(JsonlRecord::Span(0, 0));
     }
     Err("JSONL record must contain 'text', 'content', or 'messages'".into())
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-enum JsonlRangeRecord {
-    Span(usize, usize),
-    Owned(String),
-    Counted(v3::TokenRange),
-}
+type JsonlRangeRecord = JsonlRecord<v3::TokenRange>;
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
 fn parse_jsonl_range_record(
     mode: v3::Mode,
     line: &str,
 ) -> Result<JsonlRangeRecord, Box<dyn std::error::Error>> {
-    let mut p = JsonParser::new(line);
-    if p.peek() == Some(b'"') {
-        let span = p.parse_string_span()?;
-        if p.peek().is_some() {
-            return Err("trailing tokens in JSONL line".into());
-        }
-        return Ok(match span {
-            JsonStringSpan::Span(s, e) => JsonlRangeRecord::Span(s, e),
-            JsonStringSpan::Owned(s) => JsonlRangeRecord::Owned(s),
-        });
-    }
-    p.expect(b'{')?;
-    let mut text_field: Option<JsonStringSpan> = None;
-    let mut content_field: Option<JsonStringSpan> = None;
-    let mut saw_text = false;
-    let mut saw_content = false;
-    let mut messages: Option<Vec<ParsedMessage<'_>>> = None;
-    let mut tools: Vec<ParsedTool<'_>> = Vec::new();
-    if p.peek() != Some(b'}') {
-        loop {
-            let key = p.parse_string_cow()?;
-            p.expect(b':')?;
-            match key.as_ref() {
-                "text" => {
-                    saw_text = true;
-                    text_field = p.parse_opt_string_span()?;
-                }
-                "content" => {
-                    saw_content = true;
-                    if p.peek() == Some(b'[') {
-                        content_field =
-                            Some(JsonStringSpan::Owned(p.parse_content_parts()?.into_owned()));
-                    } else {
-                        content_field = p.parse_opt_string_span()?;
-                    }
-                }
-                "messages" => messages = Some(p.parse_messages_array()?),
-                "tools" => {
-                    if p.peek() == Some(b'n') {
-                        p.consume_literal(b"null")?;
-                    } else {
-                        tools = p.parse_tools_array()?;
-                    }
-                }
-                _ => p.skip_value()?,
-            }
-            match p.peek() {
-                Some(b',') => p.pos += 1,
-                Some(b'}') => {
-                    p.pos += 1;
-                    break;
-                }
-                _ => return Err("expected ',' or '}' in JSONL object".into()),
-            }
-        }
-    } else {
-        p.pos += 1;
-    }
-    if p.peek().is_some() {
-        return Err("trailing tokens in JSONL line".into());
-    }
-    if let Some(msgs) = messages {
-        let bm: Vec<Message<'_>> = msgs
-            .iter()
-            .map(|m| Message {
-                role: m.role.as_ref(),
-                content: m.content.as_ref(),
-                name: m.name.as_deref(),
-            })
-            .collect();
-        let bt: Vec<Tool<'_>> = tools
-            .iter()
-            .map(|t| Tool {
-                name: t.name.as_ref(),
-                description: t.description.as_ref(),
-                parameters_json: t.parameters_json.as_ref(),
-            })
-            .collect();
-        let score_prof = |prof: v3::Profile| {
-            let c = v3::Estimator::from_profile(prof).with_mode(mode);
-            c.chat_tokens(bm.iter().copied())
-                .saturating_add(c.tools_tokens(bt.iter().copied()))
-        };
+    parse_jsonl(line, |payload| {
+        let score_prof = |prof| payload.total(v3::Estimator::from_profile(prof).with_mode(mode));
         let median = score_prof(v3::Profile::Universal);
         #[cfg(feature = "v3")]
         let (low, high) = {
@@ -2144,26 +2078,8 @@ fn parse_jsonl_range_record(
         };
         #[cfg(not(feature = "v3"))]
         let (low, high) = (median, median);
-        return Ok(JsonlRangeRecord::Counted(v3::TokenRange {
-            low,
-            median,
-            high,
-        }));
-    }
-    if let Some(span) = text_field.or(content_field) {
-        return Ok(match span {
-            JsonStringSpan::Span(s, e) => JsonlRangeRecord::Span(s, e),
-            JsonStringSpan::Owned(s) => JsonlRangeRecord::Owned(s),
-        });
-    }
-    if saw_text || saw_content {
-        return Ok(JsonlRangeRecord::Counted(v3::TokenRange {
-            low: 0,
-            median: 0,
-            high: 0,
-        }));
-    }
-    Err("JSONL record must contain 'text', 'content', or 'messages'".into())
+        v3::TokenRange { low, median, high }
+    })
 }
 
 fn print_count<M: Copy, F: Copy>(

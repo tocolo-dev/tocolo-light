@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import * as esm from "tocolo-light";
 import * as browser from "tocolo-light/browser";
 import * as universal from "tocolo-light/universal";
@@ -10,6 +11,17 @@ const cjs = require("tocolo-light");
 const universalCjs = require("tocolo-light/universal");
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n");
 assert.ok(rows.length >= 64);
+const chatRows = readFileSync(join(dirname(process.argv[2]), "chat.tsv"), "utf8").trim().split("\n");
+for (const row of chatRows) {
+  const [model, mode, chat, tools, json] = row.split("\t");
+  const data = JSON.parse(json);
+  const libs = model === "universal" ? [cjs, esm, browser, universal, universalCjs] : [cjs, esm, browser];
+  for (const lib of libs) {
+    const est = new lib.Estimator(model, mode);
+    assert.equal(est.chatTokens(data.messages), +chat);
+    assert.equal(est.toolsTokens(data.tools ?? []), +tools);
+  }
+}
 for (const lib of [cjs, esm, browser]) {
   for (const row of rows) {
     const [model, mode, hex, n, family, tokens, sampled, total] = row.split("\t");

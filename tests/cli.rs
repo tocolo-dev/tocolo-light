@@ -431,12 +431,11 @@ fn default_unified_cli_modes_and_metadata() {
     // Multimodal OpenAI/Anthropic content array in --chat extracts text blocks & skips images.
     let mm_json = br#"[{"role":"user","content":[{"type":"text","text":"hello "},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}},{"type":"input_text","text":"world"}]}]"#;
     let mm_out = run(&["--chat", "-m", "gpt-4o"], mm_json);
-    let plain_out = run(
-        &["--chat", "-m", "gpt-4o"],
-        br#"[{"role":"user","content":"hello world"}]"#,
-    );
-    assert!(mm_out.status.success() && plain_out.status.success());
-    assert_eq!(mm_out.stdout, plain_out.stdout);
+    let est = tocolo_light::Estimator::new("gpt-4o").unwrap();
+    let expected =
+        est.chat_tokens([tocolo_light::Message::new("user", "hello ")]) + est.tokens("world");
+    assert!(mm_out.status.success());
+    assert_eq!(mm_out.stdout, format!("{expected}\n").as_bytes());
 
     // Wave 5 regressions:
     // 1. --chat tool with parameters:null matches parameters:"" and string parameters unquote cleanly.
@@ -587,10 +586,10 @@ fn default_unified_cli_modes_and_metadata() {
         b"\xEF\xBB\xBF\n{\"text\":\"hello world\"}\n",
     );
     assert!(bom_blank_rng.status.success());
-    // 3. Tool with input_schema followed by parameters:null keeps input_schema (and name:null after function keeps name).
+    // 3. Tool with input_schema followed by parameters:null keeps input_schema.
     let tool_keep = run(
         &["--chat", "-m", "gpt-4o"],
-        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"function":{"name":"search","description":"find"},"name":null,"input_schema":{"type":"object","properties":{"q":{"type":"string"}}},"parameters":null}]}"#,
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"search","description":"find","input_schema":{"type":"object","properties":{"q":{"type":"string"}}},"parameters":null}]}"#,
     );
     let tool_ref = run(
         &["--chat", "-m", "gpt-4o"],
@@ -617,11 +616,8 @@ fn default_unified_cli_modes_and_metadata() {
         &["--chat", "-m", "gpt-4o"],
         br#"[{"role":"user","content":[{"type":"text","text":"hello world","text":{"nested":true}}]}]"#,
     );
-    let mm_empty_ref = run(
-        &["--chat", "-m", "gpt-4o"],
-        br#"[{"role":"user","content":""}]"#,
-    );
-    assert!(mm_dup_text.status.success() && mm_dup_text.stdout == mm_empty_ref.stdout);
+    // A malformed text block must not be counted as an empty string.
+    assert_eq!(mm_dup_text.status.code(), Some(2));
     // 5. Non-object "function" field in tool is skipped cleanly (matching Python/JS/Ruby),
     // and whitespace-before-BOM blank JSONL lines are skipped in both --jsonl and --range --jsonl.
     let tool_non_obj_fn = run(
@@ -757,4 +753,46 @@ fn streamed_chunk_output_reports_the_final_count() {
         let json = String::from_utf8(o.stdout).unwrap();
         assert!(json.trim_end().ends_with(tail), "{json}");
     }
+}
+
+#[cfg(feature = "v3")]
+#[test]
+fn multipart_chat_agrees_with_installed_bindings() {
+    for row in include_str!("chat.tsv").lines() {
+        let mut fields = row.splitn(5, '\t');
+        let model = fields.next().unwrap();
+        let mode = fields.next().unwrap();
+        let chat: u64 = fields.next().unwrap().parse().unwrap();
+        let tools: u64 = fields.next().unwrap().parse().unwrap();
+        let payload = fields.next().unwrap().as_bytes();
+        let total = chat + tools;
+        for flag in ["--chat", "--jsonl"] {
+            let out = run(&[flag, "-m", model, "--mode", mode], payload);
+            assert!(out.status.success(), "{row} {:?}", out.stderr);
+            assert_eq!(out.stdout, format!("{total}\n").as_bytes(), "{row}");
+        }
+        let out = run(&["--chat", "--json", "-m", model, "--mode", mode], payload);
+        let json = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            json.starts_with(&format!(r#"{{"tokens":{total},"#)),
+            "{row}"
+        );
+        if tools > 0 {
+            assert!(json.contains(&format!(r#""chat_tokens":{chat},"tool_tokens":{tools},"#)));
+        }
+        if model == "universal" {
+            let out = run(&["--jsonl", "--range", "--json", "--mode", mode], payload);
+            let range = String::from_utf8(out.stdout).unwrap();
+            assert!(
+                range.contains(&format!(r#""total_median":{total},"#)),
+                "{row}"
+            );
+        }
+    }
+
+    let invalid = br#"[{"role":"user","content":[{"type":"input_text","text":23}]}]"#;
+    assert_eq!(
+        run(&["--chat", "--fits", "100"], invalid).status.code(),
+        Some(2)
+    );
 }

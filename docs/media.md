@@ -42,17 +42,21 @@ per-family chat-template overhead:
 
 ### Counting multipart messages and schemas
 
-For consistent estimates across the CLI, JavaScript and Python, supply each
-message as a single text string. For a multipart message, Python, JavaScript
-and Ruby sum the independently estimated text blocks. The CLI joins the
-blocks before estimating. These can produce different results. All of these
-interfaces leave image and audio accounting to the separate metadata API.
+In `--chat` and JSONL `messages`, the CLI counts each text block separately,
+then adds the role, optional name and framing once per message. Python,
+JavaScript and Ruby follow the same rule. Supported text blocks have no
+type, a null type, or type `text`, `input_text` or `output_text`. A text value
+must be a string or null. Count image and audio metadata separately.
+A JSONL row containing only a `content` array is raw text. Its text blocks
+are concatenated without chat framing.
 
-Serialize schema objects compactly before passing them to the CLI, or pass
-the same serialized string to every adapter. The CLI counts the JSON spelling
-of an object, including internal whitespace. Python and JavaScript serialize
-objects to compact JSON before counting. For strict enforcement, check the
-actual outgoing request and its framing separately.
+For tools, a nested `function` object supplies the tool fields when present.
+A non-null `parameters` takes priority over `input_schema`. The CLI compacts
+schema objects, preserving key order and number spelling. Whitespace inside
+strings remains significant. For identical estimates with unusual numbers,
+key order or duplicate keys, pass the same serialized schema **string** to
+every adapter. Check the actual outgoing request and its framing separately
+for strict enforcement.
 
 ## Metadata-Only Multimodal Accounting (`tocolo_light::media`)
 
