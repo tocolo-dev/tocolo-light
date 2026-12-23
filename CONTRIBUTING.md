@@ -9,8 +9,8 @@ Thank you for your interest in contributing! Tocolo Light stays valuable by stay
 3. **C ABI v1 stability**: Keep `tocolo_light_v1_abi_version() == 1`, preserve all existing symbols, enum values, struct layouts, and 100% parity with the frozen 66-case `tests/contract.tsv`. New exports must be additive.
 4. **Footprint budgets**:
    - Compressed `.crate` must stay well under `5 MiB` (currently `3.5 MiB`).
-   - Full `v1 + v3` WASM must stay under V8's `8 MiB` main-thread sync-compile cap (currently `7.08 MiB`).
-   - Edge `universal-only` WASM (`tocolo-light/universal`) must stay under `1 MiB` raw and compressed (currently `310.8 KiB` raw / `192.2 KiB` gz9).
+   - Full `v1 + v3` WASM must stay under V8's `8 MiB` main-thread sync-compile cap (currently `7.09 MiB`).
+   - Edge `universal-only` WASM (`tocolo-light/universal`) must stay under `1 MiB` raw and compressed (currently `311.1 KiB` raw / `192.3 KiB` gz9).
 5. **Header sync**: `bindings/include/tocolo_light.h` is canonical. After editing it, run `python3 scripts/headers.py` to sync Go and Swift copies.
 
 ## Local Verification Checklist

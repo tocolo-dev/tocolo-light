@@ -63,8 +63,8 @@ on CJK, emoji, and code, the theoretical single-number cross-model Oracle floor
 on `policy19/everyday` is ~8.0% across all 26 families. `Universal` achieves
 **7.56% WAPE** on the 19 exact families (**8.89%** across all 26 families —
 within ~0.89% of the Oracle floor and nearly **4× more accurate** than
-`chars / 4`), while running on a single `192 KiB` L2 core (`310.5 KiB` raw /
-`190.8 KiB` gz9 edge WASM).
+`chars / 4`), while running on a single `192 KiB` L2 core (`311.1 KiB` raw /
+`192.3 KiB` gz9 edge WASM).
 
 ## Budget Decisions, `tokens_range`, & Hard Limits
 

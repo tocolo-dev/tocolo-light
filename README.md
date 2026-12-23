@@ -32,8 +32,8 @@ when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
   or `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
 - **Sub-200 KiB drop-in replacement for `chars / 4`**: Call `tokens(text)` with
-  zero arguments (or import `tocolo-light/universal` at **`310.5 KiB` raw /
-  `190.8 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
+  zero arguments (or import `tocolo-light/universal` at **`311.1 KiB` raw /
+  `192.3 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
   10-frontier median (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
   `policy19/everyday` vs **34.20%** for `chars / 4`, within ~0.89% of the
   theoretical cross-model Oracle floor, on a single **`192 KiB`** L2 core).
@@ -47,7 +47,7 @@ when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
   (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
   crates.io's 10 MiB cap); **`7.1 MiB`** full all-26 + `Universal` WASM binary
   (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
-  browsers run full estimation synchronously**); **`310.5 KiB` raw / `190.8 KiB`
+  browsers run full estimation synchronously**); **`311.1 KiB` raw / `192.3 KiB`
   gz9** edge WASM via `tocolo-light/universal` / `--features universal-only`
   (`192 KiB` L2 working set across every length, 100% bit-exact with full
   `Profile::Universal` — fits Cloudflare Workers Free Tier's 1 MiB cap with >80%

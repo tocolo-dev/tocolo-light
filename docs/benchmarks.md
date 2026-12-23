@@ -78,8 +78,8 @@ payload (`Selective` mode):
 
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tocolo-light` (all 26 + universal + v1 + media) | `7.08 MiB` / `4.51 MiB` | 47.0 ms | **0.36 µs** (`o200k`) / **0.25 µs** (`univ`) | **0.34 ms** (`o200k`) / **0.22 ms** (`univ`, 4.55M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`310.5 KiB` / `190.8 KiB`** | **4.05 ms** (**11.6× faster**) | **0.25 µs** | **0.225 ms** (4.44M/s) | — |
+| `tocolo-light` (all 26 + universal + v1 + media) | `7.09 MiB` / `4.51 MiB` | 47.0 ms | **0.36 µs** (`o200k`) / **0.25 µs** (`univ`) | **0.34 ms** (`o200k`) / **0.22 ms** (`univ`, 4.55M/s) | **2.65 µs** |
+| `tocolo-light/universal` (edge universal-only) | **`311.1 KiB` / `192.3 KiB`** | **4.05 ms** (**11.6× faster**) | **0.25 µs** | **0.225 ms** (4.44M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
@@ -146,8 +146,8 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 | Rust standalone `.crate` | **3.5 MiB** | Compressed (`7.6 MiB` unpacked; `TLV3` v5 `Mul32` All-26 `Four64` + co-adapted `ShortTri32` + 4-way SWAR `Words128K` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **192 KiB** / **576 KiB** | `Universal` uses the unified `192 KiB` `Pair2 + Four64` core across every length; specific families use 4-way SWAR `Words128K` + `ShortTri32` |
-| Full `v1 + v3` Browser/Node WASM | **7.08 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **310.5 KiB** (**`190.8 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2, fits Cloudflare Workers Free Tier's `1 MiB` cap with >80% headroom |
+| Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
+| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **311.1 KiB** (**`192.3 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2, fits Cloudflare Workers Free Tier's `1 MiB` cap with >80% headroom |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

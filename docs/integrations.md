@@ -34,8 +34,8 @@ const counts = tokensBatch(chunks, "claude");
 ```
 
 For size-constrained edge runtimes (Cloudflare Workers Free Tier `1 MiB`
-compressed cap, Deno Deploy, Vercel Edge), import the **`310.5 KiB` raw /
-`190.8 KiB` gz9** universal-only subpath:
+compressed cap, Deno Deploy, Vercel Edge), import the **`311.1 KiB` raw /
+`192.3 KiB` gz9** universal-only subpath:
 
 ```ts
 import { Estimator, tokens } from "tocolo-light/universal";

@@ -35,6 +35,7 @@ def main():
                     not item.isfile()
                     or path.parts[0] != package
                     or any(x in path.parts for x in ("..", "target", "dist", ".git"))
+                    or (len(path.parts) > 2 and path.parts[1] == "lab" and path.parts[2:] != ("README.md",))
                 ):
                     raise ValueError(f"Unexpected archive entry {item.name}")
                 file = work / path
