@@ -89,7 +89,7 @@ Two entrypoints ship inside the single `tocolo-light` npm package:
   raw / `4.52 MiB` gz9).
 - `tocolo-light/universal`: sub-200 KiB gzipped edge-optimized `universal`-only
   WASM (**`317.0 KiB` raw / `195.2 KiB` gz9** — unified `192 KiB` L2 `Pair2 + Four64`
-  core, 100% bit-exact with full `Profile::Universal`).
+  core, matching full `Profile::Universal`).
 
 ```sh
 npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz
@@ -116,9 +116,9 @@ console.log(new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 
 console.log(families());
 ```
 
-Open `dist/tocolo-light.html` directly for the self-contained 5-tab offline
-full-`v3` browser playground (Estimate & Truncate, Compare Models, Chunking Lab,
-Chat Messages, and Media Calculator). See [bindings/js/README.md](../bindings/js/README.md).
+Open `dist/tocolo-light.html` directly for the standalone browser playground
+(Estimate & Truncate, Compare Models, Chunking Lab, Chat Messages, and Media
+Calculator). See [bindings/js/README.md](../bindings/js/README.md).
 
 ## C, C++, pkg-config, CMake and Homebrew
 

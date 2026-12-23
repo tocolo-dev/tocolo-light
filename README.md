@@ -33,7 +33,7 @@ for caveats. Exact decision thresholds always need a separate check.
   `"qwen"`, `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`),
   or `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
-- **Sub-200 KiB drop-in replacement for `chars / 4`**: Call `tokens(text)` with
+- **Compact model-free default**: Call `tokens(text)` with
   no model argument (or import `tocolo-light/universal` at **`317.0 KiB` raw /
   `195.2 KiB` gz9** WASM) for a model-agnostic
   estimate built from median coefficients for ten families (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
@@ -51,7 +51,7 @@ for caveats. Exact decision thresholds always need a separate check.
   full build. Both npm entry points require synchronous WebAssembly
   compilation. For Rust features and deployment constraints, see
   [bindings](docs/bindings.md) and [v3](docs/v3.md).
-- **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
+- **Streaming, splicing, chunking, and range estimates across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
     (**1.7 ns** seed on a 53 KiB prefix and **555 ns** per 2 KiB update in Rust).
     Synchronized Python `abi3` updates measured **170 ns** for 11 bytes and
@@ -70,7 +70,7 @@ for caveats. Exact decision thresholds always need a separate check.
     (**`379.8 ns/item`** in Rust = `~35 ns/model`, **`365–987 ns/item`** across
     Swift, Go, Node, Chrome, Python, JVM, and Ruby; **`1.23×`** on mixed Node
     batches).
-- **Chat, tool schemas, sliding-window eviction & 5–10 ns multimodal metadata**:
+- **Chat, tool schemas, history trimming, and media metadata**:
   Rust provides allocation-free `chat_tokens`, `tools_tokens`, `request_tokens` and
   O(N) `fit_messages` (evicting oldest non-leading turns to fit a budget), plus
   `media::Profile` / `MediaEstimator` for still images, audio, and video across
@@ -128,7 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ### CLI
 
 ```sh
-# Zero-config universal estimate (defaults to universal + selective):
+# Default model-free estimate (universal + selective):
 tocolo-light 'hello world'
 
 # Codebase profiler, dataset JSONL, and boundary-aware overlapping RAG chunker:
@@ -211,12 +211,12 @@ and [integration examples](docs/integrations.md).
 | `Tiny` | `Pair2 + Four64`, up to `512 B` | Minimal-cost rough previews |
 | `Full` | Every byte (`Pair2 + Four64`) | Matches `Stream` and `Fragment` bit-for-bit |
 
-## Documentation & Interactive Playground
+## Documentation & Playground
 
-- **Offline Browser Playground**: Run `python3 scripts/package.py --only js` and
-  open `dist/tocolo-light.html` (5-tab offline WASM playground: Estimate &
-  Truncate, Compare Models, **Chunking Lab** with live overlap shading, Chat
-  Messages, and Media Calculator). Static landing page in
+- **Browser Playground**: Try it at
+  [tocolo-dev.github.io/tocolo-light/playground.html](https://tocolo-dev.github.io/tocolo-light/playground.html),
+  or build it locally with `python3 scripts/package.py --only js` and open
+  `dist/tocolo-light.html`. Static landing page in
   [site/index.html](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/site/index.html).
 - **Guides**:
   - [docs/v3.md](docs/v3.md) — Unified engine architecture, tables, and Cargo features

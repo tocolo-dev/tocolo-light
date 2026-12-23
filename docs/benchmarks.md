@@ -23,7 +23,7 @@ excludes startup and bindings. Reusing a known prefix has different costs.
 
 ## Historical measurements
 
-### Asymmetric O(1) & Budget Primitives (Rust)
+### Streaming, Splicing, and Budget Primitives (Rust)
 
 | Operation | Warm Latency | Notes |
 | --- | ---: | --- |
@@ -36,7 +36,7 @@ excludes startup and bindings. Reusing a known prefix has different costs.
 | `Estimator::chunks` (56 KiB -> 512 tok, ov=0) | **15.3 µs** | Zero-alloc iterator (`~3.7 GiB/s`) |
 | `Estimator::chunks_with` (56 KiB -> 512 tok, ov=64, Word) | **26.3 µs** | Single-pass reverse parity-split overlap (`~2.0×` faster than binary search) |
 | `ByteStream::push(&str)` (8×16 B mixed UTF-8) | **90.7 ns** | Direct UTF-8 fast path (`1.84×` faster, also accelerates `core::fmt::Write`) |
-| `media::Profile::count` (image/audio/video) | **5–10 ns** | Pure integer metadata math |
+| `media::Profile::count` (image/audio/video) | **5–10 ns** | Metadata-only rules |
 
 ### Single-Pass 11-Profile `tokens_range` (Rust / C ABI, `Selective`)
 
@@ -45,7 +45,7 @@ frontier tokenizers (`o200k`, `claude-modern`, `gemma4`, `gemini4`, `llama4`,
 `qwen4`, `deepseek`, `kimi`, `grok`, `mistral-large`) using a chunked
 raw-window + 2-stream hit-list kernel (`~18 KiB` stack, zero extra ROM) that
 hashes and probes shared `FOUR_TAGS` / `TRI_TAGS` / `WORD_QUADS` once and
-sweeps each lane sequentially — 100% bit-exact with calling all 11 estimators
+sweeps each lane sequentially — identical to calling all 11 estimators
 individually:
 
 | Payload Size | 11× Individual Calls | Single-Pass `tokens_range` | Speedup |
@@ -119,7 +119,7 @@ vary across builds.
 
 ### Batched 11-Profile `tokens_range_batch` (1,000 Prompts, Apple Silicon)
 
-Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` probing across 16–32 items and sweeps each of the 11 frontier profiles sequentially in L1D/L2 (`Selective` mode, 100% bit-exact with per-item `tokens_range`):
+Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` probing across 16–32 items and sweeps each of the 11 profiles sequentially in L1D/L2 (`Selective` mode, identical to per-item `tokens_range`):
 
 | Binding | `short<=128B` Single → Batch | Speedup | `mixed/lines 1k` Single → Batch | Speedup |
 | --- | ---: | ---: | ---: | ---: |
@@ -154,7 +154,7 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **192 KiB** / **576 KiB** | `Universal` uses the unified `192 KiB` `Pair2 + Four64` core across every length; specific families use 4-way SWAR `Words128K` + `ShortTri32` |
 | Full `v1 + v3` Browser/Node WASM | **7.10 MiB** (`4.52 MiB` gz9) | Requires runtime WASM compilation |
-| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **317.0 KiB** (**`195.2 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2 |
+| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **317.0 KiB** (**`195.2 KiB` gz9**) | Matches full `Profile::Universal`, `192 KiB` L2 |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

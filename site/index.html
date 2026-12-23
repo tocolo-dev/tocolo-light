@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Tocolo Light — Fast Offline Token Estimation</title>
+<title>Tocolo Light — Fast Token Estimation</title>
 <meta name="description" content="Estimate text and chat token counts offline. A Rust core with 26 family profiles, a model-free option and language bindings.">
 <style>
 :root {
@@ -127,20 +127,21 @@ footer {
     <div class="links">
       <a href="#quickstart">Quickstart</a>
       <a href="#benchmarks">Benchmarks</a>
-      <a href="#capabilities">Capabilities</a>
+      <a href="#capabilities">Overview</a>
+      <a href="https://github.com/tocolo-dev/tocolo-light">GitHub</a>
       <button class="theme-btn" id="themeToggle" type="button">Dark</button>
-      <a class="cta-sm" href="./playground.html">Live Playground</a>
+      <a class="cta-sm" href="./playground.html">Playground</a>
     </div>
   </nav>
 </header>
 <main>
   <div class="hero">
-    <div class="pill">26 model families + zero-arg Universal · #![no_std] · #![forbid(unsafe_code)]</div>
-    <h1>Estimate token counts offline for 26 model families.</h1>
-    <p class="lead">Estimate a prompt locally before you send it. Choose a model family for better accuracy or use <code>Universal</code> when you do not know the model yet. Use an exact counter for hard limits.</p>
+    <div class="pill">v0.1.0 · MIT · #![no_std] · zero runtime dependencies</div>
+    <h1>Estimate token counts locally for 26 model families.</h1>
+    <p class="lead">Estimate a prompt before you send it. Choose a model family for closer accuracy, or use <code>universal</code> when the model is not known yet. Use an exact tokenizer for hard limits.</p>
     <div class="actions">
-      <a class="btn primary" href="./playground.html">Open 5-Tab Offline Playground</a>
-      <a class="btn" href="#quickstart">Get Started</a>
+      <a class="btn primary" href="./playground.html">Open Playground</a>
+      <a class="btn" href="#quickstart">Quickstart</a>
     </div>
   </div>
 
@@ -152,8 +153,8 @@ footer {
   </div>
 
   <section id="quickstart">
-    <h2>Quickstart across all 10 languages</h2>
-    <p class="sub">Zero-config <code>universal</code> drop-in replacement for <code>chars / 4</code>, model-aware estimation across 26 families, O(1) streaming resume, prompt splicing, chat messages, and metadata-only media accounting.</p>
+    <h2>Quickstart across 10 languages</h2>
+    <p class="sub">Call <code>tokens(text)</code> with no model argument, select one of 26 model families, or score chat messages, chunks, streams, and media metadata.</p>
     <div class="code-card">
       <div class="tabs" role="tablist" id="langTabs"></div>
       <div class="code-wrap">
@@ -202,19 +203,19 @@ footer {
   </section>
 
   <section id="capabilities">
-    <h2>Built for real LLM engineering</h2>
+    <h2>What it covers</h2>
     <div class="cards">
       <div class="card">
-        <h3>Drop-in Universal + 26 Families</h3>
-        <p>Call <code>tokens(text)</code> to use the model-free estimate derived from ten families. Pass a supported model ID to select a profile. On everyday text the error fell from 8.89% to 2.58% across all 26 references.</p>
+        <h3>Universal and 26 model families</h3>
+        <p>Call <code>tokens(text)</code> for a model-free estimate derived from ten families, or pass a model ID to pick a calibrated profile. Everyday error drops from 8.89% to 2.58% across all 26 references.</p>
       </div>
       <div class="card">
-        <h3>O(1) Streaming, Resume &amp; Splicing</h3>
-        <p>Track updates in a 40-byte Rust stream. Copy the stream for an exact checkpoint, or seed a new one with the count of a known raw prefix. Precompute reusable text fragments to combine them quickly.</p>
+        <h3>Streaming, resume, and splicing</h3>
+        <p>Track incremental text in a 40-byte stream. Copy it for a checkpoint, resume from a known prefix count in O(1), or precompute reusable fragments and join them in constant time.</p>
       </div>
       <div class="card">
-        <h3>Chat, Tools, RAG Chunking &amp; Media</h3>
-        <p>Zero-allocation chat framing, tool schema accounting, O(N) <code>fit_messages</code> sliding-window eviction, boundary-aware overlapping RAG chunking, plus 5–10 ns metadata-only image/audio/video accounting.</p>
+        <h3>Chat, tools, chunking, and media</h3>
+        <p>Chat framing, tool schema counting, history trimming via <code>fit_messages</code>, boundary-aware chunking with overlap, and metadata-only image, audio, and video estimates.</p>
       </div>
     </div>
   </section>
@@ -235,17 +236,17 @@ let chat = est.chat_tokens([
     Message::new("user", "Explain BPE."),
 ]);
 
-// Model-agnostic chars / 4 drop-in (~8.9% WAPE) + 10-model spread:
+// Model-free default (~8.9% WAPE) and 10-model range:
 let quick = tokens("hello world");
 let spread = tokens_range("hello world 中文🚀");
 
-// 5-10 ns metadata-only multimodal accounting:
+// Metadata-only image token count:
 let img = media::Profile::new("gpt-6-astra")?
     .count(media::Part::Image { width: 2048, height: 2048, detail: media::Detail::High })?;
 assert_eq!(img.image, 3000);`,
   Python: `import tocolo_light as tl
 
-# Model-agnostic chars / 4 drop-in (~8.9% WAPE):
+# Model-free default (~8.9% WAPE):
 quick = tl.tokens("hello world")
 
 # Model-aware counting with CPython streaming
@@ -254,7 +255,7 @@ prefix = "You are helpful.\\n"
 stream = est.resume(prefix, known_tokens=est.prepare(prefix).tokens())
 total = stream.push("Explain Rust lifetimes.")
 
-# Chat messages & metadata-only multimodal accounting:
+# Chat messages and media metadata:
 chat = est.chat_tokens([{"role": "user", "content": "Hello!"}])
 img = tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")
 assert img.total == 3000`,
@@ -286,7 +287,7 @@ tocolo-light --chat -m claude --json --file request.json`,
 import (
     "fmt"
     "os"
-    light "tocolo-light"
+    light "github.com/tocolo-dev/tocolo-light/bindings/go"
 )
 
 func estimate(text string) (uint64, error) {

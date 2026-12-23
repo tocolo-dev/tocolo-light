@@ -234,7 +234,7 @@ try {
   assert.deepEqual(failures, []);
   assert.deepEqual(requests, []);
   console.log("Chromium", browser.version(), "OK ·", rows.length, "v1 and", current.length,
-    "v3 vectors + 5-tab playground + 10-language site, offline");
+    "v3 vectors + playground + 10-language site, offline");
 } finally {
   await browser.close();
 }
