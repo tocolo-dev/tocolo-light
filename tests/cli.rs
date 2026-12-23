@@ -597,7 +597,8 @@ fn default_unified_cli_modes_and_metadata() {
         br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"search","description":"find","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}]}"#,
     );
     assert!(tool_keep.status.success() && tool_keep.stdout == tool_ref.stdout);
-    // 4. Multimodal content array with non-string type or object text field is skipped safely.
+    // 4. Multimodal content array with non-string type or object text field is skipped safely,
+    // and duplicate "type" / "text" keys obey last-key-wins semantics.
     let mm_weird = run(
         &["--chat", "-m", "gpt-4o"],
         br#"[{"role":"user","content":[{"type":123,"text":"skip"},{"type":"custom","text":{"nested":true}},{"type":"text","text":"hello world"}]}]"#,
@@ -607,4 +608,35 @@ fn default_unified_cli_modes_and_metadata() {
         br#"[{"role":"user","content":"hello world"}]"#,
     );
     assert!(mm_weird.status.success() && mm_weird.stdout == mm_ref.stdout);
+    let mm_dup_type = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"[{"role":"user","content":[{"type":123,"type":"text","text":"hello world"}]}]"#,
+    );
+    assert!(mm_dup_type.status.success() && mm_dup_type.stdout == mm_ref.stdout);
+    let mm_dup_text = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"[{"role":"user","content":[{"type":"text","text":"hello world","text":{"nested":true}}]}]"#,
+    );
+    let mm_empty_ref = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"[{"role":"user","content":""}]"#,
+    );
+    assert!(mm_dup_text.status.success() && mm_dup_text.stdout == mm_empty_ref.stdout);
+    // 5. Non-object "function" field in tool is skipped cleanly (matching Python/JS/Ruby),
+    // and whitespace-before-BOM blank JSONL lines are skipped in both --jsonl and --range --jsonl.
+    let tool_non_obj_fn = run(
+        &["--chat", "-m", "gpt-4o"],
+        br#"{"messages":[{"role":"user","content":"hi"}],"tools":[{"function":false,"name":"search","description":"find","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}]}"#,
+    );
+    assert!(tool_non_obj_fn.status.success() && tool_non_obj_fn.stdout == tool_ref.stdout);
+    let ws_bom_jl = run(
+        &["--jsonl", "-m", "gpt-4o"],
+        b"  \xEF\xBB\xBF  \n{\"text\":\"hello world\"}\n",
+    );
+    assert!(ws_bom_jl.status.success() && ws_bom_jl.stdout == b"2\n");
+    let ws_bom_rng = run(
+        &["--range", "--jsonl"],
+        b"  \xEF\xBB\xBF  \n{\"text\":\"hello world\"}\n",
+    );
+    assert!(ws_bom_rng.status.success());
 }

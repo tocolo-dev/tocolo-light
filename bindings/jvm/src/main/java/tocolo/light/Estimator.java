@@ -75,7 +75,8 @@ public final class Estimator {
     }
 
     private static long satAdd(long a, long b) {
-        if (b > Long.MAX_VALUE - a) return Long.MAX_VALUE;
+        if (a >= 0 && b > Long.MAX_VALUE - a) return Long.MAX_VALUE;
+        if (a < 0 && b < Long.MIN_VALUE - a) return Long.MIN_VALUE;
         return a + b;
     }
 
@@ -661,12 +662,14 @@ public final class Estimator {
 
         public long push(String chunk) {
             Utf8 input = encode(chunk);
+            byte[] next = state.clone();
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_stream_push_valid_utf8(
-                state, input.data(), new SizeT(input.length()), out);
+                next, input.data(), new SizeT(input.length()), out);
             if (status == -4) throw new ArithmeticException("Stream length overflow");
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);
             if (out[0] < 0) throw new ArithmeticException("Token count overflow");
+            System.arraycopy(next, 0, state, 0, state.length);
             return out[0];
         }
 

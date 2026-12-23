@@ -121,6 +121,16 @@ impl Family {
         let (fam, stem_group) = match match_stem_loose(stem) {
             Some(hit) => hit,
             None if provider_group(provider) == Some(5)
+                && starts_with_ci(stem, "r1-distill-llama") =>
+            {
+                (Self(7), 5) // llama3 tokenizer, Bedrock/provider-qualified DeepSeek distill
+            }
+            None if provider_group(provider) == Some(5)
+                && starts_with_ci(stem, "r1-distill-qwen") =>
+            {
+                (Self(9), 5) // qwen3 tokenizer, Bedrock/provider-qualified DeepSeek distill
+            }
+            None if provider_group(provider) == Some(5)
                 && (has_token_prefix_ci(stem, "r1")
                     || has_token_prefix_ci(stem, "v3")
                     || has_token_prefix_ci(stem, "v4")) =>

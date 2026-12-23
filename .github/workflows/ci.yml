@@ -101,14 +101,15 @@ jobs:
           GOEXPERIMENT: cgocheck2
         shell: bash
         run: |
+          LIB_DIR="$PWD/target/release"
           if [ "${RUNNER_OS}" = "macOS" ]; then
             python scripts/test_bindings.py c go ruby swift
-            LOADER="DYLD_LIBRARY_PATH=$PWD/target/release"
+            LOADER="DYLD_LIBRARY_PATH=${LIB_DIR}${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
           else
             python scripts/test_bindings.py c go ruby
-            LOADER="LD_LIBRARY_PATH=$PWD/target/release"
+            LOADER="LD_LIBRARY_PATH=${LIB_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
           fi
-          (cd bindings/go && env "$LOADER" CGO_LDFLAGS="-L$PWD/../../target/release -Wl,-rpath,$PWD/../../target/release -ltocolo_light" go vet ./... && env "$LOADER" CGO_LDFLAGS="-L$PWD/../../target/release -Wl,-rpath,$PWD/../../target/release -ltocolo_light" go test -count=1 -race ./...)
+          (cd bindings/go && env "$LOADER" CGO_LDFLAGS="-L${LIB_DIR} -Wl,-rpath,${LIB_DIR} -ltocolo_light" go vet ./... && env "$LOADER" CGO_LDFLAGS="-L${LIB_DIR} -Wl,-rpath,${LIB_DIR} -ltocolo_light" go test -count=1 -race ./...)
       - name: Verify Java (JNA) binding
         if: runner.os == 'Linux'
         shell: bash

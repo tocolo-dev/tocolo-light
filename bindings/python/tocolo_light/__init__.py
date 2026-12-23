@@ -716,14 +716,18 @@ class Estimator:
         """Return the longest UTF-8 prefix of text fitting within max_tokens."""
         cut = self.prefix_within_tokens(text, max_tokens, boundary=boundary)
         if isinstance(text, bytes):
-            return text[:cut]
+            if type(text) is bytes:
+                return text if cut >= len(text) else text[:cut]
+            return bytes.__getitem__(text, slice(None, cut))
         if cut == 0:
             return ""
         if str.isascii(text):
-            return text if cut >= str.__len__(text) else text[:cut]
+            if type(text) is str:
+                return text if cut >= len(text) else text[:cut]
+            return str.__getitem__(text, slice(None, cut))
         raw = str.encode(text)
         if cut >= len(raw):
-            return text
+            return text if type(text) is str else raw.decode("utf-8")
         return raw[:cut].decode("utf-8")
 
     def chunks(

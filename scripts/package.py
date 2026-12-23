@@ -176,7 +176,7 @@ Description-Content-Type: text/markdown
     with zipfile.ZipFile(path, "w") as z:
         for file, body in files.items():
             info_entry = zipfile.ZipInfo(file)
-            mode = 0o755 if file.endswith((".so", ".dylib")) else 0o644
+            mode = 0o755 if file.endswith((".so", ".dylib", ".pyd", ".dll")) else 0o644
             info_entry.external_attr = (0o100000 | mode) << 16
             z.writestr(info_entry, body, compress_type=zipfile.ZIP_DEFLATED)
     return path
@@ -207,7 +207,9 @@ def native():
         z.write(ROOT / "bindings/include/tocolo_light.h", "include/tocolo_light.h")
         z.write(ROOT / "bindings/cpp/tocolo_light.hpp", "include/tocolo_light.hpp")
         pc = (ROOT / "packaging/tocolo-light.pc.in").read_text().replace("@VERSION@", VERSION)
-        z.writestr("lib/pkgconfig/tocolo-light.pc", pc)
+        pc_info = zipfile.ZipInfo("lib/pkgconfig/tocolo-light.pc")
+        pc_info.external_attr = (0o100000 | 0o644) << 16
+        z.writestr(pc_info, pc, compress_type=zipfile.ZIP_DEFLATED)
         z.write(
             ROOT / "packaging/TocoloLightConfig.cmake",
             "lib/cmake/TocoloLight/TocoloLightConfig.cmake",

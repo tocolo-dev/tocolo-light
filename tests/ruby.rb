@@ -170,4 +170,6 @@ begin
 rescue RangeError
   # expected
 end
+raise "empty batch failed" unless o.tokens_batch(["", "", ""]) == [0, 0, 0]
+raise "empty range batch failed" unless TocoloLight.tokens_range_batch(["", ""]).all? { |r| r.median == 0 }
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"

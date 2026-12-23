@@ -813,7 +813,7 @@ impl Estimator {
         let f = FamTables::for_profile(self.profile);
         let mut cur = raw;
         while snapped < cur {
-            let (snap_tok, snap_units) = if !starts_run && snapped >= 2 {
+            let (snap_tok, snap_units) = if !starts_run && snapped > 4 {
                 let start_i = snapped.saturating_sub(2) & !1;
                 let u = units - full_tail_units(b, start_i, cur, &f)
                     + full_tail_units(b, start_i, snapped, &f);

@@ -1,14 +1,28 @@
 #pragma once
 #include "tocolo_light.h"
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace tocolo_light {
 namespace detail {
+template<typename Iter, typename = void>
+struct is_forward_iter : std::false_type {};
+template<typename Iter>
+struct is_forward_iter<Iter, std::void_t<typename std::iterator_traits<Iter>::iterator_category>>
+    : std::is_base_of<std::forward_iterator_tag, typename std::iterator_traits<Iter>::iterator_category> {};
+template<typename Range>
+constexpr bool is_stable_lvalue_range() noexcept {
+    using std::begin;
+    using Iter = decltype(begin(std::declval<const Range &>()));
+    using Ref = decltype(*begin(std::declval<const Range &>()));
+    return std::is_lvalue_reference_v<Ref> && is_forward_iter<Iter>::value;
+}
 inline uint64_t sat_add(uint64_t a, uint64_t b) noexcept {
     constexpr uint64_t kMax = (std::numeric_limits<uint64_t>::max)();
     return b > kMax - a ? kMax : a + b;
@@ -63,9 +77,7 @@ inline std::vector<TokenRange> tokens_range_batch(
         n = 0;
     };
     for (const auto &t : texts) {
-        using std::begin;
-        using Ref = decltype(*begin(texts));
-        if constexpr (!std::is_lvalue_reference_v<Ref>) {
+        if constexpr (!detail::is_stable_lvalue_range<Texts>()) {
             flush();
             out.push_back(tokens_range(std::string_view(t), mode));
         } else {
@@ -244,9 +256,7 @@ public:
             n = 0;
         };
         for (const auto &t : texts) {
-            using std::begin;
-            using Ref = decltype(*begin(texts));
-            if constexpr (!std::is_lvalue_reference_v<Ref>) {
+            if constexpr (!detail::is_stable_lvalue_range<Texts>()) {
                 flush();
                 out.push_back(tokens(std::string_view(t)));
             } else {
@@ -306,9 +316,7 @@ public:
         };
         for (const auto &msg : messages) {
             ++count;
-            using std::begin;
-            using Ref = decltype(*begin(messages));
-            if constexpr (!std::is_lvalue_reference_v<Ref>) {
+            if constexpr (!detail::is_stable_lvalue_range<Messages>()) {
                 flush();
                 total = detail::sat_add(total, detail::sat_add(oh.per_message, detail::sat_add(tokens(msg.role), tokens(msg.content))));
                 if (!msg.name.empty()) total = detail::sat_add(total, detail::sat_add(oh.per_name, tokens(msg.name)));
@@ -358,9 +366,7 @@ public:
         for (const auto &t : tools) {
             ++count;
             total = detail::sat_add(total, oh.per_tool);
-            using std::begin;
-            using Ref = decltype(*begin(tools));
-            if constexpr (!std::is_lvalue_reference_v<Ref>) {
+            if constexpr (!detail::is_stable_lvalue_range<Tools>()) {
                 flush();
                 total = detail::sat_add(total, detail::sat_add(tokens(t.name), detail::sat_add(tokens(t.description), tokens(t.parameters_json))));
             } else {

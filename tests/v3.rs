@@ -2026,31 +2026,57 @@ fn wave25_deepseek_bedrock_distill_routing_boundary_stepping_and_raw_validation(
         Family::resolve_loose("deepseek-ai/deepseek-r1-distill-qwen-14b").map(Family::name),
         Some("qwen3")
     );
+    assert_eq!(
+        Family::resolve_loose("us.deepseek.r1-distill-llama-70b-v1:0").map(Family::name),
+        Some("llama3")
+    );
+    assert_eq!(
+        Family::resolve_loose("deepseek-ai/r1-distill-llama-70b").map(Family::name),
+        Some("llama3")
+    );
+    assert_eq!(
+        Family::resolve_loose("us.deepseek.r1-distill-qwen-32b-v1:0").map(Family::name),
+        Some("qwen3")
+    );
+    assert_eq!(
+        Family::resolve_loose("deepseek-ai/r1-distill-qwen-14b").map(Family::name),
+        Some("qwen3")
+    );
     assert_eq!(Family::resolve_loose("r1"), None);
     assert_eq!(Family::resolve_loose("v3"), None);
     assert_eq!(Family::resolve_loose("anthropic/r1"), None);
 
     // 2. Repeated-whitespace / repeated-newline boundary stepping never exceeds budget
-    // and honors consecutive boundaries across all SplitBoundary modes.
-    let est = Estimator::new("gpt-4o").unwrap();
-    let full = est.with_mode(Mode::Full);
-    let samples = [
-        "alpha   beta   gamma   delta",
-        "line1\n\n\nline2\n\n\nline3\n\n\nline4",
-        "para1\r\n\r\n\r\n\r\npara2\r\n\r\npara3",
-        "中文\u{3000}\u{3000}日本語\u{3000}한국어",
-    ];
-    for text in samples {
-        for boundary in [
-            SplitBoundary::Char,
-            SplitBoundary::Word,
-            SplitBoundary::Line,
-            SplitBoundary::Paragraph,
-        ] {
-            for budget in 0..=20 {
-                let cut = est.prefix_within_tokens_at(text, budget, boundary);
-                assert!(text.is_char_boundary(cut));
-                assert!(full.tokens(&text[..cut]) <= budget);
+    // and honors consecutive boundaries across all SplitBoundary modes (including leading
+    // single multi-byte non-ASCII whitespace scalars where starts_run == false).
+    for fam in ["gpt-4o", "gemma3"] {
+        let est = Estimator::new(fam).unwrap();
+        let full = est.with_mode(Mode::Full);
+        let samples = [
+            "alpha   beta   gamma   delta",
+            "line1\n\n\nline2\n\n\nline3\n\n\nline4",
+            "para1\r\n\r\n\r\n\r\npara2\r\n\r\npara3",
+            "中文\u{3000}\u{3000}日本語\u{3000}한국어",
+            "\u{2006}hello world foo bar baz",
+            "\u{3000}hello world foo bar baz",
+            "\u{2001}hello world foo bar baz",
+            "\u{00a0}hello world foo bar baz",
+        ];
+        for text in samples {
+            for boundary in [
+                SplitBoundary::Char,
+                SplitBoundary::Word,
+                SplitBoundary::Line,
+                SplitBoundary::Paragraph,
+            ] {
+                for budget in 0..=20 {
+                    let cut = est.prefix_within_tokens_at(text, budget, boundary);
+                    assert!(text.is_char_boundary(cut));
+                    assert!(
+                        full.tokens(&text[..cut]) <= budget,
+                        "budget violation fam={fam} boundary={boundary:?} budget={budget} cut={cut}"
+                    );
+                }
             }
         }
     }

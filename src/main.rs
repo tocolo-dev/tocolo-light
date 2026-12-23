@@ -543,7 +543,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                             break;
                         }
                         let line = &slab[start..];
-                        if line.trim_start_matches('\u{FEFF}').trim().is_empty() {
+                        if line.trim().trim_start_matches('\u{FEFF}').trim().is_empty() {
                             slab.truncate(start);
                             continue;
                         }
@@ -702,7 +702,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                         break;
                     }
                     let line = &slab[start..];
-                    if line.trim_start_matches('\u{FEFF}').trim().is_empty() {
+                    if line.trim().trim_start_matches('\u{FEFF}').trim().is_empty() {
                         slab.truncate(start);
                         continue;
                     }
@@ -1603,13 +1603,18 @@ impl<'a> JsonParser<'a> {
                     self.expect(b':')?;
                     match key.as_ref() {
                         "type" => match self.peek() {
-                            Some(b'"') => kind = Some(self.parse_string_cow()?),
+                            Some(b'"') => {
+                                kind = Some(self.parse_string_cow()?);
+                                non_string_kind = false;
+                            }
                             Some(b'n') => {
                                 self.consume_literal(b"null")?;
                                 kind = None;
+                                non_string_kind = false;
                             }
                             _ => {
                                 self.skip_value()?;
+                                kind = None;
                                 non_string_kind = true;
                             }
                         },
@@ -1619,7 +1624,10 @@ impl<'a> JsonParser<'a> {
                                 self.consume_literal(b"null")?;
                                 text = None;
                             }
-                            _ => self.skip_value()?,
+                            _ => {
+                                self.skip_value()?;
+                                text = None;
+                            }
                         },
                         _ => self.skip_value()?,
                     }
@@ -1751,9 +1759,7 @@ impl<'a> JsonParser<'a> {
             self.expect(b':')?;
             match key.as_ref() {
                 "function" => {
-                    if self.peek() == Some(b'n') {
-                        self.consume_literal(b"null")?;
-                    } else {
+                    if self.peek() == Some(b'{') {
                         let inner = self.parse_tool_object()?;
                         if !inner.name.is_empty() {
                             name = inner.name;
@@ -1764,6 +1770,8 @@ impl<'a> JsonParser<'a> {
                         if !inner.parameters_json.is_empty() {
                             parameters_json = inner.parameters_json;
                         }
+                    } else {
+                        self.skip_value()?;
                     }
                 }
                 "name" => {

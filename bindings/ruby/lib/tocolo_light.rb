@@ -216,7 +216,22 @@ module TocoloLight
       pos += slice.length
       snaps = slice.map { |t| Native.buffer(t) }
       n = snaps.length
-      ptrs = snaps.map { |s| Fiddle::Pointer[s].to_i }.pack("J*")
+      total_bytes = snaps.sum(&:bytesize)
+      slab = total_bytes.positive? ? Fiddle::Pointer.malloc(total_bytes, Fiddle::RUBY_FREE) : nil
+      slab_addr = slab ? slab.to_i : 0
+      off = 0
+      ptr_addrs = Array.new(n)
+      snaps.each_with_index do |s, i|
+        len = s.bytesize
+        if len.positive?
+          slab[off, len] = s
+          ptr_addrs[i] = slab_addr + off
+          off += len
+        else
+          ptr_addrs[i] = 0
+        end
+      end
+      ptrs = ptr_addrs.pack("J*")
       lens = snaps.map(&:bytesize).pack("J*")
       raw = Fiddle::Pointer.malloc(n * 24, Fiddle::RUBY_FREE)
       status = Native::TOKENS_RANGE_BATCH_V3.call(m_idx, ptrs, lens, n, raw)
@@ -296,7 +311,22 @@ module TocoloLight
         idx += slice.length
         snaps = slice.map { |t| Native.buffer(t) }
         n = snaps.length
-        ptrs = snaps.map { |s| Fiddle::Pointer[s].to_i }.pack("J*")
+        total_bytes = snaps.sum(&:bytesize)
+        slab = total_bytes.positive? ? Fiddle::Pointer.malloc(total_bytes, Fiddle::RUBY_FREE) : nil
+        slab_addr = slab ? slab.to_i : 0
+        off = 0
+        ptr_addrs = Array.new(n)
+        snaps.each_with_index do |s, i|
+          len = s.bytesize
+          if len.positive?
+            slab[off, len] = s
+            ptr_addrs[i] = slab_addr + off
+            off += len
+          else
+            ptr_addrs[i] = 0
+          end
+        end
+        ptrs = ptr_addrs.pack("J*")
         lens = snaps.map(&:bytesize).pack("J*")
         output = Fiddle::Pointer.malloc(n * 8, Fiddle::RUBY_FREE)
         status = Native::TOKENS_BATCH_V3.call(@id, @index, ptrs, lens, n, output)

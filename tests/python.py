@@ -497,6 +497,10 @@ for _bad_strict in [
         raise AssertionError("Non-bool strict accepted on universal shorthand")
 assert list(v3_o.chunks(_FakeStr("hello world"), 2)) == list(v3_o.chunks("hello world", 2))
 assert list(v3_o.chunks(_FakeStr("hello world 中文🚀"), 2)) == list(v3_o.chunks("hello world 中文🚀", 2))
+assert v3_o.truncate(_FakeStr("hello world"), 1) == v3_o.truncate("hello world", 1)
+assert v3_o.truncate(_FakeStr("hello world"), 100) == "hello world"
+assert v3_o.truncate(_FakeBytes(b"hello world"), 1) == v3_o.truncate(b"hello world", 1)
+assert v3_o.truncate(_FakeBytes(b"hello world"), 100) == b"hello world"
 _st_fb = v3_o.stream()
 assert _st_fb.push_bytes(_fb) == light.Estimator("gpt-4o", "full").tokens("hello world")
 assert _st_fb.finish() == light.Estimator("gpt-4o", "full").tokens("hello world")

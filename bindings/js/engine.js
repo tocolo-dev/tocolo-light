@@ -1051,8 +1051,9 @@ class Stream {
       const code = fn(scratch + 16 + stateOff, scratch + 16, totalBytes, scratch);
       if (code === -2) throw new TypeError("Expected valid UTF-8");
       if (code) throw new RangeError("Stream overflow or invalid state");
+      const count = readU64();
       this.#state.set(bytes.subarray(stateOff, stateOff + 40));
-      return readU64();
+      return count;
     } finally {
       bytes.fill(0, 0, stateOff + 40);
     }
@@ -1077,8 +1078,9 @@ class Stream {
         code = wasm.tocolo_light_v3_stream_push(
           scratch + 16 + stateOff, scratch + 16, totalBytes, scratch);
         if (code === 0) {
+          const count = readU64();
           this.#state.set(bytes.subarray(stateOff, stateOff + 40));
-          return readU64();
+          return count;
         }
       } finally {
         bytes.fill(0, 0, stateOff + 40);

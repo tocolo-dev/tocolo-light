@@ -144,6 +144,7 @@ public final class JavaContract {
         check(llOut.length == 3 && llOut[0] == 2 && llOut[2] == 0);
         check(Estimator.tokensRangeBatch(ll).length == 3);
         check(new Estimator.MediaCounts(Long.MAX_VALUE - 5, 100, 50, false).total() == Long.MAX_VALUE);
+        check(new Estimator.MediaCounts(-1, Long.MAX_VALUE, 0, false).total() == Long.MAX_VALUE - 1);
         invalid(() -> fa.splice("mid", new Estimator.Fragment("hi", "claude-modern")));
         try {
             var big = est.prepare("a ");

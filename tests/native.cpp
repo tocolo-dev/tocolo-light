@@ -2,6 +2,7 @@
 #include <cassert>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 
 using namespace tocolo_light;
@@ -158,5 +159,23 @@ int main(int argc, char **argv) {
         Fragment other = Estimator("claude-modern").prepare("hi");
         (void)fp_a.splice("mid", other);
     });
+    // Single-pass input iterator returning lvalue const std::string& whose buffer mutates per increment
+    {
+        struct InputRange {
+            std::istringstream &iss;
+            std::istream_iterator<std::string> begin() const { return std::istream_iterator<std::string>(iss); }
+            std::istream_iterator<std::string> end() const { return std::istream_iterator<std::string>(); }
+        };
+        std::istringstream iss1("alpha supercalifragilisticexpialidocious beta_long_token_1234567890 gamma");
+        auto in_toks = Estimator("gpt-4o").tokens_batch(InputRange{iss1});
+        assert(in_toks.size() == 4);
+        assert(in_toks[0] == Estimator("gpt-4o").tokens("alpha"));
+        assert(in_toks[1] == Estimator("gpt-4o").tokens("supercalifragilisticexpialidocious"));
+        assert(in_toks[2] == Estimator("gpt-4o").tokens("beta_long_token_1234567890"));
+        assert(in_toks[3] == Estimator("gpt-4o").tokens("gamma"));
+        std::istringstream iss2("alpha supercalifragilisticexpialidocious gamma");
+        auto in_rng = tokens_range_batch(InputRange{iss2});
+        assert(in_rng.size() == 3 && in_rng[1].median == tokens_range("supercalifragilisticexpialidocious").median);
+    }
     std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
 }
