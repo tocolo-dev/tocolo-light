@@ -2,8 +2,8 @@
 
 Version 0.1.0 is an unpublished prototype. The repository has its own history,
 versioning, API, naming and distribution files. No publishing credentials or
-remote repository are required for local verification. Nothing here uploads
-artifacts. Package names and identifiers are provisional.
+remote repository are required for local verification. The local verification commands do not upload
+artifacts. The separate GitHub workflows below can upload files. Package names and identifiers are provisional.
 
 ## Check the core
 
@@ -98,9 +98,15 @@ widths under `target/check/`.
   header sync, markdown link verification, packaging, bindings, and the offline
   Playwright Chromium WASM + playground suite across Linux, macOS, and Windows.
 - [.github/workflows/release.yml](../.github/workflows/release.yml) builds
-  multi-platform native archives, Python wheels, npm tarball, standalone
-  `.crate`, and deploys the GitHub Pages site ([site/index.html](../site/index.html)
-  + `playground.html`).
+  native archives, Python wheels, an npm tarball and a standalone Rust crate.
+  Manual dispatch runs checks and retains build artifacts. It creates no
+  release and does not deploy Pages. A pushed version tag must match Cargo.
+  After CI and package tests pass, the workflow creates a draft for that tag.
+  Check each archive, both notices and SHA256SUMS.txt before publishing it.
+- [.github/workflows/pages.yml](../.github/workflows/pages.yml) builds and
+  deploys the site for a published release or a manual Pages run. It rebuilds
+  the playground from that ref. Review the selected ref first.
+- Registry uploads are separate. The workflow creates no registry entries.
 
 ## Release review
 
@@ -122,6 +128,8 @@ widths under `target/check/`.
   before advertising support. For multi-platform release, verify compatible
   wheel tags, native loaders, architecture names and signing requirements.
   Combine the NuGet runtime folders in one versioned package.
+- On Windows, the native ZIP must provide both the DLL and its import library.
+  The archive test invokes MSVC and runs a consumer using the extracted DLL.
 - Confirm repository URLs, package ownership and registry availability before
   a public release. Go needs a public module path. Swift distribution will
   need a separately supplied library or a packaged binary target. A Maven

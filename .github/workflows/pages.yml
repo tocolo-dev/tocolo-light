@@ -1,22 +1,12 @@
 name: Deploy GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "examples/playground.html"
-      - "examples/samples.json"
-      - "bindings/js/**"
-      - "src/**"
-      - "scripts/package.py"
-      - ".github/workflows/pages.yml"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -42,12 +32,17 @@ jobs:
           python scripts/package.py --only js
           mkdir -p _site
           cp site/index.html _site/index.html
+          cp LICENSE NOTICE _site/
           cp dist/tocolo-light.html _site/playground.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     name: Deploy to GitHub Pages
     needs: build
     environment:

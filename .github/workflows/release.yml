@@ -1,4 +1,4 @@
-name: Release & GitHub Pages
+name: Build and draft release
 
 on:
   push:
@@ -6,12 +6,37 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
 
 jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check tag and package versions
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, tomllib
+          version = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["package"]["version"]
+          js = json.loads(pathlib.Path("bindings/js/package.json").read_text())["version"]
+          if js != version:
+              raise SystemExit("npm and Cargo versions differ")
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit("Tag must match Cargo version")
+          PY
+
+  verify:
+    needs: check-version
+    uses: ./.github/workflows/ci.yml
+
   build-native:
+    needs: check-version
     name: Build (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -45,13 +70,17 @@ jobs:
           else
             python scripts/package.py --only python --abi3
             python scripts/package.py --only native
+            python scripts/test_packages.py --only python --require-abi3
           fi
+          python scripts/test_packages.py --only native
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.name }}
           path: dist/*
+          if-no-files-found: error
 
   build-manylinux-wheels:
+    needs: check-version
     name: Build manylinux (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -77,13 +106,17 @@ jobs:
       - name: Build manylinux portable and abi3 wheels
         run: |
           /opt/python/cp312-cp312/bin/python scripts/package.py --only python --abi3 --platform-tag ${{ matrix.tag }}
+          /opt/python/cp312-cp312/bin/python scripts/test_packages.py --only python --require-abi3 --platform-tag ${{ matrix.tag }}
+          for wheel in dist/*.whl; do auditwheel show "$wheel"; done
       - uses: actions/upload-artifact@v4
         with:
           name: dist-manylinux-${{ matrix.arch }}
           path: dist/*
+          if-no-files-found: error
 
   build-web-and-crate:
-    name: Build WASM, npm, Crate & Pages
+    needs: check-version
+    name: Build WASM, npm and crate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -102,47 +135,55 @@ jobs:
           python scripts/test_crate.py
           python scripts/package.py --only js
           cp target/package/tocolo-light-*.crate dist/
-          mkdir -p _site
-          cp site/index.html _site/index.html
-          cp dist/tocolo-light.html _site/playground.html
+          python scripts/test_packages.py --only js
+          cp LICENSE NOTICE dist/
       - uses: actions/upload-artifact@v4
         with:
           name: dist-web-crate
           path: dist/*
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
+          if-no-files-found: error
 
-  publish-release:
-    name: Create GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-native, build-manylinux-wheels, build-web-and-crate]
+  draft-release:
+    name: Create a draft for review
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, build-native, build-manylinux-wheels, build-web-and-crate]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
           path: release-assets
           merge-multiple: true
-      - name: Generate checksums and publish GitHub Release
+      - name: Check assets and create draft for the existing tag
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
         run: |
           cd release-assets
+          version="${GITHUB_REF_NAME#v}"
+          required=(
+            "tocolo-light-$version.crate" "tocolo-light-$version.tgz"
+            "tocolo-light-$version.wasm" "tocolo-light-universal-$version.wasm"
+            tocolo-light.html LICENSE NOTICE
+          )
+          for os in macosx_11_0_arm64 win_amd64 linux_x86_64 linux_aarch64; do
+            required+=("tocolo-light-$version-$os.zip")
+          done
+          for plat in macosx_11_0_arm64 win_amd64 manylinux_2_28_x86_64 manylinux_2_28_aarch64; do
+            for abi in py3-none cp310-abi3; do
+              required+=("tocolo_light-$version-$abi-$plat.whl")
+            done
+          done
+          for asset in "${required[@]}"; do
+            test -f "$asset" && test -s "$asset" || { echo "Missing or empty $asset"; exit 1; }
+          done
+          shopt -s dotglob nullglob
+          found=(*)
+          test "${#found[@]}" -eq "${#required[@]}"
           sha256sum * > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt .
-          gh release create "${GITHUB_REF_NAME}" --generate-notes -- *
-
-  deploy-pages:
-    name: Deploy GitHub Pages
-    needs: build-web-and-crate
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes -- *

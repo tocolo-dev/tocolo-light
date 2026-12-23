@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
 DIST = ROOT / "dist"
-VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 LIB = {"darwin": "libtocolo_light.dylib", "win32": "tocolo_light.dll"}.get(
     sys.platform, "libtocolo_light.so"
 )
@@ -158,7 +158,7 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 
 """
-        + (src / "README.md").read_text()
+        + (src / "README.md").read_text(encoding="utf-8")
     ).encode()
     files[f"{info}/WHEEL"] = (
         f"Wheel-Version: 1.0\nGenerator: tocolo-light\nRoot-Is-Purelib: false\nTag: {tag}\n".encode()
@@ -189,8 +189,9 @@ def native():
         z.write(TARGET / "release" / LIB, "lib/" + LIB)
         if sys.platform == "win32":
             implib = TARGET / "release" / "tocolo_light.dll.lib"
-            if implib.is_file():
-                z.write(implib, "lib/tocolo_light.dll.lib")
+            if not implib.is_file() or implib.stat().st_size == 0:
+                raise SystemExit(f"Missing or empty Windows import library {implib}")
+            z.write(implib, "lib/tocolo_light.dll.lib")
         for file in ["LICENSE", "NOTICE", "README.md", "lab/README.md"]:
             z.write(ROOT / file, file)
         for file in sorted((ROOT / "docs").glob("*")):
@@ -206,7 +207,7 @@ def native():
         z.write(ROOT / "tests/contract.tsv", "tests/contract.tsv")
         z.write(ROOT / "bindings/include/tocolo_light.h", "include/tocolo_light.h")
         z.write(ROOT / "bindings/cpp/tocolo_light.hpp", "include/tocolo_light.hpp")
-        pc = (ROOT / "packaging/tocolo-light.pc.in").read_text().replace("@VERSION@", VERSION)
+        pc = (ROOT / "packaging/tocolo-light.pc.in").read_text(encoding="utf-8").replace("@VERSION@", VERSION)
         pc_info = zipfile.ZipInfo("lib/pkgconfig/tocolo-light.pc")
         pc_info.external_attr = (0o100000 | 0o644) << 16
         z.writestr(pc_info, pc, compress_type=zipfile.ZIP_DEFLATED)
@@ -256,17 +257,17 @@ def javascript():
     assert len(binary) < 8 * 1024 * 1024, f"v1+v3 WASM ({len(binary)} B) exceeds V8 8 MiB sync cap"
     shutil.copyfile(wasm, DIST / f"tocolo-light-{VERSION}.wasm")
     src = ROOT / "bindings/js"
-    js = (src / "engine.js").read_text()
-    browser = (src / "browser.js").read_text().replace(
+    js = (src / "engine.js").read_text(encoding="utf-8")
+    browser = (src / "browser.js").read_text(encoding="utf-8").replace(
         "__TOCOLO_LIGHT_WASM__", base64.b64encode(binary).decode()
     )
-    u_browser = (src / "browser.js").read_text().replace(
+    u_browser = (src / "browser.js").read_text(encoding="utf-8").replace(
         "__TOCOLO_LIGHT_WASM__", base64.b64encode(u_binary).decode()
     )
-    template = (ROOT / "examples/playground.html").read_text()
+    template = (ROOT / "examples/playground.html").read_text(encoding="utf-8")
     examples = (
         (ROOT / "examples/samples.json")
-        .read_text()
+        .read_text(encoding="utf-8")
         .replace("<", r"\u003c")
         .replace(">", r"\u003e")
         .replace("\u2028", r"\u2028")
@@ -275,10 +276,10 @@ def javascript():
     html = template.replace("/* __ENGINE__ */", browser + js).replace(
         "/* __SAMPLES__ */ []", examples
     )
-    (DIST / "tocolo-light.html").write_text(html)
+    (DIST / "tocolo-light.html").write_text(html, encoding="utf-8")
     names = "{ Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, tokensRangeBatch, estimateV1, families }"
     universal_names = "{ Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families }"
-    assert json.loads((src / "package.json").read_text())["version"] == VERSION
+    assert json.loads((src / "package.json").read_text(encoding="utf-8"))["version"] == VERSION
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         stage = Path(directory)
         for filename in ["LICENSE", "NOTICE"]:
@@ -287,16 +288,16 @@ def javascript():
             shutil.copyfile(src / filename, stage / filename)
         shutil.copyfile(src / "index.d.ts", stage / "index.d.cts")
         shutil.copyfile(src / "universal.d.ts", stage / "universal.d.cts")
-        (stage / "index.js").write_text(browser + js + f"\nexport {names};\n")
-        (stage / "universal.js").write_text(u_browser + js + f"\nexport {universal_names};\n")
-        node_cjs = (src / "node.cjs").read_text()
+        (stage / "index.js").write_text(browser + js + f"\nexport {names};\n", encoding="utf-8")
+        (stage / "universal.js").write_text(u_browser + js + f"\nexport {universal_names};\n", encoding="utf-8")
+        node_cjs = (src / "node.cjs").read_text(encoding="utf-8")
         (stage / "index.cjs").write_text(
-            node_cjs + js + f"\nmodule.exports = {names};\n"
+            node_cjs + js + f"\nmodule.exports = {names};\n", encoding="utf-8"
         )
         (stage / "universal.cjs").write_text(
             node_cjs.replace('"index.js"', '"universal.js"')
             + js
-            + f"\nmodule.exports = {universal_names};\n"
+            + f"\nmodule.exports = {universal_names};\n", encoding="utf-8"
         )
         subprocess.run(
             [

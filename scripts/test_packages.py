@@ -43,7 +43,13 @@ def native(cwd):
             "LICENSE",
             "NOTICE",
         }
-        assert required <= set(archive.namelist())
+        if os.name == "nt":
+            required.add("lib/tocolo_light.dll.lib")
+        if sys.platform == "win32":
+            required.add("lib/tocolo_light.dll.lib")
+        for member in sorted(required):
+            if member not in archive.namelist() or not archive.getinfo(member).file_size:
+                raise SystemExit(f"Missing or empty native archive member {member}")
         for member in archive.infolist():
             parts = Path(member.filename).parts
             assert not Path(member.filename).is_absolute()
@@ -100,6 +106,17 @@ def native(cwd):
             cwd=directory,
         )
         run(program, "tests/contract.tsv", cwd=directory)
+    elif sys.platform == "win32":
+        # Link from the kit and load only the DLL next to the executable.
+        program = directory / "native_test.exe"
+        shutil.copyfile(directory / "lib" / LIB, directory / LIB)
+        run(
+            "cl", "/nologo", "/std:c++17", "/utf-8", "/EHsc",
+            "/Iinclude", ROOT / "tests/native.cpp", "/Fe:native_test.exe",
+            "/link", str(Path("lib") / "tocolo_light.dll.lib"),
+            cwd=directory,
+        )
+        run(program, "tests/contract.tsv", cwd=directory)
     print("Native archive OK", flush=True)
 
 
@@ -110,6 +127,8 @@ def main():
     parser.add_argument(
         "--only", choices=["all", "native", "python", "js"], default="all"
     )
+    parser.add_argument("--platform-tag", help="Check the wheels built with this explicit platform tag")
+    parser.add_argument("--require-abi3", action="store_true", help="Require an accelerator wheel")
     args = parser.parse_args()
 
     os.environ.pop("TOCOLO_LIGHT_LIBRARY", None)
@@ -126,7 +145,8 @@ def main():
             gz = gzip.compress(raw, 9)
             assert len(raw) < 1024 * 1024, f"universal WASM raw {len(raw)} >= 1 MiB"
             assert len(gz) < 1024 * 1024, f"universal WASM gz {len(gz)} >= 1 MiB"
-    wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{host_tag()}.whl"
+    wheel_tag = args.platform_tag or host_tag()
+    wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{wheel_tag}.whl"
     tarball = DIST / f"tocolo-light-{VERSION}.tgz"
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         cwd = Path(directory)
@@ -138,7 +158,9 @@ def main():
                 cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             )
             wheels = [(wheel, "portable")]
-            fast = DIST / f"tocolo_light-{VERSION}-cp310-abi3-{host_tag()}.whl"
+            fast = DIST / f"tocolo_light-{VERSION}-cp310-abi3-{wheel_tag}.whl"
+            if args.require_abi3 and not fast.is_file():
+                raise SystemExit(f"Missing required wheel {fast.name}")
             if (
                 fast.exists()
                 and sys.implementation.name == "cpython"

@@ -12,6 +12,9 @@ on:
         required: false
         default: "main"
 
+permissions:
+  contents: read
+
 jobs:
   sync-check:
     runs-on: ubuntu-latest
@@ -21,13 +24,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check out upstream tocolo reference
-        continue-on-error: true
-        id: checkout_ref
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.reference_repo || 'tocolo-dev/tocolo' }}
           ref: ${{ inputs.reference_ref || 'main' }}
           path: target/reference
-      - name: Run catalog and media drift check
-        if: steps.checkout_ref.outcome == 'success'
+      - name: Verify representative model IDs
         run: python scripts/sync_check.py --strict
