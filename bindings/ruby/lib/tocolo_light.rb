@@ -182,6 +182,47 @@ module TocoloLight
       # String is mutable. Keep an immutable snapshot during the native call.
       String.new(text, encoding: Encoding::BINARY).freeze
     end
+
+    # Snapshot before asking an enumerator for the next value. An IO reader
+    # can legally reuse its String, and a full tile of large documents would
+    # otherwise need an equally large contiguous allocation.
+    def self.each_tile(texts)
+      tile = []
+      size = 0
+      texts.each do |text|
+        snap = buffer(text)
+        if tile.length == 256 || (!tile.empty? && size + snap.bytesize > 1_048_576)
+          yield tile, size
+          tile = []
+          size = 0
+        end
+        tile << snap
+        size += snap.bytesize
+      end
+      yield tile, size unless tile.empty?
+    end
+
+    # Keep the native allocation live until Fiddle returns, even under
+    # compaction. Only immutable, validated lengths refer into the slab.
+    def self.batch(fn, args, tile, size, width)
+      slab = Fiddle::Pointer.malloc([size, 1].max, Fiddle::RUBY_FREE)
+      off = 0
+      ptrs = tile.map do |value|
+        next 0 if value.empty?
+        start = off
+        slab[off, value.bytesize] = value
+        off += value.bytesize
+        slab.to_i + start
+      end.pack("J*")
+      lens = tile.map(&:bytesize).pack("J*")
+      output = Fiddle::Pointer.malloc(tile.length * width, Fiddle::RUBY_FREE)
+      status = fn.call(*args, ptrs, lens, tile.length, output)
+      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+      output[0, tile.length * width].unpack("Q*")
+    ensure
+      slab.call_free if slab.respond_to?(:call_free)
+      output.call_free if output.respond_to?(:call_free)
+    end
   end
   private_constant :Native
 
@@ -204,41 +245,15 @@ module TocoloLight
     raise LoadError, "Loaded library was built without tokens_range support" unless Native::TOKENS_RANGE_V3
     m_idx = MODES.index(mode)
     raise ArgumentError, "Invalid Tocolo Light mode" unless m_idx
-    list = texts.to_a
-    return [] if list.empty?
-    return list.map { |t| tokens_range(t, mode: mode) } unless Native::TOKENS_RANGE_BATCH_V3
-
     out = []
-    tile_cap = 256
-    pos = 0
-    while pos < list.length
-      slice = list[pos, tile_cap]
-      pos += slice.length
-      snaps = slice.map { |t| Native.buffer(t) }
-      n = snaps.length
-      total_bytes = snaps.sum(&:bytesize)
-      slab = total_bytes.positive? ? Fiddle::Pointer.malloc(total_bytes, Fiddle::RUBY_FREE) : nil
-      slab_addr = slab ? slab.to_i : 0
-      off = 0
-      ptr_addrs = Array.new(n)
-      snaps.each_with_index do |s, i|
-        len = s.bytesize
-        if len.positive?
-          slab[off, len] = s
-          ptr_addrs[i] = slab_addr + off
-          off += len
-        else
-          ptr_addrs[i] = 0
-        end
+    Native.each_tile(texts) do |tile, size|
+      if tile.length == 1 || !Native::TOKENS_RANGE_BATCH_V3
+        tile.each { |t| out << tokens_range(t, mode: mode) }
+        next
       end
-      ptrs = ptr_addrs.pack("J*")
-      lens = snaps.map(&:bytesize).pack("J*")
-      raw = Fiddle::Pointer.malloc(n * 24, Fiddle::RUBY_FREE)
-      status = Native::TOKENS_RANGE_BATCH_V3.call(m_idx, ptrs, lens, n, raw)
-      raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
-      vals = raw[0, n * 24].unpack("Q*")
-      n.times do |i|
-        out << TokenRange.new(low: vals[i * 3], median: vals[i * 3 + 1], high: vals[i * 3 + 2]).freeze
+      vals = Native.batch(Native::TOKENS_RANGE_BATCH_V3, [m_idx], tile, size, 24)
+      vals.each_slice(3) do |lo, med, hi|
+        out << TokenRange.new(low: lo, median: med, high: hi).freeze
       end
     end
     out
@@ -299,39 +314,13 @@ module TocoloLight
     end
 
     def tokens_batch(texts)
-      list = texts.to_a
-      return [] if list.empty?
-      return list.map { |t| tokens(t) } unless Native::TOKENS_BATCH_V3
-
       out = []
-      tile_cap = 256
-      idx = 0
-      while idx < list.length
-        slice = list[idx, tile_cap]
-        idx += slice.length
-        snaps = slice.map { |t| Native.buffer(t) }
-        n = snaps.length
-        total_bytes = snaps.sum(&:bytesize)
-        slab = total_bytes.positive? ? Fiddle::Pointer.malloc(total_bytes, Fiddle::RUBY_FREE) : nil
-        slab_addr = slab ? slab.to_i : 0
-        off = 0
-        ptr_addrs = Array.new(n)
-        snaps.each_with_index do |s, i|
-          len = s.bytesize
-          if len.positive?
-            slab[off, len] = s
-            ptr_addrs[i] = slab_addr + off
-            off += len
-          else
-            ptr_addrs[i] = 0
-          end
+      Native.each_tile(texts) do |tile, size|
+        if tile.length == 1 || !Native::TOKENS_BATCH_V3
+          tile.each { |t| out << tokens(t) }
+        else
+          out.concat(Native.batch(Native::TOKENS_BATCH_V3, [@id, @index], tile, size, 8))
         end
-        ptrs = ptr_addrs.pack("J*")
-        lens = snaps.map(&:bytesize).pack("J*")
-        output = Fiddle::Pointer.malloc(n * 8, Fiddle::RUBY_FREE)
-        status = Native::TOKENS_BATCH_V3.call(@id, @index, ptrs, lens, n, output)
-        raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
-        out.concat(output[0, n * 8].unpack("Q*"))
       end
       out
     end
@@ -459,7 +448,7 @@ module TocoloLight
     def push_content_parts(content, parts)
       return if content.nil?
       if content.is_a?(String)
-        parts << content
+        parts << Native.buffer(content)
         return
       end
       raise TypeError, "Expected String, Array, or nil for message content" unless content.is_a?(Array)
@@ -470,7 +459,7 @@ module TocoloLight
         txt = block.key?(:text) ? block[:text] : block["text"]
         next if txt.nil?
         raise TypeError, "Expected String text in content block" unless txt.is_a?(String)
-        parts << txt
+        parts << Native.buffer(txt)
       end
     end
     private :push_content_parts
@@ -499,7 +488,11 @@ module TocoloLight
         push_content_parts(content, parts)
         unless name.nil?
           total += per_name
-          parts << name
+          parts << Native.buffer(name)
+        end
+        if parts.length >= 256
+          total += tokens_batch(parts).sum
+          parts.clear
         end
       end
       return 0 if count.zero?
@@ -538,7 +531,7 @@ module TocoloLight
         params = "" if params.nil?
         params_str = params.is_a?(String) ? params : JSON.dump(params)
         count += 1
-        parts << name << desc << params_str
+        parts << Native.buffer(name) << Native.buffer(desc) << Native.buffer(params_str)
       end
       return 0 if count.zero?
       total = base + count * per_tool
@@ -546,10 +539,29 @@ module TocoloLight
       total
     end
 
+    def snapshot_message(msg)
+      return msg unless msg.is_a?(Hash)
+      saved = {}
+      %i[role content name].each do |key|
+        value = msg.key?(key) ? msg[key] : msg[key.to_s]
+        saved[key] = if key == :content && value.is_a?(Array)
+                       value.map do |part|
+                         next part unless part.is_a?(Hash)
+                         part.transform_values { |v| v.is_a?(String) ? v.dup : v }
+                       end
+                     else
+                       value.is_a?(String) ? value.dup : value
+                     end
+      end
+      saved
+    end
+    private :snapshot_message
+
     def fit_messages(messages, max_tokens, keep_leading: 1)
       raise ArgumentError, "max_tokens must be non-negative" unless max_tokens.is_a?(Integer) && max_tokens >= 0
       raise ArgumentError, "keep_leading must be non-negative" unless keep_leading.is_a?(Integer) && keep_leading >= 0
-      list = messages.to_a
+      # The reverse pass needs an independent value for each yielded message.
+      list = messages.is_a?(Array) ? messages : messages.map { |m| snapshot_message(m) }
       n = list.length
       if n.zero?
         return {

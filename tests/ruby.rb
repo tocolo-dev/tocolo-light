@@ -188,4 +188,28 @@ rescue RangeError
 end
 raise "empty batch failed" unless o.tokens_batch(["", "", ""]) == [0, 0, 0]
 raise "empty range batch failed" unless TocoloLight.tokens_range_batch(["", ""]).all? { |r| r.median == 0 }
+# Enumerators may yield a single reusable input buffer.
+values = ["a" * 96, "0" * 96, "", "word " * 220_000, "漢字"]
+refills = lambda do
+  Enumerator.new do |y|
+    buffer = String.new
+    values.each { |value| y << buffer.replace(value) }
+    buffer.replace("\xff")
+  end
+end
+raise "reused batch buffer" unless o.tokens_batch(refills.call) == values.map { |v| o.tokens(v) }
+raise "reused range buffer" unless TocoloLight.tokens_range_batch(refills.call) ==
+                                    values.map { |v| TocoloLight.tokens_range(v) }
+messages = lambda do
+  Enumerator.new do |y|
+    msg = { role: :user, content: [{}] }
+    refills.call.each do |v|
+      msg[:content].first[:text] = v
+      y << msg
+    end
+  end
+end
+saved = values.map { |value| { role: :user, content: value } }
+raise "reused chat buffer" unless o.chat_tokens(messages.call) == o.chat_tokens(saved)
+raise "reused fit buffer" unless o.fit_messages(messages.call, 1_000_000) == o.fit_messages(saved, 1_000_000)
 puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"
