@@ -26,6 +26,18 @@ try {
       throw new Error("Browser unified universal failed");
     }
     const v3o = new Estimator("gpt-4o", "full");
+    const universal = new Estimator();
+    for (const text of ["\uFEFFhello hello world hello", "one\uFEFFtwo", "你好\uFEFF🙂", "\uFEFF"]) {
+      for (const budget of [1, 2, 3, 5, 17]) {
+        const pieces = [...universal.chunks(text, budget)];
+        if (pieces.join("") !== text) throw new Error("Chunking discarded text");
+        const prefix = universal.truncate(text, budget);
+        if (!text.startsWith(prefix) ||
+            new TextEncoder().encode(prefix).length !== universal.prefixWithinTokens(text, budget)) {
+          throw new Error("Truncation changed the prefix");
+        }
+      }
+    }
     const st = v3o.resume("hello ", v3o.tokens("hello "));
     if (Math.abs(st.push("world") - v3o.tokens("hello world")) > 1) throw new Error("Browser unified resume failed");
     const f = new Fragment("hello ", "gpt-4o").join(new Fragment("world", "gpt-4o"));
@@ -95,6 +107,11 @@ try {
   assert.equal(await page.locator("#estimate").textContent(), "9");
   await page.getByRole("tab", {name:"Compare Models"}).click();
   assert.equal(await page.locator("#compareList .cmp-row").count(), 12);
+  const names = await page.locator("#compareList .cmp-name").allTextContents();
+  assert.deepEqual(names.slice(0, 11), [
+    "universal", "o200k", "claude-modern", "gemini4", "gemma4", "llama4", "qwen4",
+    "deepseek", "kimi", "grok", "mistral-large",
+  ]);
   await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
   await page.getByRole("button", {name:"JSON"}).click();
   await page.getByRole("tab", {name:"Chunking Lab"}).click();

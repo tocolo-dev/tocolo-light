@@ -1,6 +1,7 @@
 // Shared, synchronous estimator. Each distribution supplies moduleBytes().
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// A leading U+FEFF belongs to the caller, including at an interior chunk boundary.
+const decoder = new TextDecoder("utf-8", {ignoreBOM: true});
 const v1Modes = Object.freeze(["balanced", "fast", "full", "tiny"]);
 const modes = Object.freeze(["balanced", "fast", "full", "tiny", "selective"]);
 const details = Object.freeze(["auto", "low", "medium", "high", "original"]);

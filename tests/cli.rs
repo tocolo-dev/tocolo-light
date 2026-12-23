@@ -640,3 +640,25 @@ fn default_unified_cli_modes_and_metadata() {
     );
     assert!(ws_bom_rng.status.success());
 }
+
+#[cfg(feature = "v3")]
+#[test]
+fn compare_uses_the_same_profiles_as_range() {
+    use tocolo_light::v3::{Estimator, FRONTIER_INDICES, Profile, tokens_range};
+    for text in ["total v0.1.0", "你你测", "hello world 中文🚀"] {
+        let result = run(&["--compare", "--json", text], b"");
+        assert!(result.status.success());
+        let output = String::from_utf8(result.stdout).unwrap();
+        let range = tokens_range(text);
+        assert!(output.contains(&format!(
+            "\"low\":{},\"median\":{},\"high\":{}",
+            range.low, range.median, range.high
+        )));
+        for i in FRONTIER_INDICES {
+            let p = Profile::from_index(i).unwrap();
+            let n = Estimator::from_profile(p).tokens(text);
+            let label = format!("\"{}\":{}", p.name(), n);
+            assert!(output.contains(&(label.clone() + ",")) || output.contains(&(label + "}")));
+        }
+    }
+}

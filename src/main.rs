@@ -69,9 +69,9 @@ const COMPARE_PROFILES: [(&str, &str); 11] = [
     ("llama4", "Llama 4"),
     ("qwen4", "Qwen 4"),
     ("deepseek", "DeepSeek V3 / R1 / V4"),
-    ("mistral", "Mistral Small 4 / Medium"),
+    ("kimi", "Kimi K2.6"),
     ("grok", "Grok 4.5 / 4.7"),
-    ("glm5", "GLM-5"),
+    ("mistral-large", "Mistral Large 4"),
 ];
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]

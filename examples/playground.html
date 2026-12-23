@@ -472,9 +472,9 @@ const compareProfiles = [
   ["llama4", "Llama 4 Scout / Maverick"],
   ["qwen4", "Qwen 4"],
   ["deepseek", "DeepSeek V3 / R1 / V4"],
-  ["mistral", "Mistral Small 4 / Medium"],
+  ["kimi", "Kimi K2.6"],
   ["grok", "Grok 4.5 / 4.7"],
-  ["glm5", "GLM-5"]
+  ["mistral-large", "Mistral Large 4"]
 ];
 const byId = id => document.getElementById(id);
 const utf8Enc = new TextEncoder();
@@ -582,12 +582,12 @@ function paintCompare() {
   const rule = Math.ceil(Array.from(text).length / 4);
   rows.push({ id: "chars ÷ 4", label: "Naive character heuristic", tokens: rule, kind: "rule" });
   const maxTok = Math.max(...rows.map(r => r.tokens), 1);
-  const modelCounts = rows.filter(r => r.kind === "model").map(r => r.tokens);
+  const modelCounts = rows.filter(r => r.kind !== "rule").map(r => r.tokens);
   const lo = Math.min(...modelCounts), hi = Math.max(...modelCounts);
 
   byId("compareTiming").textContent = `${dtUs < 1000 ? dtUs.toFixed(1) + " µs" : (dtUs / 1000).toFixed(2) + " ms"} total`;
   byId("compareSummary").textContent = text
-    ? `Frontier spread (${mode} mode): ${format(lo)} – ${format(hi)} tokens across 10 families vs ${format(rule)} for chars ÷ 4.`
+    ? `Frontier spread (${mode} mode): ${format(lo)} – ${format(hi)} tokens across Universal and 10 families vs ${format(rule)} for chars ÷ 4.`
     : "Enter text in the Estimate tab to compare across all frontier model families.";
   const host = byId("compareList");
   host.replaceChildren();

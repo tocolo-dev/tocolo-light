@@ -227,7 +227,7 @@ footer {
 const snippets = {
   Rust: `use tocolo_light::{Estimator, Message, media, tokens, tokens_range};
 
-// Model-aware (~1.3%–2.6% WAPE), O(1) stream resume, and chat messages:
+// Model-aware (~1.3%–2.6% WAPE), known-prefix stream resume, and chat messages:
 let est = Estimator::new("claude")?;
 let count = est.tokens("The quick brown fox");
 let chat = est.chat_tokens([
@@ -250,7 +250,7 @@ quick = tl.tokens("hello world")
 
 # Model-aware (~1.3%–2.6% WAPE) + CPython abi3 accelerated streaming (70 ns/push):
 est = tl.Estimator("gpt-4o")
-stream = est.resume("You are helpful.\n", known_tokens=4)
+stream = est.resume("You are helpful.\\n", known_tokens=4)
 total = stream.push("Explain Rust lifetimes.")
 
 # Chat messages & metadata-only multimodal accounting:
@@ -263,13 +263,14 @@ assert img.total == 3000`,
 const quick = tokens("hello world");
 
 const est = new Estimator("claude");
+const longDocument = "A long document. ".repeat(500);
 const cut = est.truncate(longDocument, 512);
 const chat = est.chatTokens([{ role: "user", content: "Hello!" }]);
 
 const vid = new MediaEstimator("google/gemini-3-flash-preview")
   .video(320, 176, 10_000, "auto", true);
 // vid.total === 910 (660 video + 250 audio)`,
-  CLI: `# Codebase profiler (skips .git, target, node_modules, binaries):
+  CLI: `# Codebase profiler (skips common build directories and invalid UTF-8):
 tocolo-light --dir src --top 10 -m claude
 
 # Boundary-aware overlapping RAG chunker & JSONL dataset scorer:
@@ -294,6 +295,7 @@ using namespace tocolo_light;
 
 Estimator est("claude");
 uint64_t n = est.tokens("hello world");
+std::string_view text = "A passage to truncate.";
 std::string_view prefix = est.truncate(text, 512);
 
 MediaEstimator media("gpt-6-astra");
@@ -302,9 +304,10 @@ auto img = media.image(2048, 2048, Detail::high);`,
 
 let est = try Estimator(model: "gpt-4o")
 let n = try est.tokens("hello world")
+let document = String(repeating: "A long document. ", count: 500)
 let prefix = try est.truncate(document, maxTokens: 512)
 
-var stream = try est.resume("System prompt.\n", knownTokens: 3)
+var stream = try est.resume("System prompt.\\n", knownTokens: 3)
 let total = try stream.push("User question")`,
   Ruby: `require "tocolo_light"
 
