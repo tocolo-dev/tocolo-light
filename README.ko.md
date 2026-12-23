@@ -19,7 +19,7 @@ UTF-8 텍스트, 채팅 메시지 목록, 멀티모달 메타데이터를 위한
 
 - **`chars / 4`의 드롭인 대체**: 인자 없이 `tokens(text)`를 호출하면 주요 10개 프론티어 모델의 중앙값 프로파일 `Universal`을 바로 사용합니다.
 - **26개 모델 패밀리 + 단축명 라우팅**: 전체 모델 ID, 1단어 단축명(`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"` 등), 미등록 스냅샷을 안전하게 `universal`로 폴백하는 `for_model` / `--loose`를 지원합니다.
-- 압축한 Rust 크레이트는 **3.5 MiB**입니다. WebAssembly 크기는 전체 버전이 **7.10 MiB**, `tocolo-light/universal`이 **317.0 KiB**(gzip 레벨 9 적용 시 **195.2 KiB**)입니다. 실행 환경에서 WebAssembly 동기 컴파일을 허용해야 합니다.
+- 압축한 Rust 크레이트는 **3.6 MiB**입니다. WebAssembly 크기는 전체 버전이 **7.10 MiB**, `tocolo-light/universal`이 **317.0 KiB**(gzip 레벨 9 적용 시 **195.2 KiB**)입니다. 실행 환경에서 WebAssembly 동기 컴파일을 허용해야 합니다.
 - **에이전트·RAG 프리미티브**:
   - `Stream`(40 B) + `ByteStream` + O(1) **`Stream::resume`**(53 KiB 프리픽스 **1.7 ns** 재개; Python `abi3`에서 `tokens` **234 ns**, 1,000건 배치 **0.13 ms**).
   - `Fragment`(64 B 결합 모노이드): O(1) `join`(**25.0 ns**), `averaged_tokens`(**26.8 ns**), `splice`(**64.1 ns**).

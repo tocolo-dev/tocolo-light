@@ -1,5 +1,6 @@
-"""Refresh the binding contract only after reviewing an estimator change."""
+"""Check frozen CLI outputs. Write them only after reviewing an estimator change."""
 
+import argparse
 import json
 import subprocess
 import sys
@@ -13,13 +14,7 @@ CLI = (
 )
 
 
-def main():
-    subprocess.run(
-        ["cargo", "build", "--release", "--locked", "--bin", "tocolo-light"],
-        cwd=ROOT,
-        check=True,
-    )
-    names = subprocess.check_output([CLI, "--families"], text=True).splitlines()
+def vectors(names):
     cases = [
         ("GPT-4o", "balanced", "hello world", 1),
         ("openai/gpt-4o", "full", "", 1),
@@ -58,15 +53,38 @@ def main():
             ("gemma4", "tiny", " ", 512),
         ]
     )
+    current = cases + [
+        (name, "selective", snippets[i % 5], [1, 13, 108, 801][i % 4])
+        for i, name in enumerate(names)
+    ] + [
+        ("universal", "selective", "", 1),
+        ("universal", "balanced", "\ufeffcafé 🧩\r\n", 70),
+        ("universal", "full", "x\u0000y\u3000", 53),
+        ("universal", "tiny", "alpha βγ", 512),
+        ("universal", "fast", "🌏", 8193),
+        ("universal", "selective", "あ", 43691),
+        ("glm5", "selective", "0123456789", 51),
+        ("gpt-4o", "selective", "中_0", 819),
+    ]
+    return cases, current
+
+
+def render(cases, legacy):
     lines = []
     for name, mode, unit, n in cases:
         raw = unit.encode()
-        result = json.loads(
-            subprocess.check_output(
-                [CLI, "-m", name, "--mode", mode, "--json"], input=raw * n
-            )
-        )
-        assert result["quality"] == "estimate" and result["method"] == "tocolo-light-v1"
+        text = raw * n
+
+        def run(*args, data=text):
+            return subprocess.check_output([CLI, *args], input=data)
+
+        args = ["-m", name, "--mode", mode, "--json"]
+        if legacy:
+            args.append("--v1")
+        result = json.loads(run(*args))
+        method = "tocolo-light-v1" if legacy else "tocolo-light-v3"
+        if (result["quality"], result["method"], result["mode"]) != ("estimate", method, mode):
+            raise ValueError(f"Unexpected CLI result for {name} in {mode}")
         parts = [
             name,
             mode,
@@ -77,9 +95,44 @@ def main():
             result["sampled_bytes"],
             result["total_bytes"],
         ]
+        if not legacy:
+            full = json.loads(run("-m", name, "--mode", "full", "--json"))["tokens"]
+            spread = json.loads(run("--range", "--mode", mode, "--json"))
+            limit = full // 2
+            cut = run("-m", name, "--truncate", str(limit))
+            if not text.startswith(cut):
+                raise ValueError(f"CLI returned a non-prefix for {name}")
+            msg = json.dumps([{"role": "user", "content": unit * n}]).encode()
+            chat = json.loads(run(*args, "--chat", data=msg))
+            parts.extend([full, spread["low"], spread["median"], spread["high"],
+                          limit, len(cut), chat["tokens"]])
         lines.append("\t".join(map(str, parts)))
-    print(len(lines), "fixtures")
-    (ROOT / "tests/contract.tsv").write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="Replace both reviewed fixture files")
+    args = parser.parse_args()
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "--offline", "--bin", "tocolo-light",
+         "--target-dir", ROOT / "target"],
+        cwd=ROOT,
+        check=True,
+    )
+    names = subprocess.check_output([CLI, "--families"], text=True).splitlines()
+    previous, current = vectors(names)
+    outputs = {
+        "contract.tsv": render(previous, True),
+        "contract-v3.tsv": render(current, False),
+    }
+    for filename, text in outputs.items():
+        file = ROOT / "tests" / filename
+        if args.write:
+            file.write_text(text, encoding="utf-8", newline="\n")
+        elif file.read_text(encoding="utf-8") != text:
+            raise SystemExit(f"CLI disagrees with {filename}. Review the change before using --write.")
+        print(filename, len(text.splitlines()), "fixtures")
 
 
 if __name__ == "__main__":

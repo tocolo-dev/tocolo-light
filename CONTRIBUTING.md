@@ -6,9 +6,9 @@ Thank you for your interest in contributing! Tocolo Light stays valuable by stay
 
 1. **`#![no_std]` and `#![forbid(unsafe_code)]`** in the core `tocolo-light` crate, clean under `RUSTFLAGS="-W missing-docs"` and **zero third-party Rust dependencies**.
 2. **Zero heap allocations** on all token-counting, streaming, fragment, truncation, chat, tool, and media paths.
-3. **C ABI v1 stability**: Keep `tocolo_light_v1_abi_version() == 1`, preserve all existing symbols, enum values, struct layouts, and 100% parity with the frozen 66-case `tests/contract.tsv`. New exports must be additive.
+3. **C ABI v1 stability**: Keep `tocolo_light_v1_abi_version() == 1`, preserve all existing symbols, enum values, struct layouts, and 100% parity with the frozen 66-case `tests/contract.tsv`. New exports must be additive. Use `python3 scripts/fixtures.py` to check both v1 and v3 outputs before changing either contract.
 4. **Footprint budgets**:
-   - Compressed `.crate` must stay well under `5 MiB` (currently `3.5 MiB`).
+   - Compressed `.crate` must stay well under `5 MiB` (currently `3.6 MiB`).
    - Full `v1 + v3` WASM must stay below the project budget of `8 MiB` (currently `7.10 MiB`).
    - Edge `universal-only` WASM (`tocolo-light/universal`) must stay under `1 MiB` raw and compressed (currently `317.0 KiB` raw / `195.2 KiB` gz9).
 5. **Header sync**: `bindings/include/tocolo_light.h` is canonical. After editing it, run `python3 scripts/headers.py` to sync Go and Swift copies.

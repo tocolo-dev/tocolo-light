@@ -30,6 +30,25 @@ foreach (var row in File.ReadLines(args.Single()))
     count++;
 }
 Check(count >= 64);
+var vectors = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(args.Single())!, "contract-v3.tsv"));
+Check(vectors.Length == 100);
+foreach (var row in vectors)
+{
+    string[] f = row.Split('\t');
+    var mode = Enum.Parse<Mode>(f[1], ignoreCase: true);
+    var counter = new Estimator(f[0], mode);
+    string part = Encoding.UTF8.GetString(Convert.FromHexString(f[2] == "-" ? "" : f[2]));
+    string text = string.Concat(Enumerable.Repeat(part, int.Parse(f[3])));
+    var result = counter.Estimate(text);
+    Check(result.Family == f[4] && result.Mode == mode && result.Tokens == ulong.Parse(f[5]));
+    Check(result.Quality == "estimate" && result.Method == "tocolo-light-v3");
+    Check(result.SampledBytes == ulong.Parse(f[6]) && result.TotalBytes == ulong.Parse(f[7]));
+    Check(counter.TokensBatch(new[] { text }).Single() == result.Tokens);
+    Check(counter.Stream().Push(text) == ulong.Parse(f[8]));
+    Check(Estimator.TokensRange(text, mode) == new TokenRange(ulong.Parse(f[9]), ulong.Parse(f[10]), ulong.Parse(f[11])));
+    Check(counter.PrefixWithinTokens(text, ulong.Parse(f[12])) == int.Parse(f[13]));
+    Check(counter.ChatTokens(new[] { new Message("user", text) }) == ulong.Parse(f[14]));
+}
 Invalid(() => new V1Estimator("unknown"));
 Invalid(() => new V1Estimator(mode: (V1Mode)4));
 Invalid(() => new V1Estimator().Tokens("\ud800"));
@@ -156,4 +175,4 @@ try
     throw new Exception("Expected OverflowException on Fragment.Join");
 }
 catch (OverflowException) { }
-Console.WriteLine($"C# OK · {count} v1 vectors + unified/chat/media/chunk checks");
+Console.WriteLine($"C# OK · {count} v1 and {vectors.Length} v3 vectors + unified/chat/media/chunk checks");

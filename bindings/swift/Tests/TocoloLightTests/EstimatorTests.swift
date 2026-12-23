@@ -3,6 +3,16 @@ import TocoloLight
 import XCTest
 
 final class EstimatorTests: XCTestCase {
+    private func input(_ fields: [String]) throws -> String {
+        let hex = fields[2] == "-" ? "" : fields[2]
+        var part: [UInt8] = []
+        for i in stride(from: 0, to: hex.count, by: 2) {
+            let pair = hex.dropFirst(i).prefix(2)
+            part.append(try XCTUnwrap(UInt8(pair, radix: 16)))
+        }
+        return String(repeating: String(decoding: part, as: UTF8.self), count: try XCTUnwrap(Int(fields[3])))
+    }
+
     func testContract() throws {
         let path = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().appendingPathComponent("../../../../tests/contract.tsv")
@@ -11,13 +21,7 @@ final class EstimatorTests: XCTestCase {
         let modes: [String: V1Mode] = ["balanced": .balanced, "fast": .fast, "full": .full, "tiny": .tiny]
         for row in rows {
             let f = row.split(separator: "\t").map(String.init)
-            let hex = f[2] == "-" ? "" : f[2]
-            var part: [UInt8] = []
-            for i in stride(from: 0, to: hex.count, by: 2) {
-                let pair = hex.dropFirst(i).prefix(2)
-                part.append(try XCTUnwrap(UInt8(pair, radix: 16)))
-            }
-            let text = String(repeating: String(decoding: part, as: UTF8.self), count: Int(f[3])!)
+            let text = try input(f)
             let mode = try XCTUnwrap(modes[f[1]])
             let e = try V1Estimator(model: f[0], mode: mode)
             let v = try e.estimate(text)
@@ -32,6 +36,37 @@ final class EstimatorTests: XCTestCase {
             XCTAssertEqual(v.method, "tocolo-light-v1")
         }
         XCTAssertThrowsError(try V1Estimator(model: "unknown"))
+    }
+
+    func testV3Contract() throws {
+        let path = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().appendingPathComponent("../../../../tests/contract-v3.tsv")
+        let rows = try String(contentsOf: path, encoding: .utf8).split(whereSeparator: \.isNewline)
+        XCTAssertEqual(rows.count, 100)
+        let modes: [String: Mode] = ["balanced": .balanced, "fast": .fast, "full": .full,
+                                     "tiny": .tiny, "selective": .selective]
+        for row in rows {
+            let f = row.split(separator: "\t").map(String.init)
+            let text = try input(f)
+            let mode = try XCTUnwrap(modes[f[1]])
+            let est = try Estimator(model: f[0], mode: mode)
+            let value = try est.estimate(text)
+            XCTAssertEqual(value.family, f[4])
+            XCTAssertEqual(value.mode, mode)
+            XCTAssertEqual(value.tokens, UInt64(f[5]))
+            XCTAssertEqual(value.sampledBytes, Int(f[6]))
+            XCTAssertEqual(value.totalBytes, Int(f[7]))
+            XCTAssertEqual(try est.tokensBatch([text]), [value.tokens])
+            var stream = est.stream()
+            XCTAssertEqual(try stream.push(text), UInt64(f[8]))
+            let spread = try tokensRange(text, mode: mode)
+            XCTAssertEqual(spread.low, UInt64(f[9]))
+            XCTAssertEqual(spread.median, UInt64(f[10]))
+            XCTAssertEqual(spread.high, UInt64(f[11]))
+            let limit = try XCTUnwrap(UInt64(f[12]))
+            XCTAssertEqual(try est.prefixWithinTokens(text, maxTokens: limit), Int(f[13]))
+            XCTAssertEqual(try est.chatTokens([Message(role: "user", content: text)]), UInt64(f[14]))
+        }
     }
 
     func testRolesPreserveOriginalUTF8() throws {

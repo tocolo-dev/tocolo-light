@@ -45,7 +45,7 @@ for caveats. Exact decision thresholds always need a separate check.
   for `<= 512 B`), single-buffer `GROUP=64` grouped reads, `16 KiB` mid-band +
   `mix24` (`24 KiB`) sampling above `128 KiB`, and inline SWAR uniform-run
   protection.
-- **Package size**. The compressed Rust crate is about **3.5 MiB**.
+- **Package size**. The compressed Rust crate is about **3.6 MiB**.
   The full WebAssembly module is **7.10 MiB** raw or **4.52 MiB** with gzip
   level 9. The smaller module returns the same Universal estimates as the
   full build. Both npm entry points require synchronous WebAssembly
@@ -71,7 +71,7 @@ for caveats. Exact decision thresholds always need a separate check.
     Swift, Go, Node, Chrome, Python, JVM, and Ruby; **`1.23×`** on mixed Node
     batches).
 - **Chat, tool schemas, sliding-window eviction & 5–10 ns multimodal metadata**:
-  Zero-alloc `chat_tokens`, `tools_tokens`, `request_tokens`, and single-pass
+  Rust provides allocation-free `chat_tokens`, `tools_tokens`, `request_tokens` and
   O(N) `fit_messages` (evicting oldest non-leading turns to fit a budget), plus
   `media::Profile` / `MediaEstimator` for still images, audio, and video across
   17 profiles (100+ verified model IDs: GPT-4o/4.1/5–6, o1/o3, Claude, Gemini

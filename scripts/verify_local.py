@@ -117,6 +117,7 @@ def main() -> None:
     # 4. Crate packaging + external consumer
     run(["cargo", "package", "--locked", "--offline", "-p", "tocolo-light"])
     run([sys.executable, "scripts/test_crate.py"])
+    run([sys.executable, "scripts/fixtures.py"])
 
     # 5. Native ZIP, Python wheels (portable + abi3), npm/WASM, TypeScript
     run([sys.executable, "scripts/package.py", "--abi3"])

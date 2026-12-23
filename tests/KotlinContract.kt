@@ -18,6 +18,23 @@ fun main(args: Array<String>) {
         check(value.sampled() == (value.sampledBytes() < value.totalBytes()))
         check(value.quality() == "estimate" && value.method() == "tocolo-light-v1")
     }
+    val current = File(args.single()).resolveSibling("contract-v3.tsv").readLines()
+    check(current.size == 100)
+    current.forEach { line ->
+        val f = line.split('\t')
+        val mode = Estimator.Mode.valueOf(f[1].uppercase())
+        val counter = Estimator(f[0], mode)
+        val part = HexFormat.of().parseHex(if (f[2] == "-") "" else f[2])
+        val text = part.decodeToString().repeat(f[3].toInt())
+        val value = counter.estimate(text)
+        check(value.family() == f[4] && value.mode() == mode && value.tokens() == f[5].toLong())
+        check(value.sampledBytes() == f[6].toLong() && value.totalBytes() == f[7].toLong())
+        check(counter.tokensBatch(listOf(text)).single() == value.tokens())
+        check(counter.stream().push(text) == f[8].toLong())
+        check(Estimator.tokensRange(text, mode) == Estimator.TokenRange(f[9].toLong(), f[10].toLong(), f[11].toLong()))
+        check(counter.prefixWithinTokens(text, f[12].toLong()) == f[13].toInt())
+        check(counter.chatTokens(listOf(Estimator.Message("user", text))) == f[14].toLong())
+    }
     check(runCatching { Estimator.V1("unknown") }.exceptionOrNull() is IllegalArgumentException)
     check(runCatching { Estimator.V1().tokens("\uD800") }.exceptionOrNull() is IllegalArgumentException)
     check(runCatching { Estimator("unknown") }.exceptionOrNull() is IllegalArgumentException)
@@ -35,5 +52,5 @@ fun main(args: Array<String>) {
     check(Estimator.Media("gpt-6-astra").image(2048, 2048, Estimator.Detail.HIGH).total() == 3000L)
     val rb = Estimator.tokensRangeBatch(listOf("hello world", "中文🚀", ""))
     check(rb.size == 3 && rb[0] == Estimator.tokensRange("hello world") && rb[2].high() == 0L)
-    println("Kotlin OK · " + rows.size + " v1 vectors + unified/chat/media checks")
+    println("Kotlin OK · " + rows.size + " v1 and " + current.size + " v3 vectors + unified/chat/media checks")
 }

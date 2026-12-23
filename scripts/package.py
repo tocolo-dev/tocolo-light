@@ -44,6 +44,7 @@ NATIVE_SOURCES = (
     "lab/README.md",
     "tests/chat.tsv",
     "tests/contract.tsv",
+    "tests/contract-v3.tsv",
     "bindings/dotnet/Estimator.cs",
     "bindings/dotnet/README.md",
     "bindings/dotnet/Tocolo.Light.csproj",

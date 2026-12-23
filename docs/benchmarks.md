@@ -150,7 +150,7 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| Rust standalone `.crate` | **3.5 MiB** | Compressed (`7.6 MiB` unpacked; `TLV3` v5 `Mul32` All-26 `Four64` + co-adapted `ShortTri32` + 4-way SWAR `Words128K` + pre-paged `TLR1` `src/runs.bin`) |
+| Rust standalone `.crate` | **3.6 MiB** | Compressed (`7.7 MiB` unpacked; `TLV3` v5 `Mul32` All-26 `Four64` + co-adapted `ShortTri32` + 4-way SWAR `Words128K` + pre-paged `TLR1` `src/runs.bin`) |
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **192 KiB** / **576 KiB** | `Universal` uses the unified `192 KiB` `Pair2 + Four64` core across every length; specific families use 4-way SWAR `Words128K` + `ShortTri32` |
 | Full `v1 + v3` Browser/Node WASM | **7.10 MiB** (`4.52 MiB` gz9) | Requires runtime WASM compilation |

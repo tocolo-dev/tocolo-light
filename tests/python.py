@@ -53,6 +53,28 @@ rows = (Path(__file__).parent / "contract.tsv").read_text().splitlines()
 with ThreadPoolExecutor(max_workers=4) as pool:
     list(pool.map(check, rows * 5))
 
+v3_rows = Path(__file__).with_name("contract-v3.tsv").read_text(encoding="ascii").splitlines()
+assert len(v3_rows) == 100
+for line in v3_rows:
+    model, mode, part, n, family, *values = line.split("\t")
+    tokens, scored, total, full, low, median, high, limit, cut, chat = map(int, values)
+    raw = bytes.fromhex(part if part != "-" else "") * int(n)
+    text = raw.decode()
+    est = light.Estimator(model, mode)
+    result = est.estimate(text)
+    assert result == est.estimate(raw)
+    assert (result.family, result.mode, result.method, result.quality) == (
+        family, mode, "tocolo-light-v3", "estimate"
+    )
+    assert (result.tokens, result.sampled_bytes, result.total_bytes) == (tokens, scored, total)
+    assert result.sampled == (scored < total)
+    assert est.tokens_batch([text, raw]) == [tokens, tokens]
+    assert est.stream().push(text) == est.prepare(raw).tokens() == full
+    assert light.tokens_range(text, mode) == light.TokenRange(low, median, high)
+    assert est.prefix_within_tokens(text, limit) == cut
+    assert est.truncate(text, limit).encode() == raw[:cut]
+    assert est.chat_tokens([{"role": "user", "content": text}]) == chat
+
 for fn in [
     lambda: light.V1Estimator("unknown"),
     lambda: light.V1Estimator("o200k", "turbo"),
@@ -712,4 +734,4 @@ if sys.version_info >= (3, 14) and sys.implementation.name == "cpython":
     finally:
         isolated.close()
 
-print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 vectors + unified checks")
+print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 and {len(v3_rows)} v3 vectors + unified checks")

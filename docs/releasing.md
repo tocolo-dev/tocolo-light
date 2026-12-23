@@ -154,8 +154,14 @@ or `shasum -a 256 --check SHA256SUMS.txt` on macOS.
 
 - Test reference accuracy and binding parity independently. The 80-text
   [regression](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/tests/accuracy.tsv) uses exact local reference labels.
-  The 66 [binding cases](../tests/contract.tsv) freeze Light's own results.
-  Contract agreement alone cannot establish accuracy.
+  The 66 [legacy cases](../tests/contract.tsv) and 100 [current cases](../tests/contract-v3.tsv)
+  freeze Light's own results. Contract agreement alone cannot establish accuracy.
+  Run `python3 scripts/fixtures.py` to check both contracts against the CLI.
+  Use `--write` only after reviewing a deliberate change and inspect the diff.
+  Each tab-separated row stores the model, mode, UTF-8 bytes in hex (`-` for
+  empty), repeat count, resolved profile, estimate, bytes sampled and total
+  bytes. Current rows append the Full count, range low, median and high,
+  prefix budget, UTF-8 cut offset and the cost of one user message.
 - Keep the C ABI at v1 for compatible changes. Preserve family indices, mode
   values, exported symbols and output layout. Document a new method version
   if the algorithm changes incompatibly. Keep earlier outputs available for

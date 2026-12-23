@@ -36,6 +36,26 @@ public final class JavaContract {
             check(value.sampled() == (value.sampledBytes() < value.totalBytes()));
             check(value.quality().equals("estimate") && value.method().equals("tocolo-light-v1"));
         }
+        var current = Files.readAllLines(Path.of(args[0]).resolveSibling("contract-v3.tsv"));
+        check(current.size() == 100);
+        for (String row : current) {
+            String[] f = row.split("\t");
+            var mode = Estimator.Mode.valueOf(f[1].toUpperCase(Locale.ROOT));
+            var counter = new Estimator(f[0], mode);
+            byte[] bytes = HexFormat.of().parseHex(f[2].equals("-") ? "" : f[2]);
+            String text = new String(bytes, StandardCharsets.UTF_8).repeat(Integer.parseInt(f[3]));
+            var value = counter.estimate(text);
+            check(value.family().equals(f[4]) && value.mode() == mode);
+            check(value.method().equals("tocolo-light-v3") && value.quality().equals("estimate"));
+            check(value.tokens() == Long.parseLong(f[5]));
+            check(value.sampledBytes() == Long.parseLong(f[6]) && value.totalBytes() == Long.parseLong(f[7]));
+            check(counter.tokensBatch(java.util.List.of(text))[0] == value.tokens());
+            check(counter.stream().push(text) == Long.parseLong(f[8]));
+            check(Estimator.tokensRange(text, mode).equals(new Estimator.TokenRange(
+                Long.parseLong(f[9]), Long.parseLong(f[10]), Long.parseLong(f[11]))));
+            check(counter.prefixWithinTokens(text, Long.parseLong(f[12])) == Integer.parseInt(f[13]));
+            check(counter.chatTokens(java.util.List.of(new Estimator.Message("user", text))) == Long.parseLong(f[14]));
+        }
         invalid(() -> new Estimator.V1("unknown"));
         invalid(() -> new Estimator.V1().tokens("\ud800"));
         check(new Estimator.V1().tokens("hello world") == 2);
@@ -193,6 +213,6 @@ public final class JavaContract {
             for (int i = 0; i < 70; i++) big = big.join(big);
             throw new AssertionError("Fragment.join overflow should throw ArithmeticException");
         } catch (ArithmeticException expected) {}
-        System.out.println("Java OK · " + rows.size() + " v1 vectors + unified/chat/media checks");
+        System.out.println("Java OK · " + rows.size() + " v1 and " + current.size() + " v3 vectors + unified/chat/media checks");
     }
 }

@@ -51,6 +51,61 @@ func TestContract(t *testing.T) {
 	t.Logf("Go OK · %d v1 vectors", rows)
 }
 
+func TestV3Contract(t *testing.T) {
+	data, err := os.ReadFile("../../tests/contract-v3.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]Mode{"selective": Selective, "balanced": Balanced, "full": Full, "fast": Fast, "tiny": Tiny}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 100 {
+		t.Fatalf("expected 100 v3 rows, got %d", len(lines))
+	}
+	for i, line := range lines {
+		var model, spelling, input, family string
+		var repeats, sampled, total, cut int
+		var tokens, full, limit, chat uint64
+		var spread TokenRange
+		if _, err := fmt.Sscan(line, &model, &spelling, &input, &repeats, &family, &tokens, &sampled, &total,
+			&full, &spread.Low, &spread.Median, &spread.High, &limit, &cut, &chat); err != nil {
+			t.Fatal(err)
+		}
+		part, err := hex.DecodeString(strings.TrimPrefix(input, "-"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Repeat(string(part), repeats)
+		mode, ok := modes[spelling]
+		if !ok {
+			t.Fatalf("invalid mode %s", spelling)
+		}
+		est, err := New(model, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := est.Estimate(text)
+		if err != nil || got != (Estimate{tokens, sampled, total, family, mode, "estimate", "tocolo-light-v3"}) {
+			t.Fatalf("estimate row %d: %+v, %v", i, got, err)
+		}
+		if batch, err := est.TokensBatch([]string{text}); err != nil || len(batch) != 1 || batch[0] != tokens {
+			t.Fatalf("batch row %d: %v", i, err)
+		}
+		stream := est.Stream()
+		if n, err := stream.Push(text); err != nil || n != full {
+			t.Fatalf("stream row %d: %d, %v", i, n, err)
+		}
+		if r, err := TokensRange(text, mode); err != nil || r != spread {
+			t.Fatalf("range row %d: %+v, %v", i, r, err)
+		}
+		if n, err := est.PrefixWithinTokens(text, limit); err != nil || n != cut {
+			t.Fatalf("prefix row %d: %d, %v", i, n, err)
+		}
+		if n, err := est.ChatTokens([]Message{{Role: "user", Content: text}}); err != nil || n != chat {
+			t.Fatalf("chat row %d: %d, %v", i, n, err)
+		}
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	if _, err := NewV1("unknown", V1Balanced); err == nil {
 		t.Fatal("unknown v1 model")

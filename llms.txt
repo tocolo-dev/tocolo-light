@@ -12,7 +12,7 @@
 
 ## Distribution
 
-- The compressed Rust crate is about 3.5 MiB.
+- The compressed Rust crate is about 3.6 MiB.
 - The full WebAssembly module is 7.10 MiB raw and 4.52 MiB with gzip level 9. The `tocolo-light/universal` module is 317.0 KiB raw and 195.2 KiB with gzip level 9. Both npm entry points require runtime WebAssembly compilation.
 - Build Rust with `--no-default-features --features universal-only` for the smaller Universal profile or `--no-default-features` for v1 only. Cargo features are additive.
 
@@ -35,7 +35,7 @@
 ## JavaScript / TypeScript (`tocolo-light` & `tocolo-light/universal`)
 
 - Full package: `import { Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, tokensRangeBatch, families } from "tocolo-light";` (CJS: `require("tocolo-light")`; browser: `tocolo-light/browser`).
-- Sub-1 MiB edge bundle (`universal.d.ts`): `import { Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families } from "tocolo-light/universal";`.
+- Universal entry point (`universal.d.ts`, synchronous Wasm compilation required): `import { Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families } from "tocolo-light/universal";`.
 
 ## C ABI & Other Bindings
 

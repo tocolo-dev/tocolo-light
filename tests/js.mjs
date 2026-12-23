@@ -46,6 +46,27 @@ const universalCjs = require("tocolo-light/universal");
 }
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n");
 assert.ok(rows.length >= 64);
+const current = readFileSync(join(dirname(process.argv[2]), "contract-v3.tsv"), "utf8").trim().split(/\r?\n/);
+assert.equal(current.length, 100);
+for (const row of current) {
+  const [model, mode, hex, repeat, family, ...values] = row.split("\t");
+  const [tokens, sampledBytes, totalBytes, full, low, median, high, limit, cut, chat] = values.map(Number);
+  const text = (hex === "-" ? "" : Buffer.from(hex, "hex").toString("utf8")).repeat(+repeat);
+  const bytes = Buffer.from(text);
+  const libs = model === "universal" ? [cjs, esm, browser, universal, universalCjs] : [cjs, esm, browser];
+  for (const lib of libs) {
+    const est = new lib.Estimator(model, mode);
+    assert.deepEqual(est.estimate(text), {tokens, quality: "estimate", method: "tocolo-light-v3",
+      family, mode, sampledBytes, totalBytes, sampled: sampledBytes < totalBytes});
+    assert.deepEqual(est.tokensBatch([text, bytes]), [tokens, tokens]);
+    assert.equal(est.stream().push(text), full);
+    assert.equal(est.prepare(bytes).tokens(), full);
+    if (lib.tokensRange) assert.deepEqual(lib.tokensRange(text, mode), {low, median, high});
+    assert.equal(est.prefixWithinTokens(text, limit), cut);
+    assert.deepEqual(Buffer.from(est.truncate(text, limit)), bytes.subarray(0, cut));
+    assert.equal(est.chatTokens([{role: "user", content: text}]), chat);
+  }
+}
 const chatRows = readFileSync(join(dirname(process.argv[2]), "chat.tsv"), "utf8").trim().split("\n");
 for (const row of chatRows) {
   const [model, mode, chat, tools, json] = row.split("\t");
@@ -490,4 +511,4 @@ for (const uLib of [universal, universalCjs]) {
     new esm.Estimator("universal").chatTokens([{ role: "user", content: "hello world" }]),
   );
 }
-console.log("Node ESM, CommonJS, browser, and sub-1 MiB universal (ESM + CJS) import OK ·", rows.length, "v1 vectors + unified/chat/media checks");
+console.log("Node ESM, CommonJS, browser, and sub-1 MiB universal (ESM + CJS) import OK ·", rows.length, "v1 and", current.length, "v3 vectors + unified/chat/media checks");

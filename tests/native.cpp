@@ -1,5 +1,6 @@
 #include "tocolo_light.hpp"
 #include <cassert>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -28,18 +29,23 @@ template<typename F> void invalid(F fn) {
     } catch (const std::invalid_argument &) {}
 }
 
+static std::string input_text(const std::string &hex, size_t repeat) {
+    std::string part, text;
+    if (hex != "-") {
+        for (size_t i = 0; i < hex.size(); i += 2)
+            part.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+    }
+    for (size_t i = 0; i < repeat; ++i) text += part;
+    return text;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     std::ifstream data(argv[1]);
     size_t rows = 0, repeat = 0, tokens = 0, sampled = 0, total = 0;
     std::string model, mode, hex, family;
     while (data >> model >> mode >> hex >> repeat >> family >> tokens >> sampled >> total) {
-        std::string part, text;
-        if (hex != "-") {
-            for (size_t i = 0; i < hex.size(); i += 2)
-                part.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
-        }
-        for (size_t i = 0; i < repeat; ++i) text += part;
+        auto text = input_text(hex, repeat);
         const auto selected = mode == "fast" ? V1Mode::fast :
                               mode == "full" ? V1Mode::full :
                               mode == "tiny" ? V1Mode::tiny : V1Mode::balanced;
@@ -61,6 +67,33 @@ int main(int argc, char **argv) {
         ++rows;
     }
     assert(data.eof() && rows >= 64);
+    std::ifstream current(std::filesystem::path(argv[1]).parent_path() / "contract-v3.tsv");
+    size_t vectors = 0, full_count, low, median, high, limit, cut, chat;
+    while (current >> model >> mode >> hex >> repeat >> family >> tokens >> sampled >> total
+                   >> full_count >> low >> median >> high >> limit >> cut >> chat) {
+        const auto text = input_text(hex, repeat);
+        const auto selected = mode == "fast" ? Mode::fast : mode == "tiny" ? Mode::tiny :
+            mode == "balanced" ? Mode::balanced : mode == "full" ? Mode::full : Mode::selective;
+        Estimator counter(model, selected);
+        auto value = counter.estimate(text);
+        assert(value.family == family && value.mode == selected && value.tokens == tokens);
+        assert(value.sampled_bytes == sampled && value.total_bytes == total);
+        assert(value.quality == "estimate" && value.method == "tocolo-light-v3");
+        const auto id = tocolo_light_v3_resolve(
+            reinterpret_cast<const uint8_t *>(model.data()), model.size());
+        tocolo_light_result trusted{};
+        assert(tocolo_light_v3_estimate_valid_utf8(id, static_cast<int32_t>(selected),
+            reinterpret_cast<const uint8_t *>(text.data()), text.size(), &trusted) == 0);
+        assert(trusted.tokens == tokens && trusted.sampled_bytes == sampled);
+        assert(counter.tokens_batch(std::vector<std::string_view>{text}).at(0) == tokens);
+        assert(counter.stream().push(text) == full_count && counter.prepare(text).tokens() == full_count);
+        auto spread = tokens_range(text, selected);
+        assert(spread.low == low && spread.median == median && spread.high == high);
+        assert(counter.prefix_within_tokens(text, limit) == cut);
+        assert(counter.chat_tokens(std::vector<Message>{{"user", text}}) == chat);
+        ++vectors;
+    }
+    assert(current.eof() && vectors == 100);
     invalid([] { V1Estimator("unknown"); });
     invalid([] { V1Estimator("o200k", static_cast<V1Mode>(4)); });
     invalid([] { V1Estimator().tokens("\xff"); });
@@ -191,5 +224,5 @@ int main(int argc, char **argv) {
         auto in_rng = tokens_range_batch(InputRange{iss2});
         assert(in_rng.size() == 3 && in_rng[1].median == tokens_range("supercalifragilisticexpialidocious").median);
     }
-    std::cout << "C and C++ OK · " << rows << " v1 vectors + unified/chat/media checks\n";
+    std::cout << "C and C++ OK · " << rows << " v1 and " << vectors << " v3 vectors + unified/chat/media checks\n";
 }

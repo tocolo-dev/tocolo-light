@@ -80,6 +80,7 @@ jobs:
         run: |
           cargo package --locked
           python scripts/test_crate.py
+          python scripts/fixtures.py
 
   packages:
     name: Packages & Bindings (${{ matrix.os }})

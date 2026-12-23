@@ -19,7 +19,7 @@ En las pruebas locales con `policy19`, al elegir la familia del modelo, el error
 
 - **Reemplazo directo de `chars / 4`**: llama a `tokens(text)` sin argumentos para estimar contra la mediana de 10 modelos frontera (`Universal`).
 - **26 familias de modelos + alias cortos**: acepta IDs completos, alias de una palabra (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"`, `"cohere"`) y resolución flexible con respaldo automático a `universal` (`for_model` / `--loose`).
-- El paquete comprimido de Rust ocupa **3.5 MiB**. El módulo WebAssembly completo ocupa **7.10 MiB** y el de `tocolo-light/universal`, **317.0 KiB** (**195.2 KiB** con gzip de nivel 9). El entorno debe permitir la compilación síncrona de WebAssembly.
+- El paquete comprimido de Rust ocupa **3.6 MiB**. El módulo WebAssembly completo ocupa **7.10 MiB** y el de `tocolo-light/universal`, **317.0 KiB** (**195.2 KiB** con gzip de nivel 9). El entorno debe permitir la compilación síncrona de WebAssembly.
 - **Primitivas O(1) para agentes y RAG**:
   - `Stream` (40 B), `ByteStream` y **`Stream::resume`** en O(1) (**1.7 ns** sobre 53 KiB; Python `abi3`: **234 ns** por `tokens`, **0.13 ms** por lote de 1,000).
   - `Fragment` (monoide asociativo de 64 B): `join` en **25.0 ns**, `averaged_tokens` en **26.8 ns** y `splice` de 53 KiB en **64.1 ns**.

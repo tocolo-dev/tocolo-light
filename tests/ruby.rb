@@ -25,6 +25,25 @@ File.foreach(File.join(__dir__, "contract.tsv")) do |line|
 end
 raise "missing fixtures" unless rows >= 64
 
+current = File.readlines(File.join(__dir__, "contract-v3.tsv"))
+raise "missing v3 fixtures" unless current.length == 100
+current.each do |line|
+  model, mode, hex, n, family, *values = line.chomp.split("\t")
+  tokens, scored, total, full, low, median, high, limit, cut, chat = values.map(&:to_i)
+  text = (hex == "-" ? "" : [hex].pack("H*")) * n.to_i
+  estimator = TocoloLight::Estimator.new(model, mode: mode.to_sym)
+  result = estimator.estimate(text)
+  raise line unless result.family == family && result.mode == mode.to_sym &&
+                    result.quality == "estimate" && result.method == "tocolo-light-v3" &&
+                    result.tokens == tokens && result.sampled_bytes == scored && result.total_bytes == total
+  raise line unless estimator.tokens_batch([text]) == [tokens]
+  raise line unless estimator.stream.push(text) == full && estimator.prepare(text).tokens == full
+  spread = TocoloLight.tokens_range(text, mode: mode.to_sym)
+  raise line unless [spread.low, spread.median, spread.high] == [low, median, high]
+  raise line unless estimator.prefix_within_tokens(text, limit) == cut
+  raise line unless estimator.chat_tokens([{ role: "user", content: text }]) == chat
+end
+
 def invalid
   yield
   raise "expected ArgumentError"
@@ -242,4 +261,4 @@ multi = [{role: "user", content: blocks}]
 expected = o.chat_tokens([{role: "user"}]) + blocks.sum { |b| o.tokens(b[:text]) }
 raise "multi-tile chat" unless o.chat_tokens(multi) == expected
 raise "multi-tile fit" unless o.fit_messages(multi, expected)[:total_tokens] == expected
-puts "Ruby OK · #{rows} v1 vectors + unified/chat/media checks"
+puts "Ruby OK · #{rows} v1 and #{current.length} v3 vectors + unified/chat/media checks"

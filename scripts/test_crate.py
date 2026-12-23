@@ -28,6 +28,7 @@ def main():
         "tests/accuracy.tsv",
         "tests/chat.tsv",
         "tests/contract.tsv",
+        "tests/contract-v3.tsv",
     ]
     assert archive.stat().st_size < 5 * 1024 * 1024, (
         f"{archive.name} ({archive.stat().st_size} B) exceeds 5 MiB target budget"

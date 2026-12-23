@@ -1,15 +1,22 @@
 # Bindings and local builds
 
-Every language adapter calls the exact same `#![no_std]` Rust core through a
-handle-free, zero-allocation C ABI. By default, every binding exposes the
-unified all-26 (+ `universal`) engine (`method = "tocolo-light-v3"`, default
-mode `selective`), plus `Stream` (with O(1) `resume`), associative `Fragment`
-(with parity-invariant `averaged_tokens`), `chat_tokens`, `tools_tokens`,
-`fit_messages`, and metadata-only `MediaEstimator`.
+The native and WebAssembly adapters use the same `no_std` Rust counting
+code. The C ABI accepts caller-owned buffers. Higher-level bindings may
+allocate memory to encode inputs, store results or track message costs.
+
+The default engine (`tocolo-light-v3`) supports 26 families plus `universal`.
+The high-level adapters default to `selective`. They expose streams,
+fragments, chat and tool counts, history fitting and media estimates.
+In C, select a mode explicitly and combine the text counts with the
+chat and tool overhead functions. The C header has no message-list
+API. See the [chat and media rules](media.md).
 
 The legacy first-generation (`tocolo-light-v1`) engine remains available in
 every binding under `V1Estimator` (or `Estimator.V1` in Java/Kotlin) and C ABI
-`tocolo_light_v1_*` with 100% frozen parity against `tests/contract.tsv`.
+`tocolo_light_v1_*` with frozen results in `tests/contract.tsv`.
+The default engine has its own [100-case contract](../tests/contract-v3.tsv),
+including expected sampling metadata, Full streaming totals, token ranges,
+prefix byte offsets and single-message chat counts.
 
 Resolve a [model or family](models.md) once, then reuse the estimator. Empty
 strings return zero. Embedded NULs are ordinary text. All modes are estimates;

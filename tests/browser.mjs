@@ -15,11 +15,13 @@ try {
   });
   const source = readFileSync(process.argv[2], "utf8");
   const slimSource = readFileSync(process.argv[3], "utf8");
-  const rows = readFileSync(new URL("./contract.tsv", import.meta.url), "utf8").trim().split("\n");
+  const rows = readFileSync(new URL("./contract.tsv", import.meta.url), "utf8").trim().split(/\r?\n/);
   assert.ok(rows.length >= 64);
-  const result = await page.evaluate(async ({source, slimSource, rows}) => {
+  const current = readFileSync(new URL("./contract-v3.tsv", import.meta.url), "utf8").trim().split(/\r?\n/);
+  assert.equal(current.length, 100);
+  const result = await page.evaluate(async ({source, slimSource, rows, current}) => {
     const url = URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
-    const { Estimator, Stream, Fragment, V1Estimator, families, estimate, tokens, estimateV1 } = await import(url);
+    const { Estimator, Stream, Fragment, V1Estimator, families, estimate, tokens, estimateV1, tokensRange } = await import(url);
     URL.revokeObjectURL(url);
     if (families().length !== 26) throw new Error("Missing profile");
     const v3u = estimate("hello world from browser v3!");
@@ -70,7 +72,24 @@ try {
     if (Math.abs(st.push("world") - v3o.tokens("hello world")) > 1) throw new Error("Browser unified resume failed");
     const f = new Fragment("hello ", "gpt-4o").join(new Fragment("world", "gpt-4o"));
     if (f.tokens() !== v3o.tokens("hello world") || f.averagedTokens() < 2) throw new Error("Browser unified fragment failed");
-    const decoder = new TextDecoder("utf-8", {fatal: true});
+    const decoder = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
+    for (const line of current) {
+      const [model, mode, hex, repeat, family, ...values] = line.split("\t");
+      const [count, scored, total, full, low, median, high, limit, cut, chat] = values.map(Number);
+      const bytes = Uint8Array.from(hex.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
+      const text = decoder.decode(bytes).repeat(+repeat);
+      const est = new Estimator(model, mode);
+      const info = est.estimate(text);
+      const range = tokensRange(text, mode);
+      if (info.tokens !== count || info.family !== family || info.mode !== mode ||
+          info.sampledBytes !== scored || info.totalBytes !== total ||
+          est.tokensBatch([text])[0] !== count || est.stream().push(text) !== full ||
+          range.low !== low || range.median !== median || range.high !== high ||
+          est.prefixWithinTokens(text, limit) !== cut ||
+          est.chatTokens([{role:"user", content:text}]) !== chat) throw new Error(line);
+      if (model === "universal" && new slim.Estimator(model, mode).tokens(text) !== count)
+        throw new Error("Slim discrepancy: " + line);
+    }
     for (const line of rows) {
       const [model, mode, hex, repeat, family, tokens, sampled, total] = line.split("\t");
       const bytes = Uint8Array.from(hex.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
@@ -94,7 +113,7 @@ try {
     if (estimateV1("123".repeat(100000)).tokens !== 100000)
       throw new Error("Memory growth failure");
     return estimateV1("hello world").tokens;
-  }, {source, slimSource, rows});
+  }, {source, slimSource, rows, current});
   assert.equal(result, 2);
   const failures = [];
   page.on("pageerror", err => failures.push(err.message));
@@ -214,7 +233,8 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(failures, []);
   assert.deepEqual(requests, []);
-  console.log("Chromium", browser.version(), "OK ·", rows.length, "vectors + 5-tab v3 playground + 10-lang site, offline");
+  console.log("Chromium", browser.version(), "OK ·", rows.length, "v1 and", current.length,
+    "v3 vectors + 5-tab playground + 10-language site, offline");
 } finally {
   await browser.close();
 }

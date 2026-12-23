@@ -19,7 +19,7 @@ UTF-8 テキスト、チャットメッセージ列、マルチモーダルメ�
 
 - **`chars / 4` のドロップイン代替**：引数なしの `tokens(text)` で主要 10 フロンティアモデルの中央値プロファイル `Universal` を利用できます。
 - **全 26 モデルファミリー対応＋短縮名ルーティング**：正式モデル ID、短縮名（`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"` 等）、未知のスナップショット名を安全に `universal` へフォールバックする `for_model` / `--loose` に対応。
-- Rust クレートは圧縮時 **3.5 MiB** です。WebAssembly のサイズは通常版で **7.10 MiB**、`tocolo-light/universal` で **317.0 KiB**（gzip レベル 9 で **195.2 KiB**）です。実行環境で WebAssembly の同期コンパイルが許可されている必要があります。
+- Rust クレートは圧縮時 **3.6 MiB** です。WebAssembly のサイズは通常版で **7.10 MiB**、`tocolo-light/universal` で **317.0 KiB**（gzip レベル 9 で **195.2 KiB**）です。実行環境で WebAssembly の同期コンパイルが許可されている必要があります。
 - **エージェント＆RAG 向けプリミティブ**：
   - `Stream`（40 B）・`ByteStream`・O(1) **`Stream::resume`**（53 KiB プレフィックスを **1.7 ns** で再開；Python `abi3` で `tokens` **234 ns**、1,000 件バッチ **0.13 ms**）。
   - `Fragment`（64 B 結合モノイド）：O(1) `join`（**25.0 ns**）、`averaged_tokens`（**26.8 ns**）、`splice`（**64.1 ns**）。

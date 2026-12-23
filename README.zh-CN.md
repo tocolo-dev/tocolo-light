@@ -19,7 +19,7 @@
 
 - **零参数替代 `chars / 4`**：直接调用 `tokens(text)` 使用跨 10 大前沿模型中位数构造的 `Universal` 配置，对中文、日文、代码和混合文本同样准确。
 - **全 26 模型家族 + 简写路由**：支持完整模型 ID、单词简写（`"gpt"`、`"claude"`、`"gemini"`、`"qwen"`、`"deepseek"`、`"glm"`、`"kimi"` 等），以及自动回退到 `universal` 的宽松匹配（`for_model` / `--loose`）。
-- 压缩后的 Rust crate 大小为 **3.5 MiB**。完整版 WebAssembly 为 **7.10 MiB**，`tocolo-light/universal` 为 **317.0 KiB**（gzip 级别 9 压缩后为 **195.2 KiB**）。运行环境需要允许同步编译 WebAssembly。
+- 压缩后的 Rust crate 大小为 **3.6 MiB**。完整版 WebAssembly 为 **7.10 MiB**，`tocolo-light/universal` 为 **317.0 KiB**（gzip 级别 9 压缩后为 **195.2 KiB**）。运行环境需要允许同步编译 WebAssembly。
 - **面向 Agent 与 RAG 的 O(1) 增量能力**：
   - `Stream`（40 B）+ `ByteStream`（任意 UTF-8 字节流）+ O(1) **`Stream::resume`**（53 KiB 前缀 **1.7 ns** 恢复；Python `abi3` 单次 `tokens` 仅 **234 ns**，批量 1,000 条仅 **0.13 ms**）。
   - `Fragment`（64 B 可结合幺半群）：O(1) 拼接（**25.0 ns**）、抗奇偶抖动 `averaged_tokens`（**26.8 ns**）与 Prompt 替换 `splice`（**64.1 ns**）。
