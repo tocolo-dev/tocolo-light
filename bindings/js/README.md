@@ -7,7 +7,7 @@ Two entrypoints ship inside the single package:
 - `tocolo-light` (`7.09 MiB` raw / `4.51 MiB` gz9 WASM, under V8's 8 MiB
   sync-compile cap): all 26 model families, `universal`, `tokensRange`,
   `MediaEstimator`, and legacy `v1`.
-- `tocolo-light/universal` (**`311.1 KiB` raw / `192.3 KiB` gz9**):
+- `tocolo-light/universal` (**`314.4 KiB` raw / `194.0 KiB` gz9**):
   edge-optimized `universal` text + chat + tools + smart chunking + streaming +
   `MediaEstimator` (`192 KiB` L2 core across every length, 100% bit-exact with
   full `Profile::Universal`).
@@ -20,26 +20,28 @@ import { Estimator, MediaEstimator, V1Estimator, estimate, families, tokens, tok
 // For smaller bundles without family selection use this import instead.
 // import { Estimator, MediaEstimator, tokens } from "tocolo-light/universal";
 
-// Zero-arg drop-in replacement for Math.ceil(text.length / 4) (Node & browsers):
+// Estimate raw text with the model-agnostic Universal profile.
 console.log(tokens("hello world"));
-console.log(tokensRange("hello world 中文🚀"));             // { low, median, high } across 10 frontier models
+console.log(tokensRange("hello world 中文🚀"));             // 10 model profiles plus Universal
 console.log(tokensBatch(["hello world", "fn main() {}"]));  // ~0.37 ms per 1,000 docs
 
 // Model-aware estimation, boundary-aware truncation, and overlapping RAG chunks:
 const est = new Estimator("claude", "selective");
-const dyn = Estimator.forModel("gpt-6-mini-2027");          // never throws; falls back to "universal"
+const dyn = Estimator.forModel("gpt-6-mini-2027");          // loose resolution for a valid model string
 console.log(est.fits("hello world", 10), est.truncate("The quick brown fox...", 4, "word"));
+const markdownDoc = "# Guide\n\n" + "A paragraph of text. ".repeat(100);
 const chunks = [...est.chunks(markdownDoc, 256, { overlapTokens: 32, boundary: "word" })];
 
-// Zero-alloc streaming (UTF-8 strings or raw SSE byte chunks) + O(1) resume & Fragment splicing:
+// Stream text or UTF-8 bytes and resume from a known prefix count.
 const stream = est.resume("You are helpful.\n", 4);
 stream.pushBytes(new TextEncoder().encode("Explain Rust lifetimes."));
 stream.finish();
 const frag = est.prepare("system prompt\n").join(est.prepare("user query"));
 console.log(stream.tokens(), frag.tokens(), frag.averagedTokens());
 
-// Chat messages, tool schemas, sliding-window fitMessages, & 5-10 ns multimodal metadata:
-console.log(est.chatTokens([{ role: "user", content: "Hello!" }]));
+// Chat, tools, window fitting and media metadata.
+const messages = [{ role: "user", content: "Hello!" }];
+console.log(est.chatTokens(messages));
 console.log(est.toolsTokens([{ name: "search", description: "Search docs", parameters: { q: "string" } }]));
 const plan = est.fitMessages(messages, 8192, 1);
 console.log(new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", true));
@@ -58,7 +60,7 @@ valid UTF-8 `Uint8Array`s; invalid UTF-8 and unpaired UTF-16 surrogates throw
 `TypeError`.
 
 Modes are `selective` (default), `balanced`, `fast`, `tiny`, and `full`
-(matches `Stream` and `Fragment` bit-for-bit). All modes estimate; use an exact
+(matches `Stream` and `Fragment` bit-for-bit). All modes estimate. Use an exact
 tokenizer for strict limits or billing.
 
 Build locally with `python3 scripts/package.py --only js`.

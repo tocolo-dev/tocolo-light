@@ -62,7 +62,7 @@ if plan.dropped_count:
 # Or truncate a single oversized tool output cleanly on a word boundary:
 messages[-1]["content"] = est.truncate(messages[-1]["content"], 4096, boundary="word")
 
-# Account for image attachments in 5–10 ns (no image decoding):
+# Estimate image attachments from metadata without decoding them.
 img_tokens = tl.MediaEstimator("gpt-6-astra").image(width, height, detail="high").total
 ```
 

@@ -78,7 +78,7 @@ payload (`Selective` mode):
 | npm Import | WASM Size (raw / gz9) | Cold `import` + 1st Count | Warm `tokens(224 B)` | `tokensBatch(1,000)` | `tokensRange(224 B)` |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `tocolo-light` (all 26 + universal + v1 + media) | `7.09 MiB` / `4.51 MiB` | 47.0 ms | **0.36 µs** (`o200k`) / **0.25 µs** (`univ`) | **0.34 ms** (`o200k`) / **0.22 ms** (`univ`, 4.55M/s) | **2.65 µs** |
-| `tocolo-light/universal` (edge universal-only) | **`311.1 KiB` / `192.3 KiB`** | **4.05 ms** (**11.6× faster**) | **0.25 µs** | **0.225 ms** (4.44M/s) | — |
+| `tocolo-light/universal` (edge universal-only) | **`314.4 KiB` / `194.0 KiB`** | **4.05 ms** (**11.6× faster**) | **0.25 µs** | **0.225 ms** (4.44M/s) | — |
 
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
@@ -92,12 +92,19 @@ Limited API (Apple Silicon arm64, Python 3.12):
 | `est.tokens_batch(1,000 × short)` | 392.5 ns/item (`2.16×` vs loop) | **86.1 ns/item** | **4.6×** |
 | `est.tokens_batch(1,000 × 224 B)` | 0.91 ms | **0.13 ms** (7.7M/s) | **7.0×** |
 | `tokens_range(224 B)` (11 profiles) | 2.44 µs | **1.74 µs** | **1.4×** |
-| `stream.push(2 KiB)` | 1,269 ns | **633 ns** | **2.0×** |
-| `stream.push(short)` | 876.5 ns | **70.5 ns** | **12.4×** |
+| `stream.push(2 KiB)` | 1,234 ns | **609 ns** | **2.0×** |
+| `stream.push(11 B)` | 801 ns | **170 ns** | **4.7×** |
 | `frag.join(b).averaged_tokens()` | 759.3 ns | **181.6 ns** | **4.2×** |
 | `chunks(256 KiB, max=512, overlap=64, word)` | — | **148.4 µs** | Single-pass C `overlap_start` (`7.05×` vs `raw[pos:]`) |
 | `chat_tokens(50 messages)` | **32.6 µs** (`1.94×` batched) | **12.5 µs** | Role-cached + `dict` fast-path + `tokens_batch` (`6.3×`) |
 | `fit_messages(50 messages, all / bud=500)` | **40.1 µs** / **21.9 µs** | **14.9 µs** / **6.0 µs** | Exponential `8→16→32` chunk-batch (`ctypes`); direct role cache (`abi3`) |
+
+The two `stream.push` rows include per-stream synchronization. They come from
+nine shuffled trials on an M5 Max with CPython 3.12.12, using a warmed
+`gpt` stream and the strings `"hello world"` and `"word123 " * 256`. Each trial
+took the median of three runs of 45,000 short or 25,000 long pushes. The table
+reports medians across trials. Other rows are earlier measurements and can
+vary across builds.
 
 ### Multi-Language `tokens_batch` Throughput (2,000 Short Prompts, Apple Silicon)
 
@@ -146,7 +153,7 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **192 KiB** / **576 KiB** | `Universal` uses the unified `192 KiB` `Pair2 + Four64` core across every length; specific families use 4-way SWAR `Words128K` + `ShortTri32` |
 | Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **311.1 KiB** (**`192.3 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2 |
+| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **314.4 KiB** (**`194.0 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2 |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

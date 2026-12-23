@@ -10,7 +10,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-from package import DIST, LIB, ROOT, TARGET, VERSION, cargo
+from package import DIST, LIB, ROOT, TARGET, VERSION, cargo, require_checks
 
 CHECK = TARGET / "check"
 RELEASE = TARGET / "release"
@@ -190,12 +190,15 @@ def dotnet():
 
 def browser():
     module = CHECK / "browser.mjs"
+    slim = CHECK / "universal.mjs"
     with tarfile.open(DIST / f"tocolo-light-{VERSION}.tgz") as archive:
         module.write_bytes(archive.extractfile("package/index.js").read())
-    run("node", "tests/browser.mjs", module)
+        slim.write_bytes(archive.extractfile("package/universal.js").read())
+    run("node", "tests/browser.mjs", module, slim)
 
 
 def main():
+    require_checks()
     lanes = {fn.__name__: fn for fn in (c, go, ruby, swift, jvm, dotnet, browser)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lanes", choices=[*lanes, "all"], nargs="+")

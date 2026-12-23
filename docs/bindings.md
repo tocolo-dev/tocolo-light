@@ -76,7 +76,7 @@ Two entrypoints ship inside the single `tocolo-light` npm package:
   compilation cap, so **both Node and browsers run full unified estimation
   without async init**).
 - `tocolo-light/universal`: sub-200 KiB gzipped edge-optimized `universal`-only
-  WASM (**`311.1 KiB` raw / `192.3 KiB` gz9** — unified `192 KiB` L2 `Pair2 + Four64`
+  WASM (**`314.4 KiB` raw / `194.0 KiB` gz9** — unified `192 KiB` L2 `Pair2 + Four64`
   core, 100% bit-exact with full `Profile::Universal`).
 
 ```sh
@@ -113,6 +113,11 @@ The native ZIP also bundles relocatable `lib/pkgconfig/tocolo-light.pc` and
 `lib/cmake/TocoloLight/TocoloLightConfig.cmake`, and a Homebrew formula template
 lives in `packaging/homebrew/tocolo-light.rb`. Link `-ltocolo_light`, or use
 `pkg-config --cflags --libs tocolo-light` / `find_package(TocoloLight REQUIRED)`.
+
+Plan for stack space on constrained native threads. A release build on
+macOS arm64 used about 3 KiB for a scalar estimate, 18 KiB for a text batch
+and 44 KiB for a range batch in a C test. These are measured high-water marks
+for one workload. Allow additional space for callers, wrappers and debug builds.
 
 The C checked entry points validate all input bytes. Only use a
 `_valid_utf8` entry point if you can guarantee that **all** bytes remain valid

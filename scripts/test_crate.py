@@ -5,10 +5,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from package import ROOT, TARGET, VERSION
+from package import ROOT, TARGET, VERSION, require_checks
 
 
 def main():
+    require_checks()
     package = f"tocolo-light-{VERSION}"
     archive = TARGET / "package" / f"{package}.crate"
     required = [

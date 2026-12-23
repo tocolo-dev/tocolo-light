@@ -8,9 +8,10 @@ import shutil
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
-from package import DIST, LIB, ROOT, TARGET, VERSION, cargo
+from package import DIST, LIB, ROOT, TARGET, VERSION, cargo, require_checks
 from test_bindings import TOOLS, VECTORS, run
 
 RELEASE = TARGET / "release"
@@ -166,6 +167,13 @@ def dotnet(path):
         **env,
     )
     artifact = feed / f"Tocolo.Light.{VERSION}.nupkg"
+    with zipfile.ZipFile(artifact) as archive:
+        for notice in ("LICENSE", "NOTICE", "README.md"):
+            if archive.read(notice) != (ROOT / notice).read_bytes():
+                raise SystemExit(f"NuGet metadata mismatch for {notice}")
+        for name in archive.namelist():
+            if name.endswith(".dll") and str(ROOT).encode() in archive.read(name):
+                raise SystemExit(f"Build root embedded in {name}")
     out = path / "test"
     run(
         sdk,
@@ -185,6 +193,7 @@ def dotnet(path):
 
 
 def main():
+    require_checks()
     parser = argparse.ArgumentParser(description=__doc__)
     lanes = {"ruby": ruby, "jvm": jvm, "dotnet": dotnet}
     parser.add_argument("--only", choices=lanes)

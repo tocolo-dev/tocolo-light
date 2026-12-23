@@ -19,7 +19,7 @@ UTF-8 テキスト、チャットメッセージ列、マルチモーダルメ�
 
 - **`chars / 4` のドロップイン代替**：引数なしの `tokens(text)` で主要 10 フロンティアモデルの中央値プロファイル `Universal` を利用できます。
 - **全 26 モデルファミリー対応＋短縮名ルーティング**：正式モデル ID、短縮名（`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, `"deepseek"`, `"mistral"`, `"grok"` 等）、未知のスナップショット名を安全に `universal` へフォールバックする `for_model` / `--loose` に対応。
-- **コンパクトな配布サイズ＆エッジ WASM**：Rust クレートは圧縮時 **`3.5 MiB`**、全 26 ファミリー＋`Universal` のブラウザ WASM は **`7.09 MiB`**（V8 8 MiB 同期コンパイル制限未満）。エッジ向けの **`tocolo-light/universal`** は **`311.1 KiB`（gzip-9 `192.3 KiB`）** です。実行時の WebAssembly コンパイルが必要です。
+- **コンパクトな配布サイズ＆エッジ WASM**：Rust クレートは圧縮時 **`3.5 MiB`**、全 26 ファミリー＋`Universal` のブラウザ WASM は **`7.09 MiB`**（V8 8 MiB 同期コンパイル制限未満）。エッジ向けの **`tocolo-light/universal`** は **`314.4 KiB`（gzip-9 `194.0 KiB`）** です。実行時の WebAssembly コンパイルが必要です。
 - **エージェント＆RAG 向けプリミティブ**：
   - `Stream`（40 B）・`ByteStream`・O(1) **`Stream::resume`**（53 KiB プレフィックスを **1.7 ns** で再開；Python `abi3` で `tokens` **234 ns**、1,000 件バッチ **0.13 ms**）。
   - `Fragment`（64 B 結合モノイド）：O(1) `join`（**25.0 ns**）、`averaged_tokens`（**26.8 ns**）、`splice`（**64.1 ns**）。

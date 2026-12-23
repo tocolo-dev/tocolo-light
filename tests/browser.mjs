@@ -14,9 +14,10 @@ try {
     if (/^https?:/.test(request.url())) requests.push(request.url());
   });
   const source = readFileSync(process.argv[2], "utf8");
+  const slimSource = readFileSync(process.argv[3], "utf8");
   const rows = readFileSync(new URL("./contract.tsv", import.meta.url), "utf8").trim().split("\n");
   assert.ok(rows.length >= 64);
-  const result = await page.evaluate(async ({source, rows}) => {
+  const result = await page.evaluate(async ({source, slimSource, rows}) => {
     const url = URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
     const { Estimator, Stream, Fragment, V1Estimator, families, estimate, tokens, estimateV1 } = await import(url);
     URL.revokeObjectURL(url);
@@ -27,9 +28,26 @@ try {
     }
     const v3o = new Estimator("gpt-4o", "full");
     const universal = new Estimator();
+    const slimUrl = URL.createObjectURL(new Blob([slimSource], {type: "text/javascript"}));
+    const slim = await import(slimUrl);
+    URL.revokeObjectURL(slimUrl);
+    const edge = new slim.Estimator();
+    if (slim.tokensRange || slim.V1Estimator || slim.families().join(",") !== "universal")
+      throw new Error("Unexpected slim browser API");
+    for (const value of ["", "hello world", "你好👋", "a\0b", "event: 💾\n".repeat(24000)]) {
+      if (edge.tokens(value) !== universal.tokens(value)) throw new Error("Slim browser parity");
+      const bytes = new TextEncoder().encode(value);
+      const stream = new slim.Stream();
+      stream.pushBytes(bytes.subarray(0, 1));
+      stream.pushBytes(bytes.subarray(1));
+      stream.finish();
+      if (stream.tokens() !== new Estimator("universal", "full").tokens(value))
+        throw new Error("Slim streaming failure");
+    }
     for (const text of ["\uFEFFhello hello world hello", "one\uFEFFtwo", "你好\uFEFF🙂", "\uFEFF"]) {
       for (const budget of [1, 2, 3, 5, 17]) {
         const pieces = [...universal.chunks(text, budget)];
+        if ([...edge.chunks(text, budget)].join("") !== text) throw new Error("Slim chunk loss");
         if (pieces.join("") !== text) throw new Error("Chunking discarded text");
         const prefix = universal.truncate(text, budget);
         if (!text.startsWith(prefix) ||
@@ -66,7 +84,7 @@ try {
     if (estimateV1("123".repeat(100000)).tokens !== 100000)
       throw new Error("Memory growth failure");
     return estimateV1("hello world").tokens;
-  }, {source, rows});
+  }, {source, slimSource, rows});
   assert.equal(result, 2);
   const failures = [];
   page.on("pageerror", err => failures.push(err.message));

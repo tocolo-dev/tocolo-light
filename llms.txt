@@ -10,7 +10,7 @@
 - **Distribution footprints**:
   - Rust `.crate`: `3.5 MiB` compressed (`7.6 MiB` unpacked).
   - Full npm/browser WASM (`tocolo-light`): `7.1 MiB` raw (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
-  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `311.1 KiB` raw / `192.3 KiB` gz9 (`192 KiB` L2 core across all lengths; 100% bit-exact with full `Profile::Universal`).
+  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `314.4 KiB` raw / `194.0 KiB` gz9 (`192 KiB` L2 core across all lengths; 100% bit-exact with full `Profile::Universal`).
   - Slim `v1`-only WASM (`--no-default-features`): `~348 KiB`.
 
 ## Rust API (`tocolo_light`)

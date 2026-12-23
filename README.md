@@ -34,8 +34,8 @@ for caveats. Exact decision thresholds always need a separate check.
   or `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
 - **Sub-200 KiB drop-in replacement for `chars / 4`**: Call `tokens(text)` with
-  no model argument (or import `tocolo-light/universal` at **`311.1 KiB` raw /
-  `192.3 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
+  no model argument (or import `tocolo-light/universal` at **`314.4 KiB` raw /
+  `194.0 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
   estimate built from median coefficients for ten families (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
   `policy19/everyday` vs **34.20%** for `chars / 4`, within 0.90 percentage points of the
   best possible single count for those 26 reference values per input).
@@ -49,15 +49,16 @@ for caveats. Exact decision thresholds always need a separate check.
   (with pre-paged `418 KiB` `src/runs.bin` and 4-way SWAR `Words128K`, well under
   crates.io's 10 MiB cap); **`7.1 MiB`** full all-26 + `Universal` WASM binary
   (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
-  browsers run full estimation synchronously**); **`311.1 KiB` raw / `192.3 KiB`
+  browsers run full estimation synchronously**); **`314.4 KiB` raw / `194.0 KiB`
   gz9** edge WASM via `tocolo-light/universal` / `--no-default-features --features universal-only`
   (`192 KiB` L2 working set across every length, 100% bit-exact with full
   `Profile::Universal`). Both npm entry points require a runtime that permits
   synchronous WebAssembly compilation. The `v1`-only build uses `--no-default-features`.
 - **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
-    (**1.7 ns** seed on a 53 KiB prefix; **555 ns** per 2 KiB update; **70.5 ns/push**
-    in Python `abi3`, **12.4×** faster than `ctypes`).
+    (**1.7 ns** seed on a 53 KiB prefix and **555 ns** per 2 KiB update in Rust).
+    Synchronized Python `abi3` updates measured **170 ns** for 11 bytes and
+    **609 ns** for 2 KiB on the test host. See [benchmark details](docs/benchmarks.md).
   - `Fragment` (64 B) O(1) associative monoid: **25.0 ns** 3-way `join`,
     **26.8 ns** parity-invariant **`Fragment::averaged_tokens`**, **64.1 ns**
     53 KiB prompt `splice`.

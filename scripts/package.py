@@ -4,6 +4,7 @@ import argparse
 import base64
 import csv
 import hashlib
+from html import escape
 import io
 import json
 import os
@@ -25,6 +26,45 @@ LIB = {"darwin": "libtocolo_light.dylib", "win32": "tocolo_light.dll"}.get(
     sys.platform, "libtocolo_light.so"
 )
 CLI = "tocolo-light.exe" if sys.platform == "win32" else "tocolo-light"
+
+
+# Use explicit source paths. Source archives have no Git metadata and a
+# developer checkout can contain unrelated notes, credentials or build files.
+NATIVE_SOURCES = (
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "lab/README.md",
+    "tests/contract.tsv",
+    "bindings/dotnet/Estimator.cs",
+    "bindings/dotnet/Tocolo.Light.csproj",
+    "bindings/go/go.mod",
+    "bindings/go/light.go",
+    "bindings/go/light_test.go",
+    "bindings/go/tocolo_light.h",
+    "bindings/jvm/pom.xml",
+    "bindings/jvm/src/main/java/tocolo/light/Estimator.java",
+    "bindings/ruby/lib/tocolo_light.rb",
+    "bindings/ruby/tocolo-light.gemspec",
+    "bindings/swift/Package.swift",
+    "bindings/swift/Sources/CTocoloLight/module.modulemap",
+    "bindings/swift/Sources/CTocoloLight/tocolo_light.h",
+    "bindings/swift/Sources/TocoloLight/Estimator.swift",
+    "bindings/swift/Tests/TocoloLightTests/EstimatorTests.swift",
+    "docs/accuracy.md",
+    "docs/benchmarks.md",
+    "docs/bindings.md",
+    "docs/integrations.md",
+    "docs/media.md",
+    "docs/models.md",
+    "docs/releasing.md",
+    "docs/v3.md",
+)
+
+
+def require_checks():
+    if not __debug__:
+        raise SystemExit("Packaging checks require Python assertions. Remove -O or PYTHONOPTIMIZE.")
 
 
 def cargo(*args, env=None):
@@ -53,6 +93,22 @@ def host_tag():
     if sys.platform.startswith("linux"):
         return "linux_" + arch
     raise SystemExit("No native package tag for this host")
+
+
+def wheel_platform(requested=None):
+    host = host_tag()
+    if requested is None or requested == host:
+        return host
+    # Relabelling is limited to our glibc 2.28 release containers. The
+    # release job also runs auditwheel against each binary wheel.
+    if host in ("linux_x86_64", "linux_aarch64") and requested == "manylinux_2_28_" + host[6:]:
+        try:
+            libc = os.confstr("CS_GNU_LIBC_VERSION")
+        except (AttributeError, OSError, ValueError):
+            libc = None
+        if libc == "glibc 2.28":
+            return requested
+    raise SystemExit(f"Unsupported wheel tag {requested!r} on {host}")
 
 
 def accelerator():
@@ -128,7 +184,7 @@ def accelerator():
 
 
 def wheel(abi3=False, platform_tag=None):
-    tag = ("cp310-abi3-" if abi3 else "py3-none-") + (platform_tag or host_tag())
+    tag = ("cp310-abi3-" if abi3 else "py3-none-") + wheel_platform(platform_tag)
     name = "tocolo_light"
     info = f"{name}-{VERSION}.dist-info"
     src = ROOT / "bindings/python"
@@ -184,44 +240,56 @@ Description-Content-Type: text/markdown
 
 def native():
     path = DIST / f"tocolo-light-{VERSION}-{host_tag()}.zip"
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.write(TARGET / "release" / CLI, "bin/" + CLI)
-        z.write(TARGET / "release" / LIB, "lib/" + LIB)
-        if sys.platform == "win32":
-            implib = TARGET / "release" / "tocolo_light.dll.lib"
-            if not implib.is_file() or implib.stat().st_size == 0:
-                raise SystemExit(f"Missing or empty Windows import library {implib}")
-            z.write(implib, "lib/tocolo_light.dll.lib")
-        for file in ["LICENSE", "NOTICE", "README.md", "lab/README.md"]:
-            z.write(ROOT / file, file)
-        for file in sorted((ROOT / "docs").glob("*")):
-            if file.is_file() and not file.name.startswith("."):
-                z.write(file, file.relative_to(ROOT))
-        for lane in ["go", "swift", "dotnet", "ruby", "jvm"]:
-            for file in sorted((ROOT / "bindings" / lane).rglob("*")):
-                if file.is_file() and not any(
-                    p.startswith(".") or p in ("target", "bin", "obj")
-                    for p in file.relative_to(ROOT).parts
-                ):
-                    z.write(file, file.relative_to(ROOT))
-        z.write(ROOT / "tests/contract.tsv", "tests/contract.tsv")
-        z.write(ROOT / "bindings/include/tocolo_light.h", "include/tocolo_light.h")
-        z.write(ROOT / "bindings/cpp/tocolo_light.hpp", "include/tocolo_light.hpp")
-        pc = (ROOT / "packaging/tocolo-light.pc.in").read_text(encoding="utf-8").replace("@VERSION@", VERSION)
-        pc_info = zipfile.ZipInfo("lib/pkgconfig/tocolo-light.pc")
-        pc_info.external_attr = (0o100000 | 0o644) << 16
-        z.writestr(pc_info, pc, compress_type=zipfile.ZIP_DEFLATED)
-        z.write(
-            ROOT / "packaging/TocoloLightConfig.cmake",
-            "lib/cmake/TocoloLight/TocoloLightConfig.cmake",
-        )
+    sources = {name: ROOT / name for name in NATIVE_SOURCES}
+    sources.update({
+        "bin/" + CLI: TARGET / "release" / CLI,
+        "lib/" + LIB: TARGET / "release" / LIB,
+        "include/tocolo_light.h": ROOT / "bindings/include/tocolo_light.h",
+        "include/tocolo_light.hpp": ROOT / "bindings/cpp/tocolo_light.hpp",
+        "lib/cmake/TocoloLight/TocoloLightConfig.cmake": ROOT / "packaging/TocoloLightConfig.cmake",
+    })
+    if sys.platform == "win32":
+        sources["lib/tocolo_light.dll.lib"] = TARGET / "release/tocolo_light.dll.lib"
+    pc = ROOT / "packaging/tocolo-light.pc.in"
+    for file in [*sources.values(), pc]:
+        if (not file.is_file() or not file.stat().st_size or file.is_symlink()
+                or not file.resolve().is_relative_to(ROOT)):
+            raise SystemExit(f"Missing, empty or unsafe native archive source {file}")
+    with zipfile.ZipFile(path, "w") as archive:
+        def add(name, content, mode=0o644):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = (0o100000 | mode) << 16
+            archive.writestr(entry, content, compress_type=zipfile.ZIP_DEFLATED)
+
+        for name, file in sorted(sources.items()):
+            mode = 0o755 if name in ("bin/" + CLI, "lib/" + LIB) else 0o644
+            add(name, file.read_bytes(), mode)
+        add("lib/pkgconfig/tocolo-light.pc", pc.read_text(encoding="utf-8").replace("@VERSION@", VERSION))
     return path
+
+
+def _leb128(number):
+    """Unsigned lengths for WebAssembly custom sections."""
+    value = bytearray()
+    while number >= 128:
+        value.append((number & 127) | 128)
+        number >>= 7
+    value.append(number)
+    return bytes(value)
+
+
+def with_notices(binary):
+    """Keep both notices with a loose module, also used by npm and HTML."""
+    for name in ("LICENSE", "NOTICE"):
+        body = _leb128(len(name)) + name.encode("ascii") + (ROOT / name).read_bytes()
+        binary += b"\0" + _leb128(len(body)) + body
+    return binary
 
 
 def javascript():
     flags = os.environ.get("RUSTFLAGS", "") + " -C link-arg=--export=__heap_base"
-    # Build the ultra-slim edge universal-only WASM (~310.5 KiB raw / ~190.8 KiB gz9)
-    # for Cloudflare Workers Free Tier, Vercel Edge, and lightweight frontends!
+    # Build the Universal module for hosts supporting compilation from bytes.
     cargo(
         "--profile",
         "wasm",
@@ -235,11 +303,11 @@ def javascript():
         env={"RUSTFLAGS": flags.strip()},
     )
     u_wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
-    u_binary = u_wasm.read_bytes()
+    u_binary = with_notices(u_wasm.read_bytes())
     assert len(u_binary) < 1024 * 1024, (
         f"universal-only WASM ({len(u_binary)} B) exceeds 1 MiB edge budget"
     )
-    shutil.copyfile(u_wasm, DIST / f"tocolo-light-universal-{VERSION}.wasm")
+    (DIST / f"tocolo-light-universal-{VERSION}.wasm").write_bytes(u_binary)
     # Build the full v1+v3 WASM (~7.08 MiB, cleanly under V8's 8 MiB sync-compile cap)
     # so Node, browser bundles (index.js), AND playground HTML all ship
     # full all-26 + Universal unified estimation synchronously!
@@ -253,9 +321,9 @@ def javascript():
         env={"RUSTFLAGS": flags.strip()},
     )
     wasm = TARGET / "wasm32-unknown-unknown/wasm/tocolo_light.wasm"
-    binary = wasm.read_bytes()
+    binary = with_notices(wasm.read_bytes())
     assert len(binary) < 8 * 1024 * 1024, f"v1+v3 WASM ({len(binary)} B) exceeds V8 8 MiB sync cap"
-    shutil.copyfile(wasm, DIST / f"tocolo-light-{VERSION}.wasm")
+    (DIST / f"tocolo-light-{VERSION}.wasm").write_bytes(binary)
     src = ROOT / "bindings/js"
     js = (src / "engine.js").read_text(encoding="utf-8")
     browser = (src / "browser.js").read_text(encoding="utf-8").replace(
@@ -276,7 +344,11 @@ def javascript():
     html = template.replace("/* __ENGINE__ */", browser + js).replace(
         "/* __SAMPLES__ */ []", examples
     )
-    (DIST / "tocolo-light.html").write_text(html, encoding="utf-8")
+    notices = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in ("LICENSE", "NOTICE"))
+    if html.count("<!-- DISTRIBUTION_NOTICES -->") != 1:
+        raise SystemExit("Missing or duplicate playground license placeholder")
+    html = html.replace("<!-- DISTRIBUTION_NOTICES -->", escape(notices, quote=False))
+    (DIST / "tocolo-light.html").write_text(html, encoding="utf-8", newline="\n")
     names = "{ Estimator, Stream, Fragment, MediaEstimator, V1Estimator, estimate, tokens, tokensBatch, tokensRange, tokensRangeBatch, estimateV1, families }"
     universal_names = "{ Estimator, Stream, Fragment, MediaEstimator, estimate, tokens, tokensBatch, families }"
     assert json.loads((src / "package.json").read_text(encoding="utf-8"))["version"] == VERSION
@@ -316,6 +388,7 @@ def javascript():
 
 
 def main():
+    require_checks()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--only", choices=["js", "python", "native", "all"], default="all"
@@ -333,6 +406,8 @@ def main():
     args = parser.parse_args()
     if args.abi3 and args.only not in ("all", "python"):
         parser.error("--abi3 requires the Python build")
+    if args.platform_tag is not None and args.only not in ("all", "python"):
+        parser.error("--platform-tag requires the Python build")
     DIST.mkdir(exist_ok=True)
     TARGET.mkdir(exist_ok=True)
     artifacts = []

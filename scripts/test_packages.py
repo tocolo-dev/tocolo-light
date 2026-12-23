@@ -1,17 +1,27 @@
 """Test the native ZIP, wheel and npm tarball in fresh, isolated environments."""
 
 import argparse
+import base64
+import csv
+import gzip
+import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import sysconfig
+import tarfile
 import tempfile
 import zipfile
+from html import escape
 from pathlib import Path
 
-from package import CLI, DIST, LIB, ROOT, TARGET, VERSION, host_tag
+from package import (
+    CLI, DIST, LIB, NATIVE_SOURCES, ROOT, TARGET, VERSION, host_tag,
+    require_checks, wheel_platform,
+)
 
 
 def run(*args, cwd):
@@ -43,13 +53,15 @@ def native(cwd):
             "LICENSE",
             "NOTICE",
         }
-        if os.name == "nt":
-            required.add("lib/tocolo_light.dll.lib")
+        required.update(NATIVE_SOURCES)
         if sys.platform == "win32":
             required.add("lib/tocolo_light.dll.lib")
         for member in sorted(required):
             if member not in archive.namelist() or not archive.getinfo(member).file_size:
                 raise SystemExit(f"Missing or empty native archive member {member}")
+        assert sorted(archive.namelist()) == sorted(required), "Unexpected or duplicate native ZIP member"
+        for name in NATIVE_SOURCES:
+            assert archive.read(name) == (ROOT / name).read_bytes(), name
         for member in archive.infolist():
             parts = Path(member.filename).parts
             assert not Path(member.filename).is_absolute()
@@ -120,9 +132,73 @@ def native(cwd):
     print("Native archive OK", flush=True)
 
 
-def main():
-    import gzip
+def readme_example(lane, language):
+    source = (ROOT / "bindings" / lane / "README.md").read_text(encoding="utf-8")
+    fences = "\x60" * 3
+    example = source.split(f"{fences}{language}\n", 1)[1].split(f"\n{fences}", 1)[0]
+    assert example.strip()
+    return example
 
+
+def verify_wheel(path, backend):
+    info = f"tocolo_light-{VERSION}.dist-info"
+    tag = path.name.removeprefix(f"tocolo_light-{VERSION}-").removesuffix(".whl")
+    with zipfile.ZipFile(path) as archive:
+        expected = {
+            "tocolo_light/__init__.py", "tocolo_light/py.typed", "tocolo_light/" + LIB,
+            f"{info}/WHEEL", f"{info}/METADATA", f"{info}/RECORD",
+            f"{info}/licenses/LICENSE", f"{info}/licenses/NOTICE",
+        }
+        if backend == "abi3":
+            ext = "_accelerator.pyd" if sys.platform == "win32" else "_accelerator.abi3.so"
+            expected.add("tocolo_light/" + ext)
+        assert sorted(archive.namelist()) == sorted(expected)
+        assert f"Tag: {tag}" in archive.read(f"{info}/WHEEL").decode().splitlines()
+        metadata = archive.read(f"{info}/METADATA").decode()
+        assert f"Version: {VERSION}" in metadata.splitlines()
+        assert metadata.endswith((ROOT / "bindings/python/README.md").read_text(encoding="utf-8"))
+        for notice in ("LICENSE", "NOTICE"):
+            assert archive.read(f"{info}/licenses/{notice}") == (ROOT / notice).read_bytes()
+        record = f"{info}/RECORD"
+        rows = list(csv.reader(io.StringIO(archive.read(record).decode())))
+        assert sorted(row[0] for row in rows) == sorted(expected)
+        for name, digest, size in rows:
+            if name == record:
+                assert digest == size == ""
+                continue
+            data = archive.read(name)
+            encoded = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            assert digest == "sha256=" + encoded and size == str(len(data)), name
+
+
+def verify_web(tarball):
+    html = (DIST / "tocolo-light.html").read_text(encoding="utf-8")
+    notices = {name: (ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")}
+    with tarfile.open(tarball) as archive:
+        manifest = json.loads((ROOT / "bindings/js/package.json").read_text(encoding="utf-8"))
+        expected = ["package.json", "LICENSE", "README.md", *manifest["files"]]
+        assert sorted(archive.getnames()) == sorted("package/" + name for name in expected)
+        assert all(member.isfile() for member in archive)
+        for name, data in notices.items():
+            assert archive.extractfile("package/" + name).read() == data
+            assert escape(data.decode().replace("\r\n", "\n"), quote=False) in html
+        assert archive.extractfile("package/README.md").read() == (ROOT / "bindings/js/README.md").read_bytes()
+        for entry, suffix, limit in (("index", "", 8), ("universal", "-universal", 1)):
+            wasm = DIST / f"tocolo-light{suffix}-{VERSION}.wasm"
+            data = wasm.read_bytes()
+            assert data.startswith(b"\0asm\x01\0\0\0") and len(data) < limit * 1024**2, wasm
+            assert all(payload in data for payload in notices.values()), wasm
+            if suffix:
+                assert len(gzip.compress(data, 9)) < 1024**2
+            embedded = base64.b64encode(data)
+            loader = archive.extractfile(f"package/{entry}.js").read()
+            assert loader.count(embedded) == 1, f"Wasm payload mismatch in {entry}.js"
+            if not suffix:
+                assert html.count(embedded.decode("ascii")) == 1, "Playground Wasm payload mismatch"
+
+
+def main():
+    require_checks()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--only", choices=["all", "native", "python", "js"], default="all"
@@ -131,28 +207,20 @@ def main():
     parser.add_argument("--require-abi3", action="store_true", help="Require an accelerator wheel")
     args = parser.parse_args()
 
+    if (args.platform_tag is not None or args.require_abi3) and args.only not in ("all", "python"):
+        parser.error("wheel options require Python tests")
     os.environ.pop("TOCOLO_LIGHT_LIBRARY", None)
-    if args.only in ("all", "js"):
-        full_wasm = DIST / f"tocolo-light-{VERSION}.wasm"
-        if full_wasm.exists():
-            raw_full = full_wasm.read_bytes()
-            assert len(raw_full) < 8 * 1024 * 1024, (
-                f"full WASM raw {len(raw_full)} >= 8 MiB V8 sync-compile limit"
-            )
-        u_wasm = DIST / f"tocolo-light-universal-{VERSION}.wasm"
-        if u_wasm.exists():
-            raw = u_wasm.read_bytes()
-            gz = gzip.compress(raw, 9)
-            assert len(raw) < 1024 * 1024, f"universal WASM raw {len(raw)} >= 1 MiB"
-            assert len(gz) < 1024 * 1024, f"universal WASM gz {len(gz)} >= 1 MiB"
-    wheel_tag = args.platform_tag or host_tag()
-    wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{wheel_tag}.whl"
     tarball = DIST / f"tocolo-light-{VERSION}.tgz"
+    if args.only in ("all", "js"):
+        verify_web(tarball)
+    TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as directory:
         cwd = Path(directory)
         if args.only in ("all", "native"):
             native(cwd)
         if args.only in ("all", "python"):
+            wheel_tag = wheel_platform(args.platform_tag)
+            wheel = DIST / f"tocolo_light-{VERSION}-py3-none-{wheel_tag}.whl"
             run(sys.executable, "-m", "venv", "venv", cwd=cwd)
             python = (
                 cwd / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -167,13 +235,19 @@ def main():
                 and not sysconfig.get_config_var("Py_GIL_DISABLED")
             ):
                 wheels.append((fast, "abi3"))
+            elif args.require_abi3:
+                raise SystemExit("--require-abi3 needs a standard CPython interpreter")
+            candidates = cwd / "wheels"
+            candidates.mkdir()
             for path, backend in wheels:
+                verify_wheel(path, backend)
+                shutil.copyfile(path, candidates / path.name)
                 # Install the portable archive directly, then let pip choose the
                 # best compatible candidate through the documented local command.
                 source = (
                     [path]
                     if backend == "portable"
-                    else [f"--find-links={DIST}", f"tocolo-light=={VERSION}"]
+                    else [f"--find-links={candidates}", f"tocolo-light=={VERSION}"]
                 )
                 run(
                     python,
@@ -188,6 +262,9 @@ def main():
                     cwd=cwd,
                 )
                 run(python, "-I", ROOT / "tests/python.py", backend, cwd=cwd)
+                example = cwd / "example.py"
+                example.write_text(readme_example("python", "python"), encoding="utf-8")
+                run(python, "-I", example, cwd=cwd)
         if args.only in ("all", "js"):
             (cwd / "package.json").write_text('{"name":"light-tests","private":true}')
             npm = "npm.cmd" if os.name == "nt" else "npm"
@@ -209,6 +286,8 @@ def main():
             for name in ["js.mjs", "typescript.mts"]:
                 shutil.copyfile(ROOT / "tests" / name, cwd / name)
             run("node", "js.mjs", ROOT / "tests/contract.tsv", cwd=cwd)
+            (cwd / "example.mjs").write_text(readme_example("js", "js"), encoding="utf-8")
+            run("node", "example.mjs", cwd=cwd)
             if len(deps) > 1:
                 run(
                     "node",
