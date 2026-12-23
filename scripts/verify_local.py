@@ -11,11 +11,15 @@ import sys
 import time
 from pathlib import Path
 
+from package import require_checks
+
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "target/release"
 
 
 def run(cmd: list[str], *, cwd: Path = ROOT, extra_env: dict[str, str] | None = None) -> None:
+    if cmd[0] == "cargo" and cmd[1] in ("check", "clippy", "doc", "test"):
+        cmd = [*cmd[:2], "--locked", "--offline", *cmd[2:]]
     env = os.environ.copy()
     cargo_bin = str(Path.home() / ".cargo/bin")
     if cargo_bin not in env.get("PATH", "").split(os.pathsep):
@@ -27,6 +31,7 @@ def run(cmd: list[str], *, cwd: Path = ROOT, extra_env: dict[str, str] | None = 
 
 
 def main() -> None:
+    require_checks()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--quick",
@@ -44,6 +49,8 @@ def main() -> None:
     run(["cargo", "fmt", "--all", "--check"])
     run([sys.executable, "scripts/headers.py", "--check"])
     run([sys.executable, "scripts/check_links.py"])
+    run([sys.executable, "scripts/release_assets.py"])
+    run([sys.executable, "scripts/test_release.py"])
     if (ROOT / "target/reference/data/models.json").is_file() or os.environ.get("TOCOLO_REPO"):
         run([sys.executable, "scripts/sync_check.py", "--strict"])
 
@@ -65,12 +72,12 @@ def main() -> None:
             "warnings",
         ]
     )
-    run(["cargo", "doc", "--no-deps"], extra_env={"RUSTDOCFLAGS": "-D warnings"})
+    run(["cargo", "doc", "--no-deps", "--workspace"], extra_env={"RUSTDOCFLAGS": "-D warnings"})
     run(
         ["cargo", "doc", "--no-deps", "--no-default-features", "--features", "universal-only"],
         extra_env={"RUSTDOCFLAGS": "-D warnings"},
     )
-    run(["cargo", "check", "--lib"], extra_env={"RUSTFLAGS": "-W missing-docs"})
+    run(["cargo", "check", "--lib"], extra_env={"RUSTFLAGS": "-D missing-docs"})
 
     # 3. Rust tests + wasm32 no_std checks
     run(["cargo", "test", "--workspace"])
@@ -102,9 +109,14 @@ def main() -> None:
 
     # 5. Native ZIP, Python wheels (portable + abi3), npm/WASM, TypeScript
     run([sys.executable, "scripts/package.py", "--abi3"])
-    ts_candidates = sorted((ROOT / "target").glob("typescript-*.tgz"))
-    pkg_env = {"TYPESCRIPT_TGZ": str(ts_candidates[-1])} if ts_candidates else {}
-    run([sys.executable, "scripts/test_packages.py"], extra_env=pkg_env)
+    pkg_env = {}
+    if not os.environ.get("TYPESCRIPT_TGZ"):
+        for folder in (ROOT / "target/ci-tools", ROOT / "target"):
+            ts = folder / "typescript-5.9.3.tgz"
+            if ts.is_file():
+                pkg_env["TYPESCRIPT_TGZ"] = str(ts)
+                break
+    run([sys.executable, "scripts/test_packages.py", "--require-abi3"], extra_env=pkg_env)
 
     # 6. Cross-binding suite (auto-detecting optional .NET SDK)
     lanes = ["c", "go", "ruby", "swift", "jvm", "browser"]
@@ -127,6 +139,8 @@ def main() -> None:
     # 8. Ruby gem + JVM jar
     run([sys.executable, "scripts/package_extra.py", "--only", "ruby"])
     run([sys.executable, "scripts/package_extra.py", "--only", "jvm"])
+    if "dotnet" in lanes:
+        run([sys.executable, "scripts/package_extra.py", "--only", "dotnet"])
 
     # 9. Strict C11 / C++17 header compilation
     run(

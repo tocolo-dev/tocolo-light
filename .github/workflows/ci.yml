@@ -13,7 +13,24 @@ env:
   CARGO_TERM_COLOR: always
   PYTHONUTF8: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.91.0"
+      - run: cargo test --locked --offline --workspace
+      - run: cargo check --locked --offline --no-default-features --features universal-only --lib
+
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
@@ -22,11 +39,14 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
           components: rustfmt, clippy
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Format, header sync, and docs link checks
@@ -34,8 +54,9 @@ jobs:
           cargo fmt --all --check
           python scripts/headers.py --check
           python scripts/check_links.py
+          python scripts/release_assets.py
+          python scripts/test_release.py
       - name: Clippy and rustdoc
-        shell: bash
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
@@ -44,7 +65,7 @@ jobs:
           cargo clippy --lib --bins --tests --no-default-features --features universal-only --locked -- -D warnings
           cargo doc --no-deps --locked -p tocolo-light
           cargo doc --no-deps --no-default-features --features universal-only --locked -p tocolo-light
-          RUSTFLAGS="-W missing-docs" cargo check --lib --locked -p tocolo-light
+          RUSTFLAGS="-D missing-docs" cargo check --lib --locked -p tocolo-light
       - name: Test default, slim (--no-default-features), universal-only, and examples
         run: |
           cargo test --workspace --locked
@@ -65,45 +86,45 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
           targets: wasm32-unknown-unknown
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - uses: actions/setup-go@v5
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.23"
-      - uses: actions/setup-dotnet@v4
+          cache: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: runner.os != 'Windows'
         with:
           dotnet-version: "10.0.x"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: runner.os == 'Linux'
         with:
           distribution: temurin
           java-version: "21"
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
       - name: Build native, Python wheels (portable + abi3), npm, WASM, and playground
-        shell: bash
         run: python scripts/package.py --abi3
       - name: Verify native archive, Python wheels, npm, universal WASM (<1 MiB), and tsc --strict
-        shell: bash
         run: |
-          mkdir -p target/ts
-          npm pack typescript@5 --pack-destination target/ts
-          TS_TGZ="$(ls target/ts/typescript-*.tgz | head -n 1)"
-          TYPESCRIPT_TGZ="${TS_TGZ}" python scripts/test_packages.py
+          python scripts/ci_tools.py typescript
+          TYPESCRIPT_TGZ=target/ci-tools/typescript-5.9.3.tgz python scripts/test_packages.py --require-abi3
       - name: Verify C/C++, Go, Ruby, and Swift bindings
         if: runner.os != 'Windows'
         env:
           GOEXPERIMENT: cgocheck2
-        shell: bash
         run: |
           LIB_DIR="$PWD/target/release"
           if [ "${RUNNER_OS}" = "macOS" ]; then
@@ -116,35 +137,37 @@ jobs:
           (cd bindings/go && env "$LOADER" CGO_LDFLAGS="-L${LIB_DIR} -Wl,-rpath,${LIB_DIR} -ltocolo_light" go vet ./... && env "$LOADER" CGO_LDFLAGS="-L${LIB_DIR} -Wl,-rpath,${LIB_DIR} -ltocolo_light" go test -count=1 -race ./...)
       - name: Verify Java (JNA) binding
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          mkdir -p target/tools
-          curl -fsSL https://repo1.maven.org/maven2/net/java/dev/jna/jna-jpms/5.19.1/jna-jpms-5.19.1.jar -o target/tools/jna-jpms-5.19.1.jar
-          ALLOW_JAVA_ONLY=1 JNA_JAR="$PWD/target/tools/jna-jpms-5.19.1.jar" python scripts/test_bindings.py jvm
+          python scripts/ci_tools.py jna
+          ALLOW_JAVA_ONLY=1 JNA_JAR=target/ci-tools/jna-jpms-5.19.1.jar python scripts/test_bindings.py jvm
       - name: Verify C# / .NET binding
         if: runner.os != 'Windows'
-        shell: bash
         run: python scripts/test_bindings.py dotnet
 
   browser:
     name: Browser WASM & Offline Playground
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
           targets: wasm32-unknown-unknown
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+          package-manager-cache: false
       - name: Build WASM, npm bundle, and playground HTML
         run: python3 scripts/package.py --only js
       - name: Install Playwright Chromium and run offline browser suite
         run: |
           mkdir -p target/browser
-          npm --prefix target/browser install --no-save playwright-core
-          npx --prefix target/browser playwright-core install chromium
+          python3 scripts/ci_tools.py playwright
+          npm --prefix target/browser install --offline --ignore-scripts --no-audit --no-fund --no-save "$PWD/target/ci-tools/playwright-core-1.58.2.tgz"
+          node target/browser/node_modules/playwright-core/cli.js install chromium
           python3 scripts/test_bindings.py browser

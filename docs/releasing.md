@@ -25,6 +25,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-ligh
 cargo check --target wasm32-unknown-unknown --lib --locked --offline
 python3 scripts/headers.py --check
 python3 scripts/check_links.py
+python3 scripts/release_assets.py
+python3 scripts/test_release.py
 python3 scripts/sync_check.py --strict   # when upstream tocolo checkout is present
 cargo package --locked --offline -p tocolo-light
 python3 scripts/test_crate.py
@@ -51,7 +53,7 @@ and a C++17 compiler, run
 
 ```sh
 python3 scripts/package.py --abi3
-TYPESCRIPT_TGZ="$PWD/target/typescript-5.9.3.tgz" python3 scripts/test_packages.py
+TYPESCRIPT_TGZ="$PWD/target/typescript-5.9.3.tgz" python3 scripts/test_packages.py --require-abi3
 python3 scripts/test_bindings.py c go ruby swift
 python3 scripts/test_bindings.py jvm dotnet browser
 python3 scripts/package_extra.py
@@ -92,21 +94,40 @@ Chromium. The browser test blocks external networking, verifies the packaged
 module, exercises the standalone playground and captures desktop and mobile
 widths under `target/check/`.
 
-## GitHub Actions CI & Release Workflows
+## GitHub Actions and release rehearsals
 
-- [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs Rust checks,
-  header sync, markdown link verification, packaging, bindings, and the offline
-  Playwright Chromium WASM + playground suite across Linux, macOS, and Windows.
-- [.github/workflows/release.yml](../.github/workflows/release.yml) builds
-  native archives, Python wheels, an npm tarball and a standalone Rust crate.
-  Manual dispatch runs checks and retains build artifacts. It creates no
-  release and does not deploy Pages. A pushed version tag must match Cargo.
-  After CI and package tests pass, the workflow creates a draft for that tag.
-  Check each archive, both notices and SHA256SUMS.txt before publishing it.
-- [.github/workflows/pages.yml](../.github/workflows/pages.yml) builds and
-  deploys the site for a published release or a manual Pages run. It rebuilds
-  the playground from that ref. Review the selected ref first.
-- Registry uploads are separate. The workflow creates no registry entries.
+- [CI](../.github/workflows/ci.yml) checks Rust 1.91 and the release compiler,
+  generated headers, markdown links, packaging and language bindings. The
+  offline Chromium job tests both npm modules, the playground and the site.
+- [Release](../.github/workflows/release.yml) runs CI, checks package versions
+  and assembles an inventory from seven build jobs. **Use manual dispatch on
+  the exact candidate commit to rehearse.** It retains the `checked-release`
+  artifact and creates no release, tag, registry entry or Pages deployment.
+- Inspect the four native archives, eight wheels, crate, npm tarball, two
+  Wasm modules, HTML file, license and notice. Confirm the 19 SHA-256 entries
+  against the files in `checked-release` and retain the digest of the manifest.
+  The packaging tests verify the installed README examples, wheel records,
+  source allowlist and equality of loose and embedded Wasm payloads.
+- A pushed version tag must match the package versions. Only the final
+  tag job has write access. It verifies the manifest and files again before
+  creating a draft. Review the draft and its checksums separately. Registry
+  uploads remain manual.
+- [Pages](../.github/workflows/pages.yml) uses the published HTML after
+  checking its digest. **Manual Pages dispatch deploys** a fresh build of
+  the selected ref. Keep this separate from a release rehearsal.
+
+Review action revisions, image digests and the hashes in
+[`ci_tools.py`](../scripts/ci_tools.py) when upgrading tools. The Linux wheel
+builder uses the pinned glibc 2.28 images, verifies each Rust component,
+runs the installed wheels and runs `auditwheel show`. The explicit
+`--platform-tag` option accepts the host or a matching manylinux builder.
+A tag alone cannot establish binary compatibility.
+
+To repeat the inventory check locally, unpack each original `dist-*` artifact
+into a directory with its producer name under `incoming/`, then run
+`python3 scripts/release_assets.py --assemble incoming checked`. The output
+directory must be new. Check SHA-256 in it with `sha256sum --check SHA256SUMS.txt`
+or `shasum -a 256 --check SHA256SUMS.txt` on macOS.
 
 ## Release review
 
