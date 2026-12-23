@@ -1,28 +1,27 @@
 # CPU Time & Throughput Benchmarks
 
-All unified engine (`tocolo-light-v3`) timings below were measured with
-balanced fresh-process interleaved runs on Apple Silicon (arm64 macOS) against
-pinned `tocolo v2.1.0` (`exact_text`, single-threaded, `o200k` representative).
-Three cache states are reported because table footprint matters in production:
+## Release audit on Apple M5 Max
 
-- **First-pass**: newly constructed counter reading previously uncounted strings
-  (includes warming lookup tables).
-- **Cold (`+32 MiB`)**: cache evicted with a 32 MiB sweep before each pass.
-- **Warm**: repeated passes over resident tables.
+The numbers below use the `e0773f2` Rust engine with a model selected.
+The rest of this document records earlier experiments, including different
+builds, input mixes and measurement protocols. Compare results within a run.
 
-## Unified Engine (`tocolo-light-v3`, Default)
-
-| Workload / Operation | First-Pass | Cold (+32 MiB) | Warm | Speedup vs Exact |
+| Input | First traversal | After a 64 MiB sweep | Reuse | First-pass advantage over full Tocolo |
 | --- | ---: | ---: | ---: | ---: |
-| `policy19/everyday` (`13,169` texts, `Selective`) | **284 ns** | **269 ns** | **258 ns** | **19.4× – 21.1×** |
-| `policy19/everyday` (`Fast` mode) | **180 ns** | **175 ns** | **166 ns** | **30.7× – 32.9×** |
-| `policy19/everyday` (`Universal` no-arg) | **283 ns** | **268 ns** | **255 ns** | **~20×** |
-| `short128` (`31,194` short texts `<= 128 B`) | — | **116.9 ns** | **115.1 ns** | — |
-| `policy19/longform` (`309` docs, `Selective`) | **2.69 µs** | **2.61 µs** | **2.36 µs** | **286× – 337×** |
-| `policy19/longform` (`Balanced` mode) | **3.74 µs** | **3.63 µs** | **3.31 µs** | **206× – 232×** |
-| Agent `coding/rec` (`Selective`) | **3.58 µs** | **3.41 µs** | **3.03 µs** | **65× – 72×** |
-| Agent `search/rec` (`Selective`) | **10.67 µs** | **10.22 µs** | **9.50 µs** | **157× – 203×** |
-| Agent `code/plain` (`Selective`) | **4.97 µs** | **4.78 µs** | **4.65 µs** | **75× – 80×** |
+| 13,169 everyday texts | 329 ns | 297 ns | 270 ns | 17.0× |
+| 309 Chinese long documents | 4.17 µs | 3.90 µs | 3.64 µs | 170.7× |
+| Long agent histories, 12 workload and family combinations | 10.82 µs | 10.63 µs | 8.67 µs | 53.0× median |
+
+Times are per-input means inside each trial. Each measurement used eight
+rotations of fresh processes, with preloaded input and initialized estimators.
+The table reports medians and paired time ratios. The two document panels
+use `o200k`. Agent results take the median over three workload types, four
+families and 32 inputs per combination. Background builds were excluded.
+The full reference is Tocolo `727ecc034567bf57aceb989735b300f9329d9856`
+with four worker threads configured. This measures local processing time and
+excludes startup and bindings. Reusing a known prefix has different costs.
+
+## Historical measurements
 
 ### Asymmetric O(1) & Budget Primitives (Rust)
 
@@ -43,7 +42,7 @@ Three cache states are reported because table footprint matters in production:
 
 `tokens_range` computes `(low, median, high)` across `Universal` plus 10
 frontier tokenizers (`o200k`, `claude-modern`, `gemma4`, `gemini4`, `llama4`,
-`qwen4`, `deepseek`, `mistral`, `grok`, `mistral-large`) using a chunked
+`qwen4`, `deepseek`, `kimi`, `grok`, `mistral-large`) using a chunked
 raw-window + 2-stream hit-list kernel (`~18 KiB` stack, zero extra ROM) that
 hashes and probes shared `FOUR_TAGS` / `TRI_TAGS` / `WORD_QUADS` once and
 sweeps each lane sequentially — 100% bit-exact with calling all 11 estimators
@@ -147,7 +146,7 @@ Profile-major micro-batching shares `WORD_QUADS` / `FOUR_TAGS` / `TRI_TAGS` prob
 | Active long-text working set | **192 KiB** | L2-resident per profile (`Pair2 + Four64 + FOUR_TAGS`) |
 | Short-text L2 working set (`Universal` / family) | **192 KiB** / **576 KiB** | `Universal` uses the unified `192 KiB` `Pair2 + Four64` core across every length; specific families use 4-way SWAR `Words128K` + `ShortTri32` |
 | Full `v1 + v3` Browser/Node WASM | **7.09 MiB** (`4.51 MiB` gz9) | Under V8's 8 MiB main-thread sync-compile cap |
-| Edge `tocolo-light/universal` WASM (`--features universal-only`) | **311.1 KiB** (**`192.3 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2, fits Cloudflare Workers Free Tier's `1 MiB` cap with >80% headroom |
+| Edge `tocolo-light/universal` WASM (`--no-default-features --features universal-only`) | **311.1 KiB** (**`192.3 KiB` gz9**) | 100% bit-exact with full `Profile::Universal`, `192 KiB` L2 |
 | Slim `v1`-only WASM (`--no-default-features`) | **~348 KiB** | Includes `v1` + `media` |
 
 ## Reproducing Locally

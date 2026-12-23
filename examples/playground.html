@@ -464,7 +464,7 @@ const modes = {
   full:"Scores every byte (matches Stream and Fragment bit-for-bit)."
 };
 const compareProfiles = [
-  ["universal", "Zero-arg 10-frontier median"],
+  ["universal", "Universal estimate from ten families"],
   ["o200k", "GPT-4o / 5 / 6"],
   ["claude-modern", "Claude 4.7 / 5.5"],
   ["gemini4", "Gemini 4"],
@@ -540,7 +540,7 @@ function paintEstimate() {
   } else {
     row.hidden = true;
     hint.textContent = sample && family.value === "universal"
-      ? "Universal is a zero-config model-agnostic median across ten frontier tokenizers."
+      ? "Universal estimates a count using coefficients derived from ten families. The median field reports this estimate."
       : sample
       ? "No exact reference count is saved for this proxy family."
       : "Saved exact tokenizer references are shown for built-in samples.";

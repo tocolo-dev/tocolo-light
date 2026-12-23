@@ -7,36 +7,38 @@ metadata. The Rust core has **zero runtime dependencies**, runs with
 `#![no_std]` and `#![forbid(unsafe_code)]`, allocates nothing per count, and
 requires no tokenizer files, model weights, network access, or credentials.
 
-Use full Tocolo with a supported exact tokenizer for hard context limits or
-billing. Tocolo Light sits in the sweet spot between full BPE tokenizers and
-`chars / 4` — **19×–337× faster** than exact tokenization with **1.3%–2.6%
-WAPE** when you pass a model family (and **7.56%** Exact-19 / **8.89%** All-26
-when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
+Use Light for fast offline estimates. Use full Tocolo with a supported exact
+tokenizer and the correct framing for a hard limit. For billing, rely on the
+provider’s usage report.
 
-## At a Glance: How Tocolo Light Compares
+## How the defaults compare
 
-| Approach | Everyday Error | Longform Error | Agent Overflows (5% margin) | Speed (Everyday / Longform) | Footprint | Best For |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `chars / 4` | `34.2%` | `63.4%` | High | `~5 ns` / `~2 µs` | `0 B` | Rough ASCII-only guesses (breaks on CJK/code/JSON) |
-| **`tocolo-light/universal`** *(no model arg)* | **`8.89%`** *(Ex19: `7.56%`)* | **`16.76%`** *(floor: `16.2%`)* | Model spread | **`221 ns`** / **`0.86–4.2 µs`** | **`191 KiB` gz9** WASM | Model-agnostic drop-in for `chars / 4` & edge runtimes |
-| **`tocolo-light`** *(pass `"gpt"`, `"claude"`, …)* | **`2.59%`** *(26/26 ≤5%)* | **`1.90%`** *(19/19 ≤3.1%)* | **`0 / 49,438`** | **`258 ns`** / **`2.36 µs`** | **`3.5 MiB`** crate · **`7.1 MiB`** WASM | Production prompt budgets, RAG chunking, agent histories |
-| Exact BPE (`tocolo` / `tiktoken`) | `0%` *(open vocabs)* | `0%` *(open vocabs)* | `0` *(when available)* | `5.5 µs` / `770 µs` *(19×–337× slower)* | `~4–10 MiB` / vocab | Hard billing limits & exact token IDs |
+| Method | Everyday WAPE | Long-form WAPE | Everyday / long-form warm Rust time |
+| --- | ---: | ---: | ---: |
+| Unicode scalar count divided by four, rounded up | 34.20% | 63.42% | Varies by string representation |
+| `tokens(text)`, no model selected | 8.89% | 16.76% | 191 ns / 3.62 µs |
+| `Estimator::new("gpt")` or another matching family | 2.58% | 1.92% | 270 ns / 3.64 µs |
+| Full Tocolo with the matching exact tokenizer | Reference | Reference | 5.01 µs / 695 µs |
 
-> **Why two accuracy tiers?** Real tokenizers (e.g. `claude` vs `gemini` vs `o200k`) genuinely disagree by 15%–40% on CJK, code, and JSON, so *any* single model-agnostic number hits an `~8%–16%` mathematical floor. Pass a 1-word family (`"gpt"`, `"claude"`, `"gemini"`, `"qwen"`, `"llama"`, …) whenever you know the target model for **~1.3%–2.6%** accuracy, or call `tokens_range(text)` to see the exact `(low, median, high)` spread across 10 frontier families.
+Errors pool the 19 exact and seven proxy families on the frozen `policy19`
+labels. Timings use one family, `o200k`, on an Apple M5 Max. Full Tocolo is
+the baseline for exact text. Proxies are local estimates of closed models.
+See [accuracy](docs/accuracy.md) for the separate scores and [timings](docs/benchmarks.md)
+for caveats. Exact decision thresholds always need a separate check.
 
 ## Why Tocolo Light
 
-- **Model-aware precision across all 26 families (`1.3%–2.6%` WAPE)**: Pass any
-  full model ID, 1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`,
+- **Model-specific estimates for 26 families**: Pass a
+  supported model ID, 1-word shorthand (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`,
   `"qwen"`, `"grok"`, `"deepseek"`, `"mistral"`, `"glm"`, `"kimi"`, `"cohere"`),
   or `Estimator::for_model` / `--loose` to match future snapshots with automatic
   `Universal` fallback.
 - **Sub-200 KiB drop-in replacement for `chars / 4`**: Call `tokens(text)` with
-  zero arguments (or import `tocolo-light/universal` at **`311.1 KiB` raw /
+  no model argument (or import `tocolo-light/universal` at **`311.1 KiB` raw /
   `192.3 KiB` gz9** WASM, **`4.05 ms`** cold Node boot) for a model-agnostic
-  10-frontier median (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
-  `policy19/everyday` vs **34.20%** for `chars / 4`, within ~0.89% of the
-  theoretical cross-model Oracle floor, on a single **`192 KiB`** L2 core).
+  estimate built from median coefficients for ten families (**7.56%** Exact-19 / **8.89%** All-26 WAPE on held-out
+  `policy19/everyday` vs **34.20%** for `chars / 4`, within 0.90 percentage points of the
+  best possible single count for those 26 reference values per input).
 - **L2-resident unified architecture (`TLV3` v5)**: 192 KiB active long-text
   working set (`Pair2 + Tagged Four64` with collision-free 32-bit Fibonacci
   hashing), compact short-text precision (`Words128K` + co-adapted `ShortTri32`
@@ -48,10 +50,10 @@ when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
   crates.io's 10 MiB cap); **`7.1 MiB`** full all-26 + `Universal` WASM binary
   (cleanly under V8's 8 MiB main-thread sync-compile cap so **both Node and
   browsers run full estimation synchronously**); **`311.1 KiB` raw / `192.3 KiB`
-  gz9** edge WASM via `tocolo-light/universal` / `--features universal-only`
+  gz9** edge WASM via `tocolo-light/universal` / `--no-default-features --features universal-only`
   (`192 KiB` L2 working set across every length, 100% bit-exact with full
-  `Profile::Universal` — fits Cloudflare Workers Free Tier's 1 MiB cap with >80%
-  headroom); **`~348 KiB`** `v1`-only slim WASM via `--no-default-features`.
+  `Profile::Universal`). Both npm entry points require a runtime that permits
+  synchronous WebAssembly compilation. The `v1`-only build uses `--no-default-features`.
 - **Asymmetric O(1) & RAG/Agent primitives across all 10 languages**:
   - `Stream` (40 B) + `ByteStream` + `core::fmt::Write` + O(1) **`Stream::resume`**
     (**1.7 ns** seed on a 53 KiB prefix; **555 ns** per 2 KiB update; **70.5 ns/push**
@@ -64,8 +66,8 @@ when no model is known via `Universal`, vs **34.2%** for `chars / 4`).
     Node) and overlapping RAG `chunks_with` via exact single-pass
     `overlap_start` (**`26.3 µs`** on 56 KiB in Rust; on 256 KiB docs,
     **`133.5 µs`** in Go, **`137.6 µs`** in Swift, **`148.4 µs`** in Python
-    `abi3`, **`247.4 µs`** in Node WASM — true `O(N)` zero-copy across all 10
-    languages), plus `fits` O(1) fast path and L2-friendly single-pass
+    `abi3`, **`247.4 µs`** in Node WASM — the Rust iterator borrows slices and language bindings may copy
+    or encode the text), plus `fits` O(1) fast path and L2-friendly single-pass
     11-profile `tokens_range` + profile-major micro-batched `tokens_range_batch`
     (**`379.8 ns/item`** in Rust = `~35 ns/model`, **`365–987 ns/item`** across
     Swift, Go, Node, Chrome, Python, JVM, and Ruby; **`1.23×`** on mixed Node
@@ -92,7 +94,7 @@ let prefix = counter.truncate("The quick brown fox jumps over the lazy dog.", 4)
 
 // 2. Model-agnostic drop-in for chars / 4 (~8.9% WAPE) + cross-model spread:
 let quick = tokens("hello world");
-let spread = tokens_range("hello world 中文🚀"); // (low, median, high) across 10 frontier families
+let spread = tokens_range("hello world 中文🚀"); // (low, median, high) across Universal and 10 frontier families
 
 // Zero-alloc streaming + O(1) resume from a known raw-prefix token count:
 let mut stream = counter.stream();
@@ -154,52 +156,51 @@ est.tokens("hello world")
 est.chat_tokens([{"role": "user", "content": "Hello!"}])    # chat framing
 st = est.resume("System prompt.\n", known_tokens=3)         # O(1) resume (70 ns/push in abi3)
 tl.tokens("hello world")                                    # model-agnostic chars/4 drop-in (~8.9%)
-tl.tokens_range("hello world 中文🚀")                       # (low, median, high) across 10 models
+tl.tokens_range("hello world 中文🚀")                       # (low, median, high) across Universal and 10 families
 tl.MediaEstimator("gpt-6-astra").image(2048, 2048, "high")  # 3000 image tokens (metadata-only)
 ```
 
 ```js
 import { Estimator, MediaEstimator, tokens, tokensRange } from "tocolo-light";
-// Or for 191 KiB gz9 edge bundles (Cloudflare Workers / Vercel Edge):
+// For smaller Node or browser bundles use the Universal subpath instead.
 // import { tokens } from "tocolo-light/universal";
 
 const est = new Estimator("claude");                        // ~1.3–2.6% WAPE, sync in Node & browsers!
 est.truncate(longText, 512);
 est.chatTokens([{ role: "user", content: "Hello!" }]);
 tokens("hello world");                                      // model-agnostic chars/4 drop-in (~8.9%)
-tokensRange("hello world 中文🚀");                          // { low, median, high } across 10 models
+tokensRange("hello world 中文🚀");                          // { low, median, high } across Universal and 10 families
 new MediaEstimator("google/gemini-3-flash-preview").video(320, 176, 10_000, "auto", true);
 ```
 
 See [docs/bindings.md](docs/bindings.md) for C, C++, Python, JS/TS/WASM, Go,
 Swift, Ruby, Java, Kotlin, and C#/.NET examples and local build instructions.
 
-## Untouched Held-Out Benchmarks (`policy19` & Agent Panels)
+## Release measurements
 
-All timings are balanced fresh-process medians (`o200k` vs pinned `tocolo
-v2.1.0` on Apple Silicon). Error is token-weighted absolute percentage error
-(WAPE). All **26/26 families** (19 exact + 7 closed-source proxies against live
-`tocolo v2.1.0`) stay below **5% WAPE** on both `everyday` and `longform`:
+`Selective` on the 19 exact local tokenizers produced **2.59%** weighted
+absolute percentage error (WAPE) on 13,169 everyday texts, **1.90%** on
+309 Chinese long documents and **1.33%** across 2,602 agent histories
+rendered two ways. Aggregate WAPE does not bound the error on one request.
+For example, 862 of the 98,876 agent estimates missed by more than 5%.
+The model-free path uses a separate central estimate and has a wider spread.
 
-| Panel / Workload | WAPE (Exact19) | WAPE (Proxy7) | First-Pass | Cold (+32 MiB) | Warm | Speedup vs Exact |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `policy19/everyday` (`13,169` texts, `Selective`) | **2.59%** (max 3.00%, 19/19 ≤5%) | **2.52%** (7/7 ≤5%) | 284 ns | 269 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday` (`Universal` no-arg) | **7.56%** (All26: **8.89%**, `chars/4`: 34.2%) | **12.27%** | ~220 ns | ~220 ns | ~221 ns | **~25×** |
-| `policy19/longform` (`309` docs, `Selective`) | **1.90%** (max 3.10%, 19/19 ≤5%) | **1.96%** (7/7 ≤5%*) | 2.69 µs | 2.61 µs | 2.36 µs | **286× – 337×** |
-| Blind agent `fresh` (`138` histories, `Selective` / `Full`) | **1.38%** (`0 >10%`, `0 FF@5%`) / **1.00%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
-| Agent `shapes` (`928` histories, `Selective` / `Full`) | **1.33%** (`0 FF@5%`) / **1.05%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
-| Agent `confirm` (`1,536` histories, `Selective` / `Full`) | **1.33%** (`-0.04%` bias, `0 FF@5%`) / **1.03%** | — | ~5–8.0 µs | — | ~5–8.0 µs | **45×+** |
+In one release audit, model-aware Rust counting was 17–191× faster than
+regular Tocolo on the everyday and long-form panels, depending on the panel
+and cache state. Twelve comparisons on large code, search and multilingual
+histories yielded 21–193× on the first traversal. A first traversal is the
+average per item in a fresh process after setup. The checks cover local
+text counts. Serialization, bindings and server round trips cost extra.
 
-*\*`grok` (`grok-4.7`) scores **2.38% WAPE (`+0.46%` bias)** on `policy19/longform`
-and **3.50%** on `policy19/everyday` against live `tocolo v2.1.0` (`grok.rs`).
-See [docs/accuracy.md](docs/accuracy.md) for full exact-19 vs proxy-7 tables and
-empirical budget-margin guidance.*
+Use a wider review band when a miss is costly. A fixed 5% buffer left zero
+overflows at seven test caps and missed some requests at other capacities.
+See [the accuracy report](docs/accuracy.md) before using a threshold.
 
 ### Modes
 
 | Mode | Scored Payload | Best For |
 | --- | --- | --- |
-| **`Selective`** (default) | Short words/tris `<= 512 B`, exact `<= 4 KiB`, `4 / 16 / 24 KiB` | Default general, chat, and agent workloads |
+| **`Selective`** (default) | Short words/tris `<= 512 B`, full scan `<= 4 KiB`, `4 / 16 / 24 KiB` | Default general, chat, and agent workloads |
 | `Balanced` | Short words/tris `<= 512 B`, exact `<= 8 KiB`, `8 / 24 / 32 KiB` | Extra stability on heterogeneous mega-documents |
 | `Fast` | `Pair2 + Four64`, up to `2 KiB` | Ultra-fast high-volume screening (`166 ns` warm) |
 | `Tiny` | `Pair2 + Four64`, up to `512 B` | Minimal-cost rough previews |

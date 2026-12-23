@@ -1,7 +1,6 @@
 # Tocolo Light for JavaScript and TypeScript
 
-A synchronous, offline WebAssembly token estimator for browsers, Node 18+, and
-edge runtimes with zero network requests and zero runtime dependencies.
+A synchronous, offline WebAssembly token estimator for browsers and Node 18+ with zero network requests and zero runtime dependencies.
 
 Two entrypoints ship inside the single package:
 
@@ -11,12 +10,14 @@ Two entrypoints ship inside the single package:
 - `tocolo-light/universal` (**`311.1 KiB` raw / `192.3 KiB` gz9**):
   edge-optimized `universal` text + chat + tools + smart chunking + streaming +
   `MediaEstimator` (`192 KiB` L2 core across every length, 100% bit-exact with
-  full `Profile::Universal`, cleanly under Cloudflare Workers Free Tier's `1 MiB`
-  compressed limit with >80% headroom).
+  full `Profile::Universal`).
+
+Both npm loaders compile WASM from bytes. Hosts that disallow this,
+including Cloudflare Workers, need a separate precompiled integration.
 
 ```js
 import { Estimator, MediaEstimator, V1Estimator, estimate, families, tokens, tokensBatch, tokensRange } from "tocolo-light";
-// Or for sub-1 MiB Cloudflare Workers / Vercel Edge bundles:
+// For smaller bundles without family selection use this import instead.
 // import { Estimator, MediaEstimator, tokens } from "tocolo-light/universal";
 
 // Zero-arg drop-in replacement for Math.ceil(text.length / 4) (Node & browsers):

@@ -4,13 +4,13 @@
 
 ## Core Facts & Boundaries
 
-- **When to use Tocolo Light**: Whenever you want a fast, offline, zero-dependency replacement for `chars / 4` or heavy BPE tokenizers (19x–337x faster than exact BPE; 1.3%–2.6% WAPE across all 26 families; 7.56% Exact-19 / 8.89% All-26 WAPE with zero arguments via `Universal` vs 34.2% for `chars / 4`).
+- **When to use Tocolo Light**: Whenever you want a fast, offline, zero-dependency replacement for `chars / 4` or heavy BPE tokenizers (17x–191x faster than exact BPE; 1.3%–2.6% WAPE across all 26 families; 7.56% Exact-19 / 8.89% All-26 WAPE with zero arguments via `Universal` vs 34.2% for `chars / 4`).
 - **When to use full Tocolo instead**: Hard context limits, strict billing, exact token IDs/spans, or provider-specific structured request/pricing rules.
 - **Zero runtime heap allocations on counting paths**; zero network access; zero tokenizer files; zero credentials; zero third-party Rust dependencies.
 - **Distribution footprints**:
   - Rust `.crate`: `3.5 MiB` compressed (`7.6 MiB` unpacked).
   - Full npm/browser WASM (`tocolo-light`): `7.1 MiB` raw (under V8's 8 MiB main-thread sync-compile cap — synchronous in Node and browsers).
-  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `311.1 KiB` raw / `192.3 KiB` gz9 (`192 KiB` L2 core across all lengths; 100% bit-exact with full `Profile::Universal`; fits Cloudflare Workers Free Tier's `1 MiB` compressed cap with >80% headroom).
+  - Edge npm WASM (`tocolo-light/universal`, Cargo `--no-default-features --features universal-only`): `311.1 KiB` raw / `192.3 KiB` gz9 (`192 KiB` L2 core across all lengths; 100% bit-exact with full `Profile::Universal`).
   - Slim `v1`-only WASM (`--no-default-features`): `~348 KiB`.
 
 ## Rust API (`tocolo_light`)
@@ -54,6 +54,6 @@
 - [docs/benchmarks.md](docs/benchmarks.md) — Rust, Node/Edge WASM, and Python `abi3` timings
 - [docs/models.md](docs/models.md) — All 26 calibrated profiles, shorthands, and routing
 - [docs/bindings.md](docs/bindings.md) — All 10 language bindings, `pkg-config`, CMake, Homebrew
-- [docs/integrations.md](docs/integrations.md) — OpenAI, Anthropic, Cloudflare Workers, RAG, and CLI recipes
+- [docs/integrations.md](docs/integrations.md) — OpenAI, Anthropic, RAG, and CLI recipes
 - [docs/media.md](docs/media.md) — Chat framing, tool schemas, `fit_messages`, and multimodal rules
 - [docs/releasing.md](docs/releasing.md) — Verification matrix and release packaging

@@ -4,22 +4,22 @@
 
 Estimación rápida y sin conexión de tokens para texto UTF-8, listas de mensajes de chat y metadatos multimodales. El núcleo en Rust tiene **cero dependencias en tiempo de ejecución**, compila con `#![no_std]` y `#![forbid(unsafe_code)]`, no realiza asignaciones en el heap por conteo y no requiere archivos de tokenizador ni acceso a red.
 
-Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **19×–337× más rápido** que la tokenización exacta con **1.3%–2.6% de error (WAPE)** en las 26 familias de modelos, y **7.56%** (19 exactas) / **8.89% WAPE** (todas las 26) sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
+Tocolo Light se ubica en el punto óptimo entre un tokenizador BPE completo y `chars / 4`: es **17×–191× más rápido** que la tokenización exacta con **1.3%–2.6% de error (WAPE)** en las 26 familias de modelos, y **7.56%** (19 exactas) / **8.89% WAPE** (todas las 26) sin argumentos mediante `Universal` (frente al **34.20%** de `chars / 4`).
 
 ### De un vistazo
 
 | Enfoque | WAPE cotidiano | WAPE largo | Latencia (largo) | Modelos cerrados frontera |
 | --- | ---: | ---: | ---: | --- |
 | `chars / 4` | 34.2% | 63.4% | ~2 µs | Solo heurística aproximada |
-| **`tocolo-light` (`Universal` sin argumentos)** | **8.89%** (19 exactas: 7.56%) | **16.76%** | **0.86–4.2 µs** | Mediana de 10 frontera (`192 KiB` gz edge WASM) |
-| **`tocolo-light` (por modelo, ej. `"claude"`)** | **2.59%** | **1.90%** | **2.36 µs** | **Las 26 familias (incl. 7 proxy cerrados)** |
-| BPE exacto (ej. `tiktoken` / `tocolo`) | 0.0% (vocabs públicas) | 0.0% (vocabs públicas) | ~770 µs | Solo vocabularios públicos |
+| **`tocolo-light` (`Universal` sin argumentos)** | **8.89%** (19 exactas: 7.56%) | **16.76%** | **3.62 µs** | Mediana de 10 frontera (`192 KiB` gz edge WASM) |
+| **`tocolo-light` (por modelo, ej. `"claude"`)** | **2.59%** | **1.90%** | **3.64 µs** | **Las 26 familias (incl. 7 proxy cerrados)** |
+| BPE exacto (ej. `tiktoken` / `tocolo`) | 0.0% (vocabs públicas) | 0.0% (vocabs públicas) | ~695 µs | Solo vocabularios públicos |
 
 ## Características principales
 
 - **Reemplazo directo de `chars / 4`**: llama a `tokens(text)` sin argumentos para estimar contra la mediana de 10 modelos frontera (`Universal`).
 - **26 familias de modelos + alias cortos**: acepta IDs completos, alias de una palabra (`"gpt"`, `"claude"`, `"gemini"`, `"llama"`, `"qwen"`, `"deepseek"`, `"mistral"`, `"grok"`, `"glm"`, `"kimi"`, `"cohere"`) y resolución flexible con respaldo automático a `universal` (`for_model` / `--loose`).
-- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.5 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.09 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`311.1 KiB` (`192.3 KiB` gz9)** apto para el nivel gratuito de Cloudflare Workers (1 MiB) con >80% de margen.
+- **Tamaño compacto y WASM síncrono / edge**: crate de Rust de **`3.5 MiB`** comprimido; WASM completo con las 26 familias + `Universal` de **`7.09 MiB`** (por debajo del límite síncrono de 8 MiB de V8); y paquete edge **`tocolo-light/universal`** de **`311.1 KiB` (`192.3 KiB` gz9)**. El entorno debe permitir la compilación de WebAssembly en tiempo de ejecución.
 - **Primitivas O(1) para agentes y RAG**:
   - `Stream` (40 B), `ByteStream` y **`Stream::resume`** en O(1) (**1.7 ns** sobre 53 KiB; Python `abi3`: **234 ns** por `tokens`, **0.13 ms** por lote de 1,000).
   - `Fragment` (monoide asociativo de 64 B): `join` en **25.0 ns**, `averaged_tokens` en **26.8 ns** y `splice` de 53 KiB en **64.1 ns**.
@@ -76,16 +76,16 @@ tocolo-light --compare --file prompt.md
 tocolo-light --chat -m claude --json --file request.json
 ```
 
-## Benchmarks independientes (`policy19`)
+## Comparación en (`policy19`)
 
-Medidos en Apple Silicon frente a `tocolo v2.1.0` (las 26 familias mantienen WAPE `< 5%` en texto cotidiano y largo):
+El conjunto de referencia fijo cubre 19 tokenizadores exactos y 7 aproximaciones. En textos largos, 6 de 7 aproximaciones tuvieron un WAPE inferior al 5%. El tiempo se midió en un M5 Max.
 
 | Conjunto | WAPE (19 exactas) | WAPE (7 proxy) | Primera pasada | Caliente | Aceleración vs exacto |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `policy19/everyday` (13,169 textos, `Selective`) | **2.59%** | **2.52%** | 284 ns | 258 ns | **19.4× – 21.1×** |
-| `policy19/everyday` (`Universal` sin argumentos) | **7.56%** (26 fam.: **8.89%**) | **12.27%** | ~220 ns | ~221 ns | **~25×** |
-| `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.96%** | 2.69 µs | 2.36 µs | **286× – 337×** |
-| Agente ciego `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | ~5–8.0 µs | ~5–8.0 µs | **45×+** |
+| `policy19/everyday` (13,169 textos, `Selective`) | **2.59%** | **2.53%** | 329 ns | 270 ns | **17.0× – 18.6×** |
+| `policy19/everyday` (`Universal` sin argumentos) | **7.56%** (26 fam.: **8.89%**) | **12.27%** | 223 ns | 191 ns | **~25×** |
+| `policy19/longform` (309 docs, `Selective`) | **1.90%** | **1.96%** | 4.17 µs | 3.64 µs | **170.7× – 190.6×** |
+| Agentes `fresh` / `shapes` / `confirm` | **1.38%** / **1.33%** / **1.33%** | — | — | — | — |
 
 > Nota: todos los conteos son estimaciones sin conexión. Para límites estrictos de contexto o facturación, utiliza el tokenizador exacto del modelo objetivo.
 

@@ -40,6 +40,20 @@ per-family chat-template overhead:
   total_tokens }` in a single O(N) pass, evicting the oldest non-leading turns
   until the conversation fits within `max_tokens`.
 
+### Counting multipart messages and schemas
+
+For consistent estimates across the CLI, JavaScript and Python, supply each
+message as a single text string. For a multipart message, Python, JavaScript
+and Ruby sum the independently estimated text blocks. The CLI joins the
+blocks before estimating. These can produce different results. All of these
+interfaces leave image and audio accounting to the separate metadata API.
+
+Serialize schema objects compactly before passing them to the CLI, or pass
+the same serialized string to every adapter. The CLI counts the JSON spelling
+of an object, including internal whitespace. Python and JavaScript serialize
+objects to compact JSON before counting. For strict enforcement, check the
+actual outgoing request and its framing separately.
+
 ## Metadata-Only Multimodal Accounting (`tocolo_light::media`)
 
 `tocolo_light::media` (and `MediaEstimator` / `tocolo_light_media_*` across the
@@ -53,7 +67,7 @@ zero file decoding.
 Because one text tokenizer family can span multiple distinct vision/audio token
 policies, `media::Profile::new` **never resolves text family names** like
 `"o200k"` or `"universal"` — it requires a specific model ID (case-insensitive,
-with or without provider prefix):
+with a provider prefix required for three ambiguous Qwen names):
 
 | Media Profile | Representative Model IDs (100+ verified upstream IDs supported) | Image | Audio | Video |
 | --- | --- | :---: | :---: | :---: |
@@ -74,6 +88,11 @@ with or without provider prefix):
 | `gemma-unified` | `google/gemma-4-12B-it` | Yes | Yes (16 kHz, ≤30 s) | — |
 | `llama-4` | `meta-llama/Llama-4-Scout-17B-16E-Instruct`, `Llama-4-Maverick-17B-128E-Instruct`, Bedrock `meta.llama4-*` | Yes (`auto`) | — | — |
 | `qwen` | `Qwen/Qwen3.5-*`, `Qwen/Qwen3.8-*`, `Qwen/Qwen4-35B-A3B`, `qwen3-vl-*`, `nvidia/Cosmos-Reason2-32B`, `aisingapore/Qwen-SEA-LION-v5-*` | Yes (`auto`) | — | — |
+
+These profiles follow the pinned catalog in NOTICE. Moving aliases can drift.
+For example, `gemini-pro-latest` maps to the Gemini 2.5 media rules here.
+A later Tocolo reference (`727ecc0`) uses 25 audio tokens per second for
+that name, while this snapshot uses 32. Prefer a specific model version.
 
 Formulas were validated against 118,135 Tocolo reference combinations plus
 recorded Gemma 4, Llama 4, and Gemini 3 media fixtures (see historical report

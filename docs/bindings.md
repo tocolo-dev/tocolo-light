@@ -62,7 +62,7 @@ See [bindings/python/README.md](../bindings/python/README.md).
 
 ## JavaScript, TypeScript and WebAssembly
 
-Synchronous, zero-network WebAssembly for Node 18+, browsers, and edge runtimes.
+Synchronous, zero-network WebAssembly for Node 18+ and browsers.
 Two entrypoints ship inside the single `tocolo-light` npm package:
 
 - `tocolo-light`: full all-26 + `universal` + `v1` + `media` WASM (**`7.09 MiB`**
@@ -71,16 +71,18 @@ Two entrypoints ship inside the single `tocolo-light` npm package:
   without async init**).
 - `tocolo-light/universal`: sub-200 KiB gzipped edge-optimized `universal`-only
   WASM (**`311.1 KiB` raw / `192.3 KiB` gz9** — unified `192 KiB` L2 `Pair2 + Four64`
-  core, 100% bit-exact with full `Profile::Universal`, fits Cloudflare Workers
-  Free Tier's `1 MiB` compressed limit with >80% headroom).
+  core, 100% bit-exact with full `Profile::Universal`).
 
 ```sh
 npm install --offline /path/to/dist/tocolo-light-0.1.0.tgz
 ```
 
+Both npm loaders compile WASM from bytes. Hosts that disallow this,
+including Cloudflare Workers, need a separate precompiled integration.
+
 ```js
 import { Estimator, MediaEstimator, families, tokens, tokensRange } from "tocolo-light";
-// Or for sub-1 MiB Cloudflare Workers / Vercel Edge bundles:
+// For smaller bundles without family selection use this import instead.
 // import { Estimator, tokens } from "tocolo-light/universal";
 
 console.log(tokens("hello world"));

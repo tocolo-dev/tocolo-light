@@ -13,16 +13,15 @@ import tocolo_light as tl
 # Zero-arg model-agnostic drop-in (7.56% Ex19 / 8.89% All26 WAPE vs 34.2% for len(text) // 4):
 n = tl.tokens(text)
 
-# Model-agnostic conservative rate-limiter (worst-case ceiling across 10 frontier models):
+# Compare estimates. The largest estimate can still undercount real tokens.
 r = tl.tokens_range(text)
-if r.high > 8192:
-    text = tl.Estimator("universal").truncate(text, 8192)
+print(r.low, r.median, r.high)
 
 # Fast batch indexing (single CPython abi3 call over 10,000 RAG chunks):
 counts = tl.tokens_batch(chunks, model="gpt-4o")
 ```
 
-### TypeScript / JavaScript (Node, Browser, Next.js Edge, Cloudflare Workers)
+### TypeScript / JavaScript (Node and browsers)
 
 ```ts
 import { Estimator, tokens, tokensBatch, tokensRange } from "tocolo-light";
@@ -33,22 +32,21 @@ const { low, median, high } = tokensRange(text);
 const counts = tokensBatch(chunks, "claude");
 ```
 
-For size-constrained edge runtimes (Cloudflare Workers Free Tier `1 MiB`
-compressed cap, Deno Deploy, Vercel Edge), import the **`311.1 KiB` raw /
-`192.3 KiB` gz9** universal-only subpath:
+The `tocolo-light/universal` subpath uses a smaller WASM binary. Both
+loaders compile WASM from bytes at runtime. They require a host that permits
+this operation. In particular, these imports fail in Cloudflare Workers
+where a precompiled module is required.
 
 ```ts
-import { Estimator, tokens } from "tocolo-light/universal";
-
-export default {
-  async fetch(req: Request) {
-    const body = await req.text();
-    return Response.json({ tokens: tokens(body) });
-  },
-};
+import { tokens } from "tocolo-light/universal";
+console.log(tokens("A small document"));
 ```
 
 ## 2. OpenAI SDK (Chat Messages, Streaming & Budget Guard)
+
+For multipart messages and tools, read [the serialization notes](media.md).
+The CLI and the Python and JavaScript bindings use different conventions.
+
 
 ```python
 import tocolo_light as tl
@@ -127,47 +125,36 @@ let opts = ChunkOptions::new(512).with_overlap(64).with_boundary(SplitBoundary::
 let chunks: Vec<&str> = est.chunks_with(markdown_document, opts).collect();
 ```
 
-## 6. Empirical 5% Context-Window Safety Guard (`0` False Fits Across 49,438 Agent Histories)
+## 6. Budget estimates and exact verification
 
-On long-context agent transcripts (`fresh`, `shapes`, `confirm`), applying a **5%
-safety headroom** drove false-fit overflows (`FF@5%`) to **0 / 49,438** in
-default `Selective` mode:
+A 5% review band plus an exact second count left zero false fits at seven
+fixed caps in a raw-text [validation run](accuracy.md). Other budgets
+produced false fits. A call to `fits`, `truncate` or `fit_messages` alone
+performs no exact verification. Tool schemas, chat framing, media, provider
+defaults and output reserves all affect the available room.
+
+For soft limits, estimate a provisional history and check the pinned
+messages before using the result. A plan can drop a pinned instruction
+or the newest message if it is too long.
 
 ```python
 import tocolo_light as tl
 
-est = tl.Estimator("claude")
-safe_budget = int(200_000 * 0.95)  # 5% empirical headroom -> 0 overflows across 49,438 agent runs
-plan = est.fit_messages(messages, max_tokens=safe_budget, keep_leading=1)
-trimmed = messages[:plan.kept_leading] + messages[plan.drop_end:]
+def propose_history(messages, budget, model):
+    estimator = tl.Estimator(model)
+    plan = estimator.fit_messages(messages, max_tokens=budget, keep_leading=1)
+    kept = messages[:plan.kept_leading] + messages[plan.drop_end:]
+    if messages and (plan.kept_leading == 0 or kept[-1] is not messages[-1]):
+        raise ValueError("Required messages do not fit the estimated budget")
+    return kept
 ```
 
-```ts
-import { Estimator } from "tocolo-light";
+For a hard limit, verify the complete serialized request with a supported
+exact tokenizer or the provider's counting service. Include tools and
+media and leave space for generation. Some providers do not expose all
+packaging costs.
 
-const est = new Estimator("gpt-4o");
-const safeBudget = Math.floor(128_000 * 0.95);
-if (!est.fits(prompt, safeBudget)) {
-  prompt = est.truncate(prompt, safeBudget, "paragraph");
-}
-```
-
-## 7. Modern Agent & Edge Frameworks (Vercel AI SDK, Raw Provider SDKs, PydanticAI / LangGraph / Strands)
-
-### Vercel AI SDK / Next.js Edge / Cloudflare Workers (`191 KiB` gz9 WASM)
-
-```ts
-// Sub-200 KiB gzipped, synchronous (~4 ms cold boot), zero network calls:
-import { Estimator } from "tocolo-light/universal";
-
-const est = new Estimator();
-
-export function trimForEdge(messages: { role: string; content: string }[], limit = 16_000) {
-  const safeLimit = Math.floor(limit * 0.95);
-  const plan = est.fitMessages(messages, safeLimit, 1);
-  return [...messages.slice(0, plan.keptLeading), ...messages.slice(plan.dropEnd)];
-}
-```
+## 7. SDK integration
 
 ### Raw OpenAI / Anthropic / Gemini SDKs & Python Agent Loops (PydanticAI, LangGraph, Strands)
 
@@ -198,7 +185,7 @@ tocolo-light --chunks 256 --overlap 32 --split word --json --file docs/v3.md
 # Compare token count across 10 frontier families + chars/4 simultaneously:
 tocolo-light --compare --file prompt.md
 
-# Print conservative frontier spread (low median high):
+# Show the spread of the estimates (low, Universal, high):
 tocolo-light --range --json --file prompt.md
 
 # Score an OpenAI/Anthropic messages + tools JSON payload directly:
@@ -209,6 +196,6 @@ tocolo-light -m gpt-6-astra --media image:2048x2048:high --json
 tocolo-light -m google/gemini-3-flash-preview --media video:320x176:10000:auto:sound --json
 ```
 
-> **Note:** All counts are offline estimates. For strict billing or exact hard
-> context limits, use full Tocolo with the target model's exact tokenizer (or
-> guard with `tokens_range(text).high` / a safety margin).
+All counts are estimates. Consult the provider's usage report for billing.
+The range shows the spread of estimates, and a safety margin can reduce risk.
+Neither supplies a guaranteed upper bound.
