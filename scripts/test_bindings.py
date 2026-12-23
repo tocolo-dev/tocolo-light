@@ -159,6 +159,14 @@ def jvm():
     )
 
 
+def msbuild_path(path):
+    # MSBuild expands output paths inside single-quoted item transforms.
+    # With a literal apostrophe it can report success but copy dependencies
+    # to a directory named after the unevaluated expression. Only escape
+    # property values, never filesystem or process arguments in general.
+    return str(path).replace("%", "%25").replace("'", "%27")
+
+
 def dotnet():
     sdk = os.environ.get("DOTNET", "dotnet")
     env = {
@@ -179,7 +187,7 @@ def dotnet():
         "--configfile",
         "tests/dotnet/NuGet.Config",
         "--artifacts-path",
-        out,
+        msbuild_path(out),
         "--disable-build-servers",
         "-p:NuGetAudit=false",
         **env,

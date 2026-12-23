@@ -19,6 +19,9 @@ from test_packages import check_manylinux
 
 
 class VerificationTests(unittest.TestCase):
+    def test_msbuild_path_preserves_literal_escape_sequences(self):
+        self.assertEqual(test_bindings.msbuild_path("Ada's %27 folder"), "Ada%27s %2527 folder")
+
     def test_package_tools_in_a_clean_checkout(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clear=True):
             root = Path(tmp)

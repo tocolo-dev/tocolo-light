@@ -13,7 +13,7 @@ from pathlib import Path
 
 from check_links import check_packaged_links
 from package import DIST, LIB, ROOT, TARGET, VERSION, cargo, require_checks
-from test_bindings import TOOLS, VECTORS, run
+from test_bindings import TOOLS, VECTORS, msbuild_path, run
 
 RELEASE = TARGET / "release"
 ARCH = platform.machine().lower()
@@ -149,7 +149,7 @@ def dotnet(path):
         "Release",
         "--disable-build-servers",
         "-p:NuGetAudit=false",
-        f"-p:RestoreConfigFile={ROOT / 'tests/dotnet/NuGet.Config'}",
+        f"-p:RestoreConfigFile={msbuild_path(ROOT / 'tests/dotnet/NuGet.Config')}",
     ]
     feed = path / "local"
     feed.mkdir()
@@ -159,11 +159,11 @@ def dotnet(path):
         ROOT / "bindings/dotnet/Tocolo.Light.csproj",
         *args,
         "--artifacts-path",
-        path / "pack",
-        f"-p:TocoloNative={RELEASE / LIB}",
+        msbuild_path(path / "pack"),
+        f"-p:TocoloNative={msbuild_path(RELEASE / LIB)}",
         f"-p:TocoloRid={RID}",
         "--output",
-        feed,
+        msbuild_path(feed),
         cwd=path,
         **env,
     )
@@ -184,7 +184,7 @@ def dotnet(path):
         ROOT / "tests/dotnet/Contract.csproj",
         *args,
         "--artifacts-path",
-        out,
+        msbuild_path(out),
         f"-p:TocoloVersion={VERSION}",
         "--source",
         feed,
