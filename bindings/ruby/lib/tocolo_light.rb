@@ -202,11 +202,15 @@ module TocoloLight
       yield tile, size unless tile.empty?
     end
 
-    # Keep the native allocation live until Fiddle returns, even under
-    # compaction. Only immutable, validated lengths refer into the slab.
+    # Keep pointer/length tables and text bytes in one aligned native slab until
+    # Fiddle returns, guaranteeing alignment and immunity to GC compaction.
     def self.batch(fn, args, tile, size, width)
-      slab = Fiddle::Pointer.malloc([size, 1].max, Fiddle::RUBY_FREE)
-      off = 0
+      n = tile.length
+      ptr_bytes = n * Fiddle::SIZEOF_VOIDP
+      len_bytes = n * Fiddle::SIZEOF_SIZE_T
+      data_off = ptr_bytes + len_bytes
+      slab = Fiddle::Pointer.malloc([data_off + size, 1].max, Fiddle::RUBY_FREE)
+      off = data_off
       ptrs = tile.map do |value|
         next 0 if value.empty?
         start = off
@@ -215,10 +219,12 @@ module TocoloLight
         slab.to_i + start
       end.pack("J*")
       lens = tile.map(&:bytesize).pack("J*")
-      output = Fiddle::Pointer.malloc(tile.length * width, Fiddle::RUBY_FREE)
-      status = fn.call(*args, ptrs, lens, tile.length, output)
+      slab[0, ptr_bytes] = ptrs
+      slab[ptr_bytes, len_bytes] = lens
+      output = Fiddle::Pointer.malloc(n * width, Fiddle::RUBY_FREE)
+      status = fn.call(*args, slab, slab + ptr_bytes, n, output)
       raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
-      output[0, tile.length * width].unpack("Q*")
+      output[0, n * width].unpack("Q*")
     ensure
       slab.call_free if slab.respond_to?(:call_free)
       output.call_free if output.respond_to?(:call_free)
@@ -376,40 +382,46 @@ module TocoloLight
       out = []
       pos = 0
       if Native::PREFIX_AT_VALID_V3
+        slab = Fiddle::Pointer.malloc([total, 1].max, Fiddle::RUBY_FREE)
         output = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
-        while pos < total
-          rem_len = total - pos
-          ptr = Fiddle::Pointer[bytes] + pos
-          status = Native::PREFIX_AT_VALID_V3.call(@id, ptr, rem_len, max_tokens, b_idx, output)
-          raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
-          cut = output[0, 8].unpack1("Q")
-          if cut.zero?
-            lead = bytes.getbyte(pos)
-            w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
-            cut = [w, rem_len].min
-          end
-          out << bytes.byteslice(pos, cut)
-          break if pos + cut >= total
-          step = cut
-          if eff_overlap.positive?
-            ptr = Fiddle::Pointer[bytes] + pos
-            st2 = if Native::OVERLAP_START_VALID_V3
-                    Native::OVERLAP_START_VALID_V3.call(@id, ptr, cut, eff_overlap, b_idx, output)
-                  else
-                    Native::PREFIX_AT_VALID_V3.call(@id, ptr, cut, max_tokens - eff_overlap, b_idx, output)
-                  end
-            raise ArgumentError, "Invalid UTF-8 text" unless st2.zero?
-            step = output[0, 8].unpack1("Q")
-            if step.zero?
+        begin
+          slab[0, total] = bytes
+          while pos < total
+            rem_len = total - pos
+            ptr = slab + pos
+            status = Native::PREFIX_AT_VALID_V3.call(@id, ptr, rem_len, max_tokens, b_idx, output)
+            raise ArgumentError, "Invalid UTF-8 text" unless status.zero?
+            cut = output[0, 8].unpack1("Q")
+            if cut.zero?
               lead = bytes.getbyte(pos)
               w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
-              step = [w, cut].min
+              cut = [w, rem_len].min
             end
-            step = cut if step > cut
+            out << bytes.byteslice(pos, cut)
+            break if pos + cut >= total
+            step = cut
+            if eff_overlap.positive?
+              st2 = if Native::OVERLAP_START_VALID_V3
+                      Native::OVERLAP_START_VALID_V3.call(@id, ptr, cut, eff_overlap, b_idx, output)
+                    else
+                      Native::PREFIX_AT_VALID_V3.call(@id, ptr, cut, max_tokens - eff_overlap, b_idx, output)
+                    end
+              raise ArgumentError, "Invalid UTF-8 text" unless st2.zero?
+              step = output[0, 8].unpack1("Q")
+              if step.zero?
+                lead = bytes.getbyte(pos)
+                w = lead < 0x80 ? 1 : (lead < 0xe0 ? 2 : (lead < 0xf0 ? 3 : 4))
+                step = [w, cut].min
+              end
+              step = cut if step > cut
+            end
+            pos += step
           end
-          pos += step
+          return out
+        ensure
+          slab.call_free if slab.respond_to?(:call_free)
+          output.call_free if output.respond_to?(:call_free)
         end
-        return out
       end
 
       bin = Native.buffer(text)

@@ -261,4 +261,15 @@ multi = [{role: "user", content: blocks}]
 expected = o.chat_tokens([{role: "user"}]) + blocks.sum { |b| o.tokens(b[:text]) }
 raise "multi-tile chat" unless o.chat_tokens(multi) == expected
 raise "multi-tile fit" unless o.fit_messages(multi, expected)[:total_tokens] == expected
+# Short embedded strings (<= 23 bytes) with chunks, overlap, NULs, and aligned batch slabs.
+GC.compact if GC.respond_to?(:compact)
+["a b c d e", "ab\x00cd ef", "中文🚀テスト"].each do |short_str|
+  c0 = o.chunks(short_str, 2, boundary: :char)
+  raise "short chunks reassembly" unless c0.join == short_str
+  c1 = o.chunks(short_str, 2, overlap_tokens: 1, boundary: :word)
+  raise "short overlap chunks empty" if c1.empty?
+end
+small_batch = ["a", "", "ab\x00cd", "中文🚀"]
+raise "aligned batch parity" unless o.tokens_batch(small_batch) == small_batch.map { |s| o.tokens(s) }
+raise "aligned range batch parity" unless TocoloLight.tokens_range_batch(small_batch) == small_batch.map { |s| TocoloLight.tokens_range(s) }
 puts "Ruby OK · #{rows} v1 and #{current.length} v3 vectors + unified/chat/media checks"
