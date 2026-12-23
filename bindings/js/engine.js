@@ -105,39 +105,28 @@ function isAsciiWs(c) {
   return c === 32 || (c >= 9 && c <= 13);
 }
 
-function needsWindowGrow(buf, cut, written, bCode) {
+// A snapped word or line boundary may be far behind the raw cut. Only
+// extend a window when the unsnapped search actually reached the edge.
+// Looking for another delimiter can copy the entire suffix on every
+// chunk of e.g. a Chinese document without ASCII spaces.
+function needsWindowGrow(id, cut, written, bCode, maxTokens) {
   if (cut + 20 >= written) return true;
   if (bCode === 0 || cut === 0) return false;
-  const limit = written - 20;
+  const last = bytes[cut - 1];
+  if (last < 0x80 && !isAsciiWs(last)) return false;
+  // In ordinary prose the very next separator already brackets the cut.
+  // Limit this shortcut to a cache line. For ambiguous cases, ask the
+  // same scorer for its character cut before copying any more input.
   if (bCode === 1) {
-    const prev = buf[cut - 1];
-    if (prev < 0x80 && !isAsciiWs(prev)) return false;
-    for (let i = cut; i < limit; i++) {
-      if (isAsciiWs(buf[i])) return false;
+    const end = Math.min(cut + 64, written - 20);
+    for (let i = cut; i < end; i++) {
+      if (isAsciiWs(bytes[i])) return false;
     }
-    return true;
   }
-  if (bCode === 2) {
-    if (buf[cut - 1] === 10) {
-      for (let i = cut; i < limit; i++) {
-        if (buf[i] === 10) return false;
-      }
-      return true;
-    }
-    return needsWindowGrow(buf, cut, written, 1);
-  }
-  const isParaEnd = (cut >= 2 && buf[cut - 2] === 10 && buf[cut - 1] === 10)
-    || (cut >= 4 && buf[cut - 4] === 13 && buf[cut - 3] === 10 && buf[cut - 2] === 13 && buf[cut - 1] === 10);
-  if (isParaEnd) {
-    for (let i = cut; i + 1 < limit; i++) {
-      if (buf[i] === 10 && buf[i + 1] === 10) return false;
-      if (i + 3 < limit && buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) {
-        return false;
-      }
-    }
-    return true;
-  }
-  return needsWindowGrow(buf, cut, written, 2);
+  const code = wasm.tocolo_light_v3_prefix_within_tokens_valid_utf8(
+    id, scratch + 16, written, BigInt(maxTokens), scratch);
+  if (code) throw new TypeError("Expected valid UTF-8");
+  return view.getUint32(0, true) + 20 >= written;
 }
 
 // Read the actual typed-array extent, even for a Buffer or Uint8Array subclass
@@ -242,6 +231,16 @@ function savedText(value) {
   return value instanceof Uint8Array ? new Uint8Array(value) : value;
 }
 
+function isTextPart(kind) {
+  return kind === undefined || kind === null || kind === "text" || kind === "input_text" || kind === "output_text";
+}
+
+function savedPart(part) {
+  if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+  const type = part.type;
+  return isTextPart(type) ? {type, text: savedText(part.text)} : {type};
+}
+
 // fitMessages walks backwards. Only iterable inputs need materializing. Keep
 // validation of individual messages lazy, including dropped earlier turns.
 function savedMessage(msg) {
@@ -250,10 +249,7 @@ function savedMessage(msg) {
   return {
     role: savedText(role),
     name: savedText(name),
-    content: Array.isArray(content) ? content.map(part =>
-      !part || typeof part !== "object" || Array.isArray(part)
-        ? part : { type: part.type, text: savedText(part.text) }
-    ) : savedText(content),
+    content: Array.isArray(content) ? content.map(savedPart) : savedText(content),
   };
 }
 
@@ -270,10 +266,7 @@ function pushContentParts(content, parts, needBytes) {
       if (!part || typeof part !== "object" || Array.isArray(part)) {
         throw new TypeError("Expected content block object");
       }
-      const kind = part.type;
-      if (kind !== undefined && kind !== null && kind !== "text" && kind !== "input_text" && kind !== "output_text") {
-        continue;
-      }
+      if (!isTextPart(part.type)) continue;
       const txt = part.text;
       if (txt === undefined || txt === null) continue;
       if (typeof txt !== "string" && !(txt instanceof Uint8Array)) {
@@ -493,7 +486,7 @@ class Estimator {
               this.#id, scratch + 16, written, BigInt(maxTokens), scratch);
         if (code) throw new TypeError("Expected valid UTF-8");
         cut = view.getUint32(0, true);
-        if (winEnd === text.length || !needsWindowGrow(bytes, cut, written, bCode)) {
+        if (winEnd === text.length || !needsWindowGrow(this.#id, cut, written, bCode, maxTokens)) {
           if (cut === 0) return "";
           if (cut >= written && winEnd === text.length) return text;
           if (written === slice.length) return text.slice(0, cut);
@@ -531,7 +524,7 @@ class Estimator {
     const hasOverlap = typeof wasm.tocolo_light_v3_overlap_start_valid_utf8 === "function";
     let pos = 0;
     while (pos < totalBytes) {
-      let winCap = Math.max(maxTokens * 8, 4096);
+      let winCap = Math.max(maxTokens * 8, 256);
       let chunkStr = "";
       let nextPos = totalBytes;
       for (;;) {
@@ -554,7 +547,7 @@ class Estimator {
                 this.#id, scratch + 16, winLen, BigInt(maxTokens), scratch);
           if (code) throw new TypeError("Expected valid UTF-8");
           let cut = view.getUint32(0, true);
-          if (pos + winLen < totalBytes && needsWindowGrow(bytes, cut, winLen, bCode)) {
+          if (pos + winLen < totalBytes && needsWindowGrow(this.#id, cut, winLen, bCode, maxTokens)) {
             retry = true;
           } else {
             if (cut === 0) {
@@ -852,8 +845,8 @@ class Estimator {
     let count = 0;
     for (const item of tools) {
       if (!item || typeof item !== "object" || Array.isArray(item)) throw new TypeError("Expected tool object");
-      const src = item.function && typeof item.function === "object" && !Array.isArray(item.function)
-        ? item.function : item;
+      const fn = item.function;
+      const src = fn && typeof fn === "object" && !Array.isArray(fn) ? fn : item;
       const name = src.name ?? "";
       const desc = src.description ?? "";
       if (typeof name !== "string" || typeof desc !== "string") {
@@ -875,7 +868,13 @@ class Estimator {
       throw new RangeError("Expected a non-negative safe integer maxTokens");
     if (!Number.isSafeInteger(keepLeading) || keepLeading < 0)
       throw new RangeError("Expected a non-negative safe integer keepLeading");
-    const list = Array.isArray(messages) ? messages : Array.from(messages, savedMessage);
+    let list = messages;
+    if (!Array.isArray(list)) {
+      list = [];
+      // Array.from also accepts plain objects and can silently turn a bad
+      // request into an empty history. Require an iterable like chatTokens.
+      for (const message of messages) list.push(savedMessage(message));
+    }
     const n = list.length;
     if (n === 0) {
       return { keptLeading: 0, dropStart: 0, dropEnd: 0, droppedCount: 0, keptCount: 0, totalTokens: 0 };
@@ -916,42 +915,32 @@ class Estimator {
         const parts = [];
         const baseCosts = [];
         const partCounts = [];
-        let batchOk = true;
+        let slowIndex = -1, slowMessage;
         for (let i = hi - 1; i >= lo; i--) {
           const m = list[i];
           const p0 = parts.length;
           if (!m || typeof m !== "object" || Array.isArray(m)) {
-            batchOk = false;
+            slowIndex = i;
+            slowMessage = m;
             break;
           }
           const role = m.role ?? "";
-          if (typeof role !== "string" || !isWellFormedString(role)) {
-            batchOk = false;
-            break;
-          }
           const content = m.content;
-          let fast = true;
-          if (content !== undefined && content !== null) {
-            if (typeof content === "string" && isWellFormedString(content)) {
-              parts.push(content);
-            } else {
-              fast = false;
-            }
-          }
           const name = m.name;
-          let base = oh.perMessage + this.#roleCost(role);
-          if (fast && name !== undefined && name !== null) {
-            if (typeof name === "string" && isWellFormedString(name)) {
-              base += oh.perName;
-              parts.push(name);
-            } else {
-              fast = false;
-            }
-          }
-          if (!fast) {
-            parts.length = p0;
-            batchOk = false;
+          if (typeof role !== "string" || !isWellFormedString(role) ||
+              (content != null && (typeof content !== "string" || !isWellFormedString(content))) ||
+              (name != null && (typeof name !== "string" || !isWellFormedString(name)))) {
+            // Do not re-read the array or its getters when switching from
+            // batched strings to bytes or multipart messages.
+            slowIndex = i;
+            slowMessage = {role, content, name};
             break;
+          }
+          let base = oh.perMessage + this.#roleCost(role);
+          if (content != null) parts.push(content);
+          if (name != null) {
+            base += oh.perName;
+            parts.push(name);
           }
           partCounts.push(parts.length - p0);
           baseCosts.push(base);
@@ -970,9 +959,9 @@ class Estimator {
           total = nxt;
           dropEnd = hi - 1 - k;
         }
-        if (!stopped && !batchOk) {
-          for (let idx = hi - 1 - baseCosts.length; idx >= lo; idx--) {
-            const c = costOf(list[idx]);
+        if (!stopped && slowIndex >= 0) {
+          for (let idx = slowIndex; idx >= lo; idx--) {
+            const c = costOf(idx === slowIndex ? slowMessage : list[idx]);
             const nxt = total === 0 ? oh.replyPrimer + c : total + c;
             if (nxt > maxTokens) {
               stopped = true;

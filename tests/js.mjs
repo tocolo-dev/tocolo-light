@@ -348,6 +348,25 @@ for (const lib of [cjs, esm, browser, universal, universalCjs]) {
   const saved = values.map(value => ({role: "user", content: [{text: value}], name: value}));
   assert.deepEqual(est.chatEstimate(messages()), est.chatEstimate(saved));
   assert.deepEqual(est.fitMessages(messages(), 1000), est.fitMessages(saved, 1000));
+  assert.throws(() => est.fitMessages({}, 100), TypeError);
+  const huge = Buffer.from("long message ".repeat(100));
+  for (const value of [huge, [{ type: "text", text: huge }]]) {
+    let reads = 0;
+    const message = {role: "user", get content() { return ++reads === 1 ? value : ""; }};
+    const newest = {role: "user", content: "keep"};
+    const plan = est.fitMessages([message, newest], 40, 0);
+    assert.equal(reads, 1);
+    assert.equal(plan.keptCount, 1);
+    assert.equal(plan.totalTokens, est.chatTokens([newest]));
+  }
+  const image = {type: "image", get text() { throw new Error("irrelevant field"); }};
+  const turns = [{role: "user", content: [image]}];
+  assert.equal(est.fitMessages(turns.values(), 100).totalTokens, est.chatTokens(turns));
+  let toolReads = 0;
+  const tool = {name: "search", description: "Find a document", parameters: {q: "string"}};
+  assert.equal(est.toolsTokens([{ get function() { return ++toolReads === 1 ? tool : null; }}]),
+    est.toolsTokens([tool]));
+  assert.equal(toolReads, 1);
   for (const split of [1, 2, 3]) {
     const stream = est.stream();
     const head = Buffer.from("a🚀").subarray(0, 1 + split);
@@ -363,6 +382,27 @@ for (const lib of [cjs, esm, browser, universal, universalCjs]) {
   assert.throws(() => new lib.Estimator("universal", "selective", {strict: "false"}), TypeError);
   assert.throws(() => new lib.MediaEstimator("gemini-3-flash-preview")
     .video(320, 176, 1000, "auto", "false"), TypeError);
+}
+// Bound input copies directly, independent of CPU speed. With no ASCII
+// whitespace, retries used to copy the whole remaining document per chunk.
+{
+  const text = "文脈".repeat(4096);
+  const est = new esm.Estimator();
+  for (const boundary of ["word", "line", "paragraph"]) {
+    const original = Uint8Array.prototype.set;
+    let copied = 0, chunks;
+    try {
+      Uint8Array.prototype.set = function (source, offset) {
+        copied += source.byteLength;
+        return original.call(this, source, offset);
+      };
+      chunks = [...est.chunks(text, 32, {boundary})];
+    } finally {
+      Uint8Array.prototype.set = original;
+    }
+    assert.equal(chunks.join(""), text);
+    assert.ok(copied < Buffer.byteLength(text) * 16, `${boundary}: copied ${copied} bytes`);
+  }
 }
 // Verify sub-1 MiB edge universal-only build (both ESM and zero-WASM-bloat CJS!)
 // matches full universal bit-for-bit across all modes & lengths!
