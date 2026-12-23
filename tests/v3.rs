@@ -2191,3 +2191,52 @@ fn wave29_embedded_nul_overlap_invariants_and_universal_range_parity() {
         }
     }
 }
+
+#[test]
+fn batches_borrow_each_input_once_across_all_passes() {
+    use std::cell::Cell;
+    struct Changing<'a> {
+        first: &'a str,
+        calls: Cell<usize>,
+    }
+    impl AsRef<str> for Changing<'_> {
+        fn as_ref(&self) -> &str {
+            let n = self.calls.get();
+            self.calls.set(n + 1);
+            if n == 0 { self.first } else { "" }
+        }
+    }
+    let long = "hello 👩‍💻 world".repeat(64);
+    let medium = "a".repeat(490);
+    let source = [long.as_str(), &medium, "三", "", long.as_str()];
+    let input: Vec<_> = source
+        .iter()
+        .cycle()
+        .take(530)
+        .map(|first| Changing {
+            first,
+            calls: Cell::new(0),
+        })
+        .collect();
+    let n = input.len() - 1;
+    let check_calls = || {
+        for (i, t) in input.iter().enumerate() {
+            assert_eq!(t.calls.replace(0), usize::from(i < n), "input {i}");
+        }
+    };
+    for mode in MODES {
+        let e = Estimator::for_model("gpt-4o").with_mode(mode);
+        let mut ranges = vec![v3::tokens_range(""); n];
+        assert_eq!(v3::tokens_range_batch_into(&input, mode, &mut ranges), n);
+        check_calls();
+        for (actual, t) in ranges.iter().zip(&input) {
+            assert_eq!(*actual, v3::tokens_range_with_mode(t.first, mode));
+        }
+        let mut counts = vec![u64::MAX; n];
+        assert_eq!(e.tokens_batch_into(&input, &mut counts), n);
+        check_calls();
+        for (actual, t) in counts.iter().zip(&input) {
+            assert_eq!(*actual, e.tokens(t.first));
+        }
+    }
+}

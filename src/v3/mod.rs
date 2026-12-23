@@ -323,6 +323,31 @@ pub struct Estimator {
     mode: Mode,
 }
 
+// Resolve a user's AsRef once, before classifying lengths. The trait
+// allows different borrows on successive calls. Every scoring pass must see
+// the same text as the classifier, even for interior-mutable inputs.
+#[cfg(feature = "v3")]
+#[inline(never)]
+fn for_each_tile<'a, const TILE: usize, S: AsRef<str>, T>(
+    texts: &'a [S],
+    out: &mut [T],
+    mut score: impl FnMut(&[&'a str], &mut [T]),
+) {
+    // Keep the scratch frame out of the scalar and Universal paths.
+    let scratch: &mut [&str] = if texts.len() <= 32 {
+        &mut [""; 32]
+    } else {
+        &mut [""; TILE]
+    };
+    for (items, dest) in texts.chunks(TILE).zip(out.chunks_mut(TILE)) {
+        let tile = &mut scratch[..items.len()];
+        for (slot, text) in tile.iter_mut().zip(items) {
+            *slot = text.as_ref();
+        }
+        score(tile, dest);
+    }
+}
+
 impl Estimator {
     /// Construct a model-agnostic estimator using [`Profile::Universal`] and [`Mode::Selective`].
     pub const fn universal() -> Self {
@@ -433,7 +458,8 @@ impl Estimator {
     /// Estimate raw-text tokens for a slice of strings into `out` with zero heap
     /// allocation, returning the number of items written (`texts.len().min(out.len())`).
     ///
-    /// In [`Mode::Selective`] and [`Mode::Balanced`], batches of 16 or more items
+    /// Each written item borrows its text once, including in multi-pass modes.
+    /// In [`Mode::Selective`] and [`Mode::Balanced`], named batches of 128 or more items
     /// use 3-pass L2-tiled scheduling (in 512-item tiles: short `Words128K` pass,
     /// medium `ShortTri32` pass, long `192 KiB` core pass) to maximize L1/L2 cache
     /// residency and branch predictability while staying 100% bit-exact with
@@ -458,7 +484,7 @@ impl Estimator {
                 }
             }
             #[cfg(feature = "v3")]
-            Mode::Selective | Mode::Balanced if count >= 16 => {
+            Mode::Selective | Mode::Balanced if count >= 128 => {
                 const TILE: usize = 512;
                 let balanced = self.mode == Mode::Balanced;
                 let short_cap = if balanced {
@@ -466,14 +492,9 @@ impl Estimator {
                 } else {
                     SHORT_SELECTIVE
                 };
-                let mut off = 0;
-                while off < count {
-                    let end = (off + TILE).min(count);
-                    let t_tile = &texts[off..end];
-                    let o_tile = &mut out[off..end];
+                for_each_tile::<TILE, _, _>(texts, out, |t_tile, o_tile| {
                     // Pass 1: empty & short (`<= short_cap`), keeping WORD_QUADS + WORDS hot.
-                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                        let s = item.as_ref();
+                    for (dst, &s) in o_tile.iter_mut().zip(t_tile) {
                         let n = s.len();
                         if n == 0 {
                             *dst = 0;
@@ -484,22 +505,19 @@ impl Estimator {
                         }
                     }
                     // Pass 2: medium (`short_cap < n <= 512`), keeping TRIS + Pair2 + Four64 hot.
-                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                        let s = item.as_ref();
+                    for (dst, &s) in o_tile.iter_mut().zip(t_tile) {
                         let n = s.len();
                         if n > short_cap && n <= MEDIUM_TRI {
                             *dst = score_main_medium(s, self.profile);
                         }
                     }
                     // Pass 3: long (`n > 512`), keeping only the 192 KiB core hot in L1D/L2.
-                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                        let s = item.as_ref();
+                    for (dst, &s) in o_tile.iter_mut().zip(t_tile) {
                         if s.len() > MEDIUM_TRI {
                             *dst = score_main_long(s, self.profile, balanced);
                         }
                     }
-                    off = end;
-                }
+                });
             }
             Mode::Tiny => {
                 for (dst, item) in out.iter_mut().zip(texts.iter()) {
@@ -4071,8 +4089,8 @@ mod range_kernel {
     }
 
     #[inline(never)]
-    fn range_batch_short_pass<S: AsRef<str>>(
-        t_tile: &[S],
+    fn range_batch_short_pass(
+        t_tile: &[&str],
         o_tile: &mut [TokenRange],
         short_cap: usize,
         rt: &RangeTables<'_>,
@@ -4080,8 +4098,7 @@ mod range_kernel {
         words: &[&[u8; WORD_STRIDE]; RANGE_LANES - 1],
     ) {
         let mut sb = ShortRangeBatch::new();
-        for (j, item) in t_tile.iter().enumerate() {
-            let s = item.as_ref();
+        for (j, &s) in t_tile.iter().enumerate() {
             let b = s.as_bytes();
             let n = b.len();
             if n > 0 && n <= short_cap {
@@ -4103,16 +4120,15 @@ mod range_kernel {
     }
 
     #[inline(never)]
-    fn range_batch_med_pass<S: AsRef<str>>(
-        t_tile: &[S],
+    fn range_batch_med_pass(
+        t_tile: &[&str],
         o_tile: &mut [TokenRange],
         short_cap: usize,
         rt: &RangeTables<'_>,
         tris: &[&[u8; S3]; RANGE_LANES - 1],
     ) {
         let mut mb = MedRangeBatch::new();
-        for (j, item) in t_tile.iter().enumerate() {
-            let s = item.as_ref();
+        for (j, &s) in t_tile.iter().enumerate() {
             let b = s.as_bytes();
             let n = b.len();
             if n > short_cap && n <= MEDIUM_TRI {
@@ -4300,8 +4316,8 @@ mod range_kernel {
 
     #[cfg(target_arch = "wasm32")]
     #[inline(never)]
-    fn range_batch_cont_pass<S: AsRef<str>>(
-        t_tile: &[S],
+    fn range_batch_cont_pass(
+        t_tile: &[&str],
         o_tile: &mut [TokenRange],
         long_idx: &[u16],
         mode: Mode,
@@ -4310,7 +4326,7 @@ mod range_kernel {
         let mut cb = ContRangeBatch::new();
         for &idx in long_idx {
             let j = idx as usize;
-            let s = t_tile[j].as_ref();
+            let s = t_tile[j];
             let b = s.as_bytes();
             let n = b.len();
             if n <= 4096 {
@@ -4361,16 +4377,12 @@ mod range_kernel {
             let words: [&[u8; WORD_STRIDE]; RANGE_LANES - 1] =
                 core::array::from_fn(|k| &word_rows[RANGE_IDX[k + 1]]);
             let mut long_idx = [0u16; TILE];
-            let mut off = 0usize;
-            while off < count {
-                let end = (off + TILE).min(count);
-                let t_tile = &texts[off..end];
-                let o_tile = &mut out[off..end];
+            for_each_tile::<TILE, _, _>(texts, out, |t_tile, o_tile| {
                 let mut has_short = false;
                 let mut has_med = false;
                 let mut nl = 0usize;
                 for (j, item) in t_tile.iter().enumerate() {
-                    let n = item.as_ref().len();
+                    let n = item.len();
                     if n == 0 {
                         o_tile[j] = zero;
                     } else if n <= short_cap {
@@ -4390,7 +4402,7 @@ mod range_kernel {
                 }
                 if nl == 1 {
                     let j = long_idx[0] as usize;
-                    o_tile[j] = fold_range(score_range_with_tables(t_tile[j].as_ref(), mode, &rt));
+                    o_tile[j] = fold_range(score_range_with_tables(t_tile[j], mode, &rt));
                 } else if nl > 1 {
                     #[cfg(target_arch = "wasm32")]
                     {
@@ -4405,26 +4417,22 @@ mod range_kernel {
                         let mut nm = 0usize;
                         for &idx in &long_idx[..nl] {
                             let j = idx as usize;
-                            if t_tile[j].as_ref().len() < 32_768 {
+                            if t_tile[j].len() < 32_768 {
                                 mid_long[nm] = idx;
                                 nm += 1;
                             } else {
-                                o_tile[j] = fold_range(score_range_with_tables(
-                                    t_tile[j].as_ref(),
-                                    mode,
-                                    &rt,
-                                ));
+                                o_tile[j] =
+                                    fold_range(score_range_with_tables(t_tile[j], mode, &rt));
                             }
                         }
                         if nm == 1 {
                             let j = mid_long[0] as usize;
-                            o_tile[j] =
-                                fold_range(score_range_with_tables(t_tile[j].as_ref(), mode, &rt));
+                            o_tile[j] = fold_range(score_range_with_tables(t_tile[j], mode, &rt));
                         } else if nm > 1 {
                             let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
                             for &idx in &mid_long[..nm] {
                                 let j = idx as usize;
-                                let v = score_main_long(t_tile[j].as_ref(), p0, balanced);
+                                let v = score_main_long(t_tile[j], p0, balanced);
                                 o_tile[j] = TokenRange {
                                     low: v,
                                     median: v,
@@ -4435,7 +4443,7 @@ mod range_kernel {
                                 let pk = Profile::from_index(pidx as u8).unwrap();
                                 for &idx in &mid_long[..nm] {
                                     let j = idx as usize;
-                                    let v = score_main_long(t_tile[j].as_ref(), pk, balanced);
+                                    let v = score_main_long(t_tile[j], pk, balanced);
                                     if v < o_tile[j].low {
                                         o_tile[j].low = v;
                                     }
@@ -4447,21 +4455,15 @@ mod range_kernel {
                         }
                     }
                 }
-                off = end;
-            }
+            });
             return;
         }
         if count >= 4 {
             const TILE: usize = 256;
-            let mut off = 0usize;
-            while off < count {
-                let end = (off + TILE).min(count);
-                let t_tile = &texts[off..end];
-                let o_tile = &mut out[off..end];
+            for_each_tile::<TILE, _, _>(texts, out, |t_tile, o_tile| {
                 let p0 = Profile::from_index(RANGE_IDX[0] as u8).unwrap();
                 let e0 = Estimator::from_profile(p0).with_mode(mode);
-                for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                    let s = item.as_ref();
+                for (dst, &s) in o_tile.iter_mut().zip(t_tile) {
                     let v = if s.is_empty() { 0 } else { e0.tokens(s) };
                     *dst = TokenRange {
                         low: v,
@@ -4472,8 +4474,7 @@ mod range_kernel {
                 for &pidx in &RANGE_IDX[1..] {
                     let ek = Estimator::from_profile(Profile::from_index(pidx as u8).unwrap())
                         .with_mode(mode);
-                    for (dst, item) in o_tile.iter_mut().zip(t_tile.iter()) {
-                        let s = item.as_ref();
+                    for (dst, &s) in o_tile.iter_mut().zip(t_tile) {
                         if !s.is_empty() {
                             let v = ek.tokens(s);
                             if v < dst.low {
@@ -4485,8 +4486,7 @@ mod range_kernel {
                         }
                     }
                 }
-                off = end;
-            }
+            });
             return;
         }
         for (dst, item) in out.iter_mut().zip(texts.iter()) {
