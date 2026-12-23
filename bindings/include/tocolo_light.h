@@ -107,7 +107,9 @@ int32_t tocolo_light_v3_prefix_within_tokens_valid_utf8(int32_t id,
                                                         uint64_t *out_bytes);
 
 /* Caller-owned, handle-free, zero-allocation v3 Stream (40 bytes) and
-   associative Fragment monoid (64 bytes). Copy by value to checkpoint. */
+   associative Fragment monoid (64 bytes). Copy by value to checkpoint.
+   Treat these bytes as opaque. Only reuse trusted snapshots from the same
+   scorer version. Structural validation cannot verify accumulated scores. */
 typedef struct {
     uint8_t bytes[40];
 } tocolo_light_v3_stream;

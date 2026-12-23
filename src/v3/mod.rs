@@ -4537,6 +4537,35 @@ impl Pattern {
         }
     }
 
+    // A serialized run override must agree with the profile and every visible
+    // edge byte. A three-byte edge can cut through a multi-byte scalar.
+    fn matches_edges(self, profile: Profile, bytes: usize, head: &[u8], tail: &[u8]) -> bool {
+        match self {
+            Self::Digit => {
+                !variable_digits(profile)
+                    && head.iter().all(u8::is_ascii_digit)
+                    && tail.iter().all(u8::is_ascii_digit)
+            }
+            Self::Byte(b) => {
+                (!b.is_ascii_digit() || variable_digits(profile))
+                    && head.iter().all(|&c| c == b)
+                    && tail.iter().all(|&c| c == b)
+            }
+            Self::Scalar(ch) => {
+                let width = ch.len_utf8();
+                if !bytes.is_multiple_of(width) {
+                    return false;
+                }
+                // Non-ASCII scalars are at least two bytes wide.
+                let mut repeated = [0; 8];
+                ch.encode_utf8(&mut repeated);
+                repeated.copy_within(..width, width);
+                let run = &repeated[..width * 2];
+                run.starts_with(head) && run.ends_with(tail)
+            }
+        }
+    }
+
     #[inline]
     fn merge(a: Option<Self>, b: Option<Self>) -> Option<Self> {
         match (a?, b?) {
@@ -4565,6 +4594,20 @@ impl Pattern {
             }
         }
     }
+}
+
+// Only the first scalar may be clipped at the left edge of a stored suffix.
+#[inline]
+fn valid_suffix(bytes: usize, mut tail: &[u8]) -> bool {
+    if tail.is_ascii() {
+        return true;
+    }
+    if bytes > tail.len() {
+        while let [0x80..=0xbf, rest @ ..] = tail {
+            tail = rest;
+        }
+    }
+    core::str::from_utf8(tail).is_ok()
 }
 
 #[inline(always)]
@@ -4877,7 +4920,9 @@ impl Stream {
         out
     }
 
-    /// Restore a stream from its 40-byte layout, failing closed on any invalid field.
+    /// Restore a stream from its 40-byte layout, checking structural invariants.
+    /// The summary cannot verify its accumulated score or recover the source text.
+    /// Only reuse snapshots from a trusted source and matching scorer version.
     #[inline]
     pub fn from_raw(raw: [u8; 40]) -> Option<Self> {
         let units = i128::from_le_bytes(raw[0..16].try_into().ok()?);
@@ -4897,17 +4942,24 @@ impl Stream {
         let profile = Profile::from_index(raw[36])?;
         let mut tail = [0u8; 3];
         tail.copy_from_slice(&raw[37..40]);
-        if !seeded && prefix != 0 {
+        if seeded != (prefix != 0) || (seeded && pattern.is_some()) {
             return None;
         }
-        if seeded && pattern.is_some() {
+        // Before the first append, a resumed count must still be an integer
+        // in the exact range accepted by resume_from_profile.
+        if seeded
+            && prefix == bytes
+            && (units < 64 || units > bytes as i128 * 64 || units % 64 != 0)
+        {
             return None;
         }
-        if bytes == 0 && (units != 0 || tail != [255; 3] || pattern.is_some() || seeded) {
+        if bytes == 0 && (units != 0 || pattern.is_some()) {
             return None;
         }
-        if let Some(Pattern::Scalar(ch)) = pattern
-            && !bytes.is_multiple_of(ch.len_utf8())
+        let start = 3usize.saturating_sub(bytes);
+        if tail[..start] != [255; 3][..start]
+            || !valid_suffix(bytes, &tail[start..])
+            || pattern.is_some_and(|p| !p.matches_edges(profile, bytes, &[], &tail[start..]))
         {
             return None;
         }
@@ -5497,7 +5549,9 @@ impl Fragment {
         out
     }
 
-    /// Restore a fragment from its 64-byte layout, failing closed on any invalid field.
+    /// Restore a fragment from its 64-byte layout, checking structural invariants.
+    /// The summary cannot verify its interior scores or recover the source text.
+    /// Only reuse snapshots from a trusted source and matching scorer version.
     #[inline]
     pub fn from_raw(raw: [u8; 64]) -> Option<Self> {
         if raw[52..64] != [0; 12] {
@@ -5513,16 +5567,30 @@ impl Fragment {
         let mut tail = [0u8; 3];
         head.copy_from_slice(&raw[46..49]);
         tail.copy_from_slice(&raw[49..52]);
-        if bytes == 0
-            && (i0 != 0 || i1 != 0 || head != [0; 3] || tail != [0; 3] || pattern.is_some())
-        {
+        if (bytes < 4 && (i0 != 0 || i1 != 0)) || (bytes == 4 && i0 != 0) {
             return None;
         }
-        if bytes < 4 && (i0 != 0 || i1 != 0) {
-            return None;
-        }
-        if let Some(Pattern::Scalar(ch)) = pattern
-            && !bytes.is_multiple_of(ch.len_utf8())
+        let edge = bytes.min(3);
+        if bytes <= 6 {
+            // Both edges together cover the whole fragment, including any
+            // partial UTF-8 scalars. Validate overlap and unused padding too.
+            let overlap = 2 * edge - bytes;
+            if head[edge..] != [0; 3][edge..]
+                || tail[edge..] != [0; 3][edge..]
+                || head[edge - overlap..edge] != tail[..overlap]
+            {
+                return None;
+            }
+            let mut buf = [0; 6];
+            buf[..edge].copy_from_slice(&head[..edge]);
+            buf[bytes - edge..bytes].copy_from_slice(&tail[..edge]);
+            let text = core::str::from_utf8(&buf[..bytes]).ok()?;
+            if Pattern::initial(text, profile).filter(|p| p.matches(text)) != pattern {
+                return None;
+            }
+        } else if core::str::from_utf8(&head).is_err_and(|e| e.error_len().is_some())
+            || !valid_suffix(bytes, &tail)
+            || pattern.is_some_and(|p| !p.matches_edges(profile, bytes, &head, &tail))
         {
             return None;
         }

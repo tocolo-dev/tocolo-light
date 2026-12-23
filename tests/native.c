@@ -70,6 +70,20 @@ int main(void) {
     assert(tocolo_light_v3_fragment_averaged_tokens(&fj, &avg_tok) == 0);
     assert(avg_tok >= 2 && avg_tok <= 11);
 
+    /* A rejected checkpoint leaves both caller-owned state and output alone. */
+    tocolo_light_v3_stream broken = snap;
+    broken.bytes[39] = 0xff;
+    tocolo_light_v3_stream original = broken;
+    uint64_t untouched = 1234;
+    assert(tocolo_light_v3_stream_push(&broken, (const uint8_t *)"!", 1, &untouched)
+           == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(untouched == 1234 && memcmp(&original, &broken, sizeof(broken)) == 0);
+    tocolo_light_v3_fragment inconsistent = f2;
+    inconsistent.bytes[49] ^= 1; /* first and last three bytes overlap */
+    assert(tocolo_light_v3_fragment_tokens(&inconsistent, &untouched)
+           == TOCOLO_LIGHT_INVALID_BUFFER);
+    assert(untouched == 1234);
+
     /* O(1) stream resume checks. */
     tocolo_light_v3_stream rst = {{0}};
     assert(tocolo_light_v3_stream_resume(id, NULL, 0, 1, &rst) == TOCOLO_LIGHT_INVALID_BUFFER);

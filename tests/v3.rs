@@ -2240,3 +2240,105 @@ fn batches_borrow_each_input_once_across_all_passes() {
         }
     }
 }
+
+#[test]
+fn snapshots_reject_contradictions_without_rejecting_split_scalars() {
+    for idx in 0..=v3::UNIVERSAL_INDEX {
+        let profile = Profile::from_index(idx).unwrap();
+        for text in [
+            "",
+            "a",
+            "\0",
+            "ab",
+            "00",
+            "12",
+            "22222",
+            "09 ",
+            "abc",
+            "abcd",
+            "é",
+            "中",
+            "🚀",
+            "éé",
+            "ééé",
+            "中中中",
+            "🚀🚀",
+            "a🚀",
+            "🚀a",
+            "a🚀b",
+            "🚀🦋",
+            "é👩‍💻︎x",
+        ] {
+            for (split, _) in text.char_indices().chain([(text.len(), '\0')]) {
+                let (left, right) = text.split_at(split);
+                let f = Fragment::from_profile(profile, left)
+                    .join(Fragment::from_profile(profile, right))
+                    .unwrap();
+                assert_eq!(Fragment::from_raw(f.to_raw()).unwrap().to_raw(), f.to_raw());
+                let mut plain = Stream::from_profile(profile);
+                plain.push(left).unwrap();
+                let resumed =
+                    Stream::resume_from_profile(profile, left, left.len() as u64).unwrap();
+                for mut state in [plain, resumed] {
+                    assert_eq!(
+                        Stream::from_raw(state.to_raw()).unwrap().to_raw(),
+                        state.to_raw()
+                    );
+                    state.push(right).unwrap();
+                    assert_eq!(
+                        Stream::from_raw(state.to_raw()).unwrap().to_raw(),
+                        state.to_raw()
+                    );
+                }
+            }
+        }
+    }
+    let mut invalid = Vec::new();
+    let mut seeded = Stream::resume_universal("a", 1).unwrap().to_raw();
+    seeded[24..32].fill(0);
+    invalid.push(("seed flag without prefix", seeded));
+    let mut fractional = Stream::resume_universal("ab", 1).unwrap().to_raw();
+    fractional[0] = 65;
+    invalid.push(("fractional prefix count", fractional));
+    for (name, text, position, byte) in [
+        ("padding", "a", 37, 0),
+        ("UTF-8", "ab", 39, 0xff),
+        ("repeated ASCII", "aaaa", 38, b'x'),
+        ("digits", "1234", 39, b'!'),
+        ("scalar", "🚀🚀", 39, 0x81),
+        ("partial code point", "ab🚀", 39, 0xc3),
+    ] {
+        let mut state = Stream::universal();
+        state.push(text).unwrap();
+        let mut raw = state.to_raw();
+        raw[position] = byte;
+        invalid.push((name, raw));
+    }
+    let accepted = invalid
+        .iter()
+        .filter(|(_, raw)| Stream::from_raw(*raw).is_some())
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    assert!(
+        accepted.is_empty(),
+        "accepted invalid stream(s) {accepted:?}"
+    );
+    for (name, text, position, byte) in [
+        ("padding", "a", 47, b'!'),
+        ("suffix padding", "ab", 51, 9),
+        ("overlap", "abcde", 49, b'!'),
+        ("UTF-8", "a🚀b", 51, 0xff),
+        ("repeated ASCII", "aaaaaaa", 47, b'x'),
+        ("digits", "1234567", 51, b'!'),
+        ("scalar", "🚀🚀", 51, 0x81),
+        ("invalid head", "anything", 46, 0x80),
+        ("partial code point", "hello there", 51, 0xc3),
+    ] {
+        let mut raw = Fragment::universal(text).to_raw();
+        raw[position] = byte;
+        assert!(
+            Fragment::from_raw(raw).is_none(),
+            "accepted {name} in {text:?}"
+        );
+    }
+}
