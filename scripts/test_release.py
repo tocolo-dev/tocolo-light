@@ -1,6 +1,7 @@
 """Negative and positive release guard tests. All assets here are local fixtures."""
 
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -9,10 +10,14 @@ from unittest.mock import patch
 
 import package
 import release_assets as release
+from test_packages import check_manylinux
 
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
+        revision = patch.dict(os.environ, GITHUB_SHA="a" * 40)
+        revision.start()
+        self.addCleanup(revision.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -25,6 +30,7 @@ class ReleaseTests(unittest.TestCase):
             for name in names:
                 content = (release.ROOT / name).read_bytes() if name in ("LICENSE", "NOTICE") else name.encode()
                 (self.source / group / name).write_bytes(content)
+            release.record(group, self.source / group)
 
     def reject(self):
         with self.assertRaises(ValueError):
@@ -38,6 +44,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(lines), 19)
         self.assertEqual(len(list(self.out.glob("*.zip"))), 4)
         self.assertEqual(len(list(self.out.glob("*.whl"))), 8)
+        self.assertFalse((self.out / release.RECEIPT).exists())
         for line in lines:
             digest, name = line.split("  ")
             self.assertEqual(hashlib.sha256((self.out / name).read_bytes()).hexdigest(), digest)
@@ -54,11 +61,12 @@ class ReleaseTests(unittest.TestCase):
 
     def test_missing_empty_wrong_version_hidden_or_duplicate(self):
         file = self.web / "tocolo-light.html"
+        original = file.read_bytes()
         file.unlink()
         self.reject()
         file.touch()
         self.reject()
-        file.write_bytes(b"demo")
+        file.write_bytes(original)
         for extra in [self.web / ".unexpected", self.web / "old.crate", self.source / "other",
                       self.source / "dist-windows-x64" / file.name]:
             extra.write_bytes(b"extra")
@@ -66,6 +74,38 @@ class ReleaseTests(unittest.TestCase):
             extra.unlink()
         (self.web / "NOTICE").write_bytes(b"stale")
         self.reject()
+
+    def test_candidate_and_transfer_integrity(self):
+        with patch.dict(os.environ, GITHUB_SHA="b" * 40):
+            self.reject()
+        with patch.dict(os.environ, GITHUB_SHA="abcdef"):
+            self.reject()
+        archive = next(self.web.glob("*.tgz"))
+        original = archive.read_bytes()
+        archive.write_bytes(b"x" * len(original))
+        self.reject()
+        archive.write_bytes(original)
+        with self.assertRaises(ValueError):
+            release.record(self.web.name, self.web)
+        receipt = self.web / release.RECEIPT
+        receipt.write_bytes((self.source / "dist-windows-x64" / release.RECEIPT).read_bytes())
+        self.reject()
+        receipt.unlink()
+        self.reject()
+
+    def test_auditwheel_must_confirm_arch_and_compatible_glibc(self):
+        for arch in ("x86_64", "aarch64"):
+            expected = "manylinux_2_28_" + arch
+            report = 'pkg.whl is consistent\nwith the following platform tag: "{}".\n'
+            check_manylinux(report.format(expected), expected)
+            check_manylinux(report.format("manylinux_2_17_" + arch), expected)
+            for bad in ("manylinux_2_29_" + arch, "linux_" + arch, "unknown"):
+                with self.assertRaises(ValueError):
+                    check_manylinux(report.format(bad) + f' requested "{expected}"', expected)
+        with self.assertRaises(ValueError):
+            check_manylinux(report.format("manylinux_2_28_aarch64"), "manylinux_2_28_x86_64")
+        with self.assertRaises(ValueError):
+            check_manylinux("incomplete report", expected)
 
     def test_swapped_producers(self):
         arm = self.source / "dist-manylinux-aarch64"

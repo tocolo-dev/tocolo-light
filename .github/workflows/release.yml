@@ -40,10 +40,6 @@ jobs:
             macos_target: "11.0"
           - name: windows-x64
             os: windows-latest
-          - name: linux-x64-native
-            os: ubuntu-latest
-          - name: linux-arm64-native
-            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_target }}
@@ -62,21 +58,18 @@ jobs:
       - name: Build native archive and Python wheels
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            python scripts/package.py --only native
-          else
-            python scripts/package.py --only python --abi3
-            python scripts/package.py --only native
-            python scripts/test_packages.py --only python --require-abi3
-          fi
+          python scripts/package.py --only python --abi3
+          python scripts/package.py --only native
+          python scripts/test_packages.py --only python --require-abi3
           python scripts/test_packages.py --only native
+          python scripts/release_assets.py --record dist-${{ matrix.name }} dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
 
-  build-manylinux-wheels:
+  build-manylinux:
     needs: check-version
     name: Build manylinux (${{ matrix.arch }})
     strategy:
@@ -102,11 +95,15 @@ jobs:
         run: |
           /opt/python/cp312-cp312/bin/python scripts/ci_tools.py manylinux-rust
           echo "$PWD/target/ci-tools/rust/bin" >> "$GITHUB_PATH"
-      - name: Build manylinux portable and abi3 wheels
+      - name: Build and test the native kit and both wheels on glibc 2.28
+        shell: bash
         run: |
-          /opt/python/cp312-cp312/bin/python scripts/package.py --only python --abi3 --platform-tag ${{ matrix.tag }}
-          /opt/python/cp312-cp312/bin/python scripts/test_packages.py --only python --require-abi3 --platform-tag ${{ matrix.tag }}
-          for wheel in dist/*.whl; do auditwheel show "$wheel"; done
+          py=/opt/python/cp312-cp312/bin/python
+          "$py" scripts/package.py --only python --abi3 --platform-tag ${{ matrix.tag }}
+          "$py" scripts/package.py --only native
+          "$py" scripts/test_packages.py --only python --require-abi3 --platform-tag ${{ matrix.tag }}
+          "$py" scripts/test_packages.py --only native
+          "$py" scripts/release_assets.py --record dist-manylinux-${{ matrix.arch }} dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-manylinux-${{ matrix.arch }}
@@ -140,6 +137,7 @@ jobs:
           cp target/package/tocolo-light-*.crate dist/
           python scripts/test_packages.py --only js
           cp LICENSE NOTICE dist/
+          python scripts/release_assets.py --record dist-web-crate dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-web-crate
@@ -148,7 +146,7 @@ jobs:
 
   verify-assets:
     name: Assemble the reviewed inventory
-    needs: [verify, build-native, build-manylinux-wheels, build-web-and-crate]
+    needs: [verify, build-native, build-manylinux, build-web-and-crate]
     runs-on: ubuntu-latest
     outputs:
       manifest: ${{ steps.inventory.outputs.manifest }}

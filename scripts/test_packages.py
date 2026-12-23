@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from package import (
     CLI, DIST, LIB, NATIVE_SOURCES, ROOT, TARGET, VERSION, host_tag,
-    require_checks, wheel_platform,
+    native_sources, require_checks, wheel_platform,
 )
 
 
@@ -60,8 +61,10 @@ def native(cwd):
             if member not in archive.namelist() or not archive.getinfo(member).file_size:
                 raise SystemExit(f"Missing or empty native archive member {member}")
         assert sorted(archive.namelist()) == sorted(required), "Unexpected or duplicate native ZIP member"
-        for name in NATIVE_SOURCES:
-            assert archive.read(name) == (ROOT / name).read_bytes(), name
+        for name, source in native_sources().items():
+            assert archive.read(name) == source.read_bytes(), f"Stale native member {name}"
+            expected_mode = 0o755 if name in ("bin/" + CLI, "lib/" + LIB) else 0o644
+            assert archive.getinfo(name).external_attr >> 16 == 0o100000 | expected_mode, name
         for member in archive.infolist():
             parts = Path(member.filename).parts
             assert not Path(member.filename).is_absolute()
@@ -74,6 +77,8 @@ def native(cwd):
             == (ROOT / "tests/contract.tsv").read_bytes()
         )
         pc_text = archive.read("lib/pkgconfig/tocolo-light.pc").decode("utf-8")
+        template = (ROOT / "packaging/tocolo-light.pc.in").read_text(encoding="utf-8")
+        assert pc_text == template.replace("@VERSION@", VERSION), "Stale pkg-config file"
         assert f"Version: {VERSION}" in pc_text and "@VERSION@" not in pc_text
         cmake_text = archive.read("lib/cmake/TocoloLight/TocoloLightConfig.cmake").decode("utf-8")
         assert "TocoloLight::tocolo_light" in cmake_text and LIB in cmake_text
@@ -153,6 +158,10 @@ def verify_wheel(path, backend):
             ext = "_accelerator.pyd" if sys.platform == "win32" else "_accelerator.abi3.so"
             expected.add("tocolo_light/" + ext)
         assert sorted(archive.namelist()) == sorted(expected)
+        for name in ("__init__.py", "py.typed"):
+            source = ROOT / "bindings/python/tocolo_light" / name
+            assert archive.read("tocolo_light/" + name) == source.read_bytes(), f"Stale {name}"
+        assert archive.read("tocolo_light/" + LIB) == (TARGET / "release" / LIB).read_bytes(), "Stale library"
         assert f"Tag: {tag}" in archive.read(f"{info}/WHEEL").decode().splitlines()
         metadata = archive.read(f"{info}/METADATA").decode()
         assert f"Version: {VERSION}" in metadata.splitlines()
@@ -171,30 +180,53 @@ def verify_wheel(path, backend):
             assert digest == "sha256=" + encoded and size == str(len(data)), name
 
 
+def check_manylinux(report, tag):
+    # A successful 'auditwheel show' also prints reports for wheels that
+    # require a newer libc or that only qualify for a generic Linux tag.
+    match = re.search(r'is consistent with the following platform tag: "([^"]+)"', " ".join(report.split()))
+    found = match and re.fullmatch(r"manylinux_2_(\d+)_(x86_64|aarch64)", match[1])
+    if not found or int(found[1]) > 28 or tag != f"manylinux_2_28_{found[2]}":
+        raise ValueError(f"auditwheel did not establish compatibility with {tag}")
+
+
 def verify_web(tarball):
+    src = ROOT / "bindings/js"
+    engine = (src / "engine.js").read_text(encoding="utf-8")
+    esm = (src / "browser.js").read_text(encoding="utf-8")
+    cjs = (src / "node.cjs").read_text(encoding="utf-8")
     html = (DIST / "tocolo-light.html").read_text(encoding="utf-8")
     notices = {name: (ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")}
     with tarfile.open(tarball) as archive:
-        manifest = json.loads((ROOT / "bindings/js/package.json").read_text(encoding="utf-8"))
+        manifest = json.loads((src / "package.json").read_text(encoding="utf-8"))
+        assert json.loads(archive.extractfile("package/package.json").read()) == manifest
         expected = ["package.json", "LICENSE", "README.md", *manifest["files"]]
         assert sorted(archive.getnames()) == sorted("package/" + name for name in expected)
         assert all(member.isfile() for member in archive)
         for name, data in notices.items():
             assert archive.extractfile("package/" + name).read() == data
             assert escape(data.decode().replace("\r\n", "\n"), quote=False) in html
-        assert archive.extractfile("package/README.md").read() == (ROOT / "bindings/js/README.md").read_bytes()
+        assert archive.extractfile("package/README.md").read() == (src / "README.md").read_bytes()
         for entry, suffix, limit in (("index", "", 8), ("universal", "-universal", 1)):
+            types = (src / f"{entry}.d.ts").read_bytes()
+            for ext in ("ts", "cts"):
+                assert archive.extractfile(f"package/{entry}.d.{ext}").read() == types, entry
             wasm = DIST / f"tocolo-light{suffix}-{VERSION}.wasm"
             data = wasm.read_bytes()
             assert data.startswith(b"\0asm\x01\0\0\0") and len(data) < limit * 1024**2, wasm
             assert all(payload in data for payload in notices.values()), wasm
             if suffix:
                 assert len(gzip.compress(data, 9)) < 1024**2
-            embedded = base64.b64encode(data)
-            loader = archive.extractfile(f"package/{entry}.js").read()
+            embedded = base64.b64encode(data).decode("ascii")
+            loader = archive.extractfile(f"package/{entry}.js").read().decode().replace("\r\n", "\n")
+            common = archive.extractfile(f"package/{entry}.cjs").read().decode().replace("\r\n", "\n")
+            expected_esm = esm.replace("__TOCOLO_LIGHT_WASM__", embedded) + engine
+            expected_cjs = cjs.replace('"index.js"', f'"{entry}.js"') + engine
+            assert loader.startswith(expected_esm + "\nexport "), f"Stale {entry}.js"
+            assert common.startswith(expected_cjs + "\nmodule.exports = "), f"Stale {entry}.cjs"
             assert loader.count(embedded) == 1, f"Wasm payload mismatch in {entry}.js"
             if not suffix:
-                assert html.count(embedded.decode("ascii")) == 1, "Playground Wasm payload mismatch"
+                assert expected_esm in html, "Stale playground engine"
+                assert html.count(embedded) == 1, "Playground Wasm payload mismatch"
 
 
 def main():
@@ -241,6 +273,10 @@ def main():
             candidates.mkdir()
             for path, backend in wheels:
                 verify_wheel(path, backend)
+                if wheel_tag.startswith("manylinux_"):
+                    report = subprocess.check_output(["auditwheel", "show", path], text=True, stderr=subprocess.STDOUT)
+                    print(report, flush=True)
+                    check_manylinux(report, wheel_tag)
                 shutil.copyfile(path, candidates / path.name)
                 # Install the portable archive directly, then let pip choose the
                 # best compatible candidate through the documented local command.

@@ -239,8 +239,7 @@ Description-Content-Type: text/markdown
     return path
 
 
-def native():
-    path = DIST / f"tocolo-light-{VERSION}-{host_tag()}.zip"
+def native_sources():
     sources = {name: ROOT / name for name in NATIVE_SOURCES}
     sources.update({
         "bin/" + CLI: TARGET / "release" / CLI,
@@ -251,6 +250,12 @@ def native():
     })
     if sys.platform == "win32":
         sources["lib/tocolo_light.dll.lib"] = TARGET / "release/tocolo_light.dll.lib"
+    return sources
+
+
+def native():
+    path = DIST / f"tocolo-light-{VERSION}-{host_tag()}.zip"
+    sources = native_sources()
     pc = ROOT / "packaging/tocolo-light.pc.in"
     for file in [*sources.values(), pc]:
         if (not file.is_file() or not file.stat().st_size or file.is_symlink()

@@ -100,14 +100,15 @@ widths under `target/check/`.
   generated headers, markdown links, packaging and language bindings. The
   offline Chromium job tests both npm modules, the playground and the site.
 - [Release](../.github/workflows/release.yml) runs CI, checks package versions
-  and assembles an inventory from seven build jobs. **Use manual dispatch on
+  and assembles an inventory from five build jobs. **Use manual dispatch on
   the exact candidate commit to rehearse.** It retains the `checked-release`
   artifact and creates no release, tag, registry entry or Pages deployment.
 - Inspect the four native archives, eight wheels, crate, npm tarball, two
   Wasm modules, HTML file, license and notice. Confirm the 19 SHA-256 entries
   against the files in `checked-release` and retain the digest of the manifest.
   The packaging tests verify the installed README examples, wheel records,
-  source allowlist and equality of loose and embedded Wasm payloads.
+  native library and header bytes, JavaScript engine and types, Python
+  source and equality of loose and embedded Wasm payloads.
 - A pushed version tag must match the package versions. Only the final
   tag job has write access. It verifies the manifest and files again before
   creating a draft. Review the draft and its checksums separately. Registry
@@ -117,14 +118,24 @@ widths under `target/check/`.
   the selected ref. Keep this separate from a release rehearsal.
 
 Review action revisions, image digests and the hashes in
-[`ci_tools.py`](../scripts/ci_tools.py) when upgrading tools. The Linux wheel
-builder uses the pinned glibc 2.28 images, verifies each Rust component,
-runs the installed wheels and runs `auditwheel show`. The explicit
-`--platform-tag` option accepts the host or a matching manylinux builder.
-A tag alone cannot establish binary compatibility.
+[`ci_tools.py`](../scripts/ci_tools.py) when upgrading tools. Each Linux
+builder uses a pinned glibc 2.28 image and verifies each Rust component.
+The native ZIP and both wheels on each architecture share one tested
+library. The explicit `--platform-tag` option accepts the host or a matching
+manylinux builder. For a manylinux target the package tests require
+`auditwheel show` to confirm the architecture and a glibc baseline of
+2.28 or earlier. A tag alone cannot establish binary compatibility.
 
-To repeat the inventory check locally, unpack each original `dist-*` artifact
-into a directory with its producer name under `incoming/`, then run
+Each producer records the triggering commit, version, job name and SHA-256
+of its tested outputs in `producer.json` before upload. Assembly verifies
+these records before copying the 19 release files. The records detect
+accidental changes and mixed revisions. They travel with the files and
+provide no independent proof of origin. Keep the builders trusted.
+
+To repeat the inventory check locally, check out the candidate commit
+and unset any unrelated `GITHUB_SHA`. Unpack each original `dist-*`
+artifact including its record into a directory with its producer name
+under `incoming/`, then run
 `python3 scripts/release_assets.py --assemble incoming checked`. The output
 directory must be new. Check SHA-256 in it with `sha256sum --check SHA256SUMS.txt`
 or `shasum -a 256 --check SHA256SUMS.txt` on macOS.
