@@ -441,6 +441,82 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 	return out, nil
 }
 
+// A batch writes into the caller's result slice or accumulates a sum
+// in a fixed amount of space. Each cgo call only borrows pointer-free data.
+type tokenBatch struct {
+	estimator Estimator
+	lens      [256]C.size_t
+	buf       []byte
+	used      int
+	out       []uint64
+	sumOnly   bool
+	total     uint64
+}
+
+func newTokenBatch(e Estimator, out []uint64) *tokenBatch {
+	b := &tokenBatch{estimator: e, buf: make([]byte, 0, 8192), out: out, sumOnly: out == nil}
+	if b.sumOnly {
+		b.out = make([]uint64, len(b.lens))
+	}
+	return b
+}
+
+func (b *tokenBatch) consume(n int) {
+	if b.sumOnly {
+		for _, c := range b.out[:n] {
+			b.total = satAdd(b.total, c)
+		}
+	} else {
+		b.out = b.out[n:]
+	}
+}
+
+func (b *tokenBatch) flush() error {
+	if b.used == 0 {
+		return nil
+	}
+	var bufPtr *C.uint8_t
+	if len(b.buf) > 0 {
+		bufPtr = (*C.uint8_t)(unsafe.Pointer(&b.buf[0]))
+	}
+	status := C.tocolo_light_go_tokens_batch(
+		b.estimator.id, C.int32_t(b.estimator.mode),
+		bufPtr, &b.lens[0], C.size_t(b.used),
+		(*C.uint64_t)(unsafe.Pointer(&b.out[0])),
+	)
+	runtime.KeepAlive(b)
+	if status < 0 {
+		return errors.New("tocolo-light: invalid UTF-8 text")
+	}
+	b.consume(b.used)
+	b.used = 0
+	b.buf = b.buf[:0]
+	return nil
+}
+
+func (b *tokenBatch) add(text string) error {
+	const maxCopy = 4096
+	const maxBuf = 64 << 10
+	if b.used == len(b.lens) || len(text) > maxCopy || len(b.buf)+len(text) > maxBuf {
+		if err := b.flush(); err != nil {
+			return err
+		}
+	}
+	if len(text) > maxCopy {
+		n, err := b.estimator.Tokens(text)
+		if err != nil {
+			return err
+		}
+		b.out[0] = n
+		b.consume(1)
+		return nil
+	}
+	b.lens[b.used] = C.size_t(len(text))
+	b.buf = append(b.buf, text...)
+	b.used++
+	return nil
+}
+
 // TokensBatch estimates token counts across a slice of UTF-8 strings using
 // L2-tiled batch scheduling with a single C ABI crossing per tile.
 func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
@@ -451,66 +527,13 @@ func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
 		return []uint64{}, nil
 	}
 	out := make([]uint64, len(texts))
-	const tileCap = 256
-	const maxCopy = 4096
-	const maxBuf = 64 << 10
-	var lens [tileCap]C.size_t
-	buf := make([]byte, 0, 8192)
-	tileStart := 0
-	tileCount := 0
-	flush := func() error {
-		if tileCount == 0 {
-			return nil
+	batch := newTokenBatch(e, out)
+	for _, text := range texts {
+		if err := batch.add(text); err != nil {
+			return nil, err
 		}
-		var bufPtr *C.uint8_t
-		if len(buf) > 0 {
-			bufPtr = (*C.uint8_t)(unsafe.Pointer(&buf[0]))
-		}
-		status := C.tocolo_light_go_tokens_batch(
-			e.id,
-			C.int32_t(e.mode),
-			bufPtr,
-			&lens[0],
-			C.size_t(tileCount),
-			(*C.uint64_t)(unsafe.Pointer(&out[tileStart])),
-		)
-		runtime.KeepAlive(buf)
-		runtime.KeepAlive(&lens)
-		runtime.KeepAlive(out)
-		buf = buf[:0]
-		tileCount = 0
-		if status < 0 {
-			return errors.New("tocolo-light: invalid UTF-8 text")
-		}
-		return nil
 	}
-	for i, t := range texts {
-		if len(t) > maxCopy {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			n, err := e.Tokens(t)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = n
-			tileStart = i + 1
-			continue
-		}
-		if tileCount == tileCap || (tileCount > 0 && len(buf)+len(t) > maxBuf) {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			tileStart = i
-		}
-		if tileCount == 0 {
-			tileStart = i
-		}
-		lens[tileCount] = C.size_t(len(t))
-		buf = append(buf, t...)
-		tileCount++
-	}
-	if err := flush(); err != nil {
+	if err := batch.flush(); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -633,6 +656,27 @@ func (e Estimator) ChatOverhead() ChatOverhead {
 	}
 }
 
+// Cache common, short speaker labels. For a chat total, queue other labels
+// with the content. FitMessages needs the cost immediately for each turn.
+func (e Estimator) roleTokens(role string, cache map[string]uint64, batch *tokenBatch) (uint64, error) {
+	if len(role) <= 32 {
+		if n, ok := cache[role]; ok {
+			return n, nil
+		}
+		if len(cache) < 32 {
+			n, err := e.Tokens(role)
+			if err == nil {
+				cache[role] = n
+			}
+			return n, err
+		}
+	}
+	if batch != nil {
+		return 0, batch.add(role)
+	}
+	return e.Tokens(role)
+}
+
 // ChatTokens estimates total tokens for a slice of chat messages including framing overhead.
 func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
 	if !abiCompatible {
@@ -643,33 +687,28 @@ func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
 	}
 	oh := e.ChatOverhead()
 	roleCache := make(map[string]uint64, 4)
-	parts := make([]string, 0, len(messages))
-	var total uint64 = uint64(oh.ReplyPrimer)
+	batch := newTokenBatch(e, nil)
+	total := uint64(oh.ReplyPrimer)
 	for _, m := range messages {
-		rt, ok := roleCache[m.Role]
-		if !ok {
-			var err error
-			rt, err = e.Tokens(m.Role)
-			if err != nil {
-				return 0, err
-			}
-			roleCache[m.Role] = rt
+		rt, err := e.roleTokens(m.Role, roleCache, batch)
+		if err != nil {
+			return 0, err
 		}
 		total = satAdd(total, satAdd(uint64(oh.PerMessage), rt))
-		parts = append(parts, m.Content)
+		if err := batch.add(m.Content); err != nil {
+			return 0, err
+		}
 		if m.Name != "" {
 			total = satAdd(total, uint64(oh.PerName))
-			parts = append(parts, m.Name)
+			if err := batch.add(m.Name); err != nil {
+				return 0, err
+			}
 		}
 	}
-	counts, err := e.TokensBatch(parts)
-	if err != nil {
+	if err := batch.flush(); err != nil {
 		return 0, err
 	}
-	for _, c := range counts {
-		total = satAdd(total, c)
-	}
-	return total, nil
+	return satAdd(total, batch.total), nil
 }
 
 // ToolOverhead holds approximate tool-declaration framing tokens.
@@ -717,20 +756,20 @@ func (e Estimator) ToolsTokens(tools []Tool) (uint64, error) {
 		return 0, nil
 	}
 	oh := e.ToolOverhead()
-	parts := make([]string, 0, len(tools)*3)
-	var total uint64 = uint64(oh.Base)
+	batch := newTokenBatch(e, nil)
+	total := uint64(oh.Base)
 	for _, t := range tools {
 		total = satAdd(total, uint64(oh.PerTool))
-		parts = append(parts, t.Name, t.Description, t.ParametersJSON)
+		for _, field := range [...]string{t.Name, t.Description, t.ParametersJSON} {
+			if err := batch.add(field); err != nil {
+				return 0, err
+			}
+		}
 	}
-	counts, err := e.TokensBatch(parts)
-	if err != nil {
+	if err := batch.flush(); err != nil {
 		return 0, err
 	}
-	for _, c := range counts {
-		total = satAdd(total, c)
-	}
-	return total, nil
+	return satAdd(total, batch.total), nil
 }
 
 // FitMessages computes an O(kept) sliding-window eviction plan keeping up to keepLeading
@@ -749,14 +788,9 @@ func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading
 	oh := e.ChatOverhead()
 	roleCache := make(map[string]uint64, 4)
 	msgCost := func(m Message) (uint64, error) {
-		rt, ok := roleCache[m.Role]
-		if !ok {
-			var err error
-			rt, err = e.Tokens(m.Role)
-			if err != nil {
-				return 0, err
-			}
-			roleCache[m.Role] = rt
+		rt, err := e.roleTokens(m.Role, roleCache, nil)
+		if err != nil {
+			return 0, err
 		}
 		ct, err := e.Tokens(m.Content)
 		if err != nil {

@@ -357,20 +357,17 @@ public struct Estimator: Sendable {
         let oh = chatOverhead()
         var roleCache: [String: UInt64] = [:]
         roleCache.reserveCapacity(4)
-        var parts: [String] = []
-        parts.reserveCapacity(messages.count)
-        var total: UInt64 = UInt64(oh.replyPrimer)
+        // Swift counts each field directly. Summing as we go avoids a
+        // second copy of the field list and an array of individual results.
+        var total = UInt64(oh.replyPrimer)
         for msg in messages {
             let rt = try roleTokens(msg.role, cache: &roleCache)
             total = saturatingAdd(total, saturatingAdd(UInt64(oh.perMessage), rt))
-            parts.append(msg.content)
+            total = saturatingAdd(total, try tokens(msg.content))
             if let name = msg.name {
                 total = saturatingAdd(total, UInt64(oh.perName))
-                parts.append(name)
+                total = saturatingAdd(total, try tokens(name))
             }
-        }
-        for c in try tokensBatch(parts) {
-            total = saturatingAdd(total, c)
         }
         return total
     }
@@ -384,17 +381,12 @@ public struct Estimator: Sendable {
     public func toolsTokens(_ tools: [Tool]) throws -> UInt64 {
         if tools.isEmpty { return 0 }
         let oh = toolOverhead()
-        var parts: [String] = []
-        parts.reserveCapacity(tools.count * 3)
-        var total: UInt64 = UInt64(oh.base)
+        var total = UInt64(oh.base)
         for tool in tools {
             total = saturatingAdd(total, UInt64(oh.perTool))
-            parts.append(tool.name)
-            parts.append(tool.description)
-            parts.append(tool.parametersJSON)
-        }
-        for c in try tokensBatch(parts) {
-            total = saturatingAdd(total, c)
+            total = saturatingAdd(total, try tokens(tool.name))
+            total = saturatingAdd(total, try tokens(tool.description))
+            total = saturatingAdd(total, try tokens(tool.parametersJSON))
         }
         return total
     }

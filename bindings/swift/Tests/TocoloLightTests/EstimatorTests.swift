@@ -50,6 +50,29 @@ final class EstimatorTests: XCTestCase {
         }
     }
 
+    func testRequestFieldTotals() throws {
+        let est = try Estimator(model: "gpt-4o")
+        let chat = est.chatOverhead(), tool = est.toolOverhead()
+        var messages: [Message] = [], tools: [Tool] = []
+        var chatTotal = UInt64(chat.replyPrimer), toolTotal = UInt64(tool.base)
+        let examples = ["", "a\u{0}b", "e\u{301}", String(repeating: "文", count: 1400)]
+        for i in 0..<513 {
+            let role = String(i), content = examples[i % examples.count]
+            let name = i.isMultiple(of: 2) ? "agent" : nil
+            messages.append(Message(role: role, content: content, name: name))
+            tools.append(Tool(name: role, description: content, parametersJSON: "{}"))
+            let fields = try est.tokens(role) + est.tokens(content)
+            chatTotal += UInt64(chat.perMessage) + fields
+            if let name {
+                chatTotal += UInt64(chat.perName) + (try est.tokens(name))
+            }
+            toolTotal += UInt64(tool.perTool) + fields + (try est.tokens("{}"))
+        }
+        XCTAssertEqual(try est.chatTokens(messages), chatTotal)
+        XCTAssertEqual(try est.toolsTokens(tools), toolTotal)
+        XCTAssertEqual(try est.fitMessages(messages, maxTokens: chatTotal).keptCount, messages.count)
+    }
+
     func testUnified() throws {
         for mode in [Mode.selective, .balanced, .fast, .full, .tiny] {
             let e = try Estimator(model: "claude-modern", mode: mode)

@@ -127,6 +127,68 @@ func TestIncompatibleABI(t *testing.T) {
 	check(media.Video(1, 1, 1, DetailHigh, false))
 }
 
+func TestRequestBatchBoundaries(t *testing.T) {
+	e, err := New("gpt", Selective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(s string) uint64 {
+		n, err := e.Tokens(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	chat, tool := e.ChatOverhead(), e.ToolOverhead()
+	wantChat, wantTools := uint64(chat.ReplyPrimer), uint64(tool.Base)
+	fields := []string{"", "x", "短\x00段落", strings.Repeat("a", 4096), strings.Repeat("b", 4097)}
+	var messages []Message
+	var tools []Tool
+	var texts []string
+	for i := 0; i < 773; i++ {
+		role, text := fmt.Sprint(i), fields[i%len(fields)]
+		if i%25 == 0 {
+			role = strings.Repeat("β", 40)
+		}
+		name := "alice"
+		messages = append(messages, Message{Role: role, Content: text, Name: name})
+		tools = append(tools, Tool{Name: name, Description: text, ParametersJSON: "{}"})
+		texts = append(texts, text)
+		wantChat += uint64(chat.PerMessage+chat.PerName) + count(role) + count(text) + count(name)
+		wantTools += uint64(tool.PerTool) + count(name) + count(text) + count("{}")
+	}
+	// Force multiple count-limited and byte-limited tiles between scalar calls.
+	for i := 0; i < 520; i++ {
+		texts = append(texts, fields[3])
+	}
+	got, err := e.TokensBatch(texts)
+	if err != nil || len(got) != len(texts) {
+		t.Fatalf("batch: %v", err)
+	}
+	for i, n := range got {
+		if n != count(texts[i]) {
+			t.Fatalf("wrong result at index %d", i)
+		}
+	}
+	if n, err := e.ChatTokens(messages); err != nil || n != wantChat {
+		t.Fatalf("chat: got %d want %d, %v", n, wantChat, err)
+	}
+	if plan, err := e.FitMessages(messages, wantChat, 1); err != nil || plan.TotalTokens != wantChat || plan.DroppedCount != 0 {
+		t.Fatalf("fit: %+v, %v", plan, err)
+	}
+	if n, err := e.ToolsTokens(tools); err != nil || n != wantTools {
+		t.Fatalf("tools: got %d want %d, %v", n, wantTools, err)
+	}
+	messages[len(messages)-1].Role = "\xff"
+	tools[len(tools)-1].ParametersJSON = "\xff"
+	if n, err := e.ChatTokens(messages); err == nil || n != 0 {
+		t.Fatalf("returned partial chat count %d, %v", n, err)
+	}
+	if n, err := e.ToolsTokens(tools); err == nil || n != 0 {
+		t.Fatalf("returned partial tool count %d, %v", n, err)
+	}
+}
+
 func TestUnified(t *testing.T) {
 	for _, mode := range []Mode{Selective, Balanced, Fast, Full, Tiny} {
 		e, err := New("claude-modern", mode)
