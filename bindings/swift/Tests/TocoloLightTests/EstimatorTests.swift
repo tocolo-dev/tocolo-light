@@ -34,6 +34,22 @@ final class EstimatorTests: XCTestCase {
         XCTAssertThrowsError(try V1Estimator(model: "unknown"))
     }
 
+    func testRolesPreserveOriginalUTF8() throws {
+        let est = try Estimator(model: "gpt-4o")
+        let first = "é", second = "e\u{301}"
+        XCTAssertEqual(first, second)
+        XCTAssertFalse(first.utf8.elementsEqual(second.utf8))
+        let overhead = est.chatOverhead()
+        let expected = try est.tokens(first) + est.tokens(second)
+            + UInt64(2 * overhead.perMessage + overhead.replyPrimer)
+        for roles in [[first, second], [second, first]] {
+            let turns = roles.map { Message(role: $0, content: "") }
+            XCTAssertEqual(try est.chatTokens(turns), expected)
+            XCTAssertEqual(try est.fitMessages(turns, maxTokens: expected).totalTokens, expected)
+            XCTAssertEqual(try est.fitMessages(turns, maxTokens: expected - 1).keptCount, 1)
+        }
+    }
+
     func testUnified() throws {
         for mode in [Mode.selective, .balanced, .fast, .full, .tiny] {
             let e = try Estimator(model: "claude-modern", mode: mode)

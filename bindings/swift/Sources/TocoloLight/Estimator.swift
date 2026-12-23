@@ -340,6 +340,18 @@ public struct Estimator: Sendable {
         return ChatOverhead(perMessage: oh.per_message, perName: oh.per_name, replyPrimer: oh.reply_primer)
     }
 
+    private func roleTokens(_ role: String, cache: inout [String: UInt64]) throws -> UInt64 {
+        // String equality uses Unicode canonical equivalence. The estimator
+        // counts the original UTF-8 bytes, so only cache short ASCII roles.
+        guard role.utf8.count <= 32, role.utf8.allSatisfy({ $0 < 128 }) else {
+            return try tokens(role)
+        }
+        if let cached = cache[role] { return cached }
+        let count = try tokens(role)
+        if cache.count < 32 { cache[role] = count }
+        return count
+    }
+
     public func chatTokens(_ messages: [Message]) throws -> UInt64 {
         if messages.isEmpty { return 0 }
         let oh = chatOverhead()
@@ -349,13 +361,7 @@ public struct Estimator: Sendable {
         parts.reserveCapacity(messages.count)
         var total: UInt64 = UInt64(oh.replyPrimer)
         for msg in messages {
-            let rt: UInt64
-            if let cached = roleCache[msg.role] {
-                rt = cached
-            } else {
-                rt = try tokens(msg.role)
-                roleCache[msg.role] = rt
-            }
+            let rt = try roleTokens(msg.role, cache: &roleCache)
             total = saturatingAdd(total, saturatingAdd(UInt64(oh.perMessage), rt))
             parts.append(msg.content)
             if let name = msg.name {
@@ -405,13 +411,7 @@ public struct Estimator: Sendable {
         var roleCache: [String: UInt64] = [:]
         roleCache.reserveCapacity(4)
         func msgCost(_ msg: Message) throws -> UInt64 {
-            let rt: UInt64
-            if let cached = roleCache[msg.role] {
-                rt = cached
-            } else {
-                rt = try tokens(msg.role)
-                roleCache[msg.role] = rt
-            }
+            let rt = try roleTokens(msg.role, cache: &roleCache)
             var c = saturatingAdd(saturatingAdd(UInt64(oh.perMessage), rt), try tokens(msg.content))
             if let name = msg.name {
                 c = saturatingAdd(c, saturatingAdd(UInt64(oh.perName), try tokens(name)))
