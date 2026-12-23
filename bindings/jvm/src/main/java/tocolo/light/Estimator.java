@@ -445,24 +445,59 @@ public final class Estimator {
         return new ChatOverhead(out[0], out[1], out[2]);
     }
 
+    // A lazy message source may create each field on demand. Limit both
+    // references and UTF-16 storage retained while collecting a batch.
+    private final class FieldSum {
+        private static final int MAX_UNITS = 1 << 19;
+        private final List<String> fields = new ArrayList<>();
+        private int units;
+        private long total;
+
+        void add(String text) {
+            if (text == null || text.isEmpty()) return;
+            if (text.length() > MAX_UNITS) {
+                total = satAdd(total, tokens(text));
+                return;
+            }
+            if (text.length() > MAX_UNITS - units) flush();
+            fields.add(text);
+            units += text.length();
+            if (fields.size() == 256 || units == MAX_UNITS) flush();
+        }
+
+        long flush() {
+            if (!fields.isEmpty()) {
+                for (long count : tokensBatch(fields)) total = satAdd(total, count);
+                fields.clear();
+                units = 0;
+            }
+            return total;
+        }
+    }
+
+    private long roleTokens(String role, java.util.HashMap<String, Long> cache) {
+        if (role == null || role.isEmpty()) return 0;
+        if (role.length() > 32) return tokens(role);
+        Long known = cache.get(role);
+        if (known != null) return known;
+        long value = tokens(role);
+        if (cache.size() < 32) cache.put(role, value);
+        return value;
+    }
+
     public long chatTokens(Iterable<Message> messages) {
         Objects.requireNonNull(messages);
         ChatOverhead oh = chatOverhead();
         java.util.HashMap<String, Long> roleCache = new java.util.HashMap<>(4);
-        List<String> parts = new ArrayList<>();
+        FieldSum parts = new FieldSum();
         long total = 0;
         long count = 0;
         for (Message msg : messages) {
             Objects.requireNonNull(msg);
             count++;
-            String role = msg.role() == null ? "" : msg.role();
-            Long rt = roleCache.get(role);
-            if (rt == null) {
-                rt = tokens(role);
-                roleCache.put(role, rt);
-            }
+            long rt = roleTokens(msg.role(), roleCache);
             total = satAdd(total, satAdd(oh.perMessage(), rt));
-            parts.add(msg.content() == null ? "" : msg.content());
+            parts.add(msg.content());
             if (msg.name() != null) {
                 total = satAdd(total, oh.perName());
                 parts.add(msg.name());
@@ -470,8 +505,7 @@ public final class Estimator {
         }
         if (count == 0) return 0;
         total = satAdd(total, oh.replyPrimer());
-        for (long c : tokensBatch(parts)) total = satAdd(total, c);
-        return total;
+        return satAdd(total, parts.flush());
     }
 
     public record ToolOverhead(int base, int perTool) {}
@@ -493,19 +527,18 @@ public final class Estimator {
     public long toolsTokens(Iterable<Tool> tools) {
         Objects.requireNonNull(tools);
         ToolOverhead oh = toolOverhead();
-        List<String> parts = new ArrayList<>();
+        FieldSum parts = new FieldSum();
         long count = 0;
         for (Tool tool : tools) {
             Objects.requireNonNull(tool);
             count++;
-            parts.add(tool.name() == null ? "" : tool.name());
-            parts.add(tool.description() == null ? "" : tool.description());
-            parts.add(tool.parametersJson() == null ? "" : tool.parametersJson());
+            parts.add(tool.name());
+            parts.add(tool.description());
+            parts.add(tool.parametersJson());
         }
         if (count == 0) return 0;
         long total = satAdd(oh.base(), satMul(count, oh.perTool()));
-        for (long c : tokensBatch(parts)) total = satAdd(total, c);
-        return total;
+        return satAdd(total, parts.flush());
     }
 
     public FitPlan fitMessages(List<Message> messages, long maxTokens, int keepLeading) {
@@ -520,8 +553,10 @@ public final class Estimator {
         long primer = oh.replyPrimer();
         long total = 0;
         int keptLeading = 0;
+        // Walk each end once, including when the caller supplied a linked list.
+        var front = messages.listIterator();
         for (int i = 0; i < pinned; i++) {
-            long cost = messageCost(messages.get(i), oh, roleCache);
+            long cost = messageCost(front.next(), oh, roleCache);
             long base = keptLeading == 0 ? primer : total;
             if (base > maxTokens || cost > maxTokens - base) break;
             total = base + cost;
@@ -529,8 +564,9 @@ public final class Estimator {
         }
         int dropEnd = n;
         if (keptLeading == pinned) {
+            var back = messages.listIterator(n);
             for (int idx = n - 1; idx >= pinned; idx--) {
-                long cost = messageCost(messages.get(idx), oh, roleCache);
+                long cost = messageCost(back.previous(), oh, roleCache);
                 long base = total == 0 ? primer : total;
                 if (base > maxTokens || cost > maxTokens - base) break;
                 total = base + cost;
@@ -544,12 +580,7 @@ public final class Estimator {
 
     private long messageCost(Message msg, ChatOverhead oh, java.util.HashMap<String, Long> roleCache) {
         Objects.requireNonNull(msg);
-        String role = msg.role() == null ? "" : msg.role();
-        Long rt = roleCache.get(role);
-        if (rt == null) {
-            rt = tokens(role);
-            roleCache.put(role, rt);
-        }
+        long rt = roleTokens(msg.role(), roleCache);
         long c = satAdd(satAdd(oh.perMessage(), rt), tokens(msg.content() == null ? "" : msg.content()));
         if (msg.name() != null) c = satAdd(c, satAdd(oh.perName(), tokens(msg.name())));
         return c;

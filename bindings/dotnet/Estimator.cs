@@ -307,25 +307,65 @@ public sealed class Estimator
         return new ChatOverhead(oh.PerMessage, oh.PerName, oh.ReplyPrimer);
     }
 
+    // Bound the references and UTF-16 storage retained from lazy inputs.
+    private sealed class FieldSum(Estimator estimator)
+    {
+        private const int MaxUnits = 1 << 19;
+        private readonly List<string> _fields = new();
+        private int _units;
+        private ulong _total;
+
+        public void Add(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (text.Length > MaxUnits)
+            {
+                _total = SaturatingAdd(_total, estimator.Tokens(text));
+                return;
+            }
+            if (text.Length > MaxUnits - _units) Flush();
+            _fields.Add(text);
+            _units += text.Length;
+            if (_fields.Count == 256 || _units == MaxUnits) Flush();
+        }
+
+        public ulong Flush()
+        {
+            if (_fields.Count > 0)
+            {
+                foreach (ulong count in estimator.TokensBatch(_fields))
+                    _total = SaturatingAdd(_total, count);
+                _fields.Clear();
+                _units = 0;
+            }
+            return _total;
+        }
+    }
+
+    private ulong RoleTokens(string? role, Dictionary<string, ulong> cache)
+    {
+        if (string.IsNullOrEmpty(role)) return 0;
+        if (role.Length > 32) return Tokens(role);
+        if (cache.TryGetValue(role, out ulong known)) return known;
+        ulong count = Tokens(role);
+        if (cache.Count < 32) cache.Add(role, count);
+        return count;
+    }
+
     public ulong ChatTokens(IEnumerable<Message> messages)
     {
         ArgumentNullException.ThrowIfNull(messages);
         var oh = ChatOverhead();
         var roleCache = new Dictionary<string, ulong>(4);
-        var parts = new List<string>();
+        var parts = new FieldSum(this);
         ulong total = 0;
         ulong count = 0;
         foreach (var msg in messages)
         {
             count++;
-            string role = msg.Role ?? "";
-            if (!roleCache.TryGetValue(role, out ulong rt))
-            {
-                rt = Tokens(role);
-                roleCache[role] = rt;
-            }
+            ulong rt = RoleTokens(msg.Role, roleCache);
             total = SaturatingAdd(total, SaturatingAdd(oh.PerMessage, rt));
-            parts.Add(msg.Content ?? "");
+            parts.Add(msg.Content);
             if (msg.Name is not null)
             {
                 total = SaturatingAdd(total, oh.PerName);
@@ -334,8 +374,7 @@ public sealed class Estimator
         }
         if (count == 0) return 0;
         total = SaturatingAdd(total, oh.ReplyPrimer);
-        foreach (ulong c in TokensBatch(parts)) total = SaturatingAdd(total, c);
-        return total;
+        return SaturatingAdd(total, parts.Flush());
     }
 
     public ToolOverhead ToolOverhead()
@@ -349,19 +388,18 @@ public sealed class Estimator
     {
         ArgumentNullException.ThrowIfNull(tools);
         var oh = ToolOverhead();
-        var parts = new List<string>();
+        var parts = new FieldSum(this);
         ulong count = 0;
         foreach (var tool in tools)
         {
             count++;
-            parts.Add(tool.Name ?? "");
-            parts.Add(tool.Description ?? "");
-            parts.Add(tool.ParametersJson ?? "");
+            parts.Add(tool.Name);
+            parts.Add(tool.Description);
+            parts.Add(tool.ParametersJson);
         }
         if (count == 0) return 0;
         ulong total = SaturatingAdd(oh.Base, SaturatingMul(count, oh.PerTool));
-        foreach (ulong c in TokensBatch(parts)) total = SaturatingAdd(total, c);
-        return total;
+        return SaturatingAdd(total, parts.Flush());
     }
 
     public FitPlan FitMessages(IReadOnlyList<Message> messages, ulong maxTokens, int keepLeading = 1)
@@ -374,12 +412,7 @@ public sealed class Estimator
         var roleCache = new Dictionary<string, ulong>(4);
         ulong MsgCost(Message msg)
         {
-            string role = msg.Role ?? "";
-            if (!roleCache.TryGetValue(role, out ulong rt))
-            {
-                rt = Tokens(role);
-                roleCache[role] = rt;
-            }
+            ulong rt = RoleTokens(msg.Role, roleCache);
             ulong c = SaturatingAdd(SaturatingAdd(oh.PerMessage, rt), Tokens(msg.Content ?? ""));
             if (msg.Name is not null) c = SaturatingAdd(c, SaturatingAdd(oh.PerName, Tokens(msg.Name)));
             return c;

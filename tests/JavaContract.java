@@ -100,6 +100,29 @@ public final class JavaContract {
         check(est.toolsTokens(java.util.List.of()) == 0);
         check(est.toolsTokens(java.util.List.of(
             new Estimator.Tool("get_weather", "Get weather", "{\"type\":\"object\"}"))) > 20);
+        // Exercise both the item and UTF-16 limits without materializing the source.
+        var overhead = est.chatOverhead();
+        for (String field : java.util.List.of("small", "a".repeat(1 << 17), "b".repeat(524289))) {
+            int copies = field.length() < 10 ? 321 : 7;
+            long body = est.tokens(field);
+            long chat = overhead.perMessage() + est.tokens("user") + body + overhead.perName() + est.tokens("x");
+            long tool = toh.perTool() + est.tokens("x") + body + est.tokens("{}");
+            check(est.chatTokens(() -> java.util.stream.IntStream.range(0, copies)
+                .mapToObj(i -> new Estimator.Message("user", field, "x")).iterator())
+                == overhead.replyPrimer() + chat * copies);
+            check(est.toolsTokens(() -> java.util.stream.IntStream.range(0, copies)
+                .mapToObj(i -> new Estimator.Tool("x", field, "{}")).iterator())
+                == toh.base() + tool * copies);
+        }
+        String badField = "\ud800" + "x".repeat((1 << 19) - 1);
+        invalid(() -> est.chatTokens(() -> java.util.stream.IntStream.range(0, 2).mapToObj(i -> {
+            if (i != 0) throw new AssertionError("Read past an invalid full batch");
+            return new Estimator.Message("user", badField);
+        }).iterator()));
+        invalid(() -> est.toolsTokens(() -> java.util.stream.IntStream.range(0, 2).mapToObj(i -> {
+            if (i != 0) throw new AssertionError("Read past an invalid full batch");
+            return new Estimator.Tool("", badField);
+        }).iterator()));
         var fitMsgs = java.util.List.of(
             new Estimator.Message("system", "Be concise."),
             new Estimator.Message("user", "Old message one with extra words."),
@@ -109,6 +132,7 @@ public final class JavaContract {
         long pairBudget = est.chatTokens(java.util.List.of(fitMsgs.get(0), fitMsgs.get(3))) + 1;
         var fp = est.fitMessages(fitMsgs, pairBudget, 1);
         check(fp.keptLeading() == 1 && fp.droppedCount() == 2 && fp.keptCount() == 2);
+        check(fp.equals(est.fitMessages(new java.util.LinkedList<>(fitMsgs), pairBudget, 1)));
         // Null role / null content (OpenAI tool-call assistant messages) must not NPE
         var nullMsg = java.util.List.of(new Estimator.Message("assistant", null));
         check(est.chatTokens(nullMsg) == est.chatTokens(java.util.List.of(new Estimator.Message("assistant", ""))));

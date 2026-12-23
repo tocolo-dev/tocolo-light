@@ -80,6 +80,25 @@ var toh = est.ToolOverhead();
 Check(toh.Base == 12 && toh.PerTool == 8);
 Check(est.ToolsTokens(Array.Empty<Tool>()) == 0);
 Check(est.ToolsTokens(new[] { new Tool("get_weather", "Get weather", "{\"type\":\"object\"}") }) > 20);
+var overhead = est.ChatOverhead();
+foreach (string field in new[] { "small", new string('a', 1 << 17), new string('b', 524289) })
+{
+    int copies = field.Length < 10 ? 321 : 7;
+    ulong body = est.Tokens(field);
+    ulong chat = overhead.PerMessage + est.Tokens("user") + body + overhead.PerName + est.Tokens("x");
+    ulong tool = toh.PerTool + est.Tokens("x") + body + est.Tokens("{}");
+    Check(est.ChatTokens(Enumerable.Range(0, copies).Select(i => new Message("user", field, "x")))
+          == overhead.ReplyPrimer + chat * (ulong)copies);
+    Check(est.ToolsTokens(Enumerable.Range(0, copies).Select(i => new Tool("x", field, "{}")))
+          == toh.Base + tool * (ulong)copies);
+}
+static IEnumerable<string> InvalidFields()
+{
+    yield return "\ud800" + new string('x', (1 << 19) - 1);
+    throw new Exception("Read past an invalid full batch");
+}
+Invalid(() => est.ChatTokens(InvalidFields().Select(s => new Message("user", s))));
+Invalid(() => est.ToolsTokens(InvalidFields().Select(s => new Tool("", s))));
 var fitMsgs = new[]
 {
     new Message("system", "Be concise."),
