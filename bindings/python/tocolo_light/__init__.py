@@ -460,6 +460,16 @@ ChatMessage = (
 _TEXT_BLOCK_TYPES = frozenset(("text", "input_text", "output_text"))
 
 
+def _enum_index(value: object, choices: tuple[str, ...], message: str) -> int:
+    if not isinstance(value, str):
+        raise ValueError(message)
+    key = value if type(value) is str else str.__str__(value)
+    try:
+        return choices.index(key)
+    except ValueError:
+        raise ValueError(message) from None
+
+
 def _is_text_block(kind: object) -> bool:
     return kind is None or (
         isinstance(kind, str) and str.__str__(kind) in _TEXT_BLOCK_TYPES
@@ -536,8 +546,9 @@ class Estimator:
             raise TypeError("model must be a string")
         if not isinstance(strict, bool):
             raise TypeError("strict must be a bool")
-        if mode not in _MODES:
-            raise ValueError("mode must be selective, balanced, fast, full or tiny")
+        mode_id = _enum_index(
+            mode, _MODES, "mode must be selective, balanced, fast, full or tiny"
+        )
         if _accelerator is None and not hasattr(_lib, "tocolo_light_v3_estimate"):
             raise RuntimeError("Loaded native library was built without v3 support")
         name = str.encode(model)
@@ -554,7 +565,7 @@ class Estimator:
         self._id = resolver(name, len(name))
         if self._id < 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
-        self._mode = _MODES.index(mode)
+        self._mode = mode_id
         namer = getattr(
             _lib, "tocolo_light_v3_profile_name", _lib.tocolo_light_v1_family_name
         )
@@ -707,9 +718,9 @@ class Estimator:
             or max_tokens < 0
         ):
             raise ValueError("max_tokens must be a non-negative integer")
-        if boundary not in _BOUNDARIES:
-            raise ValueError("boundary must be char, word, line, or paragraph")
-        b_id = _BOUNDARIES.index(boundary)
+        b_id = _enum_index(
+            boundary, _BOUNDARIES, "boundary must be char, word, line, or paragraph"
+        )
         capped_max = min(max_tokens, 0xFFFFFFFFFFFFFFFF)
         if _accelerator is not None:
             return _accelerator.prefix_v3(self._id, text, capped_max, b_id)
@@ -801,8 +812,9 @@ class Estimator:
             or overlap_tokens < 0
         ):
             raise ValueError("overlap_tokens must be a non-negative integer")
-        if boundary not in _BOUNDARIES:
-            raise ValueError("boundary must be char, word, line, or paragraph")
+        b_id = _enum_index(
+            boundary, _BOUNDARIES, "boundary must be char, word, line, or paragraph"
+        )
         if str.__len__(text) == 0:
             return
         is_ascii = str.isascii(text)
@@ -814,7 +826,6 @@ class Estimator:
             return
         max_tokens = min(max_tokens, 0xFFFFFFFFFFFFFFFF)
         overlap_tokens = min(overlap_tokens, 0xFFFFFFFFFFFFFFFF)
-        b_id = _BOUNDARIES.index(boundary)
         eff_overlap = min(overlap_tokens, max(0, max_tokens - 1))
 
         if _accelerator is not None:
@@ -1714,13 +1725,12 @@ class V1Estimator:
     def __init__(self, model: str = "o200k", mode: V1Mode = "balanced"):
         if not isinstance(model, str):
             raise TypeError("model must be a string")
-        if mode not in _V1_MODES:
-            raise ValueError("mode must be balanced, fast, full or tiny")
+        mode_id = _enum_index(mode, _V1_MODES, "mode must be balanced, fast, full or tiny")
         name = str.encode(model)
         self._id = _lib.tocolo_light_v1_resolve(name, len(name))
         if self._id < 0:
             raise ValueError(f"Unknown Tocolo Light model or family: {model!r}")
-        self._mode = _V1_MODES.index(mode)
+        self._mode = mode_id
         self._family = _lib.tocolo_light_v1_family_name(self._id).decode("ascii")
 
     @property
@@ -1787,7 +1797,13 @@ def estimate(
     strict: bool = True,
 ) -> Estimate:
     """Convenience entry point for a single unified estimate (defaults to universal)."""
-    if model == "universal" and mode == "selective" and strict is True:
+    if (
+        type(model) is str
+        and model == "universal"
+        and type(mode) is str
+        and mode == "selective"
+        and strict is True
+    ):
         return _default().estimate(text)
     return Estimator(model, mode, strict=strict).estimate(text)
 
@@ -1800,7 +1816,13 @@ def tokens(
     strict: bool = True,
 ) -> int:
     """Drop-in token count (defaults to the model-agnostic universal profile)."""
-    if model == "universal" and mode == "selective" and strict is True:
+    if (
+        type(model) is str
+        and model == "universal"
+        and type(mode) is str
+        and mode == "selective"
+        and strict is True
+    ):
         return _default().tokens(text)
     return Estimator(model, mode, strict=strict).tokens(text)
 
@@ -1813,16 +1835,22 @@ def tokens_batch(
     strict: bool = True,
 ) -> list[int]:
     """Estimate token counts for an iterable of texts in one call (defaults to universal)."""
-    if model == "universal" and mode == "selective" and strict is True:
+    if (
+        type(model) is str
+        and model == "universal"
+        and type(mode) is str
+        and mode == "selective"
+        and strict is True
+    ):
         return _default().tokens_batch(texts)
     return Estimator(model, mode, strict=strict).tokens_batch(texts)
 
 
 def tokens_range(text: str | bytes, mode: Mode = "selective") -> TokenRange:
     """Estimate the (low, median, high) token range across 10 frontier families."""
-    if mode not in _MODES:
-        raise ValueError("mode must be selective, balanced, fast, full or tiny")
-    mode_id = _MODES.index(mode)
+    mode_id = _enum_index(
+        mode, _MODES, "mode must be selective, balanced, fast, full or tiny"
+    )
     if _accelerator is not None and hasattr(_accelerator, "tokens_range_v3"):
         lo, med, hi = _accelerator.tokens_range_v3(mode_id, text)
         return TokenRange(low=lo, median=med, high=hi)
@@ -1852,9 +1880,9 @@ def tokens_range_batch(
     texts: Iterable[str | bytes], mode: Mode = "selective"
 ) -> list[TokenRange]:
     """Estimate (low, median, high) frontier token ranges across an iterable in L2-tiled batches."""
-    if mode not in _MODES:
-        raise ValueError("mode must be selective, balanced, fast, full or tiny")
-    mode_id = _MODES.index(mode)
+    mode_id = _enum_index(
+        mode, _MODES, "mode must be selective, balanced, fast, full or tiny"
+    )
     if _accelerator is not None and hasattr(_accelerator, "tokens_range_batch_v3"):
         return [
             TokenRange(low=lo, median=med, high=hi)
@@ -1962,8 +1990,9 @@ class MediaEstimator:
         self, width: int, height: int, detail: Detail = "auto"
     ) -> MediaCounts:
         """Count tokens for a still image from pixel dimensions and detail mode."""
-        if detail not in _DETAILS:
-            raise ValueError("detail must be auto, low, medium, high or original")
+        detail_id = _enum_index(
+            detail, _DETAILS, "detail must be auto, low, medium, high or original"
+        )
         if (
             isinstance(width, bool)
             or isinstance(height, bool)
@@ -1977,7 +2006,7 @@ class MediaEstimator:
             raise ValueError("width and height must be u32 integers")
         out = _MediaCounts()
         status = _lib.tocolo_light_media_image(
-            self._id, width, height, _DETAILS.index(detail), _c.byref(out)
+            self._id, width, height, detail_id, _c.byref(out)
         )
         return _check_media_status(status, out)
 
@@ -2011,8 +2040,9 @@ class MediaEstimator:
         """Count tokens for a video clip from dimensions, duration in ms, detail, and soundtrack."""
         if not isinstance(soundtrack, bool):
             raise TypeError("soundtrack must be a bool")
-        if detail not in _DETAILS:
-            raise ValueError("detail must be auto, low, medium, high or original")
+        detail_id = _enum_index(
+            detail, _DETAILS, "detail must be auto, low, medium, high or original"
+        )
         if (
             isinstance(width, bool)
             or isinstance(height, bool)
@@ -2033,7 +2063,7 @@ class MediaEstimator:
             self._id,
             width,
             height,
-            _DETAILS.index(detail),
+            detail_id,
             millis,
             1 if soundtrack else 0,
             _c.byref(out),

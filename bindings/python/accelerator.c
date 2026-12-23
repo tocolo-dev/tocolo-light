@@ -375,7 +375,18 @@ static PyObject *stream_resume(PyObject *module, PyObject *const *args, Py_ssize
     if (PyBool_Check(args[2]))
         return PyErr_Format(PyExc_ValueError, "known_tokens must be a non-negative integer");
     unsigned long long known = PyLong_AsUnsignedLongLong(args[2]);
-    if (known == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+    if (known == (unsigned long long)-1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return NULL;
+        PyErr_Clear();
+        PyObject *zero = PyLong_FromLong(0);
+        if (zero == NULL) return NULL;
+        int is_neg = PyObject_RichCompareBool(args[2], zero, Py_LT);
+        Py_DECREF(zero);
+        if (is_neg < 0) return NULL;
+        if (is_neg)
+            return PyErr_Format(PyExc_ValueError, "known_tokens must be a non-negative integer");
+        return PyErr_Format(PyExc_ValueError, "Invalid prefix token count");
+    }
 
     Py_ssize_t size;
     const char *data;

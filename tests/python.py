@@ -734,4 +734,63 @@ if sys.version_info >= (3, 14) and sys.implementation.name == "cpython":
     finally:
         isolated.close()
 
+# Custom __eq__ objects and str subclasses cannot spoof defaults or enum options.
+from unittest.mock import ANY as _ANY
+
+
+class _LyingStr(str):
+    def __eq__(self, _other):
+        return True
+
+
+class _SubStr(str):
+    pass
+
+
+for bad_model in (_ANY,):
+    for fn in (light.tokens, light.estimate):
+        try:
+            fn("hello", model=bad_model)
+            raise AssertionError(f"{fn.__name__} accepted non-str model")
+        except TypeError:
+            pass
+    try:
+        light.tokens_batch(["hello"], model=bad_model)
+        raise AssertionError("tokens_batch accepted non-str model")
+    except TypeError:
+        pass
+
+_eq_sample = "fn main() { println!(\"hello world 12345\"); } // test comment\n" * 20
+assert light.tokens(_eq_sample, model=_LyingStr("gpt-4o")) == light.Estimator("gpt-4o").tokens(_eq_sample)
+assert light.estimate(_eq_sample, model=_LyingStr("gpt-4o")).family == "o200k"
+assert light.tokens_batch([_eq_sample], model=_LyingStr("gpt-4o")) == [light.Estimator("gpt-4o").tokens(_eq_sample)]
+assert light.Estimator("universal", mode=_SubStr("full")).mode == "full"
+assert light.V1Estimator("o200k", mode=_SubStr("fast")).mode == "fast"
+assert light.MediaEstimator("gpt-4o").image(512, 512, detail=_SubStr("low")).total > 0
+
+for bad_enum in (_ANY, _LyingStr("bogus")):
+    for check in (
+        lambda v=bad_enum: light.Estimator("universal", mode=v),
+        lambda v=bad_enum: light.V1Estimator("o200k", mode=v),
+        lambda v=bad_enum: light.tokens_range("hello", mode=v),
+        lambda v=bad_enum: light.tokens_range_batch(["hello"], mode=v),
+        lambda v=bad_enum: v3_o.prefix_within_tokens("hello world", 1, boundary=v),
+        lambda v=bad_enum: list(v3_o.chunks("hello world", 1, boundary=v)),
+        lambda v=bad_enum: light.MediaEstimator("gpt-4o").image(512, 512, detail=v),
+        lambda v=bad_enum: light.MediaEstimator("gpt-4o").video(512, 512, 1000, detail=v),
+    ):
+        try:
+            check()
+            raise AssertionError("enum check accepted spoofed equality")
+        except ValueError:
+            pass
+
+if light._accelerator is not None:
+    for bad_known in (-1, 1 << 80):
+        try:
+            light._accelerator.stream_resume(0, "hello", bad_known)
+            raise AssertionError("stream_resume accepted out-of-range known_tokens")
+        except ValueError:
+            pass
+
 print(f"Python {sys.version.split()[0]} {backend} OK · {len(rows)} v1 and {len(v3_rows)} v3 vectors + unified checks")
