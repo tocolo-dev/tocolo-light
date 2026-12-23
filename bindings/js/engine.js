@@ -508,7 +508,7 @@ class Estimator {
       winCap = Math.min(text.length, winCap * 4);
     }
   }
-  *chunks(text, maxTokens, options) {
+  *chunks(text, maxTokens, options, detail = null) {
     if (typeof text !== "string") throw new TypeError("Expected a string");
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
       throw new RangeError("Expected a non-negative safe integer maxTokens");
@@ -530,10 +530,11 @@ class Estimator {
     const effOverlap = Math.min(overlapTokens, Math.max(0, maxTokens - 1));
     const hasAt = typeof wasm.tocolo_light_v3_prefix_within_tokens_at_valid_utf8 === "function";
     const hasOverlap = typeof wasm.tocolo_light_v3_overlap_start_valid_utf8 === "function";
-    let pos = 0;
+    let pos = 0, previousEnd = 0;
     while (pos < totalBytes) {
       let winCap = Math.max(maxTokens * 8, 256);
       let chunkStr = "";
+      let end = 0;
       let nextPos = totalBytes;
       for (;;) {
         let winLen = Math.min(totalBytes - pos, winCap);
@@ -562,6 +563,7 @@ class Estimator {
               const lead = bytes[0];
               cut = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
             }
+            end = pos + cut;
             chunkStr = isAscii
               ? text.slice(pos, pos + cut)
               : (wasmBuf ? wasmBuf.toString("utf8", 0, cut) : decoder.decode(bytes.subarray(0, cut)));
@@ -663,8 +665,18 @@ class Estimator {
         if (!retry) break;
         winCap *= 4;
       }
+      if (detail === INTERNAL) {
+        // The bundled playground needs the actual intersection. Matching
+        // string suffixes cannot distinguish overlap from repeated content.
+        const overlapEnd = Math.min(previousEnd, end);
+        const overlapChars = overlapEnd <= pos ? 0 : isAscii ? overlapEnd - pos
+          : decoder.decode(encoded.subarray(pos, overlapEnd)).length;
+        yield { text: chunkStr, overlapChars };
+        previousEnd = end;
+      } else {
+        yield chunkStr;
+      }
       pos = nextPos;
-      yield chunkStr;
     }
   }
   stream() {

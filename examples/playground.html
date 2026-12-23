@@ -252,7 +252,7 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
           <p id="referenceHint"></p>
           <div class="budget-box">
             <div class="budget-head">
-              <label class="eyebrow" for="budgetSlider">Live truncate budget</label>
+              <label class="eyebrow" for="budgetSlider">Truncate budget · Full mode</label>
               <span id="budgetValue">64 tokens</span>
             </div>
             <input id="budgetSlider" type="range" min="1" max="256" value="64">
@@ -454,13 +454,14 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
 <script>
 const light = (() => {
   /* __ENGINE__ */
-  return {Estimator, MediaEstimator, families};
+  const previewChunks = (est, text, budget, options) => est.chunks(text, budget, options, INTERNAL);
+  return {Estimator, MediaEstimator, families, previewChunks};
 })();
 const samples = /* __SAMPLES__ */ [];
 const modes = {
   tiny:"Scores up to 512 bytes for ultra-low-latency previews.",
   fast:"Scores up to 2,048 bytes with grouped single-buffer reads.",
-  selective:"Default sweet spot: exact short-word precision (≤512 B) + L2-resident grouped sampling.",
+  selective:"Default mode. Uses short-text tables and samples longer documents.",
   balanced:"Higher-coverage stratified sampling (8–32 KiB) for heterogeneous long documents.",
   full:"Scores every byte (matches Stream and Fragment bit-for-bit)."
 };
@@ -565,8 +566,8 @@ function paintEstimate() {
       : prefix + suffix;
     byId("truncatePreview").textContent = preview;
     byId("truncateMeta").textContent = cut >= result.totalBytes
-      ? `Entire input fits within ${format(budget)} tokens (${format(result.totalBytes)} bytes).`
-      : `Truncated to ${format(cut)} of ${format(result.totalBytes)} UTF-8 bytes in a single pass.`;
+      ? `Full estimate fits within ${format(budget)} tokens (${format(result.totalBytes)} bytes).`
+      : `Fitting prefix · ${format(cut)} of ${format(result.totalBytes)} UTF-8 bytes.`;
   }
 
   for (const button of byId("samples").children)
@@ -718,16 +719,6 @@ function paintMedia() {
   }
 }
 
-function findOverlapLen(prev, curr) {
-  const maxCheck = Math.min(prev.length, curr.length);
-  for (let n = maxCheck; n > 0; n--) {
-    const lastCode = curr.charCodeAt(n - 1);
-    if (lastCode >= 0xd800 && lastCode <= 0xdbff) continue;
-    if (prev.endsWith(curr.slice(0, n))) return n;
-  }
-  return 0;
-}
-
 function paintChunks() {
   const text = safeText(input.value);
   const maxTok = Math.max(8, Number(byId("chunkMax").value) | 0);
@@ -746,18 +737,27 @@ function paintChunks() {
     return;
   }
   const t0 = performance.now();
-  const pieces = [...counter.chunks(text, maxTok, { overlapTokens: ovTok, boundary: chunkBound })];
-  const dtUs = (performance.now() - t0) * 1000;
   const fullEst = getCompareEstimator(family.value, "full");
-  let sumTok = 0;
-  const counts = pieces.map(p => { const n = fullEst.tokens(p); sumTok += n; return n; });
-  const avgTok = pieces.length ? (sumTok / pieces.length).toFixed(1) : "0";
+  const options = { overlapTokens: ovTok, boundary: chunkBound };
+  const preview = [];
+  let sumTok = 0, count = 0, partial = false;
+  // Bound work on the UI thread when a pasted document and a high overlap
+  // produce many small steps. Keep only what the page actually displays.
+  for (const piece of light.previewChunks(counter, text, maxTok, options)) {
+    if (count === 4096) {
+      partial = true;
+      break;
+    }
+    const tokens = fullEst.tokens(piece.text);
+    sumTok += tokens;
+    count++;
+    if (preview.length < 48) preview.push({ ...piece, tokens });
+  }
+  const dtUs = (performance.now() - t0) * 1000;
+  const avgTok = count ? (sumTok / count).toFixed(1) : "0";
   byId("chunkTiming").textContent = dtUs < 1000 ? `${dtUs.toFixed(1)} µs` : `${(dtUs / 1000).toFixed(2)} ms`;
-  byId("chunkSummary").textContent = `${format(pieces.length)} chunks · avg ${avgTok} tokens/chunk · split=${chunkBound}, overlap=${format(ovTok)} tok (${family.value}).`;
-  const limit = Math.min(pieces.length, 48);
-  for (let i = 0; i < limit; i++) {
-    const piece = pieces[i];
-    const ovChars = i > 0 && ovTok > 0 ? findOverlapLen(pieces[i - 1], piece) : 0;
+  byId("chunkSummary").textContent = `${partial ? "First " : ""}${format(count)} chunks · avg ${avgTok} tokens/chunk · split=${chunkBound}, overlap≤${format(ovTok)} tok (${family.value}, Full).`;
+  for (const [i, { text: piece, overlapChars: ovChars, tokens }] of preview.entries()) {
     const card = document.createElement("div");
     card.className = i % 2 === 1 ? "chunk-card alt" : "chunk-card";
     const head = document.createElement("div");
@@ -767,7 +767,7 @@ function paintChunks() {
     const meta = document.createElement("div");
     meta.className = "chunk-meta";
     const tokSpan = document.createElement("span");
-    tokSpan.textContent = `${format(counts[i])} tokens · ${format(utf8Enc.encode(piece).byteLength)} B`;
+    tokSpan.textContent = `${format(tokens)} tokens · ${format(utf8Enc.encode(piece).byteLength)} B`;
     meta.append(tokSpan);
     if (ovChars > 0) {
       const pill = document.createElement("span");
@@ -789,10 +789,12 @@ function paintChunks() {
     card.append(head, body);
     host.append(card);
   }
-  if (pieces.length > limit) {
+  if (count > preview.length) {
     const more = document.createElement("p");
     more.className = "sub-note";
-    more.textContent = `Showing first ${limit} of ${format(pieces.length)} chunks.`;
+    more.textContent = partial
+      ? `Showing ${preview.length} chunks. Statistics cover only the first ${format(count)}.`
+      : `Showing first ${preview.length} of ${format(count)} chunks.`;
     host.append(more);
   }
 }

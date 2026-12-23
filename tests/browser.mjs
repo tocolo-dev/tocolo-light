@@ -136,6 +136,19 @@ try {
   assert.ok(await page.locator("#chunkList .chunk-card").count() >= 2);
   assert.ok(await page.locator("#chunkList .ov-mark").count() >= 1);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  // Qwen3 Full counts these digits one-for-one. Repeated text matches the
+  // entire preceding piece, but only eight source positions overlap.
+  await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
+  await page.selectOption("#family", "qwen3");
+  await page.locator("#input").fill("7".repeat(640));
+  await page.getByRole("tab", {name:"Chunking Lab"}).click();
+  assert.equal(await page.locator("#chunkList .ov-mark").first().textContent(), "7".repeat(8));
+  await page.getByRole("tab", {name:"Estimate & Truncate"}).click();
+  await page.locator("#input").fill("7".repeat(200000));
+  await page.getByRole("tab", {name:"Chunking Lab"}).click();
+  assert.equal(await page.locator("#chunkList .chunk-card").count(), 48);
+  assert.match(await page.locator("#chunkSummary").textContent(), /First 4,096 chunks/);
+  assert.match(await page.locator("#chunkList .sub-note").textContent(), /only the first/);
   await page.getByRole("tab", {name:"Chat Messages"}).click();
   assert.ok(Number((await page.locator("#chatTotal").textContent()).replace(/,/g, "")) > 20);
   // Delete all chat messages -> must cleanly display 0 tokens without crashing
