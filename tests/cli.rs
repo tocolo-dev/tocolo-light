@@ -67,6 +67,22 @@ fn rejects_ambiguous_inputs() {
         vec!["--v1", "--loose", "hi"],
         vec!["--v1", "--fits", "4", "hi"],
         vec!["--v1", "--truncate", "4", "hi"],
+        vec!["--version", "--fits", "0"],
+        vec!["--fits", "0", "--help"],
+        vec!["--families", "--fits", "0", "hello"],
+        vec!["--fits", "0", "--fits", "2000", "hello"],
+        vec!["-m", "typo", "--model", "gpt-4o", "hello"],
+        vec!["--mode", "tiny", "--mode", "fast", "hello"],
+        vec![
+            "--media",
+            "image:1024x1024:high",
+            "--media",
+            "image:20x20:low",
+            "-m",
+            "gpt-4o",
+            "--fits",
+            "100",
+        ],
         vec!["--file", "LICENSE", "more"],
         vec!["two", "args"],
     ] {
@@ -75,6 +91,9 @@ fn rejects_ambiguous_inputs() {
         assert!(out.stdout.is_empty());
     }
     assert_eq!(run(&[], b"\xff").status.code(), Some(2));
+    for option in ["--help", "-V", "--version", "-h", "--families"] {
+        assert!(run(&[option], b"").status.success());
+    }
 }
 
 #[cfg(feature = "v3")]

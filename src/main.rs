@@ -42,6 +42,7 @@ Chat JSON accepts [{\"role\":\"user\",\"content\":\"...\"}] or {\"messages\":[..
 --dir recursively walks UTF-8 files (skipping .git, target, node_modules, dist, build, .venv, __pycache__).
 Without TEXT, --file, or --dir, reads all stdin including any trailing newline.
 Use -- before a literal beginning with '-'. Defaults to profile universal and mode selective.
+Use --help, --version or --families alone. Only --file and --dir take repeated values.
 --fits exits 0 when the estimate is within TOKENS, 1 when over budget, 2 on error.
 With --fits, unreadable or invalid UTF-8 files make a scan incomplete (exit 2).";
 
@@ -143,9 +144,31 @@ fn run(out: &mut io::BufWriter<CliOutput<impl Write>>) -> Result<bool, Box<dyn s
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut args = env::args_os().skip(1);
+    let arg_count = args.len();
     while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| "arguments must be UTF-8")?;
+        // A successful informational exit must never look like a budget
+        // decision. A repeated option must not replace the caller's limit,
+        // profile or media input when flags from two sources are combined.
+        let repeated = match arg.as_str() {
+            "--top" => top_n.is_some(),
+            "--chunks" => chunks_budget.is_some(),
+            "--overlap" => overlap_tokens.is_some(),
+            "--split" => split_raw.is_some(),
+            "--media" => media_spec.is_some(),
+            "--fits" => fits_budget.is_some(),
+            "--truncate" => truncate_budget.is_some(),
+            "-m" | "--model" => model.is_some(),
+            "--mode" => cli_mode.is_some(),
+            _ => false,
+        };
+        if repeated {
+            return Err(format!("supply {arg} only once").into());
+        }
         match arg.as_str() {
+            "-h" | "--help" | "-V" | "--version" | "--families" if arg_count != 1 => {
+                return Err(format!("use {arg} alone").into());
+            }
             "-h" | "--help" => {
                 writeln!(out, "{HELP}")?;
                 return Ok(true);
