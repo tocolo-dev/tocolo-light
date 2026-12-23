@@ -158,17 +158,23 @@ The C ABI preserves every `tocolo_light_v1_*` symbol untouched alongside
 
 ## Go
 
-Go 1.20+ module under `bindings/go` via cgo (`CGO_ENABLED=1`,
-`CGO_LDFLAGS=-L/abs/path/to/lib`):
+Use the Go 1.20+ module under `bindings/go` via cgo (`CGO_ENABLED=1`,
+`CGO_LDFLAGS=-L/abs/path/to/lib`). Ship the matching native library.
+A missing library or symbol can prevent the process from starting. If the
+loaded library reports an incompatible ABI, constructors and operations
+that return errors report `light.ErrIncompatibleABI`. Always check the error
+before using the result, including when calling `Fits`.
 
 ```go
 import light "tocolo-light"
 
-est, err := light.New("gpt-4o", light.Selective)
-n, err := est.Tokens("hello world")
-chat, err := est.ChatTokens([]light.Message{{Role: "user", Content: "Hi"}})
-m, err := light.NewMedia("gpt-6-astra")
-img, err := m.Image(2048, 2048, light.DetailHigh)
+func chatEstimate(text string) (uint64, error) {
+    est, err := light.New("gpt-4o", light.Selective)
+    if err != nil {
+        return 0, err
+    }
+    return est.ChatTokens([]light.Message{{Role: "user", Content: text}})
+}
 ```
 
 ## Swift

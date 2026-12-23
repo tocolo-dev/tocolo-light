@@ -73,6 +73,58 @@ func TestInvalid(t *testing.T) {
 	if _, err := (Estimator{}).Estimate("\xff"); err == nil {
 		t.Fatal("invalid UTF-8 unified")
 	}
+	if ok, err := (Estimator{}).Fits("\xff", 0); ok || err == nil {
+		t.Fatalf("invalid input accepted by Fits: %v, %v", ok, err)
+	}
+}
+
+func TestIncompatibleABI(t *testing.T) {
+	// Simulate the version probe at package initialization, before any
+	// constructors have run. Zero values must also reject native calls.
+	original := abiCompatible
+	abiCompatible = false
+	defer func() { abiCompatible = original }()
+	check := func(_ any, err error) {
+		t.Helper()
+		if err != ErrIncompatibleABI {
+			t.Fatalf("expected ErrIncompatibleABI, got %v", err)
+		}
+	}
+	check(New("gpt-4o", Selective))
+	check(NewLoose("other", Full))
+	check(NewUniversal(Full))
+	check(NewV1("gpt-4o", V1Balanced))
+	check(NewMedia("gpt-6-astra"))
+	check(TokensRange("a", Full))
+	check(TokensRangeBatch(nil, Full))
+	e, v1, media := Estimator{}, V1Estimator{}, MediaEstimator{}
+	if e.Family() != "" || v1.Family() != "" || media.Profile() != "" ||
+		e.ChatOverhead() != (ChatOverhead{}) || e.ToolOverhead() != (ToolOverhead{}) {
+		t.Fatal("unexpected metadata for incompatible ABI")
+	}
+	if ok, err := e.Fits("a", 100); ok || err != ErrIncompatibleABI {
+		t.Fatalf("incompatible ABI accepted by Fits: %v, %v", ok, err)
+	}
+	check(v1.Tokens("a"))
+	check(e.TokensBatch(nil))
+	check(e.Truncate("a", 1))
+	check(e.TruncateAt("a", 1, SplitWord))
+	check(e.Chunks("a", 1, SplitWord))
+	check(e.ChatTokens(nil))
+	check(e.ToolsTokens(nil))
+	check(e.FitMessages(nil, 1, 0))
+	check(e.Resume("a", 1))
+	s := e.Stream()
+	check(s.Tokens())
+	check(s.Push("b"))
+	check(e.Prepare("a"))
+	f := Fragment{}
+	check(f.Join(f))
+	check(f.Splice("a", f))
+	check(f.AveragedTokens())
+	check(media.Image(1, 1, DetailHigh))
+	check(media.Audio(1, 1))
+	check(media.Video(1, 1, 1, DetailHigh, false))
 }
 
 func TestUnified(t *testing.T) {

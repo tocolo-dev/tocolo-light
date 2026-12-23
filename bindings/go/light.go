@@ -1,4 +1,7 @@
 // Package light estimates raw UTF-8 token counts using the Tocolo Light C ABI.
+// If the loaded library reports an incompatible ABI, fallible operations
+// return ErrIncompatibleABI. Metadata accessors and Stream return zero values.
+// A missing shared library or missing symbols can still prevent startup.
 package light
 
 /*
@@ -53,11 +56,13 @@ import (
 	"unsafe"
 )
 
-func init() {
-	if C.tocolo_light_v1_abi_version() != 1 {
-		panic("tocolo-light: incompatible native ABI")
-	}
-}
+// ErrIncompatibleABI reports a loaded library with an unsupported ABI version.
+// Callers may disable estimation without terminating the host application.
+var ErrIncompatibleABI = errors.New("tocolo-light: incompatible native ABI")
+
+// Explicit guards also protect zero-value estimators. Do not call other native
+// functions, even for metadata, before establishing the record layouts.
+var abiCompatible = C.tocolo_light_v1_abi_version() == 1
 
 func satAdd(a, b uint64) uint64 {
 	if b > ^uint64(0)-a {
@@ -105,6 +110,9 @@ type Estimator struct {
 
 // New resolves a model, shorthand, "universal", or "auto" once for the unified engine.
 func New(model string, mode Mode) (Estimator, error) {
+	if !abiCompatible {
+		return Estimator{}, ErrIncompatibleABI
+	}
 	if mode < Balanced || mode > Selective {
 		return Estimator{}, errors.New("tocolo-light: invalid mode")
 	}
@@ -118,6 +126,9 @@ func New(model string, mode Mode) (Estimator, error) {
 
 // NewUniversal returns the model-agnostic Universal estimator.
 func NewUniversal(mode Mode) (Estimator, error) {
+	if !abiCompatible {
+		return Estimator{}, ErrIncompatibleABI
+	}
 	if mode < Balanced || mode > Selective {
 		return Estimator{}, errors.New("tocolo-light: invalid mode")
 	}
@@ -127,6 +138,9 @@ func NewUniversal(mode Mode) (Estimator, error) {
 // NewLoose flexibly resolves any UTF-8 model string via exact match, prefix
 // heuristics, and fallback to the model-agnostic Universal profile.
 func NewLoose(model string, mode Mode) (Estimator, error) {
+	if !abiCompatible {
+		return Estimator{}, ErrIncompatibleABI
+	}
 	if mode < Balanced || mode > Selective {
 		return Estimator{}, errors.New("tocolo-light: invalid mode")
 	}
@@ -163,6 +177,9 @@ type TokenRange struct {
 
 // TokensRange estimates the frontier (Low, Median, High) token range in a single pass.
 func TokensRange(text string, mode Mode) (TokenRange, error) {
+	if !abiCompatible {
+		return TokenRange{}, ErrIncompatibleABI
+	}
 	if mode < Balanced || mode > Selective {
 		return TokenRange{}, errors.New("tocolo-light: invalid mode")
 	}
@@ -179,6 +196,9 @@ func TokensRange(text string, mode Mode) (TokenRange, error) {
 // TokensRangeBatch estimates frontier (Low, Median, High) token ranges in L2-tiled
 // cgo-safe batches, staying bit-exact with calling TokensRange on each item.
 func TokensRangeBatch(texts []string, mode Mode) ([]TokenRange, error) {
+	if !abiCompatible {
+		return nil, ErrIncompatibleABI
+	}
 	if mode < Balanced || mode > Selective {
 		return nil, errors.New("tocolo-light: invalid mode")
 	}
@@ -255,10 +275,16 @@ func TokensRangeBatch(texts []string, mode Mode) ([]TokenRange, error) {
 
 // Family returns the resolved canonical profile name ("universal" or family name).
 func (e Estimator) Family() string {
+	if !abiCompatible {
+		return ""
+	}
 	return C.GoString(C.tocolo_light_v3_profile_name(e.id))
 }
 
 func (e Estimator) count(text string) (C.tocolo_light_result, error) {
+	if !abiCompatible {
+		return C.tocolo_light_result{}, ErrIncompatibleABI
+	}
 	var result C.tocolo_light_result
 	status := C.tocolo_light_v3_estimate(e.id, C.int32_t(e.mode), pointer(text),
 		C.size_t(len(text)), &result)
@@ -288,15 +314,18 @@ func (e Estimator) Estimate(text string) (Estimate, error) {
 	}, nil
 }
 
-// Fits reports whether text fits within maxTokens.
+// Fits reports whether the estimate fits within maxTokens. It returns false on error.
 func (e Estimator) Fits(text string, maxTokens uint64) (bool, error) {
 	n, err := e.Tokens(text)
-	return n <= maxTokens, err
+	return err == nil && n <= maxTokens, err
 }
 
 // PrefixWithinTokens returns the UTF-8 byte length of a Full prefix
 // fitting within maxTokens in a single O(result) pass.
 func (e Estimator) PrefixWithinTokens(text string, maxTokens uint64) (int, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	var cut C.uint64_t
 	status := C.tocolo_light_v3_prefix_within_tokens(e.id, pointer(text),
 		C.size_t(len(text)), C.uint64_t(maxTokens), &cut)
@@ -318,6 +347,9 @@ func (e Estimator) Truncate(text string, maxTokens uint64) (string, error) {
 
 // TruncateAt returns a valid UTF-8 prefix within maxTokens snapped to boundary.
 func (e Estimator) TruncateAt(text string, maxTokens uint64, boundary SplitBoundary) (string, error) {
+	if !abiCompatible {
+		return "", ErrIncompatibleABI
+	}
 	var cut C.uint64_t
 	status := C.tocolo_light_v3_prefix_within_tokens_at(e.id, pointer(text),
 		C.size_t(len(text)), C.uint64_t(maxTokens), C.int32_t(boundary), &cut)
@@ -335,6 +367,9 @@ func (e Estimator) Chunks(text string, maxTokens uint64, boundary SplitBoundary)
 
 // ChunksWith splits text into boundary-aware slices with optional token overlap.
 func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boundary SplitBoundary) ([]string, error) {
+	if !abiCompatible {
+		return nil, ErrIncompatibleABI
+	}
 	if boundary < SplitChar || boundary > SplitParagraph {
 		return nil, errors.New("tocolo-light: invalid split boundary")
 	}
@@ -409,6 +444,9 @@ func (e Estimator) ChunksWith(text string, maxTokens, overlapTokens uint64, boun
 // TokensBatch estimates token counts across a slice of UTF-8 strings using
 // L2-tiled batch scheduling with a single C ABI crossing per tile.
 func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
+	if !abiCompatible {
+		return nil, ErrIncompatibleABI
+	}
 	if len(texts) == 0 {
 		return []uint64{}, nil
 	}
@@ -488,6 +526,9 @@ type Stream struct {
 
 // Stream starts an append-only streaming counter for this estimator's family.
 func (e Estimator) Stream() Stream {
+	if !abiCompatible {
+		return Stream{}
+	}
 	var s Stream
 	C.tocolo_light_v3_stream_init(e.id, &s.state)
 	return s
@@ -495,6 +536,9 @@ func (e Estimator) Stream() Stream {
 
 // Resume seeds a streaming counter in O(1) time from a known raw-prefix token count.
 func (e Estimator) Resume(prefix string, knownTokens uint64) (Stream, error) {
+	if !abiCompatible {
+		return Stream{}, ErrIncompatibleABI
+	}
 	var s Stream
 	status := C.tocolo_light_v3_stream_resume(e.id, pointer(prefix), C.size_t(len(prefix)),
 		C.uint64_t(knownTokens), &s.state)
@@ -510,6 +554,9 @@ func (e Estimator) Resume(prefix string, knownTokens uint64) (Stream, error) {
 
 // Push appends a UTF-8 chunk to the stream and returns the updated token count.
 func (s *Stream) Push(chunk string) (uint64, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	if s == nil {
 		return 0, errors.New("tocolo-light: nil stream")
 	}
@@ -524,6 +571,9 @@ func (s *Stream) Push(chunk string) (uint64, error) {
 
 // Tokens returns the current Full token estimate in O(1) time.
 func (s *Stream) Tokens() (uint64, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	if s == nil {
 		return 0, errors.New("tocolo-light: nil stream")
 	}
@@ -542,6 +592,9 @@ type Fragment struct {
 
 // Prepare pre-scores a static text fragment once for O(1) associative Join.
 func (e Estimator) Prepare(text string) (Fragment, error) {
+	if !abiCompatible {
+		return Fragment{}, ErrIncompatibleABI
+	}
 	var f Fragment
 	status := C.tocolo_light_v3_fragment_prepare(e.id, pointer(text), C.size_t(len(text)), &f.state)
 	runtime.KeepAlive(text)
@@ -568,6 +621,9 @@ type Message struct {
 
 // ChatOverhead returns the approximate chat template framing overhead for this profile.
 func (e Estimator) ChatOverhead() ChatOverhead {
+	if !abiCompatible {
+		return ChatOverhead{}
+	}
 	var oh C.tocolo_light_chat_overhead
 	C.tocolo_light_v3_chat_overhead(e.id, &oh)
 	return ChatOverhead{
@@ -579,6 +635,9 @@ func (e Estimator) ChatOverhead() ChatOverhead {
 
 // ChatTokens estimates total tokens for a slice of chat messages including framing overhead.
 func (e Estimator) ChatTokens(messages []Message) (uint64, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	if len(messages) == 0 {
 		return 0, nil
 	}
@@ -638,6 +697,9 @@ type FitPlan struct {
 
 // ToolOverhead returns the approximate tool-declaration framing overhead for this profile.
 func (e Estimator) ToolOverhead() ToolOverhead {
+	if !abiCompatible {
+		return ToolOverhead{}
+	}
 	var oh C.tocolo_light_tool_overhead
 	C.tocolo_light_v3_tool_overhead(e.id, &oh)
 	return ToolOverhead{
@@ -648,6 +710,9 @@ func (e Estimator) ToolOverhead() ToolOverhead {
 
 // ToolsTokens estimates total tokens for a slice of tool declarations including framing overhead.
 func (e Estimator) ToolsTokens(tools []Tool) (uint64, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	if len(tools) == 0 {
 		return 0, nil
 	}
@@ -671,6 +736,9 @@ func (e Estimator) ToolsTokens(tools []Tool) (uint64, error) {
 // FitMessages computes an O(kept) sliding-window eviction plan keeping up to keepLeading
 // leading messages and as many newest trailing messages as fit within maxTokens.
 func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading int) (FitPlan, error) {
+	if !abiCompatible {
+		return FitPlan{}, ErrIncompatibleABI
+	}
 	if keepLeading < 0 {
 		return FitPlan{}, errors.New("tocolo-light: keepLeading must be non-negative")
 	}
@@ -758,6 +826,9 @@ func (e Estimator) FitMessages(messages []Message, maxTokens uint64, keepLeading
 
 // Join combines two fragments from the same family in O(1) time.
 func (f Fragment) Join(other Fragment) (Fragment, error) {
+	if !abiCompatible {
+		return Fragment{}, ErrIncompatibleABI
+	}
 	var out Fragment
 	status := C.tocolo_light_v3_fragment_join(&f.state, &other.state, &out.state)
 	if status == -1 {
@@ -801,6 +872,9 @@ func (f Fragment) Splice(insert string, suffix Fragment) (uint64, error) {
 
 // Tokens returns the exact Full token count for this fragment in O(1) time.
 func (f Fragment) Tokens() (uint64, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	var out C.uint64_t
 	if C.tocolo_light_v3_fragment_tokens(&f.state, &out) < 0 {
 		return 0, errors.New("tocolo-light: uninitialized or corrupt fragment state")
@@ -810,6 +884,9 @@ func (f Fragment) Tokens() (uint64, error) {
 
 // AveragedTokens returns the O(1) parity-averaged token count (eliminates odd-byte edit flicker).
 func (f Fragment) AveragedTokens() (uint64, error) {
+	if !abiCompatible {
+		return 0, ErrIncompatibleABI
+	}
 	var out C.uint64_t
 	if C.tocolo_light_v3_fragment_averaged_tokens(&f.state, &out) < 0 {
 		return 0, errors.New("tocolo-light: uninitialized or corrupt fragment state")
@@ -850,6 +927,9 @@ type V1Estimator struct {
 
 // NewV1 resolves a model or canonical family once for the legacy v1 engine.
 func NewV1(model string, mode V1Mode) (V1Estimator, error) {
+	if !abiCompatible {
+		return V1Estimator{}, ErrIncompatibleABI
+	}
 	if mode < V1Balanced || mode > V1Tiny {
 		return V1Estimator{}, errors.New("tocolo-light: invalid v1 mode")
 	}
@@ -863,10 +943,16 @@ func NewV1(model string, mode V1Mode) (V1Estimator, error) {
 
 // Family returns the resolved canonical name.
 func (e V1Estimator) Family() string {
+	if !abiCompatible {
+		return ""
+	}
 	return C.GoString(C.tocolo_light_v1_family_name(e.id))
 }
 
 func (e V1Estimator) count(text string) (C.tocolo_light_result, error) {
+	if !abiCompatible {
+		return C.tocolo_light_result{}, ErrIncompatibleABI
+	}
 	var result C.tocolo_light_result
 	status := C.tocolo_light_v1_estimate(e.id, C.int32_t(e.mode), pointer(text),
 		C.size_t(len(text)), &result)
@@ -925,6 +1011,9 @@ type MediaEstimator struct {
 
 // NewMedia resolves a specific multimodal model ID (never a text family name).
 func NewMedia(model string) (MediaEstimator, error) {
+	if !abiCompatible {
+		return MediaEstimator{}, ErrIncompatibleABI
+	}
 	id := C.tocolo_light_media_resolve(pointer(model), C.size_t(len(model)))
 	runtime.KeepAlive(model)
 	if id < 0 {
@@ -935,6 +1024,9 @@ func NewMedia(model string) (MediaEstimator, error) {
 
 // Profile returns the canonical media profile name.
 func (m MediaEstimator) Profile() string {
+	if !abiCompatible {
+		return ""
+	}
 	return C.GoString(C.tocolo_light_media_profile_name(m.id))
 }
 
@@ -955,6 +1047,9 @@ func checkMedia(status C.int32_t, out C.tocolo_light_media_counts) (MediaCounts,
 
 // Image counts tokens for a still image from pixel dimensions and detail level.
 func (m MediaEstimator) Image(width, height uint32, detail Detail) (MediaCounts, error) {
+	if !abiCompatible {
+		return MediaCounts{}, ErrIncompatibleABI
+	}
 	var out C.tocolo_light_media_counts
 	status := C.tocolo_light_media_image(m.id, C.uint32_t(width), C.uint32_t(height), C.int32_t(detail), &out)
 	return checkMedia(status, out)
@@ -962,6 +1057,9 @@ func (m MediaEstimator) Image(width, height uint32, detail Detail) (MediaCounts,
 
 // Audio counts tokens for an audio clip from PCM frame count and sample rate in Hz.
 func (m MediaEstimator) Audio(frames uint64, rate uint32) (MediaCounts, error) {
+	if !abiCompatible {
+		return MediaCounts{}, ErrIncompatibleABI
+	}
 	var out C.tocolo_light_media_counts
 	status := C.tocolo_light_media_audio(m.id, C.uint64_t(frames), C.uint32_t(rate), &out)
 	return checkMedia(status, out)
@@ -969,6 +1067,9 @@ func (m MediaEstimator) Audio(frames uint64, rate uint32) (MediaCounts, error) {
 
 // Video counts tokens for a video clip from dimensions, duration in ms, detail, and soundtrack flag.
 func (m MediaEstimator) Video(width, height uint32, millis uint64, detail Detail, soundtrack bool) (MediaCounts, error) {
+	if !abiCompatible {
+		return MediaCounts{}, ErrIncompatibleABI
+	}
 	var out C.tocolo_light_media_counts
 	var sound C.uint8_t
 	if soundtrack {
