@@ -505,7 +505,7 @@ unsafe fn prefix_at_v3(
     0
 }
 
-/// Find the UTF-8 byte offset of the longest prefix fitting within `max_tokens`,
+/// Find the UTF-8 byte offset of a prefix fitting within `max_tokens`,
 /// snapped backwards to `boundary` (`0=char`, `1=word`, `2=line`, `3=paragraph`).
 ///
 /// # Safety
@@ -621,7 +621,7 @@ pub unsafe extern "C" fn tocolo_light_v3_overlap_start_valid_utf8(
     unsafe { overlap_start_v3(id, data, len, overlap_tokens, boundary, out_bytes, true) }
 }
 
-/// Find the UTF-8 byte offset of the longest prefix fitting within `max_tokens`
+/// Find the UTF-8 byte offset of a prefix fitting within `max_tokens`
 /// under `v3::Mode::Full` in a single O(result) pass.
 ///
 /// # Safety

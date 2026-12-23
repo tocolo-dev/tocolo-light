@@ -9,6 +9,8 @@ license = "MIT"
 [lib]
 name = "tocolo_light"
 crate-type = ["cdylib"]
+# The public crate owns the tocolo_light rustdoc output directory.
+doc = false
 
 [features]
 default = ["v3"]

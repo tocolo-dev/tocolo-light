@@ -611,6 +611,7 @@ impl Estimator {
     /// Always satisfies `self.with_mode(Mode::Full).tokens(&text[..cut]) <= max_tokens`
     /// and resolves brief right-edge sentinel dips (where adding 1–2 characters lowers
     /// the rounded count back within budget).
+    /// Because estimates can also decrease farther ahead, a longer prefix may fit.
     pub fn prefix_within_tokens(self, text: &str, max_tokens: u64) -> usize {
         self.prefix_within_tokens_inner(text, max_tokens).0
     }
@@ -923,14 +924,14 @@ impl Estimator {
         next_start.max(min_step)
     }
 
-    /// Return the longest UTF-8 prefix of `text` whose [`Mode::Full`] token
+    /// Return a UTF-8 prefix of `text` whose [`Mode::Full`] token
     /// estimate does not exceed `max_tokens`, in a single O(result) pass.
     #[inline]
     pub fn truncate(self, text: &str, max_tokens: u64) -> &str {
         &text[..self.prefix_within_tokens(text, max_tokens)]
     }
 
-    /// Return the longest UTF-8 prefix of `text` within `max_tokens`, snapped
+    /// Return a UTF-8 prefix of `text` within `max_tokens`, snapped
     /// backwards to a clean [`SplitBoundary`] when possible.
     #[inline]
     pub fn truncate_at(self, text: &str, max_tokens: u64, boundary: SplitBoundary) -> &str {

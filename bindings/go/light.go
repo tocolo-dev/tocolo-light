@@ -294,7 +294,7 @@ func (e Estimator) Fits(text string, maxTokens uint64) (bool, error) {
 	return n <= maxTokens, err
 }
 
-// PrefixWithinTokens returns the UTF-8 byte length of the longest Full prefix
+// PrefixWithinTokens returns the UTF-8 byte length of a Full prefix
 // fitting within maxTokens in a single O(result) pass.
 func (e Estimator) PrefixWithinTokens(text string, maxTokens uint64) (int, error) {
 	var cut C.uint64_t
@@ -307,7 +307,7 @@ func (e Estimator) PrefixWithinTokens(text string, maxTokens uint64) (int, error
 	return int(cut), nil
 }
 
-// Truncate returns the longest valid UTF-8 prefix fitting within maxTokens.
+// Truncate returns a valid UTF-8 prefix fitting within maxTokens.
 func (e Estimator) Truncate(text string, maxTokens uint64) (string, error) {
 	cut, err := e.PrefixWithinTokens(text, maxTokens)
 	if err != nil {
@@ -316,7 +316,7 @@ func (e Estimator) Truncate(text string, maxTokens uint64) (string, error) {
 	return text[:cut], nil
 }
 
-// TruncateAt returns the longest valid UTF-8 prefix within maxTokens snapped to boundary.
+// TruncateAt returns a valid UTF-8 prefix within maxTokens snapped to boundary.
 func (e Estimator) TruncateAt(text string, maxTokens uint64, boundary SplitBoundary) (string, error) {
 	var cut C.uint64_t
 	status := C.tocolo_light_v3_prefix_within_tokens_at(e.id, pointer(text),

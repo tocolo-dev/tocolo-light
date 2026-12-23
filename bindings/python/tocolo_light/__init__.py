@@ -652,7 +652,7 @@ class Estimator:
         *,
         boundary: SplitBoundary = "char",
     ) -> int:
-        """Return UTF-8 byte offset of the longest Full prefix within max_tokens."""
+        """Return UTF-8 byte offset of a Full prefix within max_tokens."""
         if (
             isinstance(max_tokens, bool)
             or not isinstance(max_tokens, int)
@@ -713,7 +713,7 @@ class Estimator:
         *,
         boundary: SplitBoundary = "char",
     ) -> str | bytes:
-        """Return the longest UTF-8 prefix of text fitting within max_tokens."""
+        """Return a UTF-8 prefix of text fitting within max_tokens."""
         cut = self.prefix_within_tokens(text, max_tokens, boundary=boundary)
         if isinstance(text, bytes):
             if type(text) is bytes:

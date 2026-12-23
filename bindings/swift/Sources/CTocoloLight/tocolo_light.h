@@ -82,8 +82,9 @@ int32_t tocolo_light_v3_tokens_batch_valid_utf8(int32_t id, int32_t mode,
                                                 const size_t *lens,
                                                 size_t count, uint64_t *out);
 
-/* Find the UTF-8 byte length of the longest prefix whose v3 Full token estimate
+/* Find the UTF-8 byte length of a prefix whose v3 Full token estimate
    does not exceed max_tokens, in a single O(result) pass with zero allocations.
+   The bounded lookahead can miss a longer fitting prefix.
    Writes the valid UTF-8 byte offset to *out_bytes. Errors leave *out_bytes untouched. */
 int32_t tocolo_light_v3_prefix_within_tokens(int32_t id, const uint8_t *data,
                                              size_t len, uint64_t max_tokens,
