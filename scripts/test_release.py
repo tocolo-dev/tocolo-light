@@ -12,8 +12,40 @@ from unittest.mock import patch
 import package
 import release_assets as release
 import sync_check
+import test_bindings
+import verify_local
 from check_links import RELEASE, check_packaged_links
 from test_packages import check_manylinux
+
+
+class VerificationTests(unittest.TestCase):
+    def test_package_tools_in_a_clean_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clear=True):
+            root = Path(tmp)
+            with patch.object(verify_local, "ROOT", root), patch("shutil.which", return_value=None):
+                self.assertEqual(verify_local.optional_tools(), ({}, ["TypeScript", ".NET"]))
+                os.environ["DOTNET"] = str(root / "custom SDK/dotnet")
+                ts = root / "target/ci-tools/typescript-5.9.3.tgz"
+                ts.parent.mkdir(parents=True)
+                ts.touch()
+                self.assertEqual(verify_local.optional_tools(), ({"TYPESCRIPT_TGZ": str(ts)}, []))
+                override = root / "other toolchain/typescript.tgz"
+                os.environ["TYPESCRIPT_TGZ"] = str(override)
+                self.assertEqual(verify_local.optional_tools(), ({"TYPESCRIPT_TGZ": str(override.resolve())}, []))
+
+    def test_go_checks_share_one_library_path(self):
+        directory = package.ROOT / "Ada's checkout/target/release"
+        loader = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+        with patch.object(test_bindings, "RELEASE", directory), patch.object(test_bindings, "run") as run:
+            test_bindings.go(race=True)
+        self.assertEqual([cmd.args[1] for cmd in run.call_args_list], ["test", "vet", "test"])
+        self.assertIn("-race", run.call_args.args)
+        for cmd in run.call_args_list:
+            self.assertEqual(cmd.kwargs["CGO_LDFLAGS"], "")
+            self.assertEqual(cmd.kwargs["LIBRARY_PATH"], directory)
+            self.assertEqual(cmd.kwargs[loader], directory)
+            self.assertEqual(cmd.kwargs["GOWORK"], "off")
+            self.assertEqual(cmd.kwargs["GOPROXY"], "off")
 
 
 class CatalogTests(unittest.TestCase):

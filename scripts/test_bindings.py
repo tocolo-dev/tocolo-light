@@ -3,7 +3,6 @@
 import argparse
 import os
 import platform
-import shlex
 import shutil
 import subprocess
 import sys
@@ -49,16 +48,12 @@ def c():
         run(path, VECTORS) if language == "cpp" else run(path)
 
 
-def go():
-    # cgo sees a library path only at link time. Supply the dynamic loader
-    # path independently to avoid adding absolute rpaths to a consumer's code.
+def go(*, race=False):
+    # Pass the search directory separately to the compiler and loader. cgo
+    # splits CGO_LDFLAGS using its own quoting rules. A checkout containing
+    # spaces or apostrophes must still select the just-built library.
     loader = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
-    run(
-        "go",
-        "test",
-        "-count=1",
-        "-v",
-        "./...",
+    env = dict(
         cwd=ROOT / "bindings/go",
         GOCACHE=CHECK / "go-cache",
         GOWORK="off",
@@ -66,9 +61,15 @@ def go():
         GOENV="off",
         GOTOOLCHAIN="local",
         CGO_ENABLED="1",
-        CGO_LDFLAGS=shlex.quote(f"-L{RELEASE}"),
+        CGO_LDFLAGS="",
+        LIBRARY_PATH=RELEASE,
         **{loader: RELEASE},
     )
+    run("go", "test", "-count=1", "-v", "./...", **env)
+    if race:
+        print("Running go vet and go test -race", flush=True)
+        run("go", "vet", "./...", **env)
+        run("go", "test", "-count=1", "-race", "./...", **env)
 
 
 def ruby():
@@ -201,16 +202,22 @@ def main():
     require_checks()
     lanes = {fn.__name__: fn for fn in (c, go, ruby, swift, jvm, dotnet, browser)}
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--go-race", action="store_true", help="Also run go vet and go test -race")
     parser.add_argument("lanes", choices=[*lanes, "all"], nargs="+")
     args = parser.parse_args()
     selected = list(lanes) if "all" in args.lanes else args.lanes
+    if args.go_race and "go" not in selected:
+        parser.error("--go-race requires the go lane")
     CHECK.mkdir(parents=True, exist_ok=True)
     run(sys.executable, "scripts/headers.py", "--check")
     if any(lane != "browser" for lane in selected):
         cargo("--offline", "--release", "-p", "tocolo-light-native")
     for name in selected:
         print(f"Running {name} on {platform.system()} {platform.machine()}", flush=True)
-        lanes[name]()
+        if name == "go":
+            go(race=args.go_race)
+        else:
+            lanes[name]()
 
 
 if __name__ == "__main__":

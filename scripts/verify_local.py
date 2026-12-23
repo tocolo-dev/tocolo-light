@@ -14,7 +14,6 @@ from pathlib import Path
 from package import require_checks
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE = ROOT / "target/release"
 
 
 def run(cmd: list[str], *, cwd: Path = ROOT, extra_env: dict[str, str] | None = None) -> None:
@@ -30,15 +29,44 @@ def run(cmd: list[str], *, cwd: Path = ROOT, extra_env: dict[str, str] | None = 
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
+def optional_tools() -> tuple[dict[str, str], list[str]]:
+    """Use the same TypeScript and .NET inputs as the individual package checks."""
+    env = {}
+    skipped = []
+    ts = os.environ.get("TYPESCRIPT_TGZ")
+    if ts:
+        env["TYPESCRIPT_TGZ"] = str(Path(ts).resolve())
+    else:
+        for folder in (ROOT / "target/ci-tools", ROOT / "target"):
+            path = folder / "typescript-5.9.3.tgz"
+            if path.is_file():
+                env["TYPESCRIPT_TGZ"] = str(path)
+                break
+        else:
+            skipped.append("TypeScript")
+    if not (os.environ.get("DOTNET") or shutil.which("dotnet")):
+        skipped.append(".NET")
+    return env, skipped
+
+
 def main() -> None:
     require_checks()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    coverage = parser.add_mutually_exclusive_group()
+    coverage.add_argument(
         "--quick",
         action="store_true",
         help="Run Rust lints, docs, tests, and WASM checks only (skip full cross-ecosystem packaging)",
     )
+    coverage.add_argument(
+        "--require-all",
+        action="store_true",
+        help="Require TypeScript and .NET alongside all other local package checks",
+    )
     args = parser.parse_args()
+    pkg_env, skipped = optional_tools() if not args.quick else ({}, [])
+    if args.require_all and skipped:
+        parser.error("Missing " + ", ".join(skipped) + ". See docs/releasing.md for local tool settings.")
     started = time.monotonic()
 
     # 1. Hygiene, headers, markdown links, upstream catalog sync, core safety invariants
@@ -123,32 +151,16 @@ def main() -> None:
 
     # 5. Native ZIP, Python wheels (portable + abi3), npm/WASM, TypeScript
     run([sys.executable, "scripts/package.py", "--abi3"])
-    pkg_env = {}
-    if not os.environ.get("TYPESCRIPT_TGZ"):
-        for folder in (ROOT / "target/ci-tools", ROOT / "target"):
-            ts = folder / "typescript-5.9.3.tgz"
-            if ts.is_file():
-                pkg_env["TYPESCRIPT_TGZ"] = str(ts)
-                break
     run([sys.executable, "scripts/test_packages.py", "--require-abi3"], extra_env=pkg_env)
 
-    # 6. Cross-binding suite (auto-detecting optional .NET SDK)
+    # 6–7. Cross-binding suite, Go vet and uncached race tests.
     lanes = ["c", "go", "ruby", "swift", "jvm", "browser"]
-    if shutil.which("dotnet"):
+    if ".NET" not in skipped:
         lanes.append("dotnet")
     run(
-        [sys.executable, "scripts/test_bindings.py", *lanes],
+        [sys.executable, "scripts/test_bindings.py", "--go-race", *lanes],
         extra_env={"GOEXPERIMENT": "cgocheck2"},
     )
-
-    # 7. Go vet + uncached -race
-    loader = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
-    go_env = {
-        "CGO_LDFLAGS": f"-L{RELEASE} -Wl,-rpath,{RELEASE} -ltocolo_light",
-        loader: str(RELEASE),
-    }
-    run(["go", "vet", "./..."], cwd=ROOT / "bindings/go", extra_env=go_env)
-    run(["go", "test", "-count=1", "-race", "./..."], cwd=ROOT / "bindings/go", extra_env=go_env)
 
     # 8. Ruby gem + JVM jar
     run([sys.executable, "scripts/package_extra.py", "--only", "ruby"])
@@ -184,7 +196,11 @@ def main() -> None:
             "tests/native.cpp",
         ]
     )
-    print(f"\nFull local verification PASSED in {time.monotonic() - started:.1f}s")
+    elapsed = time.monotonic() - started
+    if skipped:
+        print(f"\nLocal verification PASSED in {elapsed:.1f}s. Skipped {', '.join(skipped)}.")
+    else:
+        print(f"\nFull local verification PASSED in {elapsed:.1f}s")
 
 
 if __name__ == "__main__":

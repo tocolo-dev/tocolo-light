@@ -63,13 +63,20 @@ accuracy and timing reports.
 
 ## Test installed artifacts
 
+For one complete local run on Unix, configure the tools below and run
+`python3 scripts/verify_local.py --require-all`. This checks the local
+packages including TypeScript, Go vet and race tests, and .NET. Without
+`--require-all`, the script lists missing TypeScript and .NET checks
+at the end. Upstream catalog verification still requires the optional
+metadata described above. Use the hosted rehearsal for other platforms.
+
 On a Unix build host with Python 3.11+, npm, Rust with the Wasm target,
 and a C++17 compiler, run
 
 ```sh
 python3 scripts/package.py --abi3
 TYPESCRIPT_TGZ="$PWD/target/typescript-5.9.3.tgz" python3 scripts/test_packages.py --require-abi3
-python3 scripts/test_bindings.py c go ruby swift
+python3 scripts/test_bindings.py --go-race c go ruby swift
 python3 scripts/test_bindings.py jvm dotnet browser
 python3 scripts/package_extra.py
 ```

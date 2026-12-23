@@ -19,7 +19,8 @@ Before submitting a pull request (or releasing directly from a laptop), run the 
 
 ```sh
 python3 scripts/verify_local.py --quick   # Rust lints, docs, tests, and WASM checks (~20s)
-python3 scripts/verify_local.py           # Full 9-stage cross-ecosystem verification matrix
+python3 scripts/verify_local.py           # Local checks, reporting any TypeScript or .NET skips
+python3 scripts/verify_local.py --require-all  # Include both for a release rehearsal
 ```
 
 Individual commands executed by `scripts/verify_local.py`:
@@ -34,7 +35,7 @@ cargo clippy --no-default-features --all-targets --locked --offline -- -D warnin
 cargo clippy --lib --tests --no-default-features --features universal-only --locked --offline -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --offline -p tocolo-light
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features --features universal-only --locked --offline -p tocolo-light
-RUSTFLAGS="-W missing-docs" cargo check --lib --locked --offline -p tocolo-light
+RUSTFLAGS="-D missing-docs" cargo check --lib --locked --offline -p tocolo-light
 
 cargo test --workspace --locked --offline
 cargo test --no-default-features --locked --offline
@@ -50,7 +51,7 @@ When touching the C ABI, WASM, playground, or any language binding, also run:
 ```sh
 python3 scripts/package.py --abi3
 python3 scripts/test_packages.py
-python3 scripts/test_bindings.py c go ruby swift jvm browser
+python3 scripts/test_bindings.py --go-race c go ruby swift jvm browser
 ```
 
 See [docs/releasing.md](docs/releasing.md) for optional tool environment variables (`TYPESCRIPT_TGZ`, `JNA_JAR`, `KOTLIN_HOME`, `PLAYWRIGHT_CORE`, `CHROMIUM`).
