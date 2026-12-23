@@ -1,12 +1,30 @@
 """Run against a locally installed wheel with python -I."""
 
+import ctypes
+import gc
 import json
 import sys
+import weakref
 from collections import UserDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+# Model a host application that also binds the CPython API. Importing
+# either wheel must leave the host's cached ctypes signature intact.
+if sys.implementation.name == "cpython":
+    host_utf8 = ctypes.pythonapi.PyUnicode_AsUTF8AndSize
+    saved_signature = (host_utf8.argtypes, host_utf8.restype)
+    host_utf8.argtypes = [ctypes.py_object, ctypes.POINTER(ctypes.c_ssize_t)]
+    host_utf8.restype = ctypes.c_char_p
+
 import tocolo_light as light
+
+if sys.implementation.name == "cpython":
+    assert light._utf8 is not host_utf8
+    assert host_utf8.restype is ctypes.c_char_p
+    assert host_utf8("host 🌍", None) == "host 🌍".encode()
+    host_utf8.argtypes, host_utf8.restype = saved_signature
+    assert light.tokens("host\0🌍") == light.tokens("host\0🌍".encode())
 
 
 for line in Path(__file__).with_name("chat.tsv").read_text(encoding="utf-8").splitlines():
@@ -120,6 +138,55 @@ assert v3_glm.tokens("1234567890" * 10) > 50
 batch_inputs = ["hello world", b"fn main() {}", "中文測試 🚀", ""]
 v3_o = light.Estimator("gpt-4o", "selective")
 assert v3_o.tokens_batch(batch_inputs) == [v3_o.tokens(x) for x in batch_inputs]
+
+
+class UnhashableText(str):
+    __hash__ = None
+
+
+class FoldedRole(str):
+    def __hash__(self):
+        return 1
+
+    def __eq__(self, other):
+        return True
+
+
+for role_class in (UnhashableText, FoldedRole):
+    plain = [("a", "hello"), ("several distinct role tokens", "world")]
+    custom = [
+        (role_class(role), [{"type": UnhashableText("text"), "text": body}])
+        for role, body in plain
+    ]
+    assert v3_o.chat_estimate(custom) == v3_o.chat_estimate(plain)
+    assert v3_o.fit_messages(iter(custom), 200) == v3_o.fit_messages(plain, 200)
+
+
+def large_items():
+    # One-shot document readers should release previous chunks by byte
+    # volume, even when they never reach a full 256-item batch.
+    first = UnhashableText("x " * 65536)
+    ref = weakref.ref(first)
+    yield first
+    del first
+    for _ in range(15):
+        yield "x " * 65536
+    gc.collect()
+    assert ref() is None
+    yield "end"
+
+
+if sys.implementation.name == "cpython":
+    docs = ["x " * 65536] * 16 + ["end"]
+    assert v3_o.tokens_batch(large_items()) == [v3_o.tokens(x) for x in docs]
+    assert light.tokens_range_batch(large_items()) == [light.tokens_range(x) for x in docs]
+    assert v3_o.chat_tokens(("user", x) for x in large_items()) == v3_o.chat_tokens(
+        [("user", x) for x in docs]
+    )
+    assert v3_o.tools_tokens({"name": "f", "description": x} for x in large_items()) == (
+        v3_o.tools_tokens([{"name": "f", "description": x} for x in docs])
+    )
+
 assert light.tokens_batch(batch_inputs) == [light.tokens(x) for x in batch_inputs]
 rng = light.tokens_range("hello world 中文測試 🚀")
 assert 0 < rng.low <= rng.median <= rng.high and rng.median == light.tokens("hello world 中文測試 🚀")

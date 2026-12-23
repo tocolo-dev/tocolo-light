@@ -333,7 +333,9 @@ else:
 _utf8 = None
 if _sys.implementation.name == "cpython":
     # Borrow the cached UTF-8 representation for the lifetime of the Python str.
-    _utf8 = _c.pythonapi.PyUnicode_AsUTF8AndSize
+    # Attribute lookup caches a shared ctypes function. Indexing creates a
+    # private binding so other extensions can set their own signatures.
+    _utf8 = _c.pythonapi["PyUnicode_AsUTF8AndSize"]
     _utf8.argtypes = [_c.py_object, _c.POINTER(_c.c_ssize_t)]
     _utf8.restype = _c.c_void_p
 
@@ -436,12 +438,16 @@ def _ctypes_count(
 
 _CHAT_OVERHEAD_CACHE: dict[int, tuple[int, int, int]] = {}
 _TOOL_OVERHEAD_CACHE: dict[int, tuple[int, int]] = {}
+_BATCH_BYTES = 1 << 20
 
 
-def _utf8_byte_len(val: str | bytes) -> int:
+def _utf8_byte_len(val: str | bytes, exact: bool = True) -> int:
     if isinstance(val, bytes):
         return bytes.__len__(val)
-    return str.__len__(val) if str.isascii(val) else len(str.encode(val))
+    if str.isascii(val):
+        return str.__len__(val)
+    # Use a cheap upper bound when only sizing a batch.
+    return len(str.encode(val)) if exact else 4 * str.__len__(val)
 
 
 ChatMessage = (
@@ -452,6 +458,12 @@ ChatMessage = (
 
 
 _TEXT_BLOCK_TYPES = frozenset(("text", "input_text", "output_text"))
+
+
+def _is_text_block(kind: object) -> bool:
+    return kind is None or (
+        isinstance(kind, str) and str.__str__(kind) in _TEXT_BLOCK_TYPES
+    )
 
 
 def _snapshot_turn(message: ChatMessage) -> ChatMessage:
@@ -474,7 +486,7 @@ def _snapshot_turn(message: ChatMessage) -> ChatMessage:
                 continue
             kind = part.get("type")
             block = {"type": kind}
-            if kind is None or (isinstance(kind, str) and kind in _TEXT_BLOCK_TYPES):
+            if _is_text_block(kind):
                 block["text"] = part.get("text")
             blocks.append(block)
         content = blocks
@@ -488,16 +500,14 @@ def _push_content_parts(
         return 0
     if isinstance(content, (str, bytes)):
         parts.append(content)
-        return _utf8_byte_len(content) if need_bytes else 0
+        return _utf8_byte_len(content, need_bytes)
     if isinstance(content, (list, tuple)):
         added = 0
         for block in content:
             if not (isinstance(block, dict) or isinstance(block, Mapping)):
                 raise TypeError("Expected content block mapping")
             kind = block.get("type")
-            if kind is not None and (
-                not isinstance(kind, str) or kind not in _TEXT_BLOCK_TYPES
-            ):
+            if not _is_text_block(kind):
                 continue
             txt = block.get("text")
             if txt is None:
@@ -505,8 +515,7 @@ def _push_content_parts(
             if not isinstance(txt, (str, bytes)):
                 raise TypeError("expected str or UTF-8 bytes")
             parts.append(txt)
-            if need_bytes:
-                added += _utf8_byte_len(txt)
+            added += _utf8_byte_len(txt, need_bytes)
         return added
     raise TypeError("message role and content must be str or bytes")
 
@@ -618,10 +627,11 @@ class Estimator:
         buf_out = (_c.c_uint64 * tile)()
         keep: list[object] = []
         n = 0
+        payload = 0
         all_trusted = True
 
         def flush() -> None:
-            nonlocal n, all_trusted
+            nonlocal n, all_trusted, payload
             if n == 0:
                 return
             fn = fn_valid if all_trusted else fn_batch
@@ -629,6 +639,7 @@ class Estimator:
             keep.clear()
             count = n
             n = 0
+            payload = 0
             all_trusted = True
             if status == -2:
                 raise ValueError("Expected valid UTF-8 bytes")
@@ -657,8 +668,9 @@ class Estimator:
                 all_trusted = False
             else:
                 raise TypeError("expected str or UTF-8 bytes")
+            payload += buf_lens[n]
             n += 1
-            if n == tile:
+            if n == tile or payload >= _BATCH_BYTES:
                 flush()
         flush()
         return out
@@ -1012,6 +1024,18 @@ class Estimator:
         _CHAT_OVERHEAD_CACHE[self._id] = res
         return res
 
+    def _role_cost(self, role: str | bytes, cache: dict[str, int]) -> int:
+        # A subclass can be unhashable or define equality unrelated to its
+        # UTF-8 spelling. Only reuse costs for short, built-in strings.
+        if type(role) is not str or len(role) > 32:
+            return self.tokens(role)
+        cost = cache.get(role)
+        if cost is None:
+            cost = self.tokens(role)
+            if len(cache) < 32:
+                cache[role] = cost
+        return cost
+
     def _collect_chat(
         self,
         messages: Iterable[ChatMessage],
@@ -1022,9 +1046,10 @@ class Estimator:
                 self._id, self._mode, messages, need_bytes
             )
         per_msg, per_name, primer = self.chat_overhead()
-        role_cache: dict[str | bytes, int] = {}
+        role_cache: dict[str, int] = {}
         parts: list[str | bytes] = []
-        role_tokens = 0
+        text_tokens = 0
+        payload = 0
         framing = 0
         total_bytes = 0
         count = 0
@@ -1051,12 +1076,9 @@ class Estimator:
                 raise TypeError("message role and content must be str or bytes")
             count += 1
             framing += per_msg
-            rt = role_cache.get(role)
-            if rt is None:
-                rt = self.tokens(role)
-                role_cache[role] = rt
-            role_tokens += rt
+            text_tokens += self._role_cost(role, role_cache)
             content_bytes = _push_content_parts(content, parts, need_bytes)
+            payload += content_bytes
             if need_bytes:
                 total_bytes += _utf8_byte_len(role) + content_bytes
             if name is not None:
@@ -1064,11 +1086,18 @@ class Estimator:
                     raise TypeError("message name must be str, bytes, or None")
                 framing += per_name
                 parts.append(name)
+                name_bytes = _utf8_byte_len(name, need_bytes)
+                payload += name_bytes
                 if need_bytes:
-                    total_bytes += _utf8_byte_len(name)
+                    total_bytes += name_bytes
+            if len(parts) >= 256 or payload >= _BATCH_BYTES:
+                text_tokens += sum(self.tokens_batch(parts))
+                parts.clear()
+                payload = 0
         if count > 0:
             framing += primer
-        text_tokens = role_tokens + (sum(self.tokens_batch(parts)) if parts else 0)
+        if parts:
+            text_tokens += sum(self.tokens_batch(parts))
         return text_tokens + framing, count, framing, total_bytes
 
     def chat_estimate(self, messages: Iterable[ChatMessage]) -> ChatEstimate:
@@ -1107,6 +1136,8 @@ class Estimator:
         base, per_tool = self.tool_overhead()
         parts: list[str] = []
         count = 0
+        payload = 0
+        subtotal = 0
         for item in tools:
             if not (isinstance(item, dict) or isinstance(item, Mapping)):
                 raise TypeError("Each tool must be a mapping")
@@ -1136,9 +1167,18 @@ class Estimator:
             parts.append(name)
             parts.append(desc)
             parts.append(params_str)
+            payload += (
+                _utf8_byte_len(name, False)
+                + _utf8_byte_len(desc, False)
+                + _utf8_byte_len(params_str, False)
+            )
+            if len(parts) >= 256 or payload >= _BATCH_BYTES:
+                subtotal += sum(self.tokens_batch(parts))
+                parts.clear()
+                payload = 0
         if count == 0:
             return 0
-        return base + count * per_tool + sum(self.tokens_batch(parts))
+        return base + count * per_tool + subtotal + sum(self.tokens_batch(parts))
 
     def fit_messages(
         self,
@@ -1181,7 +1221,7 @@ class Estimator:
         if n == 0:
             return FitPlan(0, 0, 0, 0, 0, 0)
         per_msg, per_name, primer = self.chat_overhead()
-        role_cache: dict[str | bytes, int] = {}
+        role_cache: dict[str, int] = {}
         tok = self.tokens
 
         def msg_cost(m) -> int:
@@ -1202,10 +1242,7 @@ class Estimator:
                 role = ""
             if not isinstance(role, (str, bytes)):
                 raise TypeError("message role and content must be str or bytes")
-            rt = role_cache.get(role)
-            if rt is None:
-                rt = tok(role)
-                role_cache[role] = rt
+            rt = self._role_cost(role, role_cache)
             c = per_msg + rt
             if isinstance(content, (str, bytes)):
                 c += tok(content)
@@ -1259,14 +1296,11 @@ class Estimator:
                     if type(role) is not str:
                         batch_ok = False
                         break
-                    rt = role_cache.get(role)
-                    if rt is None:
-                        try:
-                            rt = tok(role)
-                        except UnicodeEncodeError:
-                            batch_ok = False
-                            break
-                        role_cache[role] = rt
+                    try:
+                        rt = self._role_cost(role, role_cache)
+                    except UnicodeEncodeError:
+                        batch_ok = False
+                        break
                     base = per_msg + rt
                     fast = True
                     if content is not None:
@@ -1833,10 +1867,11 @@ def tokens_range_batch(
     buf_out = (_TokenRange * tile)()
     keep: list[object] = []
     n = 0
+    payload = 0
     all_trusted = True
 
     def flush() -> None:
-        nonlocal n, all_trusted
+        nonlocal n, all_trusted, payload
         if n == 0:
             return
         fn = fn_valid if all_trusted else fn_batch
@@ -1844,6 +1879,7 @@ def tokens_range_batch(
         keep.clear()
         count = n
         n = 0
+        payload = 0
         all_trusted = True
         if status == -2:
             raise ValueError("Expected valid UTF-8 bytes")
@@ -1869,8 +1905,9 @@ def tokens_range_batch(
             buf_lens[n] = bytes.__len__(raw)
             if not isinstance(item, str):
                 all_trusted = False
+        payload += buf_lens[n]
         n += 1
-        if n == tile:
+        if n == tile or payload >= _BATCH_BYTES:
             flush()
     flush()
     return out

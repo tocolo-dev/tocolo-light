@@ -76,6 +76,9 @@ static PyObject *count_v3(PyObject *module, PyObject *const *args, Py_ssize_t na
 }
 
 #define BATCH_TILE 256
+// Release references to large generator items before requesting more.
+// An individual document may be larger than this threshold.
+#define BATCH_BYTES (1U << 20)
 
 static int flush_str_tile(long family, long mode, PyObject **refs,
                           const uint8_t **ptrs, size_t *lens, size_t count,
@@ -147,7 +150,7 @@ static PyObject *count_v3_batch(PyObject *module, PyObject *const *args, Py_ssiz
             lens[tile_n] = (size_t)size;
             tile_bytes += (size_t)size;
             tile_n++;
-            if (tile_n == BATCH_TILE) {
+            if (tile_n == BATCH_TILE || tile_bytes >= BATCH_BYTES) {
                 if (flush_str_tile(family, mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
                     Py_DECREF(out);
                     Py_DECREF(iter);
@@ -647,7 +650,7 @@ static PyObject *tokens_range_batch_v3(PyObject *module, PyObject *const *args, 
             lens[tile_n] = (size_t)size;
             tile_bytes += (size_t)size;
             tile_n++;
-            if (tile_n == BATCH_TILE) {
+            if (tile_n == BATCH_TILE || tile_bytes >= BATCH_BYTES) {
                 if (flush_range_str_tile(mode, refs, ptrs, lens, tile_n, tile_bytes, out) < 0) {
                     Py_DECREF(out);
                     Py_DECREF(iter);
@@ -953,7 +956,8 @@ static int sum_tile_push(SumTile *st, long family, long mode, PyObject *obj,
         st->lens[st->n] = (size_t)size;
         st->tile_bytes += (size_t)size;
         st->n++;
-        if (st->n == BATCH_TILE) return sum_tile_flush(st, family, mode);
+        if (st->n == BATCH_TILE || st->tile_bytes >= BATCH_BYTES)
+            return sum_tile_flush(st, family, mode);
         return 0;
     }
     tocolo_light_result res;
