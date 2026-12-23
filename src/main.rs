@@ -39,10 +39,11 @@ Media SPEC formats:
   video:WxH:MILLIS[:auto|low|medium|high|original][:sound|nosound]
 
 Chat JSON accepts [{\"role\":\"user\",\"content\":\"...\"}] or {\"messages\":[...],\"tools\":[...]}.
---dir recursively walks UTF-8 files (skipping .git, target, node_modules, dist, .venv, __pycache__).
+--dir recursively walks UTF-8 files (skipping .git, target, node_modules, dist, build, .venv, __pycache__).
 Without TEXT, --file, or --dir, reads all stdin including any trailing newline.
 Use -- before a literal beginning with '-'. Defaults to profile universal and mode selective.
---fits exits 0 when the estimate is within TOKENS, 1 when over budget, 2 on error.";
+--fits exits 0 when the estimate is within TOKENS, 1 when over budget, 2 on error.
+With --fits, unreadable or invalid UTF-8 files make a scan incomplete (exit 2).";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Engine {
@@ -85,7 +86,42 @@ const SKIP_DIRS: [&str; 7] = [
     "__pycache__",
 ];
 
-fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
+// A command such as `--lines --fits N | head` must finish counting, even
+// after the reader closes stdout. Ordinary reports may still stop early.
+struct CliOutput<W> {
+    sink: W,
+    checking_budget: bool,
+    closed: bool,
+}
+
+impl<W: Write> Write for CliOutput<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.closed {
+            match self.sink.write(buf) {
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                    self.closed = true;
+                    if !self.checking_budget {
+                        return Err(e);
+                    }
+                }
+                other => return other,
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.closed {
+            return Ok(());
+        }
+        match self.sink.flush() {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            other => other,
+        }
+    }
+}
+
+fn run(out: &mut io::BufWriter<CliOutput<impl Write>>) -> Result<bool, Box<dyn std::error::Error>> {
     let mut model: Option<String> = None;
     let mut loose = false;
     let mut cli_mode: Option<CliMode> = None;
@@ -264,6 +300,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         }
     }
 
+    out.get_mut().checking_budget = fits_budget.is_some();
     if let Some(spec) = media_spec {
         if compare
             || range
@@ -439,12 +476,18 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
         let mut all_paths = files;
         let mut skipped_dirs = 0usize;
         for d in &dirs {
-            collect_dir_files(d, &mut all_paths, &mut skipped_dirs, true)?;
+            collect_dir_files(d, &mut all_paths, &mut skipped_dirs)?;
         }
         all_paths.sort();
         all_paths.dedup();
         let (mut rows, skipped_files, total_tokens) = score_paths(c, &all_paths);
         let skipped = skipped_files.saturating_add(skipped_dirs);
+        if skipped > 0 && fits_budget.is_some() {
+            return Err(format!(
+                "cannot check budget after skipping {skipped} unreadable or invalid UTF-8 entries"
+            )
+            .into());
+        }
         if top_n.is_some() {
             rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         }
@@ -480,7 +523,7 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
             let denom = total_tokens.max(1) as f64;
             for (path, tok, _) in &rows {
                 let pct = (*tok as f64) * 100.0 / denom;
-                writeln!(out, "{tok:>10}  {pct:>5.1}%  {path}")?;
+                writeln!(out, "{tok:>10}  {pct:>5.1}%  {}", display_line(path))?;
             }
             writeln!(
                 out,
@@ -978,27 +1021,28 @@ fn run(mut out: impl Write) -> Result<bool, Box<dyn std::error::Error>> {
                 let opts = ChunkOptions::new(max_tok)
                     .with_overlap(ov)
                     .with_boundary(boundary);
-                let parts: Vec<&str> = c.chunks_with(&input, opts).collect();
+                let parts = c.chunks_with(&input, opts);
                 if json {
                     write!(
                         out,
-                        r#"{{"count":{},"max_tokens":{},"overlap_tokens":{},"boundary":"{}","family":"{}","chunks":["#,
-                        parts.len(),
+                        r#"{{"max_tokens":{},"overlap_tokens":{},"boundary":"{}","family":"{}","chunks":["#,
                         max_tok,
                         eff_ov,
                         boundary.name(),
                         c.profile().name()
                     )?;
-                    for (i, ch) in parts.iter().enumerate() {
-                        if i > 0 {
+                    let mut count = 0usize;
+                    for ch in parts {
+                        if count > 0 {
                             write!(out, ",")?;
                         }
                         write!(out, "{}", json_escape(ch))?;
+                        count += 1;
                     }
-                    writeln!(out, "]}}")?;
+                    writeln!(out, r#"],"count":{count}}}"#)?;
                 } else {
                     let full = c.with_mode(v3::Mode::Full);
-                    for (i, ch) in parts.iter().enumerate() {
+                    for (i, ch) in parts.enumerate() {
                         writeln!(out, "--- chunk {} ({} tokens) ---", i + 1, full.tokens(ch))?;
                         out.write_all(ch.as_bytes())?;
                         if !ch.ends_with('\n') {
@@ -1089,11 +1133,22 @@ fn score_paths(c: v3::Estimator, paths: &[PathBuf]) -> (Vec<(String, u64, usize)
     }
     let chunk_len = paths.len().div_ceil(workers);
     let parts: Vec<_> = std::thread::scope(|scope| {
-        let handles: Vec<_> = paths
-            .chunks(chunk_len)
-            .map(|chunk| scope.spawn(move || score_slice(chunk)))
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
+        // A host may allow fewer threads than its CPU count suggests.
+        // Keep the remaining slices on the caller when spawning fails.
+        let mut handles = Vec::with_capacity(workers);
+        let mut rest = paths;
+        while rest.len() > chunk_len {
+            let (chunk, tail) = rest.split_at(chunk_len);
+            match std::thread::Builder::new().spawn_scoped(scope, move || score_slice(chunk)) {
+                Ok(handle) => handles.push(handle),
+                Err(_) => break,
+            }
+            rest = tail;
+        }
+        let last = score_slice(rest);
+        let mut parts: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        parts.push(last);
+        parts
     });
     let mut rows = Vec::with_capacity(paths.len());
     let mut skipped = 0usize;
@@ -1107,42 +1162,40 @@ fn score_paths(c: v3::Estimator, paths: &[PathBuf]) -> (Vec<(String, u64, usize)
 }
 
 #[cfg(any(feature = "v3", feature = "universal-only"))]
-fn collect_dir_files(
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-    skipped: &mut usize,
-    is_root: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let entries = match fs::read_dir(dir) {
-        Ok(it) => it,
-        Err(err) if is_root => return Err(err.into()),
-        Err(_) => {
-            *skipped += 1;
-            return Ok(());
-        }
-    };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            *skipped += 1;
-            continue;
-        };
-        let path = entry.path();
-        let Ok(file_type) = entry.file_type() else {
-            *skipped += 1;
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && SKIP_DIRS.contains(&name)
-            {
+fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>, skipped: &mut usize) -> io::Result<()> {
+    // Drain one directory at a time. A deep hierarchy must not consume a
+    // stack frame and an open directory descriptor for every ancestor.
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let entries = match fs::read_dir(&next) {
+            Ok(it) => it,
+            Err(err) if next == dir => return Err(err),
+            Err(_) => {
+                *skipped += 1;
                 continue;
             }
-            collect_dir_files(&path, out, skipped, false)?;
-        } else if file_type.is_file() {
-            out.push(path);
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                *skipped += 1;
+                continue;
+            };
+            let Ok(file_type) = entry.file_type() else {
+                *skipped += 1;
+                continue;
+            };
+            if file_type.is_dir() {
+                if entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| SKIP_DIRS.contains(&name))
+                {
+                    continue;
+                }
+                pending.push(entry.path());
+            } else if file_type.is_file() {
+                out.push(entry.path());
+            }
         }
     }
     Ok(())
@@ -2140,9 +2193,29 @@ fn print_count<M: Copy, F: Copy>(
     Ok(())
 }
 
+// Keep a single path or diagnostic on one line even for unusual filenames.
+fn display_line(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(char::is_control) {
+        return s.into();
+    }
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_debug());
+        } else {
+            out.push(ch);
+        }
+    }
+    out.into()
+}
+
 fn main() -> ExitCode {
     let stdout = io::stdout();
-    let mut out = io::BufWriter::new(stdout.lock());
+    let mut out = io::BufWriter::new(CliOutput {
+        sink: stdout.lock(),
+        checking_budget: false,
+        closed: false,
+    });
     let res = run(&mut out).and_then(|ok| {
         out.flush()?;
         Ok(ok)
@@ -2151,13 +2224,19 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(e)
-            if e.downcast_ref::<io::Error>()
-                .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
+            if out.get_ref().closed
+                && !out.get_ref().checking_budget
+                && e.downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
         {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("tocolo-light: {e}");
+            let _ = writeln!(
+                io::stderr().lock(),
+                "tocolo-light: {}",
+                display_line(&e.to_string())
+            );
             ExitCode::from(2)
         }
     }

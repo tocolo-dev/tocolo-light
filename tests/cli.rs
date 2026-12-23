@@ -662,3 +662,99 @@ fn compare_uses_the_same_profiles_as_range() {
         }
     }
 }
+
+#[cfg(all(unix, any(feature = "v3", feature = "universal-only")))]
+#[test]
+fn closed_stdout_does_not_turn_a_failed_budget_check_into_success() {
+    fn closed(args: &[&str], input: &[u8]) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tocolo-light"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    }
+    for (budget, expected) in [("100", 0), ("0", 1)] {
+        let o = closed(&["--fits", budget], b"hello world");
+        assert_eq!(o.status.code(), Some(expected));
+    }
+    let mut lines = b"\"a\"\n".repeat(10_000);
+    assert_eq!(
+        closed(&["--jsonl", "--fits", "0"], &lines).status.code(),
+        Some(1)
+    );
+    lines.extend_from_slice(b"bad\n");
+    let out = closed(&["--jsonl", "--fits", "100"], &lines);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!out.stderr.is_empty());
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[test]
+fn directory_budget_checks_require_complete_input() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("tocolo-scan-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let name = dir.to_str().unwrap();
+    let mut deep = dir.clone();
+    for _ in 0..32 {
+        deep.push("d");
+        fs::create_dir(&deep).unwrap();
+    }
+    let file = if cfg!(unix) {
+        "multi\nline.txt"
+    } else {
+        "deep.txt"
+    };
+    fs::write(deep.join(file), "hello world").unwrap();
+    for i in 0..32 {
+        fs::write(dir.join(i.to_string()), "x").unwrap();
+    }
+    fs::create_dir(dir.join("target")).unwrap();
+    fs::write(dir.join("target/ignored"), [0xff]).unwrap();
+    let budget = ["--dir", name, "--fits", "10000", "--top", "1", "--json"];
+    let complete = run(&budget, b"");
+    assert!(complete.status.success());
+    let summary = String::from_utf8(complete.stdout).unwrap();
+    assert!(summary.contains(r#""files_counted":33,"files_skipped":0"#));
+    assert_eq!(
+        run(&["--dir", name, "--fits", "0"], b"").status.code(),
+        Some(1)
+    );
+    fs::write(dir.join("invalid"), [0xff]).unwrap();
+    let report = run(&["--dir", name], b"");
+    let incomplete = run(&budget, b"");
+    fs::remove_dir_all(dir).unwrap();
+    assert!(report.status.success());
+    let text = String::from_utf8(report.stdout).unwrap();
+    assert!(text.contains("33 files, 1 skipped"));
+    if cfg!(unix) {
+        assert!(text.contains(r"multi\nline.txt"));
+        assert!(!text.contains(file));
+    }
+    assert_eq!(incomplete.status.code(), Some(2));
+    assert!(incomplete.stdout.is_empty());
+    assert!(
+        String::from_utf8(incomplete.stderr)
+            .unwrap()
+            .contains("skipping 1")
+    );
+}
+
+#[cfg(any(feature = "v3", feature = "universal-only"))]
+#[test]
+fn streamed_chunk_output_reports_the_final_count() {
+    for (input, tail) in [
+        ("", r#""chunks":[],"count":0}"#),
+        ("a\"b", r#""chunks":["a\"b"],"count":1}"#),
+    ] {
+        let o = run(&["--chunks", "12", "--json", "--", input], b"");
+        assert!(o.status.success());
+        let json = String::from_utf8(o.stdout).unwrap();
+        assert!(json.trim_end().ends_with(tail), "{json}");
+    }
+}

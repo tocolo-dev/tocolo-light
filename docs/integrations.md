@@ -199,3 +199,11 @@ tocolo-light -m google/gemini-3-flash-preview --media video:320x176:10000:auto:s
 All counts are estimates. Consult the provider's usage report for billing.
 The range shows the spread of estimates, and a safety margin can reduce risk.
 Neither supplies a guaranteed upper bound.
+
+For scripts, `--fits N` returns 0 within budget, 1 over budget and 2 on error.
+Closing the output pipe early still lets the budget check finish. When you use
+a pipeline, read the estimator's own exit status. A directory report counts
+readable UTF-8 files and reports skipped entries. With a budget, unreadable or
+invalid UTF-8 entries cause exit 2. Excluded build directories and symlinks
+inside the tree are outside the scan. The total includes files beyond any
+`--top` display limit.
