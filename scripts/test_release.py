@@ -10,10 +10,22 @@ from unittest.mock import patch
 
 import package
 import release_assets as release
+from check_links import RELEASE, check_packaged_links
 from test_packages import check_manylinux
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_offline_package_links(self):
+        files = {"docs/help.md": b"[license](../LICENSE#terms)", "LICENSE": b"test"}
+        check_packaged_links(files, files.__getitem__)
+        stale_tag = RELEASE.replace("/blob/v", "/blob/v9") + "lab/README.md"
+        for missing in ("../README.md", RELEASE + "no-such-file", stale_tag):
+            files["docs/help.md"] = f"[more]({missing})".encode()
+            with self.assertRaisesRegex(ValueError, "Broken package link"):
+                check_packaged_links(files, files.__getitem__)
+        files["docs/help.md"] = f"[source]({RELEASE}lab/README.md)".encode()
+        check_packaged_links(files, files.__getitem__)
+
     def setUp(self):
         revision = patch.dict(os.environ, GITHUB_SHA="a" * 40)
         revision.start()

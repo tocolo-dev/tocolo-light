@@ -217,7 +217,7 @@ and [integration examples](docs/integrations.md).
   open `dist/tocolo-light.html` (5-tab offline WASM playground: Estimate &
   Truncate, Compare Models, **Chunking Lab** with live overlap shading, Chat
   Messages, and Media Calculator). Static landing page in
-  [site/index.html](site/index.html).
+  [site/index.html](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/site/index.html).
 - **Guides**:
   - [docs/v3.md](docs/v3.md) — Unified engine architecture, tables, and Cargo features
   - [docs/models.md](docs/models.md) — All 26 calibrated profiles, shorthands, and routing
@@ -226,8 +226,8 @@ and [integration examples](docs/integrations.md).
   - [docs/media.md](docs/media.md) — Chat message framing and metadata-only multimodal accounting
   - [docs/benchmarks.md](docs/benchmarks.md) — Hardware timings, startup cost, and peer comparisons
   - [docs/releasing.md](docs/releasing.md) — Packaging, verification matrix, and release workflow
-  - [docs/research/README.md](docs/research/README.md) — Archived calibration lab studies and raw JSON logs
-  - [llms.txt](llms.txt) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
+  - In the release source, [docs/research/README.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/README.md) — Archived calibration lab studies and raw JSON logs
+  - [llms.txt](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/llms.txt) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 - **Legacy v1**: Still available under `tocolo_light::v1`, CLI `--v1`, C ABI
   `tocolo_light_v1_*`, and `V1Estimator` in every binding (and as a `~348 KiB`
   WASM build with `--no-default-features`).

@@ -18,6 +18,7 @@ import zipfile
 from html import escape
 from pathlib import Path
 
+from check_links import check_packaged_links
 from package import (
     CLI, DIST, LIB, NATIVE_SOURCES, ROOT, TARGET, VERSION, host_tag,
     native_sources, require_checks, wheel_platform,
@@ -60,6 +61,7 @@ def native(cwd):
             if member not in archive.namelist() or not archive.getinfo(member).file_size:
                 raise SystemExit(f"Missing or empty native archive member {member}")
         assert sorted(archive.namelist()) == sorted(required), "Unexpected or duplicate native ZIP member"
+        check_packaged_links(archive.namelist(), archive.read)
         for name, source in native_sources().items():
             assert archive.read(name) == source.read_bytes(), f"Stale native member {name}"
             expected_mode = 0o755 if name in ("bin/" + CLI, "lib/" + LIB) else 0o644
@@ -196,6 +198,7 @@ def verify_web(tarball):
         expected = ["package.json", "LICENSE", "README.md", *manifest["files"]]
         assert sorted(archive.getnames()) == sorted("package/" + name for name in expected)
         assert all(member.isfile() for member in archive)
+        check_packaged_links(expected, lambda name: archive.extractfile("package/" + name).read())
         for name, data in notices.items():
             assert archive.extractfile("package/" + name).read() == data
             assert escape(data.decode().replace("\r\n", "\n"), quote=False) in html

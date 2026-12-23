@@ -5,6 +5,10 @@ developers who want to reproduce the [numbers](../docs/accuracy.md) or add a
 family. It is outside the counting path. The lab never opens a sibling
 checkout and treats evaluation source code as text.
 
+The Rust crate and native kits include this guide for attribution. Links to
+scripts and archived reports point to the matching release source on GitHub.
+Use a full source checkout to run the lab.
+
 ## Reference
 
 Use a full Git clone that contains `aeb5862095ad4af98f802563f786329bfdb76568`.
@@ -31,7 +35,7 @@ vary. Do not ship these caches. `--assets` is optional with a complete cache.
 python3 lab/reference.py --assets "$ASSETS"
 ```
 
-The [oracle](oracle.rs) checks the requested reference quality and artifact
+The [oracle](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/oracle.rs) checks the requested reference quality and artifact
 identity for each model. The 19 exact local representatives and seven
 reconstructions or proxies are reported separately. The reference for a
 provider family may differ from the provider's current service.
@@ -63,8 +67,8 @@ long, English, validation or TokenX labels for fitting. Once a result informs tu
 use fresh evaluation data for the next independent claim.
 
 Stage these inputs without unpacking archives. Their expected digests are in
-[corpus.py](corpus.py), [holdout.py](holdout.py) and [tokenx.py](tokenx.py).
-The full text, group and count digests are in [datasets.json](../docs/research/datasets.json).
+[corpus.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/corpus.py), [holdout.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/holdout.py) and [tokenx.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/tokenx.py).
+The full text, group and count digests are in [datasets.json](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/datasets.json).
 The archives and derived text files remain local. See each upstream source
 for its own terms.
 
@@ -87,9 +91,9 @@ for its own terms.
 
 Some upstream branch URLs can change. A local copy with the specified hash
 is authoritative for a reproduction. Further development data comes from
-the pinned Tocolo export, [original English passages](prose.txt), [short
-multilingual examples](languages.txt) and synthetic strings. The validation
-split includes Tocolo fixtures and [short prompts](short.txt).
+the pinned Tocolo export, [original English passages](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/prose.txt), [short
+multilingual examples](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/languages.txt) and synthetic strings. The validation
+split includes Tocolo fixtures and [short prompts](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/short.txt).
 
 ## Rebuild
 
@@ -127,16 +131,16 @@ responses and removes exact duplicates. No Dolly content ships in a package.
 The first 25 profiles form a fixed panel for the shared v1 grouping and
 robust row weights. The 18 exact members of that panel determine the Unicode
 tier boundaries. New profiles share the feature definitions and receive their
-own rates without shifting earlier families. See [method.md](../docs/research/method.md).
+own rates without shifting earlier families. See [method.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/method.md).
 Each neighbor tested by `catalog.py --verify` must stay within 0.1% aggregate
 absolute count difference on development and constant-byte probes. This is a
 routing check, distinct from the error of the Light estimator.
 
-To add a profile, append to [profiles.py](profiles.py), record its reference
-quality, review the finite route list in [catalog.py](catalog.py) and add a
+To add a profile, append to [profiles.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/profiles.py), record its reference
+quality, review the finite route list in [catalog.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/catalog.py) and add a
 routing test. Rerun the full pipeline. Review the resulting report without
-`--check` before refreshing [reference examples](examples.py), [reference
-counts](regression.py) and the binding contract via `python3 scripts/fixtures.py`.
+`--check` before refreshing [reference examples](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/examples.py), [reference
+counts](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/regression.py) and the binding contract via `python3 scripts/fixtures.py`.
 Preserve numerical IDs. Confirm earlier profile results, inspect tails and
 measure the installed bindings. A new scorer can change outputs even if the
 public API stays stable.
@@ -172,7 +176,7 @@ python3 lab/timings.py
 
 ## Paired cost comparison
 
-The [paired benchmark](../docs/research/tocolo.md) uses the English, external, long
+The [paired benchmark](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/tocolo.md) uses the English, external, long
 and TokenX sets above. Complete the reference export, model cache, corpus
 generation and installed JavaScript comparisons first. The archived
 `target/lab/tokenx/predictions.json` must include `external long english`.
@@ -202,10 +206,10 @@ python3 lab/tocolo_platforms.py --startup
 python3 lab/tocolo_report.py
 ```
 
-The [Python benchmark](tocolo_cost.py) checks the reference labels and
-default sampling threshold. The [platform runner](tocolo_platforms.py)
-compiles the [single-threaded Rust benchmark](tocolo_cost.rs) in an isolated
-workspace, stages the three npm packages, runs the [Node benchmark](tocolo_cost.mjs)
+The [Python benchmark](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/tocolo_cost.py) checks the reference labels and
+default sampling threshold. The [platform runner](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/tocolo_platforms.py)
+compiles the [single-threaded Rust benchmark](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/tocolo_cost.rs) in an isolated
+workspace, stages the three npm packages, runs the [Node benchmark](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/tocolo_cost.mjs)
 and checks all shared outputs against the wheels. It writes raw checks and
 timings to `target/lab/cost/`. To repeat validation of the last process
 without retiming use `python3 lab/tocolo_platforms.py --verify-only`.
@@ -214,9 +218,9 @@ To check the committed report from its snapshot alone, run
 
 ## Other estimators
 
-The [peer comparison](../docs/research/peers.md) builds on the paired test above.
+The [peer comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/peers.md) builds on the paired test above.
 Complete that setup and stage the following public inputs in
-`target/tools/peers/`. Use the exact filenames. [peers.py](peers.py) checks
+`target/tools/peers/`. Use the exact filenames. [peers.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/peers.py) checks
 SHA-256 and the pinned ZLogic source tree before importing the local modules.
 
 | File | Source |
@@ -254,14 +258,14 @@ without executing it. It verifies ordinary-text counts and separates the
 33,030 fitting rows from all evaluation texts. The ZLogic trainer sees
 exact labels for those fitting rows. The domain comparison uses predefined
 groups inside that split. The portable matrices, predictions and corpora
-stay in `target/lab/peers/`. The [compiled runner](peers_compiled.py) checks
+stay in `target/lab/peers/`. The [compiled runner](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/peers_compiled.py) checks
 the actual Go, Rust and JS results on every string. Diagnostics compare
 three TokenX articles and their paragraphs using the Kimi tokenizer.
 The last check reads only tracked files and needs no external Python packages.
 
 ## Rust v2 experiments
 
-The [v2 results](../docs/research/v2.md) use the same pinned local reference, ABI
+The [v2 results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/v2.md) use the same pinned local reference, ABI
 family order and ASCII run probes as v1. Only two dedicated calibration
 splits supply the fitting labels. The old external, long, English, test and
 TokenX sets are **development or validation** for v2. The first v2 evaluation
@@ -279,7 +283,7 @@ All raw data, cached tokenizer files and predictions remain under `target/`.
 Review upstream terms and attribution before any external distribution.
 
 The following files belong in `target/experiments/sources`.
-[v2_data.py](v2_data.py) and [v2_holdout.py](v2_holdout.py) specify SHA-256
+[v2_data.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_data.py) and [v2_holdout.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_holdout.py) specify SHA-256
 digests. Some sources change over time. Preserve the pinned snapshots when
 reproducing the run.
 
@@ -295,7 +299,7 @@ reproducing the run.
 Stage the following under `target/experiments/code`. Keep npm and Cargo
 archives intact. For each Python directory place the contents of the
 named package inside its versioned folder, with `__init__.py` directly
-in that folder. [v2_sources.py](v2_sources.py) hashes sorted relative
+in that folder. [v2_sources.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_sources.py) hashes sorted relative
 paths and content for every `.py` file. The code is read only as data.
 
 | Stage | Files |
@@ -305,7 +309,7 @@ paths and content for every `.py` file. The code is read only as data.
 | Confirmation | [urllib3-2.8.0](https://pypi.org/project/urllib3/2.8.0/), [charset-normalizer-3.5.3](https://pypi.org/project/charset-normalizer/3.5.3/), [syn-2.0.119.crate](https://crates.io/crates/syn/2.0.119), [serde-1.0.230.crate](https://crates.io/crates/serde/1.0.230), [regex-syntax-0.8.12.crate](https://crates.io/crates/regex-syntax/0.8.12) |
 
 Stage three additional evaluation files in `target/experiments/confirmation`.
-[v2_confirm.py](v2_confirm.py) verifies all digests before use.
+[v2_confirm.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_confirm.py) verifies all digests before use.
 
 | File | Source |
 | --- | --- |
@@ -327,7 +331,7 @@ checked at every position. This catches every shared normalized span of at
 least 119 characters. Shorter matches can remain. The scalar-run fit
 separately probes 66,432 repeated inputs of length 48 scalars.
 
-[v2_fit.py](v2_fit.py) builds sparse count matrices with a class prior,
+[v2_fit.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_fit.py) builds sparse count matrices with a class prior,
 65,536 raw byte pairs and 131,072 four-byte hash buckets. It solves a
 regularized, weighted least squares problem for each step size using
 56 preconditioned conjugate-gradient iterations. All 26 profiles share the
@@ -337,7 +341,7 @@ token. Corrections use signed 8-bit units of 1/32 token. Export fails on
 overflow. The fit depends on the pinned data, row order and numerical stack.
 
 The second stage holds the four-byte tables fixed. It uses the first-stage
-corpus and 35,439 new probes from [v2_formats.py](v2_formats.py) to fit
+corpus and 35,439 new probes from [v2_formats.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_formats.py) to fit
 residuals from the quantized tables. These probes vary numeric widths,
 separators, JSON formatting and string escaping. Only the 2,025 pairs
 composed of ASCII digits, punctuation, CR, LF and tab may change. The
@@ -362,7 +366,7 @@ python3 lab/crosscheck.py v2/instructions v2/languages v2/projects v2/functions 
 
 The `--check` steps compare regenerated tables byte for byte. Omitting
 `--check` writes candidate tables to `target/lab/v2` for separate review.
-The final command writes [v2.json](../docs/research/v2.json). To verify a saved
+The final command writes [v2.json](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/v2.json). To verify a saved
 local run with its original raw batches, use `lab/v2_report.py --check`.
 Timings change on rerun. For the named evaluation and validation sets,
 the report compares timed v1 Balanced and all four v2 predictions with
@@ -372,7 +376,7 @@ The size series uses independent tiktoken recounts of complete blocks,
 including any changed boundary counts.
 
 The mixed experiment runs the parallel reference on two arrangements of
-the same source material. [v2_sizes.py](v2_sizes.py) takes a seeded random
+the same source material. [v2_sizes.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_sizes.py) takes a seeded random
 proportion of the three initial corpora, divides each section into eight pieces
 and changes their order while preserving the number of separators. No piece
 is reused within a given size and layout. The same sources are reused across
@@ -385,7 +389,7 @@ reuse English evaluation strings. Logs, decimal CSV and random Base64
 are generated independently. All are raw text, including the JSON wrappers.
 The regular counts must match tiktoken on each complete input.
 
-[v2_holdout.py](v2_holdout.py) starts with 15,000 random Alpaca pairs, 640
+[v2_holdout.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_holdout.py) starts with 15,000 random Alpaca pairs, 640
 monolingual MLQA pairs per language and nonoverlapping source fragments
 from six projects. It rejects normalized duplicates and applies the same
 passage check to previous data, the v2 fit and prior evaluation examples.
@@ -422,14 +426,14 @@ for group in instructions languages projects functions records; do
 done
 ```
 
-For the [additional peer comparison](../docs/research/v2-peers.json), complete the
+For the [additional peer comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/v2-peers.json), complete the
 previous peer setup including `target/lab/peers/matrices.json`, then run
 `python3 lab/v2_peers.py --check`. The script also checks the Kimi
 reference against the independent encoding on every fresh text.
 
 ### Optional CPU experiments
 
-The [kernel comparison](v2_kernels.rs) checks identical interior sums
+The [kernel comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/v2_kernels.rs) checks identical interior sums
 before timing. Each result line lists the input, text count, bytes and four
 median nanosecond times in order. These cover scalar, four-lane hashing,
 a split from inside a running two-thread pool and a split submitted from
@@ -481,11 +485,11 @@ python3 lab/energy_report.py --check
 The pilot uses short batches on two workloads. Its output stays separate
 from the three-process measurements. `--check` verifies the aggregate
 against the stored local runs. A new measurement will have different
-times and energy estimates. Review [the methodology](../docs/research/energy.md)
+times and energy estimates. Review [the methodology](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/energy.md)
 before replacing any published numbers.
 
 `energy.py` builds both configurations of Tocolo and an isolated copy of
-Light with [private caps](energy_caps.rs) under `target/lab/energy`.
+Light with [private caps](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/energy_caps.rs) under `target/lab/energy`.
 The helper must reproduce Tiny, Fast and Balanced at their usual caps on
 every text. The report checks the public counts against the original
 benchmark and checks regular Tocolo against the independent labels. Raw
@@ -494,7 +498,7 @@ alone runs the offline Rust builds without starting energy measurement.
 
 ### Token boundary experiments
 
-The [alternative Rust scorers](../docs/research/boundaries.md) run only in an
+The [alternative Rust scorers](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/boundaries.md) run only in an
 ignored copy of the crate under `target/lab/boundary`. Run the v2 setup
 first, including the calibration data, 26 reference routes, the validation
 inputs, tiktoken cache and prepared Rust benchmark inputs. The accuracy
@@ -504,7 +508,7 @@ measurement have the additional prerequisites in
 [CPU energy and sample budgets](#cpu-energy-and-sample-budgets).
 
 Place these five unmodified crates.io archives alongside the other code
-sources in `target/experiments/code`. [boundary_holdout.py](boundary_holdout.py)
+sources in `target/experiments/code`. [boundary_holdout.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/boundary_holdout.py)
 pins their hashes and the previous data scripts pin the other inputs.
 
 | Crate | Version |
@@ -515,9 +519,9 @@ pins their hashes and the previous data scripts pin the other inputs.
 | time | 0.3.55 |
 | winnow | 1.0.5 |
 
-The two calibration splits are read by [boundary_labels.py](boundary_labels.py).
+The two calibration splits are read by [boundary_labels.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/boundary_labels.py).
 It reassembles every token's bytes into the original text and checks both
-exact counts and token length digests. The [fit](boundary_fit.py) accepts
+exact counts and token length digests. The [fit](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/boundary_fit.py) accepts
 only those two pinned splits. It uses an empirical prior and 56 iterations
 of the v2 solver. Keep the generated tables, source archives and raw
 predictions local.
@@ -583,13 +587,13 @@ switching between GPT-4o and GPT-4.
 
 Run the token boundary setup through `boundary_profiles.py spans fit`
 first, then the earlier sampling comparison. The latest
-[comparison](../docs/research/stride.md) uses only previously unseen examples
+[comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/stride.md) uses only previously unseen examples
 for the main result. The earlier datasets remain validation inputs.
 
 Stage six source packages under `target/experiments/code` using the same
 archive and Python tree conventions as the v2 experiment. These are
 HTTPX 0.28.1, Jinja2 3.1.6, Flask 3.1.3, AnyIO 4.15.1, itertools 0.15.0
-and crossbeam-channel 0.5.17. [stride_inputs.py](stride_inputs.py)
+and crossbeam-channel 0.5.17. [stride_inputs.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/stride_inputs.py)
 pins their digests and separates previous selections from this one.
 It also reads the MLQA and Alpaca archives and nine additional data
 files from the pinned Vega archive.
@@ -662,7 +666,7 @@ and the existing `$PY_V2` Python environment for data preparation and
 fitting. Every new raw input and generated table remains under `target/`.
 
 Place these inputs in `target/experiments/panels/`. File names and SHA-256
-digests are pinned in [panel_inputs.py](panel_inputs.py).
+digests are pinned in [panel_inputs.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/panel_inputs.py).
 
 - `tydi-validation.parquet` comes from the
   [TyDi QA secondary task](https://huggingface.co/datasets/google-research-datasets/tydiqa/tree/main/secondary_task).
@@ -700,7 +704,7 @@ only sequence totals. `develop` scores the three earlier comparison sets.
 Run `measure` on an otherwise idle Apple silicon Mac. `resume` continues
 an interrupted run with unchanged code, tables and inputs. The report
 checks identical predictions in each process, methodology fingerprints
-and exact reference parity. See [results and limitations](../docs/research/panel.md).
+and exact reference parity. See [results and limitations](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/panel.md).
 
 ### Media metadata
 
@@ -724,7 +728,7 @@ python3 lab/media_benchmark.py report --check
 Omit `--download` when the recordings are already staged. The media
 core builds independently with `no_std` for Wasm. The CLI and the
 measurement harness use a separate, ignored Cargo workspace. See the
-[scope, results and usage examples](../docs/research/media-lab.md).
+[scope, results and usage examples](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/media-lab.md).
 
 ### Thread pools
 
@@ -742,7 +746,7 @@ python3 lab/pool_benchmark.py report --check
 
 Keep the machine idle during `measure`. The `resume` action continues
 interrupted measurements with unchanged inputs and programs. The
-[thread study](../docs/research/pools.md) compares one request with batches and
+[thread study](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/pools.md) compares one request with batches and
 distinguishes an outside caller from a participant in the worker pool.
 
 ### Language coverage
@@ -773,13 +777,13 @@ The fit reads only `fit`, `formats` and `sentences6` plus the corresponding
 source masks. Use `--check` on the fit tasks other than `spans` to verify
 the saved weights. The `verify` stage uses the independent encoders from
 the earlier panel. Score validation first and keep FLORES separate.
-Use an otherwise idle Mac for `measure`. The [language study](../docs/research/languages.md)
+Use an otherwise idle Mac for `measure`. The [language study](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/languages.md)
 explains when training both byte alignments helped and where it failed.
 
 ### Distribution experiments
 
 Run after the cross-family panel and family-order experiments. The
-[adapter study](../docs/research/distribution-lab.md) reuses the local CPython
+[adapter study](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/distribution-lab.md) reuses the local CPython
 accelerator, the Wasm target and the o200k Fast weights. The count-only
 native copy and staging scripts stay under `target/lab/boundary/adapters`.
 No package is installed or released. Use a little-endian Mac, CPython
@@ -837,13 +841,13 @@ to reuse verified whole processes from the same executable. The first
 command times the mixed and long contexts on four families. The second
 times a seeded subset of 24 paragraphs per language on all 19 exact
 families. It verifies every timed prediction against previously saved
-counts. See [accuracy, speed and energy](../docs/research/world.md).
+counts. See [accuracy, speed and energy](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/world.md).
 
 ### Four-byte lookups and application inputs
 
 Start with the multilingual experiments above, the TokenX npm archive and
-the pinned [peer source archives](../docs/research/peers.md). Put the following
-under `target/experiments/panels/external`. [app_inputs.py](app_inputs.py)
+the pinned [peer source archives](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/peers.md). Put the following
+under `target/experiments/panels/external`. [app_inputs.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/app_inputs.py)
 checks all file digests.
 
 - Keep [MASSIVE v1.0](https://amazon-massive-nlu-dataset.s3.amazonaws.com/amazon-massive-dataset-1.0.tar.gz)
@@ -871,7 +875,7 @@ Use `--check` for a byte-for-byte refit. Run timing on an idle Mac with
 CPython 3.13.1, Node 22.17.0 and Go 1.27.4. The peer runner builds a
 temporary offline Go module and sets up pinned Python sources. Native
 measurements use the earlier time and CPU energy protocol. See the
-[results and limitations](../docs/research/four.md).
+[results and limitations](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/four.md).
 
 ### Recognizing pieces on short inputs
 
@@ -901,7 +905,7 @@ Run `measure` on an idle Mac. The offline builder itself uses only the
 standard library, the calibration byte stream and observed starts. Every
 terminal is verified after compaction. Keep the byte dictionaries and
 per-text outputs private under `target/lab/boundary/pieces`.
-See [experiments and limitations](../docs/research/pieces.md).
+See [experiments and limitations](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/pieces.md).
 
 ### Command training and Unicode variants
 
@@ -933,7 +937,7 @@ and verify the saved tables. The command runner reads the fitted tables and
 prints estimates from the compared methods. The timed commands require an
 idle Mac. They run four representative families on previous validation
 inputs and all 19 on the held-out commands and formatting. The
-[study](../docs/research/commands.md) gives the tradeoffs and observed failure cases.
+[study](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/commands.md) gives the tradeoffs and observed failure cases.
 
 ### JavaScript windows
 
@@ -953,7 +957,7 @@ python3 lab/staged_benchmark.py report --check
 
 Run `measure` on an idle Mac. Independent span reconstruction and
 the full-string Wasm control check byte counts and estimates.
-See [window results](../docs/research/staged.md).
+See [window results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/staged.md).
 
 ### Incremental counts
 
@@ -972,7 +976,7 @@ python3 lab/stream_benchmark.py measure
 The audit checks every cumulative count, including the exact reference.
 `--resume` validates existing input, weights and executable hashes on
 restart. Keep all prefixes in ignored storage. Only the aggregate
-[streaming results](../docs/research/stream.md) and checksums are tracked.
+[streaming results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/stream.md) and checksums are tracked.
 
 ### Six-byte contexts
 
@@ -981,7 +985,7 @@ share the same 785,258 training rows. No evaluation texts are added.
 The loader checks SHA-256 for each split. Keep the fitted tables under
 `target/lab/boundary`. The two preview files per family are named
 `command-corrected-<family>.bin` and `six-delta-<family>.bin`.
-[preview_parameters.json](preview_parameters.json) pins their contents.
+[preview_parameters.json](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/preview_parameters.json) pins their contents.
 
 ```sh
 "$PY_V2" lab/six_fit.py deep tag plain
@@ -997,7 +1001,7 @@ python3 lab/six_benchmark.py measure
 
 The three fitters accept `--check` to refit and verify stored parameters.
 The benchmark runs in its own crate and checks all reused controls.
-Run timing alone on an idle Mac. See the [six-byte comparison](../docs/research/six.md).
+Run timing alone on an idle Mac. See the [six-byte comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/six.md).
 
 ### Private Rust preview
 
@@ -1015,13 +1019,13 @@ python3 lab/preview_archive.py --family o200k
 printf 'Estimate a document.' | target/lab/preview/o200k/target/release/light-preview
 ```
 
-See [the Rust and CLI guide](../docs/research/preview.md). The benchmark consumes
+See [the Rust and CLI guide](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/preview.md). The benchmark consumes
 the same `preview.rs` as the standalone crate.
 
 ### Independent transfer panel
 
 Download the following upstream files into
-`target/experiments/panels/external`. [transfer_inputs.py](transfer_inputs.py)
+`target/experiments/panels/external`. [transfer_inputs.py](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/transfer_inputs.py)
 verifies the file contents, samples by source ID, removes duplicate
 and overlapping passages and holds all retained texts out of training.
 
@@ -1052,7 +1056,7 @@ python3 lab/transfer_benchmark.py measure peers
 
 Run `measure` and `peers` on an idle Mac with the previously pinned
 runtimes and caches. Only aggregate results are exported. See the
-[transfer test](../docs/research/transfer.md) for decision rules and caveats.
+[transfer test](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/transfer.md) for decision rules and caveats.
 
 ### Fitting from totals
 
@@ -1069,7 +1073,7 @@ evaluations use the existing mixed and transfer panels as validation.
 "$PY_V2" lab/route_report.py --check
 ```
 
-The [comparison](../docs/research/routes.md) separates accuracy on 19 independently
+The [comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/routes.md) separates accuracy on 19 independently
 checked tokenizers from agreement with seven proxy estimates. The files
 with prefixes `proxy-` and `blend-` never enter the Rust preview.
 
@@ -1088,7 +1092,7 @@ python3 lab/recorded.py
 python3 lab/recorded.py --check
 ```
 
-This [archive replay](../docs/research/recorded.md) uses historical usage logs.
+This [archive replay](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/recorded.md) uses historical usage logs.
 It never contacts a model provider or submits a prompt. The compiled Rust
 audit runner sees only the texts and the private parameters. The Python
 side compares results to the verified historical counts.
@@ -1111,7 +1115,7 @@ python3 lab/fold_benchmark.py measure
 "$PY_V2" lab/fold_report.py report --check
 ```
 
-Run the meter on an idle Mac. The [packed table comparison](../docs/research/fold.md)
+Run the meter on an idle Mac. The [packed table comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/fold.md)
 includes two variants with a 2 KiB payload cap. The frozen preview and
 its parameters stay separate.
 
@@ -1149,13 +1153,13 @@ python3 lab/practical_benchmark.py measure
 "$PY_V2" lab/practical_report.py report --check
 ```
 
-This [test](../docs/research/practical.md) keeps source row IDs for the bootstrap.
+This [test](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/practical.md) keeps source row IDs for the bootstrap.
 Once the results informed the calibration experiment below, all of these
 examples became validation inputs. No evaluation text enters a fit.
 
 ### Preview bindings
 
-For a single input comparison, use the [local preview helper](../docs/research/preview.md#try-it-in-the-prepared-checkout).
+For a single input comparison, use the [local preview helper](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/preview.md#try-it-in-the-prepared-checkout).
 It reads the same pinned family tables as the Rust preview and needs
 the Cargo lockfile in the isolated reference export. Include
 `--reference` to also run the pinned tokenizer.
@@ -1173,7 +1177,7 @@ python3 lab/bridge_benchmark.py measure report
 python3 lab/bridge_benchmark.py report --check
 ```
 
-The [measurements](../docs/research/bridge.md) distinguish pre-existing strings,
+The [measurements](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/bridge.md) distinguish pre-existing strings,
 UTF-8 buffers, freshly decoded Python strings and prevalidated buffers
 already inside Wasm memory. Use an idle host for all measurements.
 
@@ -1215,7 +1219,7 @@ python3 lab/query_benchmark.py measure
 "$PY_V2" lab/query_report.py report --check
 ```
 
-The [study](../docs/research/queries.md) uses a new input manifest, independent
+The [study](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/queries.md) uses a new input manifest, independent
 labels, a snapshot of all scoring parameters and a fixed set of
 comparisons. The validation stage checks agreement on the prior
 workloads first. The timing stage compares a subset of four families.
@@ -1235,7 +1239,7 @@ python3 lab/jump_benchmark.py measure
 "$PY_V2" lab/jump_report.py report --check
 ```
 
-The [analysis](../docs/research/windows.md) checks equality with the control
+The [analysis](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/windows.md) checks equality with the control
 dictionary on all inputs, before any timing. It includes changes caused
 by fingerprint collisions and by switching estimators at fixed lengths.
 
@@ -1263,20 +1267,20 @@ python3 lab/stencil_benchmark.py measure
 
 The first fit generates 19 families. The alternate projections and
 two-pair corrections start with six. Use `--group rest` for the other
-13 families after choosing a layout. The [layout checks](../docs/research/stencil.md)
+13 families after choosing a layout. The [layout checks](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/stencil.md)
 compare independent Python sums and Rust counts on the same calibration
 tables. All of the panels in this step are validation data.
 
 For a prepared checkout, `python3 lab/preview.py --revised --test`
 checks and builds the two-mode o200k revision. The revised tables have
-a separate [hash manifest](revised_parameters.json), build directory
+a separate [hash manifest](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/revised_parameters.json), build directory
 and archive path. Use `python3 lab/preview_archive.py --revised` for
 the local source archive. Select another family with `--family`.
 
 ### Independent programming, SQL and translation test
 
 Use the files below under `target/experiments/panels/external/final/`.
-The [reader](field_inputs.py) checks each digest before creating the
+The [reader](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/field_inputs.py) checks each digest before creating the
 panel. These are test inputs only. Keep them and all raw counts local.
 
 * [corpus.jsonl](https://huggingface.co/datasets/mteb/cqadupstack-programmers/resolve/339629ee116f204b54b1cfd50b9084199a6d415c/corpus.jsonl)
@@ -1286,7 +1290,7 @@ panel. These are test inputs only. Keep them and all raw counts local.
   Save each as `LANG.parquet`.
 
 Run after the technical extension, the six-family pilot and the
-[original adapter experiment](../docs/research/bridge.md). The adapter build,
+[original adapter experiment](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/bridge.md). The adapter build,
 measurement and peer commands should use the same Python interpreter.
 The reporting steps use the numerical environment. Meter only one
 process at a time with other heavy work stopped.
@@ -1309,7 +1313,7 @@ python3 lab/field_benchmark.py measure bridge peers
 "$PY_V2" lab/field_report.py report --check
 ```
 
-The [field report](../docs/research/field.md) checks the frozen build and tables,
+The [field report](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/field.md) checks the frozen build and tables,
 verifies controls against earlier panels, and keeps translations and
 related fields together for the paired bootstrap. The two adapters
 use the revised o200k parameters. The original adapter test stays
@@ -1317,7 +1321,7 @@ available with its own executable, tables and validation files.
 
 ### Reusing both sides of a prompt
 
-The [composition test](../docs/research/splice.md) uses existing mixed test
+The [composition test](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/splice.md) uses existing mixed test
 texts as material for synthetic requests. These are validation inputs
 only. Run after the mixed test and technical extension. The program
 prepares the outer fragments separately, then checks every join order
@@ -1337,7 +1341,7 @@ python3 lab/splice_benchmark.py measure
 ### Multi-family counting
 
 Use the revised tables and the frozen comparison above. The [transposed
-scanner](columns.rs) groups the inputs for the same lookup across multiple
+scanner](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/columns.rs) groups the inputs for the same lookup across multiple
 families. It uses a single set of six-byte fingerprints and checks the
 family order before running. The benchmark keeps a separate scalar
 copy to validate every output lane. In a deployment the transposed
@@ -1351,14 +1355,14 @@ layout can replace the individual tables for the families in that group.
 "$PY_V2" lab/columns_benchmark.py report --check
 ```
 
-See the [results](../docs/research/columns.md) for single-query model switching
+See the [results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/columns.md) for single-query model switching
 and estimating one prompt on multiple families. The latter times include
 materializing all answers. Startup, sorting and transposition are outside
 the loop.
 
 ### Three and five lookups per block
 
-These [experiments](../docs/research/lean.md) keep the technical calibration set
+These [experiments](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/lean.md) keep the technical calibration set
 unchanged. The single-lookup baselines use the earlier fitting code with
 the same technical inputs. The two new fits jointly solve for coefficients
 over two pairs and a shared block correction. Interleaved even and odd
@@ -1386,11 +1390,11 @@ for ordinary unsampled inputs on four panels.
 
 ### Structured stress inputs
 
-The [generator](structure_inputs.py) uses fixed seeds per source,
+The [generator](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/structure_inputs.py) uses fixed seeds per source,
 target size and repetition. The 720 strings cover 15 categories.
 Some generators finish a record or JSON array after reaching the target
 size. Run after the field and four-byte block tests, with their frozen
-parameters and workers available. The actual [test](../docs/research/structure.md)
+parameters and workers available. The actual [test](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/structure.md)
 checks every reference locally and reuses the frozen Rust executables.
 These synthetic cases are for testing only.
 
@@ -1403,9 +1407,9 @@ python3 lab/structure.py reference score
 
 ### Decimal digit checks
 
-A [stress failure](../docs/research/structure.md) motivated a narrow rule for
-GLM-4 and GLM-5. The [comparison](../docs/research/numbers.md) keeps both
-implementations. The [overlay](numerals.py) touches only the private
+A [stress failure](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/structure.md) motivated a narrow rule for
+GLM-4 and GLM-5. The [comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/numbers.md) keeps both
+implementations. The [overlay](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/numerals.py) touches only the private
 copy and rejects an unexpected original implementation. The tests
 exercise whole text, interrupted runs, every streaming split used
 by the worker and both fragment association orders. All 19 families
@@ -1421,10 +1425,10 @@ python3 lab/number_benchmark.py score
 
 ### Adjacent fingerprint rows
 
-The [second multi-family experiment](../docs/research/rows.md) starts from the
+The [second multi-family experiment](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/rows.md) starts from the
 verified transpositions and checksums in the multi-family test. It
 changes only the arrangement of the six-byte lookup and the width of
-the accumulator in the inner loop. The [assembly](rows_benchmark.py)
+the accumulator in the inner loop. The [assembly](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/rows_benchmark.py)
 reuses the exact original sampling, run handling, edge and rounding
 code. The timed loop includes computing and materializing every
 answer. Rearranging the data happens before timing.
@@ -1438,11 +1442,11 @@ answer. Rearranging the data happens before timing.
 
 ### Go caller on the Kimi family
 
-The [Go comparison](../docs/research/kimi.md) requires the pinned TokenEstimate
+The [Go comparison](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/kimi.md) requires the pinned TokenEstimate
 source, Go with cgo, a C compiler, macOS arm64 for the current library
 linking and meter, and the original Rust, field and mixed runs. All
 new files are built in `target/lab/boundary/go-kimi`. A private copy
-of the existing Go adapter checks each string. The [additional helper](kimi/light/scalar.go)
+of the existing Go adapter checks each string. The [additional helper](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/kimi/light/scalar.go)
 can also accept an immutable string wrapped after validating it in Go.
 Do not pass arbitrary strings to the trusted UTF-8 ABI.
 
@@ -1457,13 +1461,13 @@ python3 lab/kimi_bridge.py report --check
 
 Run after the technical extension, verified field panel, four-byte
 block fits, structured stress test and decimal investigation. The
-[training generator](machine_inputs.py) uses only a synthetic grammar,
+[training generator](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/machine_inputs.py) uses only a synthetic grammar,
 seeded formatting and random values. The overlap filter sees the
 prior tests only for exclusion. Generate training first. We check for
 overlap again when building the independent test.
 
 Use these three pinned files under `target/experiments/panels/external/confirm/`
-for evaluation only. The [reader](confirm_inputs.py) verifies the
+for evaluation only. The [reader](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/confirm_inputs.py) verifies the
 SHA-256 of each.
 
 * [math.jsonl from MATH-500](https://huggingface.co/datasets/HuggingFaceH4/MATH-500/resolve/6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be/test.jsonl)
@@ -1514,7 +1518,7 @@ python3 lab/preview_media.py --candidate --check
 
 Only the two shared scoring tables are embedded in a candidate
 archive. Block, length-switch and residual-only experiments stay in
-the lab. See [comparison results](../docs/research/confirm.md).
+the lab. See [comparison results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/confirm.md).
 
 ### Intact documents and progressive samples
 
@@ -1522,9 +1526,9 @@ Run after the [confirmation test](#synthetic-training-and-independent-confirmati
 and the [Kimi definition check](#go-caller-on-the-kimi-family). Place the
 [pinned LongBench data.zip](https://huggingface.co/datasets/zai-org/LongBench/resolve/5e628be450b7e67fb7ae6e201bd6d8f7056f7672/data.zip)
 at `target/experiments/panels/external/contexts/longbench.zip`. Keep
-the archive and document bodies local. The [reader](document_inputs.py)
+the archive and document bodies local. The [reader](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/document_inputs.py)
 checks its SHA-256 and draws 128 contexts per source before exclusions.
-The [independent verifier](document_references.py) pins the resulting
+The [independent verifier](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/document_references.py) pins the resulting
 text, annotations, groups and exclusions.
 
 ```sh
@@ -1542,18 +1546,18 @@ python3 lab/document_benchmark.py measure
 "$PY_V2" lab/document_report.py report --check
 ```
 
-The [worker](document_bench.rs) checks nested stratification, unchanged
+The [worker](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/document_bench.rs) checks nested stratification, unchanged
 counts at the maximum budget and agreement with Fast at 2 KiB. Budget
-diagnostics run outside the timing loop. The [report](document_report.py)
+diagnostics run outside the timing loop. The [report](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/document_report.py)
 uses a bootstrap stratified by source with the same resampled documents
 for every family and every method. The 19 timing comparisons use
-the same prompts and IDs as accuracy. See [document results](../docs/research/documents.md).
+the same prompts and IDs as accuracy. See [document results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/documents.md).
 
 ### Candidate bindings and other libraries
 
 Finish the confirmation and intact document studies first. Use the
 same peer installations and runtimes as the [field test](#independent-programming-sql-and-translation-test).
-The [driver](client_benchmark.py) builds an isolated macOS arm64 ABI
+The [driver](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/client_benchmark.py) builds an isolated macOS arm64 ABI
 library, CPython accelerator and Wasm module. It compares returned
 counts to the frozen Rust timing runs before measuring them.
 
@@ -1566,12 +1570,12 @@ python3 lab/client_benchmark.py report --check
 
 The same input files feed all adapters. The reference family is
 o200k for Python and Node, Kimi K2.6 for the Go peer. The
-[results](../docs/research/clients.md) separate stored lengths, conversion,
+[results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/clients.md) separate stored lengths, conversion,
 verification and reuse. Run timing jobs in sequence on an idle machine.
 
 ### Han character and pair estimates
 
-These [tests](../docs/research/han.md) use the same calibration and pinned
+These [tests](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/han.md) use the same calibration and pinned
 reference as the candidate. The probe worker needs all 19 verified
 tokenizers locally. It constructs a fresh pair table per family under
 `target/lab/boundary/han`. The pair bits come from synthetic queries.
@@ -1586,7 +1590,7 @@ these files in `target/experiments/panels/external/han`.
 | `reading.json` | [C3 mixed development](https://raw.githubusercontent.com/nlpdata/c3/1f41682ebb684d63afe7c583c8f38e137fc8a826/data/c3-m-dev.json) |
 | `dialogue.json` | [C3 dialogue development](https://raw.githubusercontent.com/nlpdata/c3/1f41682ebb684d63afe7c583c8f38e137fc8a826/data/c3-d-dev.json) |
 
-The [reader](han_inputs.py) checks their hashes and excludes previous
+The [reader](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/han_inputs.py) checks their hashes and excludes previous
 texts including the document suite. Keep all corpora and probes local.
 
 ```sh
@@ -1611,7 +1615,7 @@ python3 lab/han_benchmark.py measure
 ```
 
 Validation checks the earlier suites. The score command opens the
-reading comparison. The [report](han_report.py) verifies the routed
+reading comparison. The [report](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/han_report.py) verifies the routed
 outputs against the original candidate when routing is disabled, the
 reference counts against the separate tokenizers and timing counts
 against the saved scores. All generated models are private lab files.
@@ -1619,8 +1623,8 @@ against the saved scores. All generated models are private lab files.
 ### Direct, Stride and disjoint four-byte estimates
 
 Use the earlier world, command, four-byte and candidate tables plus
-all nine validation panels listed in [the driver](quad_benchmark.py).
-The [new fit](quad_fit.py) uses the same 894,014 training rows for
+all nine validation panels listed in [the driver](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/quad_benchmark.py).
+The [new fit](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/quad_fit.py) uses the same 894,014 training rows for
 each of five designs. Individual training jobs are independent. The
 commands below fit one layout at a time to limit memory use.
 
@@ -1639,16 +1643,16 @@ python3 lab/quad_benchmark.py measure
 "$PY_V2" lab/quad_report.py report --check
 ```
 
-The [audit](quad_report.py) rebuilds short ordinary inputs with the
+The [audit](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/quad_report.py) rebuilds short ordinary inputs with the
 Python table layout and compares them with the Rust counts. Other
 checks cover padding, run shortcuts and sampling. Time is compared
-within each panel and family. See [results](../docs/research/quad.md).
+within each panel and family. See [results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/quad.md).
 
 ### Sampling corrections at a lower rate
 
 Use the fixed document suite plus the earlier assembled contexts at 8k
 and 128k tokens. All methods borrow the unchanged candidate tables.
-The [sampler](multirate.rs) also has a method that scores every byte,
+The [sampler](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/multirate.rs) also has a method that scores every byte,
 to measure how much error remains when there is no sampling.
 
 ```sh
@@ -1660,10 +1664,10 @@ python3 lab/multirate_benchmark.py measure
 "$PY_V2" lab/multirate_report.py report --check
 ```
 
-The [report](multirate_report.py) checks the fixed-budget estimates
+The [report](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/multirate_report.py) checks the fixed-budget estimates
 against the earlier workers, reconstructs sampled scores from every
 pair of selected long inputs using Python and reports intervals for
-paired differences. These are [validation results](../docs/research/multirate.md).
+paired differences. These are [validation results](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/multirate.md).
 
 ### Catalog of candidate archives
 
@@ -1679,7 +1683,7 @@ python3 lab/preview_catalog.py build
 python3 lab/preview_catalog.py check
 ```
 
-The [catalog script](preview_catalog.py) writes `CANDIDATES.md` and
+The [catalog script](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/preview_catalog.py) writes `CANDIDATES.md` and
 `candidates.json` under `dist/research`. Use `index` to recreate the
 catalog after building all the archives individually. The check
 compares every archived file against the current prepared sources,
@@ -1688,7 +1692,7 @@ file. Build outputs and the catalog are local.
 
 ### Unified v3 tables (TLV3 v5)
 
-The standalone, zero-dependency Rust trainer [train_v3.rs](train_v3.rs)
+The standalone, zero-dependency Rust trainer [train_v3.rs](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/lab/train_v3.rs)
 rebuilds the `TLV3` v5 `src/v3/shared.bin` and `src/v3/families.bin` tables
 from the eight v2 calibration splits, boundary starts, agent training rows,
 repeat rates, and existing 4-way `Words128K` index. It uses 32-bit Fibonacci

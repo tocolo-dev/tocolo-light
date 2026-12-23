@@ -39,7 +39,12 @@ separate consumer exercising the default API, the legacy-only and
 Universal-only builds, and the combination of both features. A `no_std`
 client also checks the explicit `v1::Estimate` type in each graph.
 The private runner lives in `lab/runner` so that Cargo can include
-`lab/README.md`.
+`lab/README.md`. The crate and native ZIP include the offline user guides
+and the lab's credits. Source links for scripts and archived reports point
+to the planned release tag. After a version bump, run
+`python3 scripts/check_links.py --update-tag` and review the diff. The link
+checks validate source paths locally. Confirm the public repository and tag
+destinations separately before announcing the release.
 
 Repeat the tests with the minimum supported Rust version. Also verify the
 CLI with stdin and a file, and a fresh checkout without `target/` or `dist/`.
@@ -60,12 +65,12 @@ python3 scripts/test_bindings.py jvm dotnet browser
 python3 scripts/package_extra.py
 ```
 
-The `--abi3` option compiles [accelerator.c](../bindings/python/accelerator.c)
+The `--abi3` option compiles [accelerator.c](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/bindings/python/accelerator.c)
 against CPython 3.10+ headers on macOS, Linux (`manylinux_2_28`), and Windows
 MSVC. Omit it for just the portable Python binding. The native ZIP also bundles
 relocatable `lib/pkgconfig/tocolo-light.pc` and
 `lib/cmake/TocoloLight/TocoloLightConfig.cmake`, and a Homebrew formula template
-lives in [packaging/homebrew/tocolo-light.rb](../packaging/homebrew/tocolo-light.rb).
+lives in [packaging/homebrew/tocolo-light.rb](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/packaging/homebrew/tocolo-light.rb).
 Test both wheels on the supported versions and confirm a clean install selects
 the right build. Add `--also-python /path/to/python` to the package test for
 each additional interpreter. Both Linux release builders check the CPython
@@ -101,10 +106,10 @@ widths under `target/check/`.
 
 ## GitHub Actions and release rehearsals
 
-- [CI](../.github/workflows/ci.yml) checks Rust 1.91 and the release compiler,
+- [CI](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/.github/workflows/ci.yml) checks Rust 1.91 and the release compiler,
   generated headers, markdown links, packaging and language bindings. The
   offline Chromium job tests both npm modules, the playground and the site.
-- [Release](../.github/workflows/release.yml) runs CI, checks package versions
+- [Release](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/.github/workflows/release.yml) runs CI, checks package versions
   and assembles an inventory from five build jobs. **Use manual dispatch on
   the exact candidate commit to rehearse.** It retains the `checked-release`
   artifact and creates no release, tag, registry entry or Pages deployment.
@@ -118,12 +123,12 @@ widths under `target/check/`.
   tag job has write access. It verifies the manifest and files again before
   creating a draft. Review the draft and its checksums separately. Registry
   uploads remain manual.
-- [Pages](../.github/workflows/pages.yml) uses the published HTML after
+- [Pages](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/.github/workflows/pages.yml) uses the published HTML after
   checking its digest. **Manual Pages dispatch deploys** a fresh build of
   the selected ref. Keep this separate from a release rehearsal.
 
 Review action revisions, image digests and the hashes in
-[`ci_tools.py`](../scripts/ci_tools.py) when upgrading tools. Each Linux
+[`ci_tools.py`](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/scripts/ci_tools.py) when upgrading tools. Each Linux
 builder uses a pinned glibc 2.28 image and verifies each Rust component.
 The native ZIP and both wheels on each architecture share one tested
 library. The explicit `--platform-tag` option accepts the host or a matching
@@ -148,7 +153,7 @@ or `shasum -a 256 --check SHA256SUMS.txt` on macOS.
 ## Release review
 
 - Test reference accuracy and binding parity independently. The 80-text
-  [regression](../tests/accuracy.tsv) uses exact local reference labels.
+  [regression](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/tests/accuracy.tsv) uses exact local reference labels.
   The 66 [binding cases](../tests/contract.tsv) freeze Light's own results.
   Contract agreement alone cannot establish accuracy.
 - Keep the C ABI at v1 for compatible changes. Preserve family indices, mode

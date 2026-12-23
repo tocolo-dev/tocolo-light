@@ -13,6 +13,8 @@ categories = ["text-processing", "algorithms", "no-std"]
 readme = "README.md"
 include = [
     "/Cargo.toml", "/Cargo.lock", "/build.rs", "/README.md", "/LICENSE", "/NOTICE",
+    "/README.es.md", "/README.ja.md", "/README.ko.md", "/README.zh-CN.md",
+    "/CHANGELOG.md", "/CONTRIBUTING.md", "/SECURITY.md",
     "src/**", "tests/*.rs", "tests/*.tsv", "examples/**", "docs/*.md",
     "lab/README.md", "bindings/js/README.md", "bindings/python/README.md",
 ]

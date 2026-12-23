@@ -108,4 +108,4 @@ that name, while this snapshot uses 32. Prefer a specific model version.
 
 Formulas were validated against 118,135 Tocolo reference combinations plus
 recorded Gemma 4, Llama 4, and Gemini 3 media fixtures (see historical report
-at [research/media-lab.md](research/media-lab.md)).
+at [research/media-lab.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/media-lab.md)).

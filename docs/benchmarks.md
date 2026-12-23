@@ -84,7 +84,7 @@ build. See the footprint table below for the current modules.
 ### Python `cp310-abi3` Accelerator vs Portable `ctypes`
 
 Building with `python3 scripts/package.py --abi3` compiles
-[accelerator.c](../bindings/python/accelerator.c) against the CPython 3.10+
+[accelerator.c](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/bindings/python/accelerator.c) against the CPython 3.10+
 Limited API (Apple Silicon arm64, Python 3.12):
 
 | Python Operation | Portable `ctypes` | `cp310-abi3` C Accelerator | Speedup |
@@ -166,10 +166,10 @@ cargo run --release --locked --offline --example speed
 Historical `v1` and prototype benchmark logs (including TokenX, Node, Python,
 and paired full-Tocolo comparisons) are preserved in:
 
-- [research/tocolo.md](research/tocolo.md)
-- [research/tokenx.md](research/tokenx.md)
-- [research/rust-timings.tsv](research/rust-timings.tsv)
-- [research/node-timings.json](research/node-timings.json)
-- [research/python-timings.json](research/python-timings.json)
-- [research/first-pass.md](research/first-pass.md)
-- [research/agent-counting.md](research/agent-counting.md)
+- [research/tocolo.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/tocolo.md)
+- [research/tokenx.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/tokenx.md)
+- [research/rust-timings.tsv](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/rust-timings.tsv)
+- [research/node-timings.json](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/node-timings.json)
+- [research/python-timings.json](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/python-timings.json)
+- [research/first-pass.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/first-pass.md)
+- [research/agent-counting.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/agent-counting.md)

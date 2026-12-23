@@ -5,6 +5,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from check_links import check_packaged_links
 from package import ROOT, TARGET, VERSION, require_checks
 
 
@@ -16,6 +17,9 @@ def main():
         "LICENSE",
         "NOTICE",
         "README.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
         "build.rs",
         "bindings/js/README.md",
         "bindings/python/README.md",
@@ -46,7 +50,12 @@ def main():
                 with file.open("xb") as stream:
                     stream.write(crate.extractfile(item).read())
 
-        for pattern in ("src/**/*", "docs/*.md", "tests/*.rs", "tests/*.tsv", "examples/**/*"):
+        directory = work / package
+        check_packaged_links(
+            [p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file()],
+            lambda name: (directory / name).read_bytes(),
+        )
+        for pattern in ("README.*.md", "src/**/*", "docs/*.md", "tests/*.rs", "tests/*.tsv", "examples/**/*"):
             for path in ROOT.glob(pattern):
                 if path.is_file():
                     required.append(path.relative_to(ROOT).as_posix())

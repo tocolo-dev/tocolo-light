@@ -19,7 +19,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(TocoloNative)' != ''">
     <None Include="$(TocoloNative)" Pack="true" PackagePath="runtimes/$(TocoloRid)/native/" />
-    <None Include="../../README.md" Pack="true" PackagePath="" />
+    <None Update="README.md" Pack="true" PackagePath="" />
     <None Include="../../LICENSE" Pack="true" PackagePath="" />
     <None Include="../../NOTICE" Pack="true" PackagePath="" />
   </ItemGroup>

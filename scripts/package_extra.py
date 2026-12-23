@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from check_links import check_packaged_links
 from package import DIST, LIB, ROOT, TARGET, VERSION, cargo, require_checks
 from test_bindings import TOOLS, VECTORS, run
 
@@ -168,8 +169,10 @@ def dotnet(path):
     )
     artifact = feed / f"Tocolo.Light.{VERSION}.nupkg"
     with zipfile.ZipFile(artifact) as archive:
+        check_packaged_links(archive.namelist(), archive.read)
         for notice in ("LICENSE", "NOTICE", "README.md"):
-            if archive.read(notice) != (ROOT / notice).read_bytes():
+            origin = ROOT / "bindings/dotnet" if notice == "README.md" else ROOT
+            if archive.read(notice) != (origin / notice).read_bytes():
                 raise SystemExit(f"NuGet metadata mismatch for {notice}")
         for name in archive.namelist():
             if name.endswith(".dll") and str(ROOT).encode() in archive.read(name):

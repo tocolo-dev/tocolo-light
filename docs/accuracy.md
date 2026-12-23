@@ -120,9 +120,9 @@ The archived first-generation `v1` engine (`tocolo_light::v1`, `--v1`,
 6,082-text multilingual XQuAD/MT-Bench/HumanEval panel and **5.66%** on Dolly
 English (versus 36.16% and 17.33% for `chars / 4`). Historical `v1` raw tables
 and dataset descriptions are preserved in
-[research/accuracy.tsv](research/accuracy.tsv),
-[research/datasets.json](research/datasets.json), and
-[research/tokenx.md](research/tokenx.md).
+[research/accuracy.tsv](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/accuracy.tsv),
+[research/datasets.json](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/datasets.json), and
+[research/tokenx.md](https://github.com/tocolo-dev/tocolo-light/blob/v0.1.0/docs/research/tokenx.md).
 
 See [v3.md](v3.md) for architecture details and [benchmarks.md](benchmarks.md)
 for paired CPU timings.
