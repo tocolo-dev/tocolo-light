@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Tocolo Light's catalog and media rules for drift against upstream tocolo."""
+"""Check local routing and representative IDs, then summarize upstream coverage."""
 
 from __future__ import annotations
 
@@ -15,33 +15,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def find_tocolo_repo(explicit: str | None) -> Path:
-    candidates: list[Path] = []
-    if explicit:
-        candidates.append(Path(explicit).expanduser())
-    if env := os.environ.get("TOCOLO_REPO"):
-        candidates.append(Path(env).expanduser())
-    candidates.extend(
-        [
-            ROOT / "target/reference",
-            ROOT.parent / "tocolo-light-climb/target/reference",
-            ROOT.parent / "tocolo",
-        ]
-    )
-    for path in candidates:
-        if (path / "data/models.json").is_file():
-            return path.resolve()
-    searched = ", ".join(str(p) for p in candidates)
-    raise SystemExit(
-        f"Could not locate upstream tocolo repo (data/models.json). Searched: {searched}\n"
-        "Pass --tocolo /path/to/tocolo or set TOCOLO_REPO."
-    )
+    # An explicit comparison must never silently use a different snapshot.
+    chosen = explicit if explicit is not None else os.environ.get("TOCOLO_REPO")
+    path = ROOT / "target/reference" if chosen is None else Path(chosen).expanduser()
+    if not (path / "data/models.json").is_file():
+        raise SystemExit(
+            f"Missing {path / 'data/models.json'}. Pass --tocolo PATH or set TOCOLO_REPO."
+        )
+    return path.resolve()
 
 
-def parse_local_catalog(path: Path) -> tuple[list[str], set[str]]:
+def parse_local_catalog(path: Path) -> tuple[list[str], dict[str, int]]:
     text = path.read_text(encoding="utf-8")
-    names_match = re.search(r"NAMES:\s*\[&str;\s*\d+\]\s*=\s*\[(.*?)\];", text, re.S)
-    names = re.findall(r'"([^"]+)"', names_match.group(1)) if names_match else []
-    aliases = set(re.findall(r'\("([^"]+)",\s*\d+\)', text))
+    match = re.search(r"NAMES:\s*\[&str;\s*(\d+)\]\s*=\s*\[(.*?)\];", text, re.S)
+    if not match:
+        raise ValueError("Missing catalog names")
+    names = re.findall(r'"([^"]+)"', match.group(2))
+    if not names or len(names) != int(match.group(1)) or len(set(names)) != len(names):
+        raise ValueError("Invalid catalog names")
+    rows = re.findall(r'\("([^"]+)",\s*(\d+)\)', text)
+    aliases = {name: int(index) for name, index in rows}
+    if (not aliases or len(aliases) != len(rows) or list(aliases) != sorted(aliases)
+            or any(name != name.lower() or i >= len(names) for name, i in aliases.items())):
+        raise ValueError("Invalid alias table or order")
     return names, aliases
 
 
@@ -51,6 +47,16 @@ def parse_lab_profiles(path: Path) -> list[tuple[str, str, str]]:
     if not block:
         return []
     return re.findall(r'\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)', block.group(1))
+
+
+def check_local_routes(names, aliases, profiles):
+    if not profiles or names != [row[0] for row in profiles]:
+        raise ValueError("Profile list and catalog order disagree")
+    for index, (family, model, quality) in enumerate(profiles):
+        if quality not in ("exact", "estimate"):
+            raise ValueError(f"Invalid reference quality for {family}")
+        if aliases.get(family) != index or aliases.get(model.lower()) != index:
+            raise ValueError(f"Missing or incorrect local route for {family} ({model})")
 
 
 def parse_upstream_version(cargo_toml: Path) -> str:
@@ -84,14 +90,20 @@ def main() -> None:
         help="Max unmapped upstream models to display per section (default: 15)",
     )
     args = parser.parse_args()
+    if args.limit < 0:
+        parser.error("--limit must be nonnegative")
 
     repo = find_tocolo_repo(args.tocolo)
     upstream_ver = parse_upstream_version(repo / "Cargo.toml")
     upstream_models = json.loads((repo / "data/models.json").read_text(encoding="utf-8"))
     upstream_by_id = {m["id"].lower(): m for m in upstream_models}
 
-    local_names, local_aliases = parse_local_catalog(ROOT / "src/catalog.rs")
-    profiles = parse_lab_profiles(ROOT / "lab/profiles.py")
+    try:
+        local_names, local_aliases = parse_local_catalog(ROOT / "src/catalog.rs")
+        profiles = parse_lab_profiles(ROOT / "lab/profiles.py")
+        check_local_routes(local_names, local_aliases, profiles)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Invalid local catalog: {error}") from error
 
     missing_reps: list[dict[str, str]] = []
     rep_status: list[dict[str, str]] = []
@@ -175,8 +187,10 @@ def main() -> None:
             for provider, ids in sorted(
                 unmapped_by_provider.items(), key=lambda kv: (-len(kv[1]), kv[0])
             )[:10]:
-                sample = ", ".join(ids[: min(4, args.limit)])
-                more = f" (+{len(ids) - 4} more)" if len(ids) > 4 else ""
+                shown = ids[: min(4, args.limit)]
+                sample = ", ".join(shown)
+                remaining = len(ids) - len(shown)
+                more = f" (+{remaining} more)" if remaining else ""
                 print(f"  - {provider:<14} ({len(ids):>3}): {sample}{more}")
         print(
             "\nUpstream multimodal entries: "

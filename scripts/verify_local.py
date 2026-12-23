@@ -53,6 +53,8 @@ def main() -> None:
     run([sys.executable, "scripts/test_release.py"])
     if (ROOT / "target/reference/data/models.json").is_file() or os.environ.get("TOCOLO_REPO"):
         run([sys.executable, "scripts/sync_check.py", "--strict"])
+    if (ROOT / "target/reference/data/artifacts.json").is_file():
+        run([sys.executable, "lab/catalog.py", "--check"])
 
     # 2. Clippy, rustdoc, missing-docs
     run(["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])

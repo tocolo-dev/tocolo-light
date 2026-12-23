@@ -27,7 +27,8 @@ python3 scripts/headers.py --check
 python3 scripts/check_links.py
 python3 scripts/release_assets.py
 python3 scripts/test_release.py
-python3 scripts/sync_check.py --strict   # when upstream tocolo checkout is present
+python3 scripts/sync_check.py --strict   # requires reference model metadata
+python3 lab/catalog.py --check           # requires the pinned export under target/reference
 cargo package --locked --offline -p tocolo-light
 python3 scripts/test_crate.py
 ```
@@ -48,7 +49,15 @@ destinations separately before announcing the release.
 
 Repeat the tests with the minimum supported Rust version. Also verify the
 CLI with stdin and a file, and a fresh checkout without `target/` or `dist/`.
-The pinned source export for the lab is optional. Follow
+The pinned source export for the lab is optional. The last two catalog
+checks above require reference data. The sync check reads the directory
+specified by `--tocolo PATH`, then `TOCOLO_REPO` if no path was given,
+and otherwise `target/reference`. A missing explicit reference is an error.
+It checks the local profile order, alias table and representative routes.
+Strict mode also requires the representative IDs to exist upstream. It
+does not compare media formulas or tokenizer counts. The generator's
+`--check` compares the routing table and model guide against the pinned
+export without rewriting them. Follow
 [the lab guide](../lab/README.md) to redo the calibration, reference checks,
 accuracy and timing reports.
 

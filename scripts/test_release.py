@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,8 +11,69 @@ from unittest.mock import patch
 
 import package
 import release_assets as release
+import sync_check
 from check_links import RELEASE, check_packaged_links
 from test_packages import check_manylinux
+
+
+class CatalogTests(unittest.TestCase):
+    def test_explicit_upstream_does_not_fall_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            (root / "data/models.json").write_text("[]")
+            with patch.dict(os.environ, TOCOLO_REPO=tmp):
+                self.assertEqual(sync_check.find_tocolo_repo(None), root.resolve())
+                with self.assertRaises(SystemExit):
+                    sync_check.find_tocolo_repo(str(root / "missing"))
+
+    def test_representatives_and_aliases(self):
+        names, aliases = sync_check.parse_local_catalog(package.ROOT / "src/catalog.rs")
+        profiles = sync_check.parse_lab_profiles(package.ROOT / "lab/profiles.py")
+        sync_check.check_local_routes(names, aliases, profiles)
+        with self.assertRaises(ValueError):
+            sync_check.check_local_routes(names, aliases, [])
+        with self.assertRaises(ValueError):
+            sync_check.check_local_routes(names, {}, profiles)
+        aliases[profiles[0][1].lower()] = 1
+        with self.assertRaises(ValueError):
+            sync_check.check_local_routes(names, aliases, profiles)
+
+    def test_optimized_catalog_generator_and_read_only_check(self):
+        # Run in a separate interpreter so -O actually removes assertions.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory in ("data", "src", "docs"):
+                (root / directory).mkdir()
+            (root / "data/models.json").write_text(
+                '[{"id":"Example","backend":"o200k_base","provider":"openai"}]'
+            )
+            (root / "data/artifacts.json").write_text("{}")
+            program = """
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+import catalog
+catalog.ROOT = catalog.REF = Path.cwd()
+catalog.PROFILES = [("o200k", "Example", "exact")]
+catalog.NEIGHBOURS = catalog.CATALOG_EXTENSIONS = {}
+catalog.SHORTCUTS = {"o200k": ["gpt"]}
+catalog.generate(check=sys.argv[2] == "check")
+"""
+            cmd = [sys.executable, "-I", "-O", "-c", program, package.ROOT / "lab"]
+            subprocess.run([*cmd, "generate"], cwd=root, capture_output=True, check=True)
+            _, aliases = sync_check.parse_local_catalog(root / "src/catalog.rs")
+            self.assertEqual(set(aliases), {"example", "gpt", "o200k", "openai/example"})
+            subprocess.run([*cmd, "check"], cwd=root, capture_output=True, check=True)
+            for filename in ("docs/models.md", "src/catalog.rs"):
+                path = root / filename
+                saved = path.read_bytes()
+                path.write_bytes(b"stale")
+                result = subprocess.run([*cmd, "check"], cwd=root, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(filename.encode(), result.stderr)
+                self.assertEqual(path.read_bytes(), b"stale")
+                path.write_bytes(saved)
 
 
 class ReleaseTests(unittest.TestCase):
