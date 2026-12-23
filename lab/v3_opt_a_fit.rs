@@ -1107,9 +1107,12 @@ impl FullModel {
 
 fn main() {
     let t_start = Instant::now();
-    let climb = PathBuf::from("./tocolo-light-climb");
-    let v2_dir = PathBuf::from("./target/lab/v2");
-    let bdir = PathBuf::from("./target/lab/boundary");
+    let climb = PathBuf::from(std::env::var_os("TOCOLO_LIGHT_CLIMB")
+        .expect("Set TOCOLO_LIGHT_CLIMB to the archived prototype workspace"));
+    let data = std::env::var_os("TOCOLO_LIGHT_DATA").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let v2_dir = data.join("target/lab/v2");
+    let bdir = data.join("target/lab/boundary");
     let agent_dir = climb.join("target/climb/cache/agentlab");
     let proxy_dir = climb.join("target/climb/cache/all26");
     let out_dir = proxy_dir.join("out");
