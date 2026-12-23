@@ -29,9 +29,19 @@ try {
     const v3o = new Estimator("gpt-4o", "full");
     const universal = new Estimator();
     const slimUrl = URL.createObjectURL(new Blob([slimSource], {type: "text/javascript"}));
+    // A page's unrelated Buffer global must not select the Node loader.
+    globalThis.Buffer = class Buffer {};
     const slim = await import(slimUrl);
     URL.revokeObjectURL(slimUrl);
     const edge = new slim.Estimator();
+    delete globalThis.Buffer;
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const foreign = new frame.contentWindow.TextEncoder().encode("other frame 🚀");
+    for (const counter of [universal, edge]) {
+      if (counter.tokens(foreign) !== counter.tokens("other frame 🚀"))
+        throw new Error("Cross-frame byte count mismatch");
+    }
+    frame.remove();
     if (slim.tokensRange || slim.V1Estimator || slim.families().join(",") !== "universal")
       throw new Error("Unexpected slim browser API");
     for (const value of ["", "hello world", "你好👋", "a\0b", "event: 💾\n".repeat(24000)]) {

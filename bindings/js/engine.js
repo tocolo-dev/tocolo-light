@@ -8,25 +8,28 @@ const details = Object.freeze(["auto", "low", "medium", "high", "original"]);
 const boundaries = Object.freeze(["char", "word", "line", "paragraph"]);
 const hasNodeBuf = typeof Buffer === "function"
   && typeof Buffer.from === "function"
-  && typeof Buffer.prototype.utf8Write === "function";
+  && typeof Buffer.byteLength === "function"
+  && typeof Buffer.prototype?.utf8Write === "function";
 let wasm, scratch, bytes, view, u32, wasmBuf;
 
 function init() {
   if (wasm) return;
   const binary = moduleBytes();
-  wasm = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
-  if (wasm.tocolo_light_v1_abi_version() !== 1) throw new Error("Incompatible Tocolo Light ABI");
-  scratch = (wasm.__heap_base.value + 7) & ~7;
-  reserve(128);
+  const api = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+  if (api.tocolo_light_v1_abi_version?.() !== 1) throw new Error("Incompatible Tocolo Light ABI");
+  scratch = (api.__heap_base.value + 7) & ~7;
+  reserve(128, api);
+  // A failed version check or memory allocation must also fail on retry.
+  wasm = api;
 }
 
-function reserve(size) {
+function reserve(size, api = wasm) {
   const end = scratch + 16 + size;
   if (end > 0x7fffffff) throw new RangeError("Input exceeds the WebAssembly address limit");
-  const available = wasm.memory.buffer.byteLength;
-  if (available < end) wasm.memory.grow(Math.ceil((end - available) / 65536));
-  if (!bytes || bytes.buffer !== wasm.memory.buffer) {
-    const buf = wasm.memory.buffer;
+  const available = api.memory.buffer.byteLength;
+  if (available < end) api.memory.grow(Math.ceil((end - available) / 65536));
+  if (!bytes || bytes.buffer !== api.memory.buffer) {
+    const buf = api.memory.buffer;
     bytes = new Uint8Array(buf, scratch + 16);
     view = new DataView(buf, scratch, 16);
     const aligned = (scratch + 16 + 7) & ~7;
@@ -131,16 +134,22 @@ function needsWindowGrow(id, cut, written, bCode, maxTokens) {
 
 // Read the actual typed-array extent, even for a Buffer or Uint8Array subclass
 // that shadows byteLength. Only pass bytes copied from the input to Wasm.
-const byteLengthOf = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype), "byteLength"
-).get;
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+const byteLengthOf = Object.getOwnPropertyDescriptor(typedArray, "byteLength").get;
+const typedArrayName = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag).get;
+
+// Another iframe or VM context has its own Uint8Array constructor. Check
+// the internal typed-array kind without consulting user-provided tags.
+function isBytes(value) {
+  return ArrayBuffer.isView(value) && typedArrayName.call(value) === "Uint8Array";
+}
 
 function write(text, extra = 0) {
   if (typeof text === "string") {
     reserve(text.length * 3 + extra);
     return encodeStringInto(text, 0);
   }
-  if (!(text instanceof Uint8Array)) throw new TypeError("Expected a string or Uint8Array");
+  if (!isBytes(text)) throw new TypeError("Expected a string or Uint8Array");
   const length = byteLengthOf.call(text);
   reserve(length + extra);
   bytes.set(text);
@@ -228,7 +237,7 @@ const roleTokenCache = new Map();
 // Iterators may refill and yield the same byte buffer on every step. Deferred
 // work must own those bytes. A Buffer.slice() would still alias Node's pool.
 function savedText(value) {
-  return value instanceof Uint8Array ? new Uint8Array(value) : value;
+  return isBytes(value) ? new Uint8Array(value) : value;
 }
 
 function isTextPart(kind) {
@@ -255,7 +264,7 @@ function savedMessage(msg) {
 
 function pushContentParts(content, batch, needBytes) {
   if (content === undefined || content === null) return 0;
-  if (typeof content === "string" || content instanceof Uint8Array) {
+  if (typeof content === "string" || isBytes(content)) {
     batch.add(content);
     return needBytes ? utf8ByteLength(content) : 0;
   }
@@ -269,7 +278,7 @@ function pushContentParts(content, batch, needBytes) {
       if (!isTextPart(part.type)) continue;
       const txt = part.text;
       if (txt === undefined || txt === null) continue;
-      if (typeof txt !== "string" && !(txt instanceof Uint8Array)) {
+      if (typeof txt !== "string" && !isBytes(txt)) {
         throw new TypeError("Expected string or Uint8Array text in content block");
       }
       batch.add(txt);
@@ -281,7 +290,7 @@ function pushContentParts(content, batch, needBytes) {
 }
 
 function utf8ByteLength(v) {
-  if (v instanceof Uint8Array) return byteLengthOf.call(v);
+  if (isBytes(v)) return byteLengthOf.call(v);
   if (typeof v !== "string") throw new TypeError("Expected a string or Uint8Array");
   if (wasmBuf) return Buffer.byteLength(v, "utf8");
   return encoder.encode(v).byteLength;
@@ -403,7 +412,7 @@ class Estimator {
       if (typeof item === "string") {
         maxBytes = item.length * 3;
         isStr = true;
-      } else if (item instanceof Uint8Array) {
+      } else if (isBytes(item)) {
         maxBytes = byteLengthOf.call(item);
         isStr = false;
       } else {
@@ -464,7 +473,7 @@ class Estimator {
       throw new RangeError("Expected a non-negative safe integer maxTokens");
     const bCode = boundaries.indexOf(boundary);
     if (bCode < 0) throw new RangeError("Expected char, word, line or paragraph");
-    if (text instanceof Uint8Array) {
+    if (isBytes(text)) {
       const cut = this.prefixWithinTokens(text, maxTokens, boundary);
       return text.subarray(0, cut);
     }
@@ -829,7 +838,7 @@ class Estimator {
       const content = m.content;
       const name = m.name;
       let c = oh.perMessage + this.#roleCost(role);
-      if (typeof content === "string" || content instanceof Uint8Array) {
+      if (typeof content === "string" || isBytes(content)) {
         c += this.#count(content, false);
       } else if (content !== undefined && content !== null) {
         const batch = this.#batchWriter();
@@ -1032,7 +1041,7 @@ class Stream {
     return this.#pushComplete(chunk);
   }
   pushBytes(chunk) {
-    if (!(chunk instanceof Uint8Array)) throw new TypeError("Expected a Uint8Array");
+    if (!isBytes(chunk)) throw new TypeError("Expected a Uint8Array");
     const totalBytes = byteLengthOf.call(chunk);
     if (totalBytes === 0) return this.tokens();
     if (this.#pending.byteLength === 0) {
@@ -1296,7 +1305,7 @@ function tokensRangeBatch(texts, mode = "selective") {
     if (typeof item === "string") {
       maxBytes = item.length * 3;
       isStr = true;
-    } else if (item instanceof Uint8Array) {
+    } else if (isBytes(item)) {
       maxBytes = byteLengthOf.call(item);
       isStr = false;
     } else {

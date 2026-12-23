@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { runInNewContext } from "node:vm";
 import * as esm from "tocolo-light";
 import * as browser from "tocolo-light/browser";
 import * as universal from "tocolo-light/universal";
@@ -9,6 +10,40 @@ import * as universal from "tocolo-light/universal";
 const require = createRequire(import.meta.url);
 const cjs = require("tocolo-light");
 const universalCjs = require("tocolo-light/universal");
+// Retry after a loader failure must repeat all initialization checks.
+{
+  const entry = require.resolve("tocolo-light/universal");
+  const isolated = {
+    module: { exports: {} }, __dirname: dirname(entry), require, Buffer, TextEncoder, TextDecoder,
+    WebAssembly: {
+      Module: class {},
+      Instance: class { exports = { tocolo_light_v1_abi_version: () => 2 }; },
+    },
+  };
+  runInNewContext(readFileSync(entry, "utf8"), isolated);
+  const lib = isolated.module.exports;
+  for (let i = 0; i < 2; ++i) assert.throws(() => lib.families(), /Incompatible Tocolo Light ABI/);
+  isolated.WebAssembly = WebAssembly;
+  assert.equal(lib.tokens("ok"), universalCjs.tokens("ok"));
+}
+// Node VM contexts and browser frames have distinct typed-array constructors.
+{
+  const foreign = runInNewContext("new Uint8Array([255, 104, 101, 108, 108, 111, 255]).subarray(1, 6)");
+  const tagged = new Uint16Array([65]);
+  Object.defineProperty(tagged, Symbol.toStringTag, { value: "Uint8Array" });
+  for (const lib of [cjs, esm, browser, universal, universalCjs]) {
+    const est = new lib.Estimator();
+    assert.equal(est.tokens(foreign), est.tokens("hello"));
+    assert.deepEqual(est.tokensBatch([foreign, "hello"]), est.tokensBatch(["hello", "hello"]));
+    assert.equal(est.stream().pushBytes(foreign), est.stream().push("hello"));
+    const msg = content => [{ role: "user", content }];
+    assert.equal(est.chatTokens(msg(foreign)), est.chatTokens(msg("hello")));
+    assert.deepEqual(est.fitMessages(msg(foreign), 20), est.fitMessages(msg("hello"), 20));
+    if (lib.tokensRangeBatch) assert.deepEqual(lib.tokensRangeBatch([foreign]), [lib.tokensRange("hello")]);
+    for (const invalid of [tagged, new DataView(new ArrayBuffer(2)), new Int8Array([65])])
+      assert.throws(() => est.tokens(invalid), TypeError);
+  }
+}
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n");
 assert.ok(rows.length >= 64);
 const chatRows = readFileSync(join(dirname(process.argv[2]), "chat.tsv"), "utf8").trim().split("\n");
