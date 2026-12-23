@@ -35,9 +35,10 @@ python3 scripts/test_crate.py
 The crate check compares runtime files, reference cases, credits, and
 documentation with the checkout, enforces the `< 5 MiB` compressed `.crate`
 budget (currently ~3.6 MiB), runs the packaged Rust tests, and builds a
-separate consumer exercising the unified default API (`tokens`, `estimate`,
-`Estimator`, `Stream::resume`, `Fragment::averaged_tokens`) and legacy `v1`
-API. The private runner lives in `lab/runner` so that Cargo can include
+separate consumer exercising the default API, the legacy-only and
+Universal-only builds, and the combination of both features. A `no_std`
+client also checks the explicit `v1::Estimate` type in each graph.
+The private runner lives in `lab/runner` so that Cargo can include
 `lab/README.md`.
 
 Repeat the tests with the minimum supported Rust version. Also verify the

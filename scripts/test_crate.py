@@ -16,6 +16,7 @@ def main():
         "LICENSE",
         "NOTICE",
         "README.md",
+        "build.rs",
         "bindings/js/README.md",
         "bindings/python/README.md",
         "lab/README.md",
@@ -45,14 +46,17 @@ def main():
                 with file.open("xb") as stream:
                     stream.write(crate.extractfile(item).read())
 
-        for path in (ROOT / "src").rglob("*"):
-            if path.is_file():
-                required.append(path.relative_to(ROOT).as_posix())
-        for relative in required:
+        for pattern in ("src/**/*", "docs/*.md", "tests/*.rs", "tests/*.tsv", "examples/**/*"):
+            for path in ROOT.glob(pattern):
+                if path.is_file():
+                    required.append(path.relative_to(ROOT).as_posix())
+        for relative in sorted(set(required)):
             if (work / package / relative).read_bytes() != (
                 ROOT / relative
             ).read_bytes():
                 raise ValueError(f"Stale crate entry {relative}")
+        if (work / package / "Cargo.toml.orig").read_bytes() != (ROOT / "Cargo.toml").read_bytes():
+            raise ValueError("Stale Cargo.toml in crate")
 
         subprocess.run(
             ["cargo", "test", "--locked", "--offline", "--release"],
@@ -68,16 +72,51 @@ name = "light-consumer"
 version = "0.0.0"
 edition = "2024"
 publish = false
+[features]
+default = ["full"]
+full = ["tocolo-light/v3"]
+universal = ["tocolo-light/universal-only"]
 [dependencies]
-tocolo-light = {{ path = "../{package}" }}
+tocolo-light = {{ path = "../{package}", default-features = false }}
+""")
+        # A library using only v1 can share a graph with callers enabling
+        # either v3 feature. It must keep its explicit v1 result type.
+        (client / "src/lib.rs").write_text("""#![no_std]
+#![forbid(unsafe_code)]
+use tocolo_light::v1;
+
+pub fn legacy(text: &str) -> v1::Estimate {
+    v1::Estimator::new("gpt-4o").unwrap().estimate(text)
+}
 """)
         (client / "src/main.rs").write_text(
-            """use tocolo_light::{Estimate, Estimator, Mode, estimate, tokens, v1, v3};
-
-fn main() {
-    let old: v1::Estimate = v1::Estimator::new("gpt-4o").unwrap().estimate("hello world");
+            """fn main() {
+    let old = light_consumer::legacy("hello world");
     assert_eq!(old.method, "tocolo-light-v1");
     assert_eq!(old.tokens, 2);
+    #[cfg(feature = "full")]
+    check_full();
+    #[cfg(all(feature = "universal", not(feature = "full")))]
+    check_universal();
+}
+
+#[cfg(all(feature = "universal", not(feature = "full")))]
+fn check_universal() {
+    use tocolo_light::{Estimator, Family, Fragment, Profile, Stream};
+    assert!(Estimator::new("claude-modern").is_err());
+    let est = Estimator::from_family(Family::resolve("glm5").unwrap());
+    assert_eq!(est.profile(), Profile::Universal);
+    let text = "0123456789";
+    let mut stream = est.stream();
+    let count = stream.push(text).unwrap();
+    let saved = est.prepare(text).to_raw();
+    assert_eq!(Fragment::from_raw(saved).unwrap().tokens(), count);
+    assert_eq!(Stream::from_raw(stream.to_raw()).unwrap().tokens(), count);
+}
+
+#[cfg(feature = "full")]
+fn check_full() {
+    use tocolo_light::{Estimate, Estimator, Mode, estimate, tokens, v3};
 
     let quick = tokens("hello world");
     assert!(quick >= 2);
@@ -107,7 +146,12 @@ fn main() {
         subprocess.run(
             ["cargo", "run", "--release", "--offline"], cwd=client, check=True
         )
-        print("Packaged Rust crate and external consumer passed")
+        for flags in ([], ["--features", "universal"], ["--all-features"]):
+            subprocess.run(
+                ["cargo", "run", "--locked", "--offline", "--no-default-features", *flags],
+                cwd=client, check=True,
+            )
+        print("Packaged Rust crate and external consumer passed in all four feature combinations")
 
 
 if __name__ == "__main__":
