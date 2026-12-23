@@ -36,7 +36,11 @@ def main() -> None:
     args = parser.parse_args()
     started = time.monotonic()
 
-    # 1. Hygiene, headers, markdown links, upstream catalog sync
+    # 1. Hygiene, headers, markdown links, upstream catalog sync, core safety invariants
+    lib_rs = (ROOT / "src/lib.rs").read_text(encoding="utf-8")
+    assert "#![no_std]" in lib_rs and "#![forbid(unsafe_code)]" in lib_rs, (
+        "src/lib.rs must retain #![no_std] and #![forbid(unsafe_code)]"
+    )
     run(["cargo", "fmt", "--all", "--check"])
     run([sys.executable, "scripts/headers.py", "--check"])
     run([sys.executable, "scripts/check_links.py"])

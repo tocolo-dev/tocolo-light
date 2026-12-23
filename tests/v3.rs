@@ -2070,3 +2070,98 @@ fn wave25_deepseek_bedrock_distill_routing_boundary_stepping_and_raw_validation(
     bad_scalar_stream[16..24].copy_from_slice(&5u64.to_le_bytes());
     assert!(Stream::from_raw(bad_scalar_stream).is_none());
 }
+
+#[test]
+fn wave29_embedded_nul_overlap_invariants_and_universal_range_parity() {
+    use tocolo_light::{
+        ByteStream, ChunkOptions, Fragment, SplitBoundary, Stream, tokens_range_batch_into,
+        tokens_range_with_mode,
+    };
+
+    let long_nul = format!("{}\0y", "x".repeat(500));
+    let nul_items: [&str; 6] = ["", "\0", "hello\0world", "\0\0\0", "a\0中文\0🚀", &long_nul];
+    for fam in ["o200k", "universal", "claude-modern", "glm5"] {
+        let est = Estimator::new(fam).unwrap();
+        let full = est.with_mode(Mode::Full);
+        let mut batch_out = [0u64; 6];
+        assert_eq!(est.tokens_batch_into(&nul_items, &mut batch_out), 6);
+        for (i, &s) in nul_items.iter().enumerate() {
+            assert_eq!(
+                batch_out[i],
+                est.tokens(s),
+                "batch mismatch fam={fam} i={i}"
+            );
+            let expected_full = full.tokens(s);
+            let mut st = Stream::new(fam).unwrap();
+            assert_eq!(st.push(s).unwrap(), expected_full);
+            let mut bs = ByteStream::new(fam).unwrap();
+            for &b in s.as_bytes() {
+                bs.push_bytes(&[b]).unwrap();
+            }
+            assert_eq!(bs.finish().unwrap(), expected_full);
+            assert_eq!(Fragment::new(fam, s).unwrap().tokens(), expected_full);
+        }
+    }
+    for mode in [
+        Mode::Tiny,
+        Mode::Fast,
+        Mode::Selective,
+        Mode::Balanced,
+        Mode::Full,
+    ] {
+        let mut rbatch = [tocolo_light::TokenRange {
+            low: 0,
+            median: 0,
+            high: 0,
+        }; 6];
+        assert_eq!(tokens_range_batch_into(&nul_items, mode, &mut rbatch), 6);
+        let u = Estimator::universal().with_mode(mode);
+        for (i, &s) in nul_items.iter().enumerate() {
+            let single = tokens_range_with_mode(s, mode);
+            assert_eq!(rbatch[i], single);
+            assert_eq!(single.median, u.tokens(s));
+            assert!(single.low <= single.median && single.median <= single.high);
+        }
+    }
+
+    let overlap_doc = "Alpha   beta   gamma   delta.\r\n\r\nLine one\n\n\nLine two with \u{3000}\u{3000} ideographic space.\r\n\r\nExotic: e\u{0301}\u{0302}👨‍👩‍👧‍👦 🚀😀🎉 中文日本語 한국어 end.";
+    let long_win = format!("{}\r\n\r\n{}", "a".repeat(4096), "word ".repeat(60));
+    for fam in ["o200k", "universal"] {
+        let est = Estimator::new(fam).unwrap();
+        let full = est.with_mode(Mode::Full);
+        for doc in [overlap_doc, long_win.as_str()] {
+            for boundary in [
+                SplitBoundary::Char,
+                SplitBoundary::Word,
+                SplitBoundary::Line,
+                SplitBoundary::Paragraph,
+            ] {
+                for (max_tok, ov) in [(10, 0), (10, 3), (10, 99), (1, 0), (1, 5)] {
+                    let chunks: Vec<&str> = est
+                        .chunks_with(
+                            doc,
+                            ChunkOptions::new(max_tok)
+                                .with_overlap(ov)
+                                .with_boundary(boundary),
+                        )
+                        .collect();
+                    assert!(!chunks.is_empty());
+                    assert!(doc.starts_with(chunks[0]));
+                    assert!(doc.ends_with(*chunks.last().unwrap()));
+                    if ov == 0 {
+                        assert_eq!(chunks.concat(), doc);
+                    }
+                    for c in &chunks {
+                        assert!(!c.is_empty());
+                        if c.chars().count() > 1 {
+                            assert!(
+                                full.tokens(c) <= max_tok,
+                                "chunk exceeded max_tok={max_tok} boundary={boundary:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
