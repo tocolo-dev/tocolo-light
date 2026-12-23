@@ -183,7 +183,7 @@ that return errors report `light.ErrIncompatibleABI`. Always check the error
 before using the result, including when calling `Fits`.
 
 ```go
-import light "tocolo-light"
+import light "github.com/tocolo-dev/tocolo-light/bindings/go"
 
 func chatEstimate(text string) (uint64, error) {
     est, err := light.New("gpt-4o", light.Selective)

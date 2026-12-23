@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>tocolo</groupId>
+  <groupId>io.github.tocolo-dev</groupId>
   <artifactId>tocolo-light</artifactId>
   <version>0.1.0</version>
   <name>Tocolo Light</name>
