@@ -480,6 +480,8 @@ func (e Estimator) TokensBatch(texts []string) ([]uint64, error) {
 
 // Stream is a 40-byte stack-allocated append-only streaming counter matching
 // Full mode bit-for-bit. Copying a Stream value creates an instant checkpoint.
+// As with bytes.Buffer, synchronize access to a shared Stream, including
+// copying it while a Push is in progress. Independent copies need no locks.
 type Stream struct {
 	state C.tocolo_light_v3_stream
 }
@@ -508,6 +510,9 @@ func (e Estimator) Resume(prefix string, knownTokens uint64) (Stream, error) {
 
 // Push appends a UTF-8 chunk to the stream and returns the updated token count.
 func (s *Stream) Push(chunk string) (uint64, error) {
+	if s == nil {
+		return 0, errors.New("tocolo-light: nil stream")
+	}
 	var out C.uint64_t
 	status := C.tocolo_light_v3_stream_push(&s.state, pointer(chunk), C.size_t(len(chunk)), &out)
 	runtime.KeepAlive(chunk)
@@ -519,6 +524,9 @@ func (s *Stream) Push(chunk string) (uint64, error) {
 
 // Tokens returns the current Full token estimate in O(1) time.
 func (s *Stream) Tokens() (uint64, error) {
+	if s == nil {
+		return 0, errors.New("tocolo-light: nil stream")
+	}
 	var out C.uint64_t
 	if C.tocolo_light_v3_stream_tokens(&s.state, &out) < 0 {
 		return 0, errors.New("tocolo-light: uninitialized or corrupt stream state")

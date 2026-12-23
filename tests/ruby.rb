@@ -40,6 +40,22 @@ trunc = o.truncate(doc, 32)
 raise "truncate failed" unless trunc.bytesize > 0 && trunc.bytesize < doc.bytesize && trunc.valid_encoding?
 raise "fits failed" unless o.fits?("hello world", 2) && !o.fits?("hello world", 1)
 full_tokens = TocoloLight::Estimator.new("gpt-4o", mode: :full).tokens(doc)
+shared = o.stream
+shared_chunk = doc * 40
+4.times.map do
+  Thread.new do
+    8.times do
+      shared.push(shared_chunk)
+      raise "invalid checkpoint" unless shared.copy.tokens.positive?
+    end
+  end
+end.each(&:value)
+shared_expected = TocoloLight::Estimator.new("gpt-4o", mode: :full).tokens(shared_chunk * 32)
+raise "lost a shared update" unless shared.tokens == shared_expected
+[shared.dup, shared.clone, shared.copy].each do |branch|
+  branch.push(shared_chunk)
+  raise "checkpoint shared storage" unless shared.tokens == shared_expected
+end
 st = o.stream
 prefix_tok = st.push(doc[0, 100])
 cp = st.copy

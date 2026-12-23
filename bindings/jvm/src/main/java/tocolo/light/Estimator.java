@@ -658,9 +658,9 @@ public final class Estimator {
         }
 
         public String family() { return family; }
-        public Stream copy() { return new Stream(state.clone(), family); }
+        public synchronized Stream copy() { return new Stream(state.clone(), family); }
 
-        public long push(String chunk) {
+        public synchronized long push(String chunk) {
             Utf8 input = encode(chunk);
             byte[] next = state.clone();
             long[] out = new long[1];
@@ -673,7 +673,7 @@ public final class Estimator {
             return out[0];
         }
 
-        public long tokens() {
+        public synchronized long tokens() {
             long[] out = new long[1];
             int status = LIBRARY.tocolo_light_v3_stream_tokens(state, out);
             if (status != 0) throw new IllegalStateException("Tocolo Light returned " + status);

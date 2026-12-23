@@ -655,13 +655,20 @@ public sealed class Stream
         Family = s.Family;
     }
 
-    public Stream Copy() => new((byte[])_state.Clone(), Family);
+    // The state array is private and never returned. Hold its lock for the
+    // entire native operation, including reads and snapshots.
+    public Stream Copy()
+    {
+        lock (_state) return new((byte[])_state.Clone(), Family);
+    }
 
     public ulong Push(string chunk)
     {
         ArgumentNullException.ThrowIfNull(chunk);
         byte[] input = Utf8.GetBytes(chunk);
-        int status = Estimator.Native.StreamPush(_state, input, (nuint)input.Length, out ulong tokens);
+        int status;
+        ulong tokens;
+        lock (_state) status = Estimator.Native.StreamPush(_state, input, (nuint)input.Length, out tokens);
         if (status == -4) throw new OverflowException("Stream length overflow");
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
@@ -669,7 +676,9 @@ public sealed class Stream
 
     public ulong Tokens()
     {
-        int status = Estimator.Native.StreamTokens(_state, out ulong tokens);
+        int status;
+        ulong tokens;
+        lock (_state) status = Estimator.Native.StreamTokens(_state, out tokens);
         if (status != 0) throw new InvalidOperationException($"Tocolo Light returned {status}");
         return tokens;
     }

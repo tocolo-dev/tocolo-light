@@ -15,6 +15,13 @@ Resolve a [model or family](models.md) once, then reuse the estimator. Empty
 strings return zero. Embedded NULs are ordinary text. All modes are estimates;
 use an exact tokenizer when exceeding a hard context limit is unacceptable.
 
+Share an estimator across workers. Use a separate stream for each ordered
+conversation. Python, Java/Kotlin, .NET and Ruby serialize individual
+operations on one stream. Concurrent producers can still arrive in any
+order. Use the stream's copy method for an independent checkpoint. In Go,
+C and C++, protect reads and copies of a stream while another thread
+appends to it. Keep C input storage immutable throughout each call.
+
 Building distribution files uses Python 3.11+ and Rust 1.91+. The combined
 build also needs npm and the `wasm32-unknown-unknown` Rust target:
 
@@ -34,8 +41,7 @@ Python 3.10+ with an embedded native library. Pass `--abi3` on macOS or Linux
 (with a C compiler and Python headers) to build the CPython 3.10+ stable-ABI
 accelerator wheel alongside the portable `ctypes` wheel. The `abi3` extension accelerates `tokens`, `tokens_batch`, `tokens_range_batch`,
 `prefix_within_tokens`, `overlap_start`, `Stream`, and `Fragment` directly via
-`METH_FASTCALL` (**70.5 ns/push** on `Stream.push`, **12.4× faster** than
-`ctypes`), while the portable `ctypes` fallback also batches `tokens_batch`
+`METH_FASTCALL`, while the portable `ctypes` fallback also batches `tokens_batch`
 through `tocolo_light_v3_tokens_batch` (`2.16×` faster than per-item calls):
 
 ```sh

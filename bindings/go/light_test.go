@@ -319,6 +319,13 @@ func TestUnified(t *testing.T) {
 	if n, err := zeroEst.Tokens("hello world"); err != nil || n != 2 {
 		t.Fatalf("zero Estimator.Tokens: %d %v", n, err)
 	}
+	var absent *Stream
+	if _, err := absent.Push("ignored"); err == nil {
+		t.Fatal("nil stream accepted push")
+	}
+	if _, err := absent.Tokens(); err == nil {
+		t.Fatal("nil stream accepted read")
+	}
 	var zeroStream Stream
 	if _, err := zeroStream.Tokens(); err == nil {
 		t.Fatal("expected error on uninitialized zero Stream.Tokens")

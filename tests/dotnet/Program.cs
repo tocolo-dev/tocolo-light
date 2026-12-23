@@ -44,6 +44,14 @@ var est = new Estimator("gpt-4o", Mode.Selective);
 var full = new Estimator("gpt-4o", Mode.Full);
 string doc = string.Concat(Enumerable.Repeat("The quick brown fox jumps over 123 lazy dogs! 中文\n", 12));
 ulong fullTokens = full.Tokens(doc);
+var shared = est.Stream();
+string sharedChunk = string.Concat(Enumerable.Repeat(doc, 40));
+Parallel.For(0, 32, i =>
+{
+    shared.Push(sharedChunk);
+    Check(shared.Copy().Tokens() > 0);
+});
+Check(shared.Tokens() == full.Tokens(string.Concat(Enumerable.Repeat(sharedChunk, 32))));
 var st = est.Stream();
 ulong prefixTok = st.Push(doc[..80]);
 var cp = st.Copy();

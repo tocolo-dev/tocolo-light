@@ -52,6 +52,24 @@ public final class JavaContract {
         var full = new Estimator("gpt-4o", Estimator.Mode.FULL);
         String doc = "The quick brown fox jumps over 123 lazy dogs! 中文\n".repeat(12);
         long fullTokens = full.tokens(doc);
+        var shared = est.stream();
+        String chunk = doc.repeat(40);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 4; i++) {
+                futures.add(pool.submit(() -> {
+                    for (int step = 0; step < 8; step++) {
+                        shared.push(chunk);
+                        check(shared.copy().tokens() > 0);
+                    }
+                }));
+            }
+            for (var pending : futures) pending.get();
+        } finally {
+            pool.shutdownNow();
+        }
+        check(shared.tokens() == full.tokens(chunk.repeat(32)));
         var st = est.stream();
         long prefixTok = st.push(doc.substring(0, 80));
         var cp = st.copy();

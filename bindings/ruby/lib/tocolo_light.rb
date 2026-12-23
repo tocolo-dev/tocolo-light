@@ -627,6 +627,7 @@ module TocoloLight
       status = Native::STREAM_INIT_V3.call(id, buf)
       raise ArgumentError, "Unknown Tocolo Light model or family" unless status.zero?
       obj = allocate
+      obj.instance_variable_set(:@lock, Mutex.new)
       obj.instance_variable_set(:@buf, buf)
       obj.instance_variable_set(:@family, family)
       obj
@@ -642,6 +643,7 @@ module TocoloLight
       raise ArgumentError, "Invalid UTF-8 prefix" if status == -2
       raise ArgumentError, "Invalid prefix token count" unless status.zero?
       obj = allocate
+      obj.instance_variable_set(:@lock, Mutex.new)
       obj.instance_variable_set(:@buf, buf)
       obj.instance_variable_set(:@family, family)
       obj
@@ -655,23 +657,30 @@ module TocoloLight
     def initialize(model = "universal", strict: true)
       est = Estimator.new(model, mode: :full, strict: strict)
       s = est.stream
+      @lock = Mutex.new
       @buf = s.instance_variable_get(:@buf)
       @family = s.family
     end
 
+    # Fiddle can release the VM lock during native calls. Ruby dup and clone
+    # must take the same independent checkpoint as the explicit copy method.
+    def initialize_copy(source)
+      super
+      @lock = Mutex.new
+      @buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
+      source.instance_variable_get(:@lock).synchronize do
+        @buf[0, 40] = source.instance_variable_get(:@buf)[0, 40]
+      end
+    end
+
     def copy
-      buf = Fiddle::Pointer.malloc(40, Fiddle::RUBY_FREE)
-      buf[0, 40] = @buf[0, 40]
-      obj = self.class.allocate
-      obj.instance_variable_set(:@buf, buf)
-      obj.instance_variable_set(:@family, @family)
-      obj
+      dup
     end
 
     def push(chunk)
       bytes = Native.buffer(chunk)
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
-      status = Native::STREAM_PUSH_V3.call(@buf, bytes, bytes.bytesize, out)
+      status = @lock.synchronize { Native::STREAM_PUSH_V3.call(@buf, bytes, bytes.bytesize, out) }
       raise ArgumentError, "Invalid UTF-8 chunk" if status == -2
       raise RangeError, "Stream overflow or invalid state" unless status.zero?
       out[0, 8].unpack1("Q")
@@ -679,7 +688,7 @@ module TocoloLight
 
     def tokens
       out = Fiddle::Pointer.malloc(8, Fiddle::RUBY_FREE)
-      status = Native::STREAM_TOKENS_V3.call(@buf, out)
+      status = @lock.synchronize { Native::STREAM_TOKENS_V3.call(@buf, out) }
       raise RuntimeError, "Corrupt stream state" unless status.zero?
       out[0, 8].unpack1("Q")
     end
