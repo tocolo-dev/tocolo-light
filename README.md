@@ -203,13 +203,12 @@ and [integration examples](docs/integrations.md).
 
 ### Modes
 
-| Mode | Scored Payload | Best For |
-| --- | --- | --- |
-| **`Selective`** (default) | Short words/tris `<= 512 B`, full scan `<= 4 KiB`, `4 / 16 / 24 KiB` | Default general, chat, and agent workloads |
-| `Balanced` | Short words/tris `<= 512 B`, full scan `<= 8 KiB`, `8 / 24 / 32 KiB` | Extra stability on heterogeneous mega-documents |
-| `Fast` | `Pair2 + Four64`, up to `2 KiB` | Ultra-fast high-volume screening (`166 ns` warm) |
-| `Tiny` | `Pair2 + Four64`, up to `512 B` | Minimal-cost rough previews |
-| `Full` | Every byte (`Pair2 + Four64`) | Matches `Stream` and `Fragment` bit-for-bit |
+Most callers can leave the mode at its default (**`Selective`**), which scores
+short text with the word/trigram tables and samples longer documents (~64 ns on
+64 B up to ~6.8 µs on 1 MiB). Use **`Full`** when you want every byte scored
+with no sampling (matching `Stream` and `Fragment`). Three additional sampling
+presets (`Fast`, `Balanced`, `Tiny`) are available for specialized budgets; see
+[docs/v3.md](docs/v3.md).
 
 ## Documentation & Playground
 

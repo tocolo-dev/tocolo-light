@@ -133,12 +133,14 @@ try {
   await page.getByRole("button", {name:"JSON"}).click();
   assert.equal(await page.locator("#ref").textContent(), "167");
   await page.getByRole("button", {name:"Long log"}).click();
+  await page.locator("#modeSummary").click();
   await page.getByRole("button", {name:"Tiny"}).click();
   assert.equal(await page.locator("#coverage").textContent(), "512 of 9,259 bytes scored");
   await page.getByRole("button", {name:"Selective"}).click();
   assert.equal(await page.locator("#coverage").textContent(), "4,096 of 9,259 bytes scored");
   await page.getByRole("button", {name:"Full", exact:true}).click();
   assert.equal(await page.locator("#coverage").textContent(), "9,259 of 9,259 bytes scored");
+  await page.locator("#modeSummary").click();
   await page.selectOption("#family","universal");
   await page.locator("#referenceRow").waitFor({state:"hidden"});
   await page.selectOption("#family","claude-modern");

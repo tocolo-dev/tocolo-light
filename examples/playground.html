@@ -100,14 +100,23 @@ textarea {
 }
 #coverage, .sub-note { margin:8px 0 0; color:var(--muted); font-size:13px }
 .body { padding:20px 24px 24px }
+#modeDetails { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
+#modeDetails summary {
+  cursor:pointer; font-size:13px; color:var(--muted); list-style:none;
+  display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;
+}
+#modeDetails summary::-webkit-details-marker { display:none }
+#modeDetails summary strong { color:var(--ink); font-weight:600 }
+#modeDetails summary::after { content:"▸"; font-size:11px; color:var(--muted); transition:transform .15s }
+#modeDetails[open] summary::after { transform:rotate(90deg) }
 #modes {
   display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin-top:10px;
   padding:4px; border-radius:11px; background:var(--soft);
 }
 #modes button { padding:8px 4px; background:transparent; border-radius:8px; font-size:12.5px }
 #modes button[aria-pressed="true"] { background:var(--surface); color:var(--accent-strong); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.1) }
-#desc { margin:12px 0 0; color:var(--muted); font-size:13.5px; min-height:40px }
-.comparison { display:grid; gap:13px; margin-top:18px; padding-top:18px; border-top:1px solid var(--line) }
+#desc { margin:10px 0 0; color:var(--muted); font-size:13px }
+.comparison { display:grid; gap:13px }
 .line { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13.5px }
 .line strong { font-variant-numeric:tabular-nums }
 .track { height:8px; margin-top:5px; border-radius:99px; background:var(--soft); overflow:hidden }
@@ -240,9 +249,6 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
           <output id="estimate" for="input family">—</output><p id="coverage"></p>
         </div>
         <div class="body">
-          <div class="eyebrow" id="modeHeading">Scoring mode</div>
-          <div id="modes" role="group" aria-labelledby="modeHeading"></div>
-          <p id="desc"></p>
           <div class="comparison">
             <div><div class="line"><span>Tocolo Light</span><strong id="count"></strong></div><div class="track"><i id="countBar"></i></div></div>
             <div><div class="line"><span>Characters ÷ 4, rounded up</span><strong id="rule"></strong></div><div class="track"><i id="ruleBar"></i></div></div>
@@ -258,6 +264,11 @@ footer span { white-space:nowrap; font-family:var(--mono); font-size:12px }
             <div id="truncatePreview"></div>
             <p id="truncateMeta"></p>
           </div>
+          <details id="modeDetails">
+            <summary id="modeSummary"><span>Scoring mode: <strong id="modeLabel">Selective (default)</strong></span></summary>
+            <div id="modes" role="group" aria-label="Scoring mode"></div>
+            <p id="desc"></p>
+          </details>
         </div>
       </section>
     </div>
@@ -809,6 +820,8 @@ function paint() {
 function rebuild() {
   counter = new light.Estimator(family.value, mode);
   byId("desc").textContent = modes[mode];
+  const label = mode[0].toUpperCase() + mode.slice(1);
+  byId("modeLabel").textContent = mode === "selective" ? "Selective (default)" : label;
   for (const button of byId("modes").children)
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   paint();
