@@ -11,7 +11,13 @@ fn run(args: &[&str], input: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    if let Err(err) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "unexpected stdin write error: {err}"
+        );
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -690,7 +696,13 @@ fn closed_stdout_does_not_turn_a_failed_budget_check_into_success() {
             .spawn()
             .unwrap();
         drop(child.stdout.take());
-        child.stdin.take().unwrap().write_all(input).unwrap();
+        if let Err(err) = child.stdin.take().unwrap().write_all(input) {
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "unexpected stdin write error: {err}"
+            );
+        }
         child.wait_with_output().unwrap()
     }
     for (budget, expected) in [("100", 0), ("0", 1)] {

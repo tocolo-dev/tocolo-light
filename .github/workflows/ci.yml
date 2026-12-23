@@ -119,6 +119,13 @@ jobs:
           java-version: "21"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
+      - name: Pin MSVC link.exe ahead of Git Bash /usr/bin
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $linker = (Get-Command link.exe -CommandType Application | Where-Object { $_.Source -notlike '*\Git\usr\bin\*' } | Select-Object -First 1).Source
+          if (-not $linker) { throw "MSVC link.exe not found" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build native, Python wheels (portable + abi3), npm, WASM, and playground
         run: python scripts/package.py --abi3
       - name: Verify native archive, Python wheels, npm, universal WASM (<1 MiB), and tsc --strict
@@ -146,7 +153,7 @@ jobs:
 
   browser:
     name: Browser WASM & Offline Playground
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

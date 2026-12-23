@@ -429,7 +429,9 @@ def main():
     TARGET.mkdir(exist_ok=True)
     artifacts = []
     if args.only != "js":
-        cargo("--release", "-p", "tocolo-light-native", "-p", "tocolo-light")
+        cargo("--release", "-p", "tocolo-light-native")
+        if args.only != "python":
+            cargo("--release", "-p", "tocolo-light", "--bin", "tocolo-light")
         if args.only != "native":
             artifacts.append(wheel(platform_tag=args.platform_tag))
             if args.abi3:

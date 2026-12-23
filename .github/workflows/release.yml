@@ -55,6 +55,13 @@ jobs:
           python-version: "3.12"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
+      - name: Pin MSVC link.exe ahead of Git Bash /usr/bin
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $linker = (Get-Command link.exe -CommandType Application | Where-Object { $_.Source -notlike '*\Git\usr\bin\*' } | Select-Object -First 1).Source
+          if (-not $linker) { throw "MSVC link.exe not found" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build native archive and Python wheels
         shell: bash
         run: |
